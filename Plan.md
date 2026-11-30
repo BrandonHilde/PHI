@@ -965,6 +965,112 @@ Every test ends by checking `Heap.used_blocks` is 0, so a leak fails it.
 
 ---
 
+## References: `ref`
+
+**Status: agreed as the direction (the user, 2026-11-29); not built, and not part of 1.1.**
+Memory safety matters to PHI, and this is the piece managed objects left out: one object
+referring to another that it doesn't own. Today that takes a `ptr<T>`, which nothing checks.
+
+**Why.** An object has one owner, so a tree's node can't hold its parent as an object: the
+link back has to be `ptr<Node> parent`, which goes on pointing at the old memory after the
+parent is freed. Counted on 2026-11-29 across PHI's library, PHI-Code-Library and PHI OS
+(about 215,000 lines): 18 managed objects declared, 411 `new T` into a pointer, 847 `free`
+statements. Real programs manage memory by hand, and a likely reason is that managed objects
+can't refer to each other. A `ref` is meant to make them usable for that.
+
+### The rules
+
+```phi
+struct.Node
+{
+    int tag;
+    Point where;                # stored here, part of the Node          (as today)
+    new Node next;              # a separate object this Node owns       (as today)
+    ref Node parent;            # a separate object something else owns  (new)
+}
+
+new Node root: 1;
+new Node child: 2;
+
+child.next is root;             # a copy                                 (as today)
+child.next takes spare;         # handed over                            (as today)
+child.parent is root as ref;    # a reference: nothing is copied, and the line says so
+
+log child.parent.tag;           # used like any object
+if child.parent exists          # false if it was never set, or root has been freed
+    ...
+;;
+child.parent is empty;          # lets go of it
+
+ref Node walk: list as ref;     # a variable: walking a list without copying it
+[Find: int wanted; : ref Node]  # a method's result
+```
+
+1. **The declaration says which kind a field or variable is:** stored here, `new` (owns), or
+   `ref` (refers). A `ref` never frees what it refers to.
+2. **`as ref` is written wherever a reference is made,** and only a `ref` can hold one.
+   `child.parent is root;` is an error that says to write `as ref`; `child.next is root as
+   ref;` is an error because `next` owns its object. So plain `is` between objects always
+   copies, and whether a line copies or refers is never a silent choice.
+3. **A `ref` whose object has been freed can't be used.** Using it is an error with its source
+   line, which `throws` can catch, and `exists` is false. Nothing has to clear it by hand.
+4. **A `ref` is not a number.** No arithmetic and no `as` to or from a pointer or a number, so
+   it only ever refers to a whole, live object.
+5. **What a `ref` can refer to:** an object on the heap, or a class's variable (which lives as
+   long as the program). A method's own variables are gone when it ends, so those can only be
+   lent to the methods it calls, as today.
+6. **`ptr<T>`, `addr`, `new T` and `free` stay as they are,** for device memory, raw bytes,
+   method values, calling C, and code that manages memory itself (weblib's JavaScript engine
+   has its own collector, and a `ref` isn't for that).
+
+### How it's checked
+
+Each block of the heap has a header already (`HeapBlock`). It gets a count that changes when
+the block is freed. A `ref` holds the object's address and the count it saw; each use compares
+the two. No collector, no counting of holders, and nothing changes about when objects are
+freed.
+
+### What it costs
+
+- A `ref` is two words where a pointer is one.
+- One comparison a use, which the optimiser can leave out where it was just made (as it does
+  for index checks).
+- `ref` becomes a reserved word. PHI's own library doesn't use it as a name; PHI-Code-Library
+  and PHI OS do on about 135 lines (mostly `ptr<u8> ref` for an `href`).
+- It helps only code written with it: what manages memory by hand today stays as it is until
+  it's rewritten.
+
+### To settle before building
+
+- **Does it get used?** First, one real shared structure (PHI OS's window list, or a small
+  part of the DOM) rewritten on paper with `new` and `ref`: if it still needs `ptr<T>` and
+  `free` in most places, the design isn't right yet.
+- Comparing: is `if a.parent is b as ref` "the same object"? (`is` on objects compares values.)
+- Copying a struct with a `ref` field (the reference is copied, not the object) and what
+  `if a is b` does with one.
+- Arrays of them (`ref Node kids[8];`), and structs that take types (`List<ref Node>`).
+- A `ref` to part of an object (an in-place struct field, an array's element), or only to
+  whole objects at first.
+- A `ref` to a block made by hand (`ptr<T> p: new T;`), which is on the heap too.
+- The count has to hold when the heap joins freed blocks: where it's kept, and how wide.
+- Threads: one freeing an object while another uses a `ref` to it.
+- Checked arrays that can be kept (`ref u8 data[];` in a struct: someone else's bytes with
+  their count), which would do for buffers what this does for objects.
+
+### Order
+
+1. The paper test, and the questions above answered.
+2. The heap's count, in every heap (the kernel's, a program's on each system, the checking heap).
+3. Parser and binder: `ref T name`, `as ref`, the errors.
+4. Code: the old generator, the intermediate form on x86 and ARM, and the check left out
+   where it's known to hold.
+5. Tests, and `phi fuzz objects` taught to make them (each rule broken on purpose once, to
+   see the fuzzer notice).
+6. Docs: language.md, the tutorial, patterns, PHI for C programmers; the VS Code extension.
+7. One real piece of code moved to it, and what it cost measured.
+
+---
+
 ## Proposed project layout
 
 ```
