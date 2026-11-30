@@ -967,7 +967,7 @@ Every test ends by checking `Heap.used_blocks` is 0, so a leak fails it.
 
 ## References: `ref`
 
-**Status: agreed as the direction (the user, 2026-11-29); not built, and not part of 1.1.**
+**Status: agreed (the user, 2026-11-29), and to be in 1.1 ("i want ref added in 1.1", the same day); not built yet.**
 Memory safety matters to PHI, and this is the piece managed objects left out: one object
 referring to another that it doesn't own. Today that takes a `ptr<T>`, which nothing checks.
 
@@ -1023,6 +1023,24 @@ ref Node walk: list as ref;     # a variable: walking a list without copying it
    method values, calling C, and code that manages memory itself (weblib's JavaScript engine
    has its own collector, and a `ref` isn't for that).
 
+**Settled with the user, 2026-11-29,** after the DOM (weblib's `dom.phi`) was rewritten on
+paper: 14 of a node's 20 pointer fields become `ref` (10), `new` (2) or `str` (2), its
+`FreeDocument` and `FreeNode` go, and the tree code reads line for line as before.
+
+7. **From one `ref` to another, plain `is`:** `node is node.parent;`. `as ref` is written only
+   where a reference is made from an object (`root as ref`); both sides here are declared
+   `ref` already.
+8. **Two `ref`s compare as the same object or not** (`node is not root`), as pointers do;
+   objects go on comparing by value.
+9. **A method that keeps a reference takes a `ref` parameter** (`[Append: ref DomNode parent;
+   ref DomNode node;]`): a caller gives it a `ref` as it is, and an object it owns with `as
+   ref`. A plain struct parameter is lent for the call, and can't be made a `ref` inside.
+10. **`unsafe` leaves the check out,** as it does an index's, for a loop that's been measured.
+
+What stayed a pointer in that test: places that hold another layer's data without knowing
+its type (`ptr<u8> style`, cast back by CSS), and an array that grows inside an object
+(`classes`), which waits for managed arrays.
+
 ### How it's checked
 
 Each block of the heap has a header already (`HeapBlock`). It gets a count that changes when
@@ -1042,10 +1060,6 @@ freed.
 
 ### To settle before building
 
-- **Does it get used?** First, one real shared structure (PHI OS's window list, or a small
-  part of the DOM) rewritten on paper with `new` and `ref`: if it still needs `ptr<T>` and
-  `free` in most places, the design isn't right yet.
-- Comparing: is `if a.parent is b as ref` "the same object"? (`is` on objects compares values.)
 - Copying a struct with a `ref` field (the reference is copied, not the object) and what
   `if a is b` does with one.
 - Arrays of them (`ref Node kids[8];`), and structs that take types (`List<ref Node>`).
@@ -1059,7 +1073,7 @@ freed.
 
 ### Order
 
-1. The paper test, and the questions above answered.
+1. The paper test (done, on the DOM), and the questions above answered as each is reached.
 2. The heap's count, in every heap (the kernel's, a program's on each system, the checking heap).
 3. Parser and binder: `ref T name`, `as ref`, the errors.
 4. Code: the old generator, the intermediate form on x86 and ARM, and the check left out
