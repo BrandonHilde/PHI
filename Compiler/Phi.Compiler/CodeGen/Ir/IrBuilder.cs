@@ -236,6 +236,17 @@ namespace Phi.Compiler.CodeGen.Ir
                 .Where(v => v != null && Ours(v) && Supported(v.Type) && !v.Type.IsVec && !owned.ContainsKey(v) && !frameStructs.ContainsKey(v)
                             && !FrameText(v) && !GrowingText(v) && !CallersText(v) && !ArrayParameter(v))
                 .Select(v => v!).ToHashSet();
+            // an f32 whose address is taken: its 4 bytes in a home of its own, where a ptr<f32> finds
+            // an f32. (A value in the frame is an f64's 8 bytes whatever it was declared, so pinned
+            // like the others, addr mine pointed at half an f64: read through it was no number, and
+            // written through it changed nothing. Found by comparing with the generator, 2026-11-30.)
+            foreach (VariableSymbol v in addressed.Where(v => !v.Type.IsArray && (v.Type.Kind == TypeKind.F32 || halves && v.Type.Kind == TypeKind.F16)).ToList())
+            {
+                addressed.Remove(v);
+                string home = fn.NewHome();
+                Emit(new ZeroI { Place = home, Size = 8 });
+                floatHomes[v] = home;
+            }
             if (catches && (owned.Count > 0 || fn.OwnedTexts.Count > 0 || fn.OwnedViews.Count > 0 || fn.OwnedTableTexts.Count > 0 || m.Locals.Any(OwnObjectArray)
                             || growResults && BodyNodes().Any(n => n is CallExpr { Resolved: MethodSymbol cm } && GivesText(cm) || n is CallStmt { Resolved: MethodSymbol sm } && GivesText(sm))
                             || BodyNodes().Any(n => n is CallExpr { Resolved: PointerCall { Signature.Result: { IsString: true, IsArray: false } } }
@@ -310,6 +321,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 }
                 VReg v = Variable(p);
                 Emit(new LoadI { Dst = v, Place = $"rbp + {above}", Kind = KindOf(p.Type) });
+                if (floatHomes.TryGetValue(p, out string? kept)) Emit(new StoreI { Place = kept, Src = v, Kind = KindOf(p.Type) });
                 // (a vec takes 16; in 32-bit code an i64 or f64 takes 8, the rest 4)
                 above += p.Type.IsVec ? 16 : word == 8 ? 8 : p.Type.IsWide || p.Type.Kind == TypeKind.F64 ? 8 : 4;
             }
@@ -541,11 +553,24 @@ namespace Phi.Compiler.CodeGen.Ir
                 r.Pinned = addressed.Contains(v);
                 variables[v] = r;
             }
+            if (floatHomes.TryGetValue(v, out string? bytes))
+            {
+                homeOfValue[r] = bytes;
+                Emit(new LoadI { Dst = r, Place = bytes, Kind = KindOf(v.Type) });
+            }
             return r;
         }
 
         /// <summary>The method's own variables whose address it takes (addr n): pinned, each in its own slot.</summary>
         HashSet<VariableSymbol> addressed = new();
+
+        /// <summary>
+        /// The method's own f32s (and f16s) whose address it takes, each with the home its bytes are
+        /// in: read from there every time it's used and written there every time it's set, since
+        /// what has its address may do either.
+        /// </summary>
+        readonly Dictionary<VariableSymbol, string> floatHomes = new();
+        readonly Dictionary<VReg, string> homeOfValue = new();
 
         void Emit(Instr i)
         {
@@ -1578,6 +1603,7 @@ namespace Phi.Compiler.CodeGen.Ir
             else if (t.Kind == TypeKind.F16 && halves) Emit(new RoundF32I { Dst = dst, Src = src.Reg!, Half = true });
             else if (src.IsImm) Emit(new ConstI { Dst = dst, Value = src.Imm });
             else Emit(new CopyI { Dst = dst, Src = src });
+            if (homeOfValue.TryGetValue(dst, out string? bytes)) Emit(new StoreI { Place = bytes, Src = dst, Kind = KindOf(t) });
         }
 
         /// <summary>Each return gives its value back where it is (no value carried to one exit, which would live across every call).</summary>
@@ -2120,6 +2146,12 @@ namespace Phi.Compiler.CodeGen.Ir
                         && (viewed is NameExpr { Symbol: VariableSymbol vv } && (paramViews.ContainsKey(vv) || GrowingView(vv)) || Binder.IsFieldView(viewed) && CanAddress(viewed)):
                     // addr list: where its elements are
                     return LoadAt(ViewOf(viewed), 0, PhiType.PointerTo(viewed.Type.Element));
+                case AddrExpr { OfObject: false, CodeLabel: null, Operand: NameExpr { Symbol: VariableSymbol single } } when floatHomes.TryGetValue(single, out string? itsBytes):
+                {
+                    VReg d = fn.NewAddress();
+                    Emit(new AddrI { Dst = d, Label = itsBytes });
+                    return d;
+                }
                 case AddrExpr { OfObject: false, CodeLabel: null, Operand: NameExpr { Symbol: VariableSymbol mine } } when addressed.Contains(mine):
                 {
                     // where the variable's slot is: it lives there the whole method
@@ -2316,7 +2348,7 @@ namespace Phi.Compiler.CodeGen.Ir
             NameExpr { Symbol: VariableSymbol table } when localTables.ContainsKey(table) && table.Type.Filled => true,
             // (where an [atmost N] table of the method's own is, for its count: the table itself)
             NameExpr { Symbol: FieldPathSymbol { Offset: 0 } tf } when localTables.ContainsKey(tf.Root) && tf.Root.Type.Filled => true,
-            NameExpr { Symbol: VariableSymbol pinned } when addressed.Contains(pinned) => true,
+            NameExpr { Symbol: VariableSymbol pinned } when addressed.Contains(pinned) || floatHomes.ContainsKey(pinned) => true,
             NameExpr { Symbol: VariableSymbol v } => frameStructs.ContainsKey(v) || !Ours(v) && !v.Grows && !v.TextRef && !v.Type.Open && AnyGlobal(v) != null,
             NameExpr { Symbol: FieldPathSymbol f } => frameStructs.ContainsKey(f.Root) || GlobalStruct(f.Root) != null
                 || !Ours(f.Root) && !f.Root.Grows && !f.Root.Type.Open && AnyGlobal(f.Root) != null,
@@ -2343,6 +2375,9 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 case NameExpr { Symbol: VariableSymbol v } when frameStructs.ContainsKey(v):
                     Emit(new AddrI { Dst = d, Label = FramePlace(v, 0) });
+                    return d;
+                case NameExpr { Symbol: VariableSymbol single } when floatHomes.TryGetValue(single, out string? itsBytes):
+                    Emit(new AddrI { Dst = d, Label = itsBytes });
                     return d;
                 case NameExpr { Symbol: VariableSymbol pinned } when addressed.Contains(pinned):
                     Emit(new AddrOfI { Dst = d, Of = Variable(pinned) });

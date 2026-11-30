@@ -1,0 +1,45 @@
+# f32 and f64 against each other through every operator and comparison, each whole-number type made
+# a float and back, and floats as text: the same bits on every system and from both code generators
+# (run six ways and compared, 2026-11-30; an f32 is logged by its bits through a ptr<u32> to it).
+phi.Test:Kernel
+{
+	f32 small: 0.1 1.5 3.0 16777216.0 16777217.0 0.3333333 1e10 1e-10 123456.789 0.7;
+	f64 big: 0.1 1.5 3.0 16777216.0 16777217.0 0.3333333333333333 1e10 1e-10 123456.789 0.7;
+	int whole: 0 1 7 16777217 2147483647 (0 - 2147483647) (0 - 1) 1000000 123456789 3;
+	i64 wide: 0 1 9007199254740993 (0 - 9007199254740993) 4294967296 1000000007 (0 - 1) 123456789012345 7 3;
+	u32 plus: 0 1 4294967295 2147483648 16777217 7 3 1000000 4000000000 5;
+
+	while int i: 0; i < 10; i++;
+		f32 a: small:i;
+		f64 x: big:i;
+		while int j: 0; j < 10; j++;
+			f32 b: small:j;
+			f64 y: big:j;
+			f32 sum: a + b;
+			f32 difference: a - b;
+			f32 product: a * b;
+			f32 quotient: a / b;
+			f64 mixed: a * y;
+			log i ' ' j ': ' (Bits32: sum) ' ' (Bits32: difference) ' ' (Bits32: product) ' ' (Bits32: quotient) ' ' (Bits: mixed) ' ' (Bits: x / y) ' ' (a < b) (a <= b) (a is b) (x > y) '\n';
+		;;
+		f32 from_whole: whole:i as f32;
+		f64 from_whole64: whole:i as f64;
+		f32 from_wide: wide:i as f32;
+		f64 from_wide64: wide:i as f64;
+		f64 from_plus: plus:i as f64;
+		f32 narrowed: x as f32;
+		f64 widened: a as f64;
+		log i ' as: ' (Bits32: from_whole) ' ' (Bits: from_whole64) ' ' (Bits32: from_wide) ' ' (Bits: from_wide64) ' ' (Bits: from_plus) ' ' (Bits32: narrowed) ' ' (Bits: widened) ' ' (x as int) ' ' (a as int) ' ' (x as i64) ' ' ((0.0 - x) as int) '\n';
+		log i ' text: ' a ' ' x ' ' (a * 3.0) ' ' (x / 3.0) '\n';
+	;;
+
+	[Bits: f64 value: 0.0; : u64]
+		f64 kept: value;
+		ptr<u64> bits: (addr kept) as ptr<u64>;
+	[end: bits:0]
+
+	[Bits32: f32 value: 0.0; : u32]
+		f32 kept: value;
+		ptr<u32> bits: (addr kept) as ptr<u32>;
+	[end: bits:0]
+}

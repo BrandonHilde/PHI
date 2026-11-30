@@ -1220,8 +1220,13 @@ namespace Phi.Compiler.Semantics
         /// int (as a call by name hands it back in a register), but a pointer or a method value keeps
         /// its type, which is as wide as an address (it was an int too, and lost its top half in 64-bit
         /// code).</summary>
+        /// <remarks>
+        /// A u32 keeps its type too: as an int, one of 2 billion or more was a negative number to
+        /// whatever used it (stored in a u32 it stopped the program, "a negative number can't be
+        /// a u32"; compared or divided, it was wrong). Found by tests/number_widths, 2026-11-30.
+        /// </remarks>
         static PhiType ResultKind(PhiType result) =>
-            result.IsNumeric && !result.IsPointer && !result.IsMethod ? PhiType.Int : result;
+            result.IsNumeric && !result.IsPointer && !result.IsMethod && result != PhiType.U32 ? PhiType.Int : result;
 
         // ---------------------------------------------------------------- str results
 

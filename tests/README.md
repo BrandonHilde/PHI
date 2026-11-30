@@ -388,6 +388,24 @@ PHI_ASM_SNAPSHOT=snap.txt dotnet test --filter AsmSnapshot                      
 change that's meant to move x86's code is recorded again after it, with what changed
 (which builds, and why) said in the commit.
 
+## Every width of number: `number_widths`, `float_widths`
+
+`tests/number_widths.phi` (and `_program`) is written by `python3 tools/widths/gen.py`:
+each whole-number type from `i8` to `u64` against itself through every operator and
+comparison, shifted, made every other type with `as`, and passed through a parameter, a
+result, a method value, a struct's fields and an array, over the values at its edges
+(0, 1, the most, the least, one from each). The numbers are in variables, so the program
+does the work as it runs; a last part does the same with numbers written in place, which
+the compiler works out, and prints both side by side. `tests/float_widths` does the like
+for `f32` and `f64` by hand.
+
+What they print isn't worked out by the script: it's what PHI printed, kept once six
+builds agreed (macOS, 64- and 32-bit Linux, each through the optimiser and as plain code)
+and a kernel in QEMU, and once every line of the whole-number one had been checked against
+answers worked out apart from PHI. So a line that changes is a bug in the build it changed
+in. The first run found two: a `u32` through a method value was an int, and an `f32`
+variable whose address was taken was an `f64`'s 8 bytes through the optimiser.
+
 ## A Linux machine that gets a float comparison wrong (QEMU 11.0.3's `qemu-user`)
 
 Found 2026-11-29, by `phi fuzz numbers` through Lima: 4 programs of its first 100 came out

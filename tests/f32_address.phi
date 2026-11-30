@@ -1,0 +1,31 @@
+# A method's own f32 whose address is taken is 4 bytes where a ptr<f32> finds them. Through PHI's
+# optimiser it was the 8 of an f64 until 2026-11-30: read through the pointer it was no number
+# (-1.084202e-19 for 0.2), and written through it the variable didn't change.
+struct.Pair
+{
+	f32 a;
+	f32 b;
+}
+
+phi.Test:Kernel
+{
+	f32 k: 1.5;
+	ptr<f32> p: addr k;
+	ptr<u32> raw: (addr k) as ptr<u32>;
+	log 'class f32: ' p:0 ' ' raw:0 ' ' (sizeof k) '\n';
+	call InMethod: 0.2;
+	Pair pair;
+	pair.a is 0.2;
+	ptr<u32> field: (addr pair.a) as ptr<u32>;
+	log 'field: ' field:0 '\n';
+
+	[InMethod: f32 given: 0.0;]
+		f32 mine: given;
+		ptr<f32> p2: addr mine;
+		ptr<u32> raw2: (addr mine) as ptr<u32>;
+		ptr<u32> raw3: (addr given) as ptr<u32>;
+		log 'local f32: ' p2:0 ' ' raw2:0 ' given: ' raw3:0 ' ' (sizeof mine) '\n';
+		p2:0 is 2.5;
+		log 'written through the pointer: ' mine '\n';
+	[end]
+}
