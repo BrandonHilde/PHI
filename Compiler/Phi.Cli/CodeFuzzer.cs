@@ -12,9 +12,12 @@ namespace Phi.Cli
     /// The programs are made of what the optimizer works on: ints and u32s in class variables,
     /// parameters and variables of methods, arrays of ints, u32s and bytes (by index and through
     /// pointers), math with constants and with each other (division by every kind of constant),
-    /// comparisons, ifs, loops in loops (in a class's own code and in methods), and calls. They
-    /// never do what PHI stops for: indexes are in range, nothing divides by zero, and a number
-    /// only changes type through `as`.
+    /// comparisons, ifs, loops in loops (in a class's own code and in methods), and calls: by
+    /// name, through a method value (method&lt;int u32: int&gt; held in a class variable), through
+    /// a table of them picked by a number, and of methods that give back a pointer through one
+    /// (an array's element read and written through that pointer). They never do what PHI stops
+    /// for: indexes are in range, nothing divides by zero, and a number only changes type
+    /// through `as`.
     /// </summary>
     public static class CodeFuzzer
     {
@@ -204,6 +207,26 @@ namespace Phi.Cli
             public List<Stmt> Body = new();
             public Expr? Result;
             public int Slots;
+
+            /// <summary>The method as a value's type: method&lt;int u32 ptr&lt;u8&gt;: int&gt;.</summary>
+            public string ValueType
+            {
+                get
+                {
+                    var takes = Parameters.Select(p => p.Kind == Kind.Int ? "int" : "u32")
+                        .Concat(Pointers.Select(p => $"ptr<{(p.Kind == ArrayKind.Int ? "int" : p.Kind == ArrayKind.U32 ? "u32" : "u8")}>"));
+                    return $"method<{string.Join(" ", takes)}{(Function ? ": int" : "")}>";
+                }
+            }
+            /// <summary>Whether it can be held in a method value: one with nothing to take and nothing to give has no type to write.</summary>
+            public bool HasValueType => Function || Parameters.Count + Pointers.Count > 0;
+        }
+
+        /// <summary>A class variable that holds one method, or a table of methods that take and give the same.</summary>
+        sealed class MethodValue
+        {
+            public string Name = "";
+            public List<Method> Methods = new();    // one, or a power of two of them
         }
 
         sealed class ProgramTree
@@ -213,6 +236,7 @@ namespace Phi.Cli
             public List<Method> Methods = new();
             public List<Stmt> Main = new();
             public List<Box> Boxes = new();
+            public List<MethodValue> MethodValues = new();
 
             /// <summary>
             /// The structs every program has: one that takes a type, with fields, an array and
@@ -272,8 +296,21 @@ namespace Phi.Cli
                 foreach (Variable v in Globals.Where(g => !g.Name.StartsWith("idx") && !g.Name.Contains('.')))
                     sb.Append($"\t{(v.Kind == Kind.Int ? "int" : "u32")} {v.Name}: {Literal(v.Kind, v.Start, bare: true)};\n");
                 foreach (ArrayInfo a in Arrays) sb.Append($"\t{a.TypeName} {a.Name}[{a.Length}];\n");
+                // methods as values: each held in a variable, tables of them, and one for each array
+                // that gives back a pointer to an element (a pointer's 64 bits through a method value)
+                foreach (MethodValue v in MethodValues)
+                    sb.Append($"\t{v.Methods[0].ValueType} {v.Name}: {string.Join(" ", v.Methods.Select(m => "addr " + m.Name))};\n");
+                foreach (ArrayInfo a in Arrays) sb.Append($"\tmethod<int: ptr<{a.TypeName}>> at_{a.Name}: addr At{Title(a.Name)};\n");
                 sb.Append('\n');
                 foreach (Stmt s in Main) s.Print(sb, 1);
+                foreach (ArrayInfo a in Arrays)
+                {
+                    string element = a.Kind == ArrayKind.U32 ? "u32" : "int";
+                    sb.Append($"\n\t[At{Title(a.Name)}: int place: 0; : ptr<{a.TypeName}>]\n\t[end: addr {a.Name}:(place & {a.Length - 1})]\n");
+                    sb.Append($"\n\t[Peek{Title(a.Name)}: int place: 0; : {element}]\n\t\tptr<{a.TypeName}> spot: (at_{a.Name}: place);\n\t[end: spot:0]\n");
+                    sb.Append($"\n\t[Poke{Title(a.Name)}: int place: 0; {element} value: 0;]\n\t\tptr<{a.TypeName}> spot: (at_{a.Name}: place);\n");
+                    sb.Append(a.Kind == ArrayKind.U8 ? "\t\tspot:0 is (value & 255);\n\t[end]\n" : "\t\tspot:0 is value;\n\t[end]\n");
+                }
                 foreach (Method m in Methods)
                 {
                     sb.Append('\n');
@@ -291,6 +328,8 @@ namespace Phi.Cli
                 return sb.ToString();
             }
         }
+
+        static string Title(string name) => char.ToUpperInvariant(name[0]) + name[1..];
 
         /// <summary>A constant as PHI reads it: a negative int is written (0 - n), since -n after a space is a value of its own.</summary>
         static string Literal(Kind kind, uint value, bool bare = false)
@@ -396,18 +435,59 @@ namespace Phi.Cli
             public override string Print() => $"({Operand.Print()} as {(Kind == Kind.Int ? "int" : "u32")})";
         }
 
+        /// <summary>
+        /// (Fn0: 1 2), or the same method through the value that holds it, (mv_Fn0: 1 2), or one of
+        /// a table's picked by a number that nothing in the call changes, (tbl0:(idx3 &amp; 1): 1 2).
+        /// </summary>
         sealed class Call : Expr
         {
             public Method Method = null!;
             public List<Expr> Arguments = new();
             public List<ArrayRef> Pointers = new();
+            public MethodValue? Through;
+            public Expr? Pick;              // which of a table's
             public override uint Value(Machine m, uint[] frame)
             {
-                uint[] callee = Enter(m, frame, Method, Arguments, Pointers);
-                foreach (Stmt s in Method.Body) s.Run(m, callee);
-                return Method.Result!.Value(m, callee);
+                Method called = Called(Method, Through, Pick, m, frame);
+                uint[] callee = Enter(m, frame, called, Arguments, Pointers);
+                foreach (Stmt s in called.Body) s.Run(m, callee);
+                return called.Result!.Value(m, callee);
             }
-            public override string Print() => $"({Method.Name}{PrintArguments(Arguments, Pointers)})";
+            public override string Print() => $"({CalledName(Method, Through, Pick)}{PrintArguments(Arguments, Pointers)})";
+        }
+
+        static Method Called(Method named, MethodValue? through, Expr? pick, Machine m, uint[] frame) =>
+            through == null || pick == null ? named : through.Methods[(int)(pick.Value(m, frame) & (uint)(through.Methods.Count - 1))];
+
+        static string CalledName(Method named, MethodValue? through, Expr? pick) =>
+            through == null ? named.Name : pick == null ? through.Name : $"{through.Name}:({pick.Print()} & {through.Methods.Count - 1})";
+
+        /// <summary>(PeekInts: place): an array's element read through a pointer a method value gave back.</summary>
+        sealed class Peek : Expr
+        {
+            public ArrayInfo Array = null!;
+            public Expr Place = null!;
+            public override uint Value(Machine m, uint[] frame)
+            {
+                m.Step();
+                return m.Arrays[Array.Slot][Place.Value(m, frame) & (uint)(Array.Length - 1)];
+            }
+            public override string Print() => $"(Peek{Title(Array.Name)}{PrintArguments(new List<Expr> { Place }, new List<ArrayRef>())})";
+        }
+
+        /// <summary>call PokeInts: place value; an array's element written through a pointer a method value gave back.</summary>
+        sealed class Poke : Stmt
+        {
+            public ArrayInfo Array = null!;
+            public Expr Place = null!, Value = null!;
+            public override void Run(Machine m, uint[] frame)
+            {
+                m.Step();
+                uint place = Place.Value(m, frame), value = Value.Value(m, frame);
+                m.Arrays[Array.Slot][place & (uint)(Array.Length - 1)] = Array.Kind == ArrayKind.U8 ? value & 255 : value;
+            }
+            public override void Print(StringBuilder sb, int depth) =>
+                sb.Append(Tabs(depth)).Append($"call Poke{Title(Array.Name)}{PrintArguments(new List<Expr> { Place, Value }, new List<ArrayRef>())};\n");
         }
 
         /// <summary>(box.Get), (box.Sum), (box.Load: place) and box.sets: what a Box holds, read through its methods.</summary>
@@ -689,13 +769,16 @@ namespace Phi.Cli
             public Method Method = null!;
             public List<Expr> Arguments = new();
             public List<ArrayRef> Pointers = new();
+            public MethodValue? Through;
+            public Expr? Pick;
             public override void Run(Machine m, uint[] frame)
             {
-                uint[] callee = Enter(m, frame, Method, Arguments, Pointers);
-                foreach (Stmt s in Method.Body) s.Run(m, callee);
+                Method called = Called(Method, Through, Pick, m, frame);
+                uint[] callee = Enter(m, frame, called, Arguments, Pointers);
+                foreach (Stmt s in called.Body) s.Run(m, callee);
             }
             public override void Print(StringBuilder sb, int depth) =>
-                sb.Append(Tabs(depth)).Append($"call {Method.Name}{PrintArguments(Arguments, Pointers)};\n");
+                sb.Append(Tabs(depth)).Append($"call {CalledName(Method, Through, Pick)}{PrintArguments(Arguments, Pointers)};\n");
         }
 
         // ================================================================ making a program
@@ -741,9 +824,14 @@ namespace Phi.Cli
                 tree.Arrays.Add(new ArrayInfo { Name = "bytes", Kind = ArrayKind.U8, Length = 32, Slot = 2 });
 
                 // the methods, last first: one calls only those made before it, so none reaches itself
+                // (each is held in a method value as well, and the first of each kind gets a twin that
+                // takes the same, the two in a table a number picks from)
                 int functions = random.Next(2, 5), procedures = random.Next(1, 4);
-                for (int i = 0; i < functions; i++) tree.Methods.Add(MakeMethod($"Fn{i}", function: true));
-                for (int i = 0; i < procedures; i++) tree.Methods.Add(MakeMethod($"Do{i}", function: false));
+                for (int i = 0; i < functions; i++) Add(MakeMethod($"Fn{i}", function: true));
+                Twin("Tw0", tree.Methods[0]);
+                int firstProcedure = tree.Methods.Count;
+                for (int i = 0; i < procedures; i++) Add(MakeMethod($"Do{i}", function: false));
+                Twin("Tv0", tree.Methods[firstProcedure]);
 
                 method = null;
                 tree.Main.AddRange(Block(random.Next(8, 16), depth: 0));
@@ -780,6 +868,38 @@ namespace Phi.Cli
 
             static ArrayRef Whole(ArrayInfo a) => new() { Name = a.Name, Fixed = a, Kind = a.Kind, Length = a.Length };
 
+            void Add(Method made)
+            {
+                tree.Methods.Add(made);
+                if (made.HasValueType) tree.MethodValues.Add(new MethodValue { Name = "mv_" + made.Name, Methods = { made } });
+            }
+
+            /// <summary>A second method that takes and gives what the first does, and a table of the two.</summary>
+            void Twin(string name, Method first)
+            {
+                if (!first.HasValueType) return;
+                Method twin = MakeMethod(name, first.Function, like: first);
+                Add(twin);
+                tree.MethodValues.Add(new MethodValue { Name = "tbl_" + first.Name, Methods = { first, twin } });
+            }
+
+            /// <summary>How a call of this method is made: by name, through the value that holds it, or through a table it's in.</summary>
+            (MethodValue? Through, Expr? Pick) HowCalled(Method callee)
+            {
+                if (!Chance(45)) return (null, null);
+                // (a method that takes nothing is called from a variable, (mv_Fn0), and not from a table:
+                // (tbl_Fn0:1) is the method itself, which PHI says when it's built)
+                bool takesNothing = callee.Parameters.Count + callee.Pointers.Count == 0;
+                List<MethodValue> holding = tree.MethodValues.Where(v => v.Methods.Contains(callee) && (v.Methods.Count == 1 || !takesNothing)).ToList();
+                if (holding.Count == 0) return (null, null);
+                MethodValue through = Pick(holding);
+                if (through.Methods.Count == 1) return (through, null);
+                // (picked by a loop's counter, which nothing in a call changes, or by a number written there)
+                Expr pick = loops.Count > 0 && Chance(70) ? new Read { Variable = Pick(loops).Counter, Kind = Kind.Int }
+                                                            : new Constant { Kind = Kind.Int, Number = (uint)random.Next(0, 8) };
+                return (through, pick);
+            }
+
             Variable NewCounter()
             {
                 var counter = new Variable { Name = $"idx{counters++}", Kind = Kind.Int, Global = method == null };
@@ -796,18 +916,18 @@ namespace Phi.Cli
                 return counter;
             }
 
-            Method MakeMethod(string name, bool function)
+            Method MakeMethod(string name, bool function, Method? like = null)
             {
                 var made = new Method { Name = name, Function = function, Changes = function && Chance(50) };
                 method = made;
-                int parameters = random.Next(0, 4);
+                int parameters = like?.Parameters.Count ?? random.Next(0, 4);
                 for (int i = 0; i < parameters; i++)
-                    made.Parameters.Add(new Variable { Name = $"par{i}", Kind = Chance(70) ? Kind.Int : Kind.U32, Slot = made.Slots++ });
-                int pointers = random.Next(0, 3);
+                    made.Parameters.Add(new Variable { Name = $"par{i}", Kind = like?.Parameters[i].Kind ?? (Chance(70) ? Kind.Int : Kind.U32), Slot = made.Slots++ });
+                int pointers = like?.Pointers.Count ?? random.Next(0, 3);
                 for (int i = 0; i < pointers; i++)
                 {
-                    ArrayInfo like = Pick(tree.Arrays);
-                    made.Pointers.Add(new ArrayRef { Name = $"ptr{i}", Kind = like.Kind, Length = like.Length, PointerSlot = made.Slots++ });
+                    ArrayKind kind = like?.Pointers[i].Kind ?? Pick(tree.Arrays).Kind;
+                    made.Pointers.Add(new ArrayRef { Name = $"ptr{i}", Kind = kind, Length = tree.Arrays.First(a => a.Kind == kind).Length, PointerSlot = made.Slots++ });
                 }
                 int locals = random.Next(1, 5);
                 for (int i = 0; i < locals; i++)
@@ -869,6 +989,8 @@ namespace Phi.Cli
                 List<Variable> readable = Readable(kind);
                 List<ArrayRef> arrays = ArraysHere().Where(a => a.Element == kind).ToList();
                 if (arrays.Count > 0 && Chance(25)) return ElementOf(Pick(arrays), 1);
+                if (Chance(8) && tree.Arrays.Where(a => a.Element == kind).ToList() is { Count: > 0 } peeked)
+                    return new Peek { Array = Pick(peeked), Kind = kind, Place = Expression(Kind.Int, 0) };
                 if (Chance(12) && tree.Boxes.FirstOrDefault(b => b.Kind == kind) is Box box)
                 {
                     string what = Pick(new[] { "Get", "Sum", "Load" });
@@ -897,7 +1019,8 @@ namespace Phi.Cli
                 if (roll < 18 && kind == Kind.Int && Callable(function: true) is { Count: > 0 } functions)
                 {
                     Method callee = Pick(functions);
-                    return new Call { Kind = Kind.Int, Method = callee, Arguments = Arguments(callee, depth - 1), Pointers = PointersFor(callee) };
+                    var (through, pick) = HowCalled(callee);
+                    return new Call { Kind = Kind.Int, Method = callee, Arguments = Arguments(callee, depth - 1), Pointers = PointersFor(callee), Through = through, Pick = pick };
                 }
 
                 Expr left = Expression(kind, depth - 1);
@@ -1016,6 +1139,11 @@ namespace Phi.Cli
                 }
                 if (roll < 40 && !function)
                 {
+                    if (Chance(15))
+                    {
+                        ArrayInfo poked = Pick(tree.Arrays);
+                        return new Poke { Array = poked, Place = Expression(Kind.Int, 1), Value = Expression(poked.Element, 2) };
+                    }
                     ArrayRef array = Pick(ArraysHere());
                     var inside = loops.Where(l => l.Rounds > 0 && l.Rounds <= array.Length).ToList();
                     if (inside.Count > 0 && Chance(50))
@@ -1038,7 +1166,8 @@ namespace Phi.Cli
                 if (roll < 61 && !function && Callable(function: false) is { Count: > 0 } procedures && loops.Count < 2)
                 {
                     Method callee = Pick(procedures);
-                    return new CallStatement { Method = callee, Arguments = Arguments(callee, 2), Pointers = PointersFor(callee) };
+                    var (through, pick) = HowCalled(callee);
+                    return new CallStatement { Method = callee, Arguments = Arguments(callee, 2), Pointers = PointersFor(callee), Through = through, Pick = pick };
                 }
 
                 Kind kind = Chance(70) ? Kind.Int : Kind.U32;

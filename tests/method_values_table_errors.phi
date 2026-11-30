@@ -1,0 +1,34 @@
+# A method that takes nothing is called in parentheses from a variable or a field: (next),
+# (h.get). From a table it isn't: (pair:1) is the method itself, and until 2026-11-29 that
+# built without a word and gave the method's address as the number. It's an error now, which
+# says what to write. Found by phi fuzz code, once it made method values.
+struct.Holder
+{
+	method<: int> get;
+	method<: int> both[2];
+}
+
+phi.Test:Kernel
+{
+	method<: int> next: addr Seven;
+	method<: int> pair: addr Seven addr Eight;
+	Holder h;
+	h.get is addr Eight;
+	h.both:0 is addr Seven;
+	int i: 1;
+	int fine: (next) + (h.get);
+	method<: int> picked: pair:i;
+	int also: (picked);
+	if pair:i is 0
+		log 'none\n';
+	;;
+	int wrong: (pair:i) + 1;
+	int field: (h.both:0);
+	log fine ' ' also ' ' wrong ' ' field '\n';
+
+	[Seven]
+	[end: 7]
+
+	[Eight]
+	[end: 8]
+}

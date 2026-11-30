@@ -1,0 +1,2 @@
+25:14: error: '(pair:i)' is the method, not a call of it: a method that takes nothing is called from a variable or a field ((next), (h.get)), so put this one in a variable and call that, or leave the parentheses out to mean the method itself
+26:14: error: '(h.both:0)' is the method, not a call of it: a method that takes nothing is called from a variable or a field ((next), (h.get)), so put this one in a variable and call that, or leave the parentheses out to mean the method itself

@@ -3943,7 +3943,9 @@ debug (shapes:i.area: addr shapes:i);
   (the panic screen in a 32-bit kernel). `if op is 0` checks.
 - One that takes no arguments is called in parentheses, as `(Name)` is: with
   `method<: int> next;`, `(next)` is its result. Without them, `next` is the method itself,
-  so `if next is 0` still checks whether one is set.
+  so `if next is 0` still checks whether one is set. That's for a variable or a field
+  (`(apps:id.closing)`); one in a table isn't called that way, and `(table:i)` is an error
+  that says so: put it in a variable first (`method<: int> picked: table:i;`, then `(picked)`).
 - One can return a `str` (`method<int: str>`, in 32-bit code) or a new object
   (`method<: Point>`), handed to the caller as a call by name's is.
 - After the callee, `:` with a space starts the arguments; `table:i` with no space is an index.

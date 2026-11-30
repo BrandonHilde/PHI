@@ -6203,6 +6203,14 @@ namespace Phi.Compiler.Semantics
 
                 case IndexExpr index:
                     BindIndex(index, scope);
+                    // (table:i), a method that takes nothing, reads as a call, as (next) and (h.get)
+                    // are: but an element isn't called, and its address came out as the number
+                    if (index.InParens && CalledInParens(index.Type))
+                    {
+                        Error(index.Span, $"'({SourceText(index)})' is the method, not a call of it: a method that takes nothing is called from a variable or a field ((next), (h.get)), "
+                            + "so put this one in a variable and call that, or leave the parentheses out to mean the method itself");
+                        index.Type = PhiType.Error;
+                    }
                     break;
 
                 case MemberExpr member:

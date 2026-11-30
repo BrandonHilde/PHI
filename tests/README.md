@@ -418,7 +418,10 @@ QEMU a machine has.
 `phi fuzz code` checks the code generator with programs nobody wrote. Each is made at random
 from what the optimizer works on (ints and u32s in class variables, parameters and variables,
 arrays by index and through pointers, math and division by every kind of constant, ifs, whens,
-loops in loops, calls, and structs that take types: a `Box<Item>` with fields, an array and
+loops in loops, calls, methods as values (each method held in a `method<...>` variable and
+called through it, two that take the same in a table a number picks from, and a pointer to
+an array's element given back through one, read and written), and structs that take types:
+a `Box<Item>` with fields, an array and
 methods, used as `Box<int>` and `Box<u32>`), and the fuzzer works out what it prints as it writes it, with 32-bit
 math that wraps as PHI's does. It then builds the program for each system this computer runs
 (32- and 64-bit Linux; macOS on a Mac) and compares. A difference is a bug in the compiler, or in the

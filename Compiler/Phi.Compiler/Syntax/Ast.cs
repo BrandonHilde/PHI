@@ -1051,6 +1051,9 @@ namespace Phi.Compiler.Syntax
 
         /// <summary>Set by the binder when the index must be checked against this many elements.</summary>
         public int? CheckLimit { get; set; }
+
+        /// <summary>Written in parentheses, (table:i): for a method that takes nothing that reads as a call, which an element isn't.</summary>
+        public bool InParens { get; set; }
     }
 
     /// <summary>tasks:i.id   (a field of an indexed struct)</summary>

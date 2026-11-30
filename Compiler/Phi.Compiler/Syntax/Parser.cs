@@ -2524,6 +2524,7 @@ namespace Phi.Compiler.Syntax
             // (Name) may be a call with no arguments, which the binder decides
             if (inner is NameExpr named) named.InParens = true;
             if (inner is MemberExpr member) member.InParens = true;
+            if (inner is IndexExpr element) element.InParens = true;
             return inner;
         }
 
