@@ -976,6 +976,21 @@ ref`, the checking heap (samples/own_heap) answers `Heap.Count`, and `phi fuzz o
 makes refs to its objects and knows what each must show. Not done yet: `as ref` in a
 comparison or a call that's a value (a ref variable is set first), a ref to `self`, and the
 form putting the heap's question in place of the call.
+
+**First use, and what it showed (2026-11-30).** PHI OS's browser: a page's pictures are objects
+its layout owns (`new BrPic pics[atmost 4096]`), and the items and runs that show one hold a
+`ref BrPic`. It built and ran the first time, as a 32-bit PHI OS program and on macOS, drew
+every test page as before and cost nothing that could be measured (PHI OS's FINDINGS has it).
+Refs across a compiled library are tested now (`tests/library_refs`).
+
+It also showed how little of today's code a ref can go into. PHI OS and the libraries have 8
+objects between them (`new T name;`) and more than 400 `new T` into a pointer, freed by hand: the
+DOM's nodes, styles, fonts, the script engine's own. Rule 4 below (a ref is never made from a
+pointer) keeps refs off all of that, because a ref needs an owner PHI manages. So ref spreads
+only as owners become objects. **Not decided (for the user):** leave it so, and move owners to
+objects one subsystem at a time (a tab's page, a socket's TLS link); or let `as ref` take the
+address `new T` gave, asking the heap at that moment whether a block starts there (an error
+if not), which would let a ref refer to what's still freed by hand, and know when it is.
 Memory safety matters to PHI, and this is the piece managed objects left out: one object
 referring to another that it doesn't own. Today that takes a `ptr<T>`, which nothing checks.
 
