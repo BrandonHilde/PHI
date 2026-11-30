@@ -1027,6 +1027,23 @@ never made from an address, so there's still no moment at which PHI has to trust
   today's hand-made structs over (weblib's worker links, fontlib's kerning caches, PHI OS's
   socket TLS link are the first candidates).
 
+**Used in real code (2026-11-30, the user: "use it with real code to make sure its ready"):**
+three structures that were made with `new` into a pointer and freed by hand, now made for refs:
+weblib's workers (`page/worker.phi`: each worker's record, its message and request queues, and the
+page's link back to its record, `Page.worker`), PHI OS's browser connections (`brw/web.phi`: each
+connection's TLS link, copied between kept slots with `Mem.Copy`), and PHI's own `net.web` (the
+same, handed between threads under its lock). The change was mechanical: `ptr<T> x: 0` to `ref T
+x`, `is 0` to `is empty`, `is not 0` to `exists`, `0 as ptr<T>` to `empty`, and no `x is 0;` after
+`free x;`. What it showed:
+- A ref given where a `ptr<T>` is wanted builds, and gives the object's address (0 once it's
+  gone), as an object given there always did. So the TLS library's `ptr<TlsLink>` methods take a
+  ref with no change to them. language.md says so, and that the method mustn't keep it.
+- `addr r` was only a warning, and its suggestion (`as ptr<Link>`) would have read the ref's own
+  two fields as the object: an error now that says to give `r` itself.
+- Nothing else: every pattern (a list of refs in a class variable, a ref field in a struct made by
+  hand, refs given back with `empty`, a ref lent to a struct parameter, `free` through a ref
+  parameter) built and ran the first time, on every system, in PHI OS too.
+
 Memory safety matters to PHI, and this is the piece managed objects left out: one object
 referring to another that it doesn't own. Today that takes a `ptr<T>`, which nothing checks.
 

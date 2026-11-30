@@ -41,7 +41,7 @@ struct.WebReply
 	bln used;
 	bln secure;
 	int connection;
-	ptr<TlsLink> link;
+	ref TlsLink link;           # its TLS, made for this ref: freed by Shut, through any ref to it
 	u32 port;
 	str host: [255];
 	str path: [2047];
@@ -72,7 +72,7 @@ struct.WebKept
 	bln used;
 	bln secure;
 	int connection;
-	ptr<TlsLink> link;
+	ref TlsLink link;
 	u32 port;
 	str host: [255];
 	int since;                  # OS.GetTicks when it was put by
@@ -222,7 +222,7 @@ phi.Web:Library
 	[HangUp]
 		while int i: 0; i < MOST_KEPT; i++;
 			int c: -1;
-			ptr<TlsLink> link: 0;
+			ref TlsLink link;
 			bln found: false;
 			locked pool
 				if kept:i.used
@@ -302,7 +302,7 @@ phi.Web:Library
 			;;
 		;;
 		if r >= 0
-			replies:r.link is 0;
+			replies:r.link is empty;
 			replies:r.connection is -1;
 			replies:r.kept is false;
 			replies:r.understood is false;
@@ -590,12 +590,12 @@ phi.Web:Library
 	# the connection closed, and what TLS had goes back
 	[Hang: ptr<WebReply> w: 0;]
 		call Shut: w.connection w.link;
-		w.link is 0;
+		w.link is empty;
 		w.connection is -1;
 	[end]
 
-	[Shut: int connection: -1; ptr<TlsLink> link: 0;]
-		if link is not 0
+	[Shut: int connection: -1; ref TlsLink link;]
+		if link exists
 			call Secure.Close: link;
 			free link;
 		;;
@@ -639,7 +639,7 @@ phi.Web:Library
 	[Put: ptr<WebReply> w: 0;]
 		int ticks: (OS.GetTicks);
 		int old_connection: -1;
-		ptr<TlsLink> old_link: 0;
+		ref TlsLink old_link;
 		bln dropped: false;
 		locked pool
 			int place: -1;
@@ -668,7 +668,7 @@ phi.Web:Library
 			kept:place.host is w.host;
 			kept:place.since is ticks;
 		;;
-		w.link is 0;
+		w.link is empty;
 		w.connection is -1;
 		if dropped
 			call Shut: old_connection old_link;
@@ -679,7 +679,7 @@ phi.Web:Library
 	[Kept: ptr<WebReply> w: 0;]
 		while true
 			int c: -1;
-			ptr<TlsLink> link: 0;
+			ref TlsLink link;
 			int age: 0;
 			bln found: false;
 			locked pool
@@ -707,8 +707,8 @@ phi.Web:Library
 
 	# whether a kept connection still stands: the server hasn't closed it, and has sent
 	# nothing that nobody asked for
-	[Alive: int c: -1; ptr<TlsLink> link: 0;]
-		if link is 0 return (Tcp.Waiting: c) is 0;
+	[Alive: int c: -1; ref TlsLink link;]
+		if link is empty return (Tcp.Waiting: c) is 0;
 		if not (Secure.Pump: link) return false;
 		if link.session.closed or link.session.failed or not link.session.connected return false;
 	[end: link.session.app_left is 0]

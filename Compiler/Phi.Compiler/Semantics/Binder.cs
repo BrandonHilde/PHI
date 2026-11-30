@@ -6645,6 +6645,15 @@ namespace Phi.Compiler.Semantics
 
                 case AddrExpr addr:
                     BindAddr(addr, scope);
+                    // addr r, written: where the ref is kept, which is never what's meant (a struct
+                    // method's self, SelfArgument, is the one addr of a ref, and doesn't come here)
+                    if (IsRefCell(addr.Operand.Type))
+                    {
+                        string what = Describe(addr.Operand);
+                        Error(addr.Span, $"'{what}' is a ref, and addr {what} would be where the ref is kept, not its object: "
+                            + $"where a ptr<{RefersTo(addr.Operand.Type)!.Name}> is wanted, give {what} itself (its object's address while it's there, 0 once it's gone)");
+                        addr.Type = PhiType.Error;
+                    }
                     break;
 
                 case NewExpr n:

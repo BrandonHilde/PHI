@@ -37,6 +37,7 @@ phi.Test:Kernel
 	top is loose as ref;
 	free root;
 	free (Top);
+	ptr<Node> where: addr top;
 
 	[Use: ref Node n;]
 	[end: n.tag]

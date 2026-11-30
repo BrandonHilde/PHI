@@ -2172,6 +2172,11 @@ child.parent is empty;          # lets go of it
   back none: `return empty;` (or `[end: empty]`), and its caller's ref is empty. A `return;`
   or an `[end]` with nothing after it says the same in such a method, whose header has
   already said what it gives.
+- **Where a `ptr<T>` is wanted** (a method written with pointers, such as `net.tlslink`'s),
+  a ref is given as it is (`call Secure.Pump: conn.link;`): the method gets its object's
+  address while it's there, and 0 once it's gone. As with an object given where a pointer is
+  wanted, nothing stops that method keeping the pointer, so it's for methods that use it during
+  the call. `addr r` is an error: it would be where the ref is kept, not its object.
 - **Anywhere a struct goes:** a field, a variable, an array (`ref Node kids[4];`), a struct
   that takes types (`ref Thing first;` in a `Shelf<Thing>`), a compiled library's methods.
   A struct copied copies its refs (they refer to what they did), and `while each kid in

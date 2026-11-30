@@ -13,5 +13,6 @@
 37:9: error: a ref is made from an object or a class's variable, and 'loose' is a pointer: PHI can't tell whether what it points at is still there. An object can be made for a ref from the start (ref Node top: new Node;), and freed through it
 38:7: error: PHI frees root itself when it goes away; to empty a new field now, write root is empty;
 39:8: error: this call gives a ref Node, which goes in a ref before it's used: ref Node found: (...); and then found where this is
-50:19: error: 'mine' is this method's own, and is gone when the method ends: a ref refers to an object (new Other ...) or to a class's variable
-51:19: error: 'lent' is lent to this method for the call, and a ref may outlive that: take a ref parameter instead ([Keep: Node lent;] with ref before the type), and the caller gives it one
+40:19: error: 'top' is a ref, and addr top would be where the ref is kept, not its object: where a ptr<Node> is wanted, give top itself (its object's address while it's there, 0 once it's gone)
+51:19: error: 'mine' is this method's own, and is gone when the method ends: a ref refers to an object (new Other ...) or to a class's variable
+52:19: error: 'lent' is lent to this method for the call, and a ref may outlive that: take a ref parameter instead ([Keep: Node lent;] with ref before the type), and the caller gives it one
