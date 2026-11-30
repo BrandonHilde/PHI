@@ -15,7 +15,11 @@ namespace Phi.Cli
     /// comparisons, ifs, loops in loops (in a class's own code and in methods), and calls: by
     /// name, through a method value (method&lt;int u32: int&gt; held in a class variable), through
     /// a table of them picked by a number, and of methods that give back a pointer through one
-    /// (an array's element read and written through that pointer). They never do what PHI stops
+    /// (an array's element read and written through that pointer). Names are used again as
+    /// PHI lets them be: a variable declared in a block (int ta: ...) and the same name declared
+    /// in another block that can't see the first, each a variable of its own, a method's result
+    /// reading the one at the method's own level; and one loop's counter declared again by a
+    /// later loop, which shares it. They never do what PHI stops
     /// for: indexes are in range, nothing divides by zero, and a number only changes type
     /// through `as`.
     /// </summary>
@@ -163,6 +167,7 @@ namespace Phi.Cli
             public int Slot;
             public uint Start;          // a class variable's first value
             public bool Own;            // a class variable only the class's own code uses (no method names it)
+            public bool InBlock;        // declared by a statement in a block (int ta: ...), and seen from there to the block's end
         }
 
         sealed class ArrayInfo
@@ -293,7 +298,7 @@ namespace Phi.Cli
                 sb.Append("phi.Fuzz:Program\n{\n");
                 foreach (Box b in Boxes) sb.Append($"\tBox<{(b.Kind == Kind.Int ? "int" : "u32")}> {b.Name};\n");
                 sb.Append("\tPair<int u32> duo;\n\tPair<u32 int> turned;\n");
-                foreach (Variable v in Globals.Where(g => !g.Name.StartsWith("idx") && !g.Name.Contains('.')))
+                foreach (Variable v in Globals.Where(g => !g.Name.StartsWith("idx") && !g.Name.Contains('.') && !g.InBlock))
                     sb.Append($"\t{(v.Kind == Kind.Int ? "int" : "u32")} {v.Name}: {Literal(v.Kind, v.Start, bare: true)};\n");
                 foreach (ArrayInfo a in Arrays) sb.Append($"\t{a.TypeName} {a.Name}[{a.Length}];\n");
                 // methods as values: each held in a variable, tables of them, and one for each array
@@ -619,6 +624,20 @@ namespace Phi.Cli
                 sb.Append(Tabs(depth)).Append(Op == "is" ? $"{Target.Name} is {Value.Print()};\n" : $"{Target.Name}{Op} {Value.Print()};\n");
         }
 
+        /// <summary>int ta: value; in a block: a variable from here to the block's end, and set again each time the statement runs.</summary>
+        sealed class Declare : Stmt
+        {
+            public Variable Target = null!;
+            public Expr Value = null!;
+            public override void Run(Machine m, uint[] frame)
+            {
+                m.Step();
+                (Target.Global ? m.Globals : frame)[Target.Slot] = Value.Value(m, frame);
+            }
+            public override void Print(StringBuilder sb, int depth) =>
+                sb.Append(Tabs(depth)).Append($"{(Target.Kind == Kind.Int ? "int" : "u32")} {Target.Name}: {Value.Print()};\n");
+        }
+
         sealed class Store : Stmt
         {
             public ArrayRef Array = null!;
@@ -793,6 +812,36 @@ namespace Phi.Cli
             Method? method;                              // null in the class's own code
             readonly List<(Variable Counter, int Rounds)> loops = new();   // the loops around, with a constant limit's rounds (0 if it isn't one)
 
+            // names used again. A block is a method's (or the class's) own statements, a branch of an
+            // if or a when, or a loop: blocks[^1] is the one being written. A variable declared in a
+            // block is seen from there to the block's end, in it and the blocks inside it; its name
+            // can be declared again wherever no earlier one of that name is seen. A loop can declare
+            // a counter an earlier loop (not one around it) declared, and shares it.
+            sealed class BlockNode { }
+            readonly List<BlockNode> blocks = new();
+            readonly List<(Variable Variable, BlockNode Block)> declared = new();   // in the method (or class code) being written
+            readonly List<Variable> countersHere = new();
+            static readonly string[] BlockNames = { "ta", "tb", "tc" };     // in methods
+            static readonly string[] ClassBlockNames = { "ca", "cb", "cc" };  // in the class's own code (a method's own can't have a class variable's name)
+
+            List<Variable> Seen() => declared.Where(d => blocks.Contains(d.Block)).Select(d => d.Variable).ToList();
+
+            void StartCode()
+            {
+                blocks.Clear();
+                declared.Clear();
+                countersHere.Clear();
+                blocks.Add(new BlockNode());
+            }
+
+            List<Stmt> Inner(int count, int depth)
+            {
+                blocks.Add(new BlockNode());
+                List<Stmt> made = Block(count, depth);
+                blocks.RemoveAt(blocks.Count - 1);
+                return made;
+            }
+
             static readonly uint[] Interesting =
             {
                 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 15, 16, 31, 32, 60, 100, 127, 128, 255, 256, 641, 1000, 4095, 4096, 65535, 65536,
@@ -834,10 +883,12 @@ namespace Phi.Cli
                 Twin("Tv0", tree.Methods[firstProcedure]);
 
                 method = null;
+                StartCode();
                 tree.Main.AddRange(Block(random.Next(8, 16), depth: 0));
+                blocks.Clear();     // (what's logged at the end names no variable of a block)
 
                 // at the end, everything there is: each class variable, and each array added up
-                tree.Main.Add(new Log { Tag = $"end", Values = tree.Globals.Where(g => !g.Name.StartsWith("idx")).Select(g => (Expr)new Read { Variable = g, Kind = g.Kind }).ToList() });
+                tree.Main.Add(new Log { Tag = $"end", Values = tree.Globals.Where(g => !g.Name.StartsWith("idx") && !g.InBlock).Select(g => (Expr)new Read { Variable = g, Kind = g.Kind }).ToList() });
                 foreach (Box b in tree.Boxes)
                     tree.Main.Add(new Log
                     {
@@ -851,7 +902,7 @@ namespace Phi.Cli
                     });
                 foreach (ArrayInfo a in tree.Arrays)
                 {
-                    Variable sum = tree.Globals.First(g => g.Kind == a.Element && g.Own);
+                    Variable sum = tree.Globals.First(g => g.Kind == a.Element && g.Own && !g.InBlock);
                     Variable counter = NewCounter();
                     var element = new Element { Array = Whole(a), Index = new Read { Variable = counter, Kind = Kind.Int }, Kind = a.Element };
                     var times = new Binary { Op = "*", Kind = a.Element, Left = new Read { Variable = sum, Kind = a.Element }, Right = new Constant { Kind = a.Element, Number = 31 } };
@@ -902,7 +953,11 @@ namespace Phi.Cli
 
             Variable NewCounter()
             {
+                // an earlier loop's counter, declared again: the two loops share it (not a loop around this one's)
+                if (blocks.Count > 0 && Chance(45) && countersHere.Where(c => loops.All(l => l.Counter != c)).ToList() is { Count: > 0 } free)
+                    return Pick(free);
                 var counter = new Variable { Name = $"idx{counters++}", Kind = Kind.Int, Global = method == null };
+                if (blocks.Count > 0) countersHere.Add(counter);
                 if (method == null)
                 {
                     counter.Slot = tree.Globals.Count;
@@ -935,8 +990,12 @@ namespace Phi.Cli
                     Kind kind = Chance(70) ? Kind.Int : Kind.U32;
                     made.Locals.Add(new Variable { Name = $"loc{i}", Kind = kind, Slot = made.Slots++, Start = SomeNumber(kind) });
                 }
+                StartCode();
                 made.Body.AddRange(Block(random.Next(3, 9), depth: 0));
+                // (its result is worked out at the method's own level: of the variables declared in
+                // blocks it sees the ones declared there, whatever a block inside declared before)
                 if (function) made.Result = Expression(Kind.Int, 2);
+                blocks.Clear();
                 method = null;
                 return made;
             }
@@ -956,8 +1015,13 @@ namespace Phi.Cli
                                                   && (!g.Name.StartsWith("idx") || loops.Any(l => l.Counter == g))).ToList();
                 // (in the class's own code, its own variables as often as all the others)
                 if (method == null && Chance(50) && all.Any(g => g.Own)) all = all.Where(g => g.Own).ToList();
+                all.RemoveAll(g => g.InBlock);
                 if (method != null)
                     all.AddRange(method.Parameters.Concat(method.Locals).Where(v => v.Kind == kind && (!v.Name.StartsWith("idx") || loops.Any(l => l.Counter == v))));
+                // (the ones declared in the blocks around, as often as all the others when there are any)
+                List<Variable> seen = Seen().Where(v => v.Kind == kind).ToList();
+                if (seen.Count > 0 && Chance(35)) return seen;
+                all.AddRange(seen);
                 return all;
             }
 
@@ -967,8 +1031,10 @@ namespace Phi.Cli
                 var all = new List<Variable>();
                 if (method == null || !method.Function || method.Changes)
                     all.AddRange(tree.Globals.Where(g => g.Kind == kind && !g.Name.StartsWith("idx") && (!g.Own || method == null)));
+                all.RemoveAll(g => g.InBlock);
                 if (method == null && Chance(50) && all.Any(g => g.Own)) all = all.Where(g => g.Own).ToList();
                 if (method != null) all.AddRange(method.Parameters.Concat(method.Locals).Where(v => v.Kind == kind && !v.Name.StartsWith("idx")));
+                all.AddRange(Seen().Where(v => v.Kind == kind));
                 return all;
             }
 
@@ -1089,6 +1155,28 @@ namespace Phi.Cli
             Stmt Statement(int depth)
             {
                 bool function = method is { Function: true };
+
+                // a variable declared here, by a name no variable seen from here has
+                if (blocks.Count > 0 && Chance(12))
+                {
+                    HashSet<string> taken = Seen().Select(v => v.Name).ToHashSet();
+                    List<string> names = (method == null ? ClassBlockNames : BlockNames).Where(n => !taken.Contains(n)).ToList();
+                    if (names.Count > 0)
+                    {
+                        Kind declaredKind = Chance(70) ? Kind.Int : Kind.U32;
+                        Expr first = Expression(declaredKind, 2);      // (worked out before the name is there to read)
+                        var made = new Variable { Name = Pick(names), Kind = declaredKind, Global = method == null, InBlock = true };
+                        if (method == null)
+                        {
+                            made.Slot = tree.Globals.Count;
+                            tree.Globals.Add(made);
+                        }
+                        else made.Slot = method.Slots++;
+                        declared.Add((made, blocks[^1]));
+                        return new Declare { Target = made, Value = first };
+                    }
+                }
+
                 int roll = random.Next(100);
 
                 if (roll < 14 && depth < 3)
@@ -1107,7 +1195,7 @@ namespace Phi.Cli
                         limit = new Binary { Op = "+", Kind = Kind.Int, Left = low, Right = new Constant { Kind = Kind.Int, Number = 1 } };
                     }
                     loops.Add((counter, rounds));
-                    var loop = new Loop { Counter = counter, Limit = limit, Body = Block(random.Next(1, 5), depth + 1) };
+                    var loop = new Loop { Counter = counter, Limit = limit, Body = Inner(random.Next(1, 5), depth + 1) };
                     if (Chance(20)) loop.Body.Insert(random.Next(loop.Body.Count + 1), new BreakIf { Condition = MakeCondition() });
                     loops.RemoveAt(loops.Count - 1);
                     return loop;
@@ -1125,16 +1213,16 @@ namespace Phi.Cli
                     while (pool.Count > 0)
                     {
                         int take = Math.Min(pool.Count, Chance(70) ? 1 : random.Next(2, 4));
-                        made.Branches.Add((pool.Take(take).ToList(), Block(random.Next(1, 3), depth + 1)));
+                        made.Branches.Add((pool.Take(take).ToList(), Inner(random.Next(1, 3), depth + 1)));
                         pool.RemoveRange(0, take);
                     }
-                    if (Chance(60)) made.Else = Block(random.Next(1, 3), depth + 1);
+                    if (Chance(60)) made.Else = Inner(random.Next(1, 3), depth + 1);
                     return made;
                 }
                 if (roll < 26 && depth < 3)
                 {
-                    var made = new If { Condition = MakeCondition(), Then = Block(random.Next(1, 4), depth + 1) };
-                    if (Chance(40)) made.Else = Block(random.Next(1, 3), depth + 1);
+                    var made = new If { Condition = MakeCondition(), Then = Inner(random.Next(1, 4), depth + 1) };
+                    if (Chance(40)) made.Else = Inner(random.Next(1, 3), depth + 1);
                     return made;
                 }
                 if (roll < 40 && !function)

@@ -1048,6 +1048,35 @@ the block is freed. A `ref` holds the object's address and the count it saw; eac
 the two. No collector, no counting of holders, and nothing changes about when objects are
 freed.
 
+### How it's built (worked out 2026-11-29)
+
+As little new machine code as there can be: a `ref` is made of what PHI already has, by the
+binder, so the three back ends (the generator, the form on x86, the form on ARM) learn one
+small thing between them.
+
+- **A `ref T` is a cell of two fields stored in place,** the address and the count
+  (`ptr<T> at; u32 count;`). So storing, copying (`node is node.parent;`) and comparing
+  (`node is not root`) are a struct's, which every back end has.
+- **The heap answers one question,** `Heap.Count: address` → the count of the block that
+  starts there, 0 if it isn't one that's handed out. A block's `used` field, 1 while handed
+  out today, becomes its count: a number that goes up with every block given out, never 0.
+  It's a method of the heap in PHI, so a project's own heap (`memory/program_heap.phi` beside
+  it, the checking heap) answers for its own blocks.
+- **`x as ref`** makes a cell: `x`'s address, and the heap's count for it. A class's variable
+  stored in place has count 0, which means "always there".
+- **`exists`** is the address not 0, and the count 0 or the heap's count for that address
+  still the same.
+- **A use** (`r.field`, `call r.Method`, `r` given where a struct or a pointer goes) is the
+  address, after that same question; when the answer is no, the error. This is the one new
+  thing a back end learns: a value that's worked out only if a condition holds, and stops
+  with an error of a kind where the source says (`ErrorKind.REF`). `unsafe` leaves the
+  question out.
+- **The count can go round** after 4 billion blocks, and a freed block's old header can be
+  written over by what's put there next: a `ref` to a freed object is found unless the same
+  address holds the heap's mark and the very count the `ref` remembers, which takes both.
+- **Cost as built first:** two words a `ref`, and a call to the heap a use. The form can put
+  the question in place of the call later, and leave it out where it was just asked.
+
 ### What it costs
 
 - A `ref` is two words where a pointer is one.

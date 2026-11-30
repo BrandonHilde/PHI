@@ -420,7 +420,10 @@ from what the optimizer works on (ints and u32s in class variables, parameters a
 arrays by index and through pointers, math and division by every kind of constant, ifs, whens,
 loops in loops, calls, methods as values (each method held in a `method<...>` variable and
 called through it, two that take the same in a table a number picks from, and a pointer to
-an array's element given back through one, read and written), and structs that take types:
+an array's element given back through one, read and written), names used again (a variable
+declared in a block, `int ta: ...`, and the same name declared in another block that can't
+see the first, each a variable of its own; a method's result reading the one at its own
+level; a loop's counter declared again by a later loop, which shares it), and structs that take types:
 a `Box<Item>` with fields, an array and
 methods, used as `Box<int>` and `Box<u32>`), and the fuzzer works out what it prints as it writes it, with 32-bit
 math that wraps as PHI's does. It then builds the program for each system this computer runs

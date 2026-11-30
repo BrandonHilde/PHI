@@ -2416,6 +2416,10 @@ namespace Phi.Compiler.Semantics
         {
             var declaredIn = new Dictionary<string, List<(VariableSymbol Symbol, Block Block)>>();
             var methodLevel = new Block();
+            // the later loops that share a counter with the first loop to declare it: the counter is
+            // in sight inside each of them too
+            var sharedBy = new Dictionary<VariableSymbol, List<Block>>();
+            bool InsideALoopOf(VariableSymbol counter, Block block) => sharedBy.TryGetValue(counter, out var loops) && loops.Any(block.Within);
 
             foreach (var (stmt, block) in CollectBlockDeclarations(body, methodLevel).ToList())
             {
@@ -2429,17 +2433,21 @@ namespace Phi.Compiler.Semantics
 
                 // two loops can each declare the same counter: while int i: 0; ... One after the
                 // other, that is: a loop inside the other's would reset the outer loop's counter, so
-                // that's the error below like any other name declared again in sight of the first
+                // that's the error below like any other name declared again in sight of the first.
+                // (Inside any loop that has the counter, not only the first to declare it: until
+                // 2026-11-29 a loop inside the second of two such loops still took its counter.)
                 if (loopCounters.Contains(decl) && earlier.FirstOrDefault(e => loopCounters.Contains(e.Symbol.Decl)
                         && e.Symbol.Decl.Type.ToString() == decl.Type.ToString() && e.Symbol.Decl.BufferSize == null
-                        && !block.Within(e.Block)).Symbol is VariableSymbol counter)
+                        && !block.Within(e.Block)).Symbol is VariableSymbol counter && !InsideALoopOf(counter, block))
                 {
                     decl.Symbol = counter;
                     counter.NeedsInitCode = true;
+                    if (!sharedBy.TryGetValue(counter, out var loops)) sharedBy[counter] = loops = new();
+                    loops.Add(block);
                     continue;
                 }
 
-                if (earlier.Any(e => block.Within(e.Block)))
+                if (earlier.Any(e => block.Within(e.Block) || InsideALoopOf(e.Symbol, block)))
                 {
                     Error(decl.NameSpan, $"'{decl.Name}' is already declared in {ScopeName(scope)}; a name can be declared again only in a separate block (another branch or loop)");
                     continue;
