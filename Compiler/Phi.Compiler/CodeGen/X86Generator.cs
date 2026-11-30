@@ -1736,8 +1736,13 @@ namespace Phi.Compiler.CodeGen
             // callers keep variables in esi and edi, so a method that changes them (itself, or
             // through anything but a method) saves them first, just below its frame, and gives them
             // back at the end (an interrupt handler has saved every register already)
+            // (one a variable of this method is kept in is changed at the very start, where the
+            // variable is loaded or zeroed, whether or not anything after names it: a parameter
+            // given a register for the calls it's passed on in, which were all written out in
+            // place and never used it, lost the caller's variable. Found 2026-11-30, by imagelib's
+            // lossy WebP on 32-bit Linux with every method the generator's.)
             var saved = bits32 && !m.IsInterruptHandler
-                ? VariableRegisters.Where(r => MayChange(start + bodyText, r)).ToList()
+                ? VariableRegisters.Where(r => MayChange(start + bodyText, r) || inRegisters.Any(kept => kept.Register == r)).ToList()
                 : new List<string>();
             if (hasFrame) EmitFrameSetup();
             foreach (string register in saved) Emit($"push {Whole(register)}                ; the caller's");

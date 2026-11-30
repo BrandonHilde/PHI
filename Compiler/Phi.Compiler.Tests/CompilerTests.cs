@@ -417,6 +417,53 @@ namespace Phi.Compiler.Tests
         }
 
         [Fact]
+        public void ARegisterAMethodKeepsAVariableInIsTheCallersFirst()
+        {
+            // Smooth keeps q in esi and self in edi. Every use of self is a call of Clip, which is
+            // written out in place and never names it: so nothing after the start names edi, and
+            // until 2026-11-30 edi was loaded with self without being saved (the caller's variable
+            // in edi came back as Smooth's self; imagelib's VP8 filters are this shape).
+            CompileResult result = Compile("""
+                use user.math;
+
+                struct.Filter
+                {
+                	int strength;
+
+                	[Clip: int v: 0;]
+                	[end: (Math.Clamp: v (-128) 127)]
+
+                	[Smooth: ptr<u8> q: 0; int step: 0;]
+                		int p1: q:(-2 * step);
+                		int p0: q:(0 - step);
+                		int q0: q:0;
+                		int q1: q:step;
+                		int a: 3 * (q0 - p0) + (Clip: p1 - q1);
+                		int a1: (Clip: (a + 4) >> 3);
+                		q:(0 - step) is ((Clip: p0 + a1) & 255) as u8;
+                		q:0 is ((Clip: q0 - a1) & 255) as u8;
+                	[end]
+                }
+
+                phi.Test:Kernel
+                {
+                	Filter filter;
+                	u8 pixels[16];
+                	call filter.Smooth: (addr pixels:8) 2;
+                }
+                """);
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+            string asm = string.Join("\n", result.Units.Select(u => u.Text)).Replace("\r\n", "\n");
+            int start = asm.IndexOf("M_Filter_Smooth:", StringComparison.Ordinal);
+            Assert.True(start >= 0, "no M_Filter_Smooth in what was written");
+            string method = asm[start..asm.IndexOf("\n    ret", start, StringComparison.Ordinal)];
+            foreach (string register in new[] { "esi", "edi" })
+                if (method.Contains($"mov {register}, [ebp"))
+                    Assert.Contains($"push {register}", method);
+            Assert.Contains("mov edi, [ebp", method);      // (self is still what's kept there: or this tests nothing)
+        }
+
+        [Fact]
         public void ParametersAndLocalsLiveInTheFrame()
         {
             CompileResult result = Compile(Boot("int r: 0;\ncall r is Add: 2 3;\n[Add: int a: 0; int b: 0;]\n int sum: a + b;\n[end: sum]"));
