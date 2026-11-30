@@ -337,11 +337,16 @@ namespace Phi.Cli
         {
             // (which systems it runs on is found by compiling it, which needs its libraries; one
             // that won't build is reported when the test runs)
-            BuildTestLibraries(phiFile);
+            bool libraryBroken = BuildTestLibraries(phiFile) != null;
 
             var modes = new List<Mode?>();
             if (Only is null or Host.PhiOS) modes.AddRange(PhiOsModes(phiFile));
             if (Only != Host.PhiOS && !bench) modes.AddRange(HostModes(phiFile));
+            // (with --target, a program that doesn't build for that system isn't that system's test;
+            // but one whose library didn't build is nobody's until it does: it runs there, and says so)
+            if (libraryBroken && modes.Count == 0 && Only is Host only && only != Host.PhiOS && !bench
+                && HostRunner.CanRun(only, out _) && UserProgramClass.IsMatch(File.ReadAllText(phiFile)))
+                modes.Add(new Mode(only.FlagName(), "", Host: only));
             return modes;
         }
 
