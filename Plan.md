@@ -972,10 +972,10 @@ Every test ends by checking `Heap.used_blocks` is 0, so a leak fails it.
 "How it's built" below says, but for one thing: a use through a ref that's gone is the error
 an empty object's use is (`ErrorKind.EMPTY`, at the line that used it), since `(r.Live)`
 gives 0 for it, so no back end learned anything new. A call that's a statement takes `x as
-ref`, and the checking heap (samples/own_heap) answers `Heap.Count`. Not done yet: `as ref`
-in a comparison or a call that's a value (a ref variable is set first), a ref to `self`,
-`phi fuzz objects` making refs, and the form putting the heap's question in place of the
-call.
+ref`, the checking heap (samples/own_heap) answers `Heap.Count`, and `phi fuzz objects`
+makes refs to its objects and knows what each must show. Not done yet: `as ref` in a
+comparison or a call that's a value (a ref variable is set first), a ref to `self`, and the
+form putting the heap's question in place of the call.
 Memory safety matters to PHI, and this is the piece managed objects left out: one object
 referring to another that it doesn't own. Today that takes a `ptr<T>`, which nothing checks.
 

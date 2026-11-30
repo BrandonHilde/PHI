@@ -29,6 +29,14 @@ namespace Phi.Cli
     /// (samples/own_heap), where a block used after it's freed, or freed twice, stops the
     /// program at that line.
     ///
+    /// A method's own refs (ref Leaf r: g2.one as ref;) refer to objects among all that: set, set
+    /// from each other, emptied, written through, and shown, where what a ref shows is the object
+    /// if it's still there and nothing if it's been freed since. An object is still there exactly
+    /// while something holds it: a variable, a field or an element, down from the class's
+    /// variables and every method's that's running (one declared in a block that has ended is
+    /// its method's until the method ends). So each ref's answer is known at every line, whatever
+    /// the copies, takes, emptyings and shortenings before it did to what it refers to.
+    ///
     /// Left alone, as the compiler refuses it: an object taking what it's inside of. (Another
     /// element of the same array isn't, and is written: `list:0.left takes list:1;`.)
     /// </summary>
@@ -56,7 +64,7 @@ namespace Phi.Cli
 
         // ================================================================ what a program is made of
 
-        enum K { Int, Text, Struct, Obj, List }
+        enum K { Int, Text, Struct, Obj, List, Ref }
 
         /// <summary>
         /// What a variable, a field or an element is: a number, a text that grows, a struct kept in
@@ -74,6 +82,9 @@ namespace Phi.Cli
             public static readonly Ty Int = new() { Kind = K.Int };
             public static readonly Ty Text = new() { Kind = K.Text };
             public static Ty List(Ty elem, int fixedLength = 0, int cap = 0) => new() { Kind = K.List, Elem = elem, Fixed = fixedLength, Cap = cap };
+
+            /// <summary>A ref to an object of a struct: ref Leaf r;</summary>
+            public static Ty Ref(Def to) => new() { Kind = K.Ref, Def = to };
 
             public bool Same(Ty other) =>
                 Kind == other.Kind && Def == other.Def && Fixed == other.Fixed && Cap == other.Cap
@@ -176,6 +187,17 @@ namespace Phi.Cli
                 : other is ObjVal o && (Held == null ? o.Held == null : o.Held != null && Held.Same(o.Held));
         }
 
+        /// <summary>
+        /// A ref: the object it was set to (the very one, not a copy), or none. Whether that
+        /// object is still there is the Maker's to say (Alive): it is while something holds it.
+        /// </summary>
+        sealed class RefVal : Val
+        {
+            public StructVal? To;
+            public override Val Copy() => new RefVal { To = To };
+            public override bool Same(Val other) => other is RefVal o && o.To == To;
+        }
+
         sealed class ListVal : Val
         {
             public List<Val> Items = new();
@@ -218,6 +240,9 @@ namespace Phi.Cli
             public int Indent = 2;
             public List<List<Var>> Blocks = new() { new List<Var>() };
             public int Locals;
+
+            /// <summary>The variables of its blocks that have ended: not named any more, but their objects are the method's until it ends.</summary>
+            public List<Var> Ended = new();
 
             /// <summary>
             /// A method of objects and numbers only: its own objects made and emptied, takes
@@ -373,6 +398,7 @@ namespace Phi.Cli
                     case K.Text: return new TextVal();
                     case K.Struct: return ZeroStruct(ty.Def!);
                     case K.Obj: return new ObjVal { Held = variable ? ZeroStruct(ty.Def!) : null };
+                    case K.Ref: return new RefVal();
                     default:
                         var list = new ListVal();
                         for (int i = 0; i < ty.Fixed; i++) list.Items.Add(Zero(ty.Elem!, variable));
@@ -433,6 +459,11 @@ namespace Phi.Cli
                         if (((ObjVal)value).Held is { } held) PrintStruct(held);
                         else output.Append(" -");
                         break;
+                    case K.Ref:
+                        // (what it refers to, if that's still there: an object freed since is as none)
+                        if (((RefVal)value).To is { } to && Alive(to)) PrintStruct(to);
+                        else output.Append(" -");
+                        break;
                     default:
                         output.Append(" [");
                         foreach (Val item in ((ListVal)value).Items) Print(ty.Elem!, item);
@@ -470,7 +501,7 @@ namespace Phi.Cli
                     case K.Int: Out($"log ' ' {expr};"); break;
                     case K.Text: Out($"log ' \"' {expr} '\"';"); break;
                     case K.Struct: Out($"call Show{ty.Def!.Short}: {expr};"); break;
-                    case K.Obj:
+                    case K.Obj or K.Ref:
                         Out($"if {expr} is empty");
                         Out("\tlog ' -';");
                         Out(";;");
@@ -679,6 +710,7 @@ namespace Phi.Cli
                     case K.Text: return $"str {name}";
                     case K.Struct: return $"{ty.Def!.Name} {name}";
                     case K.Obj: return $"new {ty.Def!.Name} {name}";
+                    case K.Ref: return $"ref {ty.Def!.Name} {name}";
                     default:
                     {
                         string size = ty.Fixed > 0 ? $"[{ty.Fixed}]" : ty.Cap > 0 ? $"[atmost {ty.Cap}]" : "[]";
@@ -1052,10 +1084,118 @@ namespace Phi.Cli
                 Touch();
                 Ops(rng.Next(2, 6));
                 Now.Locals -= Now.Blocks[^1].Count;
+                Now.Ended.AddRange(Now.Blocks[^1]);     // (their objects are freed when the method ends, not here)
                 Now.Blocks.RemoveAt(Now.Blocks.Count - 1);
                 Now.Indent--;
                 Emit(";;");
                 Touch();
+                return true;
+            }
+
+            // ---------------------------------------------------------------- refs
+
+            /// <summary>
+            /// Whether an object is still there: something holds it, down from the class's
+            /// variables or the variables of a method that's running. PHI frees an object when
+            /// what held it lets go (emptied, taken over, copied over, shortened away, its method
+            /// ended), and not before.
+            /// </summary>
+            bool Alive(StructVal wanted)
+            {
+                bool In(Val v)
+                {
+                    switch (v)
+                    {
+                        case StructVal s:
+                            if (s == wanted) return true;
+                            if (s.Entries != null && s.Entries.Any(e => In(e.Key) || In(e.Value))) return true;
+                            return s.F.Any(In);
+                        case ObjVal o: return o.Held != null && In(o.Held);
+                        case ListVal l: return l.Items.Any(In);
+                        default: return false;
+                    }
+                }
+                return globals.Any(g => In(g.Storage))
+                    || frames.Any(f => f.Blocks.Any(b => b.Any(v => In(v.Storage))) || f.Ended.Any(v => In(v.Storage)));
+            }
+
+            /// <summary>An object a ref can be made to: a whole one, named here, that isn't a struct this method was lent.</summary>
+            static bool CanRefer(Place p) => p.Ty.Kind == K.Obj && !(p.Depth == 0 && p.Root.Param);
+
+            /// <summary>A ref declared, set, emptied, written through or shown.</summary>
+            bool OpRef()
+            {
+                List<Place> refs = All().Where(p => p.Ty.Kind == K.Ref && p.Depth == 0 && !p.Root.Param).ToList();
+                int roll = rng.Next(refs.Count == 0 ? 3 : 18);
+                if (roll < 3)
+                {
+                    // ref Leaf r: g2.one as ref;  ref Leaf r: other;  ref Leaf r;
+                    if (Now.Locals >= 14) return false;
+                    // (to an object that's there, more often than to an empty one)
+                    Place? to = (Chance(85) ? Find(p => CanRefer(p) && !p.IsEmpty) : null) ?? Find(CanRefer);
+                    Def d = to?.Ty.Def ?? SomeDef();
+                    Place? like = roll == 1 ? refs.Where(r => r.Ty.Def == d).OrderBy(_ => rng.Next()).FirstOrDefault() : null;
+                    var made = new RefVal();
+                    string value = "";
+                    if (like != null)
+                    {
+                        made.To = ((RefVal)like.Storage).To;
+                        value = $": {like.Text}";
+                    }
+                    else if (to != null && roll != 2)
+                    {
+                        made.To = ((ObjVal)to.Storage).Held;
+                        value = $": {to.Text} as ref";
+                    }
+                    Var v = NewVar(Ty.Ref(d), made);
+                    Emit($"ref {d.Name} {v.Name}{value};");
+                    return true;
+                }
+
+                Place r = Pick(refs);
+                var held = (RefVal)r.Storage;
+                Def of = r.Ty.Def!;
+                if (roll < 7)
+                {
+                    // r is g2.one as ref;
+                    Place? to = (Chance(85) ? Find(p => CanRefer(p) && p.Ty.Def == of && !p.IsEmpty) : null) ?? Find(p => CanRefer(p) && p.Ty.Def == of);
+                    if (to == null) return false;
+                    Emit($"{r.Text} is {to.Text} as ref;");
+                    held.To = ((ObjVal)to.Storage).Held;
+                    return true;
+                }
+                if (roll < 9)
+                {
+                    // r is other;  one ref's into another
+                    Place? other = refs.Where(o => o.Ty.Def == of && o.Storage != r.Storage).OrderBy(_ => rng.Next()).FirstOrDefault();
+                    if (other == null) return false;
+                    Emit($"{r.Text} is {other.Text};");
+                    held.To = ((RefVal)other.Storage).To;
+                    return true;
+                }
+                if (roll < 10)
+                {
+                    Emit($"{r.Text} is empty;");
+                    held.To = null;
+                    return true;
+                }
+                if (roll < 12)
+                {
+                    // written through, when what it refers to is there
+                    if (held.To == null || !Alive(held.To) || of.StampInt == null) return false;
+                    int n = SomeInt();
+                    Emit($"if {r.Text} exists");
+                    Emit($"	{r.Text}.{of.StampInt} is {n};");
+                    Emit(";;");
+                    ((IntVal)held.To.F[of.IndexOf(of.StampInt)]).V = n;
+                    Touch();
+                    return true;
+                }
+                // shown: whether it's there, and all it holds if it is
+                bool there = held.To != null && Alive(held.To);
+                Emit($"log '{r.Text}? ' ({r.Text} exists) ({r.Text} is empty) '\\n';");
+                output.Append($"{r.Text}? {(there ? "10" : "01")}\n");
+                Dump(r.Text, r.Ty, r.Storage);
                 return true;
             }
 
@@ -1518,9 +1658,10 @@ namespace Phi.Cli
                             if (pick < 3 ? OpDeclarePlain() : pick < 5 ? OpInt() : pick < 9 ? OpTake() : OpEmpty()) break;
                             continue;
                         }
-                        int roll = rng.Next(124);
+                        int roll = rng.Next(136);
                         bool did =
-                            roll < 12 ? OpDeclare()
+                            roll >= 124 ? OpRef()
+                            : roll < 12 ? OpDeclare()
                             : roll < 18 ? OpInt()
                             : roll < 28 ? OpText()
                             : roll < 36 ? OpListInPlace()

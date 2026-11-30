@@ -509,6 +509,17 @@ parameters that lend an object to a method, and results that hand one back. Wher
 in a statement can be the same thing, or one inside the other (`list++ list:0`,
 `tree.kids:0 is tree`), they sometimes are.
 
+And refs to those objects (`ref Leaf v13: g1 as ref;`): a method's own refs, set to objects
+anywhere in what it can name (a variable, a field, an element, a map's value), set from each
+other, emptied, written through, and shown. What a ref shows is the object if it's still
+there, and nothing once it's been freed. The fuzzer knows which without knowing anything of
+the heap: an object is there exactly while something holds it, down from the class's
+variables and the variables of every method that's running (those of a block that has ended
+are their method's until it ends). So whatever the copies, takes, emptyings and shortenings
+before it did to the object, each ref's answer at each line is known. With the ref's question
+to the heap taken out (`Live` giving the address whatever the count), the eighth program of
+a run fails: `expected 'v3: -', got 'v3: LineOfLeaf( ['`.
+
 A program is written a statement at a time, and the fuzzer does each statement itself as it
 writes it, on values that are copied whole and owned once. So it knows what the program holds
 at every line, never writes what PHI stops for (an empty object's fields, an index out of
