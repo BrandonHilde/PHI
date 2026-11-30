@@ -219,6 +219,80 @@ goes unnoticed for a long time. Run this way, PHI's own tests and the Code Libra
 one such read in each: a method that freed an array of objects' storage before the objects,
 and a stylesheet's `@import ... supports(...)` that read the tokens of an earlier condition.
 
+## A tree whose nodes know their parent
+
+An object has one owner, so a node can't hold its parent as an object: the parent owns the
+node, not the other way round. What it holds is a `ref`, which refers to an object something
+else owns and knows when that object has gone ([References](language.md#references-ref)).
+
+The shape that works for a tree, a document, a scene: one thing owns every node, in a chain,
+and all the links between nodes are refs. Nodes can then be moved about the tree freely,
+since no link owns anything, and they all go when their owner does.
+
+```phi
+struct.Node
+{
+    int tag;
+    new Node made_before;       # the document's chain: each node owns the one made before it
+    ref Node parent;
+    ref Node first;             # its first child
+    ref Node after;             # the next of its parent's children
+}
+
+struct.Document
+{
+    new Node newest;            # owns every node
+    int count;
+
+    # a new node, which the document owns; found is set to refer to it
+    [Make: int tag; ref Node found;]
+        new Node made;
+        made.tag is tag;
+        made.made_before takes newest;      # the chain so far goes under the new node
+        newest takes made;                  # and the document owns the new node
+        count++;
+        found is newest as ref;
+    [end]
+}
+
+new Document page;
+ref Node root;
+ref Node a;
+call page.Make: 1 root;
+call page.Make: 2 a;
+call Tree.Append: root a;
+
+log a.parent.tag;               # 1
+ref Node walk: root.first;      # the children of the root, one after another
+while walk exists
+    log ' ' walk.tag;
+    walk is walk.after;
+;;
+
+page is empty;                  # every node is freed with it
+log (root exists);              # 0: the refs know
+```
+
+`Append` takes refs, since it keeps them:
+
+```phi
+[Append: ref Node parent; ref Node child;]
+    child.parent is parent;
+    if not parent.first exists
+        parent.first is child;
+        return;
+    ;;
+    ref Node last: parent.first;
+    while last.after exists
+        last is last.after;
+    ;;
+    last.after is child;
+[end]
+```
+
+Nothing here is freed by hand, and a ref kept past its node's life is found out where
+it's used, not somewhere else later. `tests/patterns_refs.phi` is this, run.
+
 ## Returning text from a method
 
 A method whose `[end: ...]` is a `ptr<u8>` gives back text. That can be a place inside

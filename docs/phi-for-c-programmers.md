@@ -33,6 +33,8 @@ wrong thing, or that give an error you might not expect. The full rules are in t
 | C++ `*a = *b` (deep, for owned members) | `a is b;` | Copies values, including the objects `a` owns. Addresses are never shared. |
 | C++ `a = std::move(b)` | `a takes b;` | Hands the object over and leaves `b` empty. |
 | `p == NULL` for an object | `p is empty` | |
+| `Node *parent;` to an object something else owns | `ref Node parent;` | Set with `parent is root as ref;`, used like the object (`parent.tag`). It knows when the object is freed: `parent exists` is false then, and using it is an error at that line. |
+| C++ `std::weak_ptr<Node>` | `ref Node` | The nearest thing in C++: but nothing is counted, and what it refers to is owned by one thing, not shared. |
 | `sizeof(T)` | `sizeof T` | Works with types, structs and variables. |
 | `char c = 'h';` | `chr c: 'h';` | `chr` prints as a character; `u8` prints as a number. `text++ key as chr;` adds a character to text. |
 | `int64_t`, `uint64_t` | `i64`, `u64` | 32-bit kernels and programs. Narrowing to 32 bits needs `as`. |
@@ -143,6 +145,8 @@ from `new`.
 
 **`is` between objects copies; it never makes two names for one object.** After `b is a;`,
 changing `b.x` leaves `a.x` alone, and copying a list copies every node. To move an object
-without copying, use `takes`. To refer to an object without owning it, pass it to a
-method (a struct parameter borrows it) or take a `ptr<T>` with `addr`, which is only good
-while the owner is alive.
+without copying, use `takes`. To refer to an object without owning it: pass it to a
+method (a struct parameter borrows it for the call), or keep a `ref` to it
+(`ref Node parent;`, `parent is root as ref;`), which knows when the object has gone. A
+`ptr<T>` taken with `addr` does the same job with nothing checked, as in C: it's only good
+while the owner is alive, and it's what's left for memory that isn't an object's.

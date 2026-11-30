@@ -1,0 +1,84 @@
+# docs/patterns.md, "A tree whose nodes know their parent": the document owns every node in one
+# chain, and the tree's links are refs.
+struct.Node
+{
+	int tag;
+	new Node made_before;       # the document's chain of every node: each owns the one made before it
+	ref Node parent;
+	ref Node first;             # its first child
+	ref Node after;             # the next of its parent's children
+}
+
+struct.Document
+{
+	new Node newest;            # owns every node
+	int count;
+
+	# a new node, which the document owns; found is set to refer to it
+	[Make: int tag; ref Node found;]
+		new Node made;
+		made.tag is tag;
+		made.made_before takes newest;
+		newest takes made;
+		count++;
+		found is newest as ref;
+	[end]
+}
+
+phi.Test:Kernel
+{
+	new Document page;
+	ref Node root;
+	ref Node a;
+	ref Node b;
+	ref Node c;
+	call page.Make: 1 root;
+	call page.Make: 2 a;
+	call page.Make: 3 b;
+	call page.Make: 4 c;
+	call Tree.Append: root a;
+	call Tree.Append: root b;
+	call Tree.Append: a c;
+
+	log 'count: ' page.count '\n';
+	log 'c is in: ' c.parent.tag ', which is in: ' c.parent.parent.tag '\n';
+	log 'depth of c: ' (Tree.Depth: c) '\n';
+	log 'children of the root:';
+	ref Node walk: root.first;
+	while walk exists
+		log ' ' walk.tag;
+		walk is walk.after;
+	;;
+	log '\n';
+
+	# the document goes, and every node with it: the refs know
+	page is empty;
+	log 'after the page is gone: ' (root exists) ' ' (c exists) '\n';
+}
+
+phi.Tree:Library
+{
+	# child put last among parent's children
+	[Append: ref Node parent; ref Node child;]
+		child.parent is parent;
+		if not parent.first exists
+			parent.first is child;
+			return;
+		;;
+		ref Node last: parent.first;
+		while last.after exists
+			last is last.after;
+		;;
+		last.after is child;
+	[end]
+
+	# how far below the top a node is
+	[Depth: ref Node of;]
+		int depth: 0;
+		ref Node up: of.parent;
+		while up exists
+			depth++;
+			up is up.parent;
+		;;
+	[end: depth]
+}
