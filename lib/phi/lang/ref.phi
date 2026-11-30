@@ -9,6 +9,8 @@
 #   child.parent is empty;              call child.parent.Clear;
 #   walk is walk.parent;                one Ref<Node> copied into another, as any struct is
 #   if walk is not root_ref             two compared, as any two structs are
+#   ref Node made: new Node;            call made.Made: new Node;       an object of nobody's, freed by hand
+#   free made;                          (made.Free), and an error at that line if it says it couldn't
 #
 # A ref doesn't own what it refers to and never frees it. It remembers where the object is
 # and the heap's count for it (Heap.Count: every block the heap hands out gets a count of its
@@ -16,6 +18,11 @@
 # freed it doesn't, whatever is put there next, and the ref is as good as empty: `exists` is
 # false, and using it is the error using an empty object is (ErrorKind.EMPTY, at the line
 # that used it). A count of 0 is for what's always there, a class's variable kept in place.
+#
+# An object can be made for a ref, with nothing owning it: `ref Node n: new Node;`. It's there
+# until it's freed through a ref to it (`free n;`), and every ref to it knows from then on. The
+# heap marks such a block (Heap.Hand: its count's top bit), so `free` through a ref to an object
+# that has an owner is refused, and the owner frees it as it always did.
 
 # (Referred: a name no program's own struct is likely to have, since a struct's name can't be a type it takes)
 struct.Ref<Referred>
@@ -37,6 +44,33 @@ struct.Ref<Referred>
 		spot is object;
 		count is 0;
 	[end]
+
+	# refer to an object `new` has just made for a ref: nobody's, and freed by hand (free r;)
+	[Made: ptr<Referred> object: 0;]
+		spot is object;
+		count is 0;
+		if object is not 0
+			count is (Heap.Hand: object);
+			if count is 0
+				spot is 0;
+			;;
+		;;
+	[end]
+
+	# free r;  frees the object it refers to, if that's one made for a ref and still there, and
+	# lets go of it. 0: done, or there was nothing to free (it refers to nothing); 1: the object
+	# has been freed already; 2: the object has an owner, which frees it; 3: it's a class's own
+	# variable, always there. The compiler makes an error of 1 to 3, at the line that said free.
+	[Free: : int]
+		if spot is 0 return 0;
+		if count is 0 return 3;
+		if (Heap.Count: spot) is not count return 1;
+		if (count & 0x80000000) is 0 return 2;
+		ptr<Referred> object: spot;
+		spot is 0;
+		count is 0;
+		free object;
+	[end: 0]
 
 	# refer to nothing
 	[Clear]

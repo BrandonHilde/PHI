@@ -1843,6 +1843,19 @@ namespace Phi.Compiler.Semantics
             if (assign.Value is EmptyExpr)
                 return RefCall(cell, "Clear", null, assign.Span, scope, classLevel: false);
             StructSymbol wanted = RefersTo(cell.Type)!;
+            // r is new Node;  an object made for the ref: nobody's, there until it's freed through a ref (free r;)
+            if (assign.Value is NewExpr fresh)
+            {
+                BindExpr(fresh, scope);
+                if (fresh.Type.IsError) return assign;
+                if (fresh.Count != null)
+                    Error(fresh.Span, $"'{Describe(cell)}' is a {cell.Type}, which refers to one {wanted.Name}, and this makes an array of them: a ptr<{wanted.Name}> holds an array from new");
+                else if (fresh.Type is not { IsPointer: true, Pointee: { IsStruct: true } made1 } || made1.Struct != wanted)
+                    Error(fresh.Span, $"'{Describe(cell)}' is a {cell.Type}, and this makes {A(fresh.Type.Pointee ?? fresh.Type)}: new {wanted.Name} makes what it refers to");
+                else
+                    return RefCall(cell, "Made", fresh, assign.Span, scope, classLevel: false);
+                return assign;
+            }
             if (assign.Value is not CastExpr { TargetType.Name: "ref" } made)
             {
                 // parent is root;  would copy an object, and a ref holds none: 'as ref' says it refers
@@ -1879,7 +1892,8 @@ namespace Phi.Compiler.Semantics
             }
             if (of.Type.IsPointer)
             {
-                Error(of.Span, $"a ref is made from an object or a class's variable, and '{Describe(of)}' is a pointer: PHI can't tell whether what it points at is still there");
+                Error(of.Span, $"a ref is made from an object or a class's variable, and '{Describe(of)}' is a pointer: PHI can't tell whether what it points at is still there. "
+                    + $"An object can be made for a ref from the start ({cell.Type} {Describe(cell).Split('.')[^1]}: new {wanted.Name};), and freed through it");
                 return assign;
             }
 
@@ -1968,6 +1982,45 @@ namespace Phi.Compiler.Semantics
                 call.Arguments[k] = new NameExpr { Name = name, Span = made.Span };
             }
             return first;
+        }
+
+        /// <summary>
+        /// free r;  where r is a ref: what's asked of the ref ((r.Free): it frees its object if
+        /// that's one made for a ref, `ref Node r: new Node;`, and still there), and an error at
+        /// this line for each way it can't be: freed already, an owner's to free, or a class's
+        /// own variable. Null when what's freed isn't a ref.
+        /// </summary>
+        List<Stmt>? RefFree(FreeStmt free, Scope scope)
+        {
+            // (a call isn't bound twice: free of a call's ref says to store it first, where free is bound)
+            if (HasCall(free.Pointer)) return null;
+            BindExpr(free.Pointer, scope);
+            if (free.Pointer.Type.IsError || !IsRefCell(free.Pointer.Type)) return null;
+            Span at = free.Span;
+            string what = Describe(free.Pointer);
+            string name = $"ref#free#{structCalls++}";
+            var asked = new VarDecl { Type = new TypeRef { Name = "int", Span = at }, Name = name, NameSpan = at, Span = at };
+            asked.Values.Add(new MemberExpr { Target = free.Pointer, Member = "Free", MemberSpan = at, Span = at, InParens = true, OfRef = true });
+            DeclareHidden(asked, scope);
+            Stmt Refused(int answer, string why)
+            {
+                var refused = new IfStmt
+                {
+                    Condition = new BinaryExpr { Op = BinaryOp.Equal, Left = new NameExpr { Name = name, Span = at }, Right = new NumberExpr { Value = answer, Span = at }, Span = at },
+                    Span = at,
+                };
+                var thrown = new ThrowStmt { Span = at };
+                thrown.Values.Add(new StringExpr { Value = why, Span = at });
+                refused.Then.Add(thrown);
+                return refused;
+            }
+            return new List<Stmt>
+            {
+                asked,
+                Refused(1, $"the object '{what}' referred to has been freed already"),
+                Refused(2, $"'{what}' refers to an object that has an owner, which frees it: only an object made for a ref (ref T r: new T;) is freed through one"),
+                Refused(3, $"'{what}' refers to a class's own variable, which is always there and can't be freed"),
+            };
         }
 
         /// <summary>
@@ -3635,6 +3688,12 @@ namespace Phi.Compiler.Semantics
                     body[i] = now;
                     body.InsertRange(i, first);     // (each bound in its turn, then the statement)
                 }
+                // free r;  with r a ref: the ref's own Free, and an error here if it says it couldn't
+                if (body[i] is FreeStmt throughRef && RefFree(throughRef, scope) is List<Stmt> steps)
+                {
+                    body.RemoveAt(i);
+                    body.InsertRange(i, steps);     // (each bound in its turn)
+                }
                 // call Adopt: child as ref root as ref;  a ref made for each, just before the call
                 if (body[i] is CallStmt withRefs && RefArgumentsFirst(withRefs, scope) is List<Stmt> refsFirst)
                     body.InsertRange(i, refsFirst);     // (each bound in its turn, then the call)
@@ -3814,7 +3873,11 @@ namespace Phi.Compiler.Semantics
 
                 case FreeStmt f:
                     BindExpr(f.Pointer, scope);
-                    if (f.Pointer.Type.IsObject)
+                    // (a ref by its name went to the ref's own Free before this: see RefFree)
+                    if (IsRefCell(f.Pointer.Type) && saidStoreFirst.Contains(f.Pointer)) { }      // (said already)
+                    else if (IsRefCell(f.Pointer.Type))
+                        Error(f.Pointer.Span, $"free takes a ref by its name: store this one first (ref {RefersTo(f.Pointer.Type)!.Name} found: ...;) and free that");
+                    else if (f.Pointer.Type.IsObject)
                         Error(f.Pointer.Span, $"PHI frees {Describe(f.Pointer)} itself when it goes away; to empty a new field now, write {Describe(f.Pointer)} is empty;");
                     else if (!f.Pointer.Type.IsError && !f.Pointer.Type.IsNumeric)
                         Error(f.Pointer.Span, $"free needs a pointer from new, not a {f.Pointer.Type}");
@@ -6187,9 +6250,11 @@ namespace Phi.Compiler.Semantics
         /// </summary>
         /// <summary>A ref where there's no heap to ask (16-bit code): lang/ref.phi's own call of Heap.Count is what isn't there.</summary>
         string? RefElsewhere(string name, Scope scope) =>
-            name == "Heap.Count" && scope.Unit is UnitKind.Boot or UnitKind.Os
+            name is not ("Heap.Count" or "Heap.Hand") ? null
+            : scope.Unit is UnitKind.Boot or UnitKind.Os
                 ? "a ref asks the heap whether its object is still there, and 16-bit code has no heap: a ref needs 32-bit code (a Kernel or a Program)"
-                : null;
+            // (a project's own heap, memory/program_heap.phi beside it: PHI's own answers both)
+            : $"a ref asks the heap about its object ({name}), and this program's heap has no {name[5..]}: a heap of a project's own answers Count and Hand as PHI's does (lib/phi/memory/program_heap.phi)";
 
         string? FloatLibraryElsewhere(string name, Scope scope) =>
             name.StartsWith("Float.") && scope.Unit is UnitKind.Boot or UnitKind.Os
@@ -6371,6 +6436,8 @@ namespace Phi.Compiler.Semantics
                 Error(expr.Span, expr.Type.Struct?.Decl.IsForeign == true
                     // (a struct of C's, made by a method of the program's own: a plain variable is where it goes)
                     ? $"this call gives a {expr.Type}, which goes in a variable before it's used: {expr.Type} made: (...); and then made where this is"
+                    : IsRefCell(expr.Type)
+                    ? $"this call gives a {expr.Type}, which goes in a ref before it's used: {expr.Type} found: (...); and then found where this is"
                     : $"this call returns a new {expr.Type}; store it first, like call x is ...; or new {expr.Type} x: (...);");
         }
 

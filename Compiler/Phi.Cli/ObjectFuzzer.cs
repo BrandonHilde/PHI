@@ -214,6 +214,7 @@ namespace Phi.Cli
             public bool Global;
             public bool Param;
             public int Frozen;      // a class variable a method was lent part of: the method doesn't name it
+            public bool Keeper;     // a ref an object was made for (ref Leaf r: new Leaf;): it's never set to anything else, so the object can be freed through it when its block ends
         }
 
         /// <summary>Something a statement can name: a variable, or a field or an element reached from one.</summary>
@@ -261,6 +262,9 @@ namespace Phi.Cli
             readonly Def tag, leaf, twig, tree, shelf;
             readonly List<Var> globals = new();
             readonly Stack<Frame> frames = new();
+
+            /// <summary>The objects made for a ref (ref Leaf r: new Leaf;) that haven't been freed: nothing owns one, and it's there until `free` through a ref to it.</summary>
+            readonly HashSet<StructVal> byHand = new(ReferenceEqualityComparer.Instance);
             readonly List<string> methods = new();
             readonly StringBuilder output = new();
             List<Place>? places;
@@ -1102,6 +1106,7 @@ namespace Phi.Cli
                 Now.Blocks.Add(new List<Var>());
                 Touch();
                 Ops(rng.Next(2, 6));
+                FreeKeepers(Now.Blocks[^1]);
                 Now.Locals -= Now.Blocks[^1].Count;
                 Now.Ended.AddRange(Now.Blocks[^1]);     // (their objects are freed when the method ends, not here)
                 Now.Blocks.RemoveAt(Now.Blocks.Count - 1);
@@ -1135,17 +1140,70 @@ namespace Phi.Cli
                     }
                 }
                 return globals.Any(g => In(g.Storage))
-                    || frames.Any(f => f.Blocks.Any(b => b.Any(v => In(v.Storage))) || f.Ended.Any(v => In(v.Storage)));
+                    || frames.Any(f => f.Blocks.Any(b => b.Any(v => In(v.Storage))) || f.Ended.Any(v => In(v.Storage)))
+                    || byHand.Any(In);
             }
 
             /// <summary>An object a ref can be made to: a whole one, named here, that isn't a struct this method was lent.</summary>
             static bool CanRefer(Place p) => p.Ty.Kind == K.Obj && !(p.Depth == 0 && p.Root.Param);
 
-            /// <summary>A ref declared, set, emptied, written through or shown.</summary>
+            /// <summary>
+            /// The objects made for the refs of a block that's ending, freed through them: nothing
+            /// else would free one, and the program's last line says nothing was left behind.
+            /// </summary>
+            void FreeKeepers(List<Var> block)
+            {
+                foreach (Var v in block)
+                {
+                    if (!v.Keeper || v.Storage is not RefVal { To: StructVal made } kept || !byHand.Contains(made)) continue;
+                    Emit($"free {v.Name};");
+                    byHand.Remove(made);
+                    kept.To = null;
+                }
+            }
+
+            /// <summary>A ref declared, set, emptied, written through or shown; an object made for one, and freed through one.</summary>
             bool OpRef()
             {
                 List<Place> refs = All().Where(p => p.Ty.Kind == K.Ref && p.Depth == 0 && !p.Root.Param).ToList();
-                int roll = rng.Next(refs.Count == 0 ? 3 : 18);
+                int roll = rng.Next(refs.Count == 0 ? 4 : 22);
+                if (roll == (refs.Count == 0 ? 3 : 18))
+                {
+                    // ref Leaf r: new Leaf;  (or declared, then r is new Leaf;): an object of nobody's
+                    if (Now.Locals >= 14) return false;
+                    Def d = SomeDef();
+                    if (d.IsMap) return false;
+                    StructVal fresh = ZeroStruct(d);
+                    Var keeper = NewVar(Ty.Ref(d), new RefVal { To = fresh });
+                    keeper.Keeper = true;
+                    byHand.Add(fresh);
+                    if (Chance(50)) Emit($"ref {d.Name} {keeper.Name}: new {d.Name};");
+                    else
+                    {
+                        Emit($"ref {d.Name} {keeper.Name};");
+                        Emit($"{keeper.Name} is new {d.Name};");
+                    }
+                    return true;
+                }
+                if (roll > 18)
+                {
+                    // free r;  through any ref to an object made for one that's still there (every
+                    // ref to it knows), or through one that refers to nothing (which does nothing)
+                    Place f = Pick(refs);
+                    var through = (RefVal)f.Storage;
+                    if (through.To == null)
+                    {
+                        if (!Chance(25)) return false;
+                        Emit($"free {f.Text};");
+                        return true;
+                    }
+                    if (!byHand.Contains(through.To)) return false;
+                    Emit($"free {f.Text};");
+                    byHand.Remove(through.To);
+                    through.To = null;
+                    Touch();
+                    return true;
+                }
                 if (roll < 3)
                 {
                     // ref Leaf r: g2.one as ref;  ref Leaf r: other;  ref Leaf r;
@@ -1174,6 +1232,8 @@ namespace Phi.Cli
                 Place r = Pick(refs);
                 var held = (RefVal)r.Storage;
                 Def of = r.Ty.Def!;
+                // (the ref an object was made for goes on referring to it)
+                if (roll < 10 && r.Root.Keeper) return false;
                 if (roll < 7)
                 {
                     // r is g2.one as ref;
@@ -1620,6 +1680,7 @@ namespace Phi.Cli
                     if (i == leaves) Emit($"if {count.Name} is {((IntVal)count.Storage).V + 1} return;");
                     Ops(1);
                 }
+                FreeKeepers(frame.Blocks[0]);
                 foreach (Var v in frame.Blocks[0].Where(v => !v.Param && v != count).ToList())
                     if (!frame.Plain && Chance(60)) Dump(v);
 
@@ -1755,6 +1816,7 @@ namespace Phi.Cli
                 foreach (string line in reset) Emit(line);
                 Ops(int.MaxValue);
                 Touch();
+                FreeKeepers(work.Blocks[0]);
                 foreach (Var v in work.Blocks[0]) Dump(v);
                 foreach (Var g in globals) Dump(g);
                 frames.Pop();

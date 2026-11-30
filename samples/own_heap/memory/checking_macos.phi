@@ -38,6 +38,10 @@ phi.Heap:MacOS
 	[Count: ptr<u8> address: 0;]
 	[end: (CheckingLive.CountOf: address)]
 
+	# marks a block as one that's freed by hand, through a ref (lang/ref.phi)
+	[Hand: ptr<u8> address: 0;]
+	[end: (CheckingLive.Hand: address)]
+
 	[Free: ptr<u8> address: 0;]
 		if address is 0 return;
 		call CheckingLive.Remove: address;

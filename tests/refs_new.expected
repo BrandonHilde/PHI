@@ -1,0 +1,14 @@
+in the class: 0 0
+from a method: 5 1
+and freed: 0
+made: 1 7 blocks 1
+owns one: 4 blocks 3
+freed: 0 0 0 blocks 1
+freeing what refers to nothing: fine
+again: the object 'r' referred to has been freed already
+an owned one: 'r' refers to an object that has an owner, which frees it: only an object made for a ref (ref T r: new T;) is freed through one
+still there: 4
+a class variable: 'r' refers to a class's own variable, which is always there and can't be freed
+more: 9 5 0 blocks 4
+all freed: 0 blocks 1
+used after free: 1

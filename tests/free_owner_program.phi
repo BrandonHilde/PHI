@@ -1,0 +1,25 @@
+# free p;  of a struct from new that owns objects: what it owns goes with it, on every system
+# (macOS said it couldn't build this until 1.1: the shared code path had no free with an owner)
+struct.Node
+{
+	int tag;
+	new Node next;
+}
+phi.FreeOwner:Program
+{
+	call Try;
+	exit 0;
+
+	[Try]
+		int before: Heap.used_blocks;
+		ptr<Node> p: new Node;
+		p.tag is 3;
+		new Node kid: 4;
+		p.next is kid;
+		log p.next.tag ' blocks ' Heap.used_blocks - before '\n';
+		free p;
+		log 'after free: ' Heap.used_blocks - before '\n';
+		kid is empty;
+		log 'after kid goes: ' Heap.used_blocks - before '\n';
+	[end]
+}

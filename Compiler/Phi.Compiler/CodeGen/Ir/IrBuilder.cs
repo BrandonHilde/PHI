@@ -1416,6 +1416,13 @@ namespace Phi.Compiler.CodeGen.Ir
                     Call(releaser, new List<Expr> { free.Pointer }, wantResult: false);
                     return;
 
+                // free p;  where p points at a struct that owns objects: they go with it, as an
+                // object's do when its owner lets go (the routine that frees one of that struct)
+                case FreeStmt { Owner: StructSymbol owner } free:
+                    Mark(free);
+                    Emit(new ObjCallI { Kind = "free", Struct = owner, Arg = InReg(Value(free.Pointer), Addr) });
+                    return;
+
                 case CallStmt { Resolved: RawBlockDecl raw } rc:
                     Need(rc.Arguments.Count == 0 && rc.CalleeTarget == null, "an assembly block given arguments");
                     Mark(rc);

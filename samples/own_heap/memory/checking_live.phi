@@ -28,8 +28,9 @@ phi.CheckingLive:Library
 			if (taken + 1) * 2 > room
 				call Grow;
 			;;
+			# (below 2 billion: a count's top bit says the block is freed by hand, see Hand)
 			handed++;
-			if handed is 0
+			if handed is 0 or (handed & 0x80000000) is not 0
 				handed is 1;
 			;;
 			call Put: (address as u64) handed;
@@ -54,6 +55,20 @@ phi.CheckingLive:Library
 		locked live_lock
 			int slot: (Find: (address as u64));
 			if slot exists
+				count is counts:slot;
+			;;
+		;;
+	[end: count]
+
+	# the block at this address is one that's freed by hand, through a ref: its count from now
+	# on, with the top bit set (0 when there's no block there)
+	[Hand: ptr<u8> address: 0;]
+		u32 count: 0;
+		if room is 0 or address is 0 return 0;
+		locked live_lock
+			int slot: (Find: (address as u64));
+			if slot exists
+				counts:slot is counts:slot | 0x80000000;
 				count is counts:slot;
 			;;
 		;;

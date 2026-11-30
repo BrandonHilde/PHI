@@ -2108,8 +2108,8 @@ Objects that PHI allocates need a heap, so they're in 32-bit kernels and user pr
 
 An object has one owner, so two things can't both hold it. A `ref` is how one refers to an
 object that something else owns: a node's parent, the window that has the focus, the item a
-list's cursor is on. It doesn't own the object and never frees it, and it knows when the
-object has gone.
+list's cursor is on. It doesn't own the object, nothing is freed because a ref goes away,
+and it knows when the object has gone.
 
 ```phi
 struct.Node
@@ -2158,8 +2158,10 @@ child.parent is empty;          # lets go of it
 - **A ref refers to a whole object or to a class's variable:** a `new` variable or field, an
   element of an array of objects, or a struct that a class keeps in place (which is always
   there). Not to a method's own struct (gone when the method ends), not to a struct inside
-  another, not to what a pointer points at (PHI can't tell whether that's still there), and
-  not to a struct a method was lent (see the next point). Each is an error that says why.
+  another, not to what a pointer points at (PHI can't tell whether that's still there: an
+  object that would have been a pointer's is [made for a ref](#an-object-made-for-a-ref)
+  instead), and not to a struct a method was lent (see the next point). Each is an error
+  that says why.
 - **A method that keeps a reference takes a `ref` parameter:** `[Adopt: ref Node child; ref
   Node parent;]`, called with refs or with `call Adopt: child as ref root as ref;`. A plain
   struct parameter is lent for the call and can't be made a ref
@@ -2181,13 +2183,56 @@ child.parent is empty;          # lets go of it
   to a whole object that's there, or to nothing. `ptr<T>` is still what device memory, raw
   bytes and calling C are written with.
 
+### An object made for a ref
+
+Some objects have no one owner to put them in: a graph's nodes, what a cache holds, anything
+that lives until the program says it's done with it. That was a pointer's work (`ptr<Node>
+p: new Node;`, and `free p;`), which nothing checks. `new` in a ref makes such an object
+with a ref to it, and every use is checked:
+
+```phi
+ref Node n: new Node;           # an object nothing owns, and the ref to it
+n.tag is 7;
+ref Node also: n;               # more refs to it, as to any object
+
+free n;                         # freed here, through any ref to it
+if also exists                  # false: every ref to it knows
+    ...
+;;
+log also.tag;                   # the error using an empty object is, at this line
+```
+
+- **It's there until it's freed through a ref**, not until a method ends or a ref goes away.
+  One that's never freed stays as long as the program runs, as a pointer's does; what a
+  pointer's can do and this can't is be used after it's freed.
+- **`free` takes a ref by its name** (a variable, a field, an element: `free node.other;`),
+  and that ref is empty after it. What the object owns (its `new` fields and arrays) is
+  freed with it.
+- **`free` of a ref that refers to nothing does nothing.** Of one whose object has been
+  freed, it's an error at that line that `throws` catches (`the object 'n' referred to has
+  been freed already`), so freeing twice is found, not done.
+- **Only an object made for a ref is freed through one.** `free` of a ref to an object that
+  has an owner (`r is child as ref;`) is an error at that line, and the object is still
+  there: its owner frees it. A ref to a class's variable is the same.
+- **A ref set again lets go and frees nothing:** `n is new Node;` makes another, and the
+  first is still there for the refs that have it (and is never freed if none do).
+- **A method can make one and give back the ref:** `[Add: int tag: 0; : ref Node]` with
+  `ref Node n: new Node;` and `[end: n]`.
+- **One object.** `new Node[8]` is an array for a pointer, and a ref refers to one `Node`:
+  a ref takes `new` of the struct it refers to, and anything else is an error.
+- **Two threads** that share one share it as they share anything: a `free` on one while
+  another is in the middle of using the object is the program's to keep apart (a `lock`).
+
 **How it works, and what it costs.** A ref is two fields kept in place: where the object is,
 and the count the heap gave that object when it handed it out (every block gets one of its
 own). Using the ref asks the heap whether that count is still at that address
 (`Heap.Count`); once the object is freed it isn't, even when another object is put there.
 So a ref is 8 bytes in 32-bit code and 16 in 64-bit, and each use through one calls the
 heap, which `unsafe` skips. Nothing is counted and nothing is collected: objects are freed
-exactly when they were before. A program with a ref gets `lang.ref` without a `use`.
+exactly when they were before. An object made for a ref is marked in the heap as one that's
+freed by hand (`Heap.Hand`: the top bit of its count), which is how `free` through a ref
+tells it from an object that has an owner. A program with a ref gets `lang.ref` without a
+`use`.
 
 **Limits.**
 - `as ref` is written where a ref is set (`r is x as ref;`, or a declaration) or given to a
@@ -2199,12 +2244,14 @@ exactly when they were before. A program with a ref gets `lang.ref` without a `u
   (`child.parent.tag`). Where PHI can't follow one that way (a `var`), parentheses say it:
   `(kid).tag`.
 - Refs need a heap to ask, so they're in 32-bit kernels and programs, not 16-bit code.
-- A project's own heap (`memory/program_heap.phi` beside it) has to answer `Heap.Count` for
-  its blocks, as PHI's does, for a program with refs to build on it. `samples/own_heap`, the
-  checking heap, does (its counts are kept apart from its blocks, whose pages can't be read
-  once they're freed).
-- A count goes round after 4 billion blocks: a ref kept that long could take a later object
+- A project's own heap (`memory/program_heap.phi` beside it) has to answer `Heap.Count` and
+  `Heap.Hand` for its blocks, as PHI's does, for a program with refs to build on it (the
+  error says which is missing). `samples/own_heap`, the checking heap, does (its counts are
+  kept apart from its blocks, whose pages can't be read once they're freed).
+- A count goes round after 2 billion blocks: a ref kept that long could take a later object
   at the same address for its own.
+- A ref field can't be given its object where the struct declares it (`ref Node up: new
+  Node;` in a struct): it's set where the struct is filled in.
 
 ## Memory (32-bit kernels)
 

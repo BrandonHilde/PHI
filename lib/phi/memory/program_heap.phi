@@ -107,7 +107,7 @@ phi.Heap:Program
 				kept_blocks--;
 				b:0.used is USED;
 				handed++;
-				if handed is 0
+				if handed is 0 or (handed & 0x80000000) is not 0
 					handed is 1;
 				;;
 				b:0.bin is handed;
@@ -159,8 +159,9 @@ phi.Heap:Program
 
 		b:0.used is USED;
 		# its count, kept where a free block keeps its list (a block handed out is on none)
+		# (below 2 billion: a count's top bit says the block is freed by hand, see Hand)
 		handed++;
-		if handed is 0
+		if handed is 0 or (handed & 0x80000000) is not 0
 			handed is 1;
 		;;
 		b:0.bin is handed;
@@ -228,6 +229,22 @@ phi.Heap:Program
 		if address >= heap_start + HEADER and address < heap_end
 			ptr<HeapBlock> b: address - HEADER;
 			if b:0.magic is HEAP_MAGIC and b:0.used is USED
+				count is b:0.bin;
+			;;
+		;;
+	[end: count]
+
+	# Marks the block handed out at this address as one that's freed by hand, through a ref
+	# (`ref T r: new T;`, then `free r;`), and gives its count as it is from then on: with the
+	# top bit set, which no other block's count has. 0 when there's no block there. A ref made
+	# from an object PHI manages has a count without the bit, and `free` through it is refused:
+	# its owner frees it.
+	[Hand: ptr<u8> address: 0;]
+		u32 count: 0;
+		if address >= heap_start + HEADER and address < heap_end
+			ptr<HeapBlock> b: address - HEADER;
+			if b:0.magic is HEAP_MAGIC and b:0.used is USED
+				b:0.bin is b:0.bin | 0x80000000;
 				count is b:0.bin;
 			;;
 		;;

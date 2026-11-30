@@ -1,0 +1,91 @@
+# ref: an object made for a ref (ref Node a: new Node;), which nothing owns and is freed by hand
+# through a ref to it (free a;): every ref to it knows; freeing it twice, freeing an object that
+# has an owner and freeing a class's variable are errors at the line that said free
+struct.Leaf
+{
+	int id;
+}
+struct.Node
+{
+	int tag;
+	new Node next;
+	ref Node up;
+}
+phi.RefsNew:Program
+{
+	Leaf fixed;
+	# in a class's own code too
+	ref Node top: new Node;
+	top.tag is 3;
+	ref Node top_too: top;
+	free top;
+	log 'in the class: ' (top exists) ' ' (top_too exists) '\n';
+	# made by a method, which gives back the ref to it
+	ref Node given: (Fresh: 5);
+	log 'from a method: ' given.tag ' ' (given exists) '\n';
+	free given;
+	log 'and freed: ' (given exists) '\n';
+	call Try;
+	exit 0;
+
+	[Fresh: int tag: 0; : ref Node]
+		ref Node n: new Node;
+		n.tag is tag;
+	[end: n]
+
+	[Try]
+		int before: Heap.used_blocks;
+		ref Node a: new Node;
+		a.tag is 7;
+		ref Node also: a;
+		log 'made: ' (a exists) ' ' also.tag ' blocks ' Heap.used_blocks - before '\n';
+		new Node kid: 4;
+		a.next is kid;
+		ref Node inner: a.next as ref;
+		log 'owns one: ' a.next.tag ' blocks ' Heap.used_blocks - before '\n';
+		free a;
+		log 'freed: ' (a exists) ' ' (also exists) ' ' (inner exists) ' blocks ' Heap.used_blocks - before '\n';
+		free a;
+		log 'freeing what refers to nothing: fine\n';
+		if call Again: also throws err
+			log 'again: ' err.text '\n';
+		;;
+		ref Node owned: kid as ref;
+		if call Again: owned throws err2
+			log 'an owned one: ' err2.text '\n';
+		;;
+		log 'still there: ' kid.tag '\n';
+		ref Leaf always: fixed as ref;
+		if call Fixed: always throws err3
+			log 'a class variable: ' err3.text '\n';
+		;;
+		# set again; a field; an array of refs
+		a is new Node;
+		a.up is new Node;
+		a.up.tag is 9;
+		ref Node many[3];
+		many:1 is new Node;
+		many:1.tag is 5;
+		log 'more: ' a.up.tag ' ' many:1.tag ' ' (many:0 exists) ' blocks ' Heap.used_blocks - before '\n';
+		free a.up;
+		free many:1;
+		free a;
+		log 'all freed: ' (many:1 exists) ' blocks ' Heap.used_blocks - before '\n';
+		if call Use: also throws err4
+			log 'used after free: ' (err4.kind is ErrorKind.EMPTY) '\n';
+		;;
+	[end]
+
+	[Again: ref Node r;]
+		free r;
+	[end]
+
+	[Fixed: ref Leaf r;]
+		free r;
+	[end]
+
+	[Use: ref Node r;]
+		int t: r.tag;
+		log 'never ' t '\n';
+	[end]
+}

@@ -31,6 +31,12 @@ phi.Test:Kernel
 	call Keep: root;
 	call Use: top as ref;
 	top is (Make);
+	top is new Other;
+	top is new Node[3];
+	ptr<Node> loose: new Node;
+	top is loose as ref;
+	free root;
+	free (Top);
 
 	[Use: ref Node n;]
 	[end: n.tag]
@@ -44,4 +50,7 @@ phi.Test:Kernel
 		ref Other kept: mine as ref;
 		child.parent is lent as ref;
 	[end]
+
+	[Top: : ref Node]
+	[end: top]
 }

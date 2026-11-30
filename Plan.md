@@ -1003,6 +1003,30 @@ only as owners become objects. **Not decided (for the user):** leave it so, and 
 objects one subsystem at a time (a tab's page, a socket's TLS link); or let `as ref` take the
 address `new T` gave, asking the heap at that moment whether a block starts there (an error
 if not), which would let a ref refer to what's still freed by hand, and know when it is.
+**Decided and built 2026-11-30 (the user: "Is there a way to pass a pointer without this
+issue?", then "Ill go with your recommendations. Start on it now"):** neither. Rule 4 stays,
+and an object that would have been a pointer's is made for a ref from the start: `ref Node n:
+new Node;` (or `n is new Node;`), freed with `free n;` through any ref to it. A ref is still
+never made from an address, so there's still no moment at which PHI has to trust one.
+- `Ref<T>.Made` takes what `new T` gave and asks the heap to mark the block as freed by hand
+  (`Heap.Hand`: the top bit of its count, so counts are 31 bits now). `Ref<T>.Free` answers 0
+  (freed, or the ref referred to nothing), 1 (freed already), 2 (it has an owner) or 3 (a
+  class's variable), and the binder writes the call and a `throw` for each of 1 to 3 at the
+  line that said `free` (`RefFree`). No new word: `new` and `free` were the language's already.
+- What the object owns is freed with it: `Ref<T>.Free`'s `free object` is a `FreeStmt` with
+  an owner, which the IR didn't take (so `free p;` of a hand-made struct that owns objects
+  didn't build for macOS at all). It does now (`ObjCallI` "free", as an object's owner does).
+- Every heap answers `Hand`: the kernel's, a program's, and the checking heap's table.
+- Threads aren't addressed: a `free` on one thread while another uses the object is the
+  program's to prevent, and language.md says so in a sentence.
+- `tests/refs_new` (kernel) and `refs_new_program` (each system), `refs_errors`, and `phi
+  fuzz objects`, which makes objects for refs, frees them through any ref to one (and through
+  refs to nothing), and frees what's left when a ref's block ends, so "left behind: 0" holds.
+- Not done: a ref field's default in a struct (`ref Node up: new Node;` there is a parse
+  error), `free` of a call's ref result (an error that says to store it first), and moving
+  today's hand-made structs over (weblib's worker links, fontlib's kerning caches, PHI OS's
+  socket TLS link are the first candidates).
+
 Memory safety matters to PHI, and this is the piece managed objects left out: one object
 referring to another that it doesn't own. Today that takes a `ptr<T>`, which nothing checks.
 
