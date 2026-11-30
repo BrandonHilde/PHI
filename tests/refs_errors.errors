@@ -7,5 +7,6 @@
 27:5: error: a ref Node can't be compared with a Node
 30:11: error: this works on numbers, and 'top' is a ref Node: a field of what it refers to is written after a dot
 32:12: error: 'top' is a ref already: leave 'as ref' out, and it's given as it is
-39:19: error: 'mine' is this method's own, and is gone when the method ends: a ref refers to an object (new Other ...) or to a class's variable
-40:19: error: 'lent' is lent to this method for the call, and a ref may outlive that: take a ref parameter instead ([Keep: Node lent;] with ref before the type), and the caller gives it one
+33:10: error: 'top' is a ref Node, which refers to a Node something else owns, and this call gives a new one that nothing would: store it first (new Node kept: (Make);) and refer to that (top is kept as ref;)
+44:19: error: 'mine' is this method's own, and is gone when the method ends: a ref refers to an object (new Other ...) or to a class's variable
+45:19: error: 'lent' is lent to this method for the call, and a ref may outlive that: take a ref parameter instead ([Keep: Node lent;] with ref before the type), and the caller gives it one

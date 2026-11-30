@@ -1,0 +1,51 @@
+# ref and arrays of objects copied: an element that's there stays the object it was (a ref to it
+# refers to it still), what it owns is made again, and one the copy leaves no room for is freed
+struct.Node
+{
+	int tag;
+	new Node next;
+}
+struct.Box
+{
+	new Node items[atmost 4];
+	new Node pair[2];
+}
+phi.RefsArraysKernel:Kernel
+{
+	new Node a[atmost 4];
+	new Node b[atmost 4];
+	a++; a++;
+	b++; b++; b++;
+	b:0.tag is 9;
+	ref Node a0: a:0 as ref;
+	ref Node a1: a:1 as ref;
+	a is b;
+	log 'longer copied in: ' (a0 exists) ' ' (a1 exists) ' ' a0.tag ' ' a.len '\n';
+	ref Node a2: a:2 as ref;
+	b.len is 1;
+	a is b;
+	log 'shorter copied in: ' (a0 exists) ' ' (a1 exists) ' ' (a2 exists) ' ' a.len '\n';
+	new Node inner: 4;
+	a:0.next is inner;
+	b:0.next is inner;
+	ref Node an: a:0.next as ref;
+	a is b;
+	log 'what an element owns: ' (an exists) ' ' (a0 exists) '\n';
+	an is a:0.next as ref;
+	a:0 is b:0;
+	log 'one element copied: ' (an exists) ' ' (a0 exists) '\n';
+	new Box x;
+	new Box y;
+	x.items++;
+	y.items++;
+	x.pair:0 is inner;
+	y.pair:0 is inner;
+	ref Node xi: x.items:0 as ref;
+	ref Node xp: x.pair:0 as ref;
+	x is y;
+	log 'a struct with arrays copied: ' (xi exists) ' ' (xp exists) '\n';
+	xi is x.items:0 as ref;
+	x.items is y.items;
+	log 'its array copied: ' (xi exists) '\n';
+	exit 0;
+}

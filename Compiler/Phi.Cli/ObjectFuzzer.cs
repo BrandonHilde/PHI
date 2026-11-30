@@ -423,7 +423,26 @@ namespace Phi.Cli
                 {
                     case IntVal i: i.V = ((IntVal)copy).V; break;
                     case TextVal t: t.V = ((TextVal)copy).V; break;
-                    case ListVal l: l.Items = ((ListVal)copy).Items; break;
+                    case ListVal l:
+                    {
+                        // an array copied into: each element that's there stays the object it was, with
+                        // the other's values (a ref to it refers to it still); what it owns is made again,
+                        // as in any copy; elements past the other's end go, and ones past this one's are new
+                        List<Val> from = ((ListVal)copy).Items;
+                        var now = new List<Val>(from.Count);
+                        for (int i = 0; i < from.Count; i++)
+                        {
+                            if (i < l.Items.Count && l.Items[i] is ObjVal { Held: StructVal kept } && from[i] is ObjVal { Held: StructVal other })
+                            {
+                                kept.F = other.F;
+                                kept.Entries = other.Entries;
+                                now.Add(l.Items[i]);
+                            }
+                            else now.Add(from[i]);
+                        }
+                        l.Items = now;
+                        break;
+                    }
                     case StructVal s:
                     {
                         StructVal from = copy as StructVal ?? ((ObjVal)copy).Held!;

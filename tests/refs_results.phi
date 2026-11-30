@@ -1,0 +1,72 @@
+# ref: a method that gives back no ref (return empty, [end: empty], return and [end] alone), and a
+# struct's method that takes an argument and gives one back
+struct.Node
+{
+	int tag;
+	ref Node other;
+
+	[Other: : ref Node]
+	[end: other]
+
+	[OtherIfBig: : ref Node]
+		if tag < 5 return empty;
+	[end: other]
+}
+
+struct.Shelf<Thing>
+{
+	ref Thing first;
+
+	[First: bln really: false; : ref Thing]
+		if not really return;
+	[end: first]
+}
+
+phi.RefsResultsKernel:Kernel
+{
+	new Node a: 7;
+	new Node b: 2;
+	a.other is b as ref;
+	b.other is a as ref;
+	ref Node one: (Find: 1);
+	ref Node none: (Find: 0);
+	ref Node also: (Never);
+	ref Node last: (Last: 3);
+	log (one exists) ' ' (none exists) ' ' (also exists) ' ' (last exists) ' ' one.tag '\n';
+	ref Node big: (a.OtherIfBig);
+	ref Node small: (b.OtherIfBig);
+	log (big exists) ' ' (small exists) ' ' big.tag '\n';
+	Shelf<Node> shelf;
+	shelf.first is a as ref;
+	ref Node got: (shelf.First: true);
+	ref Node not_got: (shelf.First: false);
+	log (got exists) ' ' (not_got exists) '\n';
+	one is (Find: 0);
+	log 'set again from none: ' (one exists) '\n';
+	ref Node gone: (Find: 0);
+	if call Use: gone throws err
+		log 'used: caught ' (err.kind is ErrorKind.EMPTY) '\n';
+	;;
+	exit 0;
+
+	[Find: int which: 0; : ref Node]
+		if which is 0 return empty;
+		ref Node found: a as ref;
+	[end: found]
+
+	[Never: : ref Node]
+	[end: empty]
+
+	[Last: int which: 0; : ref Node]
+		while int i: 0; i < 3; i++;
+			if i is which
+				ref Node hit: b as ref;
+				return hit;
+			;;
+		;;
+	[end]
+
+	[Use: Node n;]
+		log n.tag '\n';
+	[end]
+}

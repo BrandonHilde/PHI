@@ -1121,12 +1121,32 @@ namespace Phi.Compiler.Syntax
                 // [end: count throws below 0]: the answers that say it failed
                 if (AtWord("throws")) method.Fails = ParseFailTest();
             }
+            if (method.DeclaredResult != null && IsRefName(method.DeclaredResult.Name)) EmptyRefResults(method, Previous.Span);
             if (method.DeclaredResult != null && method.Result == null)
                 throw Error(Previous.Span, $"{name}'s header says what it returns, so it ends with [end: value]");
             Expect(TokenKind.CloseBracket, "']' after [end");
             method.End = Previous.Span.End;
 
             return method;
+        }
+
+        /// <summary>The name of a ref method's own ref that's never set: what it gives back when it gives back none.</summary>
+        public const string NoRef = "ref#none";
+
+        /// <summary>
+        /// A method that gives back a ref (its header says so) may give back none: `return empty;`
+        /// or `[end: empty]`, and `return;` or `[end]` alone, which say the same. Each is a ref of
+        /// the method's own, declared first thing in it and never set (so it refers to nothing),
+        /// where the method's writer would have declared one to return.
+        /// </summary>
+        void EmptyRefResults(MethodDecl method, Span end)
+        {
+            List<ReturnStmt> none = method.Body.SelectMany(SyntaxWalker.Nodes).OfType<ReturnStmt>().Where(r => r.Value is null or EmptyExpr).ToList();
+            bool atEnd = method.Result is null or EmptyExpr;
+            if (none.Count == 0 && !atEnd) return;
+            method.Body.Insert(0, new VarDecl { Type = method.DeclaredResult!, Name = NoRef, NameSpan = method.Span, Span = method.Span });
+            foreach (ReturnStmt r in none) r.Value = new NameExpr { Name = NoRef, Span = r.Value?.Span ?? r.Span };
+            if (atEnd) method.Result = new NameExpr { Name = NoRef, Span = method.Result?.Span ?? end };
         }
 
         /// <summary>

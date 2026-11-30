@@ -977,6 +977,18 @@ makes refs to its objects and knows what each must show. Not done yet: `as ref` 
 comparison or a call that's a value (a ref variable is set first), a ref to `self`, and the
 form putting the heap's question in place of the call.
 
+**Added 2026-11-30 (the user: "we can return empty or just allow [end]"):** a method whose header
+says it gives back a ref may give back none, with `return empty;`, `[end: empty]`, `return;` or
+`[end]` alone. The parser declares a ref of the method's own first thing in it (`ref#none`, never
+set) and gives that back, which is what a method's writer did by hand before. Found on the way:
+a struct's method that took an argument and gave back a ref didn't build when its result was
+stored in a ref (the call was bound twice, and was given the struct it's called on twice).
+And `phi fuzz objects` had one rule wrong, which a seed showed that day: an array of objects
+copied into (`list is other;`, and `list is list;`) keeps each element that's there as the
+object it was, where the fuzzer had every element made again. PHI's the one to follow (it's
+what `list:0 is other:0;` does for each); the fuzzer and language.md say so now, `tests/
+refs_arrays` holds it, and 360 programs since agree.
+
 **First use, and what it showed (2026-11-30).** PHI OS's browser: a page's pictures are objects
 its layout owns (`new BrPic pics[atmost 4096]`), and the items and runs that show one hold a
 `ref BrPic`. It built and ran the first time, as a 32-bit PHI OS program and on macOS, drew

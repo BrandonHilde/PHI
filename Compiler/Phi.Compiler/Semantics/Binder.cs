@@ -1846,10 +1846,15 @@ namespace Phi.Compiler.Semantics
             if (assign.Value is not CastExpr { TargetType.Name: "ref" } made)
             {
                 // parent is root;  would copy an object, and a ref holds none: 'as ref' says it refers
-                // (a call that gives a ref back is stored here, as one that gives any struct is)
+                // (a call that gives a ref back is stored here, as one that gives any struct is: it's
+                // left for the assignment to bind, once. Bound here as well, a struct's method that
+                // takes an argument was given the struct it's called on twice, and didn't build.)
+                if (HasCall(assign.Value)) return null;
                 allowObjectTemp = true;
                 BindExpr(assign.Value, scope);
                 allowObjectTemp = false;
+                // (a method called with nothing, (Make), is known to be a call only now: the assignment says what's wrong with its new object)
+                if (HasCall(assign.Value)) return null;
                 if (!assign.Value.Type.IsError && !IsRefCell(assign.Value.Type) && !assign.Value.Type.IsArray
                     && (assign.Value.Type.IsObject || assign.Value.Type.IsStruct) && assign.Value.Type.Struct == wanted)
                 {
@@ -4214,7 +4219,12 @@ namespace Phi.Compiler.Semantics
             }
             else if (!(value.Type.IsObject || value.Type.IsStruct) || value.Type.Struct != type)
             {
-                Error(value.Span, $"'{Describe(target)}' is a {type.Name}, so it can only be given another {type.Name}, not a {value.Type}");
+                // (a ref given what a call made: a new object that nothing would own)
+                if (Parser.IsRefName(type.Name) && value.Type.IsObject && RefersTo(target.Type) == value.Type.Struct && HasCall(value))
+                    Error(value.Span, $"'{Describe(target)}' is a {Parser.RefWritten(type.Name)}, which refers to a {value.Type.Struct!.Name} something else owns, and this call gives a new one that nothing would: "
+                        + $"store it first (new {value.Type.Struct.Name} kept: {(value is NameExpr { InParens: true } ? $"({SourceText(value)})" : SourceText(value))};) and refer to that ({Describe(target)} is kept as ref;)");
+                else
+                    Error(value.Span, $"'{Describe(target)}' is a {Parser.RefWritten(type.Name)}, so it can only be given another {Parser.RefWritten(type.Name)}, not a {value.Type}");
                 return null;
             }
             else kind = IsObjectCall(value) ? ObjectAssignKind.Move : ObjectAssignKind.Copy;

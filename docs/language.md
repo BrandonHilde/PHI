@@ -2150,8 +2150,11 @@ child.parent is empty;          # lets go of it
 - **What moves an object doesn't break a ref to it.** `holder.next takes b;` hands the same
   object to another owner, and `b is other;` copies new values into the same object: a ref to
   it refers to it still, and sees the new values. The objects `b` owns are made again by such
-  a copy, though, so a ref to one of those (`b.next`) is gone after it. An object declared in
-  a loop is the same object each time round.
+  a copy, though, so a ref to one of those (`b.next`) is gone after it. An array of objects
+  copied into (`list is other;`) is the same: each element that's there stays the object it
+  was, with the other's values, and what an element owns is made again; an element the copy
+  leaves no room for is freed, and a ref to it is gone. An object declared in a loop is the
+  same object each time round.
 - **A ref refers to a whole object or to a class's variable:** a `new` variable or field, an
   element of an array of objects, or a struct that a class keeps in place (which is always
   there). Not to a method's own struct (gone when the method ends), not to a struct inside
@@ -2163,7 +2166,10 @@ child.parent is empty;          # lets go of it
   inside; a ref can be given where one is wanted, though (`call Show: child.parent;` with
   `[Show: Node n;]`), and the method is lent the object it refers to. A method fills a ref
   it's given (`found is of.parent;`), or gives one back (`[ParentOf: Node of; : ref Node]`,
-  stored by its caller: `ref Node p: (ParentOf: child);`).
+  stored by its caller: `ref Node p: (ParentOf: child);`). One that gives back a ref may give
+  back none: `return empty;` (or `[end: empty]`), and its caller's ref is empty. A `return;`
+  or an `[end]` with nothing after it says the same in such a method, whose header has
+  already said what it gives.
 - **Anywhere a struct goes:** a field, a variable, an array (`ref Node kids[4];`), a struct
   that takes types (`ref Thing first;` in a `Shelf<Thing>`), a compiled library's methods.
   A struct copied copies its refs (they refer to what they did), and `while each kid in
