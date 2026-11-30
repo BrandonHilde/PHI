@@ -137,6 +137,7 @@ namespace Phi.Cli
                     double d = AsDouble(bits);
                     string digits = Math.Abs(d).ToString("R", CultureInfo.InvariantCulture);
                     if (!digits.Contains('.') && !digits.Contains('E')) digits += ".0";
+                    digits = digits.Replace("E+", "e").Replace("E-", "e-");     // 1e300, as PHI writes one
                     if (d >= 0 && !double.IsNegative(d)) return digits;
                     text = $"0.0 - {digits}";
                     break;
@@ -178,15 +179,46 @@ namespace Phi.Cli
         }
 
         /// <summary>
-        /// A float PHI and C# agree on to the last bit: a number, and not so large or small that
-        /// the FPU's wider range (it only rounds to an f64's when a value is stored) could show.
+        /// A float PHI and C# agree on to the last bit: any number of an f64's, however large or
+        /// small, and infinity. Not "not a number" (whose bits are one thing on x86 and another on
+        /// ARM), and not a number too small for an f64's full 53 bits: the x87 rounds one of those
+        /// twice (to 53 bits, then to what's left as it's stored), which can be a bit off.
+        /// Until 2026-11-29 anything past 1e60 or under 1e-60 was left out as well, because the
+        /// x87 kept its own wider range until a value was stored: that was a bug in PHI (fixed
+        /// 2026-11-22, tests/float_range), and leaving them out is how this fuzzer never found it.
         /// </summary>
         static ulong Tame(double value)
         {
-            if (double.IsNaN(value) || double.IsInfinity(value)) throw new Dropped();
+            if (double.IsNaN(value)) throw new Dropped();
             double size = Math.Abs(value);
-            if (size > 1e60 || (size != 0 && size < 1e-60)) throw new Dropped();
+            if (size != 0 && size < 2.2250738585072014e-308) throw new Dropped();
             return Bits(value);
+        }
+
+        /// <summary>
+        /// An f64 as log writes it and as a str takes it (lib/*/float.asm and float.s, step for
+        /// step): up to 6 digits after the point without zeros at the end, an exponent from 10^12
+        /// up and under 0.0001, inf and -inf.
+        /// </summary>
+        static string FloatText(double d)
+        {
+            var sb = new StringBuilder();
+            if (double.IsNegative(d)) sb.Append('-');
+            d = Math.Abs(d);
+            if (double.IsInfinity(d)) return sb.Append("inf").ToString();
+            int exponent = 0;
+            if (d >= 1e12 || (d != 0 && d < 1e-4))
+            {
+                while (d >= 10.0) { d /= 10.0; exponent++; }
+                while (d < 1.0) { d *= 10.0; exponent--; }
+            }
+            ulong millionths = (ulong)Math.Round(d * 1000000.0, MidpointRounding.ToEven);
+            if (exponent != 0 && millionths >= 10000000) { millionths = 1000000; exponent++; }
+            sb.Append(millionths / 1000000);
+            ulong after = millionths % 1000000;
+            if (after != 0) sb.Append('.').Append(after.ToString("D6").TrimEnd('0'));
+            if (exponent != 0) sb.Append('e').Append(exponent);
+            return sb.ToString();
         }
 
         abstract class Expr
@@ -476,10 +508,11 @@ namespace Phi.Cli
             }
         }
 
-        /// <summary>log values, each a number as PHI writes it (an f64 by its bits).</summary>
+        /// <summary>log values, each a number as PHI writes it (an f64 by its bits, or for those in Text as log writes one).</summary>
         sealed class Log : Stmt
         {
             public List<Expr> Values = new();
+            public HashSet<int> Text = new();
             public override void Run(Machine m, ulong[] frame)
             {
                 m.Step();
@@ -489,6 +522,7 @@ namespace Phi.Cli
                     if (i > 0) m.Output.Append(' ');
                     m.Output.Append(Values[i].Kind switch
                     {
+                        K.F64 when Text.Contains(i) => FloatText(AsDouble(v)),
                         K.Int => ((int)(uint)v).ToString(),
                         K.U32 => ((uint)v).ToString(),
                         K.I64 => ((long)v).ToString(),
@@ -503,7 +537,7 @@ namespace Phi.Cli
                 for (int i = 0; i < Values.Count; i++)
                 {
                     Expr v = Values[i];
-                    string text = v.Kind == K.F64 ? $"(Bits: {(Dotted(v) ? $"({v.Print()})" : v.Print())})"
+                    string text = v.Kind == K.F64 && !Text.Contains(i) ? $"(Bits: {(Dotted(v) ? $"({v.Print()})" : v.Print())})"
                                 : v is Read ? v.Print() : $"({v.Print()})";
                     sb.Append(i > 0 ? " ' ' " : " ").Append(text);
                 }
@@ -553,6 +587,17 @@ namespace Phi.Cli
 
             static readonly double[] Floats = { 0.5, 1.5, 2.0, 0.25, 3.0, 10.0, 0.1, 7.0, 1.0, 0.75, 100.0, 0.125, 2.5, 1000.0, 0.3 };
 
+            /// <summary>
+            /// Floats at an f64's edges and where its text changes shape: the largest and the smallest
+            /// with all its bits, ones whose products pass both, 10^12 and 0.0001 (where an exponent
+            /// starts), and ones six places round up to the next power of ten.
+            /// </summary>
+            static readonly double[] FloatEdges =
+            {
+                1.7976931348623157e308, 2.2250738585072014e-308, 1e300, 1e-300, 1e200, 1e-200, 1e155, 1e-155, 4e15, 1e22,
+                1e12, 999999999999.0, 999999999999.9999, 1e-4, 9.9999e-5, 9.9999996e-5, 9.99999999e20, 0.99999999, 123456.7890125, 0.0000015,
+            };
+
             public Tree MakeProgram()
             {
                 // class variables, a few of each kind
@@ -577,6 +622,9 @@ namespace Phi.Cli
                 tree.Main.AddRange(Block(2, 3 + Next(4)));
                 // everything at the end
                 foreach (Variable v in tree.Globals.Where(g => !g.Name.StartsWith("idx")).ToList()) tree.Main.Add(new Log { Values = { new Read { Kind = v.Kind, Variable = v } } });
+                // (and each f64 as log writes one)
+                foreach (Variable v in tree.Globals.Where(g => g.Kind == K.F64 && !g.Name.StartsWith("idx")).ToList())
+                    tree.Main.Add(new Log { Values = { new Read { Kind = v.Kind, Variable = v } }, Text = { 0 } });
                 foreach (ArrayInfo a in tree.Arrays)
                     for (int i = 0; i < a.Length; i++)
                         tree.Main.Add(new Log { Values = { new Element { Kind = a.Kind, Array = a, Index = new Constant { Kind = K.Int, Number = (ulong)i } } } });
@@ -629,7 +677,11 @@ namespace Phi.Cli
                 if (!pure && roll < 38)
                 {
                     var log = new Log();
-                    for (int n = 1 + Next(3); n > 0; n--) log.Values.Add(Value(Pick(K.I64, K.I64, K.U64, K.F64, K.F64, K.Int, K.U32), 2));
+                    for (int n = 1 + Next(3); n > 0; n--)
+                    {
+                        log.Values.Add(Value(Pick(K.I64, K.I64, K.U64, K.F64, K.F64, K.Int, K.U32), 2));
+                        if (log.Values[^1].Kind == K.F64 && Chance(40)) log.Text.Add(log.Values.Count - 1);
+                    }
                     return log;
                 }
                 Place target = MakePlace();
@@ -813,7 +865,7 @@ namespace Phi.Cli
 
             ulong ConstantBits(K kind, bool start = false) => kind switch
             {
-                K.F64 => Bits(From(Floats) * (!start && Chance(30) ? -1 : 1)),
+                K.F64 => Bits((Chance(15) ? From(FloatEdges) : From(Floats)) * (!start && Chance(30) ? -1 : 1)),
                 K.Int => Chance(start ? 20 : 30) ? (uint)(-(1 + Next(1000))) : (uint)Next(Chance(50) ? 100 : 0x7FFFFFFF),
                 K.U32 => Chance(50) ? (uint)Next(1000) : (uint)random.NextInt64(0, 0x100000000),
                 K.U64 => Chance(60) ? From(WideEdges) : Chance(50) ? (ulong)random.NextInt64() : 0xFFFFFFFF00000000 | (uint)Next(1000),

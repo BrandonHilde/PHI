@@ -454,6 +454,25 @@ masks), each shown to fail when its optimisation is broken. When adding an optim
 purpose once and see that the fuzzer notices: if it doesn't, its programs don't reach the
 new code yet, and `CodeFuzzer.Maker` needs to make some that do.
 
+## Random programs of 64-bit and floating point numbers: `phi fuzz numbers`
+
+The same, for what a code generator does differently for these numbers: `i64`s, `u64`s and
+`f64`s in class variables, a struct's fields, arrays, parameters and results, math among them
+and with ints and `u32`s, shifts, `as`, comparisons and calls
+(`Compiler/Phi.Cli/NumberFuzzer.cs`). An `f64` is logged two ways: by its 64 bits, so every
+bit of every result is compared, and as `log` writes one (`1e-4`, `2.5`, `inf`), which the
+fuzzer works out by the steps `lib/*/float.asm` takes.
+
+Its floats go to an `f64`'s edges: the largest, the smallest with all its bits, products that
+pass both (so `inf` and 0 come up), and numbers where the text changes shape (10^12, 0.0001,
+ones that six places round up to the next power of ten). What it still leaves out, because
+PHI and C# needn't agree on them: "not a number" (its bits are one thing on x86 and another
+on ARM), and numbers too small for an `f64`'s full 53 bits (the x87 rounds one twice).
+Until 2026-11-29 it left out everything past 1e60 and under 1e-60 as well, and logged floats
+only by their bits; so it never found that the x87 kept its own range (`float_range`) or
+that `9.9999999e-5` was written `10e-5` (`float_print_carry`). With either fix undone it
+now fails within its first 100 programs.
+
 ## Random programs of objects: `phi fuzz objects`
 
 `phi fuzz objects` does the same for what PHI allocates and frees itself. Its programs are
