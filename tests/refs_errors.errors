@@ -6,5 +6,6 @@
 26:18: error: 'as ref' makes a reference for a ref to hold, so it goes where one is set (parent is root as ref;  ref Node walk: list as ref;) or given to a method by a call that's a statement (call Adopt: child as ref;). Anywhere else, set a ref variable first and use that
 27:5: error: a ref Node can't be compared with a Node
 30:11: error: this works on numbers, and 'top' is a ref Node: a field of what it refers to is written after a dot
-38:19: error: 'mine' is this method's own, and is gone when the method ends: a ref refers to an object (new Other ...) or to a class's variable
-39:19: error: 'lent' is lent to this method for the call, and a ref may outlive that: take a ref parameter instead ([Keep: Node lent;] with ref before the type), and the caller gives it one
+32:12: error: 'top' is a ref already: leave 'as ref' out, and it's given as it is
+39:19: error: 'mine' is this method's own, and is gone when the method ends: a ref refers to an object (new Other ...) or to a class's variable
+40:19: error: 'lent' is lent to this method for the call, and a ref may outlive that: take a ref parameter instead ([Keep: Node lent;] with ref before the type), and the caller gives it one

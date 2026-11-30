@@ -1,0 +1,109 @@
+# A library for the test library_refs: a class that owns objects and gives out refs to them, a
+# struct with a ref in it, and methods that take refs and objects, all of it used compiled.
+
+struct.Picture
+{
+	int id;
+	int size;
+	new Picture copy_of;        # an object a picture owns
+	ref Picture before;         # the one added before it, which the gallery owns
+
+	[Bigger: int by: 0;]
+		size++ by;
+	[end: size]
+}
+
+# a struct that owns nothing, so a class can keep one in place
+struct.Label
+{
+	int size;
+	int tag;
+}
+
+# what a program hangs a picture in: it refers to the picture, and doesn't own it
+struct.Frame
+{
+	int x;
+	ref Picture pic;
+
+	[Hang: ref Picture one;]
+		pic is one;
+	[end]
+
+	[Shows: : int]
+		if pic is empty return -1;
+	[end: pic.id]
+}
+
+phi.Gallery:Library
+{
+	new Picture shown[atmost 8];
+	Label spare;                # kept in place: always there
+	int made: 0;
+
+	# a new picture, and a ref to it
+	[Add: int size: 0; : ref Picture]
+		ref Picture last;
+		if shown.len > 0
+			last is shown:(shown.len - 1) as ref;
+		;;
+		shown++;
+		int place: shown.len - 1;
+		made++;
+		shown:place.id is made;
+		shown:place.size is size;
+		shown:place.before is last;
+		ref Picture added: shown:place as ref;
+	[end: added]
+
+	# the picture with that id, or an empty ref
+	[Find: int id: 0; : ref Picture]
+		ref Picture found;
+		while int i: 0; i < shown.len; i++;
+			if shown:i.id is id
+				found is shown:i as ref;
+			;;
+		;;
+	[end: found]
+
+	# the last picture goes (and is freed)
+	[DropLast]
+		if shown.len > 0
+			shown.len--;
+		;;
+	[end]
+
+	# they all go
+	[Forget]
+		while shown.len > 0
+			shown.len--;
+		;;
+	[end]
+
+	# a ref to what's always there
+	[Spare: : ref Label]
+		ref Label always: spare as ref;
+	[end: always]
+
+	# lent a picture for the call: an object, a ref or a pointer alike
+	[SizeOf: Picture one; : int]
+	[end: one.size]
+
+	# fills a ref it's given
+	[First: ref Picture filled;]
+		if shown.len > 0
+			filled is shown:0 as ref;
+		;;
+	[end]
+
+	# keeps the ref it's given, in the library's own variable
+	ref Picture chosen;
+
+	[Choose: ref Picture one;]
+		chosen is one;
+	[end]
+
+	[ChosenId: : int]
+		if chosen is empty return 0;
+	[end: chosen.id]
+}

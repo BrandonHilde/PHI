@@ -29,6 +29,7 @@ phi.Test:Kernel
 	;;
 	int sum: top + 1;
 	call Keep: root;
+	call Use: top as ref;
 
 	[Use: ref Node n;]
 	[end: n.tag]

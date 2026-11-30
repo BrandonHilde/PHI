@@ -1,0 +1,74 @@
+# library: library_src/gallery.phi
+# refs across a compiled library, in a kernel: library_refs_program's lines, on PHI's kernel heap.
+use gallery;
+
+struct.Wall
+{
+	Frame frames[3];
+	ref Picture best;
+}
+
+phi.LibraryRefsKernel:Kernel
+{
+	# refs the library gives back
+	ref Picture a: (Gallery.Add: 10);
+	ref Picture b: (Gallery.Add: 20);
+	ref Picture c: (Gallery.Add: 30);
+	log 'added: ' a.id ' ' b.id ' ' c.id ', sizes ' a.size ' ' b.size ' ' c.size '\n';
+
+	# fields and methods through them, and a ref inside the library's object
+	b.size is 25;
+	log 'through a ref: ' (b.Bigger: 5) ' ' (Gallery.SizeOf: b) ' ' c.before.id ' ' c.before.before.id ' ' (a.before exists) '\n';
+
+	# found again: the same object
+	ref Picture again: (Gallery.Find: 2);
+	ref Picture none: (Gallery.Find: 9);
+	log 'found: ' (again is b) ' ' (again is a) ' ' (none exists) '\n';
+
+	# the library's struct, with a ref in it, in the program's own struct
+	Wall wall;
+	call wall.frames:0.Hang: a;
+	call wall.frames:1.Hang: c;
+	wall.best is b;
+	log 'hung: ' (wall.frames:0.Shows) ' ' (wall.frames:1.Shows) ' ' (wall.frames:2.Shows) ' ' wall.best.size '\n';
+
+	# an object of the program's own, of the library's struct, hung with as ref
+	new Picture mine: 50 5;
+	Frame own_frame;
+	call own_frame.Hang: mine as ref;
+	log 'the program\'s own: ' (own_frame.Shows) ' ' own_frame.pic.size ' ' (Gallery.SizeOf: mine) '\n';
+	mine is empty;
+	log 'and freed: ' (own_frame.Shows) ' ' (own_frame.pic exists) '\n';
+
+	# a ref the library fills, and one it keeps
+	ref Picture first;
+	call Gallery.First: first;
+	call Gallery.Choose: c;
+	log 'filled and kept: ' first.id ' ' (Gallery.ChosenId) '\n';
+
+	# what's always there
+	ref Label spare: (Gallery.Spare);
+	spare.size is 77;
+	log 'the spare: ' Gallery.spare.size ' ' (spare exists) '\n';
+
+	# the library frees one: every ref to it knows, here and in the library
+	call Gallery.DropLast;
+	log 'after the last went: ' (c exists) ' ' (b exists) ' ' (wall.frames:1.pic exists) ' ' (wall.frames:1.Shows) ' ' (Gallery.ChosenId) '\n';
+	if call Look: c throws err
+		log 'using it: caught ' (err.kind is ErrorKind.EMPTY) '\n';
+	;;
+
+	# another takes its place in memory, and the old ref still isn't it
+	ref Picture d: (Gallery.Add: 40);
+	log 'another: ' d.id ' ' (c exists) ' ' (d is c) ' ' d.before.id '\n';
+
+	# they all go
+	call Gallery.Forget;
+	log 'after they all went: ' (a exists) ' ' (b exists) ' ' (d exists) ' ' (wall.frames:0.Shows) ' ' (again exists) ' ' (spare exists) ' ' spare.size '\n';
+	exit 0;
+
+	[Look: ref Picture one;]
+		int size: one.size;
+		log 'never: ' size '\n';
+	[end]
+}

@@ -6655,7 +6655,11 @@ namespace Phi.Compiler.Semantics
                     // (where a ref takes it, BindRefAssign has read it already)
                     BindExpr(made.Operand, scope);
                     made.Type = PhiType.Error;
-                    if (!made.Operand.Type.IsError)
+                    if (made.Operand.Type.IsError) break;
+                    // (a ref given with `as ref` to a method that takes one)
+                    if (IsRefCell(made.Operand.Type))
+                        Error(made.Span, $"'{Describe(made.Operand)}' is a ref already: leave 'as ref' out, and it's given as it is");
+                    else
                         Error(made.Span, "'as ref' makes a reference for a ref to hold, so it goes where one is set (parent is root as ref;  ref Node walk: list as ref;) "
                             + "or given to a method by a call that's a statement (call Adopt: child as ref;). Anywhere else, set a ref variable first and use that");
                     break;
