@@ -30,10 +30,17 @@ phi.Heap:MacOS
 		header:1 is wanted;
 		used_blocks++;
 		used_bytes++ wanted - 8;
+		call CheckingLive.Add: block + 8;
 	[end: block + 8]
+
+	# the count of the block handed out at this address, 0 when there's none: what a `ref` asks
+	# (memory/checking_live.phi keeps them, since a freed block's pages can't be read)
+	[Count: ptr<u8> address: 0;]
+	[end: (CheckingLive.CountOf: address)]
 
 	[Free: ptr<u8> address: 0;]
 		if address is 0 return;
+		call CheckingLive.Remove: address;
 		ptr<u32> header: address - 8;
 		u32 pages: header:0;
 		u32 wanted: header:1;

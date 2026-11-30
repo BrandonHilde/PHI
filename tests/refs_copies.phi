@@ -1,0 +1,43 @@
+# ref and what a copy does: the object copied into is the same object (a ref to it sees the new
+# values), the objects it owns are made again (a ref to one of those is gone), and an object
+# declared in a loop is the same object each time round. The same on every system and from both
+# code generators, whose copy routines are each their own.
+struct.Node
+{
+	int tag;
+	new Node next;
+}
+
+phi.Test:Kernel
+{
+	new Node a: 1;
+	new Node b: 2;
+	new Node c: 3;
+	c.next is b;                    # c owns a copy of b
+	ref Node r: a as ref;
+	a is b;                         # b's values copied into a
+	log 'copied into: ' (r exists) ' ' r.tag '\n';
+
+	a.next is b;                    # a.next was empty: a new object, a copy of b
+	ref Node inner: a.next as ref;
+	log 'inner made: ' (inner exists) ' ' inner.tag '\n';
+	a is c;                         # c copied into a: a.next becomes a copy of c.next
+	log 'outer after a second copy: ' (r exists) ' ' r.tag '\n';
+	log 'inner after it: ' (inner exists) '\n';
+	if inner exists
+		log 'inner is still a.next: ' inner.tag ' ' a.next.tag '\n';
+	;;
+	a.next is empty;
+	log 'inner after a.next is emptied: ' (inner exists) '\n';
+
+	# a loop's own object: the same memory each time round
+	ref Node last;
+	while int i: 0; i < 3; i++;
+		new Node made: 10 + i;
+		if last exists
+			log 'round ' i ': the ref from the round before sees ' last.tag '\n';
+		;;
+		last is made as ref;
+	;;
+	log 'after the loop: ' (last exists) '\n';
+}

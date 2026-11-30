@@ -15,6 +15,7 @@
 #
 # (used_blocks and used_bytes are counted, as the standard heap's are, but not what's only
 # the standard heap's: its limit, and what it keeps waiting.)
+use memory.checking_live;
 use memory.checking_windows;
 use memory.checking_linux32;
 use memory.checking_linux64; use memory.checking_macos;

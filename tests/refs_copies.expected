@@ -1,0 +1,8 @@
+copied into: 1 2
+inner made: 1 2
+outer after a second copy: 1 3
+inner after it: 0
+inner after a.next is emptied: 0
+round 1: the ref from the round before sees 11
+round 2: the ref from the round before sees 12
+after the loop: 1

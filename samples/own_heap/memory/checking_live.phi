@@ -1,0 +1,119 @@
+# Which blocks of the checking heap are handed out right now, and each one's count: what a
+# `ref` asks of the heap (Heap.Count), to know whether the object it refers to is still there.
+# The standard heap keeps a block's count in the block; here a freed block's pages can't be
+# read at all, so the counts are kept apart, in a table by address. Each system's checking
+# heap tells it of every block handed out and every block freed.
+#
+# The table is two arrays from the heap itself, twice as big each time they fill: while it's
+# getting them (and giving the old ones back) nothing is added or taken out, so the table's
+# own blocks aren't in it.
+
+phi.CheckingLive:Library
+{
+	const u64 NONE: 0;          # no block was ever at this place in the table
+	const u64 WAS: 1;           # one was, and has been freed (what's after it is still looked at)
+
+	ptr<u64> places: 0;         # each block's address
+	ptr<u32> counts: 0;         # and its count: every block handed out gets one of its own, never 0
+	u32 room: 0;                # how many the table holds, a power of two
+	u32 taken: 0;               # how many places aren't NONE
+	u32 handed: 0;
+	bln growing: false;
+	lock live_lock;
+
+	# a block was handed out at this address
+	[Add: ptr<u8> address: 0;]
+		if growing or address is 0 return;
+		locked live_lock
+			if (taken + 1) * 2 > room
+				call Grow;
+			;;
+			handed++;
+			if handed is 0
+				handed is 1;
+			;;
+			call Put: (address as u64) handed;
+		;;
+	[end]
+
+	# the block at this address was freed
+	[Remove: ptr<u8> address: 0;]
+		if growing or room is 0 return;
+		locked live_lock
+			int slot: (Find: (address as u64));
+			if slot exists
+				places:slot is WAS;
+			;;
+		;;
+	[end]
+
+	# the count of the block handed out at this address, 0 when there's none
+	[CountOf: ptr<u8> address: 0;]
+		u32 count: 0;
+		if room is 0 or address is 0 return 0;
+		locked live_lock
+			int slot: (Find: (address as u64));
+			if slot exists
+				count is counts:slot;
+			;;
+		;;
+	[end: count]
+
+	# ---- inside
+
+	[Start: u64 place: 0;]
+		u32 mixed: (place >> 4) as u32;
+		mixed is mixed * 2654435761;
+	[end: ((mixed >> 7) & (room - 1)) as int]
+
+	# where this address is in the table, -1 if it isn't
+	[Find: u64 place: 0;]
+		int slot: (Start: place);
+		while places:slot is not NONE
+			if places:slot is place return slot;
+			slot is (slot + 1) & ((room - 1) as int);
+		;;
+	[end: -1]
+
+	[Put: u64 place: 0; u32 count: 0;]
+		int slot: (Start: place);
+		while places:slot > WAS
+			slot is (slot + 1) & ((room - 1) as int);
+		;;
+		if places:slot is NONE
+			taken++;
+		;;
+		places:slot is place;
+		counts:slot is count;
+	[end]
+
+	[Grow]
+		growing is true;
+		ptr<u64> old_places: places;
+		ptr<u32> old_counts: counts;
+		u32 old_room: room;
+		u32 bigger: 1024;
+		if old_room is not 0
+			bigger is old_room * 2;
+		;;
+		places is (Heap.Alloc: bigger * 8) as ptr<u64>;
+		counts is (Heap.Alloc: bigger * 4) as ptr<u32>;
+		# (the table isn't the program's: what the heap says is in use is as it would be without it)
+		Heap.used_blocks-- 2;
+		Heap.used_bytes-- bigger * 12;
+		room is bigger;
+		taken is 0;
+		while u32 i: 0; i < old_room; i++;
+			if old_places:i > WAS
+				call Put: old_places:i old_counts:i;
+			;;
+		;;
+		if old_room is not 0
+			Heap.used_blocks++ 2;
+			Heap.used_bytes++ old_room * 12;
+			call Heap.Free: old_places as ptr<u8>;
+			call Heap.Free: old_counts as ptr<u8>;
+		;;
+		growing is false;
+	[end]
+}

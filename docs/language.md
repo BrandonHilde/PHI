@@ -2149,7 +2149,9 @@ child.parent is empty;          # lets go of it
   when its object goes.
 - **What moves an object doesn't break a ref to it.** `holder.next takes b;` hands the same
   object to another owner, and `b is other;` copies new values into the same object: a ref to
-  it refers to it still.
+  it refers to it still, and sees the new values. The objects `b` owns are made again by such
+  a copy, though, so a ref to one of those (`b.next`) is gone after it. An object declared in
+  a loop is the same object each time round.
 - **A ref refers to a whole object or to a class's variable:** a `new` variable or field, an
   element of an array of objects, or a struct that a class keeps in place (which is always
   there). Not to a method's own struct (gone when the method ends), not to a struct inside
@@ -2192,7 +2194,9 @@ exactly when they were before. A program with a ref gets `lang.ref` without a `u
   `(kid).tag`.
 - Refs need a heap to ask, so they're in 32-bit kernels and programs, not 16-bit code.
 - A project's own heap (`memory/program_heap.phi` beside it) has to answer `Heap.Count` for
-  its blocks, as PHI's does, for a program with refs to build on it.
+  its blocks, as PHI's does, for a program with refs to build on it. `samples/own_heap`, the
+  checking heap, does (its counts are kept apart from its blocks, whose pages can't be read
+  once they're freed).
 - A count goes round after 4 billion blocks: a ref kept that long could take a later object
   at the same address for its own.
 
