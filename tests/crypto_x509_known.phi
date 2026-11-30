@@ -84,3 +84,5 @@ phi.CryptoX509Known:Library
 		checks is X509.x509_checks;
 	[end]
 }
+
+# runs alone: it counts the signatures checked and remembered, which the other certificate tests add to

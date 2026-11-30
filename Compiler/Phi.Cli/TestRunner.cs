@@ -32,7 +32,7 @@ namespace Phi.Cli
     /// output is compared, and with --bench only benchmarks run, each also checked against the
     /// counts in NAME.bench (see BenchCheck).
     /// </summary>
-    public static class TestRunner
+    public static partial class TestRunner
     {
         /// <param name="input">An input script to use instead of each test's NAME.input.</param>
         /// <param name="contains">Lines the output must contain, to check instead of each test's NAME.expected or NAME.contains.</param>
@@ -72,7 +72,9 @@ namespace Phi.Cli
                 return 1;
             }
 
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             var runs = tests.SelectMany(t => Modes(t, bench != null).Select(m => (File: t, Mode: m))).ToList();
+            double finding = clock.Elapsed.TotalSeconds;
 
             // the host's side of a TLS test is .NET's, which on macOS has no TLS 1.3 at all
             if (OperatingSystem.IsMacOS())
@@ -95,14 +97,32 @@ namespace Phi.Cli
                 if (runs.Count == 0) return 1;
             }
 
+            // the tests that can share a program run as one for each system first (TestRunner.Together):
+            // what passes there has passed, and everything else runs alone below, as it always did
+            bool own = input != null || contains != null || bench != null || keepOutput || DebugBuilds;
+            HashSet<(string File, string Mode)> together = Apart || own || runs.Count < 8
+                ? new HashSet<(string, string)>()
+                : RunTogether(runs.Where(r => !samples.Contains(r.File)).ToList(), timeout);
+            double joining = clock.Elapsed.TotalSeconds - finding;
+            var took = new List<(double Seconds, string Name)>();
+
             int passed = 0;
             var secondRun = new List<string>();
             var setAside = new List<string>();
             foreach (var (test, mode) in runs)
             {
                 string name = TestName(test) + (mode == null ? "" : $" ({mode.Name})");
+                if (together.Contains((Path.GetFullPath(test), mode?.Name ?? "")))
+                {
+                    passed++;
+                    Write(ConsoleColor.Green, "PASS ");
+                    Console.WriteLine(name);
+                    continue;
+                }
                 var report = new List<string>();
+                double started = clock.Elapsed.TotalSeconds;
                 string? failure = RunGuarded(test, TimeFor(test, timeout), mode, input, keepOutput, contains, bench, report);
+                took.Add((clock.Elapsed.TotalSeconds - started, name));
 
                 // a test of a C library this computer hasn't got says nothing about PHI: set aside, and named
                 if (failure != null && failure.StartsWith(NoLibrary, StringComparison.Ordinal))
@@ -159,6 +179,13 @@ namespace Phi.Cli
             int ran = runs.Count - setAside.Count;
             Write(passed == ran ? ConsoleColor.Green : ConsoleColor.Red, $"{passed}/{ran} passed");
             Console.WriteLine();
+            // where the time went, and which tests took the most of it (a run of more than a few)
+            if (runs.Count >= 8)
+            {
+                double alone = took.Sum(t => t.Seconds);
+                Console.WriteLine($"{clock.Elapsed.TotalSeconds:0} s: {finding:0} s finding which systems each test builds for, {joining:0} s for {together.Count} runs together, {alone:0} s for {took.Count} alone"
+                    + (took.Count > 0 ? $"; the longest: {string.Join(", ", took.OrderByDescending(t => t.Seconds).Take(6).Select(t => $"{t.Name} {t.Seconds:0.#} s"))}" : ""));
+            }
             if (setAside.Count > 0)
             {
                 Write(ConsoleColor.Yellow, $"{setAside.Count} set aside, calling a C library this computer hasn't got: {string.Join(", ", setAside)}");

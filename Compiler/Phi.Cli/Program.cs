@@ -44,7 +44,7 @@ const string Usage = """
                                            --nic virtio gives the machine a virtio-net card (not an RTL8139),
                                            --disk virtio or nvme a virtio-blk or NVMe disk (not an IDE one)
       phi test  [dir|file.phi] [-f <name>] [--timeout <sec>] [--input <file>] [--contains <file>] [--keep-output]
-                [--memory <MB>] [--cores <n>] [--target <system>] [--no-retry] [--debug-builds]
+                [--memory <MB>] [--cores <n>] [--target <system>] [--no-retry] [--debug-builds] [--apart]
                                            boot each test headless and compare its serial
                                            output with NAME.expected (default dir: tests/);
                                            tests that can also run as Linux and Windows programs do,
@@ -53,6 +53,9 @@ const string Usage = """
                                            --input scripts the input instead of NAME.input,
                                            --contains checks for the lines of a file instead of NAME.expected,
                                            --keep-output saves NAME.actual even when it passes;
+                                           the tests of a folder that can share a program run as one for each
+                                           system first, and what passes there has passed; the rest (and
+                                           every test, with --apart) are each built and run alone;
                                            a test that fails runs once more, and one that passes then is
                                            listed at the end (--no-retry: no second run; --debug-builds:
                                            Windows programs as --debug makes them, to see they do the same); one that runs
@@ -470,6 +473,7 @@ static int Execute(string[] args)
                 string? contains = Option("--contains");
                 bool keepOutput = Flag("--keep-output");
                 TestRunner.Retry = !Flag("--no-retry");
+                TestRunner.Apart = Flag("--apart");
                 TestRunner.DebugBuilds = Flag("--debug-builds");
                 bool saveBench = Flag("--save-bench");
                 bool bench = Flag("--bench") || saveBench;

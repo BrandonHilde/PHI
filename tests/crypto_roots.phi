@@ -20,3 +20,5 @@ phi.CryptoRoots:Library
 	log 'isrg root x1 signed it: ' (X509.CheckSignature: addr middle addr X509.x509_roots:0) '\n';
 	log 'digicert g2 did not: ' (X509.CheckSignature: addr middle addr X509.x509_roots:1) '\n';
 }
+
+# runs alone: it counts the roots in the store, which the other certificate tests add to

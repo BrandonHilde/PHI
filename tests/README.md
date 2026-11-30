@@ -201,6 +201,56 @@ The program should end with `exit`, so QEMU finishes the recording; see `sound_t
 
 `tests/support/` holds files that tests load with `use`; they aren't tests themselves.
 
+## Tests run together
+
+All testing is combined suites (2026-11-30): `phi test` on a folder builds the tests that can
+share a program as one for each system (a kernel for QEMU, a program for each of Linux,
+Windows and macOS), 40 at most in each, where every test was a build and a start of its own.
+What each prints is found between two lines the suite prints around it, and compared with its
+own `.expected`, as when it runs alone. No file in this folder changes for it.
+
+**Nothing is taken on trust from running together.** A test passes that way, or it runs alone
+straight afterwards exactly as before, and what's reported for it is that run. So a test that
+only fails in company (something left behind by the one before, a name the suite couldn't
+keep apart) passes or fails on its own account. The first line of a run says how many passed
+together, and the last where the time went:
+
+```
+together: 342 of 1141 runs passed as 11 programs and kernels; the other 799 run alone below
+...
+1150/1150 passed
+1016 s: 42 s finding which systems each test builds for, 54 s for 342 runs together, 919 s for 808 alone; the longest: web_program (linux) 36.5 s, ...
+```
+
+**How a test becomes one of many** (`Compiler/Phi.Cli/TestRunner.Together.cs`): it's copied
+under its own file name into `build/together/`, and the suite `use`s the copies in turn. A
+class's own statements run when the program starts, in the order the files are used, so the
+tests run one after another with a file between each pair that prints the two lines. In its
+copy a `Kernel` or `Program` class is a `Library`, the `exit 0;` that ends a program's code
+is blanked, and a struct, enum or class another test of the suite also has (`struct.Point`
+is in 42 of these files) is renamed in both, wherever that file names it. No line moves, so
+an error's line number is the test's own. Tests that catch errors, and ones with a `volatile`,
+are kept among themselves: a program with either is built another way all through.
+
+**What stays a test of its own:** one with files beside it (`.errors`, `.input`, `.rootfs`,
+`.contains`, `.machines`, `.web`, `.sound`, `.bench`, `.build`); one that says how it must be
+run (`# runs only on ...`, `# takes up to ...`, `# needs ...`, `# library:`, or `# runs alone:
+why`, for one that prints what other tests change, as `crypto_roots` counts the roots in a
+store the other certificate tests add to); a 16-bit
+program; one that uses a file beside it, assembly, a system call or a C library; one whose
+output is an error nothing caught; and one that touches what the others would see or that
+ends the program: the heap's counts (`Heap.used_blocks`, in about 50), the system's calls
+(`OS.`), threads, ports, `free`, an `exit` that isn't its last line. About 190 of the 489
+join; the rest are the ones that test exactly those things.
+
+`phi test --apart` builds and runs every test alone. `PHI_TEST_WHY=1` says, on standard
+error, why a suite didn't build as it was (it's then tried as two halves, down to the test
+that can't share), and which tests printed something else in a suite or stopped it; what
+each suite printed is kept in its folder (`build/together/NAME/printed.txt`).
+
+A new test that can share a program should: no `exit` but a program's last `exit 0;`,
+nothing of the heap's counts or the system's in what it prints, and nothing left running.
+
 ## Benchmarks
 
 A test named `bench_NAME.phi` is a benchmark. It times pieces of code with `test.bench`
