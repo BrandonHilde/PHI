@@ -388,6 +388,31 @@ PHI_ASM_SNAPSHOT=snap.txt dotnet test --filter AsmSnapshot                      
 change that's meant to move x86's code is recorded again after it, with what changed
 (which builds, and why) said in the commit.
 
+## A Linux machine that gets a float comparison wrong (QEMU 11.0.3's `qemu-user`)
+
+Found 2026-11-29, by `phi fuzz numbers` through Lima: 4 programs of its first 100 came out
+wrong on 32- and 64-bit Linux and right on the Mac. The cause isn't PHI. The x86 emulator
+in that Linux machine (Ubuntu 26.10's `qemu-user` 11.0.3) gets `sahf` wrong when the
+instruction that last set the flags was an `imul`: ZF and PF keep what they were, so a
+comparison of two floats read through `fnstsw ax` / `sahf` (what PHI's generator writes
+for the x87: kernels, a class's own statements, any method the form doesn't take) says
+"not equal" for two equal numbers when a multiply came just before it, such as an index
+into an `f64` array. [tools/qemu/sahf.c](../tools/qemu/sahf.c) shows it with no PHI in it:
+
+```
+lima sh -c 'x86_64-linux-gnu-gcc -O1 -static -o /tmp/sahf tools/qemu/sahf.c && /tmp/sahf'
+after add:  1
+after imul: 0          # 1 on a real x86, and in QEMU 11.1.3 (the Mac's, which runs PHI OS)
+```
+
+The same instructions as a 32-bit kernel pass in the Mac's QEMU 11.1.3, and code that
+compares floats with SSE (what the form writes for Linux and Windows programs) isn't
+touched. So on such a machine: a wrong float comparison in generator-written code is the
+emulator's until it's seen on a real x86 or in a kernel under the Mac's QEMU; `phi fuzz
+numbers` is to be trusted there only for `--target macos`; and `phi fuzz code` and `phi
+fuzz objects`, which have no floats, are fine. `lima qemu-x86_64 --version` says which
+QEMU a machine has.
+
 ## Random programs: `phi fuzz code`
 
 `phi fuzz code` checks the code generator with programs nobody wrote. Each is made at random
@@ -399,10 +424,19 @@ math that wraps as PHI's does. It then builds the program for each system this c
 (32- and 64-bit Linux; macOS on a Mac) and compares. A difference is a bug in the compiler, or in the
 fuzzer's idea of the language (`Compiler/Phi.Cli/CodeFuzzer.cs`).
 
+Each program is built two ways for each system: as PHI builds it, and as the plainest code
+it writes (the generator alone on x86, as `PHI_IR=0` asks for; the optimiser's steps left out
+on ARM, as `PHI_OPT_OFF=all`). So one run checks the generator, the form and the optimiser,
+and a program wrong only one way says which is at fault. `--one-way` builds it the first
+way only, for a quicker run. On a Mac, set `PHI_LINUX_RUN=lima` for the Linux systems too
+(the programs are then made under `build/` in the folder it's run from, which the Linux
+machine can see).
+
 ```
 phi fuzz code                          # 100 programs, from a seed it prints
 phi fuzz code --count 3000 --seed 5000 # the same 3000 every time (about 15 a second)
 phi fuzz code --target linux64         # one system only
+phi fuzz code --one-way                # each program built once for a system, not twice
 phi fuzz code --count 5 --keep         # keep every program, to read them
 ```
 

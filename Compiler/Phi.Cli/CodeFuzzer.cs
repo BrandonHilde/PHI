@@ -18,7 +18,8 @@ namespace Phi.Cli
     /// </summary>
     public static class CodeFuzzer
     {
-        public sealed record Options(int Count, int Seed, IReadOnlyList<Host> Hosts, string KeepFolder, bool KeepAll);
+        /// <summary>OneWay: each program is built once for a system, and not again as the plainest code (see Check).</summary>
+        public sealed record Options(int Count, int Seed, IReadOnlyList<Host> Hosts, string KeepFolder, bool KeepAll, bool OneWay = false);
 
         /// <summary>Runs the programs; returns how many came out wrong.</summary>
         public static int Run(Options options, TextWriter report) => Run(options, report, Make);
@@ -26,7 +27,10 @@ namespace Phi.Cli
         /// <summary>Runs the programs a maker writes (this file's, or NumberFuzzer's); returns how many came out wrong.</summary>
         public static int Run(Options options, TextWriter report, Func<int, Case?> make)
         {
-            string work = Path.Combine(Path.GetTempPath(), "phi-fuzz-" + Guid.NewGuid().ToString("N"));
+            // (a Mac's Linux machine sees the folders under home and not the Mac's temporary ones, so
+            // there the programs are made under this folder's build/, where phi's other output goes)
+            bool linuxOnMac = OperatingSystem.IsMacOS() && options.Hosts.Any(h => h.IsLinux());
+            string work = Path.Combine(linuxOnMac ? Path.Combine(Directory.GetCurrentDirectory(), "build") : Path.GetTempPath(), "phi-fuzz-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(work);
             int wrong = 0, ran = 0, skipped = 0;
             try
@@ -45,6 +49,10 @@ namespace Phi.Cli
                     {
                         string? problem = Check(file, made.Expected, host, Path.Combine(work, $"{(uint)seed}.{host.FlagName()}"));
                         if (problem != null) problems.Add($"{host.FlagName()}: {problem}");
+                        if (options.OneWay) continue;
+                        // and as the plainest code: the generator alone on x86, no step of the optimiser on ARM
+                        problem = Check(file, made.Expected, host, Path.Combine(work, $"{(uint)seed}.{host.FlagName()}.plain"), plain: true);
+                        if (problem != null) problems.Add($"{host.FlagName()}, as plain code (PHI_IR=0 PHI_OPT_OFF=all): {problem}");
                     }
                     if (made.CheckedHeap)
                     {
@@ -81,21 +89,27 @@ namespace Phi.Cli
             {
                 try { Directory.Delete(work, recursive: true); } catch (IOException) { }
             }
-            report.WriteLine($"{ran} programs on {string.Join(", ", options.Hosts.Select(h => h.FlagName()))}: {wrong} wrong" +
+            report.WriteLine($"{ran} programs on {string.Join(", ", options.Hosts.Select(h => h.FlagName()))}{(options.OneWay ? "" : ", each built two ways")}: {wrong} wrong" +
                              (skipped > 0 ? $" ({skipped} left out: too long to run, or a float past what's compared)" : ""));
             return wrong;
         }
 
-        static string? Check(string file, string expected, Host host, string outDir)
+        static string? Check(string file, string expected, Host host, string outDir, bool plain = false)
         {
             BuildResult build;
+            bool before = Phi.Compiler.CodeGen.Ir.IrOptions.Plain;
             try
             {
+                Phi.Compiler.CodeGen.Ir.IrOptions.Plain = before || plain;
                 build = Builder.Build(file, outDir, host: host);
             }
             catch (Exception e) when (e is InvalidOperationException or NullReferenceException or ArgumentException or KeyNotFoundException)
             {
                 return "the compiler stopped: " + e.Message;
+            }
+            finally
+            {
+                Phi.Compiler.CodeGen.Ir.IrOptions.Plain = before;
             }
             if (!build.Success) return "it didn't build:\n" + string.Join("\n", build.Errors.Take(6));
 

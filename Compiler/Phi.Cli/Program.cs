@@ -96,19 +96,22 @@ const string Usage = """
                                            --target linux (or windows) runs a server program (such as
                                            samples/mmo/server.rootfs/world.phi) and the clients as
                                            programs on this computer instead
-      phi fuzz code [--count <n>] [--seed <n>] [--target <system>] [-o <dir>] [--keep]
+      phi fuzz code [--count <n>] [--seed <n>] [--target <system>] [-o <dir>] [--keep] [--one-way]
                                            write random programs, each with what it must print worked
                                            out as it's written, build them for the systems this computer
                                            runs (or only --target's) and compare: a difference is a bug in
                                            the code generator. 100 programs unless --count says; the same
                                            --seed makes the same programs. One that comes out wrong is
-                                           kept in fuzz-failures (or -o's folder); --keep keeps them all
-      phi fuzz numbers [--count <n>] [--seed <n>] [--target <system>] [-o <dir>] [--keep]
+                                           kept in fuzz-failures (or -o's folder); --keep keeps them all.
+                                           Each is built two ways for a system, as PHI builds it and as
+                                           the plainest code (the generator alone on x86, the optimiser's
+                                           steps left out on ARM); --one-way builds it the first way only
+      phi fuzz numbers [--count <n>] [--seed <n>] [--target <system>] [-o <dir>] [--keep] [--one-way]
                                            the same, with programs of 64-bit and floating point numbers:
                                            i64s, u64s and f64s in variables, fields and arrays, math among
                                            them and with ints and u32s, shifts, casts, comparisons and calls;
                                            an f64 is compared by its 64 bits
-      phi fuzz objects [--count <n>] [--seed <n>] [--target <system>] [-o <dir>] [--keep] [--trace]
+      phi fuzz objects [--count <n>] [--seed <n>] [--target <system>] [-o <dir>] [--keep] [--one-way] [--trace]
                                            the same, with programs of what PHI allocates and frees itself:
                                            objects, text and arrays that grow, structs that hold them and
                                            structs that take types, copied, handed over, added to and from
@@ -597,6 +600,7 @@ static int Execute(string[] args)
                 string keep = Option("-o") ?? "fuzz-failures";
                 bool keepAll = Flag("--keep");
                 bool trace = what == "objects" && Flag("--trace");
+                bool oneWay = Flag("--one-way");
                 if (rest.Count != 0) throw new ArgumentException($"fuzz {what} doesn't take '{rest[0]}'");
 
                 var hosts = new List<Phi.Compiler.Host>();
@@ -609,15 +613,15 @@ static int Execute(string[] args)
                 }
                 else
                 {
-                    foreach (Phi.Compiler.Host host in new[] { Phi.Compiler.Host.Linux, Phi.Compiler.Host.Linux64, Phi.Compiler.Host.Windows, Phi.Compiler.Host.Windows64 })
+                    foreach (Phi.Compiler.Host host in new[] { Phi.Compiler.Host.Linux, Phi.Compiler.Host.Linux64, Phi.Compiler.Host.Windows, Phi.Compiler.Host.Windows64, Phi.Compiler.Host.MacOS })
                         if (HostRunner.CanRun(host, out _)) hosts.Add(host);
                 }
-                if (hosts.Count == 0) throw new ArgumentException("this computer can't run Linux or Windows programs");
+                if (hosts.Count == 0) throw new ArgumentException("this computer can't run Linux, Windows or macOS programs");
 
                 var options = new CodeFuzzer.Options(
                     Count: count != null ? int.Parse(count) : 100,
                     Seed: seed != null ? int.Parse(seed) : Environment.TickCount,
-                    Hosts: hosts, KeepFolder: keep, KeepAll: keepAll);
+                    Hosts: hosts, KeepFolder: keep, KeepAll: keepAll, OneWay: oneWay);
                 Console.WriteLine($"seed {options.Seed}");
                 return CodeFuzzer.Run(options, Console.Out, what == "numbers" ? NumberFuzzer.Make : what == "objects" ? seed => ObjectFuzzer.Make(seed, trace) : CodeFuzzer.Make) == 0 ? 0 : 1;
             }

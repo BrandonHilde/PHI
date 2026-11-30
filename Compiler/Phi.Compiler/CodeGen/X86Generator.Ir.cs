@@ -18,7 +18,8 @@ namespace Phi.Compiler.CodeGen
     public sealed partial class X86Generator
     {
         /// <summary>Methods the intermediate form takes are compiled through it (64-bit programs), unless PHI_IR=0.</summary>
-        static readonly bool IrWanted = Environment.GetEnvironmentVariable("PHI_IR") is not ("0" or "off");
+        static readonly bool IrAsked = Environment.GetEnvironmentVariable("PHI_IR") is not ("0" or "off");
+        static bool IrWanted => IrAsked && !Ir.IrOptions.Plain;
 
         static readonly HashSet<string> IrSkip = (Environment.GetEnvironmentVariable("PHI_IR_SKIP") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
 

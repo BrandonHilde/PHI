@@ -16,6 +16,13 @@ namespace Phi.Compiler.CodeGen.Ir
         static readonly HashSet<string> off = (Environment.GetEnvironmentVariable("PHI_OPT_OFF") ?? "")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
 
-        public static bool On(string step) => !off.Contains(step) && !off.Contains("all");
+        /// <summary>
+        /// The plainest code PHI writes, for one build: no step of the optimiser, and on x86 every
+        /// method the generator's (what PHI_OPT_OFF=all and PHI_IR=0 ask for from outside). phi fuzz
+        /// builds each program this way too, so both ways of writing code are checked by one run.
+        /// </summary>
+        public static bool Plain { get; set; }
+
+        public static bool On(string step) => !Plain && !off.Contains(step) && !off.Contains("all");
     }
 }
