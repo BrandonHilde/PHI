@@ -967,7 +967,14 @@ Every test ends by checking `Heap.used_blocks` is 0, so a leak fails it.
 
 ## References: `ref`
 
-**Status: agreed (the user, 2026-11-29), and to be in 1.1 ("i want ref added in 1.1", the same day); not built yet.**
+**Status: built 2026-11-29 and 30, for 1.1 (the user: "i want ref added in 1.1").** It's in
+[language.md](docs/language.md#references-ref) with its limits; tests `refs*`. Built as
+"How it's built" below says, but for one thing: a use through a ref that's gone is the error
+an empty object's use is (`ErrorKind.EMPTY`, at the line that used it), since `(r.Live)`
+gives 0 for it, so no back end learned anything new. Not done yet: `as ref` where an
+argument or a comparison goes (a ref variable is set first), a ref to `self`, the checking
+heap's `Heap.Count` (samples/own_heap), `phi fuzz objects` making refs, and the form
+putting the heap's question in place of the call.
 Memory safety matters to PHI, and this is the piece managed objects left out: one object
 referring to another that it doesn't own. Today that takes a `ptr<T>`, which nothing checks.
 

@@ -1,0 +1,1 @@
+a ref asks the heap whether its object is still there, and 16-bit code has no heap: a ref needs 32-bit code (a Kernel or a Program)

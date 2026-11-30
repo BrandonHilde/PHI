@@ -1,0 +1,53 @@
+# ref: one object referring to another that it doesn't own. What each line must do.
+struct.Node
+{
+	int tag;
+	new Node next;              # owns its Node
+	ref Node parent;            # refers to a Node something else owns
+}
+
+phi.Test:Kernel
+{
+	new Node root: 1;
+	new Node child: 2;
+
+	# nothing yet
+	log 'unset: ' (child.parent exists) '\n';                      # unset: 0
+
+	# a reference is made with as ref, and it's the same object
+	child.parent is root as ref;
+	log 'set: ' (child.parent exists) ' ' child.parent.tag '\n';   # set: 1 1
+	child.parent.tag is 70;
+	log 'through it: ' root.tag '\n';                              # through it: 70
+
+	# from one ref to another, plain is; two refs compare as the same object or not
+	ref Node also: child.parent;
+	ref Node other: child as ref;
+	log 'same: ' (also is child.parent) ' ' (also is other) ' ' (also is not other) '\n';   # same: 1 0 1
+
+	# a ref variable walks a list without copying it
+	root.next is child;                                            # a copy of child, which root owns
+	ref Node walk: root as ref;
+	int seen: 0;
+	while walk exists
+		seen++ walk.tag;
+		walk is walk.next as ref;
+	;;
+	log 'walked: ' seen '\n';                                      # walked: 72
+
+	# letting go
+	child.parent is empty;
+	log 'let go: ' (child.parent exists) '\n';                     # let go: 0
+
+	# the object freed: the ref knows, and using it is an error that can be caught
+	child.parent is root as ref;
+	root is empty;
+	log 'freed: ' (child.parent exists) '\n';                      # freed: 0
+	if call Use: child throws err
+		log 'caught: ' err.text '\n';                              # caught: an empty object or a null pointer was used
+	;;
+
+	[Use: Node n;]
+		log n.parent.tag '\n';
+	[end]
+}

@@ -93,7 +93,7 @@ variable, field, parameter, constant, method or struct:
 
 | Kind | Words |
 |---|---|
-| Types | `int` `i32` `u32` `i16` `u16` `i8` `u8` `i64` `u64` `lng` `ulng` `isz` `usz` `f16` `f32` `f64` `byt` `bln` `chr` `str` `var` `ptr` `vec` `method` `lock` |
+| Types | `int` `i32` `u32` `i16` `u16` `i8` `u8` `i64` `u64` `lng` `ulng` `isz` `usz` `f16` `f32` `f64` `byt` `bln` `chr` `str` `var` `ptr` `vec` `method` `lock` `ref` |
 | Structure | `phi` `struct` `enum` `interface` `asm` `x64` `arm` `sys` `foreign` `use` `const` `volatile` `isr` `end` `into` |
 | Control | `if` `elif` `else` `while` `each` `when` `unsafe` `break` `continue` `return` `call` `exit` `atomic` `locked` `throw` `throws` |
 | Comparing and logic | `is` `not` `and` `or` `has` `exists` `below` `above` `atmost` `atleast` `true` `false` |
@@ -137,6 +137,7 @@ several lines. A number too big for `int` (like `0x80000000`) is a `u32`.
 | `chr` | 1 byte | a character: a number from 0 to 255 that `log` and text write as its character |
 | `str` | its capacity | text (see below) |
 | `ptr<T>` | 4 bytes | an address (see [Pointers](#pointers)) |
+| `ref T` | 8 bytes (16 in 64-bit code) | a struct that something else owns (see [References](#references-ref)) |
 | `method<T ...: R>` | 4 bytes | a method that can be called (see [Methods as values](#methods-as-values)) |
 | a struct | its fields | see [Structs](#structs) |
 | `new` struct | 4 bytes | an object PHI allocates and frees (see [Objects](#objects)) |
@@ -2102,6 +2103,98 @@ A method's own arrays of objects are freed when it ends, along with everything i
 
 Objects that PHI allocates need a heap, so they're in 32-bit kernels and user programs
 (each gets one automatically). Methods that return objects can't be used as method values.
+
+## References: ref
+
+An object has one owner, so two things can't both hold it. A `ref` is how one refers to an
+object that something else owns: a node's parent, the window that has the focus, the item a
+list's cursor is on. It doesn't own the object and never frees it, and it knows when the
+object has gone.
+
+```phi
+struct.Node
+{
+    int tag;
+    Point where;                # stored here, part of the Node
+    new Node next;              # a separate object this Node owns
+    ref Node parent;            # a separate object something else owns
+}
+
+new Node root: 1;
+new Node child: 2;
+
+child.parent is root as ref;    # refers to root: nothing is copied
+log child.parent.tag;           # 1: used like the object itself
+child.parent.tag is 70;         # root's tag, through it
+call child.parent.Bump: 5;      # and its methods
+
+if child.parent exists          # false while it's unset, and once root has been freed
+    ...
+;;
+child.parent is empty;          # lets go of it
+```
+
+- **`as ref` makes a reference, and only a `ref` holds one.** `child.parent is root;` is an
+  error that says to write `as ref` (`is` alone copies an object, and a ref holds none), and
+  `child.next is root as ref;` is an error because `next` owns its object. So whether a line
+  copies or refers is written on the line.
+- **From one ref to another, plain `is`** (`walk is walk.parent;`): both are refs already.
+  A declaration can start with either: `ref Node walk: list as ref;`, `ref Node also: walk;`.
+- **Two refs compare as the same object or not** (`if walk is not top`), where two objects
+  compare by their values. `walk is empty` and `walk is not empty` ask what `exists` asks.
+- **An object that's been freed can't be used through a ref.** `exists` is false from then
+  on, whatever is put in its memory next, and using the ref is the error using an empty
+  object is: `an empty object or a null pointer was used on line 14 in tree.phi`
+  (`ErrorKind.EMPTY`, which `if call ... throws err` catches). Nothing has to clear a ref
+  when its object goes.
+- **What moves an object doesn't break a ref to it.** `holder.next takes b;` hands the same
+  object to another owner, and `b is other;` copies new values into the same object: a ref to
+  it refers to it still.
+- **A ref refers to a whole object or to a class's variable:** a `new` variable or field, an
+  element of an array of objects, or a struct that a class keeps in place (which is always
+  there). Not to a method's own struct (gone when the method ends), not to a struct inside
+  another, not to what a pointer points at (PHI can't tell whether that's still there), and
+  not to a struct a method was lent (see the next point). Each is an error that says why.
+- **A method that keeps a reference takes a `ref` parameter:** `[Adopt: ref Node child; ref
+  Node parent;]`, called with refs or with `call Adopt: child as ref root as ref;`. A plain
+  struct parameter is lent for the call and can't be made a ref
+  inside; a ref can be given where one is wanted, though (`call Show: child.parent;` with
+  `[Show: Node n;]`), and the method is lent the object it refers to. A method fills a ref
+  it's given (`found is of.parent;`), or gives one back (`[ParentOf: Node of; : ref Node]`,
+  stored by its caller: `ref Node p: (ParentOf: child);`).
+- **Anywhere a struct goes:** a field, a variable, an array (`ref Node kids[4];`), a struct
+  that takes types (`ref Thing first;` in a `Shelf<Thing>`), a compiled library's methods.
+  A struct copied copies its refs (they refer to what they did), and `while each kid in
+  node.kids` goes through an array of them.
+- **`unsafe` leaves the question out**: in an `unsafe` block a ref is used without asking
+  whether its object is still there, for a loop that's been measured and whose objects are
+  known to outlive it.
+- **It isn't a number.** No arithmetic, no `as` to or from a pointer: a ref only ever refers
+  to a whole object that's there, or to nothing. `ptr<T>` is still what device memory, raw
+  bytes and calling C are written with.
+
+**How it works, and what it costs.** A ref is two fields kept in place: where the object is,
+and the count the heap gave that object when it handed it out (every block gets one of its
+own). Using the ref asks the heap whether that count is still at that address
+(`Heap.Count`); once the object is freed it isn't, even when another object is put there.
+So a ref is 8 bytes in 32-bit code and 16 in 64-bit, and each use through one calls the
+heap, which `unsafe` skips. Nothing is counted and nothing is collected: objects are freed
+exactly when they were before. A program with a ref gets `lang.ref` without a `use`.
+
+**Limits.**
+- `as ref` is written where a ref is set (`r is x as ref;`, or a declaration) or given to a
+  method by a call that's a statement (`call Adopt: child as ref root as ref;`). In a call
+  that's a value, or to compare with an object, set a ref variable first.
+- A method of a struct can't make a ref to the struct it was called on (`self` is lent): its
+  caller gives it one (`[Adopt: ref Node child; ref Node me;]`).
+- A name that goes through a ref is followed by what its parts were declared as
+  (`child.parent.tag`). Where PHI can't follow one that way (a `var`), parentheses say it:
+  `(kid).tag`.
+- Refs need a heap to ask, so they're in 32-bit kernels and programs, not 16-bit code.
+- A project's own heap (`memory/program_heap.phi` beside it) has to answer `Heap.Count` for
+  its blocks, as PHI's does, for a program with refs to build on it.
+- A count goes round after 4 billion blocks: a ref kept that long could take a later object
+  at the same address for its own.
 
 ## Memory (32-bit kernels)
 

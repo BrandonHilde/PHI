@@ -1068,6 +1068,13 @@ namespace Phi.Compiler.Syntax
         /// <summary>Written in parentheses, so it may be a struct method with no arguments: (boxes:i.Area).</summary>
         public bool InParens { get; set; }
 
+        /// <summary>
+        /// Made by the binder on a ref (lang/ref.phi's Ref&lt;Item&gt;): (parent.Live), where the
+        /// object it refers to is, or call parent.To: ...; A field written after a ref in the
+        /// source isn't one of these: it's a field of the object, reached through (ref.Live).
+        /// </summary>
+        public bool OfRef { get; init; }
+
         /// <summary>Set by the binder when the member is the struct's method rather than a field.</summary>
         public CallExpr? Call { get; set; }
 

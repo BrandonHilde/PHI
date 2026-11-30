@@ -1783,6 +1783,196 @@ namespace Phi.Compiler.Semantics
         /// <summary>The one field of a row (see RowsOf): no program can write this name.</summary>
         const string RowCells = "cells of the row";
 
+        // ================================================================ refs
+        //
+        // A `ref Node` is a Ref<Node> kept in place (lib/phi/lang/ref.phi): where the object is and
+        // the heap's count for it. What's done with one is written here as calls of that struct's
+        // methods and uses of the pointer (r.Live) gives, so nothing after the binder knows a ref
+        // from any other struct: r.tag is (r.Live).tag, r exists is (r.Live) exists, r is x as ref
+        // is call r.To: addr x. One ref copied into another and two compared are a struct's.
+
+        /// <summary>A ref: lang/ref.phi's Ref&lt;Item&gt;, in place or lent to a method.</summary>
+        static bool IsRefCell(PhiType t) =>
+            !t.IsArray && t.Kind is TypeKind.Struct or TypeKind.Object && t.Struct is StructSymbol s && Parser.IsRefName(s.Name)
+            && s.Find("spot") is { Type.IsPointer: true } && s.Find("count") != null;
+
+        /// <summary>The struct a ref refers to: Node, for a ref Node.</summary>
+        static StructSymbol? RefersTo(PhiType t) => IsRefCell(t) ? t.Struct!.Find("spot")!.Type.Pointee!.Struct : null;
+
+        /// <summary>
+        /// Where the object a ref refers to is, as a pointer to it: (r.Live), which is 0 when the
+        /// object has been freed since (or none was set), so using it is the error an empty
+        /// object's use is; in unsafe, (r.Trusted), which doesn't ask the heap.
+        /// </summary>
+        Expr ThroughRef(Expr cell, Scope scope)
+        {
+            var live = new MemberExpr
+            {
+                Target = cell, Member = unsafeDepth > 0 ? "Trusted" : "Live", MemberSpan = cell.Span, Span = cell.Span, InParens = true, OfRef = true,
+            };
+            BindExpr(live, scope);
+            return live;
+        }
+
+        /// <summary>call r.To: addr x;  call r.Clear;  one of the ref's own methods, as a statement.</summary>
+        Stmt RefCall(Expr cell, string method, Expr? argument, Span span, Scope scope, bool classLevel)
+        {
+            var call = new CallStmt
+            {
+                Callee = method, CalleeSpan = span, Span = span,
+                CalleeTarget = new MemberExpr { Target = cell, Member = method, MemberSpan = span, Span = span, OfRef = true },
+            };
+            if (argument != null) call.Arguments.Add(argument);
+            return BindStatement(call, scope, classLevel);
+        }
+
+        /// <summary>
+        /// r is x as ref;  r is empty;  as calls of the ref's methods. Null for anything else: one
+        /// ref copied into another is a struct's copy, and what can't go in a ref is said where
+        /// any assignment's wrong value is.
+        /// </summary>
+        Stmt? BindRefAssign(AssignStmt assign, Scope scope)
+        {
+            Expr cell = assign.Target;
+            if (assign.Values is { Count: > 1 }) return null;
+            if (assign.Value is EmptyExpr)
+                return RefCall(cell, "Clear", null, assign.Span, scope, classLevel: false);
+            StructSymbol wanted = RefersTo(cell.Type)!;
+            if (assign.Value is not CastExpr { TargetType.Name: "ref" } made)
+            {
+                // parent is root;  would copy an object, and a ref holds none: 'as ref' says it refers
+                // (a call that gives a ref back is stored here, as one that gives any struct is)
+                allowObjectTemp = true;
+                BindExpr(assign.Value, scope);
+                allowObjectTemp = false;
+                if (!assign.Value.Type.IsError && !IsRefCell(assign.Value.Type) && !assign.Value.Type.IsArray
+                    && (assign.Value.Type.IsObject || assign.Value.Type.IsStruct) && assign.Value.Type.Struct == wanted)
+                {
+                    Error(assign.Value.Span, $"'{Describe(cell)}' is a {cell.Type}: write '{SourceText(assign.Value)} as ref' for it to refer to that {wanted.Name} (is alone copies an object, and a ref holds none)");
+                    return assign;
+                }
+                return null;
+            }
+
+            Expr of = made.Operand;
+            BindExpr(of, scope);
+            if (of.Type.IsError) return assign;
+            if (IsRefCell(of.Type))
+            {
+                Error(made.Span, $"'{Describe(of)}' is a ref already: leave 'as ref' out, and one ref is copied into the other");
+                return assign;
+            }
+            if (FieldsOf(of.Type) != wanted || of.Type.IsArray)
+            {
+                Error(of.Span, $"'{Describe(cell)}' is a {cell.Type}, which refers to a {wanted.Name}, and this is {A(of.Type)}");
+                return assign;
+            }
+            if (of.Type.IsPointer)
+            {
+                Error(of.Span, $"a ref is made from an object or a class's variable, and '{Describe(of)}' is a pointer: PHI can't tell whether what it points at is still there");
+                return assign;
+            }
+
+            // what it's a reference to: an object the heap handed out (the heap's count goes with
+            // it), or what's always there, a class's variable kept in place (no count)
+            string? how = RefSource(of, scope, out string? why);
+            if (how == null)
+            {
+                Error(of.Span, why!);
+                return assign;
+            }
+            var address = new AddrExpr { Operand = of, Span = of.Span };
+            return RefCall(cell, how, address, assign.Span, scope, classLevel: false);
+        }
+
+        /// <summary>
+        /// How a ref to this is made: "To" for an object of the heap's, "ToFixed" for what's always
+        /// there; null, and why, for what a ref can't be made of.
+        /// </summary>
+        string? RefSource(Expr of, Scope scope, out string? why)
+        {
+            why = null;
+            VariableSymbol? root = of switch
+            {
+                NameExpr { Symbol: VariableSymbol v } => v,
+                NameExpr { Symbol: FieldPathSymbol f } => f.Root,
+                NameExpr { Symbol: PathSymbol p } => p.Root,
+                NameExpr { Symbol: SelfFieldSymbol s } => s.Self,
+                _ => null,
+            };
+            bool whole = of is NameExpr { Symbol: VariableSymbol };
+
+            // an object: a new variable, a new field, an element of an array of objects
+            if (of.Type.IsObject)
+            {
+                // (a struct parameter is an object by its type, but it's lent: the method can't know
+                // whether it's the heap's, a method's own, or part of something else)
+                if (whole && root is { IsParameter: true })
+                {
+                    why = $"'{Describe(of)}' is lent to this method for the call, and a ref may outlive that: take a ref parameter instead ([{scope.Method?.Decl.Name}: {of.Type} {Describe(of)};] with ref before the type), and the caller gives it one";
+                    return null;
+                }
+                if (whole && root is { Decl.AtAddress: not null }) return "ToFixed";    // memory that's always there
+                return "To";
+            }
+
+            // a struct kept in place
+            if (of.Type.IsStruct)
+            {
+                if (root != null && !root.IsLocal && !root.IsParameter && of is NameExpr { Symbol: VariableSymbol or FieldPathSymbol })
+                    return "ToFixed";       // a class's variable, or a struct inside one: there as long as the program
+                if (of is IndexExpr { Target: NameExpr { Symbol: VariableSymbol { IsLocal: false, IsParameter: false } } })
+                    return "ToFixed";       // an element of a class's array of structs
+                why = root is { IsLocal: true }
+                    ? $"'{Describe(of)}' is this method's own, and is gone when the method ends: a ref refers to an object (new {of.Type} ...) or to a class's variable"
+                    : $"'{Describe(of)}' is part of something else, and a ref refers to a whole object (a new {of.Type}) or to a class's variable";
+                return null;
+            }
+
+            why = $"a ref refers to an object or a class's variable, and this is {A(of.Type)}";
+            return null;
+        }
+
+        /// <summary>
+        /// call Adopt: child as ref root as ref;  For each argument written `x as ref`, a ref of
+        /// the binder's own set to it just before the call, which the call is then given: the
+        /// statements that go first, or null when no argument is one. Only a call that's a
+        /// statement: one inside a condition or a value may run many times for the statement's
+        /// once, and its ref would be the one made before the first.
+        /// </summary>
+        List<Stmt>? RefArgumentsFirst(CallStmt call, Scope scope)
+        {
+            List<Stmt>? first = null;
+            for (int k = 0; k < call.Arguments.Count; k++)
+            {
+                if (call.Arguments[k] is not CastExpr { TargetType.Name: "ref" } made) continue;
+                BindExpr(made.Operand, scope);
+                if (made.Operand.Type.IsError || IsRefCell(made.Operand.Type) || FieldsOf(made.Operand.Type) is not StructSymbol of
+                    || !structs.ContainsKey($"{Parser.RefStruct}<{of.Name}>"))
+                    continue;       // (what's wrong with it is said where the argument is bound)
+                string name = $"ref#{made.Span.Start}#{structCalls++}";
+                var decl = new VarDecl { Type = new TypeRef { Name = $"{Parser.RefStruct}<{of.Name}>", Span = made.Span }, Name = name, NameSpan = made.Span, Span = made.Span };
+                DeclareHidden(decl, scope);
+                (first ??= new()).Add(decl);
+                first.Add(new AssignStmt { Target = new NameExpr { Name = name, Span = made.Span }, Op = AssignOp.Set, Value = made, Span = made.Span });
+                call.Arguments[k] = new NameExpr { Name = name, Span = made.Span };
+            }
+            return first;
+        }
+
+        /// <summary>
+        /// A ref given where the object it refers to is wanted (a struct parameter, which is lent
+        /// it for the call, or a pointer to one): where the object is, asked of the heap first.
+        /// </summary>
+        Expr RefArgument(Expr argument, PhiType parameter, Scope scope)
+        {
+            if (argument.Type.IsError || !IsRefCell(argument.Type) || IsRefCell(parameter)) return argument;
+            StructSymbol refersTo = RefersTo(argument.Type)!;
+            bool takesIt = (parameter.IsObject || parameter.IsStruct) && parameter.Struct == refersTo
+                           || parameter.IsPointer && (parameter.Pointee!.Struct == refersTo || parameter.Pointee == PhiType.U8);
+            return takesIt ? ThroughRef(argument, scope) : argument;
+        }
+
         /// <summary>
         /// A row where an array is wanted (table:r indexed, gone through, measured or handed to
         /// a method that takes an array): its cells, which is the array it stands for.
@@ -3406,6 +3596,9 @@ namespace Phi.Compiler.Semantics
                 if (v.Type.IsVec)
                     return $"'{head}' is a {v.Type}, which has no method {name[(head.Length + 1)..]}; it has .len (its lanes) and " +
                            $"{string.Join(", ", VecMethodNames.Order(StringComparer.Ordinal))}";
+                // (a ref the name goes through, which wasn't seen before the binder: see RefPaths)
+                if (IsRefCell(v.Type))
+                    return $"'{head}' is a {v.Type}, and what's after it is in the object it refers to: write ({head}).{name[(head.Length + 1)..]}";
                 return FieldsOf(v.Type) is StructSymbol fields ? $"{fields.Name} has no field '{name[(head.Length + 1)..]}'" : $"'{head}' is a {v.Type}, which has no '{name[(head.Length + 1)..]}'";
             }
 
@@ -3432,6 +3625,9 @@ namespace Phi.Compiler.Semantics
                     body[i] = now;
                     body.InsertRange(i, first);     // (each bound in its turn, then the statement)
                 }
+                // call Adopt: child as ref root as ref;  a ref made for each, just before the call
+                if (body[i] is CallStmt withRefs && RefArgumentsFirst(withRefs, scope) is List<Stmt> refsFirst)
+                    body.InsertRange(i, refsFirst);     // (each bound in its turn, then the call)
                 body[i] = BindStatement(body[i], scope, classLevel);
                 if (body[i] is VarDecl { Then: Stmt then } decl)
                 {
@@ -3550,6 +3746,16 @@ namespace Phi.Compiler.Semantics
             switch (stmt)
             {
                 case VarDecl decl:
+                    // ref Node walk: list as ref;  ref Node also: walk;  the declaration, then the value set
+                    if (Parser.IsRefName(decl.Type.Name) && !decl.IsNew && decl.Values.Count == 1 && decl.BufferSize == null && decl.Then == null)
+                    {
+                        decl.Then = new AssignStmt
+                        {
+                            Target = new NameExpr { Name = decl.Name, Span = decl.NameSpan }, Op = AssignOp.Set, Value = decl.Values[0],
+                            Span = decl.Span,
+                        };
+                        decl.Values.Clear();
+                    }
                     BindVarDecl(decl, scope, classLevel);
                     ShowInBlock(decl);
                     return decl;
@@ -4070,6 +4276,16 @@ namespace Phi.Compiler.Semantics
         Stmt BindAssign(AssignStmt assign, Scope scope)
         {
             BindExpr(assign.Target, scope);
+            // parent is root as ref;  parent is empty;
+            if (IsRefCell(assign.Target.Type) && assign.Op == AssignOp.Set && !assign.Bare && BindRefAssign(assign, scope) is Stmt forRef) return forRef;
+            if (!IsRefCell(assign.Target.Type) && !assign.Target.Type.IsError && assign.Value is CastExpr { TargetType.Name: "ref" } notHeld)
+            {
+                PhiType into = assign.Target.Type;
+                Error(notHeld.Span, into.IsObject || into.IsStruct
+                    ? $"'{Describe(assign.Target)}' is {(into.IsObject ? "an object of its own" : "a struct kept in place")}, so it can't refer to another: a reference goes in a ref (ref {into} name;). To copy, leave 'as ref' out"
+                    : $"a reference goes in a ref (ref Node name;), and '{Describe(assign.Target)}' is {A(into)}");
+                return assign;
+            }
             if (assign.Target.Type.IsArray && assign.Op == AssignOp.Set && !assign.Bare) return BindArrayAssign(assign, scope);
             if (assign.Target.Type.Filled || IsGrowingArray(assign.Target)) return BindAppend(assign, scope);
             if (FilledArrayOf(assign.Target) is Expr counted) return BindSetLength(assign, counted, scope);
@@ -5255,6 +5471,9 @@ namespace Phi.Compiler.Semantics
             if (calleeTarget is MemberExpr member)
             {
                 BindExpr(member.Target, scope);
+                // call r.Method: ...;  r a ref: the method of the object it refers to
+                if (IsRefCell(member.Target.Type) && !member.OfRef)
+                    member.Target = ThroughRef(member.Target, scope);
                 if (member.Target.Type.IsVec)
                     return BindVecCall(member.Target, member.Member, arguments, calleeSpan);
                 if (FieldsOf(member.Target.Type) is { IsInterface: true } iface)
@@ -5269,8 +5488,10 @@ namespace Phi.Compiler.Semantics
             else if (calleeTarget == null && calleeName.LastIndexOf('.') is int dot and > 0
                      && Lookup(calleeName[..dot], scope) is VariableSymbol or FieldPathSymbol or SelfFieldSymbol or PathSymbol)
             {
-                var receiver = new NameExpr { Name = calleeName[..dot], Span = calleeSpan };
+                Expr receiver = new NameExpr { Name = calleeName[..dot], Span = calleeSpan };
                 BindExpr(receiver, scope);
+                // (walk.Bump, walk a ref, when nothing was cut before the binder: see RefPaths)
+                if (IsRefCell(receiver.Type)) receiver = ThroughRef(receiver, scope);
                 if (receiver.Type.IsVec)
                     return BindVecCall(receiver, calleeName[(dot + 1)..], arguments, calleeSpan);
                 if (FieldsOf(receiver.Type) is { IsInterface: true } iface)
@@ -5404,6 +5625,7 @@ namespace Phi.Compiler.Semantics
                     WarnArgumentLeftOut(method, arguments, calleeSpan);
                     for (int i = 0; i < Math.Min(count, Math.Min(method.Parameters.Count, arguments.Count)); i++)
                     {
+                        arguments[i] = RefArgument(arguments[i], method.Parameters[i].Type, scope);
                         WarnStrLengthAsSize(arguments[i], method.Parameters[i].Name);
                         // (OS.AppendFile: on another system its own module does it, and how that
                         // module takes its numbers isn't something a program should have to answer to)
@@ -5596,7 +5818,7 @@ namespace Phi.Compiler.Semantics
                 default:
                     Error(calleeSpan, OnlyElsewhere(calleeName) ?? (calleeName.StartsWith("sys.")
                         ? $"there's no system call {calleeName} for {host.Name()}: declare it as {calleeName}: number  type name ...; in this system's module"
-                        : TakesTypes(calleeName, scope) ?? FloatLibraryElsewhere(calleeName, scope) ?? $"unknown method '{calleeName}'"));
+                        : TakesTypes(calleeName, scope) ?? FloatLibraryElsewhere(calleeName, scope) ?? RefElsewhere(calleeName, scope) ?? $"unknown method '{calleeName}'"));
                     return null;
             }
         }
@@ -5948,6 +6170,12 @@ namespace Phi.Compiler.Semantics
         /// Float.Log and the rest of lang.float (what a program gets when it calls one) work in
         /// f64s, which 16-bit code doesn't have: said so, where it's otherwise an unknown method.
         /// </summary>
+        /// <summary>A ref where there's no heap to ask (16-bit code): lang/ref.phi's own call of Heap.Count is what isn't there.</summary>
+        string? RefElsewhere(string name, Scope scope) =>
+            name == "Heap.Count" && scope.Unit is UnitKind.Boot or UnitKind.Os
+                ? "a ref asks the heap whether its object is still there, and 16-bit code has no heap: a ref needs 32-bit code (a Kernel or a Program)"
+                : null;
+
         string? FloatLibraryElsewhere(string name, Scope scope) =>
             name.StartsWith("Float.") && scope.Unit is UnitKind.Boot or UnitKind.Os
                 ? $"{name} is in lang.float, which works in f64s: it needs 32-bit code (a Kernel or a Program)"
@@ -6229,6 +6457,14 @@ namespace Phi.Compiler.Semantics
                     PhiType t = member.Target.Type;
                     if (t.IsError) { member.Type = PhiType.Error; break; }
 
+                    // r.tag, r a ref: a field of the object it refers to, (r.Live).tag
+                    if (IsRefCell(t) && !member.OfRef)
+                    {
+                        member.Target = ThroughRef(member.Target, scope);
+                        t = member.Target.Type;
+                        if (t.IsError) { member.Type = PhiType.Error; break; }
+                    }
+
                     // through a pointer to a struct as well: ptrs:i.x is ptrs:i:0.x
                     StructSymbol? fields = FieldsOf(t);
                     FieldSymbol? field = fields?.Find(member.Member);
@@ -6409,6 +6645,15 @@ namespace Phi.Compiler.Semantics
 
                 case CheckedNumberExpr:
                     break;      // (made by the binder, so already bound)
+
+                case CastExpr { TargetType.Name: "ref" } made:
+                    // (where a ref takes it, BindRefAssign has read it already)
+                    BindExpr(made.Operand, scope);
+                    made.Type = PhiType.Error;
+                    if (!made.Operand.Type.IsError)
+                        Error(made.Span, "'as ref' makes a reference for a ref to hold, so it goes where one is set (parent is root as ref;  ref Node walk: list as ref;) "
+                            + "or given to a method by a call that's a statement (call Adopt: child as ref;). Anywhere else, set a ref variable first and use that");
+                    break;
 
                 case CastExpr cast:
                 {
@@ -6829,6 +7074,24 @@ namespace Phi.Compiler.Semantics
                 return;
             }
 
+            // a ref asked whether it exists, or compared with empty: the object it refers to, if
+            // it's still there ((r.Live), a pointer that's 0 when it isn't)
+            if (IsRefCell(b.Left.Type) && (b.Exists || b.Right is EmptyExpr))
+            {
+                b.Left = ThroughRef(b.Left, scope);
+                if (b.Right is EmptyExpr) b.Right = new NumberExpr { Value = 0, Span = b.Right.Span, Type = PhiType.Int };
+            }
+            else if (IsRefCell(b.Right.Type) && b.Left is EmptyExpr)
+            {
+                b.Right = ThroughRef(b.Right, scope);
+                b.Left = new NumberExpr { Value = 0, Span = b.Left.Span, Type = PhiType.Int };
+            }
+            if (b.Left.Type.IsError || b.Right.Type.IsError)
+            {
+                b.Type = PhiType.Error;
+                return;
+            }
+
             // x exists: what "there is one" means for what x is
             if (b.Exists)
             {
@@ -6948,7 +7211,10 @@ namespace Phi.Compiler.Semantics
             b.Type = PhiType.Bool;
             if (b.Op is not (BinaryOp.Equal or BinaryOp.NotEqual))
             {
-                Error(b.Span, "objects can only be compared with is / == and is not / !=");
+                // (count + 1 with count a struct isn't a comparison at all)
+                Expr whole = b.Left.Type.IsObject || b.Left.Type.IsStruct ? b.Left : b.Right;
+                Error(b.Span, b.IsComparison ? "objects can only be compared with is / == and is not / !="
+                    : $"this works on numbers, and '{Describe(whole)}' is {A(whole.Type)}{(IsRefCell(whole.Type) ? ": a field of what it refers to is written after a dot" : "")}");
                 return;
             }
 

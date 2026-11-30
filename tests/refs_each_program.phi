@@ -1,0 +1,29 @@
+struct.Node
+{
+	int tag;
+	ref Node kids[3];
+	ref Node parent;
+
+	[Adopt: ref Node child; ref Node me;]
+		child.parent is me;
+	[end]
+
+}
+
+phi.RefEach:Program
+{
+	new Node root: 1;
+	new Node a: 10;
+	new Node b: 20;
+	root.kids:0 is a as ref;
+	root.kids:1 is b as ref;
+	int sum: 0;
+	while each kid in root.kids
+		if kid exists
+			sum++ kid.tag;
+			kid.tag++ 1;
+		;;
+	;;
+	log sum ' ' a.tag ' ' b.tag '\n';
+	exit 0;
+}

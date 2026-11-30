@@ -1,0 +1,95 @@
+# ref: the heap's count, parameters, results, arrays, methods, a class's variable, unsafe
+struct.Spot
+{
+	int x;
+	int y;
+}
+
+struct.Node
+{
+	int tag;
+	new Node next;
+	ref Node parent;
+	ref Node kids[4];
+	ref Spot where;
+
+	[Bump: int by: 0;]
+		tag++ by;
+	[end]
+
+	[Total]
+	[end: tag + 1000]
+}
+
+phi.Test:Kernel
+{
+	Spot home;                      # a class's variable kept in place: always there
+	new Node root: 1;
+	new Node child: 2;
+	ref Node top: root as ref;
+
+	# a freed object's place taken by another: the ref still knows it's not the one
+	new Node gone: 5;
+	ref Node was: gone as ref;
+	log 'before: ' (was exists) ' ' was.tag '\n';
+	gone is empty;
+	new Node again: 6;
+	log 'after: ' (was exists) ' ' (was is empty) ' ' (was is not empty) '\n';
+
+	# a ref parameter, and one given where the object is wanted
+	child.parent is root as ref;
+	log 'given a ref: ' (TagOf: top) ' lent the object: ' (Plain: top) ' ' (Plain: child.parent) '\n';
+
+	# a method fills a ref it's given; a method gives one back
+	ref Node found;
+	call Find: child found;
+	log 'filled: ' found.tag ' ' (found is top) '\n';
+	ref Node back: (ParentOf: child);
+	log 'given back: ' back.tag '\n';
+
+	# an array of refs
+	root.kids:0 is child as ref;
+	root.kids:1 is again as ref;
+	int sum: 0;
+	while int i: 0; i < 4; i++;
+		if root.kids:i exists
+			sum++ root.kids:i.tag;
+		;;
+	;;
+	log 'kids: ' sum '\n';
+
+	# methods of the object, through the ref
+	call top.Bump: 9;
+	call child.parent.Bump: 1;
+	log 'methods: ' root.tag ' ' (top.Total) '\n';
+
+	# a ref to a class's variable
+	home.x is 3;
+	root.where is home as ref;
+	root.where.y is 4;
+	log 'fixed: ' root.where.x ' ' home.y ' ' (root.where exists) '\n';
+
+	# two steps through refs, and writing through one
+	child.parent.where.x is 30;
+	log 'two steps: ' home.x ' ' child.parent.where.x '\n';
+
+	# unsafe: no question asked of the heap
+	unsafe
+		log 'unsafe: ' top.tag '\n';
+	;;
+
+	log 'blocks: ' Heap.used_blocks '\n';
+
+	[TagOf: ref Node n;]
+	[end: n.tag]
+
+	[Plain: Node n;]
+	[end: n.tag]
+
+	[Find: Node of; ref Node found;]
+		found is of.parent;
+	[end]
+
+	[ParentOf: Node of; : ref Node]
+	[end: of.parent]
+}

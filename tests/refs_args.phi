@@ -1,0 +1,32 @@
+struct.Node
+{
+	int tag;
+	new Node next;
+	ref Node parent;
+}
+
+phi.Test:Kernel
+{
+	new Node root: 1;
+	new Node child: 2;
+	# a reference made for the call, where the method takes a ref
+	call Adopt: child as ref root as ref;
+	log child.parent.tag '\n';
+	int got: 0;
+	call got is TagOf: root as ref;
+	log got '\n';
+	call InMethod;
+
+	[Adopt: ref Node kid; ref Node parent;]
+		kid.parent is parent;
+	[end]
+
+	[TagOf: ref Node n;]
+	[end: n.tag + 100]
+
+	[InMethod]
+		new Node mine: 9;
+		call Adopt: mine as ref root as ref;
+		log mine.parent.tag ' ' (TagOf: mine.parent) '\n';
+	[end]
+}

@@ -1,0 +1,2 @@
+5:6: error: 'ref' is a keyword and can't be a variable name; try 'link', 'from' or 'href'
+6:6: error: a ref refers to an object (a struct, as in ref Node parent;), and int isn't one: for the place of a number, a pointer (ptr<int>)

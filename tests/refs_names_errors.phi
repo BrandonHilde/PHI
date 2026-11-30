@@ -1,0 +1,7 @@
+# ref is a word of the language, and it refers to objects: what's said for a variable named
+# ref and for a ref to a number.
+phi.Test:Kernel
+{
+	int ref: 3;
+	ref int number;
+}

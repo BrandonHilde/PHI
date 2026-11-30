@@ -49,6 +49,7 @@ phi.Heap:Kernel
 	u32 heap_size: 0;
 	u32 used_bytes: 0;          # handed out right now (not counting headers)
 	u32 used_blocks: 0;
+	u32 handed: 0;              # how many blocks have been handed out: each one's count (see Count)
 	lock heap_lock;             # one core at a time in Alloc, Free and LargestFree
 	ptr<HeapBlock> heap_bins[BINS];
 	ptr<u8> heap_zero_at: 0;    # for HeapZero
@@ -105,6 +106,12 @@ phi.Heap:Kernel
 				;;
 
 				b:0.used is 1;
+				# its count, kept where a free block keeps its list (a block handed out is on none)
+				handed++;
+				if handed is 0
+					handed is 1;
+				;;
+				b:0.bin is handed;
 				used_bytes++ b:0.size;
 				used_blocks++;
 				result is b + HEADER;
@@ -114,6 +121,20 @@ phi.Heap:Kernel
 			;;
 		;;
 	[end: result]
+
+	# The count of the block handed out at this address, or 0 when there's none: one freed,
+	# an address that isn't a block's, or not the heap's at all. Every block handed out gets a
+	# count of its own (never 0), so a `ref` that remembers an object's address and its count
+	# can ask whether that object is still the one there (lang/ref.phi).
+	[Count: ptr<u8> address: 0;]
+		u32 count: 0;
+		if address >= heap_start + HEADER and address < heap_start + heap_size
+			ptr<HeapBlock> b: address - HEADER;
+			if b:0.magic is HEAP_MAGIC and b:0.used is 1
+				count is b:0.bin;
+			;;
+		;;
+	[end: count]
 
 	# give back memory from Alloc; freeing 0 does nothing
 	[Free: ptr<u8> address: 0;]

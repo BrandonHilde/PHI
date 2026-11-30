@@ -1,0 +1,74 @@
+# ref and what objects do: copied, handed over, freed at a method's end, in arrays, in structs that take types
+struct.Item
+{
+	int n;
+	new Item next;
+	ref Item owner;
+}
+
+struct.Shelf<Thing>
+{
+	ref Thing first;
+	ref Thing all[3];
+	int count;
+
+	[Put: ref Thing one;]
+		all:count is one;
+		if count is 0
+			first is one;
+		;;
+		count++;
+	[end]
+}
+
+phi.Test:Kernel
+{
+	# an element of an array of objects
+	new Item row[4];
+	row:2.n is 22;
+	ref Item third: row:2 as ref;
+	log 'element: ' third.n '\n';
+
+	# a struct copied keeps what its ref refers to; two structs with refs compare by them
+	new Item a: 1;
+	new Item b: 2;
+	a.owner is b as ref;
+	new Item c: a;
+	log 'copied: ' (c.owner is a.owner) ' ' c.owner.n ' ' (a is c) '\n';
+	c.owner is empty;
+	log 'changed: ' (a is c) '\n';
+
+	# an object handed over is the same object: the ref goes on referring to it
+	new Item holder: 9;
+	ref Item moved: b as ref;
+	holder.next takes b;
+	log 'handed over: ' (moved exists) ' ' moved.n ' ' (b is empty) '\n';
+
+	# a method's own object is freed at its end, and a ref to it knows
+	ref Item kept;
+	call MakeAndKeep: kept;
+	log 'after the method: ' (kept exists) '\n';
+
+	# refs in a struct that takes types
+	Shelf<Item> shelf;
+	ref Item ra: a as ref;
+	ref Item rc: c as ref;
+	call shelf.Put: ra;
+	call shelf.Put: rc;
+	log 'shelf: ' shelf.count ' ' shelf.first.n ' ' shelf.all:1.n ' ' (shelf.all:2 exists) '\n';
+
+	# while a ref is the last thing in a condition
+	ref Item walk: holder as ref;
+	int steps: 0;
+	while walk exists and walk.n > 0
+		steps++;
+		walk is walk.next as ref;
+	;;
+	log 'steps: ' steps '\n';
+
+	[MakeAndKeep: ref Item keeps;]
+		new Item mine: 5;
+		keeps is mine as ref;
+		log 'in the method: ' (keeps exists) ' ' keeps.n '\n';
+	[end]
+}

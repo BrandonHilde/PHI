@@ -1,0 +1,41 @@
+struct.Node
+{
+	int tag;
+	new Node next;
+	ref Node parent;
+}
+
+struct.Other
+{
+	int n;
+}
+
+phi.Test:Kernel
+{
+	new Node root: 1;
+	new Node child: 2;
+	Other thing;
+	ptr<Node> raw: addr root;
+	ref Node top: root as ref;
+
+	child.parent is root;
+	child.next is root as ref;
+	child.parent is thing as ref;
+	child.parent is raw as ref;
+	child.parent is top as ref;
+	int used: (Use: root as ref);
+	if child.parent is root
+		log 'x\n';
+	;;
+	int sum: top + 1;
+	call Keep: root;
+
+	[Use: ref Node n;]
+	[end: n.tag]
+
+	[Keep: Node lent;]
+		Other mine;
+		ref Other kept: mine as ref;
+		child.parent is lent as ref;
+	[end]
+}

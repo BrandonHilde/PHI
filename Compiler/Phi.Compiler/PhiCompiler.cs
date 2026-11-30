@@ -54,6 +54,7 @@ namespace Phi.Compiler
         /// <summary>The Error struct and ErrorKind enum, for a program that catches errors.</summary>
         const string ErrorLibrary = "lang.error";
         const string FloatLibrary = "lang.float";
+        const string RefLibrary = "lang.ref";
         const string FloatLibraryClass = "Float";
 
         /// <summary>A Float. name that lang.float answers (Float.Log), not a built-in (Float.Sqrt).</summary>
@@ -299,12 +300,12 @@ namespace Phi.Compiler
             ProgramNode syntax = ParseWithUses(file, null, diagnostics, usedBy, uses, files, null, platform.Host, false, platform, loaded);
             var own = loaded.Where(f => f.Compiled == null && !f.Path.StartsWith(StandardLibrary)).ToList();
             if (diagnostics.HasErrors)
-                return new CompileResult { Diagnostics = AtUses(diagnostics.Items, usedBy, syntax, platform.Host, null), Syntax = syntax, Uses = uses, Files = files };
+                return new CompileResult { Diagnostics = AtUses(diagnostics.Items, usedBy, syntax, platform.Host, null, platform), Syntax = syntax, Uses = uses, Files = files };
 
             var build = new LibraryBuild(platform.Kernel ? UnitKind.Kernel : UnitKind.Program, name, own.ToHashSet());
             BoundProgram? bound = Binder.Bind(syntax, diagnostics, platform.Host, build);
             if (diagnostics.HasErrors || bound == null)
-                return new CompileResult { Diagnostics = AtUses(diagnostics.Items, usedBy, syntax, platform.Host, null), Syntax = syntax, Bound = bound, Uses = uses, Files = files };
+                return new CompileResult { Diagnostics = AtUses(diagnostics.Items, usedBy, syntax, platform.Host, null, platform), Syntax = syntax, Bound = bound, Uses = uses, Files = files };
 
             BoundUnit unit = bound.Units.Single();
             AsmUnit asm = platform.Host.IsArm() ? CodeGen.A64.A64Generator.Generate(bound, unit, diagnostics) : X86Generator.Generate(bound, unit, diagnostics);
@@ -356,10 +357,15 @@ namespace Phi.Compiler
         /// (A library file that's open in an editor is being written, so its errors stay its own.)
         /// </summary>
         static IReadOnlyList<Diagnostic> AtUses(IReadOnlyList<Diagnostic> diagnostics, Dictionary<string, (SourceFile From, UseDecl Use)> usedBy,
-                                                ProgramNode syntax, Host host, IReadOnlyDictionary<string, string>? open)
+                                                ProgramNode syntax, Host host, IReadOnlyDictionary<string, string>? open, LibraryPlatform? library = null)
         {
-            string where = syntax.Classes.Any(c => c.Base == Binder.ProgramBase) ? host == Host.PhiOS ? "a PHI OS program" : $"a {host.Name()} program"
-                         : syntax.Classes.Any(c => c.Base == Binder.Kernel32Base) ? "a 32-bit kernel" : "a 16-bit program";
+            // (a library is all Library classes, with no Program or Kernel to say what it's built
+            // for: what it's being built for says. Without that every system's build of one said
+            // "doesn't work in a 16-bit program".)
+            bool program = library != null ? !library.Kernel : syntax.Classes.Any(c => c.Base == Binder.ProgramBase);
+            bool kernel = library != null ? library.Kernel : syntax.Classes.Any(c => c.Base == Binder.Kernel32Base);
+            string where = program ? host == Host.PhiOS ? "a PHI OS program" : $"a {host.Name()} program"
+                         : kernel ? "a 32-bit kernel" : "a 16-bit program";
             var result = new List<Diagnostic>();
             var reported = new HashSet<UseDecl>();
 
@@ -508,9 +514,20 @@ namespace Phi.Compiler
             var program = new ProgramNode { File = main };
             Load(main, program);
 
+            // a program with a ref gets what one is made of (Ref<Item>), before the structs that
+            // take types are made for their uses
+            // (a compiled library that has refs brought lang.ref with it already)
+            bool hasRefs = program.TemplateUses.Any(u => u.Template == Parser.RefStruct);
+            if (hasRefs && !program.Templates.Any(t => t.Name == Parser.RefStruct)
+                && Resolve(RefLibrary, main, main, null, open) is SourceFile refs && seen.Add(Key(refs)))
+                Load(refs, program);
+
             // every file is read: each struct that takes types becomes a struct for each use of it,
             // before anything asks what the program is made of
             Templates.Expand(program, diagnostics);
+
+            // (child.parent.tag, with parent a ref: a field of what child.parent refers to)
+            if (hasRefs) RefPaths.Split(program);
 
             // a program that catches errors gets the Error struct they're caught in
             if (SyntaxWalker.Nodes(program).Any(n => n is ThrowsExpr) && Resolve(ErrorLibrary, main, main, null, open) is SourceFile errors
@@ -535,7 +552,8 @@ namespace Phi.Compiler
                                                                  // (an array of strs whose texts grow: str names[atmost 8];)
                                                                  || n is VarDecl { BufferSize: not null, SizeAfterColon: false, TextSize: null, Type.Name: "str" }
                                                                  || n is VarDecl { Unsized: true })   // an array that grows
-                            || program.Structs.Any(s => s.Fields.Any(f => f.IsNew));
+                            || program.Structs.Any(s => s.Fields.Any(f => f.IsNew))
+                            || hasRefs;     // (a ref asks the heap whether its object is still there)
             string? heapFile = !usesHeap ? null : user ? "memory.program_heap" : kernel ? "memory.heap" : null;
             SourceFile? heap = heapFile != null ? Resolve(heapFile, main, main, null, open) : null;
             if (heap != null && seen.Add(Key(heap)))

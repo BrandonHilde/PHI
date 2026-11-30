@@ -1,0 +1,60 @@
+# What a `ref T` is made of (32-bit kernels and programs). A program that declares one gets
+# this file without a use, and never names what's in it: `ref Node parent;` is a Ref<Node>
+# kept in place, and the compiler writes the calls below for what's done with it.
+#
+#   ref Node parent;                    a Ref<Node>: two fields, nothing on the heap
+#   child.parent is root as ref;        call child.parent.To: addr root;
+#   child.parent.tag                    (child.parent.Live).tag
+#   if child.parent exists              if (child.parent.Live) exists
+#   child.parent is empty;              call child.parent.Clear;
+#   walk is walk.parent;                one Ref<Node> copied into another, as any struct is
+#   if walk is not root_ref             two compared, as any two structs are
+#
+# A ref doesn't own what it refers to and never frees it. It remembers where the object is
+# and the heap's count for it (Heap.Count: every block the heap hands out gets a count of its
+# own). While the object is there the heap still has that count at that address; once it's
+# freed it doesn't, whatever is put there next, and the ref is as good as empty: `exists` is
+# false, and using it is the error using an empty object is (ErrorKind.EMPTY, at the line
+# that used it). A count of 0 is for what's always there, a class's variable kept in place.
+
+# (Referred: a name no program's own struct is likely to have, since a struct's name can't be a type it takes)
+struct.Ref<Referred>
+{
+	ptr<Referred> spot;             # where the object is; 0 for none
+	u32 count;                  # the heap's count for it when this was made; 0: it's always there
+
+	# refer to an object the heap handed out (a `new` variable, field or element); 0 for none
+	[To: ptr<Referred> object: 0;]
+		spot is object;
+		count is 0;
+		if object is not 0
+			count is (Heap.Count: object);
+		;;
+	[end]
+
+	# refer to what's always there: a class's variable kept in place, or an element of one
+	[ToFixed: ptr<Referred> object: 0;]
+		spot is object;
+		count is 0;
+	[end]
+
+	# refer to nothing
+	[Clear]
+		spot is 0;
+		count is 0;
+	[end]
+
+	# where the object is, or 0 when there's none: never set, let go of, or freed since
+	[Live: : ptr<Referred>]
+		ptr<Referred> found: spot;
+		if count is not 0
+			if (Heap.Count: spot) is not count
+				found is 0;
+			;;
+		;;
+	[end: found]
+
+	# the same without asking the heap, for code in `unsafe` that knows the object is there
+	[Trusted: : ptr<Referred>]
+	[end: spot]
+}

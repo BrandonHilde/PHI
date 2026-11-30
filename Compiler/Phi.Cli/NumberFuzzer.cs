@@ -620,11 +620,10 @@ namespace Phi.Cli
                 foreach (Method m in tree.Methods.Where(m => m.Returns == null))
                     tree.Main.Add(new CallStmt { Method = m, Arguments = m.Parameters.Select(p => Value(p.Kind, 2)).ToList() });
                 tree.Main.AddRange(Block(2, 3 + Next(4)));
-                // everything at the end
-                foreach (Variable v in tree.Globals.Where(g => !g.Name.StartsWith("idx")).ToList()) tree.Main.Add(new Log { Values = { new Read { Kind = v.Kind, Variable = v } } });
-                // (and each f64 as log writes one)
+                // each f64 as log writes one, then everything at the end (a whole number on each line)
                 foreach (Variable v in tree.Globals.Where(g => g.Kind == K.F64 && !g.Name.StartsWith("idx")).ToList())
                     tree.Main.Add(new Log { Values = { new Read { Kind = v.Kind, Variable = v } }, Text = { 0 } });
+                foreach (Variable v in tree.Globals.Where(g => !g.Name.StartsWith("idx")).ToList()) tree.Main.Add(new Log { Values = { new Read { Kind = v.Kind, Variable = v } } });
                 foreach (ArrayInfo a in tree.Arrays)
                     for (int i = 0; i < a.Length; i++)
                         tree.Main.Add(new Log { Values = { new Element { Kind = a.Kind, Array = a, Index = new Constant { Kind = K.Int, Number = (ulong)i } } } });

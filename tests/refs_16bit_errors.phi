@@ -1,0 +1,15 @@
+# A ref asks the heap whether its object is still there, and 16-bit code has no heap: the
+# error says so (it would otherwise be an unknown method in lang/ref.phi).
+struct.Cell
+{
+	int tag;
+	ref Cell other;
+}
+
+phi.Refs16:Bootloader
+{
+	Cell a;
+	Cell b;
+	a.other is b as ref;
+	log a.other.tag;
+}

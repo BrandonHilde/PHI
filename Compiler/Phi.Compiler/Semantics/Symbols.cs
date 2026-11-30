@@ -253,7 +253,7 @@ namespace Phi.Compiler.Semantics
                 TypeKind.Bool => "bln",
                 TypeKind.Str => "str",
                 TypeKind.Pointer => $"ptr<{Pointee}>",
-                TypeKind.Struct or TypeKind.Object => Struct!.Name,
+                TypeKind.Struct or TypeKind.Object => Parser.RefWritten(Struct!.Name),     // (a Ref<Node> as it's written: ref Node)
                 TypeKind.Enum => Enum!.Name,
                 TypeKind.I64 => "i64",
                 TypeKind.U64 => "u64",

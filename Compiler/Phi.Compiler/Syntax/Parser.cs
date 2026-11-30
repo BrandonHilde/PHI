@@ -9,8 +9,20 @@ namespace Phi.Compiler.Syntax
         public static readonly HashSet<string> TypeKeywords = new()
         {
             "str", "int", "byt", "bln", "chr", "var",
-            "u8", "u16", "u32", "i8", "i16", "i32", "i64", "u64", "lng", "ulng", "isz", "usz", "f16", "f32", "f64", "ptr", "method", "lock", "vec",
+            "u8", "u16", "u32", "i8", "i16", "i32", "i64", "u64", "lng", "ulng", "isz", "usz", "f16", "f32", "f64", "ptr", "method", "lock", "vec", "ref",
         };
+
+        /// <summary>
+        /// The struct a `ref T` is: Ref&lt;T&gt;, of lib/phi/lang/ref.phi, which a program with a
+        /// ref gets without a use. `ref Node parent;` is read as `Ref&lt;Node&gt; parent;`.
+        /// </summary>
+        public const string RefStruct = "Ref";
+
+        /// <summary>Whether a struct's name is a ref's: Ref&lt;Node&gt;.</summary>
+        public static bool IsRefName(string structName) => structName.StartsWith(RefStruct + "<");
+
+        /// <summary>A ref's type as it's written: ref Node, for Ref&lt;Node&gt;.</summary>
+        public static string RefWritten(string structName) => IsRefName(structName) ? "ref " + structName[(RefStruct.Length + 1)..^1] : structName;
 
         /// <summary>Words that can't be used as variable, method or type names.</summary>
         public static readonly HashSet<string> ReservedWords = new(TypeKeywords)
@@ -28,6 +40,7 @@ namespace Phi.Compiler.Syntax
         static readonly Dictionary<string, string> KeywordAlternatives = new()
         {
             ["at"] = "'pos' or 'offset'",
+            ["ref"] = "'link', 'from' or 'href'",
             ["end"] = "'stop' or 'last'",
             ["above"] = "'upper' or 'over'",
             ["below"] = "'lower' or 'under'",
@@ -924,6 +937,20 @@ namespace Phi.Compiler.Syntax
         {
             Token name = ExpectIdentifier("a type");
             if (name.Text == "method") return ParseMethodType(name);
+            if (name.Text == "ref")
+            {
+                // ref Node: a Ref<Node>, the struct that's made for it
+                if (!At(TokenKind.Identifier) || Current.StartsLine)
+                    throw Error(name.Span, "ref goes before the kind of object it refers to, as in ref Node parent;");
+                if (TypeKeywords.Contains(Current.Text))
+                    throw Error(Current.Span, $"a ref refers to an object (a struct, as in ref Node parent;), and {Current.Text} isn't one"
+                        + (Current.Text == "ref" ? "" : $": for the place of {(Current.Text == "str" ? "text" : "a number")}, a pointer (ptr<{(Current.Text is "str" or "ptr" or "method" or "vec" or "var" or "lock" ? "u8" : Current.Text)}>)"));
+                TypeRef of = ParseType();
+                var made = new TypeRef { Name = $"{RefStruct}<{of}>", Span = name.Span.To(of.Span) };
+                if (placeholders == null)
+                    reading?.TemplateUses.Add(new TemplateUse { File = file, Template = RefStruct, Arguments = new List<TypeRef> { of }, FullName = made.Name, Span = made.Span });
+                return made;
+            }
             if (name.Text != "ptr" && name.Text != "vec")
             {
                 // one of a struct's own types (Item): the type this use of the struct gave it
@@ -2332,6 +2359,14 @@ namespace Phi.Compiler.Syntax
             while (AtOperatorWord("as"))
             {
                 Advance();
+                // root as ref: a reference to it, for a ref to hold (it takes no type: a ref Node's is its own)
+                if (AtWord("ref"))
+                {
+                    Token word = Current;
+                    Advance();
+                    expr = new CastExpr { Operand = expr, TargetType = new TypeRef { Name = "ref", Span = word.Span }, Span = expr.Span.To(word.Span) };
+                    continue;
+                }
                 TypeRef type = ParseType();
                 if (At(TokenKind.OpenBracket) && !Current.StartsLine)
                 {
