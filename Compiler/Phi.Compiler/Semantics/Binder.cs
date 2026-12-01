@@ -7389,6 +7389,8 @@ namespace Phi.Compiler.Semantics
                 if (given.IsError || own.IsError || next.IsError) continue;
                 // (math on a pointer is typed as a number but keeps the whole address: a pointer here)
                 bool pointer = given.IsPointer || PointerMath(arguments[i]);
+                // (a written 0 for a pointer is no object, as `Img.Scale: 0 3 3` means: nothing out of place)
+                if (own.IsPointer && !pointer && ConstantFolder.Evaluate(arguments[i]) == 0) continue;
                 bool unlike = given == PhiType.U32 && own == PhiType.Int && !pointer
                               || pointer != own.IsPointer && (pointer || own.IsPointer) && !own.IsString && !given.IsString
                               || given.IsFloat && !own.IsFloat && own.IsNumeric;
