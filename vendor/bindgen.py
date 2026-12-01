@@ -24,7 +24,7 @@ RESERVED = set("""int i32 u32 i16 u16 i8 u8 i64 u64 lng ulng isz usz f16 f32 f64
 phi struct enum interface asm x64 arm sys foreign use const volatile isr end into
 if elif else while each when unsafe break continue return call exit atomic locked throw throws
 is not and or has exists below above atmost atleast true false
-new free addr sizeof as takes empty at in inw ind out outw outd log debug ask self len""".split())
+new free addr sizeof as takes empty at in inw ind out outw outd log debug ask self len ref""".split())
 
 # C's own types, and the names every header has for the sized ones
 BUILTIN = {

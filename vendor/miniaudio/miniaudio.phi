@@ -1178,7 +1178,7 @@ struct.ma_audio_buffer_config foreign
 
 struct.ma_audio_buffer foreign
 {
-	ma_audio_buffer_ref ref;
+	ma_audio_buffer_ref ref_;
 	ma_allocation_callbacks allocationCallbacks;
 	u32 ownsData;
 	u8 _pExtraData[1];

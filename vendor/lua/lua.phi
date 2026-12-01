@@ -397,7 +397,7 @@ Lua.luaL_fileresult: ptr<lua_State> L int stat ptr<u8> fname: int;
 Lua.luaL_execresult: ptr<lua_State> L int stat: int;
 Lua.luaL_alloc: ptr<u8> ud ptr<u8> ptr_ usz osize usz nsize: ptr<u8>;
 Lua.luaL_ref: ptr<lua_State> L int t: int;
-Lua.luaL_unref: ptr<lua_State> L int t int ref;
+Lua.luaL_unref: ptr<lua_State> L int t int ref_;
 Lua.luaL_loadfilex: ptr<lua_State> L ptr<u8> filename ptr<u8> mode: int;
 Lua.luaL_loadbufferx: ptr<lua_State> L ptr<u8> buff usz sz ptr<u8> name ptr<u8> mode: int;
 Lua.luaL_loadstring: ptr<lua_State> L ptr<u8> s: int;
