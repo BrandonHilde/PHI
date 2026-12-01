@@ -1,14 +1,21 @@
 # Time in a Windows program, 32 or 64 bits, in PHI (H6 step 3): OS.Sleep, OS.GetTicks,
 # OS.Now and OS.Yield are answered here, by Windows' functions. Its timer steps by 1 ms
-# (the runtime asks for that with timeBeginPeriod when the program starts), so Sleep and
-# timeGetTime count in milliseconds, as everywhere else.
+# (the runtime asks for that with timeBeginPeriod when the program starts), so Sleep counts
+# in milliseconds, as everywhere else.
+#
+# OS.GetTicks is worked out from Windows' performance counter (QueryPerformanceCounter, which
+# goes at a rate Windows gives and never changes), not from timeGetTime. timeGetTime's
+# milliseconds don't each come a millisecond apart: it can go up by 2 in one and then wait two
+# for its next, so for a moment it's a millisecond ahead, and user.stopwatch, which measures
+# its own counter against OS.GetTicks, was 5 or 10% out in a third of Windows programs
+# (found 2026-11-30).
 
 use 'kernel32.dll' as Kernel32;
-use 'winmm.dll' as Winmm;
 
 phi.HostTime:Windows
 {
-	int started: (Winmm.timeGetTime);     # OS.GetTicks counts from here
+	u64 per_second: (Frequency);          # the performance counter's counts in a second
+	u64 started: (Counter);               # OS.GetTicks counts from here
 
 	# OS.Sleep: wait this many milliseconds
 	[Sleep: int ms: 0;]
@@ -18,7 +25,29 @@ phi.HostTime:Windows
 
 	# OS.GetTicks: milliseconds since the program started
 	[GetTicks]
-	[end: (Winmm.timeGetTime) - started]
+		if per_second is 0
+			per_second is (Frequency);    # (asked before this class's variables were set: as timeGetTime was, it counts from the machine's start until they are)
+		;;
+		u64 since: (Counter) - started;
+	[end: (since * 1000 / per_second) as int]
+
+	# the performance counter now
+	[Counter: : u64]
+		u32 parts[2];                     # the low half, then the high half
+		call Kernel32.QueryPerformanceCounter: addr parts;
+	[end: ((parts:1 as u64) << 32) | parts:0]
+
+	# how many counts it makes in a second (1 if Windows says none, never to divide by 0)
+	[Frequency: : u64]
+		u32 parts[2];
+		parts:0 is 0;
+		parts:1 is 0;
+		call Kernel32.QueryPerformanceFrequency: addr parts;
+		u64 rate: ((parts:1 as u64) << 32) | parts:0;
+		if rate is 0
+			rate is 1;
+		;;
+	[end: rate]
 
 	# OS.Now: seconds since the start of 1970 (UTC). Windows counts in tenths of a
 	# microsecond since 1601.
@@ -38,4 +67,5 @@ phi.HostTime:Windows
 Kernel32.Sleep: u32 ms;
 Kernel32.GetSystemTimeAsFileTime: ptr<u32> parts;
 Kernel32.SwitchToThread;
-Winmm.timeGetTime;
+Kernel32.QueryPerformanceCounter: ptr<u32> count;
+Kernel32.QueryPerformanceFrequency: ptr<u32> rate;
