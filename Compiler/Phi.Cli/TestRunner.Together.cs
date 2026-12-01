@@ -295,6 +295,10 @@ namespace Phi.Cli
                 else if (why)
                     Console.Error.WriteLine($"why apart ({way}): {test.Name} printed something else in the suite from {first.Name} ({folder}/printed.txt)");
             }
+            // (it stopped before its first test began, so it would again, as a program that can't
+            // start does, a C library it was built against being missing: they all run alone. Until
+            // 2026-12-01 it was run again as the suite of what's left, which was all of it, forever.)
+            if (again == 0) return 1;
             int more = again < tests.Count - 1 ? TryTogether(way, tests.Skip(again).ToList(), timeout, passed) : 0;
             return 1 + more;
         }
