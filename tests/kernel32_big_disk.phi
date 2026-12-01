@@ -1,3 +1,4 @@
+# takes up to 60 seconds: 20 MB through each disk's driver, which an older QEMU (9.2 on Windows) takes 16 s to do on virtio
 # needs a 64 MB disk: more than phi build's 16 MB holds
 # A kernel's disk made bigger (phi build --disk-mb 64; here, this test's comment): PHI's FAT16
 # driver takes the size from the disk, so a 20 MB file fits, in clusters past the 8,160 a

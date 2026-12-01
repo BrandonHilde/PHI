@@ -18,7 +18,8 @@
 #
 # The time comes from the CPU's timestamp counter (rdtsc), which costs a few instructions
 # to read and counts far finer than OS.GetTicks' milliseconds. How fast it counts is
-# measured against OS.GetTicks the first time a watch is read: that takes about 10 ms,
+# measured against OS.GetTicks the first time a watch is read: that takes about 10 ms (more
+# if the program is held up while it's measuring, so it's done again),
 # once in a program (call Clock.Measure; when the program starts, to have it over with).
 # The counter is the same for every thread and core. Under phi test --bench it counts
 # instructions, not time, so a test's times are the same on every computer.
@@ -81,6 +82,9 @@ phi.Clock:Library
 	const int MEASURED_OVER: 10;          # milliseconds
 
 	u64 per_millisecond: 0;               # the counter's ticks in a millisecond; 0 until measured
+	u64 edge_at: 0;                       # Edge's answers: the counter at the moment,
+	u64 edge_gap: 0;                      # how far apart the reads either side of it were,
+	int edge_tick: 0;                     # and the millisecond it turned into
 
 	# The timestamp counter now. Its halves come back one at a time, in the caller's own
 	# variables, so threads reading at the same moment don't get in each other's way; the
@@ -104,22 +108,59 @@ phi.Clock:Library
 		;;
 	[end: per_millisecond]
 
-	# Counts the counter's ticks across 10 of OS.GetTicks' milliseconds, from the moment one
-	# millisecond turns into the next to the moment another does, so the answer is as exact
-	# as those moments are.
+	# Counts the counter's ticks across about 10 of OS.GetTicks' milliseconds, from the moment
+	# one millisecond turns into the next to the moment another does, and divides by the
+	# milliseconds that really went by. Each of those moments is known only to within the
+	# counter's reads either side of it (Edge), which are far less than a millisecond apart
+	# unless the program was held up between them (another thread or program had the CPU):
+	# then the measuring is done again, up to 10 times, and the closest kept. (Until
+	# 2026-11-30 it took the first moment it saw and always divided by 10, so a program held
+	# up for a millisecond at either end, as Windows programs often were, was 10% out.)
 	[Measure]
-		int turned: (OS.GetTicks);
-		while (OS.GetTicks) is turned
+		u64 kept_gap: 0;
+		int tries: 0;
+		while tries < 10
+			tries++;
+			call Edge;
+			u64 from: edge_at;
+			u64 from_gap: edge_gap;
+			int first: edge_tick;
+			while (OS.GetTicks) - first < MEASURED_OVER - 1
+			;;
+			call Edge;
+			int ms: edge_tick - first;
+			u64 ticks: edge_at - from;
+			u64 gap: from_gap + edge_gap;
+			if ms > 0 and (per_millisecond is 0 or gap < kept_gap)
+				per_millisecond is ticks / ms;
+				kept_gap is gap;
+			;;
+			if gap * 100 < ticks
+				tries is 10;              # (both moments known to within a hundredth of it: done)
+			;;
 		;;
-		u64 from: (Count);
-		int first: (OS.GetTicks);
-		while (OS.GetTicks) - first < MEASURED_OVER
-		;;
-		u64 ticks: (Count) - from;
-		per_millisecond is ticks / MEASURED_OVER;
 		if per_millisecond is 0
 			per_millisecond is 1;         # (a counter that hardly moves: never divide by nothing)
 		;;
+	[end]
+
+	# Waits for OS.GetTicks to turn to its next millisecond. It turned after the read of the
+	# counter before the last OS.GetTicks that gave the old one, and before the read after the
+	# one that gave the new: the moment is taken as halfway between those two reads.
+	[Edge]
+		u64 before: 0;
+		u64 read: (Count);
+		int now: (OS.GetTicks);
+		int was: now;
+		while now is was
+			before is read;
+			read is (Count);
+			now is (OS.GetTicks);
+		;;
+		u64 after: (Count);
+		edge_gap is after - before;
+		edge_at is before + edge_gap / 2;
+		edge_tick is now;
 	[end]
 }
 
