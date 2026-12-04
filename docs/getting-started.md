@@ -11,6 +11,18 @@ your `PATH` to run it from anywhere; in PowerShell a program in the current fold
 `.\phi`. **From the source**, it's built with the .NET
 SDK, as [Build PHI](#build-phi) describes.
 
+On a Mac, a downloaded `phi` is a program macOS hasn't seen, and it won't run it until it's
+told to: in the unzipped folder, before the first run,
+
+```
+xattr -d com.apple.quarantine phi
+```
+
+Without that, the first `phi` doesn't start: macOS puts up a box, *"phi" Not Opened* ("Apple
+could not verify..."), and the terminal waits, as does every later run, until the box is
+answered. Answer **Done** (the other button, Move to Trash, is the one it offers first), then
+run the line above.
+
 ## What you need
 
 | Tool | What it's for | Get it |

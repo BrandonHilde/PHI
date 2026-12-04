@@ -123,6 +123,9 @@ Everything in these is written in PHI, down to the hardware:
    [releases page](https://github.com/BrandonHilde/PHI/releases): Windows (x64), Linux (x64)
    or macOS (Apple Silicon).
 2. **Unzip it** anywhere. `phi` is inside, with the libraries and this documentation.
+   On a Mac, before the first run, in the unzipped folder: `xattr -d com.apple.quarantine phi`.
+   A downloaded program is one macOS hasn't seen: without that it isn't run, a "phi" Not Opened
+   box comes up (answer Done, not Move to Trash) and the terminal waits until it's answered.
 3. **Install NASM** (the assembler PHI drives), and **QEMU** if you want to boot kernels and
    PHI OS. On a Mac, also Apple's Command Line Tools (`xcode-select --install`).
 
