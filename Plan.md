@@ -1217,6 +1217,65 @@ PHI/
 
 ---
 
+## Planned for 1.2
+
+What 1.2 is to have, as it's decided. One thing so far.
+
+### One name for a C library, or a PHI library where there's no C
+
+Asked for by the user, 2026-12-05, about a program that uses raylib and should run on PHI OS
+too. As they wrote it:
+
+```phi
+use raylib graphics.philib as rl;
+```
+
+The program calls `rl.InitWindow`, `rl.DrawText` and the rest, and never says which system
+it's on. Built for Windows, macOS or 64-bit Linux, those are raylib's own functions, in its
+library. Built for PHI OS, where no C library can be called, they're the methods of a library
+written in PHI (`graphics.philib`) that has the same names.
+
+**What there is in 1.1, tried with the release:**
+
+- `use 'raylib.dll' 'libraylib.620.dylib' 'libraylib.so.620' as Ray;` names a C library's
+  file on each system. A `.philib` in that list is refused (`'graphics.philib' doesn't say
+  which system it's on`), and a program that calls such a library can't be built for PHI OS
+  or 32-bit Linux at all, even from a file nothing there reaches.
+- `use graphics;` brings a PHI library's classes in under their own names: it has no `as`
+  (`expected ';' but found 'as'`).
+- So a program does it by hand: a class of its own with a file for each system
+  (`phi.Gfx:MacOS`, `:Windows`, `:Linux64` calling raylib, `phi.Gfx:PhiOS` calling `gui.app`
+  and `Draw`). That builds for all four. The raylib calls are written out in each of the
+  three files, since a file shared between them is refused when building for PHI OS.
+
+**What it needs:**
+
+1. The compiler: a PHI library as what a name stands for on the systems the C library has no
+   file for (PHI OS programs, 32-bit Linux). A call through the name is a C call or a call of
+   the PHI library's method, by the system being built.
+2. Checking, when a program is built for such a system, that the PHI library has each
+   function the program calls, taking and giving the same things: an error that names the
+   function if not, as `Sql has no file named for ...` is today.
+3. The PHI library itself. For raylib: its 2D drawing, window, keys and mouse on `gui.app` and
+   `Draw`, as much as is written. PHI OS has no OpenGL, so the 3D part has nothing under it.
+4. The reference, a sample that builds for every system, and tests on each.
+
+**To settle before building** (the user's to decide):
+
+- How it's spelled beside what's there. `use vendor.raylib;` already gives `Ray`, from a
+  quoted list inside `vendor/raylib/raylib.phi`: the PHI library could be one more entry in
+  that list, or the new `use` as written above could stand over both.
+- Which class of the PHI library the name is: one named as the C library's name is (`Ray`), or
+  the one the `use` says.
+- raylib's structs (`Color`, `Vector2`, `Texture`): the PHI library uses the binding's own, so
+  a value passes between the program and either side unchanged.
+- A function the PHI library hasn't got: an error only where it's called (a program that
+  doesn't use 3D builds), not for the whole library.
+- 32-bit Windows has C libraries and 32-bit Linux hasn't: whether 32-bit Linux gets the PHI
+  library too (it has windows, through X).
+
+Not started.
+
 ## Later
 
 These come after the basics work:
