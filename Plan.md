@@ -1219,7 +1219,7 @@ PHI/
 
 ## Planned for 1.2
 
-What 1.2 is to have, as it's decided. One thing so far.
+What 1.2 is to have, as it's decided. Two things so far.
 
 ### One name for a C library, or a PHI library where there's no C
 
@@ -1273,6 +1273,47 @@ written in PHI (`graphics.philib`) that has the same names.
   doesn't use 3D builds), not for the whole library.
 - 32-bit Windows has C libraries and 32-bit Linux hasn't: whether 32-bit Linux gets the PHI
   library too (it has windows, through X).
+
+Not started.
+
+### FAT32
+
+Asked for by the user, 2026-12-06.
+
+**What there is in 1.1:** FAT16 only (`fs.fat16`). `drivers.disk` takes the first partition of
+type 0x04, 0x06 or 0x0E, so a FAT32 partition (0x0B, 0x0C) isn't found at all. `Fat.Mount`
+reads a FAT16 boot sector, keeps the whole allocation table in memory as `u16`s, and has the
+root folder in a fixed place after the tables. `phi build` (`FatImage.cs`) makes FAT16 of
+16 MB to 2047 MB. So a disk stops at 2 GB, and PHI OS's own disk (`tools/disk.sh`, 64 MB) can
+grow only that far.
+
+**What it needs:**
+
+1. `drivers.disk`: take partitions of type 0x0B and 0x0C too, and say which kind it found.
+2. The driver: FAT32's boot sector (sectors per table as a `u32` at offset 36, the root
+   folder's first cluster at offset 44, the FSInfo sector); 28-bit cluster numbers; the root
+   as a folder of clusters like any other, so it grows. Mounting either kind by what the boot
+   sector says, with the same calls (`Fat.ReadFile`, `Fat.Entries`, `FatPlace` and the rest),
+   so programs, `proc.process`, `fs.stream` and `fs.readahead` don't change.
+3. The allocation table not kept whole in memory: on a big disk it's megabytes (8 GB in 4 KB
+   clusters is 8 MB of table), so it's read and written a part at a time, with the free
+   clusters found from the FSInfo sector rather than by reading all of it.
+4. `phi build` making a FAT32 partition when asked, and a kept disk of either kind read
+   unchanged.
+5. Tests in the combined suite: a FAT32 image made by `phi build` and one made elsewhere
+   (mtools, Windows), read and written; a FAT16 disk still working.
+
+**To settle before building** (the user's to decide):
+
+- Whether `phi build` makes FAT32 by default, from some size up, or only when asked; and how
+  the size is given.
+- Whether long file names (VFAT) come with it or stay a separate item: FAT32 doesn't need
+  them, but a disk from Windows has them.
+- Files over 2 GB: FAT32 allows up to 4 GB less a byte, and `FileInfo.size` is a `u32`
+  already, but `OS.FileSize` and `OS.ReadFileAt` stop at 2 GB.
+- Whether FAT16 support stays as it is, or the driver becomes one for both.
+- How it stands beside the file system that survives a crash (`FuturePlan.md`), which would
+  take FAT's place for PHI OS later.
 
 Not started.
 
