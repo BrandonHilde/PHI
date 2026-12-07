@@ -152,6 +152,8 @@ namespace Phi.Compiler.Semantics
 
         /// <summary>The outside libraries named in a module that isn't one system's own: any program's classes call them, on a system they name a file for.</summary>
         readonly HashSet<LibraryUseDecl> portableLibraries = new();
+        /// <summary>The program being bound, all its files'.</summary>
+        ProgramNode syntax = null!;
         /// <summary>struct.Name is Other: each other name a struct has.</summary>
         readonly Dictionary<string, StructSymbol> structAliases = new();
         bool saidNoOutside;
@@ -166,7 +168,7 @@ namespace Phi.Compiler.Semantics
         readonly HashSet<string> keptClassNames = new();
 
         /// <summary>An assembly block that's there, but not in the version this code needs.</summary>
-        sealed record MissingBlock(RawBlockDecl Block, string Why);
+        sealed record MissingBlock(RawBlockDecl? Block, string Why);
         readonly Dictionary<string, StructSymbol> structs = new();
         readonly Dictionary<string, EnumSymbol> enums = new();
         readonly HashSet<VarDecl> loopCounters = new();
@@ -255,6 +257,7 @@ namespace Phi.Compiler.Semantics
 
         BoundProgram? BindProgram(ProgramNode program)
         {
+            syntax = program;
             methodTemplates = program.MethodTemplates;
             foreach (StructTemplate template in program.Templates) templates.TryAdd(template.Name, template);
 
@@ -6030,6 +6033,18 @@ namespace Phi.Compiler.Semantics
         }
 
         /// <summary>The systems whose programs call C libraries from any module: Windows, macOS, and 64-bit Linux (whose programs then load with Linux's loader).</summary>
+        /// <summary>
+        /// Whether a C library's PHI library is what its name is, on this system: on one that calls
+        /// no C (PHI OS, 32-bit Linux), or that the use names no file of the C library for.
+        /// </summary>
+        public static bool PhiLibraryStandsIn(LibraryUseDecl library, Host host)
+        {
+            if (library.PhiLibrary == null) return false;
+            if (!CallsC(host)) return true;
+            string system = host.IsWindows() ? "Windows" : host.IsMacOS() ? "MacOS" : host.IsLinux() ? "Linux" : "";
+            return !library.Paths.Any(p => LibraryUseDecl.SystemOf(p) == system);
+        }
+
         static bool CallsC(Host host) => host.IsWindows() || host.IsMacOS() || host == Host.Linux64;
 
         /// <summary>The systems whose modules call outside libraries' functions (use '...' as Name;).</summary>
@@ -6322,6 +6337,12 @@ namespace Phi.Compiler.Semantics
 
         object? FindCallee(string name, Scope scope)
         {
+            // a C library's function where its PHI library stands in, checked first: the PHI
+            // library's class may have the library's name, and its method is held to the function's
+            if (outsideFunctions.TryGetValue(name, out OutsideFunctionDecl? function) && libraries.TryGetValue(function.Library, out LibraryUseDecl? its)
+                && PhiLibraryStandsIn(its, host))
+                return StandIn(function, its, scope);
+
             if (methodsByFullName.TryGetValue((scope.Unit, name), out MethodSymbol? m)) return m;
 
             // a plain name: a method of this class first, then any class in the unit
@@ -6374,6 +6395,47 @@ namespace Phi.Compiler.Semantics
 
             return null;
         }
+
+        /// <summary>
+        /// A C library's function, on a system where its PHI library stands in for it: the PHI
+        /// library's method of the same name, which takes and gives what the function does. Or why
+        /// not, said where it's called (a program that never calls it builds).
+        /// </summary>
+        object StandIn(OutsideFunctionDecl f, LibraryUseDecl library, Scope scope)
+        {
+            string full = $"{f.Library}.{f.Name}";
+            string on = $"{library.PhiLibrary}, which is {f.Library} on {host.Name()}";
+            if (library.PhiFile == null) return new MissingBlock(null, $"{full} is in {on}, which isn't there");
+            var classes = syntax.Classes.Where(c => c.ForStruct == null && c.Base == "Library"
+                                                    && PhiCompiler.FileKey(c.File.Path) == PhiCompiler.FileKey(library.PhiFile.Path)).ToList();
+            if (classes.Count != 1)
+                return new MissingBlock(null, classes.Count == 0
+                    ? $"{library.PhiLibrary} has no phi.Name:Library class, and {f.Library} is its class's methods on {host.Name()}"
+                    : $"{library.PhiLibrary} has {classes.Count} :Library classes ({string.Join(", ", classes.Select(c => c.Name))}), and {f.Library} on {host.Name()} is one library's: one class, in a file of its own");
+            string method = $"{classes[0].Name}.{f.Name}";
+            if (!methodsByFullName.TryGetValue((scope.Unit, method), out MethodSymbol? m))
+                return new MissingBlock(null, $"{full} isn't in {on}: it has no {method}, so a program that calls it builds only where the C library is");
+
+            // the same values in, the same one out: the program's calls don't change with the system
+            List<PhiType> takes = outsideTypes[f];
+            bool same = m.Decl.Parameters.Count == takes.Count && m.Parameters.Count >= takes.Count
+                        && takes.Select((t, i) => SameValue(t, m.Parameters[i].Type)).All(b => b)
+                        && (f.Result == null ? m.ReturnType == PhiType.Void || m.ReturnType == PhiType.Int : SameValue(f.ResultType!, m.ReturnType));
+            if (!same)
+            {
+                string Shape(IEnumerable<PhiType> types, PhiType? result) =>
+                    "takes (" + string.Join(" ", types.Select(t => t.ToString())) + ") and gives " + (result == null || result == PhiType.Void ? "nothing" : A(result));
+                return new MissingBlock(null, $"{full} {Shape(takes, f.Result == null ? null : f.ResultType)}, but on {host.Name()} it's {method}, which " +
+                                              $"{Shape(m.Parameters.Take(m.Decl.Parameters.Count).Select(p => p.Type), m.ReturnType)}: a PHI library's method takes and gives what " +
+                                              "its C library's function does, so a call is the same on every system");
+            }
+            NoteUse(m, scope);
+            return m;
+        }
+
+        /// <summary>Whether a C function's value and a PHI method's are the same: a struct is, whether the method borrows it or gives a new one.</summary>
+        static bool SameValue(PhiType c, PhiType phi) =>
+            c == phi || c.Struct != null && c.Struct == phi.Struct && (c.IsStruct || c.IsObject) && (phi.IsStruct || phi.IsObject);
 
         void CheckResultTarget(CallStmt call, PhiType result)
         {

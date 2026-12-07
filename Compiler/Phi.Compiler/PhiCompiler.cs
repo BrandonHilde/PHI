@@ -426,6 +426,16 @@ namespace Phi.Compiler
                 ProgramNode node = Parser.Parse(file, diagnostics);
                 platform ??= LibraryPlatform.Of(host, kernelFile == null && node.Classes.Any(c => c.Base == Binder.Kernel32Base));
 
+                // a C library's PHI library, on a system it stands in for (PHI OS): used as the file
+                // that names it uses it. Elsewhere it isn't read at all, so it may use what only
+                // PHI OS has.
+                foreach (LibraryUseDecl library in node.Libraries)
+                    if (library.PhiLibrary != null && Binder.PhiLibraryStandsIn(library, host))
+                    {
+                        library.PhiUse = new UseDecl { Path = library.PhiLibrary, Span = library.PhiLibrarySpan };
+                        node.Uses.Add(library.PhiUse);
+                    }
+
                 foreach (UseDecl use in node.Uses)
                 {
                     SourceFile? used;
@@ -454,6 +464,7 @@ namespace Phi.Compiler
                         continue;
                     }
                     uses[use] = (file, used);
+                    if (node.Libraries.FirstOrDefault(l => l.PhiUse == use) is LibraryUseDecl standsIn) standsIn.PhiFile = used;
                     if (seen.Add(Key(used)))
                     {
                         usedBy[Key(used)] = (file, use);

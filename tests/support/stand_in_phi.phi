@@ -1,0 +1,15 @@
+# For phi_library_errors: StandIn (stand_in.phi) on PHI OS, with a name of its own.
+phi.StandInPhi:Library
+{
+	[Same: int a: 0; : int]
+	[end: a]
+
+	[Takes: i64 a: 0; : int]
+	[end: 0]
+
+	[Gives: int a: 0; : u32]
+	[end: 0]
+
+	[Nothing: int a: 0;]
+	[end]
+}

@@ -7,10 +7,13 @@ cd "$(dirname "$0")"
 mkdir -p macos windows64 windows
 if [ "$(uname)" = Darwin ]; then
     clang -arch arm64 -O1 -dynamiclib -install_name @rpath/libphi_abi.dylib -o macos/libphi_abi.dylib phi_abi.c
+    clang -arch arm64 -O1 -dynamiclib -install_name @rpath/libexample.dylib -o macos/libexample.dylib example/example.c
 fi
 if command -v x86_64-w64-mingw32-gcc >/dev/null; then
     x86_64-w64-mingw32-gcc -O1 -shared -static -o windows64/phi_abi.dll phi_abi.c
     i686-w64-mingw32-gcc -O1 -shared -static -o windows/phi_abi.dll phi_abi.c
+    x86_64-w64-mingw32-gcc -O1 -shared -static -o windows64/example.dll example/example.c
+    i686-w64-mingw32-gcc -O1 -shared -static -o windows/example.dll example/example.c
 fi
 
 # Lua and zlib, from their own sources (kept in src/): the same version on each system
@@ -40,6 +43,7 @@ fi
 if [ -n "$linux" ]; then
     mkdir -p linux64
     $linux -O1 -shared -fPIC -o linux64/libphi_abi.so phi_abi.c
+    $linux -O1 -shared -fPIC -o linux64/libexample.so example/example.c
     $linux -O2 -w -DLUA_USE_POSIX -shared -fPIC -o linux64/liblua54.so $lua -lm
 fi
 

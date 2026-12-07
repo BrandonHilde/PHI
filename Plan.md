@@ -1276,13 +1276,30 @@ user):
   passes between the program and either side unchanged.
 - A function the PHI library hasn't got is an error only where a program calls it, naming
   the function and PHI OS, so a program that doesn't use 3D builds.
-- 32-bit Linux isn't part of it: the user asked for PHI OS.
+- 32-bit Linux isn't a target of it, as the user asked for PHI OS; it calls no C either, so
+  it gets the PHI library too (the same rule: wherever no C file can be called).
 - The test library: one small C library (a few functions taking and giving numbers, a
   pointer and a struct), built for macOS, Windows and 64-bit Linux, the same functions written
   in PHI, a binding naming both, and one program using it, built for each system and run in
   the combined suite.
 
-Not started.
+**Built: the `use` and the example library** (2026-12-07, at the user's ask: "Not raylib just
+the example that's both C and PHI to test PHI's use conditions"):
+
+- `use 'example.dll' 'libexample.dylib' 'libexample.so' example_phi as Example;`: the PHI
+  library is a module named without quotes among the files (or first). It's read only when
+  building for a system it stands in for: one that calls no C (PHI OS, 32-bit Linux) or that
+  the `use` names no file for. Its one `:Library` class, of any name, is what `Example` is there.
+- Each call is checked where it's made: the PHI method takes and gives what the C function
+  does (a struct may be borrowed or given new), or an error says how they differ; a function
+  the PHI library hasn't got is an error only where it's called.
+- `tests/clib/example/`: `example.c` (numbers, an i64, an f64, text, a buffer, a struct in
+  and out), `example.phi` (the `use`), `example_phi.phi`. `tests/clib/c_example_program` gives
+  the same answers from each side (but the line saying which): C on macOS, 64-bit Linux and
+  Windows 32 and 64; PHI on 32-bit Linux and on PHI OS (`tests/kernel32_example_library`, in
+  plain `phi test`). `tests/phi_library_errors`: a different parameter, a different answer,
+  a missing method.
+- Not done: raylib's PHI library itself, last of 1.2 and not a priority (the user).
 
 ### FAT32
 

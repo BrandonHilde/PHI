@@ -1,0 +1,9 @@
+# For phi_library_errors: a C library named as one with a PHI library (written first, which a
+# use may do), where the PHI library differs from it.
+use support.stand_in_phi 'standin.dll' 'libstandin.dylib' 'libstandin.so' as StandIn;
+
+StandIn.Same: int a: int;
+StandIn.Takes: int a: int;         # the PHI library's takes an i64
+StandIn.Gives: int a: int;         # the PHI library's gives a u32
+StandIn.Nothing: int a;            # gives nothing, which C's int is when not used
+StandIn.Missing: int a: int;       # the PHI library hasn't got it

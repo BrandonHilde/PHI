@@ -1,0 +1,3 @@
+# tests/clib/c_example_program.phi as a PHI OS program, where Example is the PHI library
+# (kernel32_example_library runs it).
+use clib.c_example_program;

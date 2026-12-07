@@ -1,0 +1,21 @@
+# The example library: one name, Example, for a C library (example.c, which build.sh makes)
+# on Windows, macOS and 64-bit Linux, and for a PHI library (example_phi.phi) on the systems
+# that call no C: PHI OS and 32-bit Linux. A program uses it with use example; and calls
+# Example.Add and the rest the same way, whatever it's built for.
+use 'example.dll' 'libexample.dylib' 'libexample.so' example_phi as Example;
+
+struct.Point foreign
+{
+	int x;
+	int y;
+}
+
+Example.MadeIn: : int;
+Example.Add: int a int b: int;
+Example.Wide: i64 a i64 b: i64;
+Example.Half: f64 x: f64;
+Example.Length: ptr<u8> text: int;
+Example.Fill: ptr<u8> to int count int value;
+Example.Middle: Point a Point b: Point;
+Example.Area: Point corner: int;
+Example.Triple: int a: int;

@@ -1,0 +1,35 @@
+# One name for a C library or a PHI library: Example is example.c's functions in a Windows,
+# macOS or 64-bit Linux program, and example_phi.phi's methods in a PHI OS or 32-bit Linux
+# one. The program is the same, and so is what it prints, but for the line that says which.
+use example.example;
+
+phi.CExampleProgram:Program
+{
+	if (Example.MadeIn) is 1
+		log 'made in C\n';
+	;;
+	else
+		log 'made in PHI\n';
+	;;
+	log 'add: ' (Example.Add: 2 3) ' ' (Example.Add: -7 4) '\n';
+	log 'wide: ' (Example.Wide: 3000000 5000000) '\n';
+	log 'half: ' (Example.Half: 5.0) '\n';
+	log 'length: ' (Example.Length: 'four') ' ' (Example.Length: '') '\n';
+
+	u8 bytes[6];
+	call Example.Fill: addr bytes 4 0x41;
+	log 'filled: ' bytes:0 ' ' bytes:3 ' ' bytes:4 '\n';
+
+	Point a;
+	a.x is 2;
+	a.y is 10;
+	Point b;
+	b.x is 8;
+	b.y is 30;
+	Point mid: (Example.Middle: a b);
+	log 'middle: ' mid.x ' ' mid.y '\n';
+	call mid is Example.Middle: mid b;
+	log 'middle again: ' mid.x ' ' mid.y '\n';
+	log 'area: ' (Example.Area: b) '\n';
+	exit 0;
+}

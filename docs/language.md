@@ -3731,7 +3731,54 @@ Sql.sqlite3_open: ptr<u8> name ptr<ptr<u8>> db;
 
 Building it for a system the library names no file for is an error where a function is
 called (`Sql has no file named for ...`). Building it with no `--target`, which is for PHI
-OS, or for 32-bit Linux, is one error that says which targets a program that calls C has. A
+OS, or for 32-bit Linux, is one error that says which targets a program that calls C has,
+unless the library has a PHI library beside it (below).
+
+**A PHI library for where there's no C** (since PHI 1.2). PHI OS and 32-bit Linux call no
+C. A `use` names, among the C library's files, a PHI library (a module, without quotes) that
+the name is on those systems, and on any the `use` names no file for:
+
+```phi
+use 'example.dll' 'libexample.dylib' 'libexample.so' example_phi as Example;
+
+Example.Add: int a int b: int;
+Example.Middle: Point a Point b: Point;
+```
+
+```phi
+# example_phi.phi: Example where there's no C
+phi.Example:Library
+{
+    [Add: int a: 0; int b: 0; : int]
+    [end: a + b]
+
+    [Middle: Point a; Point b; : Point]
+        ...
+    [end: m]
+}
+```
+
+A program calls `Example.Add` the same way whatever it's built for: on Windows, macOS and
+64-bit Linux it's the C function, and on PHI OS and 32-bit Linux the PHI library's method of
+the same name. The program never says which, and doesn't change. The PHI library is one
+`phi.Name:Library` class, of any name (the C library's is natural), and it's read only when
+building for a system it stands in for, so it may use what only PHI OS has. It uses the C
+library's own structs (`Point`, from the file with the `use`), so a value passes between the
+program and either side unchanged; a method that gives a struct back gives a new one each
+call, so the PHI library uses a heap (`use memory.program_heap;`). The PHI library may come
+first in the `use` (`use example_phi 'example.dll' ... as Example;`); a `use` names one.
+
+Each method takes and gives what the C function does, which is checked where it's called,
+and a function the PHI library hasn't got is an error only where a program calls it, so a
+program that doesn't call it builds:
+
+```
+Example.Area takes (Point) and gives an int, but on PHI OS it's Example.Area, which takes (Point) and gives a u32: ...
+Example.Triple isn't in example_phi, which is Example on PHI OS: it has no Example.Triple, so a program that calls it builds only where the C library is
+```
+
+`tests/clib/example/` is a whole one: `example.c`, its `use` (`example.phi`) and
+`example_phi.phi`. A
 library in a `:Windows` or `:MacOS` module is that system's alone, called only from that
 module's classes, as before. A macOS program's linker looks for a library named without
 its folder (`'libSDL3.dylib'`) where the system's are, beside the program, and where

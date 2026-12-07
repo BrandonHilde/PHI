@@ -1,0 +1,14 @@
+# One name for a C library or a PHI library: on PHI OS (here, in a kernel) a call is the PHI library's method, which
+# takes and gives what the C function does, else the call says how they differ. A function the
+# PHI library hasn't got is an error where it's called, and only there (Same and Nothing build).
+use support.stand_in;
+
+phi.PhiLibraryErrors:Kernel
+{
+	int same: (StandIn.Same: 1);
+	call StandIn.Nothing: 2;
+	int wider: (StandIn.Takes: 3);
+	int unsigned: (StandIn.Gives: 4);
+	int missing: (StandIn.Missing: 5);
+	exit 0;
+}

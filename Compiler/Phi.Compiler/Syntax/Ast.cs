@@ -122,6 +122,17 @@ namespace Phi.Compiler.Syntax
         /// <summary>Each file named, as written.</summary>
         public List<string> Paths { get; init; } = new();
         public string Name { get; init; } = "";
+        /// <summary>
+        /// The PHI library named beside the files (use 'x.dll' 'libx.dylib' 'libx.so' x_phi as X;):
+        /// what the name is on a system with no file of the C library, or no C at all (PHI OS).
+        /// Its path as a use names a module, or null.
+        /// </summary>
+        public string? PhiLibrary { get; init; }
+        public Span PhiLibrarySpan { get; init; }
+        /// <summary>The PHI library's file, once loaded (only on a system it stands in for).</summary>
+        public SourceFile? PhiFile { get; set; }
+        /// <summary>The use that loaded the PHI library, made for it (only on a system it stands in for).</summary>
+        public UseDecl? PhiUse { get; set; }
 
         /// <summary>The system a library's file is on, by how it's named: "Windows", "MacOS", "Linux", or null.</summary>
         public static string? SystemOf(string path)

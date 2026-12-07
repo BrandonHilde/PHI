@@ -1,0 +1,43 @@
+# The example library in PHI: what Example (example.phi) is on PHI OS and 32-bit Linux, where
+# no C is called. Each method takes and gives what example.c's function of the same name does,
+# and the compiler checks that it does. It has no Triple, so a program that calls
+# Example.Triple builds only where the C library is.
+use example;       # (beside it: its structs)
+use memory.program_heap;      # (Middle gives back a struct, a new one each call)
+
+phi.Example:Library
+{
+	[MadeIn: : int]
+	[end: 2]                                        # 2: PHI (the C library's says 1)
+
+	[Add: int a: 0; int b: 0; : int]
+	[end: a + b]
+
+	[Wide: i64 a: 0; i64 b: 0; : i64]
+	[end: a * b]
+
+	[Half: f64 x: 0.0; : f64]
+	[end: x / 2.0]
+
+	[Length: ptr<u8> text: 0; : int]
+		int n: 0;
+		while text:n is not 0
+			n++;
+		;;
+	[end: n]
+
+	[Fill: ptr<u8> to: 0; int count: 0; int value: 0;]
+		while int i: 0; i < count; i++;
+			to:i is value as u8;
+		;;
+	[end]
+
+	[Middle: Point a; Point b; : Point]
+		Point m;
+		m.x is (a.x + b.x) / 2;
+		m.y is (a.y + b.y) / 2;
+	[end: m]
+
+	[Area: Point corner; : int]
+	[end: corner.x * corner.y]
+}

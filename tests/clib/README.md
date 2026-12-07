@@ -10,6 +10,7 @@ phi test tests/clib --target macos
 phi test tests/clib --target windows64       # on Windows, or with PHI_WINDOWS_RUN set
 phi test tests/clib --target windows
 phi test tests/clib --target linux64         # needs zlib and SDL3 on the Linux machine (libz.so.1, libSDL3.so.0)
+phi test tests/clib --target linux           # 32-bit Linux calls no C: only c_example_program, on its PHI library
 ```
 
 `build.sh` puts each library in `macos/`, `windows64/`, `windows/` and `linux64/` beside the tests. A
@@ -25,6 +26,7 @@ have" in docs/language.md), which is how a program of your own carries its libra
 | `c_zlib_program` | zlib | buffers and lengths C writes back, as `ulng` |
 | `c_lua_program` | Lua 5.4 | C calling PHI methods, over and over |
 | `c_sdl3_program` | SDL3 (on a Mac, `brew install sdl3`) | floats as arguments, C's structs read and given by address, events; with no screen, drawing into memory |
+| `c_example_program` | `example/`: `example.c`, made for the test, and the same in PHI (`example_phi.phi`), both named in one `use` (`example.phi`) | one name for a C library or a PHI library: the C library on Windows, macOS and 64-bit Linux, the PHI library on 32-bit Linux and, in plain `phi test`, on PHI OS (`tests/kernel32_example_library`); the same answers from each |
 | `c_raylib_program` | raylib (on a Mac, `brew install raylib`; not on Linux, where no file of it is named) | structs by value in a real library: maths, colours, collisions, images in memory; with no window |
 
 `samples/sdl3/bounce.phi` is SDL3 with a window, and `samples/raylib/ball.phi` raylib.

@@ -1,0 +1,12 @@
+# One name for a C library or a PHI library, on PHI OS: tests/clib/c_example_program.phi, which
+# calls Example (tests/clib/example/example.phi), built as a PHI OS program. No C is called here, so
+# Example is the PHI library the use names (example_phi.phi), with the same calls and the
+# same answers as the C library gives on Windows, macOS and Linux (tests/clib, with build.sh).
+use proc.process;
+
+phi.Test:Kernel
+{
+	int code: (Process.Wait: (Process.Spawn: 'EXAMPLE.BIN'));
+	log 'the program ended with ' code '\n';
+	exit 0;
+}

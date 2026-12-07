@@ -313,6 +313,12 @@ namespace Phi.Compiler.Syntax
             {
                 Advance();
                 string path = ParseQualifiedName(out Span span);
+                if (At(TokenKind.String))
+                {
+                    // use x_phi 'x.dll' ... as X;  the PHI library first, then the C library's files
+                    program.Libraries.Add(ParseLibraryFiles(start, path, span));
+                    return;
+                }
                 ExpectSemicolon();
                 program.Uses.Add(new UseDecl { Path = path, Span = start.Span.To(span) });
                 return;
@@ -422,22 +428,41 @@ namespace Phi.Compiler.Syntax
             return result;
         }
 
-        /// <summary>use 'kernel32.dll' as Kernel32;</summary>
+        /// <summary>
+        /// use 'kernel32.dll' as Kernel32;  and, with a PHI library for the systems that have no file
+        /// of it: use 'x.dll' 'libx.dylib' 'libx.so' x_phi as X;  (in any order)
+        /// </summary>
         LibraryUseDecl ParseLibraryUse(Token start)
         {
             Advance(); // use
-            Token path = Advance();
-            var paths = new List<string> { (string)path.Value! };
-            while (At(TokenKind.String)) paths.Add((string)Advance().Value!);
+            return ParseLibraryFiles(start, null, default);
+        }
+
+        /// <summary>The rest of a use of a C library, after 'use' (and the PHI library, when it comes first).</summary>
+        LibraryUseDecl ParseLibraryFiles(Token start, string? phiLibrary, Span phiSpan)
+        {
+            var paths = new List<string>();
+            while (true)
+            {
+                if (At(TokenKind.String)) paths.Add((string)Advance().Value!);
+                else if (phiLibrary == null && At(TokenKind.Identifier) && !AtWord("as") && paths.Count > 0) phiLibrary = ParseQualifiedName(out phiSpan);
+                else if (At(TokenKind.Identifier) && !AtWord("as") && paths.Count > 0)
+                    throw Error(Current.Span, $"a use names one PHI library, and this one names {phiLibrary} already");
+                else break;
+            }
+            if (paths.Count == 0)
+                throw Error(Current.Span, $"use {phiLibrary} with a C library's files names them in quotes, like use {phiLibrary} 'x.dll' 'libx.dylib' 'libx.so' as X;");
+            string first = paths[0];
             if (!AcceptWord("as"))
-                throw Error(Current.Span, $"expected 'as' and a name for the library, like use '{path.Value}' as Kernel32;");
+                throw Error(Current.Span, $"expected 'as' and a name for the library, like use '{first}' as Kernel32;");
             Token name = ExpectIdentifier("a name for the library, like Kernel32");
             CheckNotKeyword(name, "library");
             if (!char.IsUpper(name.Text[0]))
                 Error(name.Span, $"a library's name reads as a class's does, so it starts with a capital: as {char.ToUpper(name.Text[0])}{name.Text[1..]}");
             ExpectSemicolon();
             libraryNames.Add(name.Text);
-            return new LibraryUseDecl { File = file, Path = paths[0], Paths = paths, Name = name.Text, Span = start.Span.To(name.Span) };
+            return new LibraryUseDecl { File = file, Path = paths[0], Paths = paths, Name = name.Text, Span = start.Span.To(name.Span),
+                                        PhiLibrary = phiLibrary, PhiLibrarySpan = phiSpan };
         }
 
         /// <summary>Kernel32.CreateThread: type name ...: result;  or  Kernel32.GetCurrentProcessId;</summary>
