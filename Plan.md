@@ -1467,7 +1467,15 @@ Possible later: a generic method that gives back its type's value (`Largest<u8>`
 `int`, so keeping it in a `u8` says `as Item`; the compiler could know the range of what such a
 method gives back from its returns, and let it in.
 
-Still to do: the full test suite on every system, the fuzzers, and the file calls and FAT32.
+Tested (2026-12-07): `phi test` passes on PHI OS kernels (QEMU), macOS, 32- and 64-bit Linux
+(Lima) and 32- and 64-bit Windows (the VM), except what fails there anyway: `vec_lanes_program`
+and `vec_lanes_v2_program` aren't built for 32-bit Linux by 1.1 either, and the Windows VM has no
+desktop or sound (`window_program`, `sound_program`) and gets x87's last digits wrong in 32-bit
+programs (`float_paths`, `ir_floats_program`), as it did before. 684 unit tests pass. `phi fuzz numbers`
+(600) and `phi fuzz code` (300) on macOS: 0 wrong (on Linux through Lima, x87 compares are
+mis-emulated, as tests/README.md says). Committed as d6c9fcd.
+
+Still to do in 1.2: the file calls and FAT32.
 
 ## Later
 
