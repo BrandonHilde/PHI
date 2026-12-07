@@ -327,11 +327,11 @@ phi.HostWindow:Windows
 		cell.right is 8;
 		cell.bottom is 16;
 		while int c: 0; c < 256; c++;
-			one:0 is c;
+			one:0 is c as u8;
 			call Gdi32.ExtTextOutA: dc 0 0 2 addr cell addr one 1 0;   # ETO_OPAQUE: all of the cell, too
 			call Gdi32.GetBitmapBits: picture 32 addr rows;
 			while int r: 0; r < 16; r++;
-				glyphs:(c * 16 + r) is ~rows:(r * 2);   # the ink is what's dark
+				glyphs:(c * 16 + r) is (~rows:(r * 2)) as u8;   # the ink is what's dark
 			;;
 		;;
 		call Gdi32.SelectObject: dc old_font;

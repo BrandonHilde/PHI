@@ -237,7 +237,7 @@ phi.Tls13:Library
 				while names:i is not 0 and names:i is not ' '
 					i++;
 				;;
-				to:w is i - start;
+				to:w is (i - start) as u8;
 				call Bytes.Copy: to + w + 1 names + start i - start;
 				w++ 1 + i - start;
 			;;
@@ -590,7 +590,7 @@ phi.Tls13:Library
 		r:2 is 3;
 		if s.encrypting and type is not TYPE_CHANGE_CIPHER_SPEC
 			call Bytes.Copy: r + HEADER data length;
-			r:(HEADER + length) is type;
+			r:(HEADER + length) is type as u8;
 			u32 body: length + 1;
 			r:0 is TYPE_APPLICATION;
 			call Tls13.Put16: r + 3 body + 16;
@@ -605,7 +605,7 @@ phi.Tls13:Library
 			s.output_length++ HEADER + body + 16;
 		;;
 		else
-			r:0 is type;
+			r:0 is type as u8;
 			if type is TYPE_HANDSHAKE and not s.server
 				r:2 is 1;                         # the ClientHello's record says TLS 1.0, as usual
 			;;
@@ -633,9 +633,9 @@ phi.Tls13:Library
 	[MakeNonce: ptr<u8> iv: 0; u32 sequence: 0;]
 		call Bytes.Copy: addr tls_nonce iv 12;
 		tls_nonce:8 is tls_nonce:8 ^ (sequence >> 24);
-		tls_nonce:9 is tls_nonce:9 ^ (sequence >> 16);
-		tls_nonce:10 is tls_nonce:10 ^ (sequence >> 8);
-		tls_nonce:11 is tls_nonce:11 ^ sequence;
+		tls_nonce:9 is (tls_nonce:9 ^ (sequence >> 16)) as u8;
+		tls_nonce:10 is (tls_nonce:10 ^ (sequence >> 8)) as u8;
+		tls_nonce:11 is (tls_nonce:11 ^ sequence) as u8;
 	[end]
 
 	# an alert from the other side: close_notify ends the connection; anything else fails it
@@ -681,7 +681,7 @@ phi.Tls13:Library
 		s.error is why;
 		if s.output is not 0
 			tls_small:0 is 2;                     # fatal
-			tls_small:1 is alert;
+			tls_small:1 is alert as u8;
 			call Tls13.SendRecord: s TYPE_ALERT addr tls_small 2;
 		;;
 		s.failed is true;
@@ -1141,7 +1141,7 @@ phi.Tls13:Library
 		h:(w + 1) is 3;
 		call Random.Fill: h + w + 2 32;
 		w++ 34;
-		h:w is id_length;
+		h:w is id_length as u8;
 		call Bytes.Copy: h + w + 1 id id_length;
 		w++ 1 + id_length;
 		call Tls13.Put16: h + w s.suite;
@@ -1184,7 +1184,7 @@ phi.Tls13:Library
 			call Tls13.Put16: h + 6 16;
 			call Tls13.Put16: h + 8 3 + chosen;
 			call Tls13.Put16: h + 10 1 + chosen;
-			h:12 is chosen;
+			h:12 is chosen as u8;
 			call Bytes.Copy: h + 13 addr s.protocol chosen;
 			call Tls13.SendMessage: s h 13 + chosen;
 		;;
@@ -1244,7 +1244,7 @@ phi.Tls13:Library
 		u32 r: (Tls13.EncodeInteger: place + 2 addr tls_r size);
 		u32 s: (Tls13.EncodeInteger: place + 2 + r addr tls_s size);
 		place:0 is 0x30;
-		place:1 is r + s;
+		place:1 is (r + s) as u8;
 	[end: 2 + r + s]
 
 	# place = a number of size bytes as a DER INTEGER (no zeros in front, but one if the top
@@ -1260,7 +1260,7 @@ phi.Tls13:Library
 			pad is 1;
 		;;
 		place:0 is Der.INTEGER;
-		place:1 is count + pad;
+		place:1 is (count + pad) as u8;
 		place:2 is 0;
 		call Bytes.Copy: place + 2 + pad number + skip count;
 	[end: 2 + pad + count]
@@ -1386,10 +1386,10 @@ phi.Tls13:Library
 		;;
 		ptr<u8> info: addr tls_info;
 		call Tls13.Put16: info length;
-		info:2 is 6 + label_length;
+		info:2 is (6 + label_length) as u8;
 		call Bytes.Copy: info + 3 'tls13 ' 6;
 		call Bytes.Copy: info + 9 label label_length;
-		info:(9 + label_length) is context_length;
+		info:(9 + label_length) is context_length as u8;
 		call Bytes.Copy: info + 10 + label_length context context_length;
 		call Hkdf.Expand: secret info 10 + label_length + context_length output length;
 	[end]
@@ -1401,17 +1401,17 @@ phi.Tls13:Library
 	[end]
 
 	[Put16: ptr<u8> p: 0; u32 value: 0;]
-		p:0 is value >> 8;
-		p:1 is value;
+		p:0 is (value >> 8) as u8;
+		p:1 is value as u8;
 	[end]
 
 	[Get16: ptr<u8> p: 0;]
 	[end: (p:0 << 8) | p:1]
 
 	[Put24: ptr<u8> p: 0; u32 value: 0;]
-		p:0 is value >> 16;
-		p:1 is value >> 8;
-		p:2 is value;
+		p:0 is (value >> 16) as u8;
+		p:1 is (value >> 8) as u8;
+		p:2 is value as u8;
 	[end]
 
 	[Get24: ptr<u8> p: 0;]

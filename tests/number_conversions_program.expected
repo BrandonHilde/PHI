@@ -1,0 +1,257 @@
+i8>u8 0: 0 0 0 0 0 0 0 unsafe 0
+i8>u8 1: 1 1 1 1 1 1 1 unsafe 1
+i8>u8 2: 2 2 2 2 2 2 2 unsafe 2
+i8>u8 126: 126 126 126 126 126 126 126 unsafe 126
+i8>u8 127: 127 127 127 127 127 127 127 unsafe 127
+i8>u8 -1: !a negative number can't be a u8 ('d') !a negative number can't be a u8 ('c_u8') !a negative number can't be a u8 (parameter 'p' of Take_u8) !a negative number can't be a u32 (the returned value) !a negative number can't be a u8 ('holder.f_u8') !a negative number can't be a u8 ('kept_u8') !a negative number can't be a u8 (argument 1 of mv_u8) unsafe 255
+i8>u8 -2: !a negative number can't be a u8 ('d') !a negative number can't be a u8 ('c_u8') !a negative number can't be a u8 (parameter 'p' of Take_u8) !a negative number can't be a u32 (the returned value) !a negative number can't be a u8 ('holder.f_u8') !a negative number can't be a u8 ('kept_u8') !a negative number can't be a u8 (argument 1 of mv_u8) unsafe 254
+i8>u8 -127: !a negative number can't be a u8 ('d') !a negative number can't be a u8 ('c_u8') !a negative number can't be a u8 (parameter 'p' of Take_u8) !a negative number can't be a u32 (the returned value) !a negative number can't be a u8 ('holder.f_u8') !a negative number can't be a u8 ('kept_u8') !a negative number can't be a u8 (argument 1 of mv_u8) unsafe 129
+i8>u8 -128: !a negative number can't be a u8 ('d') !a negative number can't be a u8 ('c_u8') !a negative number can't be a u8 (parameter 'p' of Take_u8) !a negative number can't be a u32 (the returned value) !a negative number can't be a u8 ('holder.f_u8') !a negative number can't be a u8 ('kept_u8') !a negative number can't be a u8 (argument 1 of mv_u8) unsafe 128
+i8>i16 0: 0 0 0 0 0 0 0
+i8>i16 1: 1 1 1 1 1 1 1
+i8>i16 2: 2 2 2 2 2 2 2
+i8>i16 126: 126 126 126 126 126 126 126
+i8>i16 127: 127 127 127 127 127 127 127
+i8>i16 -1: -1 -1 -1 -1 -1 -1 -1
+i8>i16 -2: -2 -2 -2 -2 -2 -2 -2
+i8>i16 -127: -127 -127 -127 -127 -127 -127 -127
+i8>i16 -128: -128 -128 -128 -128 -128 -128 -128
+i8>u16 0: 0 0 0 0 0 0 0 unsafe 0
+i8>u16 1: 1 1 1 1 1 1 1 unsafe 1
+i8>u16 2: 2 2 2 2 2 2 2 unsafe 2
+i8>u16 126: 126 126 126 126 126 126 126 unsafe 126
+i8>u16 127: 127 127 127 127 127 127 127 unsafe 127
+i8>u16 -1: !a negative number can't be a u16 ('d') !a negative number can't be a u16 ('c_u16') !a negative number can't be a u16 (parameter 'p' of Take_u16) !a negative number can't be a u32 (the returned value) !a negative number can't be a u16 ('holder.f_u16') !a negative number can't be a u16 ('kept_u16') !a negative number can't be a u16 (argument 1 of mv_u16) unsafe 65535
+i8>u16 -2: !a negative number can't be a u16 ('d') !a negative number can't be a u16 ('c_u16') !a negative number can't be a u16 (parameter 'p' of Take_u16) !a negative number can't be a u32 (the returned value) !a negative number can't be a u16 ('holder.f_u16') !a negative number can't be a u16 ('kept_u16') !a negative number can't be a u16 (argument 1 of mv_u16) unsafe 65534
+i8>u16 -127: !a negative number can't be a u16 ('d') !a negative number can't be a u16 ('c_u16') !a negative number can't be a u16 (parameter 'p' of Take_u16) !a negative number can't be a u32 (the returned value) !a negative number can't be a u16 ('holder.f_u16') !a negative number can't be a u16 ('kept_u16') !a negative number can't be a u16 (argument 1 of mv_u16) unsafe 65409
+i8>u16 -128: !a negative number can't be a u16 ('d') !a negative number can't be a u16 ('c_u16') !a negative number can't be a u16 (parameter 'p' of Take_u16) !a negative number can't be a u32 (the returned value) !a negative number can't be a u16 ('holder.f_u16') !a negative number can't be a u16 ('kept_u16') !a negative number can't be a u16 (argument 1 of mv_u16) unsafe 65408
+i8>int 0: 0 0 0 0 0 0 0
+i8>int 1: 1 1 1 1 1 1 1
+i8>int 2: 2 2 2 2 2 2 2
+i8>int 126: 126 126 126 126 126 126 126
+i8>int 127: 127 127 127 127 127 127 127
+i8>int -1: -1 -1 -1 -1 -1 -1 -1
+i8>int -2: -2 -2 -2 -2 -2 -2 -2
+i8>int -127: -127 -127 -127 -127 -127 -127 -127
+i8>int -128: -128 -128 -128 -128 -128 -128 -128
+i8>u32 0: 0 0 0 0 0 0 0 unsafe 0
+i8>u32 1: 1 1 1 1 1 1 1 unsafe 1
+i8>u32 2: 2 2 2 2 2 2 2 unsafe 2
+i8>u32 126: 126 126 126 126 126 126 126 unsafe 126
+i8>u32 127: 127 127 127 127 127 127 127 unsafe 127
+i8>u32 -1: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 4294967295
+i8>u32 -2: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 4294967294
+i8>u32 -127: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 4294967169
+i8>u32 -128: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 4294967168
+i8>i64 0: 0 0 0 0 0 0 0
+i8>i64 1: 1 1 1 1 1 1 1
+i8>i64 2: 2 2 2 2 2 2 2
+i8>i64 126: 126 126 126 126 126 126 126
+i8>i64 127: 127 127 127 127 127 127 127
+i8>i64 -1: -1 -1 -1 -1 -1 -1 -1
+i8>i64 -2: -2 -2 -2 -2 -2 -2 -2
+i8>i64 -127: -127 -127 -127 -127 -127 -127 -127
+i8>i64 -128: -128 -128 -128 -128 -128 -128 -128
+i8>u64 0: 0 0 0 0 0 0 0 unsafe 0
+i8>u64 1: 1 1 1 1 1 1 1 unsafe 1
+i8>u64 2: 2 2 2 2 2 2 2 unsafe 2
+i8>u64 126: 126 126 126 126 126 126 126 unsafe 126
+i8>u64 127: 127 127 127 127 127 127 127 unsafe 127
+i8>u64 -1: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709551615
+i8>u64 -2: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709551614
+i8>u64 -127: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709551489
+i8>u64 -128: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709551488
+u8>i8 0: 0 0 0 0 0 0 0 unsafe 0
+u8>i8 1: 1 1 1 1 1 1 1 unsafe 1
+u8>i8 2: 2 2 2 2 2 2 2 unsafe 2
+u8>i8 254: !a u8 of 128 or more can't be an i8 ('d') !a u8 of 128 or more can't be an i8 ('c_i8') !a u8 of 128 or more can't be an i8 (parameter 'p' of Take_i8) 254 !a u8 of 128 or more can't be an i8 ('holder.f_i8') !a u8 of 128 or more can't be an i8 ('kept_i8') !a u8 of 128 or more can't be an i8 (argument 1 of mv_i8) unsafe -2
+u8>i8 255: !a u8 of 128 or more can't be an i8 ('d') !a u8 of 128 or more can't be an i8 ('c_i8') !a u8 of 128 or more can't be an i8 (parameter 'p' of Take_i8) 255 !a u8 of 128 or more can't be an i8 ('holder.f_i8') !a u8 of 128 or more can't be an i8 ('kept_i8') !a u8 of 128 or more can't be an i8 (argument 1 of mv_i8) unsafe -1
+u8>i8 127: 127 127 127 127 127 127 127 unsafe 127
+u8>i8 128: !a u8 of 128 or more can't be an i8 ('d') !a u8 of 128 or more can't be an i8 ('c_i8') !a u8 of 128 or more can't be an i8 (parameter 'p' of Take_i8) 128 !a u8 of 128 or more can't be an i8 ('holder.f_i8') !a u8 of 128 or more can't be an i8 ('kept_i8') !a u8 of 128 or more can't be an i8 (argument 1 of mv_i8) unsafe -128
+u8>i16 0: 0 0 0 0 0 0 0
+u8>i16 1: 1 1 1 1 1 1 1
+u8>i16 2: 2 2 2 2 2 2 2
+u8>i16 254: 254 254 254 254 254 254 254
+u8>i16 255: 255 255 255 255 255 255 255
+u8>i16 127: 127 127 127 127 127 127 127
+u8>i16 128: 128 128 128 128 128 128 128
+u8>u16 0: 0 0 0 0 0 0 0
+u8>u16 1: 1 1 1 1 1 1 1
+u8>u16 2: 2 2 2 2 2 2 2
+u8>u16 254: 254 254 254 254 254 254 254
+u8>u16 255: 255 255 255 255 255 255 255
+u8>u16 127: 127 127 127 127 127 127 127
+u8>u16 128: 128 128 128 128 128 128 128
+u8>int 0: 0 0 0 0 0 0 0
+u8>int 1: 1 1 1 1 1 1 1
+u8>int 2: 2 2 2 2 2 2 2
+u8>int 254: 254 254 254 254 254 254 254
+u8>int 255: 255 255 255 255 255 255 255
+u8>int 127: 127 127 127 127 127 127 127
+u8>int 128: 128 128 128 128 128 128 128
+u8>u32 0: 0 0 0 0 0 0 0
+u8>u32 1: 1 1 1 1 1 1 1
+u8>u32 2: 2 2 2 2 2 2 2
+u8>u32 254: 254 254 254 254 254 254 254
+u8>u32 255: 255 255 255 255 255 255 255
+u8>u32 127: 127 127 127 127 127 127 127
+u8>u32 128: 128 128 128 128 128 128 128
+u8>i64 0: 0 0 0 0 0 0 0
+u8>i64 1: 1 1 1 1 1 1 1
+u8>i64 2: 2 2 2 2 2 2 2
+u8>i64 254: 254 254 254 254 254 254 254
+u8>i64 255: 255 255 255 255 255 255 255
+u8>i64 127: 127 127 127 127 127 127 127
+u8>i64 128: 128 128 128 128 128 128 128
+u8>u64 0: 0 0 0 0 0 0 0
+u8>u64 1: 1 1 1 1 1 1 1
+u8>u64 2: 2 2 2 2 2 2 2
+u8>u64 254: 254 254 254 254 254 254 254
+u8>u64 255: 255 255 255 255 255 255 255
+u8>u64 127: 127 127 127 127 127 127 127
+u8>u64 128: 128 128 128 128 128 128 128
+i16>u16 0: 0 0 0 0 0 0 0 unsafe 0
+i16>u16 1: 1 1 1 1 1 1 1 unsafe 1
+i16>u16 2: 2 2 2 2 2 2 2 unsafe 2
+i16>u16 32766: 32766 32766 32766 32766 32766 32766 32766 unsafe 32766
+i16>u16 32767: 32767 32767 32767 32767 32767 32767 32767 unsafe 32767
+i16>u16 -1: !a negative number can't be a u16 ('d') !a negative number can't be a u16 ('c_u16') !a negative number can't be a u16 (parameter 'p' of Take_u16) !a negative number can't be a u32 (the returned value) !a negative number can't be a u16 ('holder.f_u16') !a negative number can't be a u16 ('kept_u16') !a negative number can't be a u16 (argument 1 of mv_u16) unsafe 65535
+i16>u16 -2: !a negative number can't be a u16 ('d') !a negative number can't be a u16 ('c_u16') !a negative number can't be a u16 (parameter 'p' of Take_u16) !a negative number can't be a u32 (the returned value) !a negative number can't be a u16 ('holder.f_u16') !a negative number can't be a u16 ('kept_u16') !a negative number can't be a u16 (argument 1 of mv_u16) unsafe 65534
+i16>u16 -32767: !a negative number can't be a u16 ('d') !a negative number can't be a u16 ('c_u16') !a negative number can't be a u16 (parameter 'p' of Take_u16) !a negative number can't be a u32 (the returned value) !a negative number can't be a u16 ('holder.f_u16') !a negative number can't be a u16 ('kept_u16') !a negative number can't be a u16 (argument 1 of mv_u16) unsafe 32769
+i16>u16 -32768: !a negative number can't be a u16 ('d') !a negative number can't be a u16 ('c_u16') !a negative number can't be a u16 (parameter 'p' of Take_u16) !a negative number can't be a u32 (the returned value) !a negative number can't be a u16 ('holder.f_u16') !a negative number can't be a u16 ('kept_u16') !a negative number can't be a u16 (argument 1 of mv_u16) unsafe 32768
+i16>int 0: 0 0 0 0 0 0 0
+i16>int 1: 1 1 1 1 1 1 1
+i16>int 2: 2 2 2 2 2 2 2
+i16>int 32766: 32766 32766 32766 32766 32766 32766 32766
+i16>int 32767: 32767 32767 32767 32767 32767 32767 32767
+i16>int -1: -1 -1 -1 -1 -1 -1 -1
+i16>int -2: -2 -2 -2 -2 -2 -2 -2
+i16>int -32767: -32767 -32767 -32767 -32767 -32767 -32767 -32767
+i16>int -32768: -32768 -32768 -32768 -32768 -32768 -32768 -32768
+i16>u32 0: 0 0 0 0 0 0 0 unsafe 0
+i16>u32 1: 1 1 1 1 1 1 1 unsafe 1
+i16>u32 2: 2 2 2 2 2 2 2 unsafe 2
+i16>u32 32766: 32766 32766 32766 32766 32766 32766 32766 unsafe 32766
+i16>u32 32767: 32767 32767 32767 32767 32767 32767 32767 unsafe 32767
+i16>u32 -1: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 4294967295
+i16>u32 -2: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 4294967294
+i16>u32 -32767: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 4294934529
+i16>u32 -32768: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 4294934528
+i16>i64 0: 0 0 0 0 0 0 0
+i16>i64 1: 1 1 1 1 1 1 1
+i16>i64 2: 2 2 2 2 2 2 2
+i16>i64 32766: 32766 32766 32766 32766 32766 32766 32766
+i16>i64 32767: 32767 32767 32767 32767 32767 32767 32767
+i16>i64 -1: -1 -1 -1 -1 -1 -1 -1
+i16>i64 -2: -2 -2 -2 -2 -2 -2 -2
+i16>i64 -32767: -32767 -32767 -32767 -32767 -32767 -32767 -32767
+i16>i64 -32768: -32768 -32768 -32768 -32768 -32768 -32768 -32768
+i16>u64 0: 0 0 0 0 0 0 0 unsafe 0
+i16>u64 1: 1 1 1 1 1 1 1 unsafe 1
+i16>u64 2: 2 2 2 2 2 2 2 unsafe 2
+i16>u64 32766: 32766 32766 32766 32766 32766 32766 32766 unsafe 32766
+i16>u64 32767: 32767 32767 32767 32767 32767 32767 32767 unsafe 32767
+i16>u64 -1: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709551615
+i16>u64 -2: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709551614
+i16>u64 -32767: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709518849
+i16>u64 -32768: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709518848
+u16>i16 0: 0 0 0 0 0 0 0 unsafe 0
+u16>i16 1: 1 1 1 1 1 1 1 unsafe 1
+u16>i16 2: 2 2 2 2 2 2 2 unsafe 2
+u16>i16 65534: !a u16 of 32768 or more can't be an i16 ('d') !a u16 of 32768 or more can't be an i16 ('c_i16') !a u16 of 32768 or more can't be an i16 (parameter 'p' of Take_i16) 65534 !a u16 of 32768 or more can't be an i16 ('holder.f_i16') !a u16 of 32768 or more can't be an i16 ('kept_i16') !a u16 of 32768 or more can't be an i16 (argument 1 of mv_i16) unsafe -2
+u16>i16 65535: !a u16 of 32768 or more can't be an i16 ('d') !a u16 of 32768 or more can't be an i16 ('c_i16') !a u16 of 32768 or more can't be an i16 (parameter 'p' of Take_i16) 65535 !a u16 of 32768 or more can't be an i16 ('holder.f_i16') !a u16 of 32768 or more can't be an i16 ('kept_i16') !a u16 of 32768 or more can't be an i16 (argument 1 of mv_i16) unsafe -1
+u16>i16 32767: 32767 32767 32767 32767 32767 32767 32767 unsafe 32767
+u16>i16 32768: !a u16 of 32768 or more can't be an i16 ('d') !a u16 of 32768 or more can't be an i16 ('c_i16') !a u16 of 32768 or more can't be an i16 (parameter 'p' of Take_i16) 32768 !a u16 of 32768 or more can't be an i16 ('holder.f_i16') !a u16 of 32768 or more can't be an i16 ('kept_i16') !a u16 of 32768 or more can't be an i16 (argument 1 of mv_i16) unsafe -32768
+u16>int 0: 0 0 0 0 0 0 0
+u16>int 1: 1 1 1 1 1 1 1
+u16>int 2: 2 2 2 2 2 2 2
+u16>int 65534: 65534 65534 65534 65534 65534 65534 65534
+u16>int 65535: 65535 65535 65535 65535 65535 65535 65535
+u16>int 32767: 32767 32767 32767 32767 32767 32767 32767
+u16>int 32768: 32768 32768 32768 32768 32768 32768 32768
+u16>u32 0: 0 0 0 0 0 0 0
+u16>u32 1: 1 1 1 1 1 1 1
+u16>u32 2: 2 2 2 2 2 2 2
+u16>u32 65534: 65534 65534 65534 65534 65534 65534 65534
+u16>u32 65535: 65535 65535 65535 65535 65535 65535 65535
+u16>u32 32767: 32767 32767 32767 32767 32767 32767 32767
+u16>u32 32768: 32768 32768 32768 32768 32768 32768 32768
+u16>i64 0: 0 0 0 0 0 0 0
+u16>i64 1: 1 1 1 1 1 1 1
+u16>i64 2: 2 2 2 2 2 2 2
+u16>i64 65534: 65534 65534 65534 65534 65534 65534 65534
+u16>i64 65535: 65535 65535 65535 65535 65535 65535 65535
+u16>i64 32767: 32767 32767 32767 32767 32767 32767 32767
+u16>i64 32768: 32768 32768 32768 32768 32768 32768 32768
+u16>u64 0: 0 0 0 0 0 0 0
+u16>u64 1: 1 1 1 1 1 1 1
+u16>u64 2: 2 2 2 2 2 2 2
+u16>u64 65534: 65534 65534 65534 65534 65534 65534 65534
+u16>u64 65535: 65535 65535 65535 65535 65535 65535 65535
+u16>u64 32767: 32767 32767 32767 32767 32767 32767 32767
+u16>u64 32768: 32768 32768 32768 32768 32768 32768 32768
+int>u32 0: 0 0 0 0 0 0 0 unsafe 0
+int>u32 1: 1 1 1 1 1 1 1 unsafe 1
+int>u32 2: 2 2 2 2 2 2 2 unsafe 2
+int>u32 2147483646: 2147483646 2147483646 2147483646 2147483646 2147483646 2147483646 2147483646 unsafe 2147483646
+int>u32 2147483647: 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647 unsafe 2147483647
+int>u32 -1: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 4294967295
+int>u32 -2: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 4294967294
+int>u32 -2147483647: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 2147483649
+int>u32 -2147483648: !a negative number can't be a u32 ('d') !a negative number can't be a u32 ('c_u32') !a negative number can't be a u32 (parameter 'p' of Take_u32) !a negative number can't be a u32 (the returned value) !a negative number can't be a u32 ('holder.f_u32') !a negative number can't be a u32 ('kept_u32') !a negative number can't be a u32 (argument 1 of mv_u32) unsafe 2147483648
+int>i64 0: 0 0 0 0 0 0 0
+int>i64 1: 1 1 1 1 1 1 1
+int>i64 2: 2 2 2 2 2 2 2
+int>i64 2147483646: 2147483646 2147483646 2147483646 2147483646 2147483646 2147483646 2147483646
+int>i64 2147483647: 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647
+int>i64 -1: -1 -1 -1 -1 -1 -1 -1
+int>i64 -2: -2 -2 -2 -2 -2 -2 -2
+int>i64 -2147483647: -2147483647 -2147483647 -2147483647 -2147483647 -2147483647 -2147483647 -2147483647
+int>i64 -2147483648: -2147483648 -2147483648 -2147483648 -2147483648 -2147483648 -2147483648 -2147483648
+int>u64 0: 0 0 0 0 0 0 0 unsafe 0
+int>u64 1: 1 1 1 1 1 1 1 unsafe 1
+int>u64 2: 2 2 2 2 2 2 2 unsafe 2
+int>u64 2147483646: 2147483646 2147483646 2147483646 2147483646 2147483646 2147483646 2147483646 unsafe 2147483646
+int>u64 2147483647: 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647 unsafe 2147483647
+int>u64 -1: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709551615
+int>u64 -2: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709551614
+int>u64 -2147483647: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744071562067969
+int>u64 -2147483648: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744071562067968
+u32>int 0: 0 0 0 0 0 0 0 unsafe 0
+u32>int 1: 1 1 1 1 1 1 1 unsafe 1
+u32>int 2: 2 2 2 2 2 2 2 unsafe 2
+u32>int 4294967294: !a u32 of 2 billion or more can't be an int ('d') !a u32 of 2 billion or more can't be an int ('c_int') !a u32 of 2 billion or more can't be an int (parameter 'p' of Take_int) !a u32 of 2 billion or more can't be an int (the returned value) !a u32 of 2 billion or more can't be an int ('holder.f_int') !a u32 of 2 billion or more can't be an int ('kept_int') !a u32 of 2 billion or more can't be an int (argument 1 of mv_int) unsafe -2
+u32>int 4294967295: !a u32 of 2 billion or more can't be an int ('d') !a u32 of 2 billion or more can't be an int ('c_int') !a u32 of 2 billion or more can't be an int (parameter 'p' of Take_int) !a u32 of 2 billion or more can't be an int (the returned value) !a u32 of 2 billion or more can't be an int ('holder.f_int') !a u32 of 2 billion or more can't be an int ('kept_int') !a u32 of 2 billion or more can't be an int (argument 1 of mv_int) unsafe -1
+u32>int 2147483647: 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647 unsafe 2147483647
+u32>int 2147483648: !a u32 of 2 billion or more can't be an int ('d') !a u32 of 2 billion or more can't be an int ('c_int') !a u32 of 2 billion or more can't be an int (parameter 'p' of Take_int) !a u32 of 2 billion or more can't be an int (the returned value) !a u32 of 2 billion or more can't be an int ('holder.f_int') !a u32 of 2 billion or more can't be an int ('kept_int') !a u32 of 2 billion or more can't be an int (argument 1 of mv_int) unsafe -2147483648
+u32>i64 0: 0 0 0 0 0 0 0
+u32>i64 1: 1 1 1 1 1 1 1
+u32>i64 2: 2 2 2 2 2 2 2
+u32>i64 4294967294: 4294967294 4294967294 4294967294 4294967294 4294967294 4294967294 4294967294
+u32>i64 4294967295: 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295
+u32>i64 2147483647: 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647
+u32>i64 2147483648: 2147483648 2147483648 2147483648 2147483648 2147483648 2147483648 2147483648
+u32>u64 0: 0 0 0 0 0 0 0
+u32>u64 1: 1 1 1 1 1 1 1
+u32>u64 2: 2 2 2 2 2 2 2
+u32>u64 4294967294: 4294967294 4294967294 4294967294 4294967294 4294967294 4294967294 4294967294
+u32>u64 4294967295: 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295
+u32>u64 2147483647: 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647 2147483647
+u32>u64 2147483648: 2147483648 2147483648 2147483648 2147483648 2147483648 2147483648 2147483648
+i64>u64 0: 0 0 0 0 0 0 0 unsafe 0
+i64>u64 1: 1 1 1 1 1 1 1 unsafe 1
+i64>u64 2: 2 2 2 2 2 2 2 unsafe 2
+i64>u64 9223372036854775806: 9223372036854775806 9223372036854775806 9223372036854775806 9223372036854775806 9223372036854775806 9223372036854775806 9223372036854775806 unsafe 9223372036854775806
+i64>u64 9223372036854775807: 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 unsafe 9223372036854775807
+i64>u64 -1: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709551615
+i64>u64 -2: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 18446744073709551614
+i64>u64 -9223372036854775807: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 9223372036854775809
+i64>u64 -9223372036854775808: !a negative number can't be a u64 ('d') !a negative number can't be a u64 ('c_u64') !a negative number can't be a u64 (parameter 'p' of Take_u64) !a negative number can't be a u64 (the returned value) !a negative number can't be a u64 ('holder.f_u64') !a negative number can't be a u64 ('kept_u64') !a negative number can't be a u64 (argument 1 of mv_u64) unsafe 9223372036854775808
+u64>i64 0: 0 0 0 0 0 0 0 unsafe 0
+u64>i64 1: 1 1 1 1 1 1 1 unsafe 1
+u64>i64 2: 2 2 2 2 2 2 2 unsafe 2
+u64>i64 18446744073709551614: !a u64 of 9223372036854775808 or more can't be an i64 ('d') !a u64 of 9223372036854775808 or more can't be an i64 ('c_i64') !a u64 of 9223372036854775808 or more can't be an i64 (parameter 'p' of Take_i64) !a u64 of 9223372036854775808 or more can't be an i64 (the returned value) !a u64 of 9223372036854775808 or more can't be an i64 ('holder.f_i64') !a u64 of 9223372036854775808 or more can't be an i64 ('kept_i64') !a u64 of 9223372036854775808 or more can't be an i64 (argument 1 of mv_i64) unsafe -2
+u64>i64 18446744073709551615: !a u64 of 9223372036854775808 or more can't be an i64 ('d') !a u64 of 9223372036854775808 or more can't be an i64 ('c_i64') !a u64 of 9223372036854775808 or more can't be an i64 (parameter 'p' of Take_i64) !a u64 of 9223372036854775808 or more can't be an i64 (the returned value) !a u64 of 9223372036854775808 or more can't be an i64 ('holder.f_i64') !a u64 of 9223372036854775808 or more can't be an i64 ('kept_i64') !a u64 of 9223372036854775808 or more can't be an i64 (argument 1 of mv_i64) unsafe -1
+u64>i64 9223372036854775807: 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 9223372036854775807 unsafe 9223372036854775807
+u64>i64 9223372036854775808: !a u64 of 9223372036854775808 or more can't be an i64 ('d') !a u64 of 9223372036854775808 or more can't be an i64 ('c_i64') !a u64 of 9223372036854775808 or more can't be an i64 (parameter 'p' of Take_i64) !a u64 of 9223372036854775808 or more can't be an i64 (the returned value) !a u64 of 9223372036854775808 or more can't be an i64 ('holder.f_i64') !a u64 of 9223372036854775808 or more can't be an i64 ('kept_i64') !a u64 of 9223372036854775808 or more can't be an i64 (argument 1 of mv_i64) unsafe -9223372036854775808
+done

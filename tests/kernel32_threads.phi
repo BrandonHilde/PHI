@@ -76,7 +76,7 @@ phi.ThreadsTest:Kernel
 		atomic total++ sum;
 		while int k: 0; k < 200; k++;
 			ptr<u8> block: new u8[64];
-			block:0 is part;
+			block:0 is part as u8;
 			free block;
 			atomic blocks++;
 		;;

@@ -256,7 +256,7 @@ phi.Zone:Library
 				;;
 			;;
 		;;
-		message:1 is seen;
+		message:1 is seen as u8;
 	[end: size]
 
 	# one thing in the world, of any kind, into a STATE at offset
@@ -264,15 +264,15 @@ phi.Zone:Library
 		ptr<u8> p: message + offset;
 		u32 id: (thing.Id) as u32;
 		p:0 is id >> 24;
-		p:1 is id >> 16;
-		p:2 is id >> 8;
-		p:3 is id;
+		p:1 is (id >> 16) as u8;
+		p:2 is (id >> 8) as u8;
+		p:3 is id as u8;
 		int x: (thing.X);
-		p:4 is x >> 8;
-		p:5 is x;
+		p:4 is (x >> 8) as u8;
+		p:5 is x as u8;
 		int y: (thing.Y);
-		p:6 is y >> 8;
-		p:7 is y;
-		p:8 is (thing.Kind);
+		p:6 is (y >> 8) as u8;
+		p:7 is y as u8;
+		p:8 is (thing.Kind) as u8;
 	[end: offset + 9]
 }

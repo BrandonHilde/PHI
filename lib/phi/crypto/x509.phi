@@ -384,7 +384,7 @@ phi.X509:Library
 				i++;
 			;;
 			if digits is 0 or value > 255 return false;
-			x509_address:part is value;
+			x509_address:part is value as u8;
 			if part < 3
 				if host:i is not 46 return false;
 				i++;

@@ -30,7 +30,7 @@ phi.HeapLists:Program
 	while int i: 1; i <= 5; i++;
 		ptr<Node> n: new Node;
 		n.value is i * 10;
-		n.where.x is i;
+		n.where.x is i as i16;
 		n.next is first;
 		first is n;
 	;;

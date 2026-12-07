@@ -19,11 +19,11 @@ phi.BenchCrypto:Kernel
 	u8 output[32];
 
 	while u32 i: 0; i < 4096; i++;
-		data:i is i * 7 + 3;
+		data:i is (i * 7 + 3) as u8;
 	;;
 	while u32 i: 0; i < 32; i++;
-		key:i is i;
-		scalar:i is 255 - i;
+		key:i is i as u8;
+		scalar:i is (255 - i) as u8;
 	;;
 	point:0 is 9;                               # X25519's base point
 

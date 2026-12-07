@@ -109,7 +109,7 @@ phi.Terminal:Kernel
 	[end]
 
 	[TwoDigits: int column: 0; int n: 0;]
-		screen:column is CLOCK_COLOR | ('0' + n / 10);
+		screen:column is (CLOCK_COLOR | ('0' + n / 10)) as u16;
 		screen:(column + 1) is CLOCK_COLOR | ('0' + n % 10);
 	[end]
 

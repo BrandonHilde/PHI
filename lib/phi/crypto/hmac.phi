@@ -85,7 +85,7 @@ phi.Hkdf:Library
 				call Hmac.Update: addr hkdf_block 32;
 			;;
 			call Hmac.Update: info info_length;
-			hkdf_counter:0 is counter;
+			hkdf_counter:0 is counter as u8;
 			call Hmac.Update: addr hkdf_counter 1;
 			call Hmac.Finish: addr hkdf_block;
 

@@ -230,8 +230,8 @@ phi.Synth:Library
 					if value < -32767
 						value is -32767;
 					;;
-					to:((written + i) * 2) is value;
-					to:((written + i) * 2 + 1) is value;
+					to:((written + i) * 2) is value as i16;
+					to:((written + i) * 2 + 1) is value as i16;
 				;;
 			;;
 			written++ chunk;
@@ -347,7 +347,7 @@ phi.Synth:Library
 			ptr<u8> p: voice_at:v;
 			u8 c: p:0;
 			if c >= 'A' and c <= 'Z'
-				c is c + 32;
+				c is (c + 32) as u8;
 			;;
 
 			if c is 0 or c is '\n' or c is '\r' or c is '#'

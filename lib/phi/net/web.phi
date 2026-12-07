@@ -903,7 +903,7 @@ phi.Web:Library
 				error is 'the answer\'s headers are too long';
 				return false;
 			;;
-			w.headers:n is b;
+			w.headers:n is b as u8;
 			n++;
 			# an empty line ends them
 			if b is 10 and n >= 2 and (w.headers:(n - 2) is 10 or (w.headers:(n - 2) is 13 and n >= 3 and w.headers:(n - 3) is 10))

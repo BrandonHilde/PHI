@@ -107,7 +107,7 @@ phi.HostNet:Program
 
 	# OS.TcpState: 1 open, 0 still connecting, -1 failed (or broken, or not a connection)
 	[TcpState: int slot: -1;]
-		u8 kind: (KindOf: slot);
+		u8 kind: (KindOf: slot) as u8;
 		if kind is TCP
 			if (NetSystem.Broken: sockets:slot)
 				call Mark: slot FAILED;
@@ -130,7 +130,7 @@ phi.HostNet:Program
 	# OS.TcpSend: the bytes the system took (0 while it has no room, or the connection is
 	# still connecting), or -1 if it's broken
 	[TcpSend: int slot: -1; ptr<u8> data: 0; u32 length: 0;]
-		u8 kind: (KindOf: slot);
+		u8 kind: (KindOf: slot) as u8;
 		if kind is CONNECTING return 0;
 		if kind is not TCP return -1;
 	[end: (NetSystem.Send: sockets:slot data length)]
@@ -138,7 +138,7 @@ phi.HostNet:Program
 	# OS.TcpTake: the bytes read into buffer, 0 if none have come yet, -2 once the other end
 	# has closed and everything is read, -1 if it's broken
 	[TcpTake: int slot: -1; ptr<u8> buffer: 0; u32 max: 0;]
-		u8 kind: (KindOf: slot);
+		u8 kind: (KindOf: slot) as u8;
 		if kind is CONNECTING or kind is TCP and max is 0 return 0;
 		if kind is not TCP return -1;
 	[end: (NetSystem.Receive: sockets:slot buffer max)]
@@ -169,14 +169,14 @@ phi.HostNet:Program
 	# OS.TcpWaiting: the bytes that can be read now (0 while connecting), or -1 once the
 	# other end has closed (and everything is read) or it's broken
 	[TcpWaiting: int slot: -1;]
-		u8 kind: (KindOf: slot);
+		u8 kind: (KindOf: slot) as u8;
 		if kind is CONNECTING return 0;
 		if kind is not TCP return -1;
 	[end: (NetSystem.Waiting: sockets:slot)]
 
 	# OS.TcpAddress: the other end's address, or 0
 	[TcpAddress: int slot: -1;]
-		u8 kind: (KindOf: slot);
+		u8 kind: (KindOf: slot) as u8;
 		if kind is not TCP and kind is not CONNECTING return 0;
 	[end: (NetSystem.PeerAddress: sockets:slot)]
 
@@ -233,12 +233,12 @@ phi.HostNet:Program
 	[Address: ptr<u8> place: 0; u32 address: 0; u32 port: 0;]
 		place:0 is 2;                        # AF_INET
 		place:1 is 0;
-		place:2 is port >> 8;
-		place:3 is port;
+		place:2 is (port >> 8) as u8;
+		place:3 is port as u8;
 		place:4 is address >> 24;
-		place:5 is address >> 16;
-		place:6 is address >> 8;
-		place:7 is address;
+		place:5 is (address >> 16) as u8;
+		place:6 is (address >> 8) as u8;
+		place:7 is address as u8;
 		while int i: 8; i < 16; i++;
 			place:i is 0;
 		;;

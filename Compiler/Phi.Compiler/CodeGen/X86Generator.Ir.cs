@@ -1725,8 +1725,12 @@ namespace Phi.Compiler.CodeGen
                     {
                         // as the generator's EmitNumberCheck: the top bit set stops with its error
                         string ok = g.NewLabel("numberok");
-                        E($"test {At(check.Value, 32)}, {(InRegister(check.Value) ? At(check.Value, 32) : "0x80000000")}");
-                        E($"j{(InRegister(check.Value) ? "ns" : "z")} {ok}");
+                        int width = check.Value.Wide ? 64 : 32;     // (an i64's or a u64's: all 64 bits)
+                        bool halves = x32 && check.Value.Int64, inRegister = !halves && InRegister(check.Value);
+                        if (halves) E($"cmp {Hi(check.Value)}, 0");     // (in 32-bit code, its top half's sign)
+                        else if (inRegister) E($"test {At(check.Value, width)}, {At(check.Value, width)}");
+                        else E($"cmp {At(check.Value, width)}, 0");
+                        E($"j{(inRegister ? "ns" : "ge")} {ok}");
                         WriteBack(check.Held);
                         g.EmitStop(check.Text, check.At, ErrorConvert);
                         g.Label(ok);

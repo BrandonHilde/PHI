@@ -1,0 +1,73 @@
+# Made by tools/widths/conversions.py: each narrowing PHI refuses when building, and what the
+# compiler can see fits is number_conversion_fits. NAME.errors is a run's, read through by hand.
+phi.NumberConversionErrors:Kernel
+{
+	i8 v_i8: 1;
+	u8 v_u8: 1;
+	i16 v_i16: 1;
+	u16 v_u16: 1;
+	int v_int: 1;
+	u32 v_u32: 1;
+	i64 v_i64: 1;
+	u64 v_u64: 1;
+	chr v_chr: 'a';
+
+	# narrower: refused
+	i8 n_i16_i8: v_i16;
+	u8 n_i16_u8: v_i16;
+	i8 n_u16_i8: v_u16;
+	u8 n_u16_u8: v_u16;
+	i8 n_int_i8: v_int;
+	u8 n_int_u8: v_int;
+	i16 n_int_i16: v_int;
+	u16 n_int_u16: v_int;
+	i8 n_u32_i8: v_u32;
+	u8 n_u32_u8: v_u32;
+	i16 n_u32_i16: v_u32;
+	u16 n_u32_u16: v_u32;
+	i8 n_i64_i8: v_i64;
+	u8 n_i64_u8: v_i64;
+	i16 n_i64_i16: v_i64;
+	u16 n_i64_u16: v_i64;
+	int n_i64_int: v_i64;
+	u32 n_i64_u32: v_i64;
+	i8 n_u64_i8: v_u64;
+	u8 n_u64_u8: v_u64;
+	i16 n_u64_i16: v_u64;
+	u16 n_u64_u16: v_u64;
+	int n_u64_int: v_u64;
+	u32 n_u64_u32: v_u64;
+	chr n_int_chr: v_int;
+	chr n_u16_chr: v_u16;
+	# a written number that doesn't fit: refused, at each end
+	i8 k_i8_over: 128;
+	i8 k_i8_under: (0 - 129);
+	u8 k_u8_over: 256;
+	u8 k_u8_under: (0 - 1);
+	i16 k_i16_over: 32768;
+	i16 k_i16_under: (0 - 32769);
+	u16 k_u16_over: 65536;
+	u16 k_u16_under: (0 - 1);
+	int k_int_over: 2147483648;
+	int k_int_under: (0 as i64) - 2147483649;
+	u32 k_u32_over: 4294967296;
+	u32 k_u32_under: (0 - 1);
+	i64 k_i64_over: 9223372036854775808;
+	u64 k_u64_under: (0 - 1);
+
+	# just past what fits: refused
+	u8 x_and: v_u32 & 256;
+	u8 x_shift: v_u32 >> 23;
+	i8 x_shift_signed: v_int >> 23;
+	u8 x_rem: v_int % 10;
+	u8 x_mul: v_u8 * 2;
+	u16 x_sum: v_u16 + v_u16;
+	int x_wide_and: v_i64 & 0xFFFFFFFF;
+	u8 x_answer: 0;
+	if call x_answer is Answer throws err
+		log err;
+	;;
+
+	[Answer]
+	[end: 300]
+}

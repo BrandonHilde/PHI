@@ -439,8 +439,11 @@ namespace Phi.Cli
                 m.Step();
                 if (Op == "is")
                 {
-                    // (the value first, then where it goes)
-                    ulong value = Convert(Value.Kind, Target.Kind, Value.Value(m, frame));
+                    // (the value first, then where it goes: a change of sign PHI would stop for, a
+                    // program here never makes)
+                    ulong bits = Value.Value(m, frame);
+                    if (Value.Kind != Target.Kind && !SignKept(Value.Kind, Target.Kind, bits)) throw new Dropped();
+                    ulong value = Convert(Value.Kind, Target.Kind, bits);
                     Target.Set(m, frame, value);
                     return;
                 }
@@ -462,6 +465,23 @@ namespace Phi.Cli
 
         /// <summary>A value put where another kind is kept, as PHI does it without being asked: a smaller number into a 64-bit one.</summary>
         static ulong Convert(K from, K to, ulong bits) => Wide(to) ? To64(from, bits) : bits;
+
+        /// <summary>
+        /// A whole number another kind takes without `as` (PHI 1.2): one that holds all its values
+        /// (an int or u32 into an i64, a u32 into a u64), or one of its width or wider where only the
+        /// sign can change it (int and u32, i64 and u64, an int into a u64), which PHI checks as it runs.
+        /// </summary>
+        static bool TakesWithoutAs(K from, K to) => from != to && from != K.F64 && to != K.F64 && !(Wide(from) && Narrow(to));
+
+        /// <summary>Whether a value of from comes out as the same number in to (what PHI checks as it runs).</summary>
+        static bool SignKept(K from, K to, ulong bits)
+        {
+            bool negative = from switch { K.Int => (int)(uint)bits < 0, K.I64 => (long)bits < 0, _ => false };
+            if ((to is K.U32 or K.U64) && negative) return false;
+            if (to == K.Int && from == K.U32 && (uint)bits > int.MaxValue) return false;
+            if (to == K.I64 && from == K.U64 && (long)bits < 0) return false;
+            return true;
+        }
 
         sealed class If : Stmt
         {
@@ -686,6 +706,12 @@ namespace Phi.Cli
                 Place target = MakePlace();
                 string op = Chance(70) ? "is" : Pick("++", "--", "**");
                 Expr value = Value(target.Kind, 3);
+                // (now and then a whole number of another kind, going in without `as`)
+                if (op == "is" && target.Kind != K.F64 && Chance(10))
+                {
+                    K from = Pick(K.Int, K.U32, K.I64, K.U64);
+                    if (TakesWithoutAs(from, target.Kind)) value = Typed(from, 2);
+                }
                 // (x** a constant alone is fine; so is x is a constant)
                 return new Assign { Target = target, Op = op, Value = value };
             }

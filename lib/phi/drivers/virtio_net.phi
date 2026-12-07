@@ -89,9 +89,9 @@ phi.VirtioNet:Kernel
 			rx.desc:i.address is rx_buffers + i * BUFFER;
 			rx.desc:i.length is BUFFER;
 			rx.desc:i.flags is Virtio.DESC_WRITE;
-			rx.avail:(2 + i) is i;
+			rx.avail:(2 + i) is i as u16;
 		;;
-		rx.avail:1 is rx.size;
+		rx.avail:1 is rx.size as u16;
 		tx.avail:0 is Virtio.NO_INTERRUPT;                      # only receiving interrupts
 
 		call OS.SetIrqHandler: irq addr Interrupt;
@@ -121,7 +121,7 @@ phi.VirtioNet:Kernel
 		tx.desc:slot.address is buffer;
 		tx.desc:slot.length is HEADER + length;
 		tx.desc:slot.flags is 0;
-		tx.avail:(2 + slot) is slot;
+		tx.avail:(2 + slot) is slot as u16;
 		tx_next++;
 		tx.avail:1 is tx_next & 0xFFFF;                         # the card may take it now
 		call Virtio.Notify: io SEND_QUEUE;
@@ -179,7 +179,7 @@ phi.VirtioNet:Kernel
 			rx_seen is (rx_seen + 1) & 0xFFFF;
 
 			u32 next: rx.avail:1;
-			rx.avail:(2 + next % rx.size) is id;
+			rx.avail:(2 + next % rx.size) is id as u16;
 			rx.avail:1 is (next + 1) & 0xFFFF;
 			gave is true;
 		;;

@@ -72,8 +72,8 @@ phi.Random:Library
 			;;
 			call PutWord: addr random_pool + pos random_word;
 			call RandomTimestamp;
-			random_pool:pos is random_pool:pos ^ random_word;
-			random_pool:(pos + 1) is random_pool:(pos + 1) ^ (random_word >> 8);
+			random_pool:pos is (random_pool:pos ^ random_word) as u8;
+			random_pool:(pos + 1) is (random_pool:(pos + 1) ^ (random_word >> 8)) as u8;
 		;;
 		call Sha256.Update: addr random_hash addr random_pool 256;
 		call Sha256.Final: addr random_hash addr random_key;
@@ -88,18 +88,18 @@ phi.Random:Library
 			while u32 i: 0; i < 8; i++;
 				call RandomHardwareWord;
 				ptr<u8> k: addr random_key + i * 4;
-				k:0 is k:0 ^ random_word;
-				k:1 is k:1 ^ (random_word >> 8);
-				k:2 is k:2 ^ (random_word >> 16);
+				k:0 is (k:0 ^ random_word) as u8;
+				k:1 is (k:1 ^ (random_word >> 8)) as u8;
+				k:2 is (k:2 ^ (random_word >> 16)) as u8;
 				k:3 is k:3 ^ (random_word >> 24);
 			;;
 		;;
 	[end]
 
 	[PutWord: ptr<u8> p: 0; u32 value: 0;]
-		p:0 is value;
-		p:1 is value >> 8;
-		p:2 is value >> 16;
+		p:0 is value as u8;
+		p:1 is (value >> 8) as u8;
+		p:2 is (value >> 16) as u8;
 		p:3 is value >> 24;
 	[end]
 }

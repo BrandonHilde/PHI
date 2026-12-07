@@ -46,11 +46,11 @@ phi.WindowTest:MacOS
 		typed:0 is 0;
 		typed:1 is 0;
 		if key < 128
-			typed:0 is key;
+			typed:0 is key as u8;
 		;;
 		ptr<u8> text: (Text: addr typed);
 		ptr<u8> event: (ObjC.KeyEvent: (Class: 'NSEvent') (Sel: 'keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:')
-		                 kind 0.0 0.0 0 0.0 (WindowNumber) 0 text text 0 (KeyCode: key));
+		                 kind 0.0 0.0 0 0.0 (WindowNumber) 0 text text 0 (KeyCode: key) as u16);
 		call Post: event;
 		call ObjC.objc_autoreleasePoolPop: pool;
 	[end]

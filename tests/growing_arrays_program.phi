@@ -34,7 +34,7 @@ phi.GrowingArraysProgram:Program
 	;;
 	u8 bytes[];
 	while int i: 0; i < 300; i++;
-		bytes++ i;
+		bytes++ i as u8;            # (the low bits on purpose: 299 is 43)
 	;;
 	log bytes.len ' ' bytes:299 '\n';
 	u32 before: Heap.used_bytes;

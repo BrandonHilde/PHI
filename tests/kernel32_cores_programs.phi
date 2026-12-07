@@ -31,7 +31,7 @@ phi.CoresPrograms:Kernel
 			u32 core: 0;
 			call core is CoresProgramsOn;
 			if core > 0
-				seen:i is seen:i | (1 << (core - 1));
+				seen:i is (seen:i | (1 << (core - 1))) as u8;
 			;;
 			if (OS.TaskState: pids:i) < 5
 				running is true;

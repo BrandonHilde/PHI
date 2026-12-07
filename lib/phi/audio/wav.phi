@@ -147,14 +147,14 @@ phi.Wav:Library
 			elif channels is 2
 				# 8-bit samples are unsigned, with silence at 128
 				while u32 f: 0; f < frames * 2; f++;
-					to:f is (from:f - 128) << 8;
+					to:f is ((from:f - 128) << 8) as i16;
 				;;
 			;;
 			else
 				while u32 f: 0; f < frames; f++;
 					int value: (from:f - 128) << 8;
-					to:(f * 2) is value;
-					to:(f * 2 + 1) is value;
+					to:(f * 2) is value as i16;
+					to:(f * 2 + 1) is value as i16;
 				;;
 			;;
 		;;
@@ -189,8 +189,8 @@ phi.Wav:Library
 				;;
 				int next_left: input:(i * 2);
 				int next_right: input:(i * 2 + 1);
-				to:(made * 2) is left + (((next_left - left) * part) >> 15);
-				to:(made * 2 + 1) is right + (((next_right - right) * part) >> 15);
+				to:(made * 2) is (left + (((next_left - left) * part) >> 15)) as i16;
+				to:(made * 2 + 1) is (right + (((next_right - right) * part) >> 15)) as i16;
 				made++;
 				resample_phase++ resample_step;
 			;;

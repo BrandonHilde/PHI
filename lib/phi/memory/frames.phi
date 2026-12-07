@@ -105,7 +105,7 @@ phi.Frames:Kernel
 					while u32 bit: 0; bit < 8 and found is 0; bit++;
 						u32 frame: index * 8 + bit;
 						if frame < frame_count and (frame_bitmap:index & (1 << bit)) is 0
-							frame_bitmap:index is frame_bitmap:index | (1 << bit);
+							frame_bitmap:index is (frame_bitmap:index | (1 << bit)) as u8;
 							free_frames--;
 							next_search is frame + 1;
 							found is frame * FRAME_SIZE;
@@ -168,7 +168,7 @@ phi.Frames:Kernel
 	[end: used]
 
 	[MarkUsed: u32 frame: 0;]
-		frame_bitmap:(frame >> 3) is frame_bitmap:(frame >> 3) | (1 << (frame & 7));
+		frame_bitmap:(frame >> 3) is (frame_bitmap:(frame >> 3) | (1 << (frame & 7))) as u8;
 	[end]
 
 	[MarkFree: u32 frame: 0;]

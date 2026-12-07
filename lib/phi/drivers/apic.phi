@@ -56,7 +56,7 @@ phi.Apic:Kernel
 			if ((flags >> 2) & 3) is 3
 				route is route | LEVEL;
 			;;
-			inputs:irq is input;
+			inputs:irq is input as u8;
 			routes:irq is route;
 		;;
 		# an IRQ whose input another's override takes (IRQ 2, the PICs' cascade, where QEMU's

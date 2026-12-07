@@ -754,7 +754,7 @@ namespace Phi.Compiler.CodeGen.A64
                     case SignCheckI check:
                     {
                         // as the generator's EmitNumberCheck: the top bit set stops with its error
-                        string v = Get(check.Value, "x9", false);
+                        string v = Get(check.Value, "x9", check.Value.Wide);     // (an i64's or a u64's: all 64 bits)
                         int line = LineOf(check.At);
                         // (not tbnz, which reaches 32 KB: the way out is after the method, which may be longer)
                         E($"cmp {v}, #0");

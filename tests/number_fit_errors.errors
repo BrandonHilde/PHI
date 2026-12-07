@@ -1,7 +1,12 @@
+# PHI 1.2: a number written in place goes in only if it's one the type holds (-1 isn't a u8's,
+# whatever its bits), and a variable only if every value it can have fits (line 15).
 3:12: error: 300 doesn't fit a u8, which holds 0 to 255; for its low 8 bits, write `as u8`
+5:11: error: -1 doesn't fit a u8, which holds 0 to 255; for its low 8 bits, write `as u8`
+6:11: error: -16 doesn't fit a u8, which holds 0 to 255; for its low 8 bits, write `as u8`
 7:10: error: -129 doesn't fit an i8, which holds -128 to 127; for its low 8 bits, write `as i8`
 8:11: error: 70000 doesn't fit a u16, which holds 0 to 65535; for its low 16 bits, write `as u16`
-9:9: error: 300 doesn't fit a chr, which holds 0 to 255
-11:15: error: 256 doesn't fit a u8
-12:11: error: 999 doesn't fit a u8
-13:13: error: 4000 doesn't fit a u8
+9:9: error: 300 doesn't fit a chr, which holds 0 to 255; for its low 8 bits, write `as chr`
+11:15: error: 256 doesn't fit a u8, which holds 0 to 255; for its low 8 bits, write `as u8`
+12:11: error: 999 doesn't fit a u8, which holds 0 to 255; for its low 8 bits, write `as u8`
+13:13: error: 4000 doesn't fit a u8, which holds 0 to 255; for its low 8 bits, write `as u8`
+15:12: error: 'later' is a u8, and this is an int, which may not fit; keep it in an int, or write `as u8` for its low 8 bits

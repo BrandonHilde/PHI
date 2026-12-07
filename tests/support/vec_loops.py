@@ -43,11 +43,14 @@ for t in KINDS:
             m = f"{'V' if vec else 'S'}_{t}_{name}"
             out.append(f"\t[{m}: ptr<{t}> p: 0; ptr<{t}> q: 0; ptr<{t}> r: 0; int start: 0; int n: 0; {t} k: {one}; {t} c: {two};]")
             out.append(f"\t\twhile int i: start; i < n; i++;")
+            # (a sum of 8- or 16-bit numbers is an int: it's kept to the lane's width on purpose, as
+            # lanes do, so the store says so)
+            stored = expr if f or BITS[t] >= 32 or expr == '7' else f"({expr}) as {t}"
             if vec:
-                out.append(f"\t\t\tp:i is {expr};")
+                out.append(f"\t\t\tp:i is {stored};")
             else:
                 out.append(f"\t\t\tif true")
-                out.append(f"\t\t\t\tp:i is {expr};")
+                out.append(f"\t\t\t\tp:i is {stored};")
                 out.append(f"\t\t\t;;")
             out.append(f"\t\t;;")
             out.append(f"\t[end]")

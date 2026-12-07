@@ -2257,12 +2257,18 @@ namespace Phi.Compiler.CodeGen.Ir
                 }
                 case CheckedNumberExpr check:
                 {
-                    // int to u32 or u32 to int: the top bit set is a number that would change
-                    Need(check.Type == PhiType.U32 || check.Type == PhiType.Int, $"a check to {check.Type}");
-                    VReg v = InReg(Convert(Value(check.Operand), Real(check.Operand), check.Type), false);
+                    // a change of sign (the binder has made sure nothing else can change the number):
+                    // a signed number going to an unsigned type changes if it's negative, and an
+                    // unsigned one going to a signed type if it comes out negative there
+                    PhiType from = Real(check.Operand);
+                    Opnd source = Value(check.Operand);
+                    VReg v = InReg(Convert(source, from, check.Type), Is64(check.Type));
+                    VReg tested = from.IsSigned
+                        ? InReg(Convert(source, from, Is64(from) ? PhiType.I64 : PhiType.I32), Is64(from))
+                        : v;
                     Emit(new SignCheckI
                     {
-                        Value = v,
+                        Value = tested,
                         At = check,
                         Held = HeldStores(),
                         Text = X86Generator.CheckedNumberText(check),

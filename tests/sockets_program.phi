@@ -75,7 +75,7 @@ phi.SocketsProgram:Program
 
 	# 16000 bytes back, read in whatever pieces they come in
 	while int i: 0; i < big.len; i++;
-		big:i is i * 7;
+		big:i is (i * 7) as u8;
 	;;
 	log 'wrote back: ' (Tcp.Write: s big big.len) '\n';
 	u32 total: 0;

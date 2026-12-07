@@ -10,7 +10,7 @@ phi.Writer:Program
 	u8 back[4096];
 
 	ptr<u8> line: (OS.Arguments);
-	u8 me: line:0 - '0';
+	u8 me: (line:0 - '0') as u8;
 	str own: ('W' me '.LOG');
 	while int i: 0; i < 32; i++;
 		record:i is me;

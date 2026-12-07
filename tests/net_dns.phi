@@ -73,9 +73,9 @@ phi.NetDns:Kernel
 		call Net.Put16: addr reply + pos + 4 1;
 		call Net.Put32: addr reply + pos + 6 300;
 		call Net.Put16: addr reply + pos + 10 4;
-		reply:(pos + 12) is a;
-		reply:(pos + 13) is b;
-		reply:(pos + 14) is c;
-		reply:(pos + 15) is e;
+		reply:(pos + 12) is a as u8;
+		reply:(pos + 13) is b as u8;
+		reply:(pos + 14) is c as u8;
+		reply:(pos + 15) is e as u8;
 	[end: pos + 16]
 }

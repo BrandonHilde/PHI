@@ -8,7 +8,7 @@ struct.Box
 
 	# nothing but a type
 	[As<To>]
-		To made: value;
+		To made: value as To;       # (the low bits for a narrower type, on purpose)
 	[end: made]
 
 	[Plus<Item>: Item more: 0;]
@@ -23,7 +23,7 @@ struct.Box
 	[end: (As<Item>) + (As<Item>)]
 
 	[Most<Item>: Item others[];]
-		Item best: (Lists.Largest<Item>: others);
+		Item best: (Lists.Largest<Item>: others) as Item;   # (a method gives a u8's value back as an int)
 		if best < value return value;
 	[end: best]
 
@@ -38,7 +38,7 @@ struct.Crate
 	int weight;
 
 	[As<To>]
-		To made: weight + 1000;
+		To made: (weight + 1000) as To;
 	[end: made]
 }
 
@@ -54,7 +54,7 @@ struct.Stack<Item>
 	[Sum<To>]
 		To total: 0;
 		while each x in items
-			total is total + x;
+			total is (total + x) as To;
 		;;
 	[end: total]
 
@@ -90,8 +90,8 @@ phi.StructGenericMethods:Library
 {
 	Box box;
 	box.value is 300;
-	u8 small: (box.As<u8>);
-	u16 mid: (box.As<u16>);
+	u8 small: (box.As<u8>) as u8;
+	u16 mid: (box.As<u16>) as u16;
 	debug small ' ' mid ' ' (box.As<int>) '\n';
 	debug (box.Plus<int>: 5) ' ' (box.Plus<u8>: 250) ' ' (box.Wider<u8 u32>: 200) '\n';
 	debug (box.Twice<u8>) ' ' (box.Twice<int>) '\n';

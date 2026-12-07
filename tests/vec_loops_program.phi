@@ -16,56 +16,56 @@ phi.VecLoopsProgram:Program
 
 	[V_i8_add: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i + r:i;
+			p:i is (q:i + r:i) as i8;
 		;;
 	[end]
 
 	[S_i8_add: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i + r:i;
+				p:i is (q:i + r:i) as i8;
 			;;
 		;;
 	[end]
 
 	[V_i8_sub: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i - r:i;
+			p:i is (q:i - r:i) as i8;
 		;;
 	[end]
 
 	[S_i8_sub: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i - r:i;
+				p:i is (q:i - r:i) as i8;
 			;;
 		;;
 	[end]
 
 	[V_i8_neg: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is -q:i + r:i;
+			p:i is (-q:i + r:i) as i8;
 		;;
 	[end]
 
 	[S_i8_neg: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is -q:i + r:i;
+				p:i is (-q:i + r:i) as i8;
 			;;
 		;;
 	[end]
 
 	[V_i8_params: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i * k + c;
+			p:i is (q:i * k + c) as i8;
 		;;
 	[end]
 
 	[S_i8_params: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i * k + c;
+				p:i is (q:i * k + c) as i8;
 			;;
 		;;
 	[end]
@@ -86,84 +86,84 @@ phi.VecLoopsProgram:Program
 
 	[V_i8_mix: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i + k) * r:i - q:i;
+			p:i is ((q:i + k) * r:i - q:i) as i8;
 		;;
 	[end]
 
 	[S_i8_mix: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i + k) * r:i - q:i;
+				p:i is ((q:i + k) * r:i - q:i) as i8;
 			;;
 		;;
 	[end]
 
 	[V_i8_logic: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i & r:i) ^ (r:i | 5);
+			p:i is ((q:i & r:i) ^ (r:i | 5)) as i8;
 		;;
 	[end]
 
 	[S_i8_logic: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i & r:i) ^ (r:i | 5);
+				p:i is ((q:i & r:i) ^ (r:i | 5)) as i8;
 			;;
 		;;
 	[end]
 
 	[V_i8_not: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is ~q:i + 1;
+			p:i is (~q:i + 1) as i8;
 		;;
 	[end]
 
 	[S_i8_not: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is ~q:i + 1;
+				p:i is (~q:i + 1) as i8;
 			;;
 		;;
 	[end]
 
 	[V_i8_shl: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i << 3;
+			p:i is (q:i << 3) as i8;
 		;;
 	[end]
 
 	[S_i8_shl: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i << 3;
+				p:i is (q:i << 3) as i8;
 			;;
 		;;
 	[end]
 
 	[V_i8_shr: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is r:i >> 2;
+			p:i is (r:i >> 2) as i8;
 		;;
 	[end]
 
 	[S_i8_shr: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is r:i >> 2;
+				p:i is (r:i >> 2) as i8;
 			;;
 		;;
 	[end]
 
 	[V_i8_shr2: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i >> 1) + (r:i << 1);
+			p:i is ((q:i >> 1) + (r:i << 1)) as i8;
 		;;
 	[end]
 
 	[S_i8_shr2: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i >> 1) + (r:i << 1);
+				p:i is ((q:i >> 1) + (r:i << 1)) as i8;
 			;;
 		;;
 	[end]
@@ -517,56 +517,56 @@ phi.VecLoopsProgram:Program
 
 	[V_u8_add: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i + r:i;
+			p:i is (q:i + r:i) as u8;
 		;;
 	[end]
 
 	[S_u8_add: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i + r:i;
+				p:i is (q:i + r:i) as u8;
 			;;
 		;;
 	[end]
 
 	[V_u8_sub: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i - r:i;
+			p:i is (q:i - r:i) as u8;
 		;;
 	[end]
 
 	[S_u8_sub: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i - r:i;
+				p:i is (q:i - r:i) as u8;
 			;;
 		;;
 	[end]
 
 	[V_u8_neg: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is -q:i + r:i;
+			p:i is (-q:i + r:i) as u8;
 		;;
 	[end]
 
 	[S_u8_neg: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is -q:i + r:i;
+				p:i is (-q:i + r:i) as u8;
 			;;
 		;;
 	[end]
 
 	[V_u8_params: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i * k + c;
+			p:i is (q:i * k + c) as u8;
 		;;
 	[end]
 
 	[S_u8_params: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i * k + c;
+				p:i is (q:i * k + c) as u8;
 			;;
 		;;
 	[end]
@@ -587,84 +587,84 @@ phi.VecLoopsProgram:Program
 
 	[V_u8_mix: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i + k) * r:i - q:i;
+			p:i is ((q:i + k) * r:i - q:i) as u8;
 		;;
 	[end]
 
 	[S_u8_mix: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i + k) * r:i - q:i;
+				p:i is ((q:i + k) * r:i - q:i) as u8;
 			;;
 		;;
 	[end]
 
 	[V_u8_logic: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i & r:i) ^ (r:i | 5);
+			p:i is ((q:i & r:i) ^ (r:i | 5)) as u8;
 		;;
 	[end]
 
 	[S_u8_logic: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i & r:i) ^ (r:i | 5);
+				p:i is ((q:i & r:i) ^ (r:i | 5)) as u8;
 			;;
 		;;
 	[end]
 
 	[V_u8_not: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is ~q:i + 1;
+			p:i is (~q:i + 1) as u8;
 		;;
 	[end]
 
 	[S_u8_not: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is ~q:i + 1;
+				p:i is (~q:i + 1) as u8;
 			;;
 		;;
 	[end]
 
 	[V_u8_shl: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i << 3;
+			p:i is (q:i << 3) as u8;
 		;;
 	[end]
 
 	[S_u8_shl: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i << 3;
+				p:i is (q:i << 3) as u8;
 			;;
 		;;
 	[end]
 
 	[V_u8_shr: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is r:i >> 2;
+			p:i is (r:i >> 2) as u8;
 		;;
 	[end]
 
 	[S_u8_shr: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is r:i >> 2;
+				p:i is (r:i >> 2) as u8;
 			;;
 		;;
 	[end]
 
 	[V_u8_shr2: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i >> 1) + (r:i << 1);
+			p:i is ((q:i >> 1) + (r:i << 1)) as u8;
 		;;
 	[end]
 
 	[S_u8_shr2: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i >> 1) + (r:i << 1);
+				p:i is ((q:i >> 1) + (r:i << 1)) as u8;
 			;;
 		;;
 	[end]
@@ -1018,56 +1018,56 @@ phi.VecLoopsProgram:Program
 
 	[V_i16_add: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i + r:i;
+			p:i is (q:i + r:i) as i16;
 		;;
 	[end]
 
 	[S_i16_add: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i + r:i;
+				p:i is (q:i + r:i) as i16;
 			;;
 		;;
 	[end]
 
 	[V_i16_sub: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i - r:i;
+			p:i is (q:i - r:i) as i16;
 		;;
 	[end]
 
 	[S_i16_sub: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i - r:i;
+				p:i is (q:i - r:i) as i16;
 			;;
 		;;
 	[end]
 
 	[V_i16_neg: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is -q:i + r:i;
+			p:i is (-q:i + r:i) as i16;
 		;;
 	[end]
 
 	[S_i16_neg: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is -q:i + r:i;
+				p:i is (-q:i + r:i) as i16;
 			;;
 		;;
 	[end]
 
 	[V_i16_params: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i * k + c;
+			p:i is (q:i * k + c) as i16;
 		;;
 	[end]
 
 	[S_i16_params: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i * k + c;
+				p:i is (q:i * k + c) as i16;
 			;;
 		;;
 	[end]
@@ -1088,84 +1088,84 @@ phi.VecLoopsProgram:Program
 
 	[V_i16_mix: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i + k) * r:i - q:i;
+			p:i is ((q:i + k) * r:i - q:i) as i16;
 		;;
 	[end]
 
 	[S_i16_mix: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i + k) * r:i - q:i;
+				p:i is ((q:i + k) * r:i - q:i) as i16;
 			;;
 		;;
 	[end]
 
 	[V_i16_logic: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i & r:i) ^ (r:i | 5);
+			p:i is ((q:i & r:i) ^ (r:i | 5)) as i16;
 		;;
 	[end]
 
 	[S_i16_logic: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i & r:i) ^ (r:i | 5);
+				p:i is ((q:i & r:i) ^ (r:i | 5)) as i16;
 			;;
 		;;
 	[end]
 
 	[V_i16_not: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is ~q:i + 1;
+			p:i is (~q:i + 1) as i16;
 		;;
 	[end]
 
 	[S_i16_not: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is ~q:i + 1;
+				p:i is (~q:i + 1) as i16;
 			;;
 		;;
 	[end]
 
 	[V_i16_shl: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i << 3;
+			p:i is (q:i << 3) as i16;
 		;;
 	[end]
 
 	[S_i16_shl: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i << 3;
+				p:i is (q:i << 3) as i16;
 			;;
 		;;
 	[end]
 
 	[V_i16_shr: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is r:i >> 2;
+			p:i is (r:i >> 2) as i16;
 		;;
 	[end]
 
 	[S_i16_shr: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is r:i >> 2;
+				p:i is (r:i >> 2) as i16;
 			;;
 		;;
 	[end]
 
 	[V_i16_shr2: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i >> 1) + (r:i << 1);
+			p:i is ((q:i >> 1) + (r:i << 1)) as i16;
 		;;
 	[end]
 
 	[S_i16_shr2: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i >> 1) + (r:i << 1);
+				p:i is ((q:i >> 1) + (r:i << 1)) as i16;
 			;;
 		;;
 	[end]
@@ -1519,56 +1519,56 @@ phi.VecLoopsProgram:Program
 
 	[V_u16_add: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i + r:i;
+			p:i is (q:i + r:i) as u16;
 		;;
 	[end]
 
 	[S_u16_add: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i + r:i;
+				p:i is (q:i + r:i) as u16;
 			;;
 		;;
 	[end]
 
 	[V_u16_sub: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i - r:i;
+			p:i is (q:i - r:i) as u16;
 		;;
 	[end]
 
 	[S_u16_sub: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i - r:i;
+				p:i is (q:i - r:i) as u16;
 			;;
 		;;
 	[end]
 
 	[V_u16_neg: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is -q:i + r:i;
+			p:i is (-q:i + r:i) as u16;
 		;;
 	[end]
 
 	[S_u16_neg: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is -q:i + r:i;
+				p:i is (-q:i + r:i) as u16;
 			;;
 		;;
 	[end]
 
 	[V_u16_params: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i * k + c;
+			p:i is (q:i * k + c) as u16;
 		;;
 	[end]
 
 	[S_u16_params: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i * k + c;
+				p:i is (q:i * k + c) as u16;
 			;;
 		;;
 	[end]
@@ -1589,84 +1589,84 @@ phi.VecLoopsProgram:Program
 
 	[V_u16_mix: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i + k) * r:i - q:i;
+			p:i is ((q:i + k) * r:i - q:i) as u16;
 		;;
 	[end]
 
 	[S_u16_mix: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i + k) * r:i - q:i;
+				p:i is ((q:i + k) * r:i - q:i) as u16;
 			;;
 		;;
 	[end]
 
 	[V_u16_logic: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i & r:i) ^ (r:i | 5);
+			p:i is ((q:i & r:i) ^ (r:i | 5)) as u16;
 		;;
 	[end]
 
 	[S_u16_logic: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i & r:i) ^ (r:i | 5);
+				p:i is ((q:i & r:i) ^ (r:i | 5)) as u16;
 			;;
 		;;
 	[end]
 
 	[V_u16_not: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is ~q:i + 1;
+			p:i is (~q:i + 1) as u16;
 		;;
 	[end]
 
 	[S_u16_not: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is ~q:i + 1;
+				p:i is (~q:i + 1) as u16;
 			;;
 		;;
 	[end]
 
 	[V_u16_shl: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is q:i << 3;
+			p:i is (q:i << 3) as u16;
 		;;
 	[end]
 
 	[S_u16_shl: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is q:i << 3;
+				p:i is (q:i << 3) as u16;
 			;;
 		;;
 	[end]
 
 	[V_u16_shr: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is r:i >> 2;
+			p:i is (r:i >> 2) as u16;
 		;;
 	[end]
 
 	[S_u16_shr: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is r:i >> 2;
+				p:i is (r:i >> 2) as u16;
 			;;
 		;;
 	[end]
 
 	[V_u16_shr2: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is (q:i >> 1) + (r:i << 1);
+			p:i is ((q:i >> 1) + (r:i << 1)) as u16;
 		;;
 	[end]
 
 	[S_u16_shr2: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is (q:i >> 1) + (r:i << 1);
+				p:i is ((q:i >> 1) + (r:i << 1)) as u16;
 			;;
 		;;
 	[end]

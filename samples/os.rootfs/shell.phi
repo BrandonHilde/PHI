@@ -91,7 +91,7 @@ phi.Shell:Program
 		bln waiting: false;
 		call waiting is OS.KeyAvailable;
 		while waiting
-			u8 unused: 0;
+			int unused: 0;
 			call unused is OS.ReadKey;
 			call waiting is OS.KeyAvailable;
 		;;

@@ -55,7 +55,7 @@ phi.BigFrameProgram:Program
 	# down by about 1,000 bytes a call, then the big frame
 	[Step: int left: 0;]
 		u8 step[1000];
-		step:0 is left;
+		step:0 is left as u8;
 		if left > 0
 			call Step: left - 1;
 			return step:0;
@@ -87,9 +87,9 @@ phi.BigFrameProgram:Program
 		u8 b[16000];
 		u8 c[16000];
 		while int i: 0; i < 16000; i++;
-			a:i is i + seed;
-			b:i is i * 3;
-			c:i is 255 - i;
+			a:i is (i + seed) as u8;
+			b:i is (i * 3) as u8;
+			c:i is (255 - i) as u8;
 		;;
 		int total: 0;
 		while int i: 0; i < 16000; i++;
@@ -108,8 +108,8 @@ phi.BigFrameProgram:Program
 	[Deep]
 		u8 held[12000];
 		u8 more[12000];
-		held:0 is depth;
-		more:11999 is depth;
+		held:0 is depth as u8;
+		more:11999 is depth as u8;
 		depth++;
 		call Deep;
 		log held:0 more:11999;

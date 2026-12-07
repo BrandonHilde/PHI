@@ -253,7 +253,7 @@ phi.HostWindow:MacOS
 			while int i: 0; i < 128; i++;
 				cell:i is 0;
 			;;
-			u16 character: c;
+			u16 character: c as u16;
 			u16 glyph: 0;
 			if (CT.CTFontGetGlyphsForCharacters: font addr character addr glyph 1) is not 0
 				f64 origin[2];            # where the glyph's baseline starts, from the bottom left
@@ -264,7 +264,7 @@ phi.HostWindow:MacOS
 					u8 row: 0;
 					while int x: 0; x < 8; x++;
 						if cell:(r * 8 + x) > 127
-							row is row | (0x80 >> x);
+							row is (row | (0x80 >> x)) as u8;
 						;;
 					;;
 					glyphs:(c * 16 + r) is row;

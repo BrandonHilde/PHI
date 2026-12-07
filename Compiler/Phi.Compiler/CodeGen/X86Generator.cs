@@ -3780,14 +3780,43 @@ namespace Phi.Compiler.CodeGen
         /// <summary>What a checked conversion says when it stops: what it was, and where it was going.</summary>
         internal static string CheckedNumberText(CheckedNumberExpr check)
         {
-            string text = check.Type == PhiType.U32 ? "a negative number can't be a u32" : "a u32 of 2 billion or more can't be an int";
+            static string A(PhiType t) => (t.ToString().StartsWith('i') ? "an " : "a ") + t;
+            PhiType from = check.Operand.Type, to = check.Type;
+            int bits = to.IsWide ? 64 : to.ElementSize * 8;
+            string text = !to.IsSigned ? $"a negative number can't be {A(to)}"
+                : from == PhiType.U32 && to == PhiType.I32 ? "a u32 of 2 billion or more can't be an int"
+                : $"{A(from)} of {System.Numerics.BigInteger.Pow(2, bits - 1)} or more can't be {A(to)}";
             return check.What.Length > 0 ? $"{text} ({check.What})" : text;
         }
 
         void EmitNumberCheck(CheckedNumberExpr check)
         {
+            // the number is in eax as its own type keeps it (a signed one with its sign through all
+            // 32 bits, an unsigned one with zeros above): a signed one going to an unsigned type
+            // changes if it's negative; an unsigned one going to a signed type of its width if that
+            // type's top bit is set
             string ok = NewLabel("numberok");
-            Emit("test eax, eax");
+            PhiType from = check.Operand.Type;
+            int bits = check.Type.ElementSize * 8;
+            if (from.IsSigned || bits >= 32)
+            {
+                Emit("test eax, eax");
+                Emit($"jns {ok}");
+            }
+            else
+            {
+                Emit($"test eax, 0x{1 << (bits - 1):X}");
+                Emit($"jz {ok}");
+            }
+            EmitStop(CheckedNumberText(check), check, ErrorConvert);
+            Label(ok);
+        }
+
+        /// <summary>As EmitNumberCheck, for a 64-bit number in edx:eax: the sign of its top half.</summary>
+        void EmitWideNumberCheck(CheckedNumberExpr check)
+        {
+            string ok = NewLabel("numberok");
+            Emit("test edx, edx");
             Emit($"jns {ok}");
             EmitStop(CheckedNumberText(check), check, ErrorConvert);
             Label(ok);
@@ -6333,7 +6362,7 @@ namespace Phi.Compiler.CodeGen
 
                 case CheckedNumberExpr check:
                     EmitExpr(check.Operand);
-                    if (bits32) EmitNumberCheck(check);
+                    if (bits32) EmitNumberCheck(check);   // (16-bit code has no errors to stop with)
                     break;
 
                 case CastExpr cast:
@@ -7817,6 +7846,11 @@ namespace Phi.Compiler.CodeGen
 
             switch (e)
             {
+                case CheckedNumberExpr check:
+                    // (a 64-bit one: a signed number going to a u64, or a u64 to an i64)
+                    EmitWide(check.Operand);
+                    EmitWideNumberCheck(check);
+                    return;
                 case CallExpr call:
                     EmitCallTo(call.Resolved, call.Arguments);
                     return;

@@ -44,7 +44,7 @@ phi.DnsMessage:Library
 			if name:i is '.'
 				if pos - label - 1 is 0 return 0;   # an empty part: a..b, or .a
 				if name:(i + 1) is not 0
-					query:label is pos - label - 1;
+					query:label is (pos - label - 1) as u8;
 					label is pos;
 					pos++;
 				;;
@@ -57,7 +57,7 @@ phi.DnsMessage:Library
 			i++;
 		;;
 		if pos - label - 1 is 0 return 0;      # no name at all
-		query:label is pos - label - 1;
+		query:label is (pos - label - 1) as u8;
 		query:pos is 0;
 		pos++;
 		call Net.Put16: query + pos TYPE_A;
@@ -151,7 +151,7 @@ phi.DnsMessage:Library
 				dns_next is (dns_next + 1) % KEPT;
 			;;
 			while u32 k: 0; k <= length; k++;
-				dns_names:(place * KEPT_NAME + k) is (Lower: name:k);
+				dns_names:(place * KEPT_NAME + k) is (Lower: name:k) as u8;
 			;;
 			dns_addresses:place is address;
 			dns_servers:place is server;

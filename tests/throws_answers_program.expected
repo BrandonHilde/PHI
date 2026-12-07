@@ -11,8 +11,6 @@ saved
 caught: ThrowsAnswersProgram.Make answered -1, made -1
 caught: ThrowsAnswersProgram.Make answered 0, made 0
 made 1
---- a narrower target still has its answer tested whole
-caught: ThrowsAnswersProgram.Size answered -1, small 255
 --- a pointer of 0
 caught: ThrowsAnswersProgram.Find answered 0, found is 0 1
 found it

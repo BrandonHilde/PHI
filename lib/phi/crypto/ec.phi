@@ -279,7 +279,7 @@ phi.Ec:Library
 
 	# RFC 6979's K = HMAC(K, V b [x h]) and V = HMAC(K, V), with x and h when keyed
 	[Rekey: u32 b: 0; bln keyed: false;]
-		sign_byte:0 is b;
+		sign_byte:0 is b as u8;
 		call Hmac.Start: addr sign_key 32;
 		call Hmac.Update: addr sign_v 32;
 		call Hmac.Update: addr sign_byte 1;
@@ -295,7 +295,7 @@ phi.Ec:Library
 	# byte doesn't borrow)
 	[MinusTwo: ptr<u8> to: 0; ptr<u8> number: 0;]
 		call Bytes.Copy: to number ec.bytes;
-		to:(ec.bytes - 1) is number:(ec.bytes - 1) - 2;
+		to:(ec.bytes - 1) is (number:(ec.bytes - 1) - 2) as u8;
 	[end]
 
 	# k (limbs) = a scalar's bytes; false if it's 0 or not below n

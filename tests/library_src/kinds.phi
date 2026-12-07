@@ -6,7 +6,7 @@ struct.Box
 	int value;
 
 	[As<To>]
-		To made: value;
+		To made: value as To;       # (the low bits for a narrower type, on purpose: As<u8> of 301 is 45)
 	[end: made + Kinds.bonus]
 }
 
@@ -21,7 +21,7 @@ struct.Pile<Item>
 	[Sum<To>]
 		To total: 0;
 		while each x in items
-			total is total + x;
+			total is (total + x) as To;      # (wrapping in To's width, on purpose: Sum<u8> of 200 and 100 is 44)
 		;;
 	[end: total]
 }

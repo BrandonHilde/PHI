@@ -114,9 +114,9 @@ phi.Sha1:Library
 
 	[PutBig: ptr<u8> p: 0; u32 value: 0;]
 		p:0 is value >> 24;
-		p:1 is value >> 16;
-		p:2 is value >> 8;
-		p:3 is value;
+		p:1 is (value >> 16) as u8;
+		p:2 is (value >> 8) as u8;
+		p:3 is value as u8;
 	[end]
 
 	# mix one 64-byte block into the hash

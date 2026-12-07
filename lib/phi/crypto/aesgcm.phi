@@ -71,9 +71,9 @@ phi.AesGcm:Library
 		u32 counter: 2;
 		while done < length
 			gcm_counter:12 is counter >> 24;
-			gcm_counter:13 is counter >> 16;
-			gcm_counter:14 is counter >> 8;
-			gcm_counter:15 is counter;
+			gcm_counter:13 is (counter >> 16) as u8;
+			gcm_counter:14 is (counter >> 8) as u8;
+			gcm_counter:15 is counter as u8;
 			call Aes.Encrypt: addr gcm_counter addr gcm_stream;
 			u32 n: length - done;
 			if n > 16

@@ -34,7 +34,7 @@ phi.Vga:Library
 	[end]
 
 	[SetColor: u8 foreground: 7; u8 background: 0;]
-		vga_color is (background << 4) | (foreground & 0x0F);
+		vga_color is ((background << 4) | (foreground & 0x0F)) as u8;
 	[end]
 
 	[SetCursor: int row: 0; int column: 0;]
@@ -92,7 +92,7 @@ phi.Vga:Library
 
 	# the blinking hardware cursor, through the CRT controller's ports
 	[MoveCursor]
-		u16 position: vga_row * VGA_WIDTH + vga_column;
+		u16 position: (vga_row * VGA_WIDTH + vga_column) as u16;
 		out VGA_CRTC_INDEX 0x0F;
 		out VGA_CRTC_DATA position & 0xFF;
 		out VGA_CRTC_INDEX 0x0E;

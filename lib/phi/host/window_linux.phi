@@ -363,7 +363,7 @@ phi.HostWindow:Linux
 						bits is bits | 1;
 					;;
 				;;
-				glyphs:(c * 16 + row) is bits;
+				glyphs:(c * 16 + row) is bits as u8;
 			;;
 			call Done;
 		;;
@@ -787,8 +787,8 @@ phi.HostWindow:Linux
 			call Put16: 0;
 			# its length says the pixels are coming, straight after
 			int words: 6 + rows * width;
-			outgoing:2 is words;
-			outgoing:3 is words >> 8;
+			outgoing:2 is words as u8;
+			outgoing:3 is (words >> 8) as u8;
 			call SendRaw;
 			call SendAll: addr pixels:(y * width) as ptr<u8> rows * row_bytes;
 			y++ rows;
@@ -820,20 +820,20 @@ phi.HostWindow:Linux
 	[end]
 
 	[Put8: int value: 0;]
-		outgoing:filled is value;
+		outgoing:filled is value as u8;
 		filled++;
 	[end]
 
 	[Put16: int value: 0;]
-		outgoing:filled is value;
-		outgoing:(filled + 1) is value >> 8;
+		outgoing:filled is value as u8;
+		outgoing:(filled + 1) is (value >> 8) as u8;
 		filled++ 2;
 	[end]
 
 	[Put32: u32 value: 0;]
-		outgoing:filled is value;
-		outgoing:(filled + 1) is value >> 8;
-		outgoing:(filled + 2) is value >> 16;
+		outgoing:filled is value as u8;
+		outgoing:(filled + 1) is (value >> 8) as u8;
+		outgoing:(filled + 2) is (value >> 16) as u8;
 		outgoing:(filled + 3) is value >> 24;
 		filled++ 4;
 	[end]
@@ -844,8 +844,8 @@ phi.HostWindow:Linux
 			call Put8: 0;
 		;;
 		int words: filled / 4;
-		outgoing:2 is words;
-		outgoing:3 is words >> 8;
+		outgoing:2 is words as u8;
+		outgoing:3 is (words >> 8) as u8;
 		call SendRaw;
 	[end]
 

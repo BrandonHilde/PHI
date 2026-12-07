@@ -207,10 +207,10 @@ phi.DnsProgram:Program
 		call Net.Put16: r + pos + 4 1;       # IN
 		call Net.Put32: r + pos + 6 300;
 		call Net.Put16: r + pos + 10 4;
-		r:(pos + 12) is a;
-		r:(pos + 13) is b;
-		r:(pos + 14) is c;
-		r:(pos + 15) is e;
+		r:(pos + 12) is a as u8;
+		r:(pos + 13) is b as u8;
+		r:(pos + 14) is c as u8;
+		r:(pos + 15) is e as u8;
 	[end: pos + 16]
 
 	[Cname: ptr<u8> r: 0; int pos: 0;]

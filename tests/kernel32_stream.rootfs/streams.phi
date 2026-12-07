@@ -17,7 +17,7 @@ phi.Streams:Program
 	log 'back to 6: ' (Stream.Seek: s 6) '\n';
 	call Take: s 60;
 	log 'past the end: ' (Stream.Seek: s 13) ', still at ' (Stream.Position: s) '\n';
-	log 'negative: ' (Stream.Seek: s (-1)) ', still at ' (Stream.Position: s) '\n';
+	log 'negative: ' (Stream.Seek: s (-1) as u64) ', still at ' (Stream.Position: s) '\n';
 	log 'closed: ' (Stream.Close: s) ' ' (Stream.Close: s) '\n';
 	log 'no such file: ' (Stream.Open: 'NOSUCH.TXT') '\n';
 

@@ -110,7 +110,7 @@ phi.Dhcp:Kernel
 		u32 pos: OPTIONS;
 		m:pos is OPTION_TYPE;
 		m:(pos + 1) is 1;
-		m:(pos + 2) is type;
+		m:(pos + 2) is type as u8;
 		pos++ 3;
 		if type is REQUEST
 			m:pos is OPTION_REQUESTED_IP;

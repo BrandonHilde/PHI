@@ -12,7 +12,7 @@ phi.Disk:Library
 
 	# write a pattern to an unused sector near the end of the image, and read it back
 	while int i: 0; i < 512; i++;
-		sector:i is i * 7;
+		sector:i is (i * 7) as u8;
 	;;
 	call ok is Ata.Write: 2800 1 addr sector;
 	debug 'write: ' ok '\n';

@@ -378,7 +378,7 @@ phi.SoundSystem:Linux
 	[end]
 
 	[Put8: int value: 0;]
-		outgoing:filled is value;
+		outgoing:filled is value as u8;
 		filled++;
 	[end]
 

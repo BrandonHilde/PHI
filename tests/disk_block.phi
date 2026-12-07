@@ -13,7 +13,7 @@ phi.BlockTest:Kernel
 
 	# 200 sectors near the end of the disk, written and read back in one request each
 	while u32 i: 0; i < 200 * 512; i++;
-		many:i is i * 7 + i / 512;
+		many:i is (i * 7 + i / 512) as u8;
 	;;
 	u32 last: (Block.Sectors) - 200;
 	debug 'write: ' (Block.Write: last 200 many) '\n';

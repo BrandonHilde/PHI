@@ -34,6 +34,11 @@ def gives(name, bits, signed):
     """What a method that works on this type gives back: a whole number of under 32 bits comes back as an int or a u32."""
     return name if bits >= 32 else "int" if signed else "u32"
 
+def fit(expr, name, bits):
+    """A value going into an 8- or 16-bit r_: arithmetic on those is an int's, kept to the type's width
+    on purpose here (the low bits are what's being tested), which PHI asks to be said with `as`."""
+    return expr if bits >= 32 else f"({expr}) as {name}"
+
 def program(kind):
     out = []
     w = out.append
@@ -71,14 +76,14 @@ def program(kind):
         w(f"\t\t\tb_{name} is v_{name}:j_{name};")
         w(f"\t\t\tlog '{name} ' i_{name} ' ' j_{name} ':';")
         for op in ["+", "-", "*", "&", "|", "^"]:
-            w(f"\t\t\tr_{name} is a_{name} {op} b_{name};")
+            w(f"\t\t\tr_{name} is " + fit(f"a_{name} {op} b_{name}", name, bits) + ";")
             w(f"\t\t\tlog ' ' r_{name};")
         # (dividing by 0 stops a program, and the least number over -1 has no answer)
         guard = f"b_{name} is not 0" + (f" and not (a_{name} is v_{name}:{n - 1} and b_{name} is v_{name}:7)" if signed else "")
         w(f"\t\t\tif {guard}")
-        w(f"\t\t\t\tr_{name} is a_{name} / b_{name};")
+        w(f"\t\t\t\tr_{name} is " + fit(f"a_{name} / b_{name}", name, bits) + ";")
         w(f"\t\t\t\tlog ' ' r_{name};")
-        w(f"\t\t\t\tr_{name} is a_{name} % b_{name};")
+        w(f"\t\t\t\tr_{name} is " + fit(f"a_{name} % b_{name}", name, bits) + ";")
         w(f"\t\t\t\tlog ' ' r_{name};")
         w("\t\t\t;;")
         for op in ["<", "<=", ">", ">=", "is", "is not"]:
@@ -88,20 +93,20 @@ def program(kind):
         # shifts by a count that's a variable, and the count's last for this width
         w(f"\t\twhile int s_{name}: 0; s_{name} < 4; s_{name}++;")
         w(f"\t\t\tint c_{name}: counts:s_{name};")
-        w(f"\t\t\tr_{name} is a_{name} << c_{name};")
+        w(f"\t\t\tr_{name} is " + fit(f"a_{name} << c_{name}", name, bits) + ";")
         w(f"\t\t\tlog ' <<' c_{name} ' ' r_{name};")
-        w(f"\t\t\tr_{name} is a_{name} >> c_{name};")
+        w(f"\t\t\tr_{name} is " + fit(f"a_{name} >> c_{name}", name, bits) + ";")
         w(f"\t\t\tlog ' >>' c_{name} ' ' r_{name};")
         w("\t\t;;")
         if bits >= 32:
             w(f"\t\tint last_{name}: {bits - 1};")
-            w(f"\t\tr_{name} is a_{name} << last_{name};")
+            w(f"\t\tr_{name} is " + fit(f"a_{name} << last_{name}", name, bits) + ";")
             w(f"\t\tlog ' <<last ' r_{name};")
-            w(f"\t\tr_{name} is a_{name} >> last_{name};")
+            w(f"\t\tr_{name} is " + fit(f"a_{name} >> last_{name}", name, bits) + ";")
             w(f"\t\tlog ' >>last ' r_{name};")
-        w(f"\t\tr_{name} is ~a_{name};")
+        w(f"\t\tr_{name} is " + fit(f"~a_{name}", name, bits) + ";")
         w(f"\t\tlog ' ~' r_{name};")
-        w(f"\t\tr_{name} is 0 - a_{name};")
+        w(f"\t\tr_{name} is " + fit(f"0 - a_{name}", name, bits) + ";")
         w(f"\t\tlog ' neg ' r_{name} '\\n';")
         # as every other type
         w(f"\t\tlog '{name} ' i_{name} ' as';")
@@ -112,9 +117,9 @@ def program(kind):
         w(f"\t\tf64 wide_{name}: a_{name} as f64;")
         w(f"\t\tlog ' ' wide_{name} '\\n';")
         # through a method (a parameter and a result), a method value, a struct's fields, an array
-        w(f"\t\tr_{name} is (Pass_{name}: a_{name} v_{name}:1);")
+        w(f"\t\tr_{name} is " + fit(f"(Pass_{name}: a_{name} v_{name}:1)", name, bits) + ";")
         w(f"\t\tlog '{name} ' i_{name} ' through ' r_{name};")
-        w(f"\t\tr_{name} is (mv_{name}: a_{name} v_{name}:2);")
+        w(f"\t\tr_{name} is " + fit(f"(mv_{name}: a_{name} v_{name}:2)", name, bits) + ";")
         w(f"\t\tlog ' ' r_{name};")
         w(f"\t\tmixed.f_{name} is a_{name};")
         w(f"\t\tmixed.g_{name} is a_{name};")
@@ -137,9 +142,9 @@ def program(kind):
             w(f"\tb_{name} is {lb};")
             w(f"\tlog '{name}';")
             for op in ["+", "-", "*", "&", "|", "^", "/", "%"]:
-                w(f"\tr_{name} is ({la} as {name}) {op} ({lb} as {name});")
+                w(f"\tr_{name} is " + fit(f"({la} as {name}) {op} ({lb} as {name})", name, bits) + ";")
                 w(f"\tlog ' ' r_{name};")
-                w(f"\tr_{name} is a_{name} {op} b_{name};")
+                w(f"\tr_{name} is " + fit(f"a_{name} {op} b_{name}", name, bits) + ";")
                 w(f"\tlog ' ' r_{name};")
             w("\tlog '\\n';")
     w("")
@@ -147,7 +152,7 @@ def program(kind):
     w("")
     for name, bits, signed in TYPES:
         w(f"\t[Pass_{name}: {name} first: 0; {name} second: 0; : {gives(name, bits, signed)}]")
-        w(f"\t\t{name} sum: first + second;")
+        w(f"\t\t{name} sum: " + fit("first + second", name, bits) + ";")
         w(f"\t[end: sum]")
         w("")
     out[-1] = "}"

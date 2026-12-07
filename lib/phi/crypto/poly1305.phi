@@ -86,7 +86,7 @@ phi.Poly1305:Library
 		poly_c:16 is 0;
 		call Add: addr poly_h addr poly_c;
 		while u32 j: 0; j < 16; j++;
-			tag:j is poly_h:j;
+			tag:j is poly_h:j as u8;
 		;;
 		call Bytes.Zero: addr poly_s 16;
 	[end]

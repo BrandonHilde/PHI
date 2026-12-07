@@ -30,7 +30,7 @@ phi.CryptoPbkdf2:Kernel
 
 	log '10000 rounds, a binary salt:\n';
 	while int i: 0; i < 16; i++;
-		salt:i is i;
+		salt:i is i as u8;
 	;;
 	call Pbkdf2.Derive: 'secret' 6 addr salt 16 10000 addr output 32;
 	call Bytes.PrintHex: addr output 32;

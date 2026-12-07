@@ -775,8 +775,8 @@ phi.Tcp:Kernel
 		else
 			call Net.Put32: s + 8 0;
 		;;
-		s:12 is (header / 4) << 4;
-		s:13 is flags;
+		s:12 is ((header / 4) << 4) as u8;
+		s:13 is flags as u8;
 		call Net.Put16: s + 14 window;
 		call Net.Put16: s + 16 0;
 		call Net.Put16: s + 18 0;

@@ -27,7 +27,7 @@ phi.BigArrays:Library
 
 	# one that fills as it goes
 	while int i: 0; i < 40000; i++;
-		bytes++ i;
+		bytes++ i as u8;
 	;;
 	log bytes.len ' ' bytes.max ' ' bytes:39999 '\n';
 

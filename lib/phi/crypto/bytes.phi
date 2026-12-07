@@ -59,7 +59,7 @@ phi.Bytes:Library
 						ok is false;
 					;;
 					else
-						output:count is (high << 4) | value;
+						output:count is ((high << 4) | value) as u8;
 						count++;
 					;;
 					have_high is false;

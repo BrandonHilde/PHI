@@ -92,7 +92,7 @@ namespace Phi.Compiler.Tests
         }
 
         [Theory]
-        [InlineData("ptr<u8>", "p:i is q:i + 5;", "is vector code too, 16 u8s at a time")]
+        [InlineData("ptr<u8>", "p:i is (q:i + 5) as u8;", "is vector code too, 16 u8s at a time")]
         [InlineData("ptr<f32>", "p:i is q:i * 2.0;", "is vector code too, 4 f32s at a time")]
         [InlineData("ptr<int>", "p:i is (q:i + 1) >> 1;", "isn't vector code: >> is of something worked out")]
         [InlineData("ptr<f32>", "p:i is q:i * 2.0 + 1.0;", "isn't vector code: its f32s are worked out in f64s")]

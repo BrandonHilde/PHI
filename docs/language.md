@@ -161,10 +161,34 @@ str text: count;            # a number written out as text (an f64 or u64, too)
 str copy: line;             # line is a ptr<u8>: the text it points to
 ```
 
-`=` works in place of `:` in declarations. Storing a value in a smaller type keeps the low
-bytes (so `u8` wraps around at 256). A number written there that the type can't hold is an
-error, though (`u8 small: 300;`): what fits its bits either way goes in, so `-1` and `0xFF` are
-both a `u8`'s, and `300 as u8` says the low bytes are meant.
+`=` works in place of `:` in declarations.
+
+**A number never changes on its way into another type.** A whole number goes into a type that
+holds every value it can have without a word (a `u8` into an `int`, a `u32` into an `i64`). Into
+a narrower type it goes when the compiler can see it fits: a number written in place that the
+type holds (`u8 small: 200;`), what a mask leaves (`x & 255`), a shift (a `u32`'s `>> 24`), a
+remainder by a small number, or the counter of a loop that counts between numbers written in
+place (`while u32 i: 1; i <= 3; i++;`, with nothing in it setting `i`). Anything else is an error
+when the program is built, which says the two ways out: keep the wider type, or write `as` for
+the low bits on purpose:
+
+```phi
+u8 b: total;             # error: 'b' is a u8, and this is an int, which may not fit; keep it in an int, or write `as u8` for its low 8 bits
+u8 b: total as u8;       # the low 8 bits, as meant
+u8 low: total & 0xFF;    # fits: no `as` needed
+u8 small: 300;           # error: 300 doesn't fit a u8, which holds 0 to 255
+u8 all: -1;              # error too: -1 isn't one of a u8's values (write 255, or 0xFF)
+```
+
+Sums of 8- and 16-bit numbers are worked out in 32 bits, so `a + b` of two `u8`s is an `int`:
+putting it back in a `u8` is `(a + b) as u8` when wrapping round at 256 is what's meant.
+(`total++ 1;` and the other ways of changing a variable in place keep to its type, wrapping.) A
+method gives back a whole number of under 32 bits as an `int` or a `u32`, so keeping its answer
+in a smaller type says `as`, or keeps it in an `int`.
+
+A change of sign alone, where the width is enough, is checked when the program runs instead (a
+negative number into an unsigned type, or a `u32` of 2 billion or more into an `int`): see
+[checked numbers](#methods) below.
 
 **Characters.** A `chr` is a byte that's a character: `log` and building a `str` write it
 as its character, where a `u8` (a plain byte) is written as its number. A `str`'s
@@ -278,8 +302,9 @@ log (Float.Sqrt: 2) ' ' (Float.Round: 2.5); # 1.414214 2
   point registers when the CPU switches between them, but an interrupt handler shouldn't
   use them.
 
-Putting a 64-bit number where a 32-bit number goes (an `int`, an index, a parameter) is an
-error, since it may not fit: write `as int` to keep its low 32 bits. They work as variables, fields,
+Putting a 64-bit number where a narrower number goes (an `int`, an index, a parameter) is an
+error, since it may not fit, unless it can be seen to (`x & 0x7FFFFFFF`): keep it in an `i64`, or
+write `as int` to keep its low 32 bits. They work as variables, fields,
 array elements, parameters, results, method values and a `when`'s value, and need 32-bit
 code: a 16-bit program can't have them.
 
@@ -1093,7 +1118,7 @@ has, which is past its last character; so is a character of the text a call give
 array stops the program with `PHI: index out of range on line N in FILE.phi`. A constant index is
 checked when the program is built instead (and also when it runs, for an
 [`atmost` array](#variables), against how many are in it). Code inside `unsafe` isn't
-checked:
+checked (and neither is a number changing sign there; see [checked numbers](#methods)):
 
 ```phi
 unsafe
@@ -1138,9 +1163,10 @@ else
   heap out of room for a new object, and a count of 2 billion or more to `Mem.Copy`, `Move`, `Fill`
   or `Fill32` (a negative number, or a subtraction below 0, which would otherwise run through
   all of memory; the error names the line of the call, and nothing is copied), and a number
-  that would come out as a different number (a negative one going to a `u32`, or a `u32` of 2
-  billion or more going to an `int`; `as` says the same bits are meant), and text that doesn't
-  fit in the `str` it's going to.
+  that would come out as a different number (a negative one going to an unsigned type, or an
+  unsigned one going to a signed type of its width that can't hold it, as a `u32` of 2 billion
+  or more going to an `int`; `as` says the same bits are meant), and text that doesn't fit in
+  the `str` it's going to.
 - **`err` is an `Error`**, a struct with the error's `kind` (`ErrorKind.THROWN`, `INDEX`,
   `MEMORY`, `COUNT`, `CONVERT`, `STACK`, `TEXT`, `HIERARCHY` or `ANSWER`, among others), `line`, `file`, `text`, and `message` (the text, then where it happened, as
   an uncaught error is written). `log`, `debug` and text built from values write its
@@ -1325,7 +1351,7 @@ t.next.id is 3;                 # through a pointer field too
 - `addr Method` is the address of a method, for interrupt handlers (and see
   [Methods as values](#methods-as-values)).
 - **`as`** uses a value as another type: `w:0.data as ptr<Note>`, `count as u8` (a smaller
-  number keeps its low bytes). Numbers, pointers and methods can become each other this way.
+  number keeps its low bytes, on purpose: without `as`, one that may not fit is an error). Numbers, pointers and methods can become each other this way.
   One kind of pointer silently becoming another (`ptr<A>` given where `ptr<B>` goes) is a
   warning, since it's usually a mistake; `as` says it's meant. `ptr<u8>` goes to and from any
   pointer without one.
@@ -3948,10 +3974,13 @@ if (IsReady: port)
   The method must return a value. Without the parentheses (`if Ready: 3`) the error says to
   add them.
 - **A number that would come out as a different number is an error when it runs:** a
-  negative number going to a `u32` (`-1` would be 4294967295, and a count of that runs through
-  all of memory), or a `u32` of 2 billion or more going to an `int` (it would be negative, and
-  get past a check like `if n > 0`). That goes for a parameter, a variable, a field, an
-  element, a result and a new array's size, and it can be caught
+  negative number going to an unsigned type, `u8` to `u64` (`-1` would be 4294967295 in a `u32`,
+  and a count of that runs through all of memory), or an unsigned number going to the signed
+  type of its width that can't hold it: a `u32` of 2 billion or more going to an `int` (it
+  would be negative, and get past a check like `if n > 0`), a `u64` of 2^63 or more to an `i64`,
+  a `u8` of 128 or more to an `i8`. (A narrower type is refused when building instead: see
+  [Variables](#variables).) That goes for a parameter, a variable, a field, an element, a result,
+  a call's answer (`call n is Count;`) and a new array's size, and it can be caught
   ([Errors: throw and throws](#errors-throw-and-throws)). The error says where the number was
   going: the parameter and its method, the variable, the field.
 - **A call with fewer arguments than parameters** fills them from the left, the rest taking
@@ -3974,7 +4003,8 @@ if (IsReady: port)
   So write `as` for raw bits: bytes put together (`(p:3 << 24) | ...`), a hash, an address, or
   a difference that's meant to wrap. A number that can't be a problem isn't checked: a
   constant that fits, `.len`, `.max`, `x & 0xFF`, and for a `u32` going to an `int`, `x >> 1`,
-  `x / 2` and `x % 100`. Arithmetic on a variable isn't a conversion (`u32 x: 2; x-- 4;` wraps,
+  `x / 2` and `x % 100`. Inside `unsafe` none of these is checked: the number keeps the same
+  bits, as with `as`. Arithmetic on a variable isn't a conversion (`u32 x: 2; x-- 4;` wraps,
   which is what `Mem`'s own check is for), an index has its own check, and an `OS.` call takes
   either kind the same on every system. An `OS.` call's result is an `int`, so one holding bits
   says `as u32` going into a `u32`, as `u32 now: (OS.GetTicks) as u32;` does once a machine has

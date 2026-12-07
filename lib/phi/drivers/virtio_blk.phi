@@ -146,7 +146,7 @@ phi.VirtioBlk:Kernel
 
 		queue.avail:(2 + given % queue.size) is 0;            # the request starts at buffer 0
 		given is (given + 1) & 0xFFFF;
-		queue.avail:1 is given;
+		queue.avail:1 is given as u16;
 		call Virtio.Notify: io QUEUE;
 
 		int start: (OS.GetTicks);

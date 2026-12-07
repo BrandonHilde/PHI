@@ -51,9 +51,9 @@ phi.ChaCha20:Library
 			while u32 i: 0; i < 16; i++;
 				u32 word: chacha_x:i + chacha_state:i;
 				u32 pos: i * 4;
-				output:pos is word;
-				output:(pos + 1) is word >> 8;
-				output:(pos + 2) is word >> 16;
+				output:pos is word as u8;
+				output:(pos + 1) is (word >> 8) as u8;
+				output:(pos + 2) is (word >> 16) as u8;
 				output:(pos + 3) is word >> 24;
 			;;
 		;;

@@ -38,7 +38,7 @@ phi.Pong:Program
 		bln waiting: false;
 		call waiting is OS.KeyAvailable;
 		while waiting
-			u8 key: 0;
+			int key: 0;
 			call key is OS.ReadKey;
 			if key is 'q'
 				playing is false;

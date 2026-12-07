@@ -29,9 +29,9 @@ phi.SaveLog:Program
 			log_record:i is record:i;
 		;;
 		u32 crc: (Crc32.Of: record size);
-		log_record:size is crc;
-		log_record:(size + 1) is crc >> 8;
-		log_record:(size + 2) is crc >> 16;
+		log_record:size is crc as u8;
+		log_record:(size + 1) is (crc >> 8) as u8;
+		log_record:(size + 2) is (crc >> 16) as u8;
 		log_record:(size + 3) is crc >> 24;
 	[end: (OS.AppendFile: path addr log_record size + 4) is 1]
 
@@ -50,9 +50,9 @@ phi.SaveLog:Program
 				log_batch:(used + i) is record:i;
 			;;
 			u32 crc: (Crc32.Of: record size);
-			log_batch:(used + size) is crc;
-			log_batch:(used + size + 1) is crc >> 8;
-			log_batch:(used + size + 2) is crc >> 16;
+			log_batch:(used + size) is crc as u8;
+			log_batch:(used + size + 1) is (crc >> 8) as u8;
+			log_batch:(used + size + 2) is (crc >> 16) as u8;
 			log_batch:(used + size + 3) is crc >> 24;
 			used++ size + 4;
 		;;

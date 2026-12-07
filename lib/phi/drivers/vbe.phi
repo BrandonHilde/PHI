@@ -157,8 +157,8 @@ phi.Screen:Kernel
 		call LoadFont;
 
 		call SetRegister: VBE_ENABLE 0;
-		call SetRegister: VBE_XRES w;
-		call SetRegister: VBE_YRES h;
+		call SetRegister: VBE_XRES w as u16;
+		call SetRegister: VBE_YRES h as u16;
 		call SetRegister: VBE_BPP 32;
 		call SetRegister: VBE_ENABLE VBE_ON | VBE_LINEAR;
 

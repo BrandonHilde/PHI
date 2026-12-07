@@ -37,7 +37,7 @@ wrong thing, or that give an error you might not expect. The full rules are in t
 | C++ `std::weak_ptr<Node>` | `ref Node` | The nearest thing in C++: but nothing is counted, and what it refers to is owned by one thing, not shared. |
 | `sizeof(T)` | `sizeof T` | Works with types, structs and variables. |
 | `char c = 'h';` | `chr c: 'h';` | `chr` prints as a character; `u8` prints as a number. `text++ key as chr;` adds a character to text. |
-| `int64_t`, `uint64_t` | `i64`, `u64` | 32-bit kernels and programs. Narrowing to 32 bits needs `as`. |
+| `int64_t`, `uint64_t` | `i64`, `u64` | 32-bit kernels and programs. Narrowing to 32 bits needs `as`, as any narrowing does (below). |
 | `double`, `float`, `_Float16` | `f64`, `f32`, `f16` | 32-bit kernels and programs. To a whole number only with `as` (toward zero); `sqrt(x)` is `(Float.Sqrt: x)`. |
 | `(T)x` | `x as T` | A cast. Binds tighter than math: `(a + b) as u8`. |
 | `p[i]`, `s.f` | `p:i`, `p:i.f` | The index after `:` is a number, a name, or `( )`. |
@@ -104,6 +104,14 @@ after an operator, and inside `( )` before one too.
 
 **Math is signed or unsigned by type.** Arithmetic is done in 32 bits. It's unsigned if
 either side is a `u32` or a pointer, which affects `/`, `%`, `>>` and comparisons.
+
+**Nothing narrows a number quietly.** C keeps the low bits of `unsigned char b = total;`
+without a word; PHI, as C#, refuses to build `u8 b: total;` when `total` is an `int` that may
+not fit, and says the two ways out: keep the `int`, or write `total as u8` for the low bits.
+What the compiler can see fits needs no `as`: `total & 0xFF`, a `u32`'s `>> 24`, a number
+written in place that the type holds. Sums of `u8`s are `int`s, as in C, so bytes put together
+say `as u8` where they go back into a byte. A change of sign alone (`-1` into a `u32`, a `u32` of
+2 billion or more into an `int`) is checked when it runs rather than refused, except in `unsafe`.
 
 **A `str` grows up to its most, and longer text is an error, not an overflow.** The most comes
 from the declaration: `str s: [40];` holds 40 bytes of text, and a `str` with no size given, like

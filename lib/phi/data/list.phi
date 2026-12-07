@@ -138,7 +138,7 @@ struct.List<Item>
 	[Sum]
 		Item total: 0;
 		while each x in items
-			total is total + x;
+			total is (total + x) as Item;
 		;;
 	[end: total]
 

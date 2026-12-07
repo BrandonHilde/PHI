@@ -50,12 +50,12 @@ phi.BenchMessages:Kernel
 	# a snapshot of 1,000 entities where one in eight moved: a bit for each saying
 	# whether it moved, then the new positions of the ones that did
 	while int i: 0; i < ENTITIES * 2; i++;
-		last:i is (Random: 4096);
+		last:i is (Random: 4096) as u16;
 		now:i is last:i;
 	;;
 	while int e: 0; e < ENTITIES; e++;
 		if (Random: 8) is 0
-			now:(e * 2) is (Random: 4096);
+			now:(e * 2) is (Random: 4096) as u16;
 		;;
 	;;
 	call Bench.Start;
@@ -82,14 +82,14 @@ phi.BenchMessages:Kernel
 
 	# signing each packet with the session's key (HMAC-SHA256)
 	while int i: 0; i < 32; i++;
-		key:i is i * 5;
+		key:i is (i * 5) as u8;
 	;;
 	while int i: 0; i < 64; i++;
-		packet:i is i;
+		packet:i is i as u8;
 	;;
 	call Bench.Start;
 	while int i: 0; i < 200; i++;
-		packet:0 is i;
+		packet:0 is i as u8;
 		call Hmac.Mac: addr key 32 addr packet 64 addr mac;
 	;;
 	call Bench.Stop: 'hmac 200 packets of 64 bytes';
@@ -107,15 +107,15 @@ phi.BenchMessages:Kernel
 
 	# numbers in network order: the high byte first
 	[Put16: ptr<u8> p: 0; u32 value: 0;]
-		p:0 is value >> 8;
-		p:1 is value;
+		p:0 is (value >> 8) as u8;
+		p:1 is value as u8;
 	[end]
 
 	[Put32: ptr<u8> p: 0; u32 value: 0;]
 		p:0 is value >> 24;
-		p:1 is value >> 16;
-		p:2 is value >> 8;
-		p:3 is value;
+		p:1 is (value >> 16) as u8;
+		p:2 is (value >> 8) as u8;
+		p:3 is value as u8;
 	[end]
 
 	[Get16: ptr<u8> p: 0;]
@@ -133,7 +133,7 @@ phi.BenchMessages:Kernel
 		int pos: mask;
 		while int e: 0; e < ENTITIES; e++;
 			if now:(e * 2) is not last:(e * 2) or now:(e * 2 + 1) is not last:(e * 2 + 1)
-				buffer:(e / 8) is buffer:(e / 8) | (1 << (e % 8));
+				buffer:(e / 8) is (buffer:(e / 8) | (1 << (e % 8))) as u8;
 				call Put16: buffer + pos now:(e * 2);
 				call Put16: buffer + pos + 2 now:(e * 2 + 1);
 				pos++ 4;

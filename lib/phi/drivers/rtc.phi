@@ -99,7 +99,7 @@ phi.Rtc:Library
 	# fill in the fields above with the current date and time
 	[Read]
 		# wait for any update in progress to finish, so the values belong together
-		u8 status: 0x80;
+		int status: 0x80;
 		while status & 0x80
 			call status is ReadRegister: 0x0A;
 		;;
@@ -111,7 +111,7 @@ phi.Rtc:Library
 		call month is ReadRegister: 0x08;
 		call year is ReadRegister: 0x09;
 
-		u8 format: 0;
+		int format: 0;
 		call format is ReadRegister: 0x0B;
 		bln pm: hour & 0x80;
 		hour is hour & 0x7F;

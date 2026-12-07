@@ -31,7 +31,7 @@ phi.StreamProgram:Program
 	log 'the end: ' (Stream.Seek: s 12) '\n';
 	call Take: s 60;
 	log 'past the end: ' (Stream.Seek: s 13) ', still at ' (Stream.Position: s) '\n';
-	log 'negative: ' (Stream.Seek: s (-1)) ', still at ' (Stream.Position: s) '\n';
+	log 'negative: ' (Stream.Seek: s (-1) as u64) ', still at ' (Stream.Position: s) '\n';
 	log 'back to 0: ' (Stream.Seek: s 0) '\n';
 	call Take: s 5;
 

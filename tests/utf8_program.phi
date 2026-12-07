@@ -17,7 +17,7 @@ phi.Utf8Program:Program
 	while said:pos is not 0
 		int c: (Utf8.At: said pos);
 		if c < 128
-			shout++ (Text.Upper: c) as chr;
+			shout++ (Text.Upper: c as u8) as chr;      # (c is under 128 here)
 		;;
 		else
 			shout++ (Utf8.Of: c);

@@ -83,7 +83,7 @@ phi.LoadPlayers:Library
 				if joined:c and now - next_at:c >= 0
 					message:0 is Game.MOVE;
 					call Net.Put32: addr message + 1 first_id + c;
-					message:5 is (Random: 4) + 1;
+					message:5 is ((Random: 4) + 1) as u8;
 					call Udp.SendTo: s Machine.first Game.PORT + c % Game.ZONES addr message 6;
 					moves++;
 					next_at:c++ STEP_EVERY;

@@ -33,7 +33,7 @@ phi.Lists:Library
 
 	# one that calls another with its own type
 	[Top<Item>: Item items[]; Item least: 0;]
-		Item best: (Largest<Item>: items);
+		Item best: (Largest<Item>: items) as Item;   # (a method gives a u8's value back as an int)
 		if best < least return least;
 	[end: best]
 

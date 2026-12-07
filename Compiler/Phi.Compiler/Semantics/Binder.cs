@@ -3920,6 +3920,8 @@ namespace Phi.Compiler.Semantics
 
                 case CallStmt call:
                     BindCall(call, scope);
+                    // a whole number answered into a target of another type goes in as any value does
+                    if (AnswerConverted(call) is Stmt converted) return converted;
                     // an answer that could say it failed, and nothing to hear it
                     if (call.ResultTarget == null && FailsOf(call.Resolved) is FailTest dropped)
                         diagnostics.Warning(file, call.CalleeSpan, $"{CalleeName(call.Resolved, call)} can fail ({FailingAnswer(dropped)} says it did), and its answer is dropped here; " +
@@ -3963,7 +3965,10 @@ namespace Phi.Compiler.Semantics
                     BindCondition(loop.Condition, scope);
                     if (loop.Step != null) loop.Step = BindStatement(loop.Step, scope, classLevel: false);
                     loopDepth++;
+                    var counted = CountedRange(loop);
+                    if (counted != null) counterRanges.Add(counted.Value);
                     BindBlock(loop.Body, scope);
+                    if (counted != null) counterRanges.RemoveAt(counterRanges.Count - 1);
                     loopDepth--;
                     blockNames.RemoveAt(blockNames.Count - 1);
                     return loop;
@@ -5352,7 +5357,9 @@ namespace Phi.Compiler.Semantics
                 return value;
             }
             if (result.IsString) return value;
-            return result == PhiType.Int || result == PhiType.U32
+            // (a whole number given back is held to the same rule as any other value going in: an
+            // i64 or u64 too, so -1 never comes out of a u64 method as 18446744073709551615)
+            return result == PhiType.Int || result == PhiType.U32 || result.IsWide && WholeNumber(result)
                 ? ConvertChecked(value, result, "the returned value")
                 : Convert(value, result.IsPointer || result.IsFloat || result.IsWide ? result : PhiType.Int, "the returned value");
         }
@@ -5386,6 +5393,43 @@ namespace Phi.Compiler.Semantics
         }
 
         /// <summary>call target is Name: ...; whether what the callee returns can go to the target.</summary>
+        /// <summary>The type of what a call answers, for the callees that answer a number.</summary>
+        PhiType? CallAnswerType(CallStmt call) => call.Resolved switch
+        {
+            MethodSymbol m when m.Decl.HasResult => ReturnTypeOf(m),
+            PointerCall pc => pc.Signature.Result,
+            BuiltinFunction b when b.Returns => b.ResultType,
+            RawBlockDecl => PhiType.Int,
+            SysCallDecl sys => sys.ResultType ?? PhiType.Int,
+            OutsideFunctionDecl f => f.ResultType ?? PhiType.Int,
+            _ => null,
+        };
+
+        /// <summary>A whole number answered into a whole-number target that doesn't hold every value of its type.</summary>
+        static bool Converts(Expr target, PhiType result)
+        {
+            if (target.Type.IsError || !WholeNumber(target.Type) || !WholeNumber(result) || target.Type == result) return false;
+            var (low, high) = WholeRange(result);
+            var (tl, th) = WholeRange(target.Type);
+            return low < tl || high > th;
+        }
+
+        /// <summary>
+        /// call x is Name: args; where the answer is a whole number of a type x doesn't hold all of:
+        /// it goes in as x is (Name: args); would (refused when building if x is narrower, checked
+        /// as it runs if only the sign could change it). A method's or a built-in's call becomes that
+        /// assignment; another callee's (an asm block, a sys call, C's) only has the narrower one refused.
+        /// </summary>
+        Stmt? AnswerConverted(CallStmt call)
+        {
+            if (call.ResultTarget is not Expr target || CallAnswerType(call) is not PhiType result || !Converts(target, result)) return null;
+            var value = new CallExpr { Callee = call.Callee, CalleeSpan = call.CalleeSpan, CalleeTarget = call.CalleeTarget, Resolved = call.Resolved, Type = result, Span = call.Span };
+            value.Arguments.AddRange(call.Arguments);
+            Expr converted = ConvertChecked(value, target.Type, $"'{Describe(target)}'");
+            if (call.Resolved is not (MethodSymbol or BuiltinFunction) || result.IsObject) return null;
+            return new AssignStmt { Target = target, Op = AssignOp.Set, Value = converted, Span = call.Span };
+        }
+
         void CheckCallResult(CallStmt call, object? callee)
         {
             if (call.ResultTarget == null) return;
@@ -6703,6 +6747,16 @@ namespace Phi.Compiler.Semantics
                         guarded.ResultTarget = target;
                         BindExpr(target, scope);
                         CheckCallResult(guarded, guarded.Resolved);
+                        // a whole number going into another type: the answer first, then into the
+                        // target as any value goes (after the call, inside the guard)
+                        if (CallAnswerType(guarded) is PhiType result && Converts(target, result) && throws.Answer?.Symbol is VariableSymbol kept)
+                        {
+                            kept.Type = result;
+                            guarded.ResultTarget = new NameExpr { Name = kept.Name, Span = guarded.Span };
+                            BindExpr(guarded.ResultTarget, scope);
+                            var into = new AssignStmt { Target = target, Op = AssignOp.Set, Value = new NameExpr { Name = kept.Name, Span = guarded.Span }, Span = guarded.Span };
+                            throws.After.Add(BindStatement(into, scope, classLevel: false));
+                        }
                     }
                     break;
                 }
@@ -7403,22 +7457,187 @@ namespace Phi.Compiler.Semantics
             }
         }
 
+        /// <summary>
+        /// A value going into a variable, a field, an element, a parameter or a result: a whole number
+        /// never comes out as another number. It goes in without a word when every value it can have
+        /// fits (a wider type, a number written in place that fits, or what the compiler can see fits:
+        /// a mask, a shift, a remainder). Into a narrower type, anything else is an error when building
+        /// (`as` keeps the low bits on purpose). A change of sign alone (u32 and int, u64 and i64, i8
+        /// into u8) is checked as the program runs, except in `unsafe`, as indexes are.
+        /// </summary>
         Expr ConvertChecked(Expr e, PhiType target, string what)
         {
-            bool toInt = target == PhiType.Int && e.Type == PhiType.U32;
-            bool toU32 = target == PhiType.U32 && (e.Type == PhiType.Int || e.Type == PhiType.I16 || e.Type == PhiType.I8);
-            if (!toInt && !toU32) return Convert(e, target, what);
-
-            if (ConstantFolder.Evaluate(e) is long known)
-            {
-                if (toInt && known > int.MaxValue)
-                    Error(e.Span, $"{what} is an int, and {known} is too big for one; write `as int` for the same bits, or take a u32");
-                if (toU32 && known < 0)
-                    Error(e.Span, $"{what} is a u32, and {known} can't be one; write `as u32` for the same bits, or take {A(e.Type)}");
+            PhiType from = e.Type;
+            if (from.IsError || target.IsError || !WholeNumber(from) || !WholeNumber(target) || PointerMath(e) || from == target)
                 return Convert(e, target, what);
+
+            bool toInt = target == PhiType.Int && from == PhiType.U32;
+            bool toU32 = target == PhiType.U32 && (from == PhiType.Int || from == PhiType.I16 || from == PhiType.I8);
+            (Int128 low, Int128 high) holds = WholeRange(target);
+            int bits = WholeBits(target);
+
+            if (Known(e) is Int128 known)
+            {
+                if (known >= holds.low && known <= holds.high) return Fitted(e, target, what);
+                if (toInt)
+                    Error(e.Span, $"{what} is an int, and {known} is too big for one; write `as int` for the same bits, or take a u32");
+                else if (toU32)
+                    Error(e.Span, $"{what} is a u32, and {known} can't be one; write `as u32` for the same bits, or take {A(from)}");
+                else
+                    Error(e.Span, $"{known} doesn't fit {A(target)}, which holds {holds.low} to {holds.high}; for its low {bits} bits, write `as {target}`");
+                return e;
             }
-            if (toInt ? FitsAnInt(e) : NeverNegative(e)) return Convert(e, target, what);
+
+            (Int128 low, Int128 high) can = ValueRange(e);
+            if (can.low >= holds.low && can.high <= holds.high
+                || toInt && FitsAnInt(e) || toU32 && NeverNegative(e))
+                return Fitted(e, target, what);
+
+            if (bits < WholeBits(from))
+            {
+                Error(e.Span, $"{what} is {A(target)}, and this is {A(from)}, which may not fit; keep it in {A(from)}, or write `as {target}` for its low {bits} bits");
+                return e;
+            }
+
+            // only the sign can make it another number: checked as it runs, unless the code is unsafe
+            if (unsafeDepth > 0) return Convert(e, target, what);
             return new CheckedNumberExpr { Operand = Convert(e, target, what), Span = e.Span, Type = target, What = what };
+        }
+
+        /// <summary>The counters of the counted loops around the code being bound, with the values each has in its body.</summary>
+        readonly List<(VariableSymbol Counter, Int128 Low, Int128 High)> counterRanges = new();
+
+        /// <summary>
+        /// A loop that counts from a number written in place up to one written in place, by a
+        /// number written in place (while u32 i: 1; i <= 3; i++;), with nothing in its body that sets
+        /// the counter or takes its address: in the body, the counter is between the two.
+        /// </summary>
+        (VariableSymbol, Int128, Int128)? CountedRange(WhileStmt loop)
+        {
+            if (loop.Init?.Symbol is not VariableSymbol i || !WholeNumber(i.Type) || i.Decl.Volatile) return null;
+            Int128? start = loop.Init.Values.Count == 0 ? 0 : Known(loop.Init.Values[0]);
+            if (start is null) return null;
+            if (loop.Condition is not BinaryExpr { Op: BinaryOp.Less or BinaryOp.LessEqual } cmp
+                || cmp.Left is not NameExpr { Symbol: VariableSymbol left } || left != i || Known(cmp.Right) is not Int128 limit) return null;
+            // (i++ and i++ 2 are bound as i is i + 1, i is i + 2)
+            if (loop.Step is not AssignStmt { Target: NameExpr { Symbol: VariableSymbol stepped } } step || stepped != i) return null;
+            Int128? by = step.Op == AssignOp.Add ? Known(step.Value)
+                : step.Op == AssignOp.Set && step.Value is BinaryExpr { Op: BinaryOp.Add, Left: NameExpr { Symbol: VariableSymbol same } } add && same == i
+                    ? Known(add.Right) : null;
+            if (by is null || by <= 0) return null;
+            Int128 high = cmp.Op == BinaryOp.Less ? limit - 1 : limit;
+            // (going up by more than one could pass the limit and wrap, past the type's greatest)
+            if (high + by.Value > WholeRange(i.Type).high) return null;
+
+            // nothing in the body (not yet bound: by name) sets it, or takes its address
+            bool Names(Expr? e) => e is NameExpr n && n.Name == i.Name;
+            bool sets = loop.Body.SelectMany(SyntaxWalker.Nodes).Any(n => n switch
+            {
+                AssignStmt a => Names(a.Target),
+                CallStmt { ResultTarget: Expr target } => Names(target),
+                AskStmt a => Names(a.Target),
+                StringBuildStmt b => Names(b.Target),
+                AtomicStmt a => Names(a.Target),
+                AddrExpr a => Names(a.Operand),
+                VarDecl d => d.Name == i.Name,
+                _ => false,
+            });
+            return sets ? null : (i, start.Value, high);
+        }
+
+        /// <summary>A value known to fit where it goes: a 64-bit one made narrower keeps its value, so it's what `as` gives.</summary>
+        Expr Fitted(Expr e, PhiType target, string what)
+        {
+            if (e.Type.IsWide && !target.IsWide)
+                return new CastExpr { Operand = e, TargetType = new TypeRef { Name = target.ToString(), Span = e.Span }, Span = e.Span, Type = target };
+            return Convert(e, target, what);
+        }
+
+        /// <summary>A whole-number type: i8 to u64, and chr (a u8's values). Not a pointer, an array, a bln or an enum.</summary>
+        static bool WholeNumber(PhiType t) =>
+            !t.IsPointer && !t.IsArray && !t.IsEnum
+            && t.Kind is TypeKind.I8 or TypeKind.U8 or TypeKind.I16 or TypeKind.U16 or TypeKind.I32 or TypeKind.U32
+                       or TypeKind.I64 or TypeKind.U64 or TypeKind.Chr;
+
+        static int WholeBits(PhiType t) => t.Kind switch
+        {
+            TypeKind.I8 or TypeKind.U8 or TypeKind.Chr => 8,
+            TypeKind.I16 or TypeKind.U16 => 16,
+            TypeKind.I64 or TypeKind.U64 => 64,
+            _ => 32,
+        };
+
+        /// <summary>The least and greatest value a whole-number type holds.</summary>
+        static (Int128 low, Int128 high) WholeRange(PhiType t)
+        {
+            int bits = WholeBits(t);
+            bool signed = t.Kind is TypeKind.I8 or TypeKind.I16 or TypeKind.I32 or TypeKind.I64;
+            return signed ? (-(Int128.One << (bits - 1)), (Int128.One << (bits - 1)) - 1) : (Int128.Zero, (Int128.One << bits) - 1);
+        }
+
+        /// <summary>A number known when building, as the value it is (a u64's past 2^63 is kept as a negative long).</summary>
+        static Int128? Known(Expr e)
+        {
+            if (ConstantFolder.Evaluate(e) is not long v) return null;
+            return e.Type.Kind == TypeKind.U64 && v < 0 ? (Int128)(ulong)v : v;
+        }
+
+        /// <summary>
+        /// The least and greatest value an expression can have, from its type, the numbers written in
+        /// it and what its operators leave: `x & 255` is 0 to 255, a u32's `>> 24` is 0 to 255, a
+        /// remainder by 10 is below 10. Where it can't tell (or the arithmetic could wrap), its type's.
+        /// </summary>
+        (Int128 low, Int128 high) ValueRange(Expr e)
+        {
+            if (!WholeNumber(e.Type) && e.Type != PhiType.Bool) return (long.MinValue, ulong.MaxValue);
+            (Int128 low, Int128 high) whole = e.Type == PhiType.Bool ? (0, 1) : WholeRange(e.Type);
+            if (Known(e) is Int128 known) return (known, known);
+
+            (Int128 low, Int128 high) r = e switch
+            {
+                NameExpr { Call: null, Symbol: VariableSymbol v } when counterRanges.Any(c => c.Counter == v) =>
+                    counterRanges.Last(c => c.Counter == v) is var c ? (c.Low, c.High) : whole,
+                NameExpr { Symbol: LengthSymbol } => (0, int.MaxValue),
+                MemberExpr m when m.Count != null || m.FilledLength || m.TextLength => (0, int.MaxValue),
+                BinaryExpr b when b.IsComparison || b.IsLogical => (0, 1),
+                BinaryExpr b => Operated(b),
+                _ => whole,
+            };
+            return r.low >= whole.low && r.high <= whole.high ? r : whole;
+
+            (Int128, Int128) Operated(BinaryExpr b)
+            {
+                var (al, ah) = ValueRange(b.Left);
+                var (bl, bh) = ValueRange(b.Right);
+                Int128? by = Known(b.Right);
+                static Int128 Mask(Int128 high)            // every bit up to the top one of high
+                {
+                    Int128 m = 0;
+                    while (m < high) m = (m << 1) | 1;
+                    return m;
+                }
+                switch (b.Op)
+                {
+                    case BinaryOp.BitAnd when al >= 0 && bl >= 0: return (0, Int128.Min(ah, bh));
+                    case BinaryOp.BitAnd when al >= 0: return (0, ah);
+                    case BinaryOp.BitAnd when bl >= 0: return (0, bh);
+                    case BinaryOp.BitOr or BinaryOp.BitXor when al >= 0 && bl >= 0: return (0, Mask(Int128.Max(ah, bh)));
+                    case BinaryOp.ShiftRight when by is Int128 n && n >= 0 && n < 64: return (al >> (int)n, ah >> (int)n);
+                    case BinaryOp.ShiftLeft when by is Int128 n && n >= 0 && n < 63 && al >= 0 && ah < Int128.One << 64:
+                        return (al << (int)n, ah << (int)n);         // (under 2^126: no wrap here; the type's own is caught after)
+                    case BinaryOp.Modulo when by is Int128 n && n > 0: return al >= 0 ? (0, Int128.Min(ah, n - 1)) : (-(n - 1), n - 1);
+                    case BinaryOp.Divide when by is Int128 n && n > 0: return (al / n, ah / n);
+                    case BinaryOp.Add: return (al + bl, ah + bh);
+                    case BinaryOp.Subtract: return (al - bh, ah - bl);
+                    case BinaryOp.Multiply when Int128.Abs(al) < Int128.One << 62 && Int128.Abs(ah) < Int128.One << 62
+                                                && Int128.Abs(bl) < Int128.One << 62 && Int128.Abs(bh) < Int128.One << 62:
+                    {
+                        Int128[] corners = [al * bl, al * bh, ah * bl, ah * bh];
+                        return (corners.Min(), corners.Max());
+                    }
+                    default: return (long.MinValue, ulong.MaxValue);
+                }
+            }
         }
 
         /// <summary>A signed number that's known not to be negative: a constant, how long something is, or what a mask leaves.</summary>

@@ -1,0 +1,50 @@
+# Made from a run of number_conversion_errors.phi (tools/widths/conversions.py), read through by hand:
+# each narrowing refused, a written number past each end refused, and just past what fits refused.
+16:15: error: 'n_i16_i8' is an i8, and this is an i16, which may not fit; keep it in an i16, or write `as i8` for its low 8 bits
+17:15: error: 'n_i16_u8' is a u8, and this is an i16, which may not fit; keep it in an i16, or write `as u8` for its low 8 bits
+18:15: error: 'n_u16_i8' is an i8, and this is a u16, which may not fit; keep it in a u16, or write `as i8` for its low 8 bits
+19:15: error: 'n_u16_u8' is a u8, and this is a u16, which may not fit; keep it in a u16, or write `as u8` for its low 8 bits
+20:15: error: 'n_int_i8' is an i8, and this is an int, which may not fit; keep it in an int, or write `as i8` for its low 8 bits
+21:15: error: 'n_int_u8' is a u8, and this is an int, which may not fit; keep it in an int, or write `as u8` for its low 8 bits
+22:17: error: 'n_int_i16' is an i16, and this is an int, which may not fit; keep it in an int, or write `as i16` for its low 16 bits
+23:17: error: 'n_int_u16' is a u16, and this is an int, which may not fit; keep it in an int, or write `as u16` for its low 16 bits
+24:15: error: 'n_u32_i8' is an i8, and this is a u32, which may not fit; keep it in a u32, or write `as i8` for its low 8 bits
+25:15: error: 'n_u32_u8' is a u8, and this is a u32, which may not fit; keep it in a u32, or write `as u8` for its low 8 bits
+26:17: error: 'n_u32_i16' is an i16, and this is a u32, which may not fit; keep it in a u32, or write `as i16` for its low 16 bits
+27:17: error: 'n_u32_u16' is a u16, and this is a u32, which may not fit; keep it in a u32, or write `as u16` for its low 16 bits
+28:15: error: 'n_i64_i8' is an i8, and this is an i64, which may not fit; keep it in an i64, or write `as i8` for its low 8 bits
+29:15: error: 'n_i64_u8' is a u8, and this is an i64, which may not fit; keep it in an i64, or write `as u8` for its low 8 bits
+30:17: error: 'n_i64_i16' is an i16, and this is an i64, which may not fit; keep it in an i64, or write `as i16` for its low 16 bits
+31:17: error: 'n_i64_u16' is a u16, and this is an i64, which may not fit; keep it in an i64, or write `as u16` for its low 16 bits
+32:17: error: 'n_i64_int' is an int, and this is an i64, which may not fit; keep it in an i64, or write `as int` for its low 32 bits
+33:17: error: 'n_i64_u32' is a u32, and this is an i64, which may not fit; keep it in an i64, or write `as u32` for its low 32 bits
+34:15: error: 'n_u64_i8' is an i8, and this is a u64, which may not fit; keep it in a u64, or write `as i8` for its low 8 bits
+35:15: error: 'n_u64_u8' is a u8, and this is a u64, which may not fit; keep it in a u64, or write `as u8` for its low 8 bits
+36:17: error: 'n_u64_i16' is an i16, and this is a u64, which may not fit; keep it in a u64, or write `as i16` for its low 16 bits
+37:17: error: 'n_u64_u16' is a u16, and this is a u64, which may not fit; keep it in a u64, or write `as u16` for its low 16 bits
+38:17: error: 'n_u64_int' is an int, and this is a u64, which may not fit; keep it in a u64, or write `as int` for its low 32 bits
+39:17: error: 'n_u64_u32' is a u32, and this is a u64, which may not fit; keep it in a u64, or write `as u32` for its low 32 bits
+40:17: error: 'n_int_chr' is a chr, and this is an int, which may not fit; keep it in an int, or write `as chr` for its low 8 bits
+41:17: error: 'n_u16_chr' is a chr, and this is a u16, which may not fit; keep it in a u16, or write `as chr` for its low 8 bits
+43:16: error: 128 doesn't fit an i8, which holds -128 to 127; for its low 8 bits, write `as i8`
+44:18: error: -129 doesn't fit an i8, which holds -128 to 127; for its low 8 bits, write `as i8`
+45:16: error: 256 doesn't fit a u8, which holds 0 to 255; for its low 8 bits, write `as u8`
+46:18: error: -1 doesn't fit a u8, which holds 0 to 255; for its low 8 bits, write `as u8`
+47:18: error: 32768 doesn't fit an i16, which holds -32768 to 32767; for its low 16 bits, write `as i16`
+48:20: error: -32769 doesn't fit an i16, which holds -32768 to 32767; for its low 16 bits, write `as i16`
+49:18: error: 65536 doesn't fit a u16, which holds 0 to 65535; for its low 16 bits, write `as u16`
+50:20: error: -1 doesn't fit a u16, which holds 0 to 65535; for its low 16 bits, write `as u16`
+51:18: error: 'k_int_over' is an int, and 2147483648 is too big for one; write `as int` for the same bits, or take a u32
+52:20: error: 'k_int_under' is an int, and this is an i64, which may not fit; keep it in an i64, or write `as int` for its low 32 bits
+53:18: error: 4294967296 doesn't fit a u32, which holds 0 to 4294967295; for its low 32 bits, write `as u32`
+54:20: error: 'k_u32_under' is a u32, and -1 can't be one; write `as u32` for the same bits, or take an int
+55:18: error: 9223372036854775808 doesn't fit an i64, which holds -9223372036854775808 to 9223372036854775807; for its low 64 bits, write `as i64`
+56:20: error: -1 doesn't fit a u64, which holds 0 to 18446744073709551615; for its low 64 bits, write `as u64`
+59:12: error: 'x_and' is a u8, and this is a u32, which may not fit; keep it in a u32, or write `as u8` for its low 8 bits
+60:14: error: 'x_shift' is a u8, and this is a u32, which may not fit; keep it in a u32, or write `as u8` for its low 8 bits
+61:21: error: 'x_shift_signed' is an i8, and this is an int, which may not fit; keep it in an int, or write `as i8` for its low 8 bits
+62:12: error: 'x_rem' is a u8, and this is an int, which may not fit; keep it in an int, or write `as u8` for its low 8 bits
+63:12: error: 'x_mul' is a u8, and this is an int, which may not fit; keep it in an int, or write `as u8` for its low 8 bits
+64:13: error: 'x_sum' is a u16, and this is an int, which may not fit; keep it in an int, or write `as u16` for its low 16 bits
+65:18: error: 'x_wide_and' is an int, and this is an i64, which may not fit; keep it in an i64, or write `as int` for its low 32 bits
+67:5: error: 'x_answer' is a u8, and this is an int, which may not fit; keep it in an int, or write `as u8` for its low 8 bits

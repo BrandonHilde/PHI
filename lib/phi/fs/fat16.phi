@@ -434,7 +434,7 @@ phi.Fat:Kernel
 					first is cluster;
 				;;
 				else
-					fat_table:previous is cluster;
+					fat_table:previous is cluster as u16;
 				;;
 				previous is cluster;
 
@@ -469,7 +469,7 @@ phi.Fat:Kernel
 				e:0.attributes is ATTR_ARCHIVE;
 				call Stamp: e true;
 			;;
-			e:0.cluster is first;
+			e:0.cluster is first as u16;
 			e:0.size is length;
 			call Stamp: e false;
 			call ok is Disk.Write: slotSector 1 sector_buffer;
@@ -552,7 +552,7 @@ phi.Fat:Kernel
 					first is cluster;
 				;;
 				else
-					fat_table:previous is cluster;
+					fat_table:previous is cluster as u16;
 				;;
 				if first_new is 0
 					first_new is cluster;
@@ -590,7 +590,7 @@ phi.Fat:Kernel
 		# last, the size: until this is written, the file is as it was
 		call ok is Disk.Read: slotSector 1 sector_buffer;
 		ptr<DirEntry> e: sector_buffer + slotIndex * 32;
-		e:0.cluster is first;
+		e:0.cluster is first as u16;
 		e:0.size is size + length;
 		call Stamp: e false;
 		if ok
@@ -810,7 +810,7 @@ phi.Fat:Kernel
 		# a folder that moved has a new parent for its '..'
 		if (moving.attributes & ATTR_DIRECTORY) is not 0 and (ReadCluster: moving.cluster)
 			ptr<DirEntry> dotdot: cluster_buffer + 32;
-			dotdot:0.cluster is new_parent;
+			dotdot:0.cluster is new_parent as u16;
 			return (Disk.Write: (ClusterSector: moving.cluster) sectors_per_cluster cluster_buffer);
 		;;
 	[end: true]
@@ -858,7 +858,7 @@ phi.Fat:Kernel
 			e:0.name:c is name:c;
 		;;
 		e:0.attributes is attributes;
-		e:0.cluster is cluster;
+		e:0.cluster is cluster as u16;
 		call Stamp: e true;
 	[end]
 
@@ -884,8 +884,8 @@ phi.Fat:Kernel
 		if month <= 2
 			year++;
 		;;
-		u16 date: ((year - 1980) << 9) | (month << 5) | day;
-		u16 time: ((seconds / 3600) << 11) | ((seconds / 60 % 60) << 5) | (seconds % 60 / 2);
+		u16 date: (((year - 1980) << 9) | (month << 5) | day) as u16;
+		u16 time: (((seconds / 3600) << 11) | ((seconds / 60 % 60) << 5) | (seconds % 60 / 2)) as u16;
 		e:0.write_date is date;
 		e:0.write_time is time;
 		e:0.access_date is date;
@@ -968,7 +968,7 @@ phi.Fat:Kernel
 		while part:length is not 0 and part:length is not '/'
 			u8 c: part:length;
 			if c >= 'a' and c <= 'z'
-				c is c - 32;                     # names are stored in capitals
+				c is (c - 32) as u8;                     # names are stored in capitals
 			;;
 			if c is '.'
 				if inExtension or nameLength is 0

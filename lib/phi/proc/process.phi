@@ -263,7 +263,7 @@ phi.Process:Kernel
 					while copied < NAME_SIZE - 1 and path:(nameStart + copied) is not 0
 						u8 c: path:(nameStart + copied);
 						if c >= 'a' and c <= 'z'
-							c is c - 32;                  # file names are capitals on FAT16
+							c is (c - 32) as u8;                  # file names are capitals on FAT16
 						;;
 						process_names:(pid * NAME_SIZE + copied) is c;
 						copied++;

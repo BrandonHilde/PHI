@@ -1440,7 +1440,34 @@ and written up. Libraries count warnings as bugs, so nothing is left behind.
 - The file calls: `int size: (OS.FileSize: path);` refused with its message; `i64` sizes of a
   file over 2 GB right on each system.
 
-Not started.
+**Built** (on `phi-1.2`, 2026-12-07; not yet pushed):
+
+- The rule in `Binder.ConvertChecked`, with what the compiler can see fits (`ValueRange`: a
+  number written in place, masks, shifts, remainders, divisions, sums and products whose range
+  fits, a counted loop's counter). Results of `i64` and `u64` methods are held to it too, and a
+  call's answer (`call x is Name;`, `if call x is Name throws err`) goes in by it: in 1.1 that
+  went in unchecked.
+- The check made as it runs, for every width, in all three generators (the 32-bit x86 one,
+  the IR's 64-bit x86 and ARM ones). 16-bit code (a boot sector) has no errors, so no checks,
+  as in 1.1.
+- Tests: `number_conversions` (kernel and program: every pair the rule lets in, every place a
+  value goes, `unsafe`), `number_conversion_fits` (what's seen to fit, and its values), and
+  `number_conversion_errors` (what's refused); the expected output of the first two is worked out
+  by `tools/widths/conversions.py`, not taken from a run. The number fuzzer makes conversions
+  without `as` too.
+- Every line the rule refuses was looked at: 146 in PHI's library, 2 more once call answers
+  were in it, about 30 in its tests and samples, 28 in the 9 libraries (PHI-Code-Library
+  `phi-1.2`, local) and 2 in PHI OS (`phi-1.2`, local). Each was a cut on purpose (bytes of a
+  number, a pixel, a lower-cased letter, a clamped sample) and says `as` now; none was a bug.
+- Found on the way, written up in PHI-Code-Library `docs/phi-notes.md` for the user: `int -
+  u32` is a `u32`'s sum, so `0 - 2147483649` is 2147483647 even in an `i64`.
+- The reference, the C programmers' guide and `docs/releases/1.2.0.md` (a draft) say the rule.
+
+Possible later: a generic method that gives back its type's value (`Largest<u8>`) gives it as an
+`int`, so keeping it in a `u8` says `as Item`; the compiler could know the range of what such a
+method gives back from its returns, and let it in.
+
+Still to do: the full test suite on every system, the fuzzers, and the file calls and FAT32.
 
 ## Later
 

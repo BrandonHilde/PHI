@@ -225,7 +225,7 @@ struct.TextField
 				text:i is text:(i - 1);
 				i--;
 			;;
-			text:cursor is k;
+			text:cursor is k as chr;
 			len++;
 			cursor++;
 			anchor is cursor;

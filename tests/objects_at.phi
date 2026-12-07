@@ -15,7 +15,7 @@ phi.ObjectsAt:Library
 	debug 'screen holds ' screen:0 ' ' screen:1 '\n';
 
 	new Cell next at 0xB8002;
-	next.letter is corner.letter + 1;
+	next.letter is (corner.letter + 1) as u8;
 	call Show: next;
 	debug 'size of a cell: ' (sizeof corner) '\n';
 

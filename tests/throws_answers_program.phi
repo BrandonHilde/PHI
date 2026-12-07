@@ -81,11 +81,7 @@ phi.ThrowsAnswersProgram:Program
 		log 'made ' made '\n';
 	;;
 
-	log '--- a narrower target still has its answer tested whole\n';
-	u8 small: 9;
-	if call small is Size: 'C.TXT' throws err
-		log 'caught: ' err.text ', small ' small '\n';
-	;;
+	# (a narrower target, u8 small, is refused when building: number_conversion_errors)
 
 	log '--- a pointer of 0\n';
 	ptr<u8> found: 'x';
