@@ -1298,22 +1298,24 @@ grow only that far.
 3. The allocation table not kept whole in memory: on a big disk it's megabytes (8 GB in 4 KB
    clusters is 8 MB of table), so it's read and written a part at a time, with the free
    clusters found from the FSInfo sector rather than by reading all of it.
-4. `phi build` making a FAT32 partition when asked, and a kept disk of either kind read
+4. `phi build` making a FAT32 partition above 2047 MB, and a kept disk of either kind read
    unchanged.
 5. Tests in the combined suite: a FAT32 image made by `phi build` and one made elsewhere
    (mtools, Windows), read and written; a FAT16 disk still working.
 
-**To settle before building** (the user's to decide):
+**Settled** (2026-12-06, the user taking the recommendations):
 
-- Whether `phi build` makes FAT32 by default, from some size up, or only when asked; and how
-  the size is given.
-- Whether long file names (VFAT) come with it or stay a separate item: FAT32 doesn't need
-  them, but a disk from Windows has them.
-- Files over 2 GB: FAT32 allows up to 4 GB less a byte, and `FileInfo.size` is a `u32`
-  already, but `OS.FileSize` and `OS.ReadFileAt` stop at 2 GB.
-- Whether FAT16 support stays as it is, or the driver becomes one for both.
-- How it stands beside the file system that survives a crash (`FuturePlan.md`), which would
-  take FAT's place for PHI OS later.
+- `phi build --disk-mb` chooses: up to 2047 MB is FAT16 exactly as now (so every build that
+  works today gives the same disk), above 2047 MB is FAT32. No switch of its own.
+- Long file names (VFAT) aren't part of it. A disk from Windows is still read by its 8.3
+  names. Long names would be an item of their own, only if the user adds one.
+- Files over 2 GB: a stream (`fs.stream`) reads a file to its end, up to FAT32's 4 GB less a
+  byte. `OS.FileSize` and `OS.ReadFileAt` stay at 2 GB, as they are, so programs' calls don't
+  change; the reference says so.
+- One driver for both kinds, reading which it is from the disk. `use fs.fat16;` and `Fat`
+  stay the names, so a 1.1 program builds unchanged.
+- It doesn't wait for the file system that survives a crash (`FuturePlan.md`), and nothing in
+  it is built to be kept by that one.
 
 Not started.
 
