@@ -1300,8 +1300,11 @@ grow only that far.
    clusters found from the FSInfo sector rather than by reading all of it.
 4. `phi build` making a FAT32 partition above 2047 MB, and a kept disk of either kind read
    unchanged.
-5. Tests in the combined suite: a FAT32 image made by `phi build` and one made elsewhere
-   (mtools, Windows), read and written; a FAT16 disk still working.
+5. The file calls taking and giving `i64` sizes and offsets (below), in the kernel's, PHI OS
+   programs' and the other systems' `OS` calls, and the reference updated.
+6. Tests in the combined suite: a FAT32 image made by `phi build` and one made elsewhere
+   (mtools, Windows), read and written; a file grown to the limit and a write past it
+   failing; a FAT16 disk still working; a file over 2 GB on each other system.
 
 **Settled** (2026-12-06, the user taking the recommendations):
 
@@ -1309,13 +1312,22 @@ grow only that far.
   works today gives the same disk), above 2047 MB is FAT32. No switch of its own.
 - Long file names (VFAT) aren't part of it. A disk from Windows is still read by its 8.3
   names. Long names would be an item of their own, only if the user adds one.
-- Files over 2 GB: a stream (`fs.stream`) reads a file to its end, up to FAT32's 4 GB less a
-  byte. `OS.FileSize` and `OS.ReadFileAt` stay at 2 GB, as they are, so programs' calls don't
-  change; the reference says so.
+- Reading and writing aren't limited by PHI's calls (the user, 2026-12-06): a file is as big
+  as the file system lets it be, and the same calls work on either kind. `OS.FileSize`,
+  `OS.ReadFileAt` and `Fat`'s `FileSize` and `ReadAt` give and take sizes and offsets as
+  `i64`, on every system (on Windows, macOS and Linux they stop at 2 GB today too, as an
+  `int`). A write that would take a file past what its file system allows (4 GB less a byte
+  on FAT32; on FAT16 the disk runs out first) fails as a full disk does, with the call's
+  failure value, and leaves the file as it was.
 - One driver for both kinds, reading which it is from the disk. `use fs.fat16;` and `Fat`
   stay the names, so a 1.1 program builds unchanged.
 - It doesn't wait for the file system that survives a crash (`FuturePlan.md`), and nothing in
   it is built to be kept by that one.
+
+**Still to settle:** a 1.1 program that keeps a size in an `int` (`int size: OS.FileSize:
+path;`) doesn't build once the call gives an `i64`, since PHI narrows only with `as`. Either
+the same names change and such a program is fixed by writing `i64`, or new 64-bit calls are
+added beside the old ones.
 
 Not started.
 
