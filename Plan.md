@@ -1326,8 +1326,8 @@ grow only that far.
   Go's, Java's and C#'s are, so -1 can say "not there" and a subtraction can't wrap round). A
   count of bytes in one read or write stays 32 bits, as it's the room of a buffer. A negative
   offset is refused. Inside a 32-bit kernel positions stay `u32`, which FAT32 never passes.
-  A 1.1 program that keeps a size in an `int` still builds, with a warning: see
-  [Whole numbers into other whole-number types](#whole-numbers-into-other-whole-number-types).
+  A 1.1 program that keeps a size in an `int` doesn't build, and the error says to take an
+  `i64`: see [Whole numbers](#whole-numbers-a-number-never-changes-on-its-way-into-another-type).
   (Tried with 1.1: an `i64` into a `u64` builds already, so `u64 where: (Stream.Position: s);`
   is unchanged.)
 - `OS.ReadFile`, `OS.ReadFileAt` and `OS.FileSize` work through `Stream` underneath (the user,
@@ -1347,6 +1347,15 @@ grow only that far.
   so it can't fail for want of one as it never could before.
 - `Stream.Open` takes `http://` and `https://`. `OS.ReadFile` and the others stay
   files only, so a program given a path never fetches from the web without meaning to.
+- What a program asks the kernel for is checked by the kernel itself before it's used: an
+  offset that's negative or past what the file system can hold gets -1, never an error that
+  stops PHI OS. Tested: a program asking for an offset of 5,000,000,000 gets -1 and the kernel
+  runs on.
+- The driver trusts nothing on the disk (a FAT32 disk may come from anywhere): a chain of
+  clusters that loops, a cluster past the end, a file's size bigger than its chain, a root
+  folder's cluster out of range, sums of cluster and sector numbers that would wrap; FSInfo's
+  free count is only a hint. Each is refused without hanging, and FAT16's driver is looked at
+  for the same. Tested with crafted images.
 - 32-bit Windows and Linux programs need those systems' 64-bit file calls
   (`SetFilePointerEx`; `_llseek`, `fstat64`).
 - Files of gigabytes for the tests: a sparse file made by the test's helper on Windows, macOS
@@ -1356,83 +1365,80 @@ grow only that far.
 
 Not started.
 
-### Whole numbers into other whole-number types
+### Whole numbers: a number never changes on its way into another type
 
-Asked for by the user, 2026-12-06, so a 1.1 program that keeps a file's size in an `int`
-(`int size: (OS.FileSize: path);`) still builds when the call gives an `i64`, without its
-being unsafe. The user asked for tests that try the conversions.
+Settled 2026-12-06, under the user's guidance: "many advanced languages like C# have already
+solved the problems you face. I want you to make choices that are best for the user. the user
+should not have to know what goes on under the hood. the user should be able to trust the
+language they are piloting." This replaces the plan of earlier that day (a 64-bit number going
+into an `int` without `as`, checked as it runs, with a warning).
 
 **What there is in 1.1, tried with the release (macOS):**
 
-- `u32` to `int` and `int` (`i16`, `i8`) to `u32` are made without `as`, safely (`ConvertChecked`
-  in `Binder.cs`, used for declarations, assignments, fields, elements, results, arguments and
-  `sys` calls): what's known to fit (a constant, a length, a mask, a shift) is converted
-  without a check; a constant that can't is an error when building; anything else is checked
-  as it runs, and one that doesn't fit stops the program with `a u32 of 2 billion or more
-  can't be an int ('x') on line 22 in c.phi` (`ErrorKind.CONVERT`), which `if call ... throws`
-  catches.
-- A narrower type (`i64` to `int`, `int` to `u8`) is refused when building: `'size' is an int,
-  and this is an i64, which may not fit; write as int to keep its low 32 bits`.
-- 64-bit sign changes aren't checked at all, though the reference says a number that would
-  come out as a different number is an error: an `i64` or `int` of -1 into a `u64` gives
-  18446744073709551615, a `u64` of 10^19 into an `i64` gives -8446744073709551616 (written up
-  in PHI-Code-Library `docs/phi-notes.md`, 2026-12-06).
-- The check made when the program runs is for 32-bit numbers only (`CheckedNumberExpr`; the
-  x86 generator's `EmitNumberCheck` works in `eax`).
+- `int` and `u32` into `u8`, `i8`, `u16`, `i16` and `chr`, and the 8- and 16-bit types into
+  each other, are made without `as` and without a word, keeping the low bits: 70000 into a `u8`
+  is 112, -1 is 255, `u8` 200 into an `i8` is -56, `u16` 40000 into an `i16` is -25536. Only a
+  number written in place that can't fit is an error (`u8 small: 300;`).
+- `u32` into `int`, and a negative `int`, `i16` or `i8` into a `u32`, are checked as the program
+  runs (`ErrorKind.CONVERT`), even inside `unsafe`.
+- An `i64` or `u64` into anything narrower is an error when building, unless written with `as`.
+- 64-bit sign changes aren't checked at all: an `i64` or `int` of -1 into a `u64` is
+  18446744073709551615, a `u64` of 10^19 into an `i64` is -8446744073709551616 (PHI-Code-Library
+  `docs/phi-notes.md`, 2026-12-06).
+- Counted with a scratch compiler on copies of the 9 libraries (with the parts of PHI's library
+  they use): 128 places cut a number without `as` (69 `u32` to `u8`, 28 `int` to `u8`, 22 `int`
+  to `u16`, 9 `u32` to `u16`). About 50 always fit (a mask, `>> 24`, two `u16` flags put
+  together); most of the rest split a number into bytes on purpose (SHA-256, TLS, the random
+  numbers' pool).
 
-**What it is:**
+**The rule** (C#'s, with PHI's checked sign changes kept):
 
-1. One rule for every whole-number type (`i8` to `i64`, `u8` to `u64`; `chr` as a `u8`): a
-   value goes into any of them without `as`, as `u32` and `int` do now: converted when it's
-   known to fit, an error when building when a constant can't, checked as it runs otherwise.
-   Never cut to its low bits and never clamped (a size of 3 GB into an `int` is an error, not
-   a wrong number and not 2 GB).
-2. Not for anything else: a float into a whole number (its fraction would go without a word),
-   a pointer, a `bln` still need `as` or are refused, as now.
-3. A warning where the type is narrower (what's refused in 1.1): `'size' is an int, and this
-   is an i64: it's checked when it runs; write i64 to keep any size, or "as int" for its low
-   32 bits`. Writing the matching type takes it away. Same-width changes (`u32` and `int`) stay
-   without one, as now.
-4. `as` stays as it is: the same bits, no check, no warning.
-5. The 64-bit sign changes checked, as the reference already says (into a `u64` from a
-   negative number; into an `i64` from a `u64` of 2^63 or more). A program that's right today
-   gives the same results; one that relied on the wrapping gets the error.
-6. The check made as it runs, for 64-bit numbers: in the x86 generator (a 64-bit value in two
-   registers, for kernels, PHI OS programs and 32-bit Windows and Linux) and in the IR (macOS,
-   64-bit Linux and Windows). What the compiler can prove fits (`FitsAnInt`, `NeverNegative`)
-   is widened to 64-bit sources, so a check is left only where it's needed. Code in `unsafe`
-   is checked too, as `u32` into `int` is in 1.1 (tried: `unsafe` leaves out indexes' checks,
-   not this one).
-7. The reference (language.md: numbers, errors and `as`), patterns.md and
-   phi-for-c-programmers.md say the rule, and the release notes say which 1.1 lines now build
-   with a warning.
+1. Without `as`, a number goes into another whole-number type when every value it can have
+   fits: a wider type (`u8` into `int`, `u32` into `i64`), a number written in place that fits,
+   or what the compiler can see fits (a mask with a number written in place, `& 255` into a
+   `u8`; a shift that leaves few enough bits, a `u32 >> 24` into a `u8`; a remainder by a
+   small number). What it sees only ever takes an error away; it never changes a value.
+2. Into a narrower type, anything else is an error when building, saying both ways out:
+   `'b' is a u8, and this is an int, which may not fit; take an int, or write "as u8" for its
+   low 8 bits`. As C#'s CS0266. This is new for `int` and `u32` into the 8- and 16-bit types and
+   for the 8- and 16-bit types into each other; 64-bit into 32 is as 1.1 has it.
+3. A change of sign only (the same width or wider: `u32` and `int`, `u64` and `i64`, `int` into
+   `u64`, `i8` into `u8`) is checked as the program runs, as `u32` and `int` are in 1.1: the
+   value goes in unchanged, or it's an error that `if call ... throws` catches. Never another
+   number. This closes the 64-bit gap. (C# asks for a cast here, which then wraps without a
+   word; PHI's check is the safer of the two, and code that mixes `u32` and `int` is common.)
+4. `as` is the low bits on purpose: no check and no error, anywhere.
+5. `unsafe` leaves out these checks made as the program runs, as it does indexes' and refs':
+   in an `unsafe` block a sign change keeps the same bits. (1.1 checks `u32` into `int` even
+   there.) Errors when building are the same in or out of `unsafe`.
+6. What this does to a 1.1 program is an error when building, never a different result when it
+   runs: each line is named, with the fix. `int size: (OS.FileSize: path);` is one: the error
+   says to take an `i64`. The release notes list what 1.2 refuses.
+
+**The code PHI has itself** (`lib/`, `tests/`, `samples/`, `docs/examples/`, `vendor/`, the 9
+libraries, PHI OS): every line the rule refuses is looked at, not only given `as`. A deliberate
+cut gets `as`; one that's a bug (a value that can be too big for the type it goes into) is fixed
+and written up. Libraries count warnings as bugs, so nothing is left behind.
 
 **Tests** (in `tests/`, which `phi test` runs together):
 
-- `tools/widths/gen.py` makes a new pair, `tests/number_conversions.phi` and
-  `number_conversions_program.phi`: every whole-number type into every other without `as`
-  (8 × 8, and `chr`), at each type's edges (0, 1, -1, -2, the least and greatest of the type,
-  one past each in the type converted to), through a declaration, an assignment, a parameter,
-  a result, a struct's field, an array's element and a method value. Each line prints the
-  value, or the error caught by `if call ... throws` (its kind, line and text). As with
-  `number_widths`, the `.expected` is a run's output, kept once every system and both code
-  generators agree.
-- The same with the values written in place: what fits builds without a warning, what can't
-  is an error when building (added to `number_fit_errors`).
-- Warnings: a test of `.errors` form listing each narrower conversion's warning, and none for
-  a matching type, a same-width one or one the compiler proves fits.
-- `numbers_checked` and `kernel32_numbers_checked` get the 64-bit cases (a PHI OS kernel stops
-  with the message; a program ends with -1).
-- What the compiler proves fits, tried both ways: the same value through a mask (no check
-  made, seen in the code) and through a variable (checked).
-- `phi fuzz numbers` gives implicit conversions as well as `as`, run on macOS, Windows and both
-  Linuxes with the optimiser on and off (`PHI_OPT_OFF=all`), and on a 32-bit kernel.
-- The file calls' own: `int size: (OS.FileSize: path);` on a file under 2 GB (the size), and on
-  one over (the `CONVERT` error, caught), on each system.
-
-**Settled** (2026-12-06, the user taking the recommendation): the narrower-type warning stays
-for good. The conversion is safe (checked, never cut), as `u32` into `int` is without a word,
-and making it an error later would break 1.x programs again, which is what it's for.
+- `tools/widths/gen.py` makes `tests/number_conversions.phi` and
+  `number_conversions_program.phi`: every whole-number type into every other (and `chr`) where
+  the rule lets it in without `as`, at each type's edges (0, 1, -1, -2, the least and greatest,
+  one past each in the type it goes into), through a declaration, an assignment, a parameter, a
+  result, a struct's field, an array's element and a method value. Each line prints the value or
+  the error caught (its kind, line and text). The `.expected` is a run's output, kept once every
+  system and both code generators agree.
+- The same pairs with `as` (the low bits) and inside `unsafe` (the same bits, no error).
+- Errors when building (`.errors` tests): each narrowing pair refused, with its message; none
+  for a wider type, a number written in place that fits, or what the compiler can see fits
+  (each kind of mask, shift and remainder, and one just too big for each).
+- `numbers_checked` and `kernel32_numbers_checked` get the 64-bit sign changes (a PHI OS kernel
+  stops with the message; a program ends with -1).
+- `phi fuzz numbers` makes conversions without `as` as well, on macOS, Windows and both Linuxes,
+  with the optimiser on and off (`PHI_OPT_OFF=all`), and on a 32-bit kernel.
+- The file calls: `int size: (OS.FileSize: path);` refused with its message; `i64` sizes of a
+  file over 2 GB right on each system.
 
 Not started.
 
