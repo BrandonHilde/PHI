@@ -1,0 +1,55 @@
+# What kernel32_fat_crafted and kernel32_fat32_crafted do: a file's chain of clusters made wrong
+# where it's kept (as a disk from anywhere may have it), and each call that walks it ending: a
+# chain that comes round to itself, and one that names a cluster past the disk's end.
+use fs.fat16;
+
+phi.CraftedFat:Library
+{
+	[Run]
+		ptr<u8> data: new u8[10000];
+		while int i: 0; i < 10000; i++;
+			data:i is (i % 251) as u8;
+		;;
+		u32 spare: (Fat.FreeClusters);
+		debug 'written: ' (Fat.WriteFile: 'LOOP.DAT' data 10000) '\n';
+		u32 first: (Clusters: 'LOOP.DAT');
+
+		# its last cluster's next is its first: a chain that comes round to itself
+		u32 last: first;
+		while (Fat.Next: last) < Fat.chain_end
+			last is (Fat.Next: last);
+		;;
+		call Fat.SetNext: last first;
+		debug 'saved: ' (Fat.SaveFat) '\n';
+		debug 'read: ' (Fat.ReadFile: 'LOOP.DAT' data 10000) '\n';
+		debug 'added to: ' (Fat.Append: 'LOOP.DAT' 'more' 4) ' ' (Fat.FileSize: 'LOOP.DAT') '\n';
+		debug 'deleted: ' (Fat.Delete: 'LOOP.DAT') '\n';
+		debug 'free clusters counted: ' ((Fat.FreeClusters) <= spare) '\n';
+
+		# one whose next is past the disk's last cluster
+		debug 'written again: ' (Fat.WriteFile: 'FAR.DAT' data 10000) '\n';
+		call Fat.SetNext: (Clusters: 'FAR.DAT') Fat.cluster_count + 100;
+		debug 'saved: ' (Fat.SaveFat) '\n';
+		debug 'read only up to where its chain was cut: ' ((Fat.ReadFile: 'FAR.DAT' data 10000) < 10000) '\n';
+		debug 'deleted: ' (Fat.Delete: 'FAR.DAT') '\n';
+		debug 'still works: ' (Fat.WriteFile: 'OK.TXT' 'fine' 4) ' ' (Fat.FileSize: 'OK.TXT') '\n';
+
+		# a file at FAT's most (its size set where it's kept): what would take it past 4 GB less
+		# a byte isn't added, as a full disk's wouldn't be, and it stays as it was
+		debug 'near the most: ' (Fat.WriteFile: 'MOST.DAT' 'abc' 3) ' ' (SetSize: 'MOST.DAT' 0xFFFFFFF0) ' ' (Fat.FileSize: 'MOST.DAT') '\n';
+		debug 'past it: ' (Fat.Append: 'MOST.DAT' data 100) ' ' (Fat.FileSize: 'MOST.DAT') '\n';
+		debug 'its size put back, and deleted: ' (SetSize: 'MOST.DAT' 3) ' ' (Fat.Delete: 'MOST.DAT') '\n';
+	[end]
+
+	# a file's size, written into its entry where it's kept
+	[SetSize: ptr<u8> path: 0; u32 size: 0;]
+		if not (Fat.Resolve: path) or not (Disk.Read: Fat.found_sector 1 Fat.sector_buffer) return false;
+		ptr<DirEntry> e: Fat.sector_buffer + Fat.found_index * 32;
+		e.size is size;
+	[end: (Disk.Write: Fat.found_sector 1 Fat.sector_buffer)]
+
+	# a file's first cluster
+	[Clusters: ptr<u8> path: 0;]
+		bln there: (Fat.Resolve: path);
+	[end: (Fat.EntryCluster: addr Fat.found)]
+}

@@ -1,10 +1,11 @@
-# FAT16 file system, written in PHI (32-bit kernels).
+# FAT16 and FAT32 file systems, written in PHI (32-bit kernels): the disk says which it is, and
+# the calls are the same for both (FAT32 is phi build --disk-mb past 2047, or a disk made elsewhere).
 #
 #   use fs.fat16;
 #   ptr<u8> buffer: new u8[4096];
 #   int size: 0;
 #   call size is Fat.ReadFile: 'README.TXT' buffer 4096;     # -1 if it isn't there
-#   call size is Fat.ReadAt: 'SONG.WAV' 8192 buffer 4096;    # from 8192 bytes in
+#   call size is Fat.ReadAt: 'SONG.WAV' 8192 buffer 4096;    # from 8192 bytes in (an i64)
 #   call ok is Fat.WriteFile: 'DOCS/NOTES.TXT' text length;  # creates or replaces
 #   call ok is Fat.Append: 'GAME.LOG' text length;           # adds to the end (or creates)
 #   call ok is Fat.Delete: 'OLD.TXT';
@@ -24,7 +25,12 @@
 # they're written. `phi build` fills the
 # disk from the program's NAME.rootfs/ (or rootfs/) folder.
 #
-# The whole FAT is kept in memory and written back after every change.
+# FAT16's whole table is kept in memory and written back after every change; FAT32's (which
+# can be megabytes) a sector at a time, each written back to every copy once it's changed. A
+# file is under 4 GB, as FAT's sizes are 32 bits: an Append past that fails as a full disk does.
+# Nothing on the disk is taken on trust: a chain of clusters that comes round to itself, or
+# names a cluster past the disk's end, ends there, and a boot sector whose numbers don't fit
+# the disk isn't mounted.
 #
 # The file system has a lock of its own (proc.corelock): each method here takes it, so
 # one core at a time is in its code, and programs' file calls (proc.process) take it
@@ -94,8 +100,6 @@ phi.Fat:Kernel
 	const u8 ATTR_ARCHIVE: 0x20;
 	const u8 ATTR_LONG_NAME: 0x0F;
 	const u8 ENTRY_DELETED: 0xE5;
-	const u16 CHAIN_END: 0xFFF8;        # this and above: the last cluster of a file
-	const u16 CHAIN_LAST: 0xFFFF;
 
 	CoreLock guard;                       # the file system's lock
 	bln mounted: false;
@@ -108,6 +112,19 @@ phi.Fat:Kernel
 	u32 root_sectors: 0;
 	u32 data_start: 0;
 	u32 cluster_count: 0;
+
+	# FAT32 (as the disk says, by how many clusters it has): its root folder is a chain of clusters
+	# from root_cluster, and its table isn't kept whole (a sector of it at a time, in fat_cache)
+	bln fat32: false;
+	u32 chain_end: 0xFFF8;              # this and above: the last cluster of a file (0x0FFFFFF8 on FAT32)
+	u32 chain_last: 0xFFFF;             # what's written for it
+	u32 root_cluster: 0;
+	u32 fsinfo_sector: 0;               # FAT32's FSInfo: free clusters and where to look (only hints)
+	bln fsinfo_said: false;             # its count has been made "unknown", as the table changes
+	u32 next_free: 2;                   # where FindFreeCluster looks first
+	ptr<u8> fat_cache: 0;
+	u32 cached_sector: 0xFFFFFFFF;      # which sector of the table fat_cache holds
+	bln cache_dirty: false;
 
 	ptr<u16> fat_table: 0;
 	ptr<u8> sector_buffer: 0;
@@ -137,6 +154,10 @@ phi.Fat:Kernel
 				cluster_bytes is sectors_per_cluster * 512;
 				fat_start is boot:0.reserved_sectors;
 				fat_sectors is boot:0.sectors_per_fat;
+				ptr<u32> words: sector_buffer as ptr<u32>;
+				if fat_sectors is 0
+					fat_sectors is words:9;             # FAT32's, at byte 36
+				;;
 				fat_count is boot:0.fat_count;
 				root_start is fat_start + fat_count * fat_sectors;
 				root_sectors is ((Bytes.U16: addr boot:0.root_entries) * 32 + 511) / 512;
@@ -146,13 +167,51 @@ phi.Fat:Kernel
 				if total is 0
 					total is boot:0.total_sectors32;
 				;;
-				cluster_count is (total - data_start) / sectors_per_cluster;
 
-				fat_table is new u16[fat_sectors * 256];
-				cluster_buffer is new u8[cluster_bytes];
-				mounted is true;
-				while u32 s: 0; s < fat_sectors and mounted; s++;
-					call mounted is Disk.Read: fat_start + s 1 fat_table + s * 512;
+				# what the boot sector says, if it's a FAT that fits: nothing on a disk from
+				# anywhere is taken on trust
+				bln right: (sectors_per_cluster is not 0 and (sectors_per_cluster & (sectors_per_cluster - 1)) is 0
+					and fat_count is not 0 and fat_count <= 4 and fat_sectors is not 0
+					and fat_sectors <= 0x01000000 and data_start < total and total <= Disk.partition_sectors);
+				if right
+					cluster_count is (total - data_start) / sectors_per_cluster;
+					# the kind is by how many clusters there are, as FAT itself says
+					fat32 is cluster_count >= 65525;
+					if fat32
+						chain_end is 0x0FFFFFF8;
+						chain_last is 0x0FFFFFFF;
+						root_cluster is words:11;           # at byte 44
+						fsinfo_sector is (Bytes.U16: sector_buffer + 48);
+						right is (root_sectors is 0 and fat_sectors * 128 >= cluster_count + 2
+							and root_cluster >= 2 and root_cluster < cluster_count + 2);
+						if fsinfo_sector is 0 or fsinfo_sector >= fat_start
+							fsinfo_sector is 0;
+						;;
+					;;
+					else
+						right is cluster_count >= 4085 and fat_sectors * 256 >= cluster_count + 2;
+					;;
+				;;
+
+				if right
+					cluster_buffer is new u8[cluster_bytes];
+					mounted is true;
+					if fat32
+						fat_cache is new u8[512];
+						if fsinfo_sector is not 0 and (Disk.Read: fsinfo_sector 1 sector_buffer)
+							# where to look for a free cluster first (only a hint)
+							ptr<u32> info: sector_buffer as ptr<u32>;
+							if info:0 is 0x41615252 and info:121 is 0x61417272 and info:123 >= 2 and info:123 < cluster_count + 2
+								next_free is info:123;
+							;;
+						;;
+					;;
+					else
+						fat_table is new u16[fat_sectors * 256];
+						while u32 s: 0; s < fat_sectors and mounted; s++;
+							call mounted is Disk.Read: fat_start + s 1 fat_table + s * 512;
+						;;
+					;;
 				;;
 			;;
 		;;
@@ -185,68 +244,32 @@ phi.Fat:Kernel
 		call copied is ReadAt: path 0 buffer max;
 	[end: copied]
 
-	# the same, starting offset bytes into the file (0 bytes at or past its end)
-	[ReadAt: ptr<u8> path: 0; u32 offset: 0; ptr<u8> buffer: 0; u32 max: 0;]
-		call guard.Take;
-		int result: (ReadAtLocked: path offset buffer max);
-		call guard.Give;
-	[end: result throws below 0]
-
-	# ReadAt's work, holding the file system's lock
-	[ReadAtLocked: ptr<u8> path: 0; u32 offset: 0; ptr<u8> buffer: 0; u32 max: 0;]
-		int copied: -1;
-		bln present: false;
-		call present is Resolve: path;
-		if present and (found.attributes & ATTR_DIRECTORY) is 0
-			copied is 0;
-			u32 wanted: 0;
-			if offset < found.size
-				wanted is found.size - offset;
-			;;
-			if wanted > max
-				wanted is max;
-			;;
-
-			# follow the chain to the cluster the offset is in
-			u32 cluster: found.cluster;
-			u32 skip: offset / cluster_bytes;
-			while skip > 0 and cluster >= 2 and cluster < CHAIN_END
-				cluster is fat_table:cluster;
-				skip--;
-			;;
-			u32 within: offset % cluster_bytes;
-
-			while cluster >= 2 and cluster < CHAIN_END and copied < wanted
-				bln ok: false;
-				call ok is ReadCluster: cluster;
-				u32 chunk: cluster_bytes - within;
-				if chunk > wanted - copied
-					chunk is wanted - copied;
-				;;
-				while u32 k: 0; k < chunk; k++;
-					buffer:(copied + k) is cluster_buffer:(within + k);
-				;;
-				copied++ chunk;
-				within is 0;
-				cluster is fat_table:cluster;
-			;;
+	# the same, starting offset bytes into the file (0 bytes at or past its end; -1 for an offset
+	# below 0). Read as a stream reads, through a place of its own (it takes no stream's slot),
+	# giving up the lock between clusters.
+	[ReadAt: ptr<u8> path: 0; i64 offset: 0; ptr<u8> buffer: 0; u32 max: 0;]
+		if offset < 0 return -1;
+		if offset > 0xFFFFFFFF
+			offset is 0xFFFFFFFF;               # (a file here is under 4 GB: past the end of any)
 		;;
-	[end: copied]
+		FatPlace place;
+		if not (PlaceOpen: path addr place) return -1;
+	[end: (PlaceRead: addr place offset as u32 buffer max) throws below 0]
 
-	# the file's size in bytes, or -1 if it isn't there
+	# the file's size in bytes (an i64, as every system's OS.FileSize is), or -1 if it isn't there
 	[FileSize: ptr<u8> path: 0;]
 		call guard.Take;
-		int result: (FileSizeLocked: path);
+		i64 result: (FileSizeLocked: path);
 		call guard.Give;
 	[end: result throws below 0]
 
 	# FileSize's work, holding the file system's lock
 	[FileSizeLocked: ptr<u8> path: 0;]
-		int size: -1;
+		i64 size: -1;
 		bln present: false;
 		call present is Resolve: path;
 		if present
-			size is found.size as int;
+			size is found.size;
 		;;
 	[end: size]
 
@@ -288,9 +311,9 @@ phi.Fat:Kernel
 	# known to be its own until some are freed, as they may be someone else's after that
 	[PlaceLook: ptr<FatPlace> place: 0;]
 		if not (Resolve: addr place.path) or (found.attributes & ATTR_DIRECTORY) is not 0 return false;
-		place.first is found.cluster;
+		place.first is (EntryCluster: addr found);
 		place.size is found.size;
-		place.cluster is found.cluster;
+		place.cluster is (EntryCluster: addr found);
 		place.index is 0;
 		place.frees is frees;
 	[end: true]
@@ -305,11 +328,11 @@ phi.Fat:Kernel
 			place.cluster is place.first;
 			place.index is 0;
 		;;
-		while place.index < index and place.cluster >= 2 and place.cluster < CHAIN_END
-			place.cluster is fat_table:(place.cluster);
+		while place.index < index and place.cluster >= 2 and place.cluster < chain_end
+			place.cluster is (Next: place.cluster);
 			place.index++;
 		;;
-		if place.cluster < 2 or place.cluster >= CHAIN_END return 0;
+		if place.cluster < 2 or place.cluster >= chain_end return 0;
 
 		u32 within: offset % cluster_bytes;
 		u32 chunk: cluster_bytes - within;
@@ -353,7 +376,7 @@ phi.Fat:Kernel
 		if path:0 is not 0
 			call ok is Resolve: path;
 			ok is ok and (found.attributes & ATTR_DIRECTORY) is not 0;
-			directory is found.cluster;
+			directory is (EntryCluster: addr found);
 		;;
 		if ok is false
 			count is -1;
@@ -407,7 +430,7 @@ phi.Fat:Kernel
 		u32 slotIndex: 0;
 
 		if present and (found.attributes & ATTR_DIRECTORY) is 0
-			call FreeChain: found.cluster;
+			call FreeChain: (EntryCluster: addr found);
 			slotSector is found_sector;
 			slotIndex is found_index;
 			ok is true;
@@ -429,12 +452,12 @@ phi.Fat:Kernel
 				ok is false;                  # the disk is full
 			;;
 			else
-				fat_table:cluster is CHAIN_LAST;
+				call SetNext: cluster chain_last;
 				if previous is 0
 					first is cluster;
 				;;
 				else
-					fat_table:previous is cluster as u16;
+					call SetNext: previous cluster;
 				;;
 				previous is cluster;
 
@@ -469,7 +492,7 @@ phi.Fat:Kernel
 				e:0.attributes is ATTR_ARCHIVE;
 				call Stamp: e true;
 			;;
-			e:0.cluster is first as u16;
+			call SetEntryCluster: e first;
 			e:0.size is length;
 			call Stamp: e false;
 			call ok is Disk.Write: slotSector 1 sector_buffer;
@@ -496,7 +519,9 @@ phi.Fat:Kernel
 		if (found.attributes & ATTR_DIRECTORY) is not 0 return false;
 		if length is 0 return true;
 		u32 size: found.size;
-		u32 first: found.cluster;
+		# (a file's size is 32 bits on FAT: one that would pass 4 GB less a byte fails, as a full disk does)
+		if (size as u64) + length > 0xFFFFFFFF return false;
+		u32 first: (EntryCluster: addr found);
 		u32 slotSector: found_sector;
 		u32 slotIndex: found_index;
 
@@ -506,17 +531,17 @@ phi.Fat:Kernel
 		if size > 0 and first >= 2
 			last is first;
 			u32 skip: (size - 1) / cluster_bytes;
-			while skip > 0 and last >= 2 and last < CHAIN_END
-				last is fat_table:last;
+			while skip > 0 and last >= 2 and last < chain_end      # (skip is under the disk's clusters: size is a u32)
+				last is (Next: last);
 				skip--;
 			;;
 			used is size - (size - 1) / cluster_bytes * cluster_bytes;
 		;;
 		bln fat_changed: false;
-		if last >= 2 and fat_table:last < CHAIN_END
+		if last >= 2 and (Next: last) < chain_end
 			# clusters past the end, from a stop part way through an earlier Append
-			call FreeChain: fat_table:last;
-			fat_table:last is CHAIN_LAST;
+			call FreeChain: (Next: last);
+			call SetNext: last chain_last;
 			fat_changed is true;
 		;;
 
@@ -547,12 +572,12 @@ phi.Fat:Kernel
 				ok is false;                  # the disk is full
 			;;
 			else
-				fat_table:cluster is CHAIN_LAST;
+				call SetNext: cluster chain_last;
 				if previous is 0
 					first is cluster;
 				;;
 				else
-					fat_table:previous is cluster as u16;
+					call SetNext: previous cluster;
 				;;
 				if first_new is 0
 					first_new is cluster;
@@ -580,7 +605,7 @@ phi.Fat:Kernel
 			if first_new is not 0
 				call FreeChain: first_new;
 				if last >= 2
-					fat_table:last is CHAIN_LAST;
+					call SetNext: last chain_last;
 				;;
 			;;
 			return false;
@@ -590,7 +615,7 @@ phi.Fat:Kernel
 		# last, the size: until this is written, the file is as it was
 		call ok is Disk.Read: slotSector 1 sector_buffer;
 		ptr<DirEntry> e: sector_buffer + slotIndex * 32;
-		e:0.cluster is first as u16;
+		call SetEntryCluster: e first;
 		e:0.size is size + length;
 		call Stamp: e false;
 		if ok
@@ -610,7 +635,7 @@ phi.Fat:Kernel
 		call ok is Resolve: path;
 		ok is ok and (found.attributes & ATTR_DIRECTORY) is 0;
 		if ok
-			call FreeChain: found.cluster;
+			call FreeChain: (EntryCluster: addr found);
 			call ok is Disk.Read: found_sector 1 sector_buffer;
 			sector_buffer:(found_index * 32) is ENTRY_DELETED;
 			call ok is Disk.Write: found_sector 1 sector_buffer;
@@ -694,7 +719,7 @@ phi.Fat:Kernel
 		if cluster is 0
 			return false;                     # the disk is full
 		;;
-		fat_table:cluster is CHAIN_LAST;
+		call SetNext: cluster chain_last;
 
 		# the new folder's first cluster: '.' (itself) and '..' (its parent), then nothing
 		while u32 k: 0; k < cluster_bytes; k++;
@@ -730,7 +755,7 @@ phi.Fat:Kernel
 		;;
 		u32 entry_sector: found_sector;
 		u32 entry_index: found_index;
-		u32 cluster: found.cluster;
+		u32 cluster: (EntryCluster: addr found);
 
 		FileInfo any[1];
 		if (Entries: path addr any:0 1) is not 0
@@ -808,10 +833,10 @@ phi.Fat:Kernel
 		;;
 
 		# a folder that moved has a new parent for its '..'
-		if (moving.attributes & ATTR_DIRECTORY) is not 0 and (ReadCluster: moving.cluster)
+		if (moving.attributes & ATTR_DIRECTORY) is not 0 and (ReadCluster: (EntryCluster: addr moving))
 			ptr<DirEntry> dotdot: cluster_buffer + 32;
-			dotdot:0.cluster is new_parent as u16;
-			return (Disk.Write: (ClusterSector: moving.cluster) sectors_per_cluster cluster_buffer);
+			call SetEntryCluster: dotdot new_parent;
+			return (Disk.Write: (ClusterSector: (EntryCluster: addr moving)) sectors_per_cluster cluster_buffer);
 		;;
 	[end: true]
 
@@ -825,7 +850,7 @@ phi.Fat:Kernel
 	[FreeClustersLocked]
 		u32 count: 0;
 		while u32 c: 2; c < cluster_count + 2; c++;
-			if fat_table:c is 0
+			if (Entry: c) is 0
 				count++;
 			;;
 		;;
@@ -846,7 +871,7 @@ phi.Fat:Kernel
 		if not (Resolve: path) or (found.attributes & ATTR_DIRECTORY) is 0
 			return NO_FOLDER;
 		;;
-	[end: found.cluster as u32]
+	[end: (EntryCluster: addr found)]
 
 	# a fresh directory entry: an 11-character name, attributes and first cluster
 	[FillEntry: ptr<DirEntry> e: 0; ptr<u8> name: 0; u8 attributes: 0; u32 cluster: 0;]
@@ -858,7 +883,7 @@ phi.Fat:Kernel
 			e:0.name:c is name:c;
 		;;
 		e:0.attributes is attributes;
-		e:0.cluster is cluster as u16;
+		call SetEntryCluster: e cluster;
 		call Stamp: e true;
 	[end]
 
@@ -927,7 +952,7 @@ phi.Fat:Kernel
 				if (found.attributes & ATTR_DIRECTORY) is 0
 					ok is false;
 				;;
-				directory is found.cluster;
+				directory is (EntryCluster: addr found);
 			;;
 			if ok is false and last is false
 				parent_found is false;
@@ -1069,24 +1094,42 @@ phi.Fat:Kernel
 	# the partition sector holding sector n of a folder, or 0 past its end
 	[DirectorySector: u32 directory: 0; u32 n: 0;]
 		u32 sector: 0;
-		if directory is 0
+		if directory is 0 and not fat32
 			if n < root_sectors
 				sector is root_start + n;
 			;;
 		;;
 		else
 			u32 cluster: directory;
+			if directory is 0
+				cluster is root_cluster;            # (FAT32's root folder is a chain like any other)
+			;;
 			u32 hops: n / sectors_per_cluster;
-			while hops > 0 and cluster >= 2 and cluster < CHAIN_END
-				cluster is fat_table:cluster;
+			if hops >= cluster_count return 0;        # (past any folder's end: a chain that comes round to itself)
+			while hops > 0 and cluster >= 2 and cluster < chain_end
+				cluster is (Next: cluster);
 				hops--;
 			;;
-			if cluster >= 2 and cluster < CHAIN_END
+			if cluster >= 2 and cluster < chain_end and cluster < cluster_count + 2
 				call sector is ClusterSector: cluster;
 				sector++ n % sectors_per_cluster;
 			;;
 		;;
 	[end: sector]
+
+	# a directory entry's first cluster: FAT32's has a high half too
+	[EntryCluster: ptr<DirEntry> e: 0;]
+		u32 low: e.cluster;
+		if not fat32 return low;
+		u32 high: e.cluster_high;
+	[end: (high << 16) | low]
+
+	[SetEntryCluster: ptr<DirEntry> e: 0; u32 cluster: 0;]
+		e.cluster is (cluster & 0xFFFF) as u16;
+		if fat32
+			e.cluster_high is (cluster >> 16) as u16;
+		;;
+	[end]
 
 	[ClusterSector: u32 cluster: 0;]
 	[end: data_start + (cluster - 2) * sectors_per_cluster]
@@ -1098,31 +1141,118 @@ phi.Fat:Kernel
 		call ok is Disk.Read: sector sectors_per_cluster cluster_buffer;
 	[end: ok]
 
+	# a free cluster, from where the last one was found on (FAT32's table is read a sector at a
+	# time, so it isn't looked through from the start each time); 0 if the disk is full
 	[FindFreeCluster]
 		u32 result: 0;
-		while u32 c: 2; c < cluster_count + 2 and result is 0; c++;
-			if fat_table:c is 0
+		u32 last: cluster_count + 2;
+		if next_free < 2 or next_free >= last
+			next_free is 2;
+		;;
+		u32 c: next_free;
+		while u32 tried: 0; tried < cluster_count and result is 0; tried++;
+			if (Entry: c) is 0
 				result is c;
 			;;
+			c++;
+			if c >= last
+				c is 2;
+			;;
+		;;
+		if result is not 0
+			next_free is result + 1;
 		;;
 	[end: result]
 
+	# the clusters of a chain made free, from cluster on (as many as there are clusters at most,
+	# so a chain that comes round to itself on a disk that's wrong ends)
 	[FreeChain: u32 cluster: 0;]
 		frees++;
-		while cluster >= 2 and cluster < CHAIN_END
-			u32 next: fat_table:cluster;
-			fat_table:cluster is 0;
+		while u32 steps: 0; steps < cluster_count and cluster >= 2 and cluster < chain_end; steps++;
+			u32 next: (Next: cluster);
+			call SetNext: cluster 0;
+			if cluster < next_free
+				next_free is cluster;
+			;;
 			cluster is next;
 		;;
 	[end]
 
-	# write the in-memory FAT to every copy on disk
+	# the table to the disk, every copy of it: FAT16's whole (it's in memory), FAT32's sector
+	# that's changed (and its FSInfo's count of free clusters made "unknown", which is only a hint)
 	[SaveFat]
 		bln ok: true;
+		if fat32
+			call ok is FlushFatCache;
+			if ok and not fsinfo_said and fsinfo_sector is not 0
+				call ok is Disk.Read: fsinfo_sector 1 sector_buffer;
+				ptr<u32> info: sector_buffer as ptr<u32>;
+				if ok and info:0 is 0x41615252 and info:121 is 0x61417272
+					info:122 is 0xFFFFFFFF;
+					call ok is Disk.Write: fsinfo_sector 1 sector_buffer;
+				;;
+				fsinfo_said is true;
+			;;
+			return ok;
+		;;
 		while u32 copy: 0; copy < fat_count; copy++;
 			while u32 s: 0; s < fat_sectors and ok; s++;
 				call ok is Disk.Write: fat_start + copy * fat_sectors + s 1 fat_table + s * 512;
 			;;
+		;;
+	[end: ok]
+
+	# the table's entry for cluster, as it's written (FAT32's 28 bits)
+	[Entry: u32 cluster: 0;]
+		if not fat32 return fat_table:cluster as u32;
+		if not (CacheFatSector: cluster / 128) return chain_last;
+		ptr<u32> entries: fat_cache as ptr<u32>;
+	[end: entries:(cluster % 128) & 0x0FFFFFFF]
+
+	# the cluster after this one in its chain, or chain_last at its end, and where the table
+	# isn't right (a cluster past the disk's, a free or reserved one): a disk from anywhere is
+	# walked without going off it
+	[Next: u32 cluster: 0;]
+		if cluster < 2 or cluster >= cluster_count + 2 return chain_last;
+		u32 next: (Entry: cluster);
+		if next >= chain_end or next < 2 or next >= cluster_count + 2 return chain_last;
+	[end: next]
+
+	# the table's entry for cluster is value now (FAT32's top 4 bits as they were); saved by SaveFat
+	[SetNext: u32 cluster: 0; u32 value: 0;]
+		if cluster < 2 or cluster >= cluster_count + 2 return;
+		if not fat32
+			fat_table:cluster is value as u16;
+			return;
+		;;
+		if not (CacheFatSector: cluster / 128) return;
+		ptr<u32> entries: fat_cache as ptr<u32>;
+		u32 i: cluster % 128;
+		entries:i is (entries:i & 0xF0000000) | (value & 0x0FFFFFFF);
+		cache_dirty is true;
+	[end]
+
+	# sector n of FAT32's table into fat_cache (the one there written first if it's changed)
+	[CacheFatSector: u32 n: 0;]
+		if n is cached_sector return true;
+		if n >= fat_sectors return false;
+		if not (FlushFatCache) return false;
+		if not (Disk.Read: fat_start + n 1 fat_cache)
+			cached_sector is 0xFFFFFFFF;
+			return false;
+		;;
+		cached_sector is n;
+	[end: true]
+
+	# fat_cache to every copy of the table, if it's changed
+	[FlushFatCache]
+		if not cache_dirty or cached_sector is 0xFFFFFFFF return true;
+		bln ok: true;
+		while u32 copy: 0; copy < fat_count and ok; copy++;
+			call ok is Disk.Write: fat_start + copy * fat_sectors + cached_sector 1 fat_cache;
+		;;
+		if ok
+			cache_dirty is false;
 		;;
 	[end: ok]
 

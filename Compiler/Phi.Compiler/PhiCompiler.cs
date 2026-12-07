@@ -568,18 +568,24 @@ namespace Phi.Compiler
             // uses, which do what the runtime's assembly did (OS.Sleep and the rest: see
             // Builtins' OnHost); first of all, so they're ready before anything else runs.
             // Each system keeps its own.
-            if (user && host != Host.PhiOS)
+            if (user)
             {
+                // (a PHI OS program's built-ins are system calls, but for those that take or give
+                // an i64, answered by host/files_phios.phi)
+                bool phios = host == Host.PhiOS;
+                var parts = phios ? PhiOSParts : HostParts;
                 var used = SyntaxWalker.Nodes(program)
                     .Select(n => n switch { CallStmt c => c.Callee, CallExpr c => c.Callee, NameExpr v => v.Name, _ => null })
                     .Where(name => name != null && name.StartsWith("OS."))
-                    .Select(name => Builtins.Find(name!)?.OnHost?.Split('.')[0])
+                    .Select(name => Builtins.Find(name!) is BuiltinFunction b && (!phios || b.OnPhiOS) ? b.OnHost?.Split('.')[0] : null)
                     .OfType<string>().ToHashSet();
-                if (wholeHost) used.UnionWith(HostParts.Select(p => p.Class));
+                if (wholeHost) used.UnionWith(parts.Select(p => p.Class));
                 if (used.Count > 0)
                 {
                     var withHost = new ProgramNode { File = main };
-                    foreach (string module in HostParts.Where(p => used.Contains(p.Class)).SelectMany(p => p.Modules).Prepend("host.linux64").Prepend("host.linux32"))
+                    var modules = parts.Where(p => used.Contains(p.Class)).SelectMany(p => p.Modules);
+                    if (!phios) modules = modules.Prepend("host.linux64").Prepend("host.linux32");
+                    foreach (string module in modules)
                         if (Resolve(module, main, main, null, open) is SourceFile own && seen.Add(Key(own)))
                             Load(own, withHost);
                     Append(program, withHost);
@@ -603,6 +609,12 @@ namespace Phi.Compiler
                                    "host.files_macos", "host.window_macos" }),
             ("HostSound", new[] { "host.time_linux32", "host.time_linux64", "host.time_windows", "host.files_linux", "host.files_windows",
                                   "host.environment_linux", "host.sound", "host.sound_windows", "host.sound_linux", "host.sound_macos" }),
+        };
+
+        /// <summary>A PHI OS program's: the built-ins its system calls can't answer (OnPHIOS).</summary>
+        static readonly (string Class, string[] Modules)[] PhiOSParts =
+        {
+            ("HostFiles", new[] { "host.files_phios" }),
         };
 
         /// <summary>Adds everything in from after what into has.</summary>

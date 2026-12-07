@@ -673,7 +673,8 @@ namespace Phi.Compiler.Semantics
             }
             else if (result.Kind == TypeKind.Void)
                 Error(fails.Span, $"{m.Decl.Name} gives no answer, so there's none to say it failed; a method with no answer fails with throw");
-            else if (!result.IsNumeric || result.IsWide)
+            // (an i64 or u64 too: OS.FileSize's answer is an i64, and -1 says it failed)
+            else if (!result.IsNumeric && !(result.IsWide && WholeNumber(result)))
                 Error(fails.Span, $"{m.Decl.Name} returns {A(result)}, and an answer that says it failed is a whole number, a bln, a chr, an enum or a pointer; " +
                                   "a method that returns anything else fails with throw");
             else if (value == null)
@@ -6335,7 +6336,8 @@ namespace Phi.Compiler.Semantics
             if (Builtins.Find(name) is BuiltinFunction builtin)
             {
                 // a program on another system: its system's own PHI module does it (OS.Sleep -> HostTime.Sleep)
-                if (builtin.OnHost != null && scope.Unit == UnitKind.Program && host != Host.PhiOS
+                // (and on PHI OS, a call that takes or gives an i64: host/files_phios.phi)
+                if (builtin.OnHost != null && scope.Unit == UnitKind.Program && (host != Host.PhiOS || builtin.OnPhiOS)
                     && methodsByFullName.TryGetValue((scope.Unit, builtin.OnHost), out m)) return m;
                 // a program's call in a kernel goes to the kernel's own version (OS.ReadFile -> Fat.ReadFile)
                 if (builtin.InKernel != null && scope.Unit == UnitKind.Kernel)

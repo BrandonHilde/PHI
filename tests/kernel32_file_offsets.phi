@@ -1,0 +1,18 @@
+# A PHI OS program's file sizes and offsets (kernel32_file_offsets.rootfs/offsets.phi): since PHI
+# 1.2 an i64, as on every system, through the kernel's 1.2 size call (47) and its read-at call; an
+# offset past what a file here can be reads nothing, and one below 0 is refused, without the kernel
+# stopping. 1.1's size call (21) still answers, for programs built by 1.1.
+use proc.process;
+
+phi.Test:Kernel
+{
+	ptr<u8> data: new u8[5000];
+	while int i: 0; i < 5000; i++;
+		data:i is (i % 251) as u8;
+	;;
+	log 'written: ' (Fat.WriteFile: 'DATA.BIN' data 5000) '\n';
+	log 'the kernel\'s: ' (Fat.FileSize: 'DATA.BIN') ' ' (Fat.FileSize: 'NOSUCH.BIN') '\n';
+	int code: (Process.Wait: (Process.Spawn: 'OFFSETS.BIN'));
+	log 'the program ended with ' code ', and the kernel runs on: ' (Fat.FileSize: 'DATA.BIN') '\n';
+	exit 0;
+}

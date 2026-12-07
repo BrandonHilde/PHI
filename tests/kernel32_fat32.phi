@@ -1,0 +1,66 @@
+# takes up to 60 seconds: 6 MB through each disk's driver
+# needs a 3000 MB disk: past 2047 MB, phi build makes FAT32
+# FAT32 (PHI 1.2): a disk of 3000 MB is FAT32, and fs.fat16 reads and writes it with the same
+# calls as FAT16's: what phi build put on it (kernel32_fat32.rootfs), files across many sectors
+# of its table (written, added to, read back from where they're asked), folders, renames,
+# deletes, files in its root folder (a chain of clusters on FAT32), and streams.
+use fs.fat16;
+use fs.stream;
+
+phi.KernelFat32:Kernel
+{
+	const u32 MB: 1048576;
+	debug 'FAT32: ' Fat.fat32 ', clusters: ' (Fat.cluster_count > 700000) '\n';
+	u32 spare: (Fat.FreeClusters);
+	debug 'free: ' (spare > 700000) '\n';
+
+	ptr<u8> chunk: new u8[MB];
+	call Fat.ReadFile: 'HELLO.TXT' chunk 100;
+	chunk:21 is 0;
+	debug 'from the rootfs: ' chunk ', ' (Fat.FileSize: 'DOCS/NOTE.TXT') '\n';
+
+	# 6 MB: 1,536 clusters of 4 KB, whose entries are on 12 of the table's sectors
+	bln wrote: true;
+	while u32 n: 0; n < 6; n++;
+		while u32 i: 0; i < MB; i++;
+			chunk:i is ((i + n * 7) & 255) as u8;
+		;;
+		if n is 0
+			wrote is wrote and (Fat.WriteFile: 'BIG.DAT' chunk MB);
+		;;
+		else
+			wrote is wrote and (Fat.Append: 'BIG.DAT' chunk MB);
+		;;
+	;;
+	debug 'wrote 6 MB: ' wrote ' ' (Fat.FileSize: 'BIG.DAT') '\n';
+	debug 'clusters used: ' (spare - (Fat.FreeClusters)) '\n';
+
+	# its fifth megabyte read back from where it is, and a stream's view of it
+	int got: (Fat.ReadAt: 'BIG.DAT' 4 * MB chunk MB);
+	bln same: got is MB;
+	while u32 i: 0; i < MB; i++;
+		if chunk:i is not ((i + 4 * 7) & 255)
+			same is false;
+		;;
+	;;
+	debug 'read back: ' same '\n';
+	int s: (Stream.Open: 'BIG.DAT');
+	debug 'a stream: ' (Stream.Size: s) ' ' (Stream.Seek: s 5 * MB + 3) ' ' (Stream.Read: s chunk 2) ' ' chunk:0 ' ' chunk:1 '\n';
+	call Stream.Close: s;
+
+	# folders, a rename that moves, and deletes giving every cluster back
+	debug 'folder: ' (Fat.MakeFolder: 'DOCS/OLD') ' ' (Fat.WriteFile: 'DOCS/OLD/A.TXT' 'abc' 3) '\n';
+	debug 'moved: ' (Fat.Rename: 'BIG.DAT' 'DOCS/OLD/BIG.DAT') ' ' (Fat.FileSize: 'DOCS/OLD/BIG.DAT') ' ' (Fat.FileSize: 'BIG.DAT') '\n';
+	debug 'deleted: ' (Fat.Delete: 'DOCS/OLD/BIG.DAT') ' ' (Fat.Delete: 'DOCS/OLD/A.TXT') ' ' (Fat.DeleteFolder: 'DOCS/OLD') '\n';
+	debug 'all given back: ' ((Fat.FreeClusters) is spare) '\n';
+
+	# files in the root folder, which is a chain of clusters on FAT32
+	int made: 0;
+	while int i: 0; i < 40; i++;
+		str name: ('F' i '.TXT');
+		if (Fat.WriteFile: name 'x' 1)
+			made++;
+		;;
+	;;
+	debug 'files in the root: ' made ' ' (Fat.FileSize: 'F39.TXT') '\n';
+}

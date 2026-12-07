@@ -1243,15 +1243,16 @@ int size: (Read: 'A.TXT');          # not guarded: -1, as it always was
   call. An error thrown from inside the method is caught by the same guard and keeps its
   own kind and text.
 - **The call's target gets the answer either way** (`got` above), tested whole before it
-  goes there: an answer of -1 into a `u8` is still caught.
+  goes there, and going in as any value does: a narrower target than the answer is refused
+  when building.
 - **A guard that was there already catches the answer too.** Code written to catch what a
   method throws, and to test its answer after, finds the answer in the guard once the method
   says which answers fail. `err.kind` tells the two apart:
 
   ```phi
-  if call size is OS.FileSize: path throws err
-      if err.kind is ErrorKind.ANSWER return false;   # its answer: there's no such file
-      return true;                                    # thrown: 2 GB or more, so it's there
+  if call got is Load: path throws err
+      if err.kind is ErrorKind.ANSWER return false;   # its answer: it failed
+      return true;                                    # thrown: something else went wrong
   ;;
   ```
 - **A call that isn't guarded is as it was**: it gets the answer, and tests it or not. So
@@ -2347,7 +2348,13 @@ while each player in by_id.values               # every player
 
 `phi build` gives a 32-bit kernel's disk image a 16 MB FAT16 partition, filled with the
 contents of the folder `NAME.rootfs/` next to `NAME.phi` (or a folder called `rootfs/`).
-Names must be 8.3, like `README.TXT` or `DOCS/NOTES.TXT`.
+Names must be 8.3, like `README.TXT` or `DOCS/NOTES.TXT`. `--disk-mb` makes it bigger: FAT16
+up to 2047 MB, FAT32 past that (up to 131071 MB, what an IDE disk's 28-bit sector numbers
+reach). `fs.fat16` reads and writes either, with the same calls, from what the disk says it is,
+so a FAT32 disk made by another tool (mtools, Windows) works too. A file on either is under 4 GB
+(FAT keeps a size in 32 bits): an `Append` that would pass that fails, as a full disk does. Nothing
+on a disk is taken on trust: a chain of clusters that comes round to itself, or names a cluster
+past the disk's end, ends there.
 
 ```phi
 use fs.fat16;
@@ -2368,8 +2375,8 @@ call size is Fat.List: '';                              # prints the root folder
 | Method | What it does |
 |---|---|
 | `ReadFile: path buffer max` → | copy up to `max` bytes of the file into `buffer`; the count, or -1 |
-| `ReadAt: path offset buffer max` → | the same, starting `offset` bytes into the file (0 at its end) |
-| `FileSize: path` → | the size in bytes, or -1 |
+| `ReadAt: path offset buffer max` → | the same, starting `offset` (an `i64`) bytes into the file (0 at or past its end, -1 below 0); read as a stream reads |
+| `FileSize: path` → | the size in bytes (an `i64`), or -1 |
 | `Exists: path` → | 1 if the file or folder is there |
 | `WriteFile: path data length` → | create or replace a file; 0 if a folder is missing, the folder is full, or the disk is full |
 | `Append: path data length` → | add to the end of a file (creating it if need be), writing the data, then the FAT, then the new size: a machine that stops part way leaves the file as it was |
@@ -2399,9 +2406,9 @@ place, so reading on doesn't look the path up or walk its clusters again. A prog
 use fs.stream;
 int s: (Stream.Open: 'WORLD.PAK');              # -1 if it can't be opened
 int got: (Stream.Read: s addr buffer 65536);    # the bytes, 0 at the end, -1 if it failed
-call Stream.Seek: s 1048576;                    # false past the end, and it stays put
-u64 where: (Stream.Position: s);
-u64 size: (Stream.Size: s);
+call Stream.Seek: s 1048576;                    # false past the end or below 0, and it stays put
+i64 where: (Stream.Position: s);                # positions and sizes are i64s, on every system
+i64 size: (Stream.Size: s);
 call Stream.Close: s;
 ```
 
@@ -2432,7 +2439,7 @@ use net.webstream;
 int s: (Stream.Open: 'https://example.com/world.pak');   # -1 if it failed: Web.error says why
 int got: (Stream.Read: s addr buffer 65536);
 call Stream.Seek: s 1048576;                             # false if the server can't start there
-u64 size: (Stream.Size: s);                              # 0 if the server didn't say
+i64 size: (Stream.Size: s);                              # 0 if the server didn't say
 ```
 
 `Open` fails on a status of 400 or above, and a read waits for the server, up to `Web.timeout` ms,
@@ -3365,7 +3372,7 @@ drivers. Instead:
 | `OS.Run: path arguments` → | the same, with a command line for it |
 | `OS.Arguments` → | this program's command line, as a `ptr<u8>` |
 | `OS.Wait: process` → | wait for a program this one started; its exit code |
-| `OS.ReadFile: path buffer max` →, `OS.ReadFileAt: path offset buffer max` →, `OS.WriteFile: path data length` →, `OS.AppendFile: path data length` →, `OS.DeleteFile: path` →, `OS.FileSize: path` →, `OS.ListFiles: path` → | files on the kernel's disk, like `Fat`'s methods (`AppendFile` is `Fat.Append`); a buffer can be an array (`u8 text[512]`) or a pointer |
+| `OS.ReadFile: path buffer max` →, `OS.ReadFileAt: path offset buffer max` →, `OS.WriteFile: path data length` →, `OS.AppendFile: path data length` →, `OS.DeleteFile: path` →, `OS.FileSize: path` →, `OS.ListFiles: path` → | files on the kernel's disk, like `Fat`'s methods (`AppendFile` is `Fat.Append`); a buffer can be an array (`u8 text[512]`) or a pointer. A size (`FileSize`) and an offset (`ReadFileAt`) are `i64`s, as on every system |
 | `OS.ListFolder: path into max` →, `OS.MakeFolder: path` →, `OS.Rename: from to` →, `OS.DeleteFolder: path` → | folders, like `Fat.Entries`, `MakeFolder`, `Rename` (which can move, too) and `DeleteFolder` (only an empty one); `ListFolder` fills an array of `FileInfo` (from `use fs.fileinfo;`, the same struct `Fat` uses) and gives how many, or -1 |
 | `OS.SoundWrite: data length` →, `OS.SoundRate: hz` →, `OS.SoundQueued` →, `OS.SoundStop` →, `OS.SoundVolume: percent` → | the sound card, like `Ac97`'s methods (`SoundWrite` never waits: it returns the bytes it took, 0 while the card is full); each returns -1 if there's no card |
 | `OS.TaskState: process` →, `OS.TaskName: process buffer` →, `OS.Kill: process` → | other programs (`ps`, `kill`) |
@@ -3537,7 +3544,7 @@ instead. Only `Program` and `Library` classes build for another system; kernels 
 | `OS.Arguments` → | what follows the program's name on its command line (on Linux, its arguments joined by spaces) |
 | `OS.GetTicks` →, `OS.Sleep: ms`, `OS.Yield`, `OS.CurrentTask` → | milliseconds since the program started; sleeping; the process number. Both count in milliseconds on every system: a Windows program asks for its timer to step by 1 ms (`timeBeginPeriod`, from `winmm.dll`), since it would otherwise step by 15.6 ms, and its clock is `timeGetTime` |
 | `OS.Now` → | the date and time, as seconds since 1970 (UTC): Linux's `time`, Windows' `GetSystemTimeAsFileTime` |
-| `OS.ReadFile`, `OS.ReadFileAt`, `OS.WriteFile`, `OS.AppendFile`, `OS.DeleteFile`, `OS.FileSize`, `OS.MakeFolder`, `OS.DeleteFolder`, `OS.Rename`, `OS.ListFolder` | files and folders, by that system's paths (relative to the folder it runs in). A `FileInfo`'s name is whole here, not 8.3. `OS.FileSize` on a file of 2 GB or more is an error, as an `int` can't hold its size |
+| `OS.ReadFile`, `OS.ReadFileAt`, `OS.WriteFile`, `OS.AppendFile`, `OS.DeleteFile`, `OS.FileSize`, `OS.MakeFolder`, `OS.DeleteFolder`, `OS.Rename`, `OS.ListFolder` | files and folders, by that system's paths (relative to the folder it runs in). A `FileInfo`'s name is whole here, not 8.3. `OS.FileSize` gives every size, as an `i64`, and `OS.ReadFileAt` takes an `i64` offset, as on every system |
 | `new`, objects, text that grows | the heap, which grows as on PHI OS (Linux's `brk`, or memory Windows reserves and commits as it's needed), up to the program's limit: 0, the default, is 128 MB in a 32-bit program and the system's own limit in a 64-bit one. A program sets it to have more or less (`call Heap.Limit: 600000000;`, or `Heap.most_bytes is 600000000;` as in 1.0); a 32-bit Windows program has room for up to 1 GB |
 | `OS.FreeMemory` →, `OS.TotalMemory` → | the machine's memory, in KB |
 | `OS.ClearScreen` | clears the terminal |

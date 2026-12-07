@@ -6,8 +6,8 @@
 #   int s: (Stream.Open: 'WORLD.PAK');            # -1 if it can't be opened
 #   int got: (Stream.Read: s addr buffer 65536);  # the bytes, 0 at the end, -1 if it failed
 #   call Stream.Seek: s 1048576;                  # false past the end, and it stays put
-#   u64 where: (Stream.Position: s);
-#   u64 size: (Stream.Size: s);
+#   i64 where: (Stream.Position: s);
+#   i64 size: (Stream.Size: s);
 #   call Stream.Close: s;
 #
 # With use net.webstream as well (and net.tcp and net.dns), Open takes an http:// or https:// URL,
@@ -17,7 +17,7 @@
 # A stream is a number, as a socket is: one that isn't open is refused (-1, false, or 0 for a
 # position or a size). A file that's rewritten while it's open reads as it is now, and one
 # that's deleted gives -1, rather than what has been put in its clusters since. Positions
-# are u64 as a program's are, though FAT16 stops at 2 GB.
+# and sizes are i64s, as every system's are, though a file here is under 4 GB.
 #
 # Programs' streams (use fs.stream_calls) are kept here too, and each can only use its own.
 
@@ -71,7 +71,9 @@ phi.Stream:Kernel
 		;;
 	[end: (ReadFor: 0 s to max)]
 
-	[Seek: int s: -1; u64 position: 0;]
+	[Seek: int s: -1; i64 to: 0;]
+		if to < 0 return false;
+		u64 position: to as u64;
 		if (Valid: 0 s) and web:s
 			if web_sizes:s > 0 and position > web_sizes:s return false;
 			int again: (web_seek: requests:s position);
@@ -83,15 +85,15 @@ phi.Stream:Kernel
 	[end: (SeekFor: 0 s position)]
 
 	[Position: int s: -1;]
-		if not (Valid: 0 s) return 0 as u64;
-		if web:s return web_places:s;
-		u64 place: places:s;
+		if not (Valid: 0 s) return 0;
+		if web:s return web_places:s as i64;
+		i64 place: places:s;
 	[end: place]
 
 	[Size: int s: -1;]
-		if not (Valid: 0 s) return 0 as u64;
-		if web:s return web_sizes:s;
-		u64 size: files:s.size;
+		if not (Valid: 0 s) return 0;
+		if web:s return web_sizes:s as i64;
+		i64 size: files:s.size;
 	[end: size]
 
 	[Close: int s: -1;]
@@ -161,10 +163,16 @@ phi.Stream:Kernel
 		places:s is position as u32;
 	[end: true]
 
-	# its size, or -1 if it isn't this process's
+	# its size, or -1 if it isn't this process's (1.1's call: from 2 GB up it's below 0 too)
 	[SizeFor: int owner: 0; int s: -1;]
 		if not (Valid: owner s) return -1;
 	[end: files:s.size as int]
+
+	# its size, all of it, into kept; false if it isn't this process's (1.2's call)
+	[SizeKept: int owner: 0; int s: -1; ptr<i64> kept: 0;]
+		if not (Valid: owner s) return false;
+		kept:0 is files:s.size;
+	[end: true]
 
 	[CloseFor: int owner: 0; int s: -1;]
 		if not (Valid: owner s) return false;

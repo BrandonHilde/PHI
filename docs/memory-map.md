@@ -36,7 +36,7 @@ protected mode with nothing else running.
 | sector 0 | stage 1: loads stage 2 |
 | sectors 1–8 | stage 2: the loader (4 KB) |
 | sector 9 … | the kernel (up to 2,039 sectors, almost 1 MB: the partition is next) |
-| sector 2048 … | a 16 MB FAT16 partition (entry 1 of the partition table in sector 0), filled from `NAME.rootfs/` |
+| sector 2048 … | a 16 MB FAT16 partition (entry 1 of the partition table in sector 0), filled from `NAME.rootfs/`; FAT32 with `--disk-mb` past 2047 |
 
 **What happens at boot:**
 
@@ -133,8 +133,11 @@ programs can exist at once.
 ### The disk
 
 The partition is FAT16 with 512-byte sectors, 2 KB clusters, two FATs of 32 sectors and
-a root folder of 512 entries. `drivers.disk` finds it through the partition table, and
-`fs.fat16` reads and writes it with the IDE driver in `drivers.ata`.
+a root folder of 512 entries (with `--disk-mb` past 2047, FAT32: 32 reserved sectors with its
+FSInfo and copies, two FATs, the root folder a chain from cluster 2, and Windows' cluster sizes,
+4 KB to 8 GB). `drivers.disk` finds it through the partition table (type 0x04, 0x06 or 0x0E for
+FAT16, 0x0B or 0x0C for FAT32), and `fs.fat16` reads and writes it with the IDE driver in
+`drivers.ata`.
 
 ### Output in a 32-bit kernel
 

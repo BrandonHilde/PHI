@@ -1,0 +1,12 @@
+# PHI 1.2: a file's size is an i64 on every system, so keeping it in an int is refused, with what
+# to do; an i64 takes it, and so does an int once it can be seen to fit.
+use fs.fat16;
+
+phi.FileSizeErrors:Kernel
+{
+	int size: (OS.FileSize: 'A.TXT');
+	i64 whole: (OS.FileSize: 'A.TXT');
+	int fits: whole & 0x7FFFFFFF;
+	u32 low: whole as u32;
+	int got: (OS.ReadFileAt: 'A.TXT' whole addr size 4);
+}

@@ -1,0 +1,10 @@
+# A FAT16 disk's chains made wrong where they're kept, and each call that walks one ending
+# (support/crafted_fat.phi; kernel32_fat32_crafted is the same on FAT32). Until PHI 1.2 a chain
+# that came round to itself kept FreeChain going for ever.
+use support.crafted_fat;
+
+phi.Test:Kernel
+{
+	debug 'FAT32: ' Fat.fat32 '\n';
+	call CraftedFat.Run;
+}

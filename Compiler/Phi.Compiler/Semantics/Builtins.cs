@@ -49,6 +49,12 @@ namespace Phi.Compiler.Semantics
         /// <summary>What a call gives back, for one that Returns.</summary>
         public PhiType ResultType => FloatInstruction != null ? PhiType.F64 : ReturnsText ? PhiType.PointerTo(PhiType.U8) : ReturnsUnsigned ? PhiType.U32 : PhiType.Int;
 
+        /// <summary>
+        /// A PHI OS program's call goes to OnHost too, in its PhiOS class (host/files_phios.phi):
+        /// what takes or gives an i64 (OS.FileSize, OS.ReadFileAt), which a system call can't.
+        /// </summary>
+        public bool OnPhiOS { get; init; }
+
         /// <summary>The result is a u32 (OS.Now: past 2038, when an int would go negative).</summary>
         public bool ReturnsUnsigned { get; init; }
 
@@ -271,8 +277,8 @@ namespace Phi.Compiler.Semantics
                     Description = "program: delete a file; 1 if deleted" },
             new() { Name = "OS.ListFiles", Label = "OS_ListFiles", InKernel = "Fat.List", InKernelUse = "fs.fat16", Parameters = new[] { "path" }, TextParameters = new[] { 0 }, Returns = true,
                     Description = "program: print a folder; how many entries it has" },
-            new() { Name = "OS.FileSize", FailsWhen = "below 0", Label = "OS_FileSize", OnHost = "HostFiles.FileSize", InKernel = "Fat.FileSize", InKernelUse = "fs.fat16", Parameters = new[] { "path" }, TextParameters = new[] { 0 }, Returns = true,
-                    Description = "program: a file's size, or -1" },
+            new() { Name = "OS.FileSize", FailsWhen = "below 0", Label = "OS_FileSize", OnHost = "HostFiles.FileSize", OnPhiOS = true, InKernel = "Fat.FileSize", InKernelUse = "fs.fat16", Parameters = new[] { "path" }, TextParameters = new[] { 0 }, Returns = true,
+                    Description = "program: a file's size (an i64), or -1" },
             new() { Name = "OS.ListFolder", FailsWhen = "below 0", Label = "OS_ListFolder", OnHost = "HostFiles.ListFolder", InKernel = "Fat.Entries", InKernelUse = "fs.fat16", Parameters = new[] { "path", "into", "max" }, TextParameters = new[] { 0 }, BufferParameters = new[] { 1 }, Returns = true,
                     Description = "program: a folder's entries, as FileInfo (use fs.fileinfo), into up to max of them; how many, or -1" },
             new() { Name = "OS.MakeFolder", FailsWhen = "atmost 0", Label = "OS_MakeFolder", OnHost = "HostFiles.MakeFolder", InKernel = "Fat.MakeFolder", InKernelUse = "fs.fat16", Parameters = new[] { "path" }, TextParameters = new[] { 0 }, Returns = true,
@@ -281,8 +287,8 @@ namespace Phi.Compiler.Semantics
                     Description = "program: rename a file or folder, or move it to another folder; 1 if done" },
             new() { Name = "OS.DeleteFolder", FailsWhen = "atmost 0", Label = "OS_DeleteFolder", OnHost = "HostFiles.DeleteFolder", InKernel = "Fat.DeleteFolder", InKernelUse = "fs.fat16", Parameters = new[] { "path" }, TextParameters = new[] { 0 }, Returns = true,
                     Description = "program: delete an empty folder; 1 if deleted" },
-            new() { Name = "OS.ReadFileAt", FailsWhen = "below 0", Label = "OS_ReadFileAt", OnHost = "HostFiles.ReadFileAt", InKernel = "Fat.ReadAt", InKernelUse = "fs.fat16", Parameters = new[] { "path", "offset", "buffer", "max" }, TextParameters = new[] { 0 }, BufferParameters = new[] { 2 }, Returns = true,
-                    Description = "program: read part of a file, from offset on, into buffer; bytes read, or -1" },
+            new() { Name = "OS.ReadFileAt", FailsWhen = "below 0", Label = "OS_ReadFileAt", OnHost = "HostFiles.ReadFileAt", OnPhiOS = true, InKernel = "Fat.ReadAt", InKernelUse = "fs.fat16", Parameters = new[] { "path", "offset", "buffer", "max" }, TextParameters = new[] { 0 }, BufferParameters = new[] { 2 }, Returns = true,
+                    Description = "program: read part of a file, from offset (an i64) on, into buffer; bytes read, or -1" },
             new() { Name = "OS.SoundWrite", Label = "OS_SoundWrite", OnHost = "HostSound.Write", InKernel = "Ac97.Write", InKernelUse = "drivers.ac97", Parameters = new[] { "data", "length" }, BufferParameters = new[] { 0 }, Returns = true,
                     Description = "program: give the sound card 16-bit stereo sound; the bytes it took (0 while it's full), or -1 if there's no card" },
             new() { Name = "OS.SoundRate", Label = "OS_SoundRate", OnHost = "HostSound.SetRate", InKernel = "Ac97.StartAt", InKernelUse = "drivers.ac97", Parameters = new[] { "hz" }, Returns = true,

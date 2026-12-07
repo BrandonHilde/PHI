@@ -1,0 +1,12 @@
+FAT32: 1, clusters: 1
+free: 1
+from the rootfs: hello from the rootfs, 19
+wrote 6 MB: 1 6291456
+clusters used: 1536
+read back: 1
+a stream: 6291456 1 2 38 39
+folder: 1 1
+moved: 1 6291456 -1
+deleted: 1 1 1
+all given back: 1
+files in the root: 40 1

@@ -1,0 +1,10 @@
+# needs a 3000 MB disk: FAT32
+# A FAT32 disk's chains made wrong where they're kept, and each call that walks one ending
+# (support/crafted_fat.phi; kernel32_fat_crafted is the same on FAT16).
+use support.crafted_fat;
+
+phi.Test:Kernel
+{
+	debug 'FAT32: ' Fat.fat32 '\n';
+	call CraftedFat.Run;
+}

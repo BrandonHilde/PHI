@@ -1,0 +1,12 @@
+# kernel32_file_offsets's system calls, on the program's side: 1.1's size call and 1.2's.
+sys.OldFileSize: 21  ptr<u8> path;
+sys.FileSize64: 47  ptr<u8> path  ptr<i64> size;
+
+phi.OffsetCalls:PhiOS
+{
+	[OldSize: ptr<u8> path: 0;]
+	[end: (sys.OldFileSize: path)]
+
+	[Size64: ptr<u8> path: 0; ptr<i64> size: 0;]
+	[end: (sys.FileSize64: path size)]
+}

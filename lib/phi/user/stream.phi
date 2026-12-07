@@ -6,8 +6,8 @@
 #   int s: (Stream.Open: 'world.pak');            # -1 if it can't be opened
 #   int got: (Stream.Read: s addr buffer 65536);  # the bytes, 0 at the end, -1 if it failed
 #   call Stream.Seek: s 5368709120;               # false past the end, and it stays put
-#   u64 where: (Stream.Position: s);
-#   u64 size: (Stream.Size: s);                   # as it was when it was opened
+#   i64 where: (Stream.Position: s);
+#   i64 size: (Stream.Size: s);                   # as it was when it was opened
 #   call Stream.Close: s;
 #
 # With use net.webstream as well (and net.sockets), Open takes an http:// or https:// URL, and the
@@ -122,10 +122,11 @@ phi.Stream:Program
 		;;
 	[end: got]
 
-	# reading goes on from position; false if that's past the end of the file (the end itself
-	# is fine, and reads give 0), or it isn't open, and then it stays where it was
-	[Seek: int s: -1; u64 position: 0;]
-		if not (Valid: s) return false;
+	# reading goes on from position; false if that's below 0 or past the end of the file (the
+	# end itself is fine, and reads give 0), or it isn't open, and then it stays where it was
+	[Seek: int s: -1; i64 to: 0;]
+		if not (Valid: s) or to < 0 return false;
+		u64 position: to as u64;
 		if web:s
 			# (a size of 0 is one the server didn't say: then it's the server that can refuse)
 			if sizes:s > 0 and position > sizes:s return false;
@@ -140,15 +141,15 @@ phi.Stream:Program
 		places:s is position;
 	[end: true]
 
-	# how far in it's got; 0 if it isn't open
+	# how far in it's got (an i64, as every file position is); 0 if it isn't open
 	[Position: int s: -1;]
-		if not (Valid: s) return 0 as u64;
-	[end: places:s]
+		if not (Valid: s) return 0;
+	[end: places:s as i64]
 
-	# the file's size when it was opened; 0 if it isn't open
+	# the file's size when it was opened (an i64); 0 if it isn't open
 	[Size: int s: -1;]
-		if not (Valid: s) return 0 as u64;
-	[end: sizes:s]
+		if not (Valid: s) return 0;
+	[end: sizes:s as i64]
 
 	# false if it wasn't open
 	[Close: int s: -1;]

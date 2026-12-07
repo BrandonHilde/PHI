@@ -150,11 +150,10 @@ namespace Phi.Cli
                 return result;
             }
 
-            byte[]? image = compiled.Units.Any(u => u.Kind == UnitKind.Kernel)
-                ? Layout32(compiled, phiFile, outDir, result, FindRootfs(phiFile), diskMegabytes ?? DiskMegabytes)
-                : Layout16(compiled, outDir, result);
-
-            if (image != null) File.WriteAllBytes(result.ImagePath, image);
+            if (compiled.Units.Any(u => u.Kind == UnitKind.Kernel))
+                Layout32(compiled, phiFile, outDir, result, FindRootfs(phiFile), diskMegabytes ?? DiskMegabytes)?.WriteTo(result.ImagePath);
+            else if (Layout16(compiled, outDir, result) is byte[] image)
+                File.WriteAllBytes(result.ImagePath, image);
             return result;
         }
 
@@ -341,7 +340,7 @@ namespace Phi.Cli
             return Directory.Exists(shared) ? shared : null;
         }
 
-        static byte[]? Layout32(CompileResult compiled, string kernelFile, string outDir, BuildResult result, string? rootfs, int diskMegabytes)
+        static DiskImage? Layout32(CompileResult compiled, string kernelFile, string outDir, BuildResult result, string? rootfs, int diskMegabytes)
         {
             AsmUnit kernel = compiled.Units.Single(u => u.Kind == UnitKind.Kernel);
             AsmUnit stage1 = compiled.BootStages.Single(u => u.Name == "stage1");
@@ -365,20 +364,20 @@ namespace Phi.Cli
                 throw new InvalidOperationException($"stage2 must be exactly {Stage2Sectors} sectors");
 
             var fsErrors = new List<string>();
-            byte[] partition = FatImage.Build(rootfs, fsErrors, source => CompileProgram(source, kernelFile, outDir, fsErrors, result.Warnings, result.Listing), diskMegabytes);
+            FatImage.Space partition = FatImage.BuildPartition(rootfs, fsErrors, source => CompileProgram(source, kernelFile, outDir, fsErrors, result.Warnings, result.Listing), diskMegabytes);
             if (fsErrors.Count > 0)
             {
                 result.Errors.AddRange(fsErrors);
                 return null;
             }
 
-            var image = new byte[FatImage.PartitionStart * SectorSize + partition.Length];
-            stage1Bin.CopyTo(image, 0);
-            stage2Bin.CopyTo(image, SectorSize);
-            kernelBin.CopyTo(image, (1 + Stage2Sectors) * SectorSize);
-            FatImage.WritePartitionEntry(image, partition.Length / SectorSize);
-            partition.CopyTo(image, FatImage.PartitionStart * SectorSize);
-            return image;
+            // the first megabyte: the boot sector (with the partition table), the loader and the kernel
+            var head = new byte[FatImage.PartitionStart * SectorSize];
+            stage1Bin.CopyTo(head, 0);
+            stage2Bin.CopyTo(head, SectorSize);
+            kernelBin.CopyTo(head, (1 + Stage2Sectors) * SectorSize);
+            FatImage.WritePartitionEntry(head, (int)(partition.Length / SectorSize), fat32: partition is FatImage.SparseSpace);
+            return new DiskImage(head, partition);
         }
 
         static int Sectors(byte[] bin) => (bin.Length + SectorSize - 1) / SectorSize;
@@ -663,36 +662,87 @@ namespace Phi.Cli
         public static string KeepDisk(string image, out bool fresh, List<string> refreshed, List<string> errors)
         {
             string kept = Path.ChangeExtension(image, ".kept.img");
-            byte[] built = File.ReadAllBytes(image);
             int partition = FatImage.PartitionStart * SectorSize;
 
-            fresh = !File.Exists(kept) || built.Length <= partition;
+            fresh = !File.Exists(kept) || new FileInfo(image).Length <= partition;
             if (fresh)
             {
                 File.Copy(image, kept, overwrite: true);
                 return kept;
             }
 
-            byte[] old = File.ReadAllBytes(kept);
-            var (start, sectors) = old.Length > 512 ? FatImage.PartitionOf(old) : (0, 0);
-            if (start != FatImage.PartitionStart || (long)(start + sectors) * SectorSize > old.Length)
+            byte[] keptHead = Head(kept, partition), builtHead = Head(image, partition);
+            var (start, sectors) = keptHead.Length > 512 ? FatImage.PartitionOf(keptHead) : (0, 0);
+            if (start != FatImage.PartitionStart || (long)(start + sectors) * SectorSize > new FileInfo(kept).Length)
             {
-                errors.Add($"{kept}: its partition table doesn't have a FAT16 partition {FatImage.PartitionStart} sectors in, as phi's do; " +
+                errors.Add($"{kept}: its partition table doesn't have a FAT partition {FatImage.PartitionStart} sectors in, as phi's do; " +
                            "move it aside to have a new one made (what it holds stays in it)");
                 return kept;
             }
-            byte[] merged = FatImage.RefreshPrograms(old[partition..(partition + sectors * SectorSize)], built[partition..], refreshed, errors);
+            bool fat32 = FatImage.IsFat32Entry(keptHead);
+
+            using var builtFile = new FileStream(image, FileMode.Open, FileAccess.Read);
+            var built = new FatImage.FileSpace(builtFile, partition, builtFile.Length - partition);
+            if (fat32)
+            {
+                // too big to read whole: brought up to date where it is, in its file
+                using var keptFile = new FileStream(kept, FileMode.Open, FileAccess.ReadWrite);
+                FatImage.RefreshInPlace(new FatImage.FileSpace(keptFile, partition, (long)sectors * SectorSize), built, refreshed, errors);
+                if (errors.Count > 0) return kept;
+                // the new boot sectors and kernel, with the kept partition's own entry
+                FatImage.WritePartitionEntry(builtHead, sectors, fat32: true);
+                keptFile.Position = 0;
+                keptFile.Write(builtHead);
+                return kept;
+            }
+
+            byte[] old = File.ReadAllBytes(kept);
+            byte[] merged = FatImage.RefreshPrograms(old[partition..(partition + sectors * SectorSize)], built, refreshed, errors);
             if (errors.Count > 0) return kept;
 
             // the new boot sectors and kernel, with the kept partition's own entry
-            built.AsSpan(0, partition).CopyTo(old);
+            builtHead.CopyTo(old, 0);
             FatImage.WritePartitionEntry(old, sectors);
             merged.CopyTo(old, partition);
             File.WriteAllBytes(kept, old);
             return kept;
         }
 
-        /// <summary>The size of the FAT16 partition a kernel's disk gets (phi build --disk-mb); a kept disk keeps its own.</summary>
+        /// <summary>The first bytes of a file (a disk image's first megabyte), or as many as it has.</summary>
+        static byte[] Head(string path, int count)
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read);
+            var bytes = new byte[Math.Min(count, file.Length)];
+            file.ReadExactly(bytes);
+            return bytes;
+        }
+
+        /// <summary>The size of the partition a kernel's disk gets (phi build --disk-mb: FAT16 to 2047 MB, FAT32 past it); a kept disk keeps its own.</summary>
         public static int DiskMegabytes { get; set; } = FatImage.DefaultMegabytes;
+    }
+
+    /// <summary>
+    /// A kernel's disk image: its first megabyte (boot sector, loader, kernel) and its partition,
+    /// written to a file. A FAT32 one is only what's been written, the rest of it left sparse:
+    /// a disk of gigabytes takes the room of what's in it.
+    /// </summary>
+    public sealed class DiskImage
+    {
+        readonly byte[] head;
+        readonly FatImage.Space partition;
+
+        public DiskImage(byte[] head, FatImage.Space partition)
+        {
+            this.head = head;
+            this.partition = partition;
+        }
+
+        public void WriteTo(string path)
+        {
+            using var file = new FileStream(path, FileMode.Create, FileAccess.Write);
+            file.SetLength(head.Length + partition.Length);
+            file.Write(head);
+            partition.WriteTo(file, head.Length);
+        }
     }
 }

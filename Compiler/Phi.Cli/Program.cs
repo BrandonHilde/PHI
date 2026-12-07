@@ -36,8 +36,8 @@ const string Usage = """
                                            (programs from the rootfs are updated on it; on build
                                            too, which makes or updates that disk, NAME.kept.img,
                                            for whoever starts QEMU themselves),
-                                           --disk-mb makes a kernel's disk bigger than 16 MB, up to 2047
-                                           (FAT16's most; on build too; a kept disk keeps its own size),
+                                           --disk-mb makes a kernel's disk bigger than 16 MB: FAT16 up to 2047,
+                                           FAT32 past it, up to 131071 (on build too; a kept disk keeps its own size),
                                            --memory gives the machine more (or less) than 128 MB, up to 1024;
                                            with NAME.machines next to it, it and the machines listed there
                                            boot together on one network, each in a window;
@@ -250,8 +250,9 @@ static int Execute(string[] args)
     {
         string? disk = Option("--disk-mb");
         if (disk == null) return;
-        if (!int.TryParse(disk, out int mb) || mb < FatImage.MinMegabytes || mb > FatImage.MaxMegabytes)
-            throw new ArgumentException($"--disk-mb takes the size of a kernel's disk in MB, from {FatImage.MinMegabytes} to {FatImage.MaxMegabytes} (FAT16's most)");
+        if (!int.TryParse(disk, out int mb) || mb < FatImage.MinMegabytes || mb > FatImage.MaxMegabytes32)
+            throw new ArgumentException($"--disk-mb takes the size of a kernel's disk in MB, from {FatImage.MinMegabytes} to {FatImage.MaxMegabytes32} " +
+                                        $"(FAT16 up to {FatImage.MaxMegabytes}, FAT32 past it; an IDE disk's sectors reach 128 GB)");
         Builder.DiskMegabytes = mb;
     }
 

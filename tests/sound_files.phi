@@ -49,9 +49,8 @@ phi.SoundFiles:Kernel
 		int size: 0;
 		call size is Fat.ReadFile: path header 4096;
 		bln ok: false;
-		int file_size: 0;
-		call file_size is Fat.FileSize: path;
-		call ok is Wav.Parse: header size file_size;
+		i64 file_size: (Fat.FileSize: path);
+		call ok is Wav.Parse: header size file_size as u32;     # (the test's files are small)
 		log path ': ';
 		if ok
 			log Wav.rate ' Hz, ' Wav.channels ' channel(s), ' Wav.bits ' bits, data at ' Wav.data_start ', ' Wav.data_size ' bytes, ' Wav.milliseconds ' ms\n';

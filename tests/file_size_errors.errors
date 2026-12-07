@@ -1,0 +1,1 @@
+7:12: error: 'size' is an int, and this is an i64, which may not fit; keep it in an i64, or write `as int` for its low 32 bits

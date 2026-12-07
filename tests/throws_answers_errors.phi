@@ -16,6 +16,7 @@ phi.ThrowsAnswersErrors:Kernel
 	[Pointer: : ptr<u8>]
 	[end: 0 as ptr<u8> throws below 5]
 
+	# (an i64 can say it failed, since PHI 1.2: OS.FileSize's is one)
 	[Wide: : i64]
 	[end: 5 throws below 0]
 }

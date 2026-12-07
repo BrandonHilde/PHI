@@ -26,7 +26,7 @@
 # them goes back with the program. What a program has goes by its program
 # (OS.CurrentProcess), whichever of its threads asks.
 #
-# The file calls (17 to 21, 31, 38 to 42) are answered by FileCalls, holding the file
+# The file calls (17 to 21, 31, 38 to 42, 47) are answered by FileCalls, holding the file
 # system's lock (Fat.Lock) and not the kernel's, so on several cores (proc.cores) a
 # program reading or writing a file holds up only other files, not the rest of the
 # kernel and its programs.
@@ -132,6 +132,7 @@ phi.Process:Kernel
 	const u32 SYS_THREAD_START: 44;
 	const u32 SYS_THREAD_DONE: 45;
 	const u32 SYS_THREAD_FREE: 46;
+	const u32 SYS_FILE_SIZE_64: 47;          # OS.FileSize, 1.2's: all of a size, as an i64 (SYS_FILE_SIZE is 1.1's)
 	const u32 SYS_MORE: 64;                 # from here on, more_calls handles them
 
 	# a program's heap reaches no further than this: about 3 GB of addresses, more than the
@@ -179,7 +180,10 @@ phi.Process:Kernel
 	[Spawn: ptr<u8> path: 0; ptr<u8> arguments: 0;]
 		int pid: -1;
 		int size: 0;
-		call size is Fat.FileSize: path;
+		i64 whole: (Fat.FileSize: path);
+		if whole > 0 and whole <= USER_PAGES * PAGE_SIZE     # (a bigger one couldn't be loaded anyway)
+			size is whole as int;
+		;;
 		u32 pages: (size + PAGE_SIZE - 1) / PAGE_SIZE;
 
 		if size > 0 and pages + STACK_PAGES + GAP_PAGES + SPARE_PAGES <= USER_PAGES
@@ -734,7 +738,17 @@ phi.Process:Kernel
 		;;
 		if number is SYS_DELETE_FILE return (Fat.Delete: addr file_path);
 		if number is SYS_LIST_FILES return (Fat.List: addr file_path);
-		if number is SYS_FILE_SIZE return (Fat.FileSize: addr file_path);
+		# (1.1's: a size of 2 GB or more comes out below 0, which a 1.1 program takes as failing)
+		if number is SYS_FILE_SIZE return (Fat.FileSize: addr file_path) as int;
+		# (1.2's: the size, all of it, into the i64 at second; 0, or -1 if the file isn't there)
+		if number is SYS_FILE_SIZE_64
+			if not (UserRange: second 8) return -1;
+			i64 size: (Fat.FileSize: addr file_path);
+			if size < 0 return -1;
+			ptr<i64> kept: second as ptr<i64>;
+			kept:0 is size;
+			return 0;
+		;;
 		if number is SYS_READ_FILE_AT
 			if not (UserRange: third fourth) return -1;
 			return (Fat.ReadAt: addr file_path second third fourth);
@@ -765,6 +779,9 @@ asm.ProcessFileCalls
 	mov ecx, {SYS_FILE_SIZE} - {SYS_READ_FILE} + 1
 	call phi_own_add
 	mov eax, {SYS_READ_FILE_AT}
+	mov ecx, 1
+	call phi_own_add
+	mov eax, {SYS_FILE_SIZE_64}
 	mov ecx, 1
 	call phi_own_add
 	mov eax, {SYS_LIST_FOLDER}

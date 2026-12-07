@@ -40,8 +40,8 @@ phi.Disk:Kernel
 			ptr<PartitionEntry> entries: addr disk_mbr:446;
 			while int i: 0; i < 4 and partition_found is false; i++;
 				u8 type: entries:i.type;
-				# 0x04, 0x06: FAT16;  0x0E: FAT16 using LBA
-				if type is 0x04 or type is 0x06 or type is 0x0E
+				# 0x04, 0x06: FAT16;  0x0E: FAT16 using LBA;  0x0B, 0x0C: FAT32 (and using LBA)
+				if type is 0x04 or type is 0x06 or type is 0x0E or type is 0x0B or type is 0x0C
 					partition_found is true;
 					partition_type is type;
 					partition_start is entries:i.first_sector;

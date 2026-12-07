@@ -1,10 +1,17 @@
 made: 1
 small: 5
 0 2147483647: 2147483647
-0 2147483648: too big: 1
-0 3221225472: too big: 1
-1 0: too big: 1
-1 1073741824: too big: 1
+0 2147483648: 2147483648
+0 3221225472: 3221225472
+1 0: 4294967296
+1 1073741824: 5368709120
+size with a mark at 5 GB: 5368709124
+read at 5 GB: 4 mark
+added at the end: 1
+size now: 5368709128
+read at its end: 4 tail
+read past its end: 0 
+below 0: -1
 no such file: -1
 deleted: 1
 gone: -1

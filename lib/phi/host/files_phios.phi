@@ -1,0 +1,26 @@
+# Files in a PHI OS program, where 1.2 gives sizes and offsets as i64s on every system:
+# OS.FileSize and OS.ReadFileAt. The other file calls are the kernel's own, as in 1.1. A file on
+# PHI OS's disk is under 4 GB, so an offset past that is past the end of any file there.
+
+phi.HostFiles:PhiOS
+{
+	# OS.FileSize: its size in bytes (an i64, as on every system), or -1 if it isn't a file
+	# (the kernel's 1.2 call, which puts all of the size where it's told: 1.1's, 21, says -1
+	# for a file of 4 GB less a byte, as for no file)
+	[FileSize: ptr<u8> path: 0;]
+		i64 size: 0;
+		if (sys.FileSize64: path addr size) < 0 return -1;
+	[end: size throws below 0]
+
+	# OS.ReadFileAt: up to max bytes, from offset bytes in: what's there (0 at or past the end),
+	# or -1 if there's no such file or the offset is below 0
+	[ReadFileAt: ptr<u8> path: 0; i64 offset: 0; ptr<u8> buffer: 0; int max: 0;]
+		if offset < 0 return -1;
+		if offset > 0xFFFFFFFF
+			offset is 0xFFFFFFFF;               # (past the end of any file here: 0 bytes, if it's there)
+		;;
+	[end: (sys.ReadFileAt: path offset as u32 buffer max) throws below 0]
+}
+
+sys.FileSize64: 47  ptr<u8> path  ptr<i64> size;
+sys.ReadFileAt: 31  ptr<u8> path  u32 offset  ptr<u8> buffer  int max;

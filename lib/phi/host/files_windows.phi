@@ -25,12 +25,16 @@ phi.HostFiles:Windows
 	[end: (ReadFileAt: path 0 buffer max) throws below 0]
 
 	# OS.ReadFileAt: the same, from offset bytes in
-	[ReadFileAt: ptr<u8> path: 0; int offset: 0; ptr<u8> buffer: 0; int max: 0;]
+	[ReadFileAt: ptr<u8> path: 0; i64 offset: 0; ptr<u8> buffer: 0; int max: 0;]
+		if offset < 0 return -1;
 		u16 wide[1024];
 		call Widen: path addr wide;
 		ptr<u8> file: (Kernel32.CreateFileW: addr wide READ SHARE_ALL 0 OPEN_EXISTING NORMAL 0);
 		if (file as int) is -1 return -1;
-		if offset is not 0 and ((Kernel32.SetFilePointer: file offset 0 0) as int) is -1
+		# (the offset's two halves: SetFilePointer answers the low half of where it got to)
+		int high: (offset >> 32) as int;
+		u32 low: offset as u32;
+		if offset is not 0 and (Kernel32.SetFilePointer: file low as int addr high 0) is not low
 			call Kernel32.CloseHandle: file;
 			return -1;
 		;;
@@ -137,18 +141,15 @@ phi.HostFiles:Windows
 		;;
 	[end]
 
-	# OS.FileSize: its size in bytes, or -1 if it isn't a file, and an error from 2 GB up,
-	# which an int can't hold
+	# OS.FileSize: its size in bytes (an i64: every size), or -1 if it isn't a file
 	[FileSize: ptr<u8> path: 0;]
 		u16 wide[1024];
 		call Widen: path addr wide;
 		u32 info[9];                      # attributes, three times, then the size: high, low
 		if (Kernel32.GetFileAttributesExW: addr wide 0 addr info) is 0 return -1;
 		if (info:0 & FOLDER) is not 0 return -1;
-		if info:7 is not 0 or info:8 >= 0x80000000
-			throw 'a file of 2 GB or more is more than OS.FileSize can say: ' path;
-		;;
-	[end: info:8 as int throws below 0]
+		i64 size: ((info:7 as i64) << 32) | info:8;
+	[end: size throws below 0]
 
 	# OS.DeleteFile, MakeFolder, DeleteFolder (only an empty one) and Rename: 1 if done
 	[DeleteFile: ptr<u8> path: 0;]

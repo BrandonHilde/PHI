@@ -1,7 +1,7 @@
-# OS.FileSize on a file an int can't hold the size of, on Linux and Windows, 32 and 64 bits:
-# an error that can be caught, rather than a wrong number. (4 GB's low half is 0, and 5 GB's
-# is 1 GB, which is what keeping only the low half used to say. PHI OS's FAT16 stops at 2 GB.)
-# BigFile makes each one at once, with no room taken for it.
+# OS.FileSize and OS.ReadFileAt past 2 GB and 4 GB, on Linux, Windows and macOS, 32 and 64 bits:
+# since PHI 1.2 a size and an offset are i64s on every system, so each says what's there (in 1.1
+# OS.FileSize was an error from 2 GB up). A write past 4 GB goes where it's asked, and reads back.
+# BigFile makes each size at once, with no room taken for it.
 use support.big_file_linux32;
 use support.big_file_linux64;
 use support.big_file_windows; use support.big_file_macos;
@@ -19,6 +19,19 @@ phi.BigFileSizes:Program
 	call Try: 1 0;                  # 4 GB
 	call Try: 1 0x40000000;         # 5 GB
 
+	# past 4 GB: written at 5 GB, read back from there; added at the end, read back too
+	if (BigFile.Mark: path 1 0x40000000 'mark' 4)
+		log 'size with a mark at 5 GB: ' (OS.FileSize: path) '\n';
+		log 'read at 5 GB: ' (Read: path 0x140000000 4) '\n';
+		log 'added at the end: ' (OS.AppendFile: path 'tail' 4) '\n';
+		i64 size: (OS.FileSize: path);
+		log 'size now: ' size '\n';
+		log 'read at its end: ' (Read: path size - 4 4) '\n';
+		log 'read past its end: ' (Read: path size + 10 4) '\n';
+	;;
+	u8 none[4];
+	log 'below 0: ' (OS.ReadFileAt: path (-1) addr none 4) '\n';
+
 	# what it always said
 	log 'no such file: ' (OS.FileSize: 'phi_big_there_is_no_such_file') '\n';
 	log 'deleted: ' (OS.DeleteFile: path) '\n';
@@ -29,12 +42,23 @@ phi.BigFileSizes:Program
 			log 'could not make it\n';
 			return;
 		;;
-		int size: 0;
+		i64 size: 0;
 		if call size is OS.FileSize: path throws err
-			log high ' ' low ': too big: ' (err.text has '2 GB or more') '\n';
+			log high ' ' low ': ' err.text '\n';
 		;;
 		else
 			log high ' ' low ': ' size '\n';
 		;;
 	[end]
+
+	# what's at offset, up to count bytes, as text
+	[Read: ptr<u8> path: 0; i64 offset: 0; int count: 0; : str]
+		u8 bytes[8];
+		int got: (OS.ReadFileAt: path offset addr bytes count);
+		str text: '';
+		text++ got ' ';
+		while int i: 0; i < got; i++;
+			text++ bytes:i as chr;
+		;;
+	[end: text]
 }

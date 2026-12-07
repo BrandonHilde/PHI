@@ -291,7 +291,7 @@ kernel's number formatting without duplicating it.
 | Program | Disk image |
 |---|---|
 | 16-bit | sector 0: boot sector; sector 1 on: the OS classes |
-| 32-bit kernel | sector 0: stage 1; sectors 1-8: the loader; sector 9 on: the kernel; sector 2048 on: a 16 MB FAT16 partition |
+| 32-bit kernel | sector 0: stage 1; sectors 1-8: the loader; sector 9 on: the kernel; sector 2048 on: a 16 MB FAT16 partition (FAT32 with `--disk-mb` past 2047) |
 | user program | not an image: `NAME.bin`, to put in a kernel's rootfs |
 | program, `--target linux` | an ELF executable, `NAME`: its header and one segment, loaded at `0x08048000` |
 | program, `--target windows` | a PE executable, `NAME.exe`: its headers and one section at `0x400000`, with the import table in it |
@@ -369,7 +369,7 @@ the bottom:
 | tasks, scheduler, system calls | `lib/x86_32/tasks.asm` | assembly |
 | VGA, disk, clock drivers | `lib/phi/drivers/` | PHI |
 | frames, paging, heap, lists | `lib/phi/memory/` | PHI |
-| FAT16 | `lib/phi/fs/fat16.phi` | PHI |
+| FAT16 and FAT32 | `lib/phi/fs/fat16.phi` | PHI |
 | loading and running programs, system calls 16-30 | `lib/phi/proc/process.phi` | PHI |
 | PCI, the RTL8139 network card, the AC'97 sound card | `lib/phi/drivers/pci.phi`, `rtl8139.phi`, `ac97.phi` | PHI |
 | graphics mode, the keyboard and mouse on their interrupts | `lib/phi/drivers/vbe.phi`, `input.phi` | PHI |

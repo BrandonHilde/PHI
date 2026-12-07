@@ -31,12 +31,16 @@ phi.Play:Program
 		exit 1;
 	;;
 
-	int size: 0;
-	call size is OS.FileSize: addr name;
-	if size < 0
+	i64 whole: (OS.FileSize: addr name);
+	if whole < 0
 		log 'play: no such file: ' addr name '\n';
 		exit 1;
 	;;
+	if whole > 0x7FFFFFFF
+		log 'play: too big to play: ' addr name '\n';
+		exit 1;
+	;;
+	int size: whole as int;
 	int got: 0;
 	call got is OS.SoundRate: RATE;
 	if got < 0

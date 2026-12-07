@@ -64,10 +64,10 @@ phi.SaveLog:Program
 	[Read: ptr<u8> path: 0; u32 size: 0; method<ptr<u8>> every: 0;]
 		torn is false;
 		if size is 0 or size > MAX_RECORD return -1;
-		int length: (OS.FileSize: path);
+		i64 length: (OS.FileSize: path);
 		if length < 0 return -1;
 		int count: 0;
-		u32 offset: 0;
+		i64 offset: 0;
 		while offset < length
 			int got: (OS.ReadFileAt: path offset addr log_record size + 4);
 			if got < 0 or got < size + 4      # (an int and a u32 compare unsigned: -1 first)

@@ -181,15 +181,16 @@ phi.EditorApp:Program
 	[end: true]
 
 	[Load: ptr<u8> where: 0;]
-		int size: -1;
-		if call size is OS.FileSize: where throws err
+		i64 whole: -1;
+		if call whole is OS.FileSize: where throws err
 			call Dialogs.Message: err.text;
 			return;
 		;;
-		if size < 0 or size > MOST
+		if whole < 0 or whole > MOST
 			call Dialogs.Message: 'That file is too big to open here.';
 			return;
 		;;
+		int size: whole as int;             # (under MOST: it fits)
 		ptr<u8> bytes: new u8[size + 1];
 		int got: (OS.ReadFile: where bytes size);
 		if got < 0

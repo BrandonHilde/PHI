@@ -1,0 +1,15 @@
+FAT32: 0
+written: 1
+saved: 1
+read: 10000
+added to: 1 10004
+deleted: 1
+free clusters counted: 1
+written again: 1
+saved: 1
+read only up to where its chain was cut: 1
+deleted: 1
+still works: 1 4
+near the most: 1 1 4294967280
+past it: 0 4294967280
+its size put back, and deleted: 1 1

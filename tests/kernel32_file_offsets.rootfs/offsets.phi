@@ -1,0 +1,22 @@
+# A PHI OS program's sizes and offsets (kernel32_file_offsets runs it).
+use support.file_offsets_calls;
+
+phi.Offsets:Program
+{
+	u8 buffer[16];
+
+	i64 size: (OS.FileSize: 'DATA.BIN');
+	log 'size: ' size ', none: ' (OS.FileSize: 'NOSUCH.BIN') '\n';
+	log 'at 4000: ' (OS.ReadFileAt: 'DATA.BIN' 4000 addr buffer 4) ' ' buffer:0 ' ' buffer:3 '\n';
+	log 'at its end: ' (OS.ReadFileAt: 'DATA.BIN' size addr buffer 4) '\n';
+	i64 far: 5000000000;
+	log 'at 5 GB: ' (OS.ReadFileAt: 'DATA.BIN' far addr buffer 4) '\n';
+	log 'below 0: ' (OS.ReadFileAt: 'DATA.BIN' (-1) addr buffer 4) '\n';
+	log 'no such file at 5 GB: ' (OS.ReadFileAt: 'NOSUCH.BIN' far addr buffer 4) '\n';
+
+	# the kernel's calls as such: 1.1's size, and 1.2's with a place it may not write to
+	log '1.1\'s size call: ' (OffsetCalls.OldSize: 'DATA.BIN') '\n';
+	log 'a size into the kernel\'s memory: ' (OffsetCalls.Size64: 'DATA.BIN' 0x1000 as ptr<i64>) '\n';
+	exit 3;
+}
+

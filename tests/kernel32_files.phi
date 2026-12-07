@@ -36,8 +36,7 @@ phi.Files:Kernel
 	# missing files
 	call size is Fat.ReadFile: 'nothere.txt' buffer 8192;
 	debug 'missing: ' size '\n';
-	call size is Fat.FileSize: 'nope/readme.txt';
-	debug 'missing folder: ' size '\n';
+	debug 'missing folder: ' (Fat.FileSize: 'nope/readme.txt') '\n';
 
 	# write a new file, read it back
 	str message: 'written by a PHI kernel';

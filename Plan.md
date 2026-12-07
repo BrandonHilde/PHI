@@ -1347,10 +1347,9 @@ grow only that far.
   so it can't fail for want of one as it never could before.
 - `Stream.Open` takes `http://` and `https://`. `OS.ReadFile` and the others stay
   files only, so a program given a path never fetches from the web without meaning to.
-- What a program asks the kernel for is checked by the kernel itself before it's used: an
-  offset that's negative or past what the file system can hold gets -1, never an error that
-  stops PHI OS. Tested: a program asking for an offset of 5,000,000,000 gets -1 and the kernel
-  runs on.
+- What a program asks the kernel for is checked by the kernel itself before it's used, never
+  an error that stops PHI OS. Tested: a program asking for an offset of 5,000,000,000 reads
+  nothing (past the end), one below 0 gets -1, and the kernel runs on.
 - The driver trusts nothing on the disk (a FAT32 disk may come from anywhere): a chain of
   clusters that loops, a cluster past the end, a file's size bigger than its chain, a root
   folder's cluster out of range, sums of cluster and sector numbers that would wrap; FSInfo's
@@ -1363,7 +1362,48 @@ grow only that far.
   emulated disk, on a Mac of 8 GB running one machine at a time, so those may be a slow group
   of their own rather than in every run.
 
-Not started.
+**Built** (on `phi-1.2`, 2026-12-07; not yet pushed):
+
+- File calls: `OS.FileSize`, `OS.ReadFileAt`'s offset, `Fat`'s `FileSize` and `ReadAt`, and
+  `Stream`'s `Seek`, `Position` and `Size` are `i64`s on every system. Windows, macOS and Linux
+  use their 64-bit calls (32-bit Linux opens with `O_LARGEFILE` and seeks with `_llseek`);
+  `Fat.ReadAt` reads through a `FatPlace` of its own, as a stream does, taking no stream's slot.
+  A PHI OS program's two go to `host/files_phios.phi` (a built-in's `OnPHIOS`): its size through
+  the new call 47 (which writes the whole size where it's told), its offsets through 1.1's
+  call 31, which takes a `u32`. An offset below 0 is -1; one past what a file there can be reads
+  0 bytes, as past any file's end does on every system (not -1, as this plan first said). 1.1's
+  call 21 still answers. PHI OS's file guard counts 47 as looking. A method can say an `i64`
+  answer fails (`throws below 0`), which `OS.FileSize` needs.
+- FAT32 in `fs.fat16`: the kind by its clusters, as FAT says; the table through `Entry`, `Next`
+  and `SetNext` (FAT16's whole in memory as before, FAT32's a sector at a time, written back to
+  every copy); FAT32's root folder a chain from its cluster; an entry's cluster's high half;
+  FSInfo's next free as a hint, its count made "unknown" once the table changes; `Append` past
+  4 GB less a byte fails; the boot sector's numbers checked before mounting; every walk of a
+  chain bounded (FAT16's too: a chain that came round to itself kept `FreeChain` going for ever).
+  `drivers.disk` takes partition types 0x0B and 0x0C.
+- `phi build --disk-mb` past 2047 (to 131071, the IDE driver's 28-bit sectors) makes FAT32,
+  written sparse (`DiskImage`, `FatImage.SparseSpace`); a kept FAT32 disk is brought up to date
+  where it is (`FatImage.RefreshInPlace`: a changed program's clusters freed and new ones taken,
+  a new program or folder put where there's room, everything else untouched).
+- Tests: `kernel32_fat32` (3000 MB, through IDE, virtio and NVMe), `kernel32_fat_crafted` and
+  `kernel32_fat32_crafted` (a chain that loops, one that leaves the disk, a file at FAT's most),
+  `kernel32_file_offsets` (a PHI OS program's sizes and offsets, 1.1's call too), the rewritten
+  `big_file_sizes_program` (2 to 5 GB on Linux, Windows and macOS, a read and an append at 5 GB),
+  `file_size_errors`. Checked by hand: a FAT32 disk made by mtools, kept and brought up to date
+  by phi (a program put in a new folder), read and written by a kernel, read back by mtools, and
+  `fsck.fat` finding nothing wrong with it or with phi's own (its one note: the free count it was
+  told is unknown).
+- `phi test`: everything passes on PHI OS kernels, macOS, 32- and 64-bit Linux and 32- and 64-bit
+  Windows but what failed there before (`vec_lanes` on 32-bit Linux; the Windows VM's window,
+  sound and x87 tests); 684 unit tests pass.
+- Where the change stopped 1.1 code building: about 20 places in PHI OS kept a file's size in an
+  `int` to read the file whole; they use `ui/wholefile.phi` now (PHI OS's `phi-1.2`).
+
+- A PHI OS program's `Stream.Size` through the new stream call 107 (the whole size, as 47 does
+  for `OS.FileSize`); 1.1's 103 still answers.
+
+Not in this, still: long file names (decided), and folders that grow in the kernel's driver (the
+host's `RefreshInPlace` grows them).
 
 ### Whole numbers: a number never changes on its way into another type
 
@@ -1475,7 +1515,7 @@ programs (`float_paths`, `ir_floats_program`), as it did before. 684 unit tests 
 (600) and `phi fuzz code` (300) on macOS: 0 wrong (on Linux through Lima, x87 compares are
 mis-emulated, as tests/README.md says). Committed as d6c9fcd.
 
-Still to do in 1.2: the file calls and FAT32.
+The file calls and FAT32: see the FAT32 item.
 
 ## Later
 
