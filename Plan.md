@@ -1260,19 +1260,27 @@ written in PHI (`graphics.philib`) that has the same names.
    `Draw`, as much as is written. PHI OS has no OpenGL, so the 3D part has nothing under it.
 4. The reference, a sample that builds for every system, and tests on each.
 
-**To settle before building** (the user's to decide):
+**Settled** (the user, 2026-12-07): it's for PHI OS. A PHI program that uses raylib builds
+for PHI OS and runs there, on a PHI library that stands in for raylib. It's done last of 1.2's
+items and isn't a priority. To test the way a name stands for either, a small example library
+is written twice, in C and in PHI, and a program using it is built against each.
 
-- How it's spelled beside what's there. `use vendor.raylib;` already gives `Ray`, from a
-  quoted list inside `vendor/raylib/raylib.phi`: the PHI library could be one more entry in
-  that list, or the new `use` as written above could stand over both.
-- Which class of the PHI library the name is: one named as the C library's name is (`Ray`), or
-  the one the `use` says.
-- raylib's structs (`Color`, `Vector2`, `Texture`): the PHI library uses the binding's own, so
-  a value passes between the program and either side unchanged.
-- A function the PHI library hasn't got: an error only where it's called (a program that
-  doesn't use 3D builds), not for the whole library.
-- 32-bit Windows has C libraries and 32-bit Linux hasn't: whether 32-bit Linux gets the PHI
-  library too (it has windows, through X).
+Decided from that (2026-12-07, following the user's guidance to choose what's best for the
+user):
+
+- A program that uses raylib doesn't change: `use vendor.raylib;` and `Ray` stay as they are.
+  The PHI library is named once, beside the C library's files in the binding's quoted list
+  (`vendor/raylib/raylib.phi`), as what `Ray` is on PHI OS. The binding says where `Ray` comes
+  from on each system, and the program never does.
+- The PHI library uses the binding's own structs (`Color`, `Vector2`, `Texture`), so a value
+  passes between the program and either side unchanged.
+- A function the PHI library hasn't got is an error only where a program calls it, naming
+  the function and PHI OS, so a program that doesn't use 3D builds.
+- 32-bit Linux isn't part of it: the user asked for PHI OS.
+- The test library: one small C library (a few functions taking and giving numbers, a
+  pointer and a struct), built for macOS, Windows and 64-bit Linux, the same functions written
+  in PHI, a binding naming both, and one program using it, built for each system and run in
+  the combined suite.
 
 Not started.
 
