@@ -1396,8 +1396,11 @@ grow only that far.
 - `phi test`: everything passes on PHI OS kernels, macOS, 32- and 64-bit Linux and 32- and 64-bit
   Windows but what failed there before (`vec_lanes` on 32-bit Linux; the Windows VM's window,
   sound and x87 tests); 684 unit tests pass.
-- Where the change stopped 1.1 code building: about 20 places in PHI OS kept a file's size in an
-  `int` to read the file whole; they use `ui/wholefile.phi` now (PHI OS's `phi-1.2`).
+- Where the change stopped 1.1 code building: about 20 places in PHI OS and about 45 in the
+  libraries' tests kept a file's size in an `int` to read the file whole. That's common enough
+  for PHI's library to have it: `user.wholefile`'s `WholeFile.Size` gives the size as an `int`
+  (-1 if the file isn't there, -2 from 2 GB up); PHI OS and the libraries' tests use it, and all
+  16 of the libraries' test runs pass (PHI-Code-Library `phi-1.2`, PHI OS `phi-1.2`, local).
 
 - A PHI OS program's `Stream.Size` through the new stream call 107 (the whole size, as 47 does
   for `OS.FileSize`); 1.1's 103 still answers.

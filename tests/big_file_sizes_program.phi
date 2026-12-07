@@ -5,13 +5,14 @@
 use support.big_file_linux32;
 use support.big_file_linux64;
 use support.big_file_windows; use support.big_file_macos;
+use user.wholefile;
 
 phi.BigFileSizes:Program
 {
 	str path: ((BigFile.Folder) 'phi_big_' (BigFile.Pid) '.bin');
 
 	log 'made: ' (OS.WriteFile: path 'hello' 5) '\n';
-	log 'small: ' (OS.FileSize: path) '\n';
+	log 'small: ' (OS.FileSize: path) ' ' (WholeFile.Size: path) '\n';
 
 	call Try: 0 0x7FFFFFFF;         # the most that fits
 	call Try: 0 0x80000000;         # 2 GB
@@ -21,7 +22,7 @@ phi.BigFileSizes:Program
 
 	# past 4 GB: written at 5 GB, read back from there; added at the end, read back too
 	if (BigFile.Mark: path 1 0x40000000 'mark' 4)
-		log 'size with a mark at 5 GB: ' (OS.FileSize: path) '\n';
+		log 'size with a mark at 5 GB: ' (OS.FileSize: path) ', to read whole: ' (WholeFile.Size: path) '\n';
 		log 'read at 5 GB: ' (Read: path 0x140000000 4) '\n';
 		log 'added at the end: ' (OS.AppendFile: path 'tail' 4) '\n';
 		i64 size: (OS.FileSize: path);

@@ -1,0 +1,19 @@
+# A file's size for reading it whole into memory, which an int counts. OS.FileSize gives every
+# size, as an i64, on every system (since PHI 1.2); this gives it as an int: -1 if the file isn't
+# there, and -2 if it's 2 GB or more, so a check that the size is above 0 turns both away.
+#
+#   use user.wholefile;
+#   int size: (WholeFile.Size: path);
+#   if size <= 0 return;                   # not there, empty, or too big to hold whole
+#   ptr<u8> bytes: new u8[size];
+#   int got: (OS.ReadFile: path bytes size);
+#
+# (In a kernel, OS.FileSize is fs.fat16's Fat.FileSize, so a kernel using this uses fs.fat16 too.)
+
+phi.WholeFile:Library
+{
+	[Size: ptr<u8> path: 0;]
+		i64 size: (OS.FileSize: path);
+		if size > 0x7FFFFFFF return -2;
+	[end: size as int]
+}

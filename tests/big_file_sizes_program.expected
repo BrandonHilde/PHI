@@ -1,11 +1,11 @@
 made: 1
-small: 5
+small: 5 5
 0 2147483647: 2147483647
 0 2147483648: 2147483648
 0 3221225472: 3221225472
 1 0: 4294967296
 1 1073741824: 5368709120
-size with a mark at 5 GB: 5368709124
+size with a mark at 5 GB: 5368709124, to read whole: -2
 read at 5 GB: 4 mark
 added at the end: 1
 size now: 5368709128
