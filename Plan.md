@@ -1337,16 +1337,15 @@ grow only that far.
 - It doesn't wait for the file system that survives a crash (`FuturePlan.md`), and nothing in
   it is built to be kept by that one.
 
-**Still to settle** (recommended, not yet confirmed by the user):
+**Settled too** (2026-12-06, the user taking the recommendations):
 
 - PHI OS programs ask the kernel for a file by a numbered call passing 32-bit registers, and a
-  64-bit offset needs two. Recommended: the 64-bit `SYS_READ_FILE_AT` and `SYS_FILE_SIZE` get
+  64-bit offset needs two. The 64-bit `SYS_READ_FILE_AT` and `SYS_FILE_SIZE` get
   new numbers and the old numbers keep working, so a program built by 1.1 runs on a kernel
   built by 1.2.
-- At most 64 streams are open at once, the kernel's and every program's. Recommended:
-  `OS.ReadFile` keeps its place in the file itself (a `FatPlace`) and takes no stream's slot,
+- At most 64 streams are open at once, the kernel's and every program's. `OS.ReadFile` keeps its place in the file itself (a `FatPlace`) and takes no stream's slot,
   so it can't fail for want of one as it never could before.
-- `Stream.Open` takes `http://` and `https://`. Recommended: `OS.ReadFile` and the others stay
+- `Stream.Open` takes `http://` and `https://`. `OS.ReadFile` and the others stay
   files only, so a program given a path never fetches from the web without meaning to.
 - 32-bit Windows and Linux programs need those systems' 64-bit file calls
   (`SetFilePointerEx`; `_llseek`, `fstat64`).
@@ -1431,10 +1430,9 @@ being unsafe. The user asked for tests that try the conversions.
 - The file calls' own: `int size: (OS.FileSize: path);` on a file under 2 GB (the size), and on
   one over (the `CONVERT` error, caught), on each system.
 
-**To settle before building** (the user's to decide):
-
-- Whether the narrower-type warning stays for good (the conversion is safe) or becomes an error
-  again in a later version.
+**Settled** (2026-12-06, the user taking the recommendation): the narrower-type warning stays
+for good. The conversion is safe (checked, never cut), as `u32` into `int` is without a word,
+and making it an error later would break 1.x programs again, which is what it's for.
 
 Not started.
 
