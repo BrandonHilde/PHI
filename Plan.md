@@ -1219,7 +1219,7 @@ PHI/
 
 ## Planned for 1.2
 
-What 1.2 is to have, as it's decided. Three things so far.
+What 1.2 is to have, as it's decided. Four things so far.
 
 ### One name for a C library, or a PHI library where there's no C
 
@@ -1612,6 +1612,32 @@ reads it from a register given it once (relay's message writing 1.23 times faste
 a merged check fails before the stores before it and names the wrong line, and C# keeps index
 errors exact (bench/relay/NOTES.md says what doing it exactly would take).
 
+### Faster code: checks proved away, and the code generator's small things
+
+Asked for by the user, 2026-12-08, taking the recommendations of the relay evaluation
+(`bench/relay/NOTES.md`, "Found, not changed"). After the rest of the parser audit.
+
+1. **Where the text is still slow.** relay's text part is 3.07 times the assembly's time after
+   the 4.6 times of 2026-12-07; find what's left before changing anything else.
+2. **A bounds check left out only where the compiler proves it can't fail**, as C#'s JIT does,
+   so an index error stays exact everywhere it can happen. The cases: a counted loop's index
+   below a length it can't pass (`while int c: 0; c < 4096;` over an array of 4096, or
+   `c < a.len` where `a` isn't changed in the loop; 32-bit x86 already does the first, ARM and
+   x64 don't); an index whose range fits (`(slot + 1) & 4095`, `x >> 20`, from `ValueRange`);
+   and an index inside `if i < a.len` or after a guard that leaves (`if i >= a.len return;`).
+   That last needs a variable's range after an `if`, which also lets 1.2's number rule take
+   a value checked by a guard without an `as`. With every check out relay goes from 647 ms to
+   529 (1.22 times faster): the most this can give it. Tested: each rule with an index just
+   inside and just past, a fuzzer comparing checked and proved builds, and the parser fuzzers.
+3. **The code generator's small things** (no change of rule): a byte stored without narrowing
+   it first, `y * 64` as a shift, an index into 24-byte items as an add and a shift, a limit
+   kept in a register for the loop, a class's variable written three times in a block stored
+   once, and the library's CRC-32 on ARM's `crc32` instructions.
+
+Each measured three ways (relay, `phi compare` against C and C#, QEMU's counts) and tested on
+every system. Not in 1.2 (in Later): reads a loop doesn't change taken before it, and arguments
+in registers.
+
 ## Later
 
 These come after the basics work:
@@ -1649,6 +1675,12 @@ These come after the basics work:
 - **Real hardware and UEFI boot**
 - **Running on Linux, Windows and macOS** as ordinary programs: done on all three (Linux and
   Windows in 32 and 64 bits, macOS on Apple Silicon); see [Running on other systems](#running-on-other-systems)
+
+- **Faster code, after 1.2** (from the relay evaluation, `bench/relay/NOTES.md`): a value a loop
+  reads but doesn't change read once before it (C# does; a loop waiting on another thread's
+  variable is why it's held back: start with reads the loop's own test doesn't use, or settle
+  a `volatile`), and PHI's own methods taking their arguments in registers (a change of calling
+  convention that `.philib` files and assembly blocks must follow).
 
 - **Overflow caught as the program runs** (proposed 2026-12-07, the user agreeing it comes after
   1.2): a whole-number sum, difference or product that its type can't hold (`u - 5` for a `u32`
