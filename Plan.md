@@ -1564,6 +1564,28 @@ mis-emulated, as tests/README.md says). Committed as d6c9fcd.
 
 The file calls and FAT32: see the FAT32 item.
 
+**An evaluation of PHI's code** (2026-12-07, the user: "lets turn this into a general
+optimization evaluation. Create the app in phi. Then create it in ASM. Then compare and take
+notes"): [bench/relay](bench/relay/NOTES.md), a game server's packet work in five parts, in PHI,
+in ARM64 assembly by hand and in C. PHI took 3.21 times the assembly's time, and takes 2.05
+times now (1.57 times faster). Changed on the way:
+
+- The `+8.7%` above: an `int` and a `u32` compared in 32-bit code are a sign test and a 32-bit
+  compare (both generators); the session count is back where 1.1 had it.
+- An `i8` or `i16` with a `u32` follows the rule too (1.2 had covered `int` only, so `i8 x: -1;`
+  equalled a `u32` of 4294967295). `heap_lists` needed `as u32`; no library line did.
+- `s.len` reads a method's own `str`'s kept length (the text part 4.6 times faster).
+- Division by a constant: ARM, 32-bit methods, and a parameter that's a constant once written
+  in place. A class's variable just written is reused in its block (64-bit, ARM).
+- `total++ v + x` with an `i64` on the right names `total` in its message.
+
+What was found and not changed, ranked, is in the notes' last part: proving bounds checks away
+(half of the packing part's time), reading what a loop doesn't change once, arguments in
+registers, `x// v` and the other compound assignments skipping the number rule (following C#
+would change 36 lines, all `++` or `--`), a CRC on ARM's instruction. Each needs the user's say. Tested: `phi test` 1181/1183 (the two `vec_lanes` on
+32-bit Linux), both Windows, PHI OS's tests and builds, the libraries' 16 runs, 684 unit tests,
+fuzz code and numbers (200 each, macOS) 0 wrong.
+
 ## Later
 
 These come after the basics work:

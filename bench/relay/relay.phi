@@ -1,0 +1,300 @@
+# relay: what a game server does with its players' packets, in five parts, each leaning on
+# something else. The same program is in relay.s, ARM64 assembly written by hand, and in
+# relay.c, to see what PHI's code costs beside them. `relay N` runs part N alone (1 to 5);
+# with nothing after it, all five. Each part prints a checksum of its work.
+#
+#   1 pack       100,000 move messages written as bytes, high byte first, 500 times
+#   2 unpack     read back and checked with a CRC-32, 50 times
+#   3 sessions   10,000,000 packets matched to their sender in a table of 1,500
+#   4 world      2,000 entities moved and put in a grid, and each one's neighbours counted, 1,000 ticks
+#   5 text       500,000 status lines built from words and numbers
+
+struct.Entity
+{
+	int x;
+	int y;
+	int vx;
+	int vy;
+	u32 id;
+	int near;
+}
+
+phi.Relay:Program
+{
+	const int MESSAGES: 100000;
+	const int SIZE: 12;                   # a move: type, flags, entity (4 bytes), x, y and sequence (2 each)
+	const u8 MOVE: 3;
+	const int ROUNDS: 500;
+	const int CHECKS: 50;
+	const u32 SLOTS: 4096;                # the session table: a power of 2, at most half full
+	const int CLIENTS: 1500;
+	const int LOOKUPS: 10000000;
+	const int ENTITIES: 2000;
+	const int WORLD: 4096;                # 4096 x 4096 units
+	const int CELL: 64;
+	const int CELLS: 64;                  # cells across and down
+	const int RADIUS: 48;
+	const int TICKS: 1000;
+	const int LINES: 500000;
+
+	u8 buffer[MESSAGES * SIZE];
+	u32 crc_table[256];
+	u32 keys[SLOTS];                      # 0: an empty slot
+	u32 values[SLOTS];
+	u32 clients[CLIENTS];
+	Entity world[ENTITIES];
+	int heads[CELLS * CELLS];             # the first entity in each cell, or -1
+	int next[ENTITIES];                   # the next in the same cell, or -1
+	u32 seed: 2463534242;
+
+	int part: 0;
+	ptr<u8> args: (OS.Arguments);
+	if args:0 >= '1' and args:0 <= '5'
+		part is args:0 - '0';
+	;;
+	if part is 0 or part is 1
+		log 'pack: ' (Pack) '\n';
+	;;
+	if part is 0 or part is 2
+		log 'unpack: ' (Unpack) '\n';
+	;;
+	if part is 0 or part is 3
+		log 'sessions: ' (Sessions) '\n';
+	;;
+	if part is 0 or part is 4
+		log 'world: ' (World) '\n';
+	;;
+	if part is 0 or part is 5
+		log 'text: ' (Text) '\n';
+	;;
+	exit 0;
+
+	# a number from 0 to limit - 1 (xorshift, so every run is the same)
+	[Random: u32 limit: 1;]
+		seed is seed ^ (seed << 13);
+		seed is seed ^ (seed >> 17);
+		seed is seed ^ (seed << 5);
+		int result: seed % limit;
+	[end: result]
+
+	# ---------------------------------------------------------------- 1: pack
+
+	[Pack: : u32]
+		u32 sum: 0;
+		while int r: 0; r < ROUNDS; r++;
+			call Fill: r;
+			sum is sum * 31 + buffer:((r * 4999 + 7) % (MESSAGES * SIZE));
+		;;
+	[end: sum]
+
+	# every message, for round r
+	[Fill: int r: 0;]
+		while int i: 0; i < MESSAGES; i++;
+			int pos: i * SIZE;
+			buffer:pos is MOVE;
+			buffer:(pos + 1) is (i + r) & 0xFF;
+			call Put32: pos + 2 (1000 + i) as u32;
+			call Put16: pos + 6 (i * 3 + r) as u32;
+			call Put16: pos + 8 (i * 7) as u32;
+			call Put16: pos + 10 i as u32;
+		;;
+	[end]
+
+	[Put16: int pos: 0; u32 value: 0;]
+		buffer:pos is (value >> 8) as u8;
+		buffer:(pos + 1) is value as u8;
+	[end]
+
+	[Put32: int pos: 0; u32 value: 0;]
+		buffer:pos is value >> 24;
+		buffer:(pos + 1) is (value >> 16) as u8;
+		buffer:(pos + 2) is (value >> 8) as u8;
+		buffer:(pos + 3) is value as u8;
+	[end]
+
+	# ---------------------------------------------------------------- 2: unpack
+
+	[Unpack: : u32]
+		call Fill: 0;
+		call MakeCrcTable;
+		u32 total: 0;
+		while int r: 0; r < CHECKS; r++;
+			while int i: 0; i < MESSAGES; i++;
+				int pos: i * SIZE;
+				if buffer:pos is MOVE
+					u32 crc: (Crc: pos SIZE);
+					total is total + (Get32: pos + 2) + (Get16: pos + 6) + (Get16: pos + 8) + (crc >> 16) + r as u32;
+				;;
+			;;
+		;;
+	[end: total]
+
+	[Get16: int pos: 0; : u32]
+	[end: (buffer:pos as u32) << 8 | buffer:(pos + 1)]
+
+	[Get32: int pos: 0; : u32]
+	[end: (buffer:pos as u32) << 24 | (buffer:(pos + 1) as u32) << 16 | (buffer:(pos + 2) as u32) << 8 | buffer:(pos + 3)]
+
+	[MakeCrcTable]
+		while u32 n: 0; n < 256; n++;
+			u32 c: n;
+			while int k: 0; k < 8; k++;
+				if (c & 1) is 1
+					c is 0xEDB88320 ^ (c >> 1);
+				;;
+				else
+					c is c >> 1;
+				;;
+			;;
+			crc_table:n is c;
+		;;
+	[end]
+
+	# the CRC-32 of count bytes from pos
+	[Crc: int pos: 0; int count: 0; : u32]
+		u32 c: 0xFFFFFFFF;
+		while int k: pos; k < pos + count; k++;
+			c is crc_table:((c ^ buffer:k) & 0xFF) ^ (c >> 8);
+		;;
+	[end: c ^ 0xFFFFFFFF]
+
+	# ---------------------------------------------------------------- 3: sessions
+
+	[Sessions: : u32]
+		seed is 2463534242;
+		while int c: 0; c < CLIENTS; c++;
+			u32 key: (Random: 65536) as u32 << 16 | (Random: 65536) as u32 | 1;     # an address's last 2 bytes, and a port
+			clients:c is key;
+			call Insert: key c as u32;
+		;;
+		u32 found: 0;
+		u32 strangers: 0;
+		while int i: 0; i < LOOKUPS; i++;
+			int pick: (Random: CLIENTS);
+			if (Find: clients:pick) is pick
+				found++;
+			;;
+			if (Find: clients:pick ^ 0x5BD10000) is 0xFFFFFFFF
+				strangers++;
+			;;
+		;;
+	[end: found * 7 + strangers]
+
+	# where a key goes first: its bits mixed (Fibonacci hashing), the top 12
+	[Slot: u32 key: 0; : u32]
+	[end: (key * 2654435761) >> 20]
+
+	[Insert: u32 key: 0; u32 value: 0;]
+		u32 slot: (Slot: key);
+		while keys:slot is not 0 and keys:slot is not key
+			slot is (slot + 1) & (SLOTS - 1);
+		;;
+		keys:slot is key;
+		values:slot is value;
+	[end]
+
+	# the value kept for key, or 0xFFFFFFFF
+	[Find: u32 key: 0; : u32]
+		u32 slot: (Slot: key);
+		while keys:slot is not 0
+			if keys:slot is key return values:slot;
+			slot is (slot + 1) & (SLOTS - 1);
+		;;
+	[end: 0xFFFFFFFF]
+
+	# ---------------------------------------------------------------- 4: world
+
+	[World: : u32]
+		seed is 2463534242;
+		while int i: 0; i < ENTITIES; i++;
+			world:i.x is (Random: WORLD);
+			world:i.y is (Random: WORLD);
+			world:i.vx is (Random: 33) - 16;
+			world:i.vy is (Random: 33) - 16;
+			world:i.id is i as u32;
+		;;
+		u32 sum: 0;
+		while int t: 0; t < TICKS; t++;
+			call Move;
+			call Grid;
+			while int i: 0; i < ENTITIES; i++;
+				world:i.near is (Near: i);
+				sum is sum * 31 + world:i.near as u32;
+			;;
+		;;
+	[end: sum]
+
+	# one tick: every entity moves, bouncing off the edges
+	[Move]
+		while int i: 0; i < ENTITIES; i++;
+			world:i.x++ world:i.vx;
+			world:i.y++ world:i.vy;
+			if world:i.x < 0
+				world:i.x is -world:i.x;
+				world:i.vx is -world:i.vx;
+			;;
+			elif world:i.x >= WORLD
+				world:i.x is 2 * WORLD - 1 - world:i.x;
+				world:i.vx is -world:i.vx;
+			;;
+			if world:i.y < 0
+				world:i.y is -world:i.y;
+				world:i.vy is -world:i.vy;
+			;;
+			elif world:i.y >= WORLD
+				world:i.y is 2 * WORLD - 1 - world:i.y;
+				world:i.vy is -world:i.vy;
+			;;
+		;;
+	[end]
+
+	# each cell's entities in a list
+	[Grid]
+		while int c: 0; c < CELLS * CELLS; c++;
+			heads:c is -1;
+		;;
+		while int i: 0; i < ENTITIES; i++;
+			int c: world:i.x / CELL + world:i.y / CELL * CELLS;
+			next:i is heads:c;
+			heads:c is i;
+		;;
+	[end]
+
+	# how many others are within RADIUS of entity i: only those in its cell and the 8 around it can be
+	[Near: int i: 0;]
+		int count: 0;
+		int cx: world:i.x / CELL;
+		int cy: world:i.y / CELL;
+		while int y: cy - 1; y <= cy + 1; y++;
+			while int x: cx - 1; x <= cx + 1; x++;
+				if x >= 0 and x < CELLS and y >= 0 and y < CELLS
+					int j: heads:(y * CELLS + x);
+					while j >= 0
+						if j is not i
+							int dx: world:j.x - world:i.x;
+							int dy: world:j.y - world:i.y;
+							if dx * dx + dy * dy <= RADIUS * RADIUS
+								count++;
+							;;
+						;;
+						j is next:j;
+					;;
+				;;
+			;;
+		;;
+	[end: count]
+
+	# ---------------------------------------------------------------- 5: text
+
+	[Text: : u32]
+		u32 hash: 2166136261;
+		int length: 0;
+		while int t: 0; t < LINES; t++;
+			str line: ('tick ' t ': ' (t * 7 % 1000) ' players, best ' (t * 13) ' at ' (t % 60) 's');
+			length++ line.len;
+			while int k: 0; k < line.len; k++;
+				hash is (hash ^ line:k) * 16777619;
+			;;
+		;;
+	[end: hash + length as u32]
+}
