@@ -34,5 +34,5 @@ phi.Maps:Program
 		while u32 i: 0; i < count; i++;
 			sum++ (map.Get: i * SPREAD 0);
 		;;
-	[end: sum + (map.Count)]
+	[end: sum + (map.Count) as u32]
 }

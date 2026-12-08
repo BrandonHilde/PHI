@@ -23,5 +23,5 @@ phi.Strings:Program
 			all++ line ';';
 			sum++ line:(i % 8);
 		;;
-	[end: sum + (Text.Length: all)]
+	[end: sum + (Text.Length: all) as u32]
 }
