@@ -28,6 +28,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 Same(fn, loads, arm);
             }
             if (IrOptions.On("hoist") && hoistMost > 0) Hoist(fn, hoistMost);
+            if (arm && IrOptions.On("limits")) Limits(fn);
         }
 
         static readonly string[] Only = (Environment.GetEnvironmentVariable("PHI_OPT_FN") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
@@ -531,6 +532,49 @@ namespace Phi.Compiler.CodeGen.Ir
                         break;
                 }
             }
+        }
+
+        // ---------------------------------------------------------------- limits
+
+        /// <summary>A number ARM's cmp takes as it is: 0 to 4095, or one of those times 4096.</summary>
+        static bool ArmCompares(long n) => n is >= 0 and <= 4095 || (n & 4095) == 0 && n >> 12 is >= 0 and <= 4095;
+
+        /// <summary>
+        /// (ARM) An index checked against a number cmp can't take as it is (an array of 1,200,000
+        /// bytes) is checked against a value given that number once, at the method's start, which
+        /// every check against it reads: a check is then a compare and a branch, not the number made
+        /// in two halves first, every time. The checks are the same checks, where they were, each
+        /// with its line: none is left out or moved. Only for a number three checks or more compare
+        /// with, or one in a loop, and at most four of them in a method (each holds a register
+        /// all through it).
+        /// </summary>
+        static void Limits(IrFunction fn)
+        {
+            var index = new Dictionary<Block, int>();
+            for (int k = 0; k < fn.Blocks.Count; k++) index[fn.Blocks[k]] = k;
+            // the blocks in a loop: from one a later block jumps back to, up to that block
+            var looped = new HashSet<Block>();
+            for (int k = 0; k < fn.Blocks.Count; k++)
+                foreach (Block to in IrBuilder.Successors(fn.Blocks[k]))
+                    if (index[to] <= k)
+                        for (int j = index[to]; j <= k; j++) looped.Add(fn.Blocks[j]);
+            var weight = new Dictionary<long, int>();
+            foreach (Block b in fn.Blocks)
+                foreach (Instr i in b.Instrs)
+                    if (i is CheckI { LimitValue: null } c && !ArmCompares(c.Limit))
+                        weight[c.Limit] = weight.GetValueOrDefault(c.Limit) + (looped.Contains(b) ? 3 : 1);
+            var kept = new Dictionary<long, VReg>();
+            foreach (long limit in weight.Where(w => w.Value >= 3).OrderByDescending(w => w.Value).ThenBy(w => w.Key).Take(4).Select(w => w.Key))
+            {
+                VReg value = fn.NewValue(true, "limit");
+                fn.Blocks[0].Instrs.Insert(0, new ConstI { Dst = value, Value = limit });
+                kept[limit] = value;
+            }
+            if (kept.Count == 0) return;
+            foreach (Block b in fn.Blocks)
+                for (int k = 0; k < b.Instrs.Count; k++)
+                    if (b.Instrs[k] is CheckI { LimitValue: null } c && kept.TryGetValue(c.Limit, out VReg? value))
+                        b.Instrs[k] = new CheckI { Index = c.Index, LimitValue = value, At = c.At, Held = c.Held };
         }
 
         // ---------------------------------------------------------------- hoist

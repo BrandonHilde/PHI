@@ -159,3 +159,41 @@ And in the language:
 - **`str line: 'tick ' t ': ' ...;` is an array of 9 strs** unless the values are in
   parentheses. The error says exactly that and how to write it, so it cost a minute; it's
   the one thing in writing relay.phi that surprised.
+
+## Bounds checks made cheaper (2026-12-08)
+
+Plan step 5, done after the parser fuzzer: checks made cheaper, never left out. On ARM a check
+against a length `cmp` can't take as it is (more than 4095, and not a multiple of 4096 below
+16 MB: most arrays) now reads the length from a register, given it once at the method's start
+(`IrOptimiser.Limits`, after inlining, so `Put32`'s four checks written into `Fill`'s loop
+share it): `sxtw`, `cmp`, `b.hs`, where it was `sxtw`, `movz`, `movk`, `cmp`, `b.hs`. The
+`sxtw` is the address's own. `Fill` went from 136 instructions to 117, and the same program,
+the same output:
+
+| ms | before | after |
+|---|---:|---:|
+| pack | 238.5 | 193.7 |
+| unpack | 77.8 | 69.4 |
+| sessions | 146.2 | 146.4 |
+| world | 130.3 | 129.0 |
+| text | 92.0 | 89.6 |
+| together | 684.8 | 628.1 |
+
+pack is 1.23 times faster, unpack 1.12 times, the whole program 1.09 times (best of 15, the two
+builds alternating, with a Linux VM busy beside them).
+
+**Not merged.** One check of `pos + 11` for the twelve stores at `pos` to `pos + 11` would
+leave out eleven more, but when it fails it fails before the eleven stores before it, and with
+its own line, not the one of the store that's out of range: a caught error would see the array
+as it wasn't, and an uncaught one would name the wrong line. C# keeps an index error exact (the
+JIT leaves a check out only where it proves it can't fail), and so does PHI. Doing it exactly
+means a second copy of the code (one with the checks, taken when the one test fails), as Java's
+JIT does; not done. What PHI already does exactly: a check that's the same as one just made
+(the same index, the same length) isn't made again (`IrOptimiser.Same`).
+
+Tested: `opt_limits_program` (four bytes at a time through a method put in a loop, an index
+one past the end stopping at its own line after the three stores before it, five lengths in
+one method so one is checked as before, the index past each in turn; the same output from the
+compiler before; it fails with the length given one too big), the whole suite, and the
+fuzzers.
+

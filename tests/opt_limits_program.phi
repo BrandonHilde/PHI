@@ -1,0 +1,65 @@
+# Indexes checked against lengths too big for ARM's cmp to take as they are (IrOptimiser.Limits:
+# each length given to a register once, at the method's start, and the checks reading it). Each
+# check is still made where it was, with its own line: arrays of 4097 to 1,200,000 elements,
+# written and read in loops and through a method put in where it's called; an index one past the
+# end, stopping at its own line after the writes before it were made; five lengths in one method
+# (four kept in registers, the fifth checked as before), with the index past each in turn. (A
+# program: Linux, Windows and macOS give one answer.)
+
+phi.OptLimitsProgram:Program
+{
+	u8 bytes[1200000];
+	u16 halves[70000];
+	u8 more[8193];
+	u32 words[5000];
+	u8 most[4097];
+	int lengths: 4097 5000 8193 70000 1200000;
+
+	# four bytes at a time, through a method put in where it's called
+	while int i: 0; i < 300000; i++;
+		call Put32: i * 4 (i as u32) * 2654435761;
+	;;
+	u32 sum: 0;
+	while int i: 0; i < 1200000; i++;
+		sum is sum * 31 + bytes:(((i as u32) * 7919) % 1200000);
+	;;
+	log 'bytes: ' sum '\n';
+
+	# the last four bytes: one past the end, after the three before it are written
+	if call Put32: 1199997 0x01020304 throws err
+		log 'caught: ' err '\n';
+	;;
+	log 'written before it: ' bytes:1199997 ' ' bytes:1199998 ' ' bytes:1199999 '\n';
+
+	# five lengths in one method, with an index in range of all of them, then past each in turn
+	log 'five: ' (Five: 3) ' ' (Five: 4096) '\n';
+	while int past: 0; past < 5; past++;
+		int place: lengths:past;
+		if call Five: place throws err
+			log 'past ' place ': ' err '\n';
+		;;
+	;;
+
+	[Put32: int pos: 0; u32 value: 0;]
+		bytes:pos is (value >> 24) as u8;
+		bytes:(pos + 1) is (value >> 16) as u8;
+		bytes:(pos + 2) is (value >> 8) as u8;
+		bytes:(pos + 3) is value as u8;
+	[end]
+
+	# each array's element at i written and read, the longest first (so an index past one
+	# array's end is inside every array before it)
+	[Five: int i: 0;]
+		u32 total: 0;
+		bytes:i is 19;
+		total++ bytes:i;
+		halves:i is 17;
+		total++ halves:i;
+		more:i is 13;
+		total++ more:i;
+		words:i is 11;
+		total++ words:i;
+		most:i is 7;
+		total++ most:i;
+	[end: total]
+}

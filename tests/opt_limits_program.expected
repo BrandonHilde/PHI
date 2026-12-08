@@ -1,0 +1,9 @@
+bytes: 4103619336
+caught: index out of range on line 47 in opt_limits_program.phi
+written before it: 1 2 3
+five: 67 67
+past 4097: index out of range on line 62 in opt_limits_program.phi
+past 5000: index out of range on line 60 in opt_limits_program.phi
+past 8193: index out of range on line 58 in opt_limits_program.phi
+past 70000: index out of range on line 56 in opt_limits_program.phi
+past 1200000: index out of range on line 54 in opt_limits_program.phi

@@ -1597,6 +1597,21 @@ until a release has the fixes. Not audited yet: netlib, weblib, imagelib, fontli
 PHI OS's browser. Next: `phi fuzz` for parsers (malformed records, packets, answers and disk
 images on the checking heap), then bounds checks made cheaper (merged, never left out).
 
+**Parsers fuzzed** (2026-12-08): `phi fuzz parsers` (DNS answers, certificates, TLS 1.3 messages
+and records, HTTP replies, each input ending against an untouchable page on the checking heap),
+`kernel32_fat_fuzz` and `kernel32_fat32_fuzz` (120 rounds of a disk changed where it keeps its
+numbers, then used), and `kernel32_net_options` (DHCP and TCP options that run past the end).
+Found and fixed: a certificate whose date isn't digits stopped the program (1.2's checked
+conversion of a year of billions; `X509.Parse` now refuses such dates), a `WriteFile` on a disk
+that wasn't mounted saved a table it never read, and a second `Mount` kept the last disk's
+buffers and caches. Every fix of the audit now has a test that sends its input. 300 programs on
+macOS and 100 on each Linux, 0 wrong after the fixes.
+
+**Bounds checks made cheaper** (2026-12-08): on ARM a check against a length `cmp` can't take
+reads it from a register given it once (relay's message writing 1.23 times faster). Not merged:
+a merged check fails before the stores before it and names the wrong line, and C# keeps index
+errors exact (bench/relay/NOTES.md says what doing it exactly would take).
+
 ## Later
 
 These come after the basics work:
