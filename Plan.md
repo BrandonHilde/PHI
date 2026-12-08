@@ -1545,6 +1545,14 @@ and written up. Libraries count warnings as bugs, so nothing is left behind.
 - Lines changed: in PHI 38 (library 25, tests 11 and the vector tests' generator, samples 2), in
   PHI-Code-Library 11, in PHI OS 2 (its browser); most were digits read as `n * 10 + (c - '0')`, written
   now `n * 10 + c - '0'`. Tests: `mixed_signs`, `mixed_signs_program`, `mixed_signs_errors`.
+  `bench/maps` and `bench/strings` needed `as u32` too (found by building them; `phi test` doesn't).
+- Measured (2026-12-07), the compiler before (ad9925c) and after: instructions counted in QEMU
+  (`phi test --bench`, 54 measures) 0.05% more in all; the most, finding a session +8.7%, is a
+  `u32` compared with an `int` from `Random` that the compiler can't see is never negative, now
+  compared as `i64`s (12 instructions more each in 32-bit x86; one on 64-bit systems).
+  Comparing names ignoring case +2.5% (`Lower`/`Upper` give a `u8` now). On macOS, the 13
+  `bench/` programs built by each, run alternately, best of 15: each within 0.4%, the same
+  output.
 
 Tested (2026-12-07): `phi test` passes on PHI OS kernels (QEMU), macOS, 32- and 64-bit Linux
 (Lima) and 32- and 64-bit Windows (the VM), except what fails there anyway: `vec_lanes_program`
