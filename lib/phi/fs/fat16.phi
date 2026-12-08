@@ -140,10 +140,15 @@ phi.Fat:Kernel
 
 	str display_name: [12];
 	u32 frees: 0;                       # how many times clusters have been freed, for FatPlace
+	u32 walked_first: 0;                # DirectorySector's last walk: the folder's first cluster,
+	u32 walked_hops: 0;                 # how far along its chain it got, the cluster there,
+	u32 walked_cluster: 0;              # and frees then
+	u32 walked_frees: 0;
 
 	call Mount;
 
 	[Mount]
+		mounted is false;                   # (until this disk is found to be one it takes)
 		if Disk.partition_found
 			sector_buffer is new u8[512];
 			bln ok: false;
@@ -189,15 +194,25 @@ phi.Fat:Kernel
 						;;
 					;;
 					else
-						right is cluster_count >= 4085 and fat_sectors * 256 >= cluster_count + 2;
+						# (a FAT16's table is at most 256 sectors, for 65524 clusters; one said to be
+						# bigger, as FAT32's field can say, would be read whole into memory)
+						right is cluster_count >= 4085 and fat_sectors <= 256 and fat_sectors * 256 >= cluster_count + 2;
 					;;
 				;;
 
+				if not right
+					# (what it set while deciding goes again: nothing reads a disk that was refused)
+					fat32 is false;
+					cluster_count is 0;
+					root_cluster is 0;
+					root_sectors is 0;
+				;;
 				if right
 					cluster_buffer is new u8[cluster_bytes];
-					mounted is true;
+					mounted is (cluster_buffer is not 0);
 					if fat32
 						fat_cache is new u8[512];
+						mounted is (mounted and fat_cache is not 0);
 						if fsinfo_sector is not 0 and (Disk.Read: fsinfo_sector 1 sector_buffer)
 							# where to look for a free cluster first (only a hint)
 							ptr<u32> info: sector_buffer as ptr<u32>;
@@ -208,6 +223,7 @@ phi.Fat:Kernel
 					;;
 					else
 						fat_table is new u16[fat_sectors * 256];
+						mounted is (mounted and fat_table is not 0);
 						while u32 s: 0; s < fat_sectors and mounted; s++;
 							call mounted is Disk.Read: fat_start + s 1 fat_table + s * 512;
 						;;
@@ -303,7 +319,7 @@ phi.Fat:Kernel
 				break;
 			;;
 			if chunk is 0 break;
-			copied++ chunk;
+			copied++ chunk as u32;
 		;;
 	[end: copied as int]
 
@@ -372,7 +388,7 @@ phi.Fat:Kernel
 	[ListLocked: ptr<u8> path: 0;]
 		int count: 0;
 		u32 directory: 0;
-		bln ok: true;
+		bln ok: mounted;
 		if path:0 is not 0
 			call ok is Resolve: path;
 			ok is ok and (found.attributes & ATTR_DIRECTORY) is not 0;
@@ -848,6 +864,7 @@ phi.Fat:Kernel
 
 	# FreeClusters's work, holding the file system's lock
 	[FreeClustersLocked]
+		if not mounted return 0;
 		u32 count: 0;
 		while u32 c: 2; c < cluster_count + 2; c++;
 			if (Entry: c) is 0
@@ -862,6 +879,7 @@ phi.Fat:Kernel
 
 	# the first cluster of a folder ('' is the root, 0), or NO_FOLDER
 	[FolderCluster: ptr<u8> path: 0;]
+		if not mounted return NO_FOLDER;
 		while path:0 is '/'
 			path++;
 		;;
@@ -1104,12 +1122,28 @@ phi.Fat:Kernel
 			if directory is 0
 				cluster is root_cluster;            # (FAT32's root folder is a chain like any other)
 			;;
+			# (a folder holds at most 65536 entries, 4096 sectors, as FAT says: past that is past any
+			# folder's end, whatever its chain says, one that comes round to itself included)
+			if n >= 4096 return 0;
 			u32 hops: n / sectors_per_cluster;
-			if hops >= cluster_count return 0;        # (past any folder's end: a chain that comes round to itself)
-			while hops > 0 and cluster >= 2 and cluster < chain_end
-				cluster is (Next: cluster);
-				hops--;
+			if hops >= cluster_count return 0;
+			# on from the cluster reached last time, when it's the same folder and nothing's been
+			# freed since (sector n + 1 follows sector n: a folder's chain is walked once, not once
+			# for each of its sectors)
+			u32 first: cluster;
+			u32 done: 0;
+			if walked_first is first and walked_frees is frees and walked_hops <= hops
+				cluster is walked_cluster;
+				done is walked_hops;
 			;;
+			while done < hops and cluster >= 2 and cluster < chain_end
+				cluster is (Next: cluster);
+				done++;
+			;;
+			walked_first is first;
+			walked_hops is done;
+			walked_cluster is cluster;
+			walked_frees is frees;
 			if cluster >= 2 and cluster < chain_end and cluster < cluster_count + 2
 				call sector is ClusterSector: cluster;
 				sector++ n % sectors_per_cluster;
@@ -1121,7 +1155,7 @@ phi.Fat:Kernel
 	[EntryCluster: ptr<DirEntry> e: 0;]
 		u32 low: e.cluster;
 		if not fat32 return low;
-		u32 high: e.cluster_high;
+		u32 high: e.cluster_high & 0x0FFF;        # (FAT32's clusters are 28 bits)
 	[end: (high << 16) | low]
 
 	[SetEntryCluster: ptr<DirEntry> e: 0; u32 cluster: 0;]
@@ -1131,7 +1165,11 @@ phi.Fat:Kernel
 		;;
 	[end]
 
+	# where a cluster starts: the one place a cluster becomes a sector, so a cluster outside the
+	# volume (from a directory entry or a chain on a disk made to have one) is a sector the disk
+	# refuses (0xFFFFFFFF is past any partition), never one before the data or past the volume
 	[ClusterSector: u32 cluster: 0;]
+		if cluster < 2 or cluster >= cluster_count + 2 return 0xFFFFFFFF;
 	[end: data_start + (cluster - 2) * sectors_per_cluster]
 
 	[ReadCluster: u32 cluster: 0;]

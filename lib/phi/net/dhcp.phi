@@ -144,7 +144,9 @@ phi.Dhcp:Kernel
 		while found is false and now - start < WAIT
 			int length: 0;
 			call length is Net.WaitUdp: WAIT - (now - start);
-			if length > OPTIONS
+			# (-1 when nothing came: refused here by itself, as PHI 1.1 compared it with OPTIONS
+			# as a u32, 4294967295, and read options from what an earlier message left)
+			if length > 0 and length > OPTIONS
 				call found is Read: length;
 				found is found and reply_type is type;
 			;;
@@ -177,6 +179,9 @@ phi.Dhcp:Kernel
 				;;
 				elif code is 0
 					pos++;                    # padding
+				;;
+				elif pos + 2 + m:(pos + 1) > length
+					more is false;                # an option that runs past the message
 				;;
 				else
 					u32 size: m:(pos + 1);

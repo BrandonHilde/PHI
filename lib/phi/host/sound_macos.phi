@@ -102,7 +102,7 @@ phi.SoundSystem:MacOS
 		int left: 0;
 		while int i: 0; i < BUFFERS; i++;
 			if not (Free: i)
-				left++ buffers:i.length;
+				left++ buffers:i.length as int;
 			;;
 		;;
 	[end: left]

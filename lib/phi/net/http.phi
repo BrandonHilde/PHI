@@ -110,7 +110,7 @@ phi.Http:Kernel
 					call got is Tcp.Read: connection buffer + received max - 1 - received;
 				;;
 				if got > 0
-					received++ got;
+					received++ got as u32;
 					reading is received < max - 1;
 				;;
 				else

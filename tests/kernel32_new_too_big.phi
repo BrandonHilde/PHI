@@ -1,0 +1,18 @@
+# new T[count] whose bytes don't fit a u32 gives 0, in a kernel (its own heap) (PHI 1.2).
+phi.Test:Kernel
+{
+	# a count whose bytes are more than a u32 holds: new gives 0 (as when memory runs out), not
+	# a block of the low bits of them (512 bytes for this one), which filling would write past
+	u32 huge: 0x80000100;
+	ptr<u16> table: new u16[huge];
+	log 'too big: ' (table is 0) '\n';
+	# and the heap itself refuses a size that rounding up would take past 4 GB to a small one
+	u32 near: 0xFFFFFFFF;
+	ptr<u8> bytes: new u8[near];
+	log 'near 4 GB: ' (bytes is 0) '\n';
+	u32 some: 1000;
+	ptr<u16> fine: new u16[some];
+	fine:999 is 7;
+	log 'fine: ' (fine is not 0) ' ' fine:999 '\n';
+	exit 0;
+}

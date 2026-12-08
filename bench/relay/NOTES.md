@@ -141,19 +141,18 @@ optimiser on purpose in November, so they're listed, not done.
 
 And in the language:
 
-- **`x++ v`, `x-- v`, `x** v`, `x// v` and `x%% v` skip 1.2's number rule**: the right side
-  is made an int and the two are worked out as 1.1 did. With `u32 x: 10;` and `int d: -2;`,
-  `u32 q: x / d;` is refused, but `x// d;` builds and leaves 0 (10 over 4294967294). For
-  `++`, `--` and `**` the low 32 bits come out the same either way; for `//` and `%%` they
-  don't. C# refuses all five (`uint x; x /= d;` doesn't build with an int `d`). Following it
-  here would refuse more lines than `//` and `%%` alone (every `total++ n` of a u32 and an int
-  that may be below 0). Counted with a compiler that flags them (2026-12-07): all five as C#
-  would refuse 36 lines, all `++` or `--` (`copied++ chunk;` for a `u32 copied`): 22 in PHI's
-  library, 12 in its tests, 2 in netlib's TLS, none in PHI OS's own code. No line anywhere
-  uses `//` or `%%` with mixed signs, so those two alone would refuse nothing. Recommended: all
-  five, as C# does, since one rule everywhere is what lets a reader trust it; the 36 lines, each
-  an `as u32` or a variable that can't be negative, are fewer than the 51 the rest of 1.2's
-  number rule changed.
+- **`x++ v`, `x-- v`, `x** v`, `x// v` and `x%% v` skipped 1.2's number rule** (the right side
+  was made an int and the two worked out as 1.1 did: with `u32 x: 10;` and `int d: -2;`,
+  `x// d;` left 0). Done after this evaluation, at the user's go-ahead: all five follow C#, so
+  where the sum is an `i64` that may not fit back, it's an error saying what to write. It
+  changed 39 lines in PHI (37 an `as` on a count already checked, such as `done++ taken as u32;`
+  after `if taken < 0 return -1;`, and the synth's two envelope steps made `int`s) and 2 in
+  netlib's TLS; none in PHI OS's own code. No line used `//` or `%%` with mixed signs.
+- **Ranges that follow an `if`.** Nearly every one of those lines came just after a test that
+  rules out the bad value (`if taken < 0 return -1;`, `if got > 0`). A compiler that knows a
+  variable's range inside an `if` on it, and after a guard that leaves (as Kotlin and
+  TypeScript narrow a type), would have needed none of them, and would make the rest of 1.2's
+  rule quieter in the same places.
 - **A CRC-32 in the library on the CPU's own instruction.** ARM's `crc32b/w/x` compute this
   exact CRC (IEEE, `0xEDB88320`): 12 bytes in 2 instructions, not 48. x86's `crc32` is the
   other polynomial (Castagnoli), so x86 keeps the table.

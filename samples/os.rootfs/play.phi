@@ -148,7 +148,7 @@ phi.Play:Program
 					pos is end_at;
 				;;
 				else
-					pos++ got;
+					pos++ got as u32;
 					u32 bytes: 0;
 					if resampling
 						call bytes is Wav.Convert: addr raw got addr converted;
@@ -170,7 +170,7 @@ phi.Play:Program
 			int taken: 0;
 			call taken is OS.SoundWrite: data + done length - done;
 			if taken > 0
-				done++ taken;
+				done++ taken as u32;
 			;;
 			else
 				call CheckEscape;

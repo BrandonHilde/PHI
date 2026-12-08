@@ -4489,6 +4489,8 @@ namespace Phi.Compiler.Semantics
                 var combined = new BinaryExpr { Op = op, Left = target, Right = value, Span = assign.Span };
                 combined.Type = target.Type.IsFloat ? FloatType(target.Type, value.Type) : ArithmeticType(target.Type, value.Type);
                 value = combined;
+                if (!target.Type.IsWide && !target.Type.IsFloat && WholeNumber(target.Type) && WholeNumber(combined.Right.Type) && op != BinaryOp.Power)
+                    value = MixedCompound(combined, target, assign, scope);
             }
             // a float or 64-bit number is written out as text the way s is '' v; does
             else if (target.Type.IsString && (value.Type.IsFloat || value.Type.IsWide))
@@ -4505,6 +4507,41 @@ namespace Phi.Compiler.Semantics
             }
 
             return new AssignStmt { Target = target, Op = AssignOp.Set, Value = value, Span = assign.Span };
+        }
+
+        /// <summary>
+        /// x++ v (and --, **, //, %%) of a signed number and an unsigned one, by the rule x is x + v
+        /// follows (C#'s, with what the compiler can see): as before where the signed one can't be
+        /// below 0; worked out as the signed type where the unsigned one is below its top, and put back
+        /// with a check; otherwise as an i64, which goes back into x only when it's seen to fit, and
+        /// is an error when it isn't (as C# refuses uint x; x += i; for an int i).
+        /// </summary>
+        Expr MixedCompound(BinaryExpr combined, Expr target, AssignStmt assign, Scope scope)
+        {
+            Expr left = combined.Left, right = combined.Right;
+            PhiType? wider = MixedSigns(combined, 32, scope);
+            if (wider == null)
+            {
+                if (ReferenceEquals(left, combined.Left) && ReferenceEquals(right, combined.Right)) return combined;
+                // (the unsigned side made signed: the sum is signed, and back in x it's checked)
+                combined.Type = ArithmeticType(combined.Left.Type, combined.Right.Type);
+                return combined.Type == target.Type ? combined : ConvertChecked(combined, target.Type, $"'{Describe(target)}'");
+            }
+            combined.Left = Recast(combined.Left, wider);
+            combined.Right = Recast(combined.Right, wider);
+            combined.Type = wider;
+            var (low, high) = ValueRange(combined);
+            var (least, most) = WholeRange(target.Type);
+            if (low >= least && high <= most) return Recast(combined, target.Type);
+            bool unsignedTarget = !target.Type.IsSigned;
+            string op = OpText(assign.Op);
+            string fix = unsignedTarget
+                ? $"if it's never below 0, have it in {A(target.Type)} (putting it in one is checked as it runs); `{Written(right)} as {target.Type}` keeps its low bits, as 1.1 did; or keep '{Describe(target)}' in an i64"
+                : $"if it's never past {WholeRange(target.Type).high}, have it in {A(target.Type)} (putting it in one is checked as it runs); `{Written(right)} as {target.Type}` keeps its low bits, as 1.1 did; or keep '{Describe(target)}' in an i64";
+            string plain = assign.Op switch { AssignOp.Add => "+", AssignOp.Subtract => "-", AssignOp.Multiply => "*", AssignOp.Divide => "/", _ => "%" };
+            Error(assign.Span, $"'{Describe(target)}' is {A(target.Type)} and {Written(right)} is {A(right.Type)}: `{Describe(target)}{op} {Written(right)}` works them out " +
+                               $"together as an i64, as `{Describe(target)} is {Describe(target)} {plain} {Written(right)}` does, and that may not go back into {A(target.Type)}; {fix}");
+            return combined;
         }
 
         /// <summary>The largest power a 64-bit or floating point number is raised to with ^^ (it's written out as that many multiplications).</summary>
@@ -7177,6 +7214,17 @@ namespace Phi.Compiler.Semantics
             n.Bytes = count == null
                 ? size
                 : new BinaryExpr { Op = BinaryOp.Multiply, Left = count, Right = size, Span = n.Span, Type = PhiType.U32 };
+            // count * size past what a u32 holds would be its low bits, a block too small for count
+            // elements: the heap's ArrayBytes gives what no heap has instead, so new gives 0 (a heap of
+            // a program's own without it keeps the multiply)
+            if (count != null && element.ElementSize > 1 && !(Known(count) is Int128 written && written * element.ElementSize <= uint.MaxValue)
+                && methodsByFullName.TryGetValue((scope.Unit, "Heap.ArrayBytes"), out MethodSymbol? bytes))
+            {
+                var call = new CallExpr { Callee = "Heap.ArrayBytes", CalleeSpan = n.Span, Span = n.Span, Resolved = bytes, Type = PhiType.U32 };
+                call.Arguments.Add(count);
+                call.Arguments.Add(size);
+                n.Bytes = call;
+            }
             n.Type = PhiType.PointerTo(element);
         }
 

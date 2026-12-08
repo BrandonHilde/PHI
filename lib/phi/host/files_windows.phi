@@ -46,7 +46,7 @@ phi.HostFiles:Windows
 				return -1;
 			;;
 			if count is 0 break;              # the end of the file
-			got++ count;
+			got++ count as int;
 		;;
 		call Kernel32.CloseHandle: file;
 	[end: got throws below 0]
@@ -72,7 +72,7 @@ phi.HostFiles:Windows
 				written is 0;
 			;;
 			else
-				done++ count;
+				done++ count as int;
 			;;
 		;;
 		call Kernel32.CloseHandle: file;

@@ -234,7 +234,7 @@ phi.SoundSystem:Linux
 			began is now;
 			run_bytes is 0;
 		;;
-		run_bytes++ bytes;
+		run_bytes++ bytes as u32;
 		sounding is true;
 		draining is false;
 	[end]
@@ -572,7 +572,7 @@ phi.SoundSystem:Linux
 		if (Get32: 4) is not NONE return;
 		u32 number: (Get32: 21);
 		if number is REQUEST and (Get32: VALUES + 1) is channel
-			requested++ (Get32: VALUES + 6);
+			requested++ (Get32: VALUES + 6) as int;
 		;;
 		elif number is STREAM_KILLED and (Get32: VALUES + 1) is channel
 			gone is true;

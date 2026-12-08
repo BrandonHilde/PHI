@@ -207,7 +207,7 @@ phi.Tcp:Kernel
 			int taken: (Send: handle data + done length - done);
 			if taken < 0 return -1;
 			if taken > 0
-				done++ taken;
+				done++ taken as u32;
 				idle is (OS.GetTicks);
 			;;
 			elif (OS.GetTicks) - idle > timeout
@@ -266,7 +266,7 @@ phi.Tcp:Kernel
 		;;
 		call FromRing: addr c.rx_buffer c.rx_start to n;
 		c.rx_start is (c.rx_start + n) & (BUFFER_SIZE - 1);
-		c.rx_count-- n;
+		c.rx_count-- n as u32;
 
 		# we told the other side we had (almost) no room: say there is room again
 		if c.window_sent < (OurMss) and c.state is OPEN and c.remote_closed is false
@@ -643,14 +643,15 @@ phi.Tcp:Kernel
 				pos++;
 				continue;
 			;;
+			if pos + 1 >= in_header break;        # (an option's size and value inside the header only)
 			u32 size: in_segment:(pos + 1);
+			if size < 2 or pos + size > in_header break;
 			if kind is 2 and size is 4
 				u32 mss: (Net.Get16: in_segment + pos + 2);
 				if mss > 0
 					c.mss is mss;
 				;;
 			;;
-			if size < 2 break;
 			pos++ size;
 		;;
 		if c.mss > (OurMss)

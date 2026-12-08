@@ -123,6 +123,14 @@ phi.Rsa:Library
 			rsa_bits--;
 		;;
 		if signature_length is not rsa_k return false;
+		# a public exponent is 3 or 65537 in practice; one of more than 32 bits is refused, as
+		# other TLS libraries refuse it: the time the power takes grows with its length, and
+		# a certificate's own exponent would otherwise be the peer's to make as long as it likes
+		while exponent_length > 0 and exponent:0 is 0
+			exponent is exponent + 1;
+			exponent_length--;
+		;;
+		if exponent_length is 0 or exponent_length > 4 return false;
 		if not (Big.FromBytes: addr rsa_s rsa_modulus.limbs signature signature_length) return false;
 		if not (Big.PowMod: addr rsa_s addr rsa_s exponent exponent_length addr rsa_modulus) return false;
 		call Big.ToBytes: addr rsa_em rsa_k addr rsa_s rsa_modulus.limbs;

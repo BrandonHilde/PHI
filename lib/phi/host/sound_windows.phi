@@ -149,7 +149,7 @@ phi.SoundSystem:Windows
 		header:0.loops is 0;
 		call Winmm.waveOutPrepareHeader: device header sizeof WinWaveHeader;
 		call Winmm.waveOutWrite: device header sizeof WinWaveHeader;
-		sent++ fill;
+		sent++ fill as u32;
 		fill is 0;
 		next is (next + 1) % BUFFERS;
 	[end]

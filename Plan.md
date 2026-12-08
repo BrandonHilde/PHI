@@ -1581,10 +1581,21 @@ times now (1.57 times faster). Changed on the way:
 
 What was found and not changed, ranked, is in the notes' last part: proving bounds checks away
 (half of the packing part's time), reading what a loop doesn't change once, arguments in
-registers, `x// v` and the other compound assignments skipping the number rule (following C#
-would change 36 lines, all `++` or `--`), a CRC on ARM's instruction. Each needs the user's say. Tested: `phi test` 1181/1183 (the two `vec_lanes` on
+registers, a CRC on ARM's instruction, ranges that follow an `if`. Done since, at the user's
+go-ahead: `x// v` and the other compound assignments follow the number rule as C# does (39
+lines in PHI, 2 in netlib; an `as` where the count was already checked). Each needs the user's say. Tested: `phi test` 1181/1183 (the two `vec_lanes` on
 32-bit Linux), both Windows, PHI OS's tests and builds, the libraries' 16 runs, 684 unit tests,
 fuzz code and numbers (200 each, macOS) 0 wrong.
+
+
+**Parsers audited** (2026-12-07, the user: "Go ahead you have permission"): PHI's code that reads
+what the network or a disk gives through pointers (IP, TCP, DHCP, DNS, TLS 1.3, DER and X.509,
+HTTP, FAT16 and FAT32, the disk), and `new` and the heaps. Eleven problems fixed, each with a
+test where one can send it (`new_too_big_program`, `kernel32_new_too_big`, five more cases in
+the `fat_crafted` tests). The write-up, with what triggers each, is kept outside the repository
+until a release has the fixes. Not audited yet: netlib, weblib, imagelib, fontlib, medialib,
+PHI OS's browser. Next: `phi fuzz` for parsers (malformed records, packets, answers and disk
+images on the checking heap), then bounds checks made cheaper (merged, never left out).
 
 ## Later
 

@@ -82,7 +82,7 @@ phi.SocketsProgram:Program
 	while total < big.len
 		int piece: (Tcp.Read: c addr got:total got.len - total);
 		if piece <= 0 break;
-		total++ piece;
+		total++ piece as u32;
 	;;
 	bln same: true;
 	while int i: 0; i < big.len; i++;

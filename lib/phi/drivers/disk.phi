@@ -41,7 +41,12 @@ phi.Disk:Kernel
 			while int i: 0; i < 4 and partition_found is false; i++;
 				u8 type: entries:i.type;
 				# 0x04, 0x06: FAT16;  0x0E: FAT16 using LBA;  0x0B, 0x0C: FAT32 (and using LBA)
-				if type is 0x04 or type is 0x06 or type is 0x0E or type is 0x0B or type is 0x0C
+				# (one that starts in sector 0, is empty, or ends past what a sector number holds,
+				# where partition_start + sector would come round to the start of the disk, isn't one)
+				u32 first: entries:i.first_sector;
+				u32 count: entries:i.sector_count;
+				bln fits: first >= 1 and count >= 1 and count <= 0xFFFFFFFF - first;
+				if fits and (type is 0x04 or type is 0x06 or type is 0x0E or type is 0x0B or type is 0x0C)
 					partition_found is true;
 					partition_type is type;
 					partition_start is entries:i.first_sector;
@@ -53,14 +58,16 @@ phi.Disk:Kernel
 
 	[Read: u32 sector: 0; u32 count: 1; ptr<u16> buffer: 0;]
 		bln ok: false;
-		if partition_found and sector + count <= partition_sectors
+		# (not sector + count <= partition_sectors, which a sector near 2^32 would wrap past)
+		if partition_found and sector < partition_sectors and count <= partition_sectors - sector
 			call ok is Block.Read: partition_start + sector count buffer;
 		;;
 	[end: ok]
 
 	[Write: u32 sector: 0; u32 count: 1; ptr<u16> buffer: 0;]
 		bln ok: false;
-		if partition_found and sector + count <= partition_sectors
+		# (not sector + count <= partition_sectors, which a sector near 2^32 would wrap past)
+		if partition_found and sector < partition_sectors and count <= partition_sectors - sector
 			call ok is Block.Write: partition_start + sector count buffer;
 		;;
 	[end: ok]

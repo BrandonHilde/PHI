@@ -274,7 +274,7 @@ phi.Tcp:Program
 			int taken: (OS.TcpSend: handle data + done length - done);
 			if taken < 0 return -1;
 			if taken > 0
-				done++ taken;
+				done++ taken as u32;
 				idle is (OS.GetTicks);
 			;;
 			elif (OS.GetTicks) - idle > timeout

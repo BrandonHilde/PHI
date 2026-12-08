@@ -77,7 +77,7 @@ phi.Tls:Kernel
 		while done < length
 			int taken: (Tls13.Write: addr tls_session data + done length - done);
 			if taken < 0 return -1;
-			done++ taken;
+			done++ taken as u32;
 			if not (Tls.Flush) return -1;
 		;;
 	[end: length as int]

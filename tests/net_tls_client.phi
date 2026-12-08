@@ -49,7 +49,7 @@ phi.TlsClient:Kernel
 					in_order is false;
 				;;
 			;;
-			received++ got;
+			received++ got as u32;
 		;;
 		log 'sent ' sent ', received ' received ', in order: ' in_order '\n';
 		call Tls.Close;

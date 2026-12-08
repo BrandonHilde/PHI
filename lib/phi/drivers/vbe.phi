@@ -218,8 +218,8 @@ phi.Screen:Kernel
 		screen_copy_to is front + offset;
 		while int row: y0; row < y1; row++;
 			call ScreenCopyRow;
-			screen_copy_from++ width * 4;
-			screen_copy_to++ width * 4;
+			screen_copy_from++ (width * 4) as u32;
+			screen_copy_to++ (width * 4) as u32;
 		;;
 
 		# the copy may have covered the pointer

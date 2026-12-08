@@ -13,3 +13,14 @@ still works: 1 4
 near the most: 1 1 4294967280
 past it: 0 4294967280
 its size put back, and deleted: 1 1
+one more: 1
+its cluster made past the volume: 1
+read: 1, added to: 0
+put back, and deleted: 1 1
+folder: 1
+saved: 1
+listed: 1, looked in: 0
+mended, and deleted: 1 1
+near 2^32: 0
+refused: 1 1 1 0 -1 -1
+mounted again: 1 1 1 5

@@ -4,4 +4,8 @@
 12:15: error: 0 - 2147483649 is -2147483649, which a u32 can't hold, and that's what this is worked out in: write (0 as i64) - 2147483649 to work it out in an i64, or `as u32` around it for its low 32 bits
 13:15: error: 65536 * 65536 is 4294967296, which an int can't hold, and that's what this is worked out in: write (65536 as i64) * 65536 to work it out in an i64, or `as int` around it for its low 32 bits
 16:13: error: 'mixed' is a u32, and this is an i64 (an int and a u32 together, which an i64 holds, as either may be what the other can't), which may not fit; keep it in an i64, or write `as u32` for its low 32 bits
-25:23: error: Mixed gives back a u8 (from its [end: value]), and this is an int, which may not fit: write `as u8` for its low 8 bits, or say what Mixed gives back in its header ([Mixed: ... : int])
+32:23: error: Mixed gives back a u8 (from its [end: value]), and this is an int, which may not fit: write `as u8` for its low 8 bits, or say what Mixed gives back in its header ([Mixed: ... : int])
+19:2: error: 'total' is a u32 and n is an int: `total++ n` works them out together as an i64, as `total is total + n` does, and that may not go back into a u32; if it's never below 0, have it in a u32 (putting it in one is checked as it runs); `n as u32` keeps its low bits, as 1.1 did; or keep 'total' in an i64
+20:2: error: 'total' is a u32 and n is an int: `total// n` works them out together as an i64, as `total is total / n` does
+22:2: error: 'count' is an int and u is a u32: `count++ u` works them out together as an i64
+24:2: error: 'total' is a u32 and small is an i8: `total++ small` works them out together as an i64

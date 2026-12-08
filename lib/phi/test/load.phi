@@ -241,7 +241,7 @@ phi.LoadClient:Library
 			if (Text.Equal: line expected) and sent_at:c is not 0
 				answered++;
 				int took: (OS.GetTicks) - sent_at:c;
-				latency++ took;
+				latency++ took as u32;
 				if took > most
 					most is took;
 				;;

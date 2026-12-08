@@ -1,6 +1,7 @@
 # What kernel32_fat_crafted and kernel32_fat32_crafted do: a file's chain of clusters made wrong
 # where it's kept (as a disk from anywhere may have it), and each call that walks it ending: a
-# chain that comes round to itself, and one that names a cluster past the disk's end.
+# chain that comes round to itself, and one that names a cluster past the disk's end; a file and
+# a folder made wrong in other ways, a sector near 2^32, and boot sectors to refuse.
 use fs.fat16;
 
 phi.CraftedFat:Library
@@ -39,7 +40,68 @@ phi.CraftedFat:Library
 		debug 'near the most: ' (Fat.WriteFile: 'MOST.DAT' 'abc' 3) ' ' (SetSize: 'MOST.DAT' 0xFFFFFFF0) ' ' (Fat.FileSize: 'MOST.DAT') '\n';
 		debug 'past it: ' (Fat.Append: 'MOST.DAT' data 100) ' ' (Fat.FileSize: 'MOST.DAT') '\n';
 		debug 'its size put back, and deleted: ' (SetSize: 'MOST.DAT' 3) ' ' (Fat.Delete: 'MOST.DAT') '\n';
+
+		# a file whose first cluster is past the volume: what it says isn't read or written,
+		# anywhere (until PHI 1.2 its sector came round to before the data, or past the volume)
+		debug 'one more: ' (Fat.WriteFile: 'OUT.DAT' data 3000) '\n';
+		u32 own: (Clusters: 'OUT.DAT');
+		debug 'its cluster made past the volume: ' (SetCluster: 'OUT.DAT' Fat.cluster_count + 1000) '\n';
+		debug 'read: ' ((Fat.ReadFile: 'OUT.DAT' data 3000) < 3000) ', added to: ' (Fat.Append: 'OUT.DAT' 'x' 1) '\n';
+		debug 'put back, and deleted: ' (SetCluster: 'OUT.DAT' own) ' ' (Fat.Delete: 'OUT.DAT') '\n';
+
+		# a folder whose chain comes round to itself: listing it ends (a folder is at most 4096
+		# sectors, as FAT says), and so does looking in it
+		debug 'folder: ' (Fat.MakeFolder: 'RING') '\n';
+		u32 ring: (Clusters: 'RING');
+		call Fat.SetNext: ring ring;
+		debug 'saved: ' (Fat.SaveFat) '\n';
+		debug 'listed: ' ((Fat.List: 'RING') >= 0) ', looked in: ' (Fat.Exists: 'RING/NONE.TXT') '\n';
+		call Fat.SetNext: ring Fat.chain_last;
+		debug 'mended, and deleted: ' (Fat.SaveFat) ' ' (Fat.DeleteFolder: 'RING') '\n';
+
+		# a sector so near 2^32 that adding the count comes round: refused (it read before the
+		# partition, as far as the disk's first sector, until PHI 1.2)
+		debug 'near 2^32: ' (Disk.Read: 0xFFFFFFF0 32 Fat.sector_buffer) '\n';
+
+		# a boot sector to refuse: nothing is read from that disk (FAT16: a FAT bigger than any
+		# FAT16's, as FAT32's field can say, read whole into 512 bytes until PHI 1.2; FAT32: a root
+		# folder past the volume), and the real one mounts again
+		u8 saved[512];
+		u8 crafted[512];
+		bln read: (Disk.Read: 0 1 addr saved);
+		while int i: 0; i < 512; i++;
+			crafted:i is saved:i;
+		;;
+		if Fat.fat32
+			call Put32: addr crafted 44 0xFFFFFFF0;
+		;;
+		else
+			crafted:22 is 0;
+			crafted:23 is 0;
+			call Put32: addr crafted 36 0x00800001;
+		;;
+		bln written: (Disk.Write: 0 1 addr crafted);
+		call Fat.Mount;
+		debug 'refused: ' read ' ' written ' ' (Fat.mounted is false) ' ' (Fat.FreeClusters) ' ' (Fat.Entries: '' 0 0) ' ' (Fat.List: '') '\n';
+		bln back: (Disk.Write: 0 1 addr saved);
+		call Fat.Mount;
+		debug 'mounted again: ' back ' ' Fat.mounted ' ' (Fat.WriteFile: 'OK.TXT' 'again' 5) ' ' (Fat.FileSize: 'OK.TXT') '\n';
 	[end]
+
+	# a number at p + at, low byte first, as FAT keeps them
+	[Put32: ptr<u8> p: 0; int pos: 0; u32 value: 0;]
+		p:pos is value as u8;
+		p:(pos + 1) is (value >> 8) as u8;
+		p:(pos + 2) is (value >> 16) as u8;
+		p:(pos + 3) is (value >> 24) as u8;
+	[end]
+
+	# a file's first cluster, written into its entry where it's kept
+	[SetCluster: ptr<u8> path: 0; u32 cluster: 0;]
+		if not (Fat.Resolve: path) or not (Disk.Read: Fat.found_sector 1 Fat.sector_buffer) return false;
+		ptr<DirEntry> e: Fat.sector_buffer + Fat.found_index * 32;
+		call Fat.SetEntryCluster: e cluster;
+	[end: (Disk.Write: Fat.found_sector 1 Fat.sector_buffer)]
 
 	# a file's size, written into its entry where it's kept
 	[SetSize: ptr<u8> path: 0; u32 size: 0;]

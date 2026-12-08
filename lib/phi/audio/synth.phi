@@ -58,8 +58,8 @@ phi.Synth:Library
 
 	ptr<u8> song: 0;                             # the text
 	u32 steps[12];                           # the phase step of each note in octave 8
-	u32 attack_step: 0;
-	u32 release_step: 0;
+	int attack_step: 0;
+	int release_step: 0;
 	int decay_shift: 12;
 	int sustain: 45875;                      # 70% of FULL
 	bln failed: false;

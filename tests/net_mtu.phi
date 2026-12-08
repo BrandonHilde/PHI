@@ -49,7 +49,7 @@ phi.MtuServer:Kernel
 		if ready > 0
 			int got: (Tcp.Read: c addr buffer 2048);
 			int taken: (Tcp.Write: c addr buffer got);       # (the client reads as it sends)
-			echoed:m++ taken;
+			echoed:m++ taken as u32;
 		;;
 		elif ready < 0
 			call Tcp.Close: c;

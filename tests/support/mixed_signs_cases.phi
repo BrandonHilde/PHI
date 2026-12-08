@@ -29,6 +29,19 @@ phi.MixedSignsCases:Library
 		u64 wb: 3;
 		log 'i64 and u64: ' (wa + wb as i64) ' ' (wb + 2) ' ' (wa < 0) '\n';
 
+		# x++ v and the rest by the same rule: as before where nothing's below 0, as an int where
+		# the u32 is seen to be below 2^31 (1.1 divided -17 by 3 as a u32: 1431655754)
+		u32 grew: 10;
+		grew++ 5;
+		while int i: 0; i < 3; i++;
+			grew++ i;
+		;;
+		grew// b;
+		int fell: -20;
+		fell++ (b & 0xFF);
+		fell// (b & 0xFF);
+		log 'compound: ' grew ' ' fell '\n';
+
 		bytes:0 is 7;
 		bytes:1 is 200;
 		u8 top: (Largest);

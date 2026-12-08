@@ -734,7 +734,9 @@ Unlike C, the bitwise operators come before the comparisons, so `flags & 4 is 4`
   when the `u32` is known to be below 2^31, and otherwise worked out as an `i64`, which holds
   both: `-5 + u` is -2 for a `u32 u` of 3 (1.1 gave 4294967294), and `-5 < u` is true.
   `&`, `|` and `^` work on bits and stay unsigned. A pointer's math is unsigned. An `i8` or an
-  `i16` with a `u32` is the same as an `int` with one.
+  `i16` with a `u32` is the same as an `int` with one. `x++ v`, `x-- v`, `x** v`, `x// v` and
+  `x%% v` follow the same rule as `x is x + v` (and so on): where it's worked out as an `i64`
+  that may not fit back in `x`, it's an error, as C# refuses `uint x; x += i;` for an `int i`.
 - Between an `i64` and a `u64` it's the same, but no type holds both: where neither can be seen
   to fit the other, it's an error that says to write `as u64` or `as i64` (as C# refuses it).
 - `-x` of a `u32` is an `i64` (-3000000000, not 1294967296); of a `u64` it's an error, unless
@@ -2320,8 +2322,10 @@ free buffer;
 `new` gives memory from the kernel heap and `free` gives it back. A kernel that uses them
 gets the memory library automatically: at startup it reads the BIOS memory map, turns on
 paging and sets up a heap of a quarter of free memory (at least 8 MB; about 31 MB on
-QEMU's default 128 MB machine). `new` returns 0 when the heap has no room (for an object,
-the kernel stops with `PHI: out of memory for a new object on line N`). Freeing a pointer
+QEMU's default 128 MB machine). `new` returns 0 when the heap has no room, and when `new T[count]`'s
+bytes come to more than a `u32` holds: `new u16[0x80000100]` is 0, never a block the size of
+their low bits. For an object, the kernel stops with `PHI: out of memory for a new object on
+line N`. Freeing a pointer
 `new` didn't give out (or freeing twice) stops the kernel with a message. Freeing a
 `ptr<T>` to a struct with `new` fields frees the objects it owns too.
 

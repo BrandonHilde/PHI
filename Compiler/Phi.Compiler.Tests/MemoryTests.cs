@@ -36,9 +36,21 @@ namespace Phi.Compiler.Tests
             CompileResult result = Compile(Task + "phi.K:Kernel\n{\n u32 n: 3;\n ptr<Task> list: new Task[n];\n}\n");
             var decl = result.Syntax!.Classes.Single(c => c.Name == "K").Body.OfType<VarDecl>().Single(v => v.Name == "list");
             var create = Assert.IsType<NewExpr>(decl.Values[0]);
+            // (worked out by the heap's ArrayBytes, which gives what no heap has when the bytes pass a u32)
+            var bytes = Assert.IsType<CallExpr>(create.Bytes);
+            Assert.Equal("Heap.ArrayBytes", bytes.Callee);
+            Assert.Equal(16L, Assert.IsType<NumberExpr>(bytes.Arguments[1]).Value);
+            Assert.Equal(PhiType.PointerTo(create.Type.Pointee!), create.Type);
+        }
+
+        [Fact]
+        public void NewWithAWrittenCountThatFitsMultiplies()
+        {
+            CompileResult result = Compile(Task + "phi.K:Kernel\n{\n ptr<Task> list: new Task[3];\n}\n");
+            var decl = result.Syntax!.Classes.Single(c => c.Name == "K").Body.OfType<VarDecl>().Single(v => v.Name == "list");
+            var create = Assert.IsType<NewExpr>(decl.Values[0]);
             var bytes = Assert.IsType<BinaryExpr>(create.Bytes);
             Assert.Equal(16L, Assert.IsType<NumberExpr>(bytes.Right).Value);
-            Assert.Equal(PhiType.PointerTo(create.Type.Pointee!), create.Type);
         }
 
         [Fact]

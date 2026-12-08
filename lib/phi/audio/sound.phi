@@ -178,8 +178,8 @@ phi.Sound:Library
 					taken is 0;
 					playing is false;
 				;;
-				pending_at++ taken;
-				written++ taken;
+				pending_at++ taken as u32;
+				written++ taken as u32;
 				room is (pending_at is pending_end);
 			;;
 			elif source_done
@@ -236,7 +236,7 @@ phi.Sound:Library
 				call got is OS.ReadFileAt: addr wav_path wav_at raw length;
 			;;
 			if got > 0
-				wav_at++ got;
+				wav_at++ got as u32;
 				if resampling
 					u32 bytes: 0;
 					call bytes is Wav.Convert: raw got converted;

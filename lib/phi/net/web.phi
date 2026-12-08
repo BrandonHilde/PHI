@@ -407,10 +407,15 @@ phi.Web:Library
 		elif (HeaderOf: w 'Content-Length' addr value 128) >= 0
 			w.body is LENGTH;
 			w.left is (Digits: addr value);
+			if w.left < 0
+				error is 'the answer gave a length that isn't one';
+				w.failed is true;
+				w.left is 0;
+			;;
 		;;
 		# (what a HEAD says too, though nothing comes)
-		if (HeaderOf: w 'Content-Length' addr value 128) >= 0
-			w.size is (Digits: addr value);
+		if (HeaderOf: w 'Content-Length' addr value 128) >= 0 and (Digits: addr value) >= 0
+			w.size is (Digits: addr value) as u64;
 			w.size_known is true;
 		;;
 		# part of something says how long the whole thing is, after a /
@@ -419,8 +424,8 @@ phi.Web:Library
 			while value:i is not 0 and value:i is not '/'
 				i++;
 			;;
-			if value:i is '/' and value:(i + 1) is not '*'
-				w.size is (Digits: addr value:(i + 1));
+			if value:i is '/' and value:(i + 1) is not '*' and (Digits: addr value:(i + 1)) >= 0
+				w.size is (Digits: addr value:(i + 1)) as u64;
 				w.size_known is true;
 			;;
 		;;
@@ -731,7 +736,7 @@ phi.Web:Library
 				error is 'the connection broke while sending';
 				return false;
 			;;
-			done++ taken;
+			done++ taken as u32;
 			if not (Secure.Pump: w.link)
 				error is 'the connection broke while sending';
 				return false;
@@ -827,6 +832,10 @@ phi.Web:Library
 
 	# some of what's left of a length or a chunk
 	[Sized: ptr<WebReply> w: 0; ptr<u8> to: 0; u32 max: 0;]
+		if w.left < 0                         # (never: Understand refuses one)
+			w.failed is true;
+			return -1;
+		;;
 		u32 wanted: max;
 		if w.left < max
 			wanted is w.left as u32;
@@ -1018,13 +1027,18 @@ phi.Web:Library
 	[end: -1]
 
 	# the digits at the start of text, as a number
-	[Digits: ptr<u8> text: 0;]
-		u64 number: 0;
+	# a length written in decimal at the start of text, or -1 when there are no digits or more
+	# than 18 (past any real length, and past what an i64 holds: a server's number isn't
+	# trusted to fit)
+	[Digits: ptr<u8> text: 0; : i64]
+		i64 number: 0;
 		int i: 0;
 		while text:i >= '0' and text:i <= '9'
+			if i is 18 return -1;
 			number is number * 10 + text:i - '0';
 			i++;
 		;;
+		if i is 0 return -1;
 	[end: number]
 
 	# a 64-bit number written on the end of text

@@ -39,7 +39,7 @@ phi.TcpClient:Kernel
 				;;
 				taken is (Tcp.Send: c addr chunk n);
 				if taken > 0
-					sent++ taken;
+					sent++ taken as u32;
 				;;
 			;;
 			if taken < 0 break;
@@ -51,7 +51,7 @@ phi.TcpClient:Kernel
 						in_order is false;
 					;;
 				;;
-				received++ got;
+				received++ got as u32;
 			;;
 			elif ready < 0
 				break;

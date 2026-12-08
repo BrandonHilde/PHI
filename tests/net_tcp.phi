@@ -68,7 +68,7 @@ phi.TcpServer:Kernel
 					in_order:m is false;
 				;;
 			;;
-			received:m++ got;
+			received:m++ got as u32;
 		;;
 		# as much as the send buffer takes, so several segments are on their way at once
 		int taken: 1;
@@ -82,7 +82,7 @@ phi.TcpServer:Kernel
 			;;
 			taken is (Tcp.Send: c addr chunk n);
 			if taken > 0
-				sent:m++ taken;
+				sent:m++ taken as u32;
 			;;
 		;;
 		if ready < 0                          # the client has closed (or the connection broke)

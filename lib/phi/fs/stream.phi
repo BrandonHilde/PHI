@@ -154,7 +154,7 @@ phi.Stream:Kernel
 		;;
 		int got: (Fat.PlaceRead: addr files:s places:s to max);
 		if got > 0
-			places:s++ got;
+			places:s++ got as u32;
 		;;
 	[end: got]
 

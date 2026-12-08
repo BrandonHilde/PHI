@@ -43,7 +43,7 @@ phi.BenchTick:Kernel
 		call Zone.Tick;
 		while int i: 0; i < Zone.players.len; i++;
 			u32 size: (Zone.StateFor: i addr message);
-			bytes++ size;
+			bytes++ size as int;
 			if check
 				while u32 k: 0; k < size; k++;
 					sum is sum * 31 + message:k;
