@@ -176,11 +176,14 @@ PHI's only code generator.
    code, constant offsets folded into addresses. It runs
    [IrOptimiser](../Compiler/Phi.Compiler/CodeGen/Ir/IrOptimiser.cs) first, whose steps only
    take instructions away or move them to where they run less often:
-   - a test of a number written in the program (`while true`) is a jump;
+   - a test of a number written in the program (`while true`) is a jump, and a division by a
+     value given one number in one place only (a parameter of a method written out where it's
+     called) is a division by that number;
    - a copy `x = y`, where each is given a value in one place, goes, and what read `x` reads `y`;
    - what was worked out, read from memory or checked a moment ago isn't done again while
      nothing it's made from has changed, in one block or in all the blocks that lead to it.
-     A call forgets everything, a write forgets every read, and a program with a `volatile`
+     A call forgets everything, a write forgets every read (but a class's variable just
+     written is the value written, for the rest of that block), and a program with a `volatile`
      anywhere (or a variable at an address of its own) has no read used twice. Every time
      round a loop still reads what it tests from memory at least once;
    - a multiply or float arithmetic that comes to the same every time round a loop that
@@ -253,8 +256,10 @@ tests that build.
   become a choice with no jump (`csel`, `csinc`); a loop keeps the class variables it changes
   in registers, by the generator's rules; an index made 64 bits goes into the read itself
   (`[x1, w2, uxtw #2]`); a value made and read at once is made in `x0`; a test against 0
-  is one `cbz` or `cbnz`; and a method that may return at once saves its kept registers
-  only on the way that goes on.
+  is one `cbz` or `cbnz`; a 32-bit division by a constant is a shift, a mask or a multiply
+  and a shift (`DivideByConstant`, with [DivisionMagic](../Compiler/Phi.Compiler/CodeGen/DivisionMagic.cs)'s
+  numbers, as x86's); and a method that may return at once saves its kept registers only on
+  the way that goes on.
 - **Assembly for clang.** Its text is `program.s`, with the runtime from `lib/arm64_macos/`
   pasted in as NASM's is. [Builder.cs](../Compiler/Phi.Cli/Builder.cs) (`AssembleMacOS`) has
   Apple's clang assemble it and link it with `libSystem` (and `libobjc` and frameworks when

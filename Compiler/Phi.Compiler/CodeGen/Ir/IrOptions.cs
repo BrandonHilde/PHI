@@ -5,7 +5,7 @@ namespace Phi.Compiler.CodeGen.Ir
     /// comes from: PHI_OPT_OFF=share,entry (or all). share: a result made in the register of an
     /// operand read for the last time; entry: registers saved after a method's first test, when
     /// one way returns at once (x64; ARM always does); consts: a test of a number known when
-    /// it's built; same: what was worked out or read a moment ago used again (its parts: copies,
+    /// it's built, and a division by a value that's only ever one number; same: what was worked out or read a moment ago used again (its parts: copies,
     /// before, gives); hoist: what a loop works out the same every time, worked out before it;
     /// tidy: ARM's test of a value against 0 as one instruction; rax: x64's value read at once
     /// kept in rax; spare: ARM's x4 and x5 for values no call comes near. PHI_OPT_FN=Heap.Free,Map does

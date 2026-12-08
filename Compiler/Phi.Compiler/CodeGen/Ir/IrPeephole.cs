@@ -15,6 +15,7 @@ namespace Phi.Compiler.CodeGen.Ir
         public static void Run(IrFunction fn, bool x32 = false, bool foldOffsets = false, bool optimise = false, bool reuseLoads = false, int hoistMost = 0)
         {
             IrOptimiser.Consts(fn);
+            IrOptimiser.ConstDivisors(fn);
             ThreadJumps(fn);
             if (optimise) IrOptimiser.Run(fn, reuseLoads, hoistMost, arm: foldOffsets && !x32);
             Lea(fn);

@@ -4473,7 +4473,10 @@ namespace Phi.Compiler.Semantics
                     return assign;
                 }
 
-                value = Convert(value, target.Type.IsWide || target.Type.IsFloat ? target.Type : PhiType.Int, "the right side");
+                // (a 64-bit value added to a smaller variable: what doesn't fit is the variable's to say)
+                value = target.Type.IsWide || target.Type.IsFloat ? Convert(value, target.Type, "the right side")
+                    : value.Type.IsWide && !target.Type.IsPointer ? Convert(value, target.Type, $"'{Describe(target)}'")
+                    : Convert(value, PhiType.Int, "the right side");
                 var op = assign.Op switch
                 {
                     AssignOp.Add => BinaryOp.Add,
@@ -6548,7 +6551,7 @@ namespace Phi.Compiler.Semantics
             PhiType l = b.Left.Type, r = b.Right.Type;
             if (l.IsPointer || r.IsPointer || PointerMath(b.Left) || PointerMath(b.Right) || !WholeNumber(l) || !WholeNumber(r)) return null;
             bool Unsigned(PhiType t) => width == 64 ? t.Kind == TypeKind.U64 : t.Kind == TypeKind.U32;
-            bool Signed(PhiType t) => width == 64 ? t.Kind is TypeKind.I64 or TypeKind.I32 or TypeKind.I16 or TypeKind.I8 : t.Kind == TypeKind.I32;
+            bool Signed(PhiType t) => width == 64 ? t.Kind is TypeKind.I64 or TypeKind.I32 or TypeKind.I16 or TypeKind.I8 : t.Kind is TypeKind.I32 or TypeKind.I16 or TypeKind.I8;
             bool leftUnsigned = Unsigned(l) && Signed(r), rightUnsigned = Unsigned(r) && Signed(l);
             if (!leftUnsigned && !rightUnsigned) return null;
             Expr signed = leftUnsigned ? b.Right : b.Left, unsigned = leftUnsigned ? b.Left : b.Right;

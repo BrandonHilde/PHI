@@ -7284,6 +7284,44 @@ namespace Phi.Compiler.CodeGen
                     return;
                 }
 
+                case BinaryExpr { IsComparison: true } mixed when !bits64 && mixed.MixedSignCompare(out Expr signed, out Expr unsigned, out bool signedLeft):
+                {
+                    // an int and a u32: the int below 0 is the less, and otherwise they compare as
+                    // u32s, with no 64-bit work (the left is worked out first, as always)
+                    var halves = new BinaryExpr
+                    {
+                        Op = mixed.Op,
+                        Left = signedLeft ? signed : unsigned,
+                        Right = signedLeft ? unsigned : signed,
+                        Span = mixed.Span,
+                        Type = mixed.Type,
+                    };
+                    EmitOperands(halves);
+                    string intIn = signedLeft ? "eax" : "ecx";
+                    Emit($"test {intIn}, {intIn}");
+                    string? past = null;
+                    if (mixed.HoldsWhenSignedNegative(signedLeft) == jumpIf) Emit($"js {target}");
+                    else
+                    {
+                        past = NewLabel("signed");
+                        Emit($"js {past}");
+                    }
+                    Emit("cmp eax, ecx");
+                    BinaryOp op = jumpIf ? mixed.Op : Invert(mixed.Op);
+                    string jump = op switch
+                    {
+                        BinaryOp.Equal => "je",
+                        BinaryOp.NotEqual => "jne",
+                        BinaryOp.Less => "jb",
+                        BinaryOp.LessEqual => "jbe",
+                        BinaryOp.Greater => "ja",
+                        _ => "jae",
+                    };
+                    Emit($"{jump} {target}");
+                    if (past != null) Label(past);
+                    return;
+                }
+
                 case BinaryExpr { IsComparison: true } cmp when (cmp.Left.Type.IsWide || cmp.Right.Type.IsWide) && WholeValue(cmp.Left) && WholeValue(cmp.Right):
                 {
                     // 64-bit code: one cmp of the two whole, and the jump

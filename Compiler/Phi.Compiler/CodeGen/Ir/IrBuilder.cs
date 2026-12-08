@@ -1864,6 +1864,34 @@ namespace Phi.Compiler.CodeGen.Ir
                     current.End = new BranchT { Cond = cond, A = result, B = Opnd.Const(0), Then = yes, Else = no };
                     return;
                 }
+                case BinaryExpr mixed when !Addr && !arm && mixed.MixedSignCompare(out Expr signed, out Expr unsigned, out bool signedLeft):
+                {
+                    // (32-bit x86) an int and a u32: the int below 0 is the less, and otherwise they
+                    // compare as u32s, with no 64-bit work; the left is worked out first
+                    Expr first = signedLeft ? signed : unsigned, second = signedLeft ? unsigned : signed;
+                    VReg a = InReg(Convert(Value(first, first.Type), first.Type, PhiType.I32), false);
+                    VReg b = InReg(Convert(Value(second, second.Type), second.Type, PhiType.I32), false);
+                    VReg s = signedLeft ? a : b;
+                    Block bothUnsigned = fn.NewBlock();
+                    if (current.End != null) Enter(fn.NewBlock());
+                    current.End = new BranchT
+                    {
+                        Cond = Cond.LtS, A = s, B = Opnd.Const(0),
+                        Then = mixed.HoldsWhenSignedNegative(signedLeft) ? yes : no, Else = bothUnsigned,
+                    };
+                    Enter(bothUnsigned);
+                    Cond uc = mixed.Op switch
+                    {
+                        BinaryOp.Equal => Cond.Eq,
+                        BinaryOp.NotEqual => Cond.Ne,
+                        BinaryOp.Less => Cond.LtU,
+                        BinaryOp.LessEqual => Cond.LeU,
+                        BinaryOp.Greater => Cond.GtU,
+                        _ => Cond.GeU,
+                    };
+                    current.End = new BranchT { Cond = uc, A = a, B = b, Then = yes, Else = no };
+                    return;
+                }
                 case BinaryExpr cmp when IsComparison(cmp.Op):
                 {
                     var (a, b, cond, isFloat) = Compare(cmp);

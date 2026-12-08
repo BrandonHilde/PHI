@@ -1780,7 +1780,7 @@ namespace Phi.Compiler.CodeGen
                 int bits = Bits(b.Dst);
                 switch (b.Op)
                 {
-                    case BinOp.DivS or BinOp.DivU or BinOp.RemS or BinOp.RemU when bits == 32 && !x32 && b.B.IsImm && DivideByConstant(b):
+                    case BinOp.DivS or BinOp.DivU or BinOp.RemS or BinOp.RemU when bits == 32 && b.B.IsImm && DivideByConstant(b):
                         return;
                     case BinOp.DivS or BinOp.DivU or BinOp.RemS or BinOp.RemU:
                     {

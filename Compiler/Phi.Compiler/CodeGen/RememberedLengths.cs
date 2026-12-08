@@ -26,6 +26,31 @@ namespace Phi.Compiler.CodeGen
             _ => (null, new List<Expr>()),
         };
 
+        /// <summary>The targets that a method's statements write: an element that's one, or whose address is taken, isn't a read.</summary>
+        static HashSet<Node> Written(List<Node> nodes)
+        {
+            var written = new HashSet<Node>();
+            foreach (Node n in nodes)
+            {
+                Expr? target = n switch
+                {
+                    AssignStmt a => a.Target,
+                    AtomicStmt a => a.Target,
+                    AppendStmt a => a.Target,
+                    StringBuildStmt b => b.Target,
+                    ArrayAssignStmt c => c.Target,
+                    ObjectAssignStmt o => o.Target,
+                    SetLengthStmt l => l.Array,
+                    AskStmt a => a.Target,
+                    CallStmt c => c.ResultTarget,
+                    AddrExpr a => a.Operand,
+                    _ => null,
+                };
+                if (target != null) written.Add(target);
+            }
+            return written;
+        }
+
         /// <summary>
         /// The ptr&lt;u8&gt; parameters their methods only read through: every use is an element
         /// read (text:i), a value of a log or of a str, or giving it to another such parameter. A method with an assembly
@@ -43,26 +68,7 @@ namespace Phi.Compiler.CodeGen
                 foreach (var (m, nodes) in bodies)
                     foreach (VariableSymbol p in m.Parameters.Where(onlyRead.Contains).ToList())
                     {
-                        // an element that's written, or whose address is taken, isn't a read
-                        var written = new HashSet<Node>();
-                        foreach (Node n in nodes)
-                        {
-                            Expr? target = n switch
-                            {
-                                AssignStmt a => a.Target,
-                                AtomicStmt a => a.Target,
-                                AppendStmt a => a.Target,
-                                StringBuildStmt b => b.Target,
-                                ArrayAssignStmt c => c.Target,
-                                ObjectAssignStmt o => o.Target,
-                                SetLengthStmt l => l.Array,
-                                AskStmt a => a.Target,
-                                CallStmt c => c.ResultTarget,
-                                AddrExpr a => a.Operand,
-                                _ => null,
-                            };
-                            if (target != null) written.Add(target);
-                        }
+                        HashSet<Node> written = Written(nodes);
                         int uses = nodes.Count(n => n is NameExpr name && name.Symbol == p), reads = 0;
                         foreach (Node n in nodes)
                         {
@@ -106,10 +112,18 @@ namespace Phi.Compiler.CodeGen
                     {
                         int uses = nodes.Count(n => n is NameExpr name && name.Symbol == local), known = 0;
                         bool Is(Expr? e) => e is NameExpr name && name.Symbol == local;
+                        HashSet<Node> written = Written(nodes);
                         foreach (Node n in nodes)
                         {
                             switch (n)
                             {
+                                // a character read (s:i), and its length (s.len): nothing changes
+                                case IndexExpr index when Is(index.Target) && !written.Contains(index):
+                                    known++;
+                                    break;
+                                case MemberExpr { TextLength: true } measured when Is(measured.Target) && !written.Contains(measured):
+                                    known++;
+                                    break;
                                 case StringBuildStmt build:
                                     known += (Is(build.Target) ? 1 : 0) + build.Parts.Count(Is);
                                     break;

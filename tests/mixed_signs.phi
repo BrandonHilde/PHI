@@ -5,5 +5,111 @@ use support.mixed_signs_cases;
 phi.Test:Kernel
 {
 	call MixedSignsCases.Run;
+
+	# the same comparisons in a class's own code (the other generator), as numbers it can't see
+	int xs[7];
+	u32 ys[6];
+	xs:0 is 0 - 2147483647 - 1;
+	xs:1 is -5;
+	xs:2 is -1;
+	xs:3 is 0;
+	xs:4 is 1;
+	xs:5 is 2147483647;
+	xs:6 is 7;
+	ys:0 is 0;
+	ys:1 is 1;
+	ys:2 is 7;
+	ys:3 is 2147483647;
+	ys:4 is 2147483648;
+	ys:5 is 4294967295;
+	while int i: 0; i < 7; i++;
+		log 'class branches ' i ':';
+		while int j: 0; j < 6; j++;
+			int k: 0;
+			if xs:i is ys:j
+				k is k + 1;
+			;;
+			if xs:i is not ys:j
+				k is k + 2;
+			;;
+			if xs:i < ys:j
+				k is k + 4;
+			;;
+			if xs:i <= ys:j
+				k is k + 8;
+			;;
+			if xs:i > ys:j
+				k is k + 16;
+			;;
+			if xs:i >= ys:j
+				k is k + 32;
+			;;
+			if ys:j is xs:i
+				k is k + 64;
+			;;
+			if ys:j is not xs:i
+				k is k + 128;
+			;;
+			if ys:j < xs:i
+				k is k + 256;
+			;;
+			if ys:j <= xs:i
+				k is k + 512;
+			;;
+			if ys:j > xs:i
+				k is k + 1024;
+			;;
+			if ys:j >= xs:i
+				k is k + 2048;
+			;;
+			log ' ' k;
+		;;
+		log '\n';
+	;;
+	while int i: 0; i < 7; i++;
+		log 'class small branches ' i ':';
+		i8 small: (xs:i) as i8;
+		while int j: 0; j < 6; j++;
+			int k: 0;
+			if small is ys:j
+				k is k + 1;
+			;;
+			if small is not ys:j
+				k is k + 2;
+			;;
+			if small < ys:j
+				k is k + 4;
+			;;
+			if small <= ys:j
+				k is k + 8;
+			;;
+			if small > ys:j
+				k is k + 16;
+			;;
+			if small >= ys:j
+				k is k + 32;
+			;;
+			if ys:j is small
+				k is k + 64;
+			;;
+			if ys:j is not small
+				k is k + 128;
+			;;
+			if ys:j < small
+				k is k + 256;
+			;;
+			if ys:j <= small
+				k is k + 512;
+			;;
+			if ys:j > small
+				k is k + 1024;
+			;;
+			if ys:j >= small
+				k is k + 2048;
+			;;
+			log ' ' k;
+		;;
+		log '\n';
+	;;
 	exit 0;
 }

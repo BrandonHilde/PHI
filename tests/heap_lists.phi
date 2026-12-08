@@ -37,7 +37,7 @@ phi.HeapLists:Program
 	u32 total: 0;
 	ptr<Node> node: first;
 	while node is not 0
-		total++ node.value + node.where.x;
+		total++ node.value + node.where.x as u32;
 		node is node.next;
 	;;
 	log 'total ' total ', blocks ' Heap.used_blocks '\n';

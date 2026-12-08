@@ -34,6 +34,7 @@ phi.MixedSignsCases:Library
 		u8 top: (Largest);
 		i8 low: (Negative);
 		log 'given back: ' top ' ' low ' ' ((Largest) + 100) '\n';
+		call Branches;
 	[end]
 
 	[Largest]
@@ -48,4 +49,111 @@ phi.MixedSignsCases:Library
 	[Negative]
 		i8 n: -3;
 	[end: n]
+
+	# the comparisons an if makes of an int (or an i8) and a u32, both ways round: each one
+	# that holds adds its own bit (32-bit x86 tests the int's sign and compares 32 bits)
+	[Branches]
+		int ints[7];
+		u32 uns[6];
+		ints:0 is 0 - 2147483647 - 1;
+		ints:1 is -5;
+		ints:2 is -1;
+		ints:3 is 0;
+		ints:4 is 1;
+		ints:5 is 2147483647;
+		ints:6 is 7;
+		uns:0 is 0;
+		uns:1 is 1;
+		uns:2 is 7;
+		uns:3 is 2147483647;
+		uns:4 is 2147483648;
+		uns:5 is 4294967295;
+		while int i: 0; i < 7; i++;
+			log 'branches ' i ':';
+			while int j: 0; j < 6; j++;
+				log ' ' (Compared: ints:i uns:j) '/' (ComparedSmall: (ints:i) as i8 uns:j);
+			;;
+			log '\n';
+		;;
+	[end]
+
+	[Compared: int x: 0; u32 y: 0;]
+		int k: 0;
+		if x is y
+			k is k + 1;
+		;;
+		if x is not y
+			k is k + 2;
+		;;
+		if x < y
+			k is k + 4;
+		;;
+		if x <= y
+			k is k + 8;
+		;;
+		if x > y
+			k is k + 16;
+		;;
+		if x >= y
+			k is k + 32;
+		;;
+		if y is x
+			k is k + 64;
+		;;
+		if y is not x
+			k is k + 128;
+		;;
+		if y < x
+			k is k + 256;
+		;;
+		if y <= x
+			k is k + 512;
+		;;
+		if y > x
+			k is k + 1024;
+		;;
+		if y >= x
+			k is k + 2048;
+		;;
+	[end: k]
+
+	[ComparedSmall: i8 x: 0; u32 y: 0;]
+		int k: 0;
+		if x is y
+			k is k + 1;
+		;;
+		if x is not y
+			k is k + 2;
+		;;
+		if x < y
+			k is k + 4;
+		;;
+		if x <= y
+			k is k + 8;
+		;;
+		if x > y
+			k is k + 16;
+		;;
+		if x >= y
+			k is k + 32;
+		;;
+		if y is x
+			k is k + 64;
+		;;
+		if y is not x
+			k is k + 128;
+		;;
+		if y < x
+			k is k + 256;
+		;;
+		if y <= x
+			k is k + 512;
+		;;
+		if y > x
+			k is k + 1024;
+		;;
+		if y >= x
+			k is k + 2048;
+		;;
+	[end: k]
 }

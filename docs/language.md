@@ -733,7 +733,8 @@ Unlike C, the bitwise operators come before the comparisons, so `flags & 4 is 4`
   be negative (a number written in place, a length, a mask, a counter counting up from 0), signed
   when the `u32` is known to be below 2^31, and otherwise worked out as an `i64`, which holds
   both: `-5 + u` is -2 for a `u32 u` of 3 (1.1 gave 4294967294), and `-5 < u` is true.
-  `&`, `|` and `^` work on bits and stay unsigned. A pointer's math is unsigned.
+  `&`, `|` and `^` work on bits and stay unsigned. A pointer's math is unsigned. An `i8` or an
+  `i16` with a `u32` is the same as an `int` with one.
 - Between an `i64` and a `u64` it's the same, but no type holds both: where neither can be seen
   to fit the other, it's an error that says to write `as u64` or `as i64` (as C# refuses it).
 - `-x` of a `u32` is an `i64` (-3000000000, not 1294967296); of a `u64` it's an error, unless
@@ -883,10 +884,11 @@ There's nothing to copy by hand first, and no order of values to keep to.
 >
 > Adding to a `str` means finding where it ends, and a text ends at a zero: PHI doesn't keep
 > a length beside it, as C# does. For a method's own `str` that grows, the method remembers
-> how long it is, so adding to a long text costs what's added and not what's there. It does
-> that only when nothing but the method's own statements can change the `str`: one that's
-> indexed (`s:3 is 0;`), has its address taken, is asked into, or is a class's, is measured
-> each time, which is right however it was changed.
+> how long it is, so adding to a long text costs what's added and not what's there, and
+> `s.len` (in a loop's test, say) reads it rather than measuring. It does that only when
+> nothing but the method's own statements can change the `str`: reading `s.len` or a character
+> (`s:i`) doesn't, but one whose character is written (`s:3 is 0;`), has its address taken, is
+> asked into, or is a class's, is measured each time, which is right however it was changed.
 >
 > C# gets the same result another way. Its strings can't be changed, so `s += s` and
 > `s = "x" + s` always make a new string from the old ones and leave the old one for the

@@ -1243,5 +1243,37 @@ namespace Phi.Compiler.Syntax
 
         public bool IsComparison => Op is >= BinaryOp.Equal and <= BinaryOp.GreaterEqual;
         public bool IsLogical => Op is BinaryOp.And or BinaryOp.Or;
+
+        /// <summary>
+        /// An int (or i8 or i16) and a u32 compared as i64s, as the binder has them when the int may
+        /// be below 0 and the u32 past int's top: the two 32-bit values, and whether the int is the
+        /// left. A 32-bit program needn't do 64-bit work for it: an int below 0 is the less, and
+        /// otherwise the two compare as u32s.
+        /// </summary>
+        public bool MixedSignCompare(out Expr signed, out Expr unsigned, out bool signedLeft)
+        {
+            signed = unsigned = null!;
+            signedLeft = false;
+            if (!IsComparison || ArrayCompare || ObjectCompare != null) return false;
+            if (Left is not CastExpr { Type.Kind: TypeKind.I64, Type.IsArray: false } l
+                || Right is not CastExpr { Type.Kind: TypeKind.I64, Type.IsArray: false } r) return false;
+            static bool Signed(Expr e) => !e.Type.IsArray && e.Type.Kind is TypeKind.I8 or TypeKind.I16 or TypeKind.I32;
+            static bool Unsigned(Expr e) => !e.Type.IsArray && e.Type.Kind == TypeKind.U32;
+            if (Signed(l.Operand) && Unsigned(r.Operand)) (signed, unsigned, signedLeft) = (l.Operand, r.Operand, true);
+            else if (Unsigned(l.Operand) && Signed(r.Operand)) (signed, unsigned, signedLeft) = (r.Operand, l.Operand, false);
+            else return false;
+            return true;
+        }
+
+        /// <summary>
+        /// What a MixedSignCompare gives when its int is below 0 (and so the less of the two).
+        /// </summary>
+        public bool HoldsWhenSignedNegative(bool signedLeft) => Op switch
+        {
+            BinaryOp.Equal => false,
+            BinaryOp.NotEqual => true,
+            BinaryOp.Less or BinaryOp.LessEqual => signedLeft,
+            _ => !signedLeft,
+        };
     }
 }

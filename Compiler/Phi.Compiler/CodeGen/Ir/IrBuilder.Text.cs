@@ -623,11 +623,33 @@ namespace Phi.Compiler.CodeGen.Ir
 
         static bool TextCompare(BinaryExpr b) => IsComparison(b.Op) && b.Left.Type.IsString && b.Right.Type.IsString && !b.Left.Type.IsArray && !b.Right.Type.IsArray;
 
-        /// <summary>How long a text is, measured.</summary>
+        /// <summary>
+        /// How long a text is, measured; for a method's own str that keeps how long it is, what it
+        /// keeps, measured (and kept) only when that isn't known: s.len in a loop's test isn't
+        /// all of s read each time round.
+        /// </summary>
         VReg TextLength(Expr text)
         {
             VReg at = (VReg)TextValue(text).Reg!;
             VReg d = fn.NewValue(false);
+            if (text is NameExpr { Symbol: VariableSymbol kept } && textLengths.TryGetValue(kept, out string? home))
+            {
+                VReg plusOne = fn.NewValue(false);
+                Emit(new LoadI { Dst = plusOne, Place = home, Kind = MemKind.D32 });
+                Block measure = fn.NewBlock(), known = fn.NewBlock(), done = fn.NewBlock();
+                current.End = new BranchT { Cond = Cond.Eq, A = plusOne, B = Opnd.Const(0), Then = measure, Else = known };
+                Enter(known);
+                Emit(new BinI { Op = BinOp.Sub, Dst = d, A = plusOne, B = Opnd.Const(1) });
+                current.End = new JumpT { Target = done };
+                Enter(measure);
+                Emit(new TextI { Op = TextOp.Length, Dst = d, A = at });
+                VReg keep = fn.NewValue(false);
+                Emit(new BinI { Op = BinOp.Add, Dst = keep, A = d, B = Opnd.Const(1) });
+                Emit(new StoreI { Place = home, Src = keep, Kind = MemKind.D32 });
+                current.End = new JumpT { Target = done };
+                Enter(done);
+                return d;
+            }
             Emit(new TextI { Op = TextOp.Length, Dst = d, A = at });
             return d;
         }

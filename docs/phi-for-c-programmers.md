@@ -104,7 +104,7 @@ after an operator, and inside `( )` before one too.
 
 **Math is signed or unsigned by type, and mixing them doesn't change a number.** Arithmetic is
 done in 32 bits. Two `u32`s, or a pointer's, are unsigned. Where C makes `-5 + 3u` 4294967294 and
-`-5 < 3u` false, PHI follows C#: an `int` and a `u32` are unsigned only when the `int` can't be
+`-5 < 3u` false, PHI follows C#: an `int` (or `i8`, `i16`) and a `u32` are unsigned only when the `int` can't be
 negative (a number written in place, a length, a counter counting up from 0), and otherwise
 worked out as an `i64` (-2, and true). `&`, `|` and `^` work on bits, unsigned. An `i64` and a
 `u64` that can't be seen to fit each other are refused, as C# refuses them, and so is a sum of

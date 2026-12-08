@@ -2,3 +2,4 @@ wrong: 0
 abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrs
 [abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr|0:abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr]
 x0 -1 2147483647 -2147483648 1234567 36
+measured: 30806171 30806178 81311423

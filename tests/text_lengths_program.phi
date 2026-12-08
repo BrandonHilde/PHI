@@ -43,6 +43,7 @@ phi.TextLengthsProgram:Program
 	str numbers: '';
 	numbers is 'x' 0 ' ' -1 ' ' 2147483647 ' ' -2147483648 ' ' 1234567;
 	log numbers ' ' numbers.len '\n';
+	log 'measured: ' (Measured: 0) ' ' (Measured: 7) ' ' (Measured: -12345) '\n';
 	exit 0;
 
 	# its own str, built and added to only: it keeps its length, which the next part starts from
@@ -57,4 +58,29 @@ phi.TextLengthsProgram:Program
 		;;
 		kept is s;
 	[end]
+
+	# its own str whose length and characters are read too (s.len, s:i): it keeps its length,
+	# so s.len in a loop's test isn't all of s measured each time round; s grows while a
+	# loop reads it, and is emptied and built again
+	[Measured: int n: 0; : int]
+		str s: ('<' n '>');
+		int sum: 0;
+		while int i: 0; i < s.len; i++;
+			sum++ s:i;
+		;;
+		s++ 'abc';
+		sum++ s.len * 1000;
+		int grew: 0;
+		while int i: 0; i < s.len; i++;
+			if s:i is 'c'
+				s++ 'dd';
+				grew++;
+			;;
+		;;
+		sum++ s.len * 100000 + grew;
+		s is '';
+		sum++ s.len;
+		s is 'xy' n;
+		sum++ s.len * 10000000;
+	[end: sum]
 }

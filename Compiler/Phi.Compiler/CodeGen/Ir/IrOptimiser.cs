@@ -74,6 +74,38 @@ namespace Phi.Compiler.CodeGen.Ir
             }
         }
 
+        /// <summary>
+        /// x / n and x % n (32 bits), where n is a value given one number, in one place only, and
+        /// never read before it's given it (a method put in where it's called leaves these: Random:
+        /// 1500's limit): divided by that number, which the generators do with a multiply or a
+        /// shift and no test for 0. Every read of n comes after its one ConstI, as Copies has it.
+        /// </summary>
+        public static void ConstDivisors(IrFunction fn)
+        {
+            if (!IrOptions.On("consts")) return;
+            var made = new Dictionary<VReg, int>();
+            var numbers = new Dictionary<VReg, long>();
+            foreach (Block b in fn.Blocks)
+                foreach (Instr i in b.Instrs)
+                    if (RegisterAllocator.Def(i) is VReg d)
+                    {
+                        made[d] = made.GetValueOrDefault(d) + 1;
+                        if (i is ConstI c && !d.Pinned && !d.Wide && !d.Float && !d.Vec) numbers[d] = c.Value;
+                    }
+            bool any = false;
+            foreach (Block b in fn.Blocks)
+                foreach (Instr i in b.Instrs)
+                    if (i is BinI { Op: BinOp.DivS or BinOp.DivU or BinOp.RemS or BinOp.RemU, Dst.Wide: false, B.Reg: VReg n } && numbers.ContainsKey(n) && made[n] == 1)
+                        any = true;
+            if (!any) return;
+            HashSet<VReg> unset = Liveness.Of(fn).In[fn.Blocks[0]];
+            foreach (Block b in fn.Blocks)
+                for (int k = 0; k < b.Instrs.Count; k++)
+                    if (b.Instrs[k] is BinI { Op: BinOp.DivS or BinOp.DivU or BinOp.RemS or BinOp.RemU, Dst.Wide: false, B.Reg: VReg n } div
+                        && numbers.TryGetValue(n, out long number) && made[n] == 1 && !unset.Contains(n))
+                        b.Instrs[k] = new BinI { Op = div.Op, Dst = div.Dst, A = div.A, B = Opnd.Const(number) };
+        }
+
         // ---------------------------------------------------------------- same
 
         /// <summary>
@@ -357,6 +389,16 @@ namespace Phi.Compiler.CodeGen.Ir
                     {
                         s.MemoryChanged();
                         wrote = true;
+                        // (a class's variable just written holds what was written: reading it again
+                        // in this block is that value; not where blocks meet, so a loop's test that
+                        // reads it still reads it each time round)
+                        if (loads && i is StoreI { Src.Reg: VReg stored, Kind: MemKind.D32 or MemKind.Q64 } st
+                            && (st.Kind == MemKind.Q64) == stored.Wide && !stored.Float && !stored.Vec && !st.Place.StartsWith("rbp"))
+                        {
+                            VReg written = s.Read(stored);
+                            if (!written.Pinned)
+                                s.Table[$"load {st.Kind} {Kind(written)} {st.Place}"] = new Known { Holder = written, Operands = new[] { written }, Memory = true };
+                        }
                     }
                     else
                     {

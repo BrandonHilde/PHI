@@ -1232,6 +1232,10 @@ namespace Phi.Compiler.CodeGen.A64
                         E($"{op} {t}, {a}, #{count}");
                         break;
                     }
+                    case BinOp.DivS or BinOp.DivU or BinOp.RemS or BinOp.RemU
+                        when !wide && b.B.IsImm && b.B.Imm >= 2 && b.B.Imm <= (b.Op is BinOp.DivU or BinOp.RemU ? uint.MaxValue : int.MaxValue):
+                        DivideByConstant(b, t, a);
+                        break;
                     case BinOp.DivS or BinOp.DivU or BinOp.RemS or BinOp.RemU:
                     {
                         // x86's divide error, made here: dividing by zero, or (signed) the smallest
@@ -1284,6 +1288,70 @@ namespace Phi.Compiler.CodeGen.A64
                     }
                 }
                 Put(b.Dst, t);
+            }
+
+            /// <summary>
+            /// x / d and x % d, 32 bits, with d a number of 2 or more: no divide, which takes several
+            /// times a multiply's time. A power of two is a shift or a mask (below 0, d - 1 added
+            /// first, as dividing goes toward 0); any other, x86's TryDivideByConstant's multiply by a
+            /// number near 2^32 / d (DivisionMagic), the top half of it shifted. Into t, from a; w8,
+            /// w16 and w17 are its own.
+            /// </summary>
+            void DivideByConstant(BinI b, string t, string a)
+            {
+                bool unsigned = b.Op is BinOp.DivU or BinOp.RemU, modulo = b.Op is BinOp.RemS or BinOp.RemU;
+                long d = b.B.Imm;
+                int k = System.Numerics.BitOperations.Log2((ulong)d);
+                if ((d & (d - 1)) == 0)
+                {
+                    if (unsigned) E(modulo ? $"and {t}, {a}, #{LogicalText(d - 1, false)}" : $"lsr {t}, {a}, #{k}");
+                    else
+                    {
+                        E($"asr w17, {a}, #31");
+                        E($"add w17, {a}, w17, lsr #{32 - k}");
+                        if (modulo)
+                        {
+                            E($"and w17, w17, #{LogicalText(~(d - 1), false)}");
+                            E($"sub {t}, {a}, w17");
+                        }
+                        else E($"asr {t}, w17, #{k}");
+                    }
+                    return;
+                }
+                if (unsigned)
+                {
+                    DivisionMagic.Unsigned magic = DivisionMagic.ForUnsigned((uint)d);
+                    MovImm("x8", magic.Multiplier, false);
+                    E($"umull x17, {a}, w8");
+                    if (!magic.Add) E($"lsr x17, x17, #{32 + magic.Shift}");
+                    else
+                    {
+                        E("lsr x17, x17, #32");
+                        E($"sub w16, {a}, w17");
+                        E("add w17, w17, w16, lsr #1");
+                        if (magic.Shift > 1) E($"lsr w17, w17, #{magic.Shift - 1}");
+                    }
+                }
+                else
+                {
+                    DivisionMagic.Signed magic = DivisionMagic.ForSigned((int)d);
+                    MovImm("x8", magic.Multiplier, false);
+                    E($"smull x17, {a}, w8");
+                    if (magic.AddDividend)
+                    {
+                        E("asr x17, x17, #32");
+                        E($"add w17, w17, {a}");
+                        if (magic.Shift > 0) E($"asr w17, w17, #{magic.Shift}");
+                    }
+                    else E($"asr x17, x17, #{32 + magic.Shift}");
+                    E("add w17, w17, w17, lsr #31");
+                }
+                if (modulo)
+                {
+                    MovImm("x8", d, false);
+                    E($"msub {t}, w17, w8, {a}");
+                }
+                else E($"mov {t}, w17");
             }
 
             void Call(CallI call)
