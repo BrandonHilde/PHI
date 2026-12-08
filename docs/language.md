@@ -725,8 +725,11 @@ From lowest to highest precedence:
 Unlike C, the bitwise operators come before the comparisons, so `flags & 4 is 4` means
 `(flags & 4) is 4`.
 
-- Math is done in 32 bits and wraps around on overflow. Between an `int` and a `u32` it follows
-  C# (since 1.2), so the answer is never another number: it's **unsigned** when the `int` can't
+- Math is done in 32 bits (or 64, for an `i64` or `u64`) and wraps around on overflow, as C#'s
+  does by default: `u - 5` for a `u32 u` of 3 is 4294967294, and an `int` past 2147483647 comes
+  round to the negatives. What 1.2 changed is mixing signed and unsigned: between an `int` and a
+  `u32` it follows C#, so a negative number never comes out as a big positive one (or a big
+  positive one as a negative): it's **unsigned** when the `int` can't
   be negative (a number written in place, a length, a mask, a counter counting up from 0), signed
   when the `u32` is known to be below 2^31, and otherwise worked out as an `i64`, which holds
   both: `-5 + u` is -2 for a `u32 u` of 3 (1.1 gave 4294967294), and `-5 < u` is true.

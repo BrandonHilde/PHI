@@ -1594,6 +1594,19 @@ These come after the basics work:
 - **Running on Linux, Windows and macOS** as ordinary programs: done on all three (Linux and
   Windows in 32 and 64 bits, macOS on Apple Silicon); see [Running on other systems](#running-on-other-systems)
 
+- **Overflow caught as the program runs** (proposed 2026-12-07, the user agreeing it comes after
+  1.2): a whole-number sum, difference or product that its type can't hold (`u - 5` for a `u32`
+  of 3, an `int` past 2147483647) is an error when it runs, which `if call ... throws` catches,
+  as Swift does (and Rust's debug builds), and as PHI already does for an index out of range and
+  a change of sign into another type; `unsafe` leaves the checks out. C# wraps by default, and
+  PHI does today. To settle first: how code that wraps on purpose (hashes, checksums,
+  cryptography, random numbers, tick differences, CRCs) says so (Swift's `&+`, C#'s
+  `unchecked { }`, or a word of PHI's own, as `unsafe` is for memory, not arithmetic); whether
+  `x++ 1` and the other changes in place are checked too (the reference says they wrap); and
+  vector loops. To count first, as for 1.2's rules: the lines in PHI, PHI-Code-Library and PHI OS
+  that wrap on purpose. To measure: the benchmarks before and after, as it's a check after each
+  sum, difference and product.
+
 ---
 
 ## Future scenarios for development

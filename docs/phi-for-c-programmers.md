@@ -108,7 +108,8 @@ done in 32 bits. Two `u32`s, or a pointer's, are unsigned. Where C makes `-5 + 3
 negative (a number written in place, a length, a counter counting up from 0), and otherwise
 worked out as an `i64` (-2, and true). `&`, `|` and `^` work on bits, unsigned. An `i64` and a
 `u64` that can't be seen to fit each other are refused, as C# refuses them, and so is a sum of
-numbers written in place whose type can't hold it (`0 - 2147483649`).
+numbers written in place whose type can't hold it (`0 - 2147483649`). Overflow itself still
+wraps, as in C and C# (`u - 5` for a `u32` of 3 is 4294967294).
 
 **Nothing narrows a number quietly.** C keeps the low bits of `unsigned char b = total;`
 without a word; PHI, as C#, refuses to build `u8 b: total;` when `total` is an `int` that may
