@@ -1,0 +1,11 @@
+# takes up to 60 seconds: 120 rounds, each writing the disk's tables back
+# A FAT16 disk changed where it keeps its numbers, round after round, and used each time
+# (support/fat_fuzz.phi; kernel32_fat32_fuzz is the same on FAT32): every round ends, and the
+# disk as it was reads as it was after.
+use support.fat_fuzz;
+
+phi.Test:Kernel
+{
+	debug 'FAT32: ' Fat.fat32 '\n';
+	call FatFuzz.Run: 120;
+}

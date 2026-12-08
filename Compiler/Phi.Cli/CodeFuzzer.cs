@@ -40,6 +40,7 @@ namespace Phi.Cli
             string work = Path.Combine(linuxOnMac ? Path.Combine(Directory.GetCurrentDirectory(), "build") : Path.GetTempPath(), "phi-fuzz-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(work);
             int wrong = 0, ran = 0, skipped = 0;
+            bool everyChecked = true;
             try
             {
                 for (int i = 0; ran < options.Count; i++)
@@ -48,11 +49,12 @@ namespace Phi.Cli
                     Case? made = make(seed);
                     if (made == null) { skipped++; continue; }   // it ran too long to be worth building
                     ran++;
+                    everyChecked &= made.OnlyChecked;
 
                     string file = Path.Combine(work, $"fuzz_{(uint)seed}.phi");
                     File.WriteAllText(file, made.Source);
                     var problems = new List<string>();
-                    foreach (Host host in options.Hosts)
+                    foreach (Host host in made.OnlyChecked ? new List<Host>() : options.Hosts)
                     {
                         string? problem = Check(file, made.Expected, host, Path.Combine(work, $"{(uint)seed}.{host.FlagName()}"));
                         if (problem != null) problems.Add($"{host.FlagName()}: {problem}");
@@ -96,7 +98,7 @@ namespace Phi.Cli
             {
                 try { Directory.Delete(work, recursive: true); } catch (IOException) { }
             }
-            report.WriteLine($"{ran} programs on {string.Join(", ", options.Hosts.Select(h => h.FlagName()))}{(options.OneWay ? "" : ", each built two ways")}: {wrong} wrong" +
+            report.WriteLine($"{ran} programs on {string.Join(", ", options.Hosts.Select(h => h.FlagName()))}{(options.OneWay || everyChecked ? "" : ", each built two ways")}: {wrong} wrong" +
                              (skipped > 0 ? $" ({skipped} left out: too long to run, or a float past what's compared)" : ""));
             return wrong;
         }
@@ -131,8 +133,11 @@ namespace Phi.Cli
             return $"line {line + 1} of its output: expected '{(line < want.Length ? want[line] : "(the end)")}', got '{(line < got.Length ? got[line] : "(the end)")}'";
         }
 
-        /// <summary>A program and what it prints. CheckedHeap: it's run on the checking heap as well (samples/own_heap).</summary>
-        public sealed record Case(string Source, string Expected, bool CheckedHeap = false);
+        /// <summary>
+        /// A program and what it prints. CheckedHeap: it's run on the checking heap as well (samples/own_heap);
+        /// OnlyChecked: only there (phi fuzz parsers', which are about what's read past a block).
+        /// </summary>
+        public sealed record Case(string Source, string Expected, bool CheckedHeap = false, bool OnlyChecked = false);
 
         /// <summary>The program for a seed and what it prints, or null if working it out took too many steps.</summary>
         public static Case? Make(int seed)

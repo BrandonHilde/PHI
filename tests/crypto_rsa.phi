@@ -13,6 +13,9 @@ phi.CryptoRsa:Library
 	u8 pss[256];
 	u8 pkcs1_4096[512];
 	u8 e: 1 0 1;                    # 65537
+	u8 e_zeros: 0 0 0 0 0 1 0 1;    # 65537 with zeros before it
+	u8 e_long: 1 0 0 0 1;           # 2^32 + 1: more than 32 bits
+	u8 e_huge[30000];               # 240000 bits: a power of it took seconds
 	u8 digest[32];
 	int got: 0;
 
@@ -40,4 +43,13 @@ phi.CryptoRsa:Library
 	log 'a changed signature: ' (Rsa.VerifyPss: addr n2048 256 addr e 3 addr digest addr pss 256) '\n';
 	# a signature past the modulus can't be one
 	log 'past the modulus: ' (Rsa.VerifyPkcs1: addr n2048 256 addr e 3 addr digest addr n2048 256) '\n';
+	# an exponent's zeros before it don't count; one of more than 32 bits is refused, as other
+	# TLS libraries refuse it (the time the power takes grows with its length, and a
+	# certificate's is the peer's to make as long as it likes); so is none
+	log 'exponent with zeros: ' (Rsa.VerifyPkcs1: addr n2048 256 addr e_zeros 8 addr digest addr pkcs1 256)
+	    ', past 32 bits: ' (Rsa.VerifyPkcs1: addr n2048 256 addr e_long 5 addr digest addr pkcs1 256)
+	    ', none: ' (Rsa.VerifyPkcs1: addr n2048 256 addr e_zeros 4 addr digest addr pkcs1 256) '\n';
+	e_huge:0 is 1;
+	e_huge:29999 is 1;
+	log '240000 bits, at once: ' (Rsa.VerifyPkcs1: addr n2048 256 addr e_huge 30000 addr digest addr pkcs1 256) '\n';
 }

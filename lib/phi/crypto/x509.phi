@@ -163,6 +163,9 @@ phi.X509:Library
 		if not (Der.Next: addr dates) return (X509.Fail: 'no notAfter');
 		c.not_after is Der.content;
 		c.not_after_length is Der.length;
+		if not (X509.IsDate: c.not_before c.not_before_length) or not (X509.IsDate: c.not_after c.not_after_length)
+			return (X509.Fail: 'a date that isn\'t one');
+		;;
 
 		start is tbs.pos;
 		if not (Der.Next: addr tbs) or Der.tag is not 0x30 return (X509.Fail: 'no subject');
@@ -570,6 +573,7 @@ phi.X509:Library
 	# GeneralizedTime YYYYMMDDHHMMSSZ) as seconds since 1970 (UTC); 0 before 1970, and the
 	# most a u32 holds from 2106 on (and for text that isn't a date)
 	[Time: ptr<u8> text: 0; u32 length: 0;]
+		if not (X509.IsDate: text length) return 0xFFFFFFFF;
 		int year: 0;
 		ptr<u8> rest: text;
 		if length is 13
@@ -605,6 +609,21 @@ phi.X509:Library
 			days++;
 		;;
 	[end: days * 86400 + hour * 3600 + minute * 60 + second]
+
+	# text is a date as a certificate has one: YYMMDDHHMMSS or YYYYMMDDHHMMSS and one more byte (its
+	# Z), with the month, day, hour, minute and second in range. Only what's digits is read as a
+	# number (Digits), so a year can't come out as billions
+	[IsDate: ptr<u8> text: 0; u32 length: 0;]
+		if length is not 13 and length is not 15 return false;
+		while u32 i: 0; i < length - 1; i++;
+			if text:i < '0' or text:i > '9' return false;
+		;;
+		ptr<u8> rest: text + length - 11;
+		u32 month: (X509.Digits: rest 2);
+		u32 day: (X509.Digits: rest + 2 2);
+		if month < 1 or month > 12 or day < 1 or day > 31 return false;
+		if (X509.Digits: rest + 4 2) > 23 or (X509.Digits: rest + 6 2) > 59 or (X509.Digits: rest + 8 2) > 60 return false;
+	[end: true]
 
 	# count decimal digits at text as a number
 	[Digits: ptr<u8> text: 0; u32 count: 0;]

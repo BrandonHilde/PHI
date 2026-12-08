@@ -1,0 +1,93 @@
+# What a DHCP server and a TCP peer send, read where it's kept, with no network: options that
+# run past the end of what came, with bytes after the end that a reader going too far would take
+# for the option's value (until PHI 1.2 they did: a DHCP option a few bytes past the message, a
+# TCP option past its header); and DHCP's wait for an answer running out with a message that has
+# no end of options left from before (PHI 1.1 compared the -1 it gives with 240 as a u32, and
+# read on past the message).
+use net.net;
+use net.dhcp;
+use net.tcp;
+
+phi.Test:Kernel
+{
+	ptr<u8> m: addr Net.udp_data;
+
+	# a DHCP ACK: its type, a netmask, then a router of which only 2 bytes came
+	call Message: 5;
+	u32 length: 240;
+	length is (Put: length 53 1 5 0 0 0);
+	length is (Put: length 1 4 255 255 255 0);
+	length is (Put: length 3 4 10 0 1 1) - 2;
+	bln ours: (Dhcp.Read: length);
+	debug 'dhcp: ' ours ' ' Dhcp.reply_type ' ' (Dhcp.reply_netmask is 0xFFFFFF00) ', the router past the end: ' Dhcp.reply_router '\n';
+
+	# an option whose length byte is the message's last
+	call Message: 5;
+	length is (Put: 240 53 1 5 0 0 0);
+	m:length is 6;
+	m:(length + 1) is 4;
+	length++ 2;
+	ours is (Dhcp.Read: length);
+	debug 'dhcp, a length at the end: ' ours ' ' Dhcp.reply_type ' ' Dhcp.reply_dns '\n';
+
+	# an OFFER with no end of options, left from before, and nothing coming: no answer
+	call Message: 2;
+	length is (Put: 240 53 1 2 0 0 0);
+	debug 'nothing came: ' (Dhcp.Expect: 2) '\n';
+
+	# TCP: an MSS inside the header, then one that runs past it
+	u8 segment[64];
+	TcpConnection c;
+	while u32 i: 0; i < 64; i++;
+		segment:i is 1;
+	;;
+	segment:20 is 2;
+	segment:21 is 4;
+	segment:22 is 0x02;
+	segment:23 is 0x00;
+	Tcp.in_segment is addr segment;
+	Tcp.in_header is 24;
+	call Tcp.ReadOptions: addr c;
+	debug 'tcp mss: ' c.mss;
+	Tcp.in_header is 22;
+	call Tcp.ReadOptions: addr c;
+	debug ', past the header: ' c.mss;
+	segment:20 is 1;
+	segment:21 is 2;
+	Tcp.in_header is 22;
+	call Tcp.ReadOptions: addr c;
+	debug ', a kind at the end: ' c.mss '\n';
+
+	# udp_data filled with 1s past what's set (what a reader going too far would take), and a
+	# reply of this type from the server to our request
+	[Message: u32 type: 0;]
+		while u32 i: 0; i < Net.MTU; i++;
+			m:i is 1;
+		;;
+		m:0 is 2;
+		call Net.Put32: m + 4 Dhcp.xid;
+		call Net.Put32: m + 236 Dhcp.MAGIC;
+	[end]
+
+	# an option's code, length and value (up to 4 bytes) at pos; where the next goes
+	[Put: u32 pos: 0; u32 code: 0; u32 size: 0; u32 a: 0; u32 b: 0; u32 c: 0; u32 d: 0;]
+		m:pos is code as u8;
+		m:(pos + 1) is size as u8;
+		u32 values: size;
+		if values > 4
+			values is 4;
+		;;
+		if values > 0
+			m:(pos + 2) is a as u8;
+		;;
+		if values > 1
+			m:(pos + 3) is b as u8;
+		;;
+		if values > 2
+			m:(pos + 4) is c as u8;
+		;;
+		if values > 3
+			m:(pos + 5) is d as u8;
+		;;
+	[end: pos + 2 + size]
+}

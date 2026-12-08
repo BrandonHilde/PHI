@@ -1,0 +1,366 @@
+# What kernel32_fat_fuzz and kernel32_fat32_fuzz do: a disk with files and folders on it, then
+# rounds that each change a few things where the disk keeps them (the boot sector's numbers, the
+# table's entries, a folder's entries: their first clusters, sizes, kinds and names) to what a
+# disk from anywhere could say, mount it, and use it: list, read, write, add to, rename and
+# delete. A round that never ends, or stops the kernel, is the one after the last line printed;
+# what each call makes of a changed disk isn't printed, as nothing says what it should be. Each
+# round starts from the disk as it was (what's kept of it below: the boot sectors, the start of
+# each table, the root folder and the first clusters), with its own changes, the same each run.
+use fs.fat16;
+use memory.mem;
+
+phi.FatFuzz:Library
+{
+	const u32 MOST: 640;                  # sectors kept
+	const u32 RANGES: 8;
+
+	u32 seed: 2463534242;
+	ptr<u8> kept: 0;                      # the disk as it was, sector by sector
+	ptr<u8> work: 0;                      # a round's, changed
+	u32 range_start[8];
+	u32 range_count[8];
+	u32 ranges: 0;
+	u32 sectors: 0;
+	u32 folders[4];                       # sectors that hold folders' entries
+	u32 folder_count: 0;
+	ptr<u8> data: 0;
+	ptr<u8> buffer: 0;
+	FileInfo listing[8];
+	int seen: 0;                          # (what the calls gave, so none is dropped)
+
+	[Run: u32 rounds: 0;]
+		data is new u8[12000];
+		buffer is new u8[12000];
+		while int i: 0; i < 12000; i++;
+			data:i is (i % 251) as u8;
+		;;
+		int made: (N: (Fat.WriteFile: 'A.TXT' data 3000)) + (N: (Fat.MakeFolder: 'SUB')) + (N: (Fat.WriteFile: 'SUB/B.DAT' data 10000));
+		made++ (N: (Fat.MakeFolder: 'SUB/DEEP')) + (N: (Fat.WriteFile: 'SUB/DEEP/C.TXT' data 700));
+		while u32 i: 0; i < 6; i++;
+			str name: ('F' i '.TXT');
+			made++ (N: (Fat.WriteFile: name data 10 + i * 600));
+		;;
+		debug 'made: ' made '\n';
+
+		# what's kept: the sectors before the table, the start of each copy of it, a FAT16's
+		# root folder, and the first clusters (which hold all of the above's)
+		call Keep: 0 Fat.fat_start;
+		while u32 c: 0; c < Fat.fat_count and c < 2; c++;
+			call Keep: Fat.fat_start + c * Fat.fat_sectors 8;
+		;;
+		if Fat.root_sectors is not 0
+			call Keep: Fat.root_start Fat.root_sectors;
+		;;
+		call Keep: Fat.data_start 48 * Fat.sectors_per_cluster;
+		if Fat.fat32
+			folders:0 is (Fat.ClusterSector: Fat.root_cluster);
+		;;
+		else
+			folders:0 is Fat.root_start;
+		;;
+		folders:1 is (FolderSector: 'SUB');
+		folders:2 is (FolderSector: 'SUB/DEEP');
+		folder_count is 3;
+		kept is new u8[sectors * 512];
+		work is new u8[sectors * 512];
+		bln read: (Copy: kept false);
+		debug 'kept: ' read ' ' (sectors > 40) '\n';
+
+		while u32 r: 0; r < rounds; r++;
+			debug 'round ' r '\n';
+			call Mem.Copy: work kept sectors * 512;
+			u32 changes: 1 + (Random: 3);
+			while u32 c: 0; c < changes; c++;
+				call Change;
+			;;
+			bln written: (Copy: work true);
+			call Fat.Mount;
+			call Use: not Fat.fat32 or r % 30 is 0;
+		;;
+
+		# the disk as it was, and what's on it as it was
+		bln back: (Copy: kept true);
+		call Fat.Mount;
+		int got: (Fat.ReadFile: 'SUB/B.DAT' buffer 12000);
+		bln same: got is 10000;
+		while int i: 0; i < 10000 and same; i++;
+			same is buffer:i is data:i;
+		;;
+		debug 'as it was: ' back ' ' Fat.mounted ' ' got ' ' same ' ' (Fat.FileSize: 'SUB/DEEP/C.TXT') '\n';
+	[end]
+
+	# what a program does with a disk. (counting: FreeClusters too, which on FAT32 reads the
+	# whole table, a sector at a time: some seconds a round in QEMU on a 3000 MB disk)
+	[Use: bln counting: false;]
+		seen is (Fat.Entries: '' addr listing:0 8) + (Fat.Entries: 'SUB' addr listing:0 8);
+		seen++ (N: (Fat.Exists: 'SUB/DEEP/C.TXT')) + ((Fat.FileSize: 'SUB/B.DAT') as int);
+		seen++ (Fat.ReadFile: 'A.TXT' buffer 12000) + (Fat.ReadFile: 'SUB/B.DAT' buffer 12000);
+		seen++ (Fat.ReadAt: 'SUB/B.DAT' 5000 buffer 3000) + (Fat.ReadFile: 'F3.TXT' buffer 12000);
+		if counting
+			seen++ (Fat.FreeClusters) as int;
+		;;
+		seen++ (N: (Fat.Append: 'A.TXT' data 100)) + (N: (Fat.WriteFile: 'SUB/NEW.TXT' data 5000));
+		seen++ (N: (Fat.Rename: 'SUB/NEW.TXT' 'SUB/OLD.TXT')) + (N: (Fat.Delete: 'SUB/OLD.TXT'));
+		seen++ (N: (Fat.MakeFolder: 'NF')) + (N: (Fat.WriteFile: 'NF/X.TXT' data 900));
+		seen++ (N: (Fat.Delete: 'NF/X.TXT')) + (N: (Fat.DeleteFolder: 'NF'));
+		seen++ (N: (Fat.Delete: 'SUB/DEEP/C.TXT')) + (Fat.ReadFile: 'SUB/DEEP/C.TXT' buffer 12000);
+		seen++ (Fat.Entries: 'SUB/DEEP' addr listing:0 8) + (N: (Fat.Delete: 'F5.TXT'));
+	[end]
+
+	# ---- one change
+
+	[Change]
+		u32 kind: (Random: 10);
+		if kind < 3
+			call Boot;
+		;;
+		elif kind < 6
+			call Table;
+		;;
+		elif kind < 9
+			call Entry;
+		;;
+		else
+			# a byte anywhere that's kept
+			ptr<u8> p: work + (Random: sectors * 512);
+			p:0 is (Random: 256) as u8;
+		;;
+	[end]
+
+	# one of the boot sector's numbers
+	[Boot]
+		u32 field: (Random: 13);
+		u32 pos: 11;
+		u32 width: 2;
+		if field is 0
+			pos is 11;                             # bytes in a sector
+		;;
+		elif field is 1
+			pos is 13;                             # sectors in a cluster
+			width is 1;
+		;;
+		elif field is 2
+			pos is 14;                             # reserved sectors
+		;;
+		elif field is 3
+			pos is 16;                             # how many tables
+			width is 1;
+		;;
+		elif field is 4
+			pos is 17;                             # the root folder's entries
+		;;
+		elif field is 5
+			pos is 19;                             # sectors (16 bits)
+		;;
+		elif field is 6
+			pos is 22;                             # a table's sectors (16 bits)
+		;;
+		elif field is 7
+			pos is 32;                             # sectors (32 bits)
+			width is 4;
+		;;
+		elif field is 8
+			pos is 36;                             # a FAT32 table's sectors
+			width is 4;
+		;;
+		elif field is 9
+			pos is 44;                             # FAT32's root folder's cluster
+			width is 4;
+		;;
+		elif field is 10
+			pos is 48;                             # FAT32's FSInfo sector
+		;;
+		elif field is 11
+			pos is 510;                            # the signature
+			width is 1;
+		;;
+		else
+			pos is 13;
+			width is 1;
+		;;
+		call Put: work + pos width (Odd: (Get: work + pos width) width);
+	[end]
+
+	# one of the table's first entries
+	[Table]
+		u32 cluster: (Random: 48);
+		u32 width: 2;
+		if Fat.fat32
+			width is 4;
+		;;
+		ptr<u8> p: (Place: Fat.fat_start + (cluster * width) / 512);
+		if p is 0 return;
+		p is p + (cluster * width) % 512;
+		u32 value: (Get: p width);
+		u32 choice: (Random: 10);
+		if choice is 0
+			value is 0;                           # free
+		;;
+		elif choice is 1
+			value is cluster;                     # itself
+		;;
+		elif choice is 2
+			value is cluster + 1;
+		;;
+		elif choice is 3
+			value is Fat.cluster_count + 1 + (Random: 3);   # past the disk's end
+		;;
+		elif choice is 4
+			value is Fat.chain_end - 1;           # a bad cluster
+		;;
+		elif choice is 5
+			value is 1;
+		;;
+		elif choice is 6
+			value is 0xFFFFFFFF;                  # (FAT32's top four bits too)
+		;;
+		else
+			value is (Odd: value width);
+		;;
+		call Put: p width value;
+	[end]
+
+	# one field of one of a folder's entries
+	[Entry]
+		ptr<u8> p: (Place: folders:(Random: folder_count));
+		if p is 0 return;
+		p is p + (Random: 16) * 32;
+		u32 field: (Random: 6);
+		if field is 0
+			p:0 is (Pick: 0 0xE5 0x2E 0x05) as u8;          # gone, deleted, a dot, the escape for 0xE5
+		;;
+		elif field is 1
+			p:11 is (Pick: 0x0F 0x10 0x08 0xFF) as u8;       # a long name's part, a folder, the volume's name, everything
+		;;
+		elif field is 2
+			call Put: p + 26 2 (Odd: (Get: p + 26 2) 2);    # the first cluster
+		;;
+		elif field is 3
+			call Put: p + 20 2 (Odd: (Get: p + 20 2) 2);    # its high half (FAT32)
+		;;
+		elif field is 4
+			call Put: p + 28 4 (Odd: (Get: p + 28 4) 4);    # the size
+		;;
+		else
+			p:(Random: 11) is (Random: 256) as u8;           # the name
+		;;
+	[end]
+
+	# a number like value, of width bytes, as a disk from anywhere might have it
+	[Odd: u32 value: 0; u32 width: 0;]
+		u32 most: 0xFFFFFFFF;
+		if width is 1
+			most is 0xFF;
+		;;
+		elif width is 2
+			most is 0xFFFF;
+		;;
+		u32 choice: (Random: 8);
+		u32 odd: (Random: most);
+		if choice is 0
+			odd is 0;
+		;;
+		elif choice is 1
+			odd is 1;
+		;;
+		elif choice is 2
+			odd is most;
+		;;
+		elif choice is 3
+			odd is value + 1;
+		;;
+		elif choice is 4
+			odd is value - 1;
+		;;
+		elif choice is 5
+			odd is value * 2;
+		;;
+		elif choice is 6
+			odd is most / 2 + 1;
+		;;
+	[end: odd & most]
+
+	# 1 for true, 0 for false
+	[N: bln b: false;]
+		if b return 1;
+	[end: 0]
+
+	[Pick: u32 a: 0; u32 b: 0; u32 c: 0; u32 d: 0;]
+		u32 n: (Random: 4);
+		if n is 0 return a;
+		if n is 1 return b;
+		if n is 2 return c;
+	[end: d]
+
+	# ---- what's kept
+
+	[Keep: u32 start: 0; u32 count: 0;]
+		if count is 0 or ranges >= RANGES return;
+		if sectors + count > MOST
+			count is MOST - sectors;
+		;;
+		range_start:ranges is start;
+		range_count:ranges is count;
+		ranges++;
+		sectors++ count;
+	[end]
+
+	# where sector is in work, or 0 if it isn't kept
+	[Place: u32 sector: 0; : ptr<u8>]
+		u32 pos: 0;
+		while u32 i: 0; i < ranges; i++;
+			if sector >= range_start:i and sector < range_start:i + range_count:i
+				return work + (pos + sector - range_start:i) * 512;
+			;;
+			pos++ range_count:i;
+		;;
+	[end: 0]
+
+	# what's kept, read from the disk into buffer, or written to it from there
+	[Copy: ptr<u8> from: 0; bln writing: false;]
+		u32 pos: 0;
+		bln ok: true;
+		while u32 i: 0; i < ranges; i++;
+			# (64 sectors at a time: a disk is asked for at most 256)
+			while u32 done: 0; done < range_count:i; done++ 64;
+				u32 count: range_count:i - done;
+				if count > 64
+					count is 64;
+				;;
+				if writing
+					ok is (Disk.Write: range_start:i + done count from + (pos + done) * 512) and ok;
+				;;
+				else
+					ok is (Disk.Read: range_start:i + done count from + (pos + done) * 512) and ok;
+				;;
+			;;
+			pos++ range_count:i;
+		;;
+	[end: ok]
+
+	# the sector that holds a folder's first entries
+	[FolderSector: ptr<u8> path: 0;]
+		bln there: (Fat.Resolve: path);
+	[end: (Fat.ClusterSector: (Fat.EntryCluster: addr Fat.found))]
+
+	[Get: ptr<u8> p: 0; u32 width: 0;]
+		u32 value: 0;
+		while u32 i: width; i > 0; i--;
+			value is (value << 8) | p:(i - 1);
+		;;
+	[end: value]
+
+	[Put: ptr<u8> p: 0; u32 width: 0; u32 value: 0;]
+		while u32 i: 0; i < width; i++;
+			p:i is (value >> (8 * i)) as u8;
+		;;
+	[end]
+
+	# a number below under, the same ones each run (xorshift)
+	[Random: u32 under: 0;]
+		seed is seed ^ (seed << 13);
+		seed is seed ^ (seed >> 17);
+		seed is seed ^ (seed << 5);
+		if under is 0 return seed;
+	[end: seed % under]
+}

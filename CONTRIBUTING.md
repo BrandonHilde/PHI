@@ -49,7 +49,9 @@ click a box for its files, or pick a symptom to see where to look first. Some co
   compiler errors, a `NAME.errors` test or a unit test.
 - **Run everything** (the four commands above) and make sure it all passes. After a change to
   code generation, run `phi fuzz code`, `numbers` and `objects` too, with a `--count` of a
-  few hundred: each run writes new programs, and they find what the fixed tests don't.
+  few hundred: each run writes new programs, and they find what the fixed tests don't. After
+  a change to code that reads what others send (DNS, certificates, TLS, HTTP), run `phi fuzz
+  parsers`.
 - **A change meant for one back end shouldn't move the other.** Record x86's code before it
   and check it after: `PHI_ASM_SNAPSHOT=FILE PHI_ASM_SNAPSHOT_MODE=record dotnet test --filter
   AsmSnapshot`, then the same without the mode.

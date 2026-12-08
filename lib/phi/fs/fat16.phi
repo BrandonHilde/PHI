@@ -149,6 +149,7 @@ phi.Fat:Kernel
 
 	[Mount]
 		mounted is false;                   # (until this disk is found to be one it takes)
+		call Forget;
 		if Disk.partition_found
 			sector_buffer is new u8[512];
 			bln ok: false;
@@ -231,6 +232,35 @@ phi.Fat:Kernel
 				;;
 			;;
 		;;
+	[end]
+
+	# what a mount before had goes: its buffers, and what it kept of its disk (the FAT sector it
+	# had, where to look for a free cluster, how far it walked a folder, each FatPlace). Until
+	# PHI 1.2 a second Mount kept them, and read the disk it found through the last one's FAT
+	# sector. (Changes not yet saved are dropped: SaveFat first, to keep them.)
+	[Forget]
+		if sector_buffer is not 0
+			free sector_buffer;
+			sector_buffer is 0;
+		;;
+		if cluster_buffer is not 0
+			free cluster_buffer;
+			cluster_buffer is 0;
+		;;
+		if fat_cache is not 0
+			free fat_cache;
+			fat_cache is 0;
+		;;
+		if fat_table is not 0
+			free fat_table;
+			fat_table is 0;
+		;;
+		cached_sector is 0xFFFFFFFF;
+		cache_dirty is false;
+		next_free is 2;
+		fsinfo_said is false;
+		walked_first is 0;
+		frees++;                            # (what a FatPlace or a walk kept is from before)
 	[end]
 
 	# ---- the file system's lock: each method below takes it, so code that makes several
@@ -439,6 +469,7 @@ phi.Fat:Kernel
 
 	# WriteFile's work, holding the file system's lock
 	[WriteFileLocked: ptr<u8> path: 0; ptr<u8> data: 0; u32 length: 0;]
+		if not mounted return false;
 		bln ok: false;
 		bln present: false;
 		call present is Resolve: path;
@@ -1219,6 +1250,9 @@ phi.Fat:Kernel
 	# the table to the disk, every copy of it: FAT16's whole (it's in memory), FAT32's sector
 	# that's changed (and its FSInfo's count of free clusters made "unknown", which is only a hint)
 	[SaveFat]
+		# (a disk that wasn't mounted has no table here to save: until PHI 1.2 a WriteFile to
+		# one wrote what was at address 0, or the last disk's table, over where its table is)
+		if not mounted return false;
 		bln ok: true;
 		if fat32
 			call ok is FlushFatCache;
@@ -1285,6 +1319,7 @@ phi.Fat:Kernel
 	# fat_cache to every copy of the table, if it's changed
 	[FlushFatCache]
 		if not cache_dirty or cached_sector is 0xFFFFFFFF return true;
+		if not mounted return false;
 		bln ok: true;
 		while u32 copy: 0; copy < fat_count and ok; copy++;
 			call ok is Disk.Write: fat_start + copy * fat_sectors + cached_sector 1 fat_cache;

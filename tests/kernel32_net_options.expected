@@ -1,0 +1,4 @@
+dhcp: 1 5 1, the router past the end: 0
+dhcp, a length at the end: 1 5 0
+nothing came: 0
+tcp mss: 512, past the header: 536, a kind at the end: 536

@@ -16,4 +16,7 @@ no intermediate: 0 (no trusted root signed the chain)
 the intermediate alone: 0 (the certificate isn't for this host)
 changed: 0 (a certificate's signature doesn't check out)
 as it was: 1
+not a date: 4294967295 0 (a date that isn't one)
+the 19th month: 0 (a date that isn't one)
+as it was: 1
 roots forgotten: 0

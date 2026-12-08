@@ -603,3 +603,57 @@ Run it after any change to how objects, text or arrays are copied, freed or grow
 (`Compiler/Phi.Cli/ObjectFuzzer.cs` is the fuzzer, and its idea of the language).
 `tests/owned_everywhere_program.phi` is the same ground by hand, one case of each, and
 `tests/append_from_itself.phi` holds what the fuzzer found on its first day.
+
+## What others send: `phi fuzz parsers`
+
+`phi fuzz parsers` checks PHI's own code that reads what comes from elsewhere, the code that
+reads through pointers PHI never checks. Each program holds about 70 inputs, each a real one
+with one to three things changed, and gives them to:
+
+- `DnsMessage.Answer`: DNS answers, with names compressed and not, CNAMEs and addresses;
+- `X509.Parse`, then `MatchesHost`, `Time`, `CheckSignature` (both ways, so a changed RSA or
+  ECDSA key is used to check the real certificates) and `Chain`: crypto_x509's three certificates;
+- a TLS 1.3 client and server (`net.tls13`): each handshake message where it would come
+  (`Tls13.HandleMessage`, the real ones before it), and whole records (`Tls13.Received`);
+- `net.web`: replies from a server on a thread, over 127.0.0.1, read into a block the size
+  `Web.Read` is given: lengths, chunks, redirects, headers.
+
+The real inputs are a handshake logged once (`Compiler/Phi.Cli/ParserSeeds.cs`) and answers
+and replies made by the fuzzer. Most changes are where a parser has to check: the fuzzer finds
+each format's lengths and counts (DER's, TLS's, DNS's) and sets one to 0, one less or one more
+than what follows, or as large as it holds; for HTTP it changes `Content-Length` (past what a
+number holds, or near the real length), chunk sizes, the status line, and adds long and
+repeated headers. The rest are a byte or a bit changed, the input cut short, a piece taken
+out or repeated.
+
+Each input is put at the very end of a block of its own on the checking heap, whose next page
+can't be touched: reading one byte past what a parser was given, or writing past any block,
+stops the program at that line, as does anything PHI stops for (a number that doesn't fit
+where it's put, an index out of range). What a parser should make of an input it hasn't seen
+isn't known, so a program prints only which input it's on: the one that stopped it, or never
+ended, is the one before the first line missing, and the report says that line.
+
+```
+phi fuzz parsers                          # 100 programs, from a seed it prints (about 4 s each)
+phi fuzz parsers --count 300 --seed 1000  # the same 300 every time
+```
+
+Run it after a change to any of those parsers. To see that its inputs reach a check, take the
+check out on purpose (a copy of the file beside a kept program is used in its place) and run
+the program kept with `--keep`. Not here, as they run in a kernel: net.dhcp and net.tcp's
+options (`kernel32_net_options` gives them options that run past the end, with bytes after the
+end that a reader going too far would take for the value), and fs.fat16 (below). On its first run it found a certificate whose date isn't digits: a
+year of billions, which stopped the program as it went into an int (`crypto_x509`'s
+`not a date`).
+
+Disks are fuzzed in a kernel, by `kernel32_fat_fuzz` and `kernel32_fat32_fuzz`
+(`support/fat_fuzz.phi`): a disk with files and folders, then 120 rounds that each put back
+what the disk keeps (its boot sectors, the start of each table, its folders), change one to
+three things there (the boot sector's numbers, the table's entries, a folder's entries: first
+clusters, sizes, kinds and names) to what a disk from anywhere could say, mount it, and list,
+read, write, add to, rename and delete. The rounds are the same each run; a round that never
+ends or stops the kernel is the one after the last `round` line. Nothing checks reads past a
+block in a kernel, so these find what stops or never ends. Their first run found a `WriteFile`
+to a disk that wasn't mounted saving a table it never read, from address 0, and a second
+`Mount` reading the new disk through the last one's cached table sector. To fuzz more, change
+`seed` in `support/fat_fuzz.phi` or the rounds in the tests.

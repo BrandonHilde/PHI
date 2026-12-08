@@ -8,3 +8,5 @@ another key: 0
 another digest: 0 0
 a changed signature: 0
 past the modulus: 0
+exponent with zeros: 1, past 32 bits: 0, none: 0
+240000 bits, at once: 0

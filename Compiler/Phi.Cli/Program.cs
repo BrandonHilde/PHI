@@ -122,6 +122,13 @@ const string Usage = """
                                            the checking heap, where memory used after it's freed stops it,
                                            and says whether any was left behind. --trace prints every
                                            variable after every statement, to find the one that went wrong
+      phi fuzz parsers [--count <n>] [--seed <n>] [--target <system>] [-o <dir>] [--keep]
+                                           programs that give PHI's own parsers what others could send:
+                                           DNS answers, certificates, TLS 1.3 messages and records, and
+                                           HTTP replies, each a real one with lengths and bytes changed,
+                                           on the checking heap, where reading past what was given stops
+                                           it. Each prints which input it's on: the one it stopped at, or
+                                           never finished, is the one before the first line missing
       phi serve <dir> [--https] [--port <n>]
                                            serve a folder over HTTP (or HTTPS) on this computer;
                                            a kernel in QEMU reaches it at 10.0.2.2
@@ -596,7 +603,7 @@ static int Execute(string[] args)
 
             case "fuzz":
             {
-                if (rest.Count < 1 || rest[0] is not ("code" or "numbers" or "objects")) throw new ArgumentException("fuzz takes what to fuzz: code, numbers or objects");
+                if (rest.Count < 1 || rest[0] is not ("code" or "numbers" or "objects" or "parsers")) throw new ArgumentException("fuzz takes what to fuzz: code, numbers, objects or parsers");
                 string what = rest[0];
                 rest.RemoveAt(0);
                 string? count = Option("--count");
@@ -628,7 +635,14 @@ static int Execute(string[] args)
                     Seed: seed != null ? int.Parse(seed) : Environment.TickCount,
                     Hosts: hosts, KeepFolder: keep, KeepAll: keepAll, OneWay: oneWay);
                 Console.WriteLine($"seed {options.Seed}");
-                return CodeFuzzer.Run(options, Console.Out, what == "numbers" ? NumberFuzzer.Make : what == "objects" ? seed => ObjectFuzzer.Make(seed, trace) : CodeFuzzer.Make) == 0 ? 0 : 1;
+                Func<int, CodeFuzzer.Case?> make = what switch
+                {
+                    "numbers" => NumberFuzzer.Make,
+                    "objects" => seed => ObjectFuzzer.Make(seed, trace),
+                    "parsers" => ParserFuzzer.Make,
+                    _ => CodeFuzzer.Make,
+                };
+                return CodeFuzzer.Run(options, Console.Out, make) == 0 ? 0 : 1;
             }
 
             case "serve":
