@@ -6,7 +6,8 @@ phi.WideConstants:Library
 {
 	const u64 GB: 1073741824;
 	const u64 BIG: GB * 6 + 5;
-	const i64 BELOW: -GB * 3;
+	const i64 SIGNED_GB: 1073741824;
+	const i64 BELOW: -SIGNED_GB * 3;
 	const u64 TOP: 0xFFFFFFFFFFFFFFFF;
 	const i64 SMALL: 7;
 	const int N: 2;

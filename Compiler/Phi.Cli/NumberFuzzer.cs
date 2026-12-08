@@ -760,7 +760,8 @@ namespace Phi.Cli
                 {
                     // against its own kind, a smaller number, or a constant of any size
                     int roll = Next(100);
-                    c.Right = roll < 40 ? Value(kind, 2) : roll < 65 ? Typed(Pick(K.Int, K.U32), 1) : WideConstant(kind);
+                    // (a u64 against an int is refused since PHI 1.2, as no type holds both: a u32 then)
+                    c.Right = roll < 40 ? Value(kind, 2) : roll < 65 ? Typed(kind == K.U64 ? K.U32 : Pick(K.Int, K.U32), 1) : WideConstant(kind);
                 }
                 else c.Right = Chance(50) ? Value(kind, 1) : NarrowConstant(kind);
                 if (Chance(25))
@@ -812,7 +813,8 @@ namespace Phi.Cli
                     string op = Pick("+", "-", "*", "&", "|", "^", "+", "-", "*");
                     Expr typed = Typed(kind, depth - 1);
                     int other = Next(100);
-                    Expr second = other < 45 ? Typed(kind, depth - 1) : other < 70 ? Typed(Pick(K.Int, K.U32), depth - 1) : WideConstant(kind);
+                    // (a u64 with an int is refused since PHI 1.2, as no type holds both: a u32 then)
+                    Expr second = other < 45 ? Typed(kind, depth - 1) : other < 70 ? Typed(kind == K.U64 ? K.U32 : Pick(K.Int, K.U32), depth - 1) : WideConstant(kind);
                     return Chance(50) ? new Binary { Kind = kind, Op = op, Left = typed, Right = second } : new Binary { Kind = kind, Op = op, Left = second, Right = typed };
                 }
                 if (roll < 62)
@@ -829,7 +831,8 @@ namespace Phi.Cli
                     ulong by = Pick<ulong>(1, 2, 3, 7, 10, 1000, 65536, 1000000007, 0x100000000, 5000000000);
                     return new Binary { Kind = kind, Op = Pick("/", "%"), Left = Typed(kind, depth - 1), Right = new Constant { Kind = kind, Number = by } };
                 }
-                if (roll < 80) return new Unary { Kind = kind, Op = Pick("-", "~"), Operand = Typed(kind, depth - 1) };
+                // (-x of a u64 is refused since PHI 1.2: below 0 isn't a u64's)
+                if (roll < 80) return new Unary { Kind = kind, Op = kind == K.U64 ? "~" : Pick("-", "~"), Operand = Typed(kind, depth - 1) };
                 if (roll < 92)
                 {
                     // from the other 64-bit kind, or a smaller number made 64 bits

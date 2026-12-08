@@ -30,7 +30,7 @@ phi.ReadAhead:Library
 	bln ended[8];                       # the end of the file, or a read that failed
 	bln stopping[8];
 	bln seeking[8];                     # there's somewhere new to read from
-	u64 seek_to[8];
+	i64 seek_to[8];
 	u32 turns[8];                       # one more each Seek, so bytes from before it are dropped
 	lock rings_lock;
 
@@ -110,8 +110,8 @@ phi.ReadAhead:Library
 
 	# reading goes on from position, and what was ready is dropped; false if that's past the end
 	# of the file, or it isn't running
-	[Seek: int r: -1; u64 position: 0;]
-		if not (Valid: r) or position > (Stream.Size: streams:r) return false;
+	[Seek: int r: -1; i64 position: 0;]
+		if not (Valid: r) or position < 0 or position > (Stream.Size: streams:r) return false;
 		locked rings_lock
 			seek_to:r is position;
 			seeking:r is true;
@@ -140,7 +140,7 @@ phi.ReadAhead:Library
 		bln going: true;
 		while going
 			bln seek: false;
-			u64 position: 0;
+			i64 position: 0;
 			u32 room: 0;
 			u32 next: 0;
 			bln done: false;
@@ -178,7 +178,7 @@ phi.ReadAhead:Library
 				locked rings_lock
 					if turns:r is turn
 						if got > 0
-							filled:r is filled:r + got;
+							filled:r is filled:r + got as u32;
 						;;
 						else
 							ended:r is true;

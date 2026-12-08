@@ -2549,14 +2549,14 @@ phi.VecLoopsProgram:Program
 
 	[V_u32_neg: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is -q:i + r:i;
+			p:i is 0 - q:i + r:i;
 		;;
 	[end]
 
 	[S_u32_neg: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is -q:i + r:i;
+				p:i is 0 - q:i + r:i;
 			;;
 		;;
 	[end]
@@ -3465,14 +3465,14 @@ phi.VecLoopsProgram:Program
 
 	[V_u64_neg: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
 		while int i: start; i < n; i++;
-			p:i is -q:i + r:i;
+			p:i is 0 - q:i + r:i;
 		;;
 	[end]
 
 	[S_u64_neg: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
 		while int i: start; i < n; i++;
 			if true
-				p:i is -q:i + r:i;
+				p:i is 0 - q:i + r:i;
 			;;
 		;;
 	[end]

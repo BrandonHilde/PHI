@@ -1531,9 +1531,20 @@ and written up. Libraries count warnings as bugs, so nothing is left behind.
   u32` is a `u32`'s sum, so `0 - 2147483649` is 2147483647 even in an `i64`.
 - The reference, the C programmers' guide and `docs/releases/1.2.0.md` (a draft) say the rule.
 
-Possible later: a generic method that gives back its type's value (`Largest<u8>`) gives it as an
-`int`, so keeping it in a `u8` says `as Item`; the compiler could know the range of what such a
-method gives back from its returns, and let it in.
+**Built too (2026-12-07, the user: "Get working on the fixes"):**
+
+- An `int` and a `u32` together (C#'s rule, with what the compiler can see): unsigned when the
+  `int` can't be negative, an `int` when the `u32` is below 2^31, else an `i64`. An `i64` and a
+  `u64`: the same, else an error naming both `as`. `&`, `|`, `^` stay unsigned (bits). `-x` of a
+  `u32` is an `i64`; of a `u64` an error. Numbers written in place whose answer doesn't fit their
+  type are an error (`0 - 2147483649`), as in C#. 16-bit code keeps 1.1's rule (no `i64`s there).
+- A counted loop's counter is known from its start and its limit's type when the limit isn't
+  written in place (`while int i: 0; i < count; i++;` is never negative).
+- A method gives back an 8- or 16-bit `[end: value]` as itself (`Largest<u8>` is a `u8`); an
+  early `return` of something wider that may not fit says to write `as` or declare the result.
+- Lines changed: in PHI 38 (library 25, tests 11 and the vector tests' generator, samples 2), in
+  PHI-Code-Library 11 lines, in PHI OS none; most were digits read as `n * 10 + (c - '0')`, written
+  now `n * 10 + c - '0'`. Tests: `mixed_signs`, `mixed_signs_program`, `mixed_signs_errors`.
 
 Tested (2026-12-07): `phi test` passes on PHI OS kernels (QEMU), macOS, 32- and 64-bit Linux
 (Lima) and 32- and 64-bit Windows (the VM), except what fails there anyway: `vec_lanes_program`

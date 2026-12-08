@@ -1,0 +1,27 @@
+# Since PHI 1.2: where an i64 and a u64 meet and neither can be seen to fit the other, a u64 is
+# negated, numbers written in place give an answer their type can't hold, an int and a u32's
+# i64 goes into a u32, or a method's early return is wider than its [end: value], it's an error
+# that says what to write, never another number.
+phi.Test:Kernel
+{
+	i64 a: -5;
+	u64 b: 3;
+	i64 sum: a + b;
+	bln less: a < b;
+	u64 negated: -b;
+	i64 written: 0 - 2147483649;
+	int product: 65536 * 65536;
+	int n: -5;
+	u32 u: 3;
+	u32 mixed: n + u;
+	int also: (Mixed: 1);
+	exit 0;
+}
+
+phi.Parts:Library
+{
+	[Mixed: int which: 0;]
+		u8 small: 7;
+		if which > 0 return which * 1000;
+	[end: small]
+}

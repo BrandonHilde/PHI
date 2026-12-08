@@ -89,8 +89,8 @@ phi.Int64Products:Library
 				# adding and the rest, with a 32-bit side, signed (its sign goes all the way up) and not
 				sums++ wide + small:j;
 				sums++ wide + y;
-				sums is sums + (wide - q);
-				sums is sums + (wide + whole:j);
+				sums is sums + (wide - q as u64);
+				sums is sums + (wide + whole:j as u64);
 				sums is sums - (other - x);
 				bits is bits ^ (wide & other);
 				bits is bits ^ (wide | y);

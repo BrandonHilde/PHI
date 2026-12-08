@@ -132,7 +132,7 @@ phi.Clock:Library
 			u64 ticks: edge_at - from;
 			u64 gap: from_gap + edge_gap;
 			if ms > 0 and (per_millisecond is 0 or gap < kept_gap)
-				per_millisecond is ticks / ms;
+				per_millisecond is ticks / (ms as u64);
 				kept_gap is gap;
 			;;
 			if gap * 100 < ticks

@@ -514,7 +514,7 @@ phi.Synth:Library
 			value is 0;
 			u32 digits: 0;
 			while p:0 >= '0' and p:0 <= '9' and digits < 6
-				value is value * 10 + (p:0 - '0');
+				value is value * 10 + p:0 - '0';
 				p++;
 				digits++;
 			;;
@@ -624,7 +624,7 @@ phi.Synth:Library
 				q++;
 				u32 tempo: 0;
 				while q:0 >= '0' and q:0 <= '9' and tempo < 1000
-					tempo is tempo * 10 + (q:0 - '0');
+					tempo is tempo * 10 + q:0 - '0';
 					q++;
 				;;
 				if tempo >= 20 and tempo <= 600

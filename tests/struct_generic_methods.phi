@@ -22,8 +22,8 @@ struct.Box
 	[Twice<Item>]
 	[end: (As<Item>) + (As<Item>)]
 
-	[Most<Item>: Item others[];]
-		Item best: (Lists.Largest<Item>: others) as Item;   # (a method gives a u8's value back as an int)
+	[Most<Item>: Item others[]; : int]                     # (its answer is the largest, or value, an int)
+		Item best: (Lists.Largest<Item>: others);            # (a u8's Largest gives a u8 back, since PHI 1.2)
 		if best < value return value;
 	[end: best]
 

@@ -79,7 +79,7 @@ phi.IrPointersProgram:Program
 		q:(-1) is 66;
 		ptr<u32> r: q - 4;
 		if r is p and q is not p and q > p
-			return p:4 + p:3 + (q - p) as int;
+			return (p:4 + p:3) as int + (q - p) as int;
 		;;
 	[end: -1]
 

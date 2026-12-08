@@ -48,13 +48,13 @@ phi.Text:Library
 	# a letter A to Z as a to z; anything else as it is
 	[Lower: u8 c: 0;]
 		if c >= 'A' and c <= 'Z'
-			return c + 32;
+			return (c + 32) as u8;
 		;;
 	[end: c]
 
 	[Upper: u8 c: 0;]
 		if c >= 'a' and c <= 'z'
-			return c - 32;
+			return (c - 32) as u8;
 		;;
 	[end: c]
 

@@ -200,7 +200,7 @@ phi.Sound:Library
 		call queued is OS.SoundQueued;
 		u32 frames: 0;
 		if playing and queued >= 0 and queued < written
-			frames is (written - queued) / 4;
+			frames is (written - queued as u32) / 4;       # (queued is 0 or more here)
 		;;
 	[end: (frames / rate) * 1000 + (frames % rate) * 1000 / rate]
 

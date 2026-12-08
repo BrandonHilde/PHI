@@ -111,7 +111,7 @@ phi.LoadClient:Library
 		while int c: 0; c < count; c++;
 			next_at:c is start + c * 1000 / count;
 		;;
-		int stop: start + LoadSettings.seconds * 1000;
+		int stop: start + (LoadSettings.seconds * 1000) as int;
 		while (OS.GetTicks) - stop < 0
 			int now: (OS.GetTicks);
 			while int c: 0; c < count; c++;

@@ -143,7 +143,7 @@ phi.BenchWorld:Kernel
 	[Checksum]
 		u32 sum: 0;
 		while int i: 0; i < N; i++;
-			sum is sum * 31 + (world:i.x as int) * 1024 + (world:i.y as int);
+			sum is sum * 31 + ((world:i.x as int) * 1024 + (world:i.y as int)) as u32;
 		;;
 	[end: sum]
 }

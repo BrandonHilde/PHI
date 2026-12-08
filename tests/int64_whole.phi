@@ -74,16 +74,16 @@ phi.Whole:Library
 		if a > 4999999999 and a < 5000000001 and a is 5000000000 and b is not 5000000000
 			hits++ 10;
 		;;
-		if c > a and c > 0x8000000000000000 and c >= 0xFFFFFFFFFFFFFFFE
+		if c > a as u64 and c > 0x8000000000000000 and c >= 0xFFFFFFFFFFFFFFFE
 			hits++ 100;
 		;;
 		if a + b is 0 and a - 1 >= 4999999999 and (a & 1) is 0 and (b >> 63) is -1
 			hits++ 1000;
 		;;
-		if a < b or a is b or c < a
+		if a < b or a is b or c < a as u64
 			hits++ 10000;
 		;;
-		log 'hits: ' hits ' ' (a > b) ' ' (a < b) ' ' (c > a) ' ' ((a + 1) is 5000000001) '\n';
+		log 'hits: ' hits ' ' (a > b) ' ' (a < b) ' ' (c > a as u64) ' ' ((a + 1) is 5000000001) '\n';
 		i64 n: 27;
 		int steps: 0;
 		while n is not 1

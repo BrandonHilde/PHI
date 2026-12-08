@@ -167,8 +167,9 @@ str copy: line;             # line is a ptr<u8>: the text it points to
 holds every value it can have without a word (a `u8` into an `int`, a `u32` into an `i64`). Into
 a narrower type it goes when the compiler can see it fits: a number written in place that the
 type holds (`u8 small: 200;`), what a mask leaves (`x & 255`), a shift (a `u32`'s `>> 24`), a
-remainder by a small number, or the counter of a loop that counts between numbers written in
-place (`while u32 i: 1; i <= 3; i++;`, with nothing in it setting `i`). Anything else is an error
+remainder by a small number, or the counter of a loop that counts up to a limit (`while u32 i:
+1; i <= 3; i++;` is 1 to 3, and `while int i: 0; i < count; i++;` never below 0), with nothing in
+it setting `i`. Anything else is an error
 when the program is built, which says the two ways out: keep the wider type, or write `as` for
 the low bits on purpose:
 
@@ -183,8 +184,10 @@ u8 all: -1;              # error too: -1 isn't one of a u8's values (write 255, 
 Sums of 8- and 16-bit numbers are worked out in 32 bits, so `a + b` of two `u8`s is an `int`:
 putting it back in a `u8` is `(a + b) as u8` when wrapping round at 256 is what's meant.
 (`total++ 1;` and the other ways of changing a variable in place keep to its type, wrapping.) A
-method gives back a whole number of under 32 bits as an `int` or a `u32`, so keeping its answer
-in a smaller type says `as`, or keeps it in an `int`.
+method gives back what its `[end: value]` is, an 8- or 16-bit number too (since 1.2): a `u8`'s
+`[end: best]` gives a `u8`, which goes back into one. An early `return` of something wider that
+may not fit is an error that says to write `as`, or to say in the header what the method gives
+back (`[Most: ... : int]`).
 
 A change of sign alone, where the width is enough, is checked when the program runs instead (a
 negative number into an unsigned type, or a `u32` of 2 billion or more into an `int`): see
@@ -722,8 +725,19 @@ From lowest to highest precedence:
 Unlike C, the bitwise operators come before the comparisons, so `flags & 4 is 4` means
 `(flags & 4) is 4`.
 
-- Math is done in 32 bits and wraps around on overflow. It is **unsigned** if either side
-  is a `u32` or a pointer (this affects `/`, `%`, `>>` and comparisons), and signed otherwise.
+- Math is done in 32 bits and wraps around on overflow. Between an `int` and a `u32` it follows
+  C# (since 1.2), so the answer is never another number: it's **unsigned** when the `int` can't
+  be negative (a number written in place, a length, a mask, a counter counting up from 0), signed
+  when the `u32` is known to be below 2^31, and otherwise worked out as an `i64`, which holds
+  both: `-5 + u` is -2 for a `u32 u` of 3 (1.1 gave 4294967294), and `-5 < u` is true.
+  `&`, `|` and `^` work on bits and stay unsigned. A pointer's math is unsigned.
+- Between an `i64` and a `u64` it's the same, but no type holds both: where neither can be seen
+  to fit the other, it's an error that says to write `as u64` or `as i64` (as C# refuses it).
+- `-x` of a `u32` is an `i64` (-3000000000, not 1294967296); of a `u64` it's an error, unless
+  written `-(x as i64)`.
+- Numbers written in place are worked out when building, and one whose answer its type can't hold
+  is an error, as in C#: `0 - 2147483649` is worked out in a `u32` (2147483649 is one), so it's
+  `(0 as i64) - 2147483649`.
 - A shift is as wide as what's shifted: 32 bits, or 64 for a `u64` or `i64`, whatever its
   answer is stored into. A written count must be less than that (`1 << 42` is an error), and a
   32-bit left shift whose answer is made 64 bits (`u64 big: 1 << n;`) is warned about: shift

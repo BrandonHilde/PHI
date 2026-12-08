@@ -1,0 +1,8 @@
+# mixed_signs, as a program on Windows, macOS and Linux.
+use support.mixed_signs_cases;
+
+phi.MixedSignsProgram:Program
+{
+	call MixedSignsCases.Run;
+	exit 0;
+}

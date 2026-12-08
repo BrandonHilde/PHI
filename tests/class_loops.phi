@@ -87,7 +87,7 @@ phi.ClassLoops:Library
 	u32 left: 8;
 	int weighted: 0;
 	while left > 0
-		weighted++ at_number:0 * left;
+		weighted++ at_number:0 * left as int;
 		at_number is at_number + 4;
 		left--;
 	;;

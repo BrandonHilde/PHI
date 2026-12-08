@@ -213,8 +213,8 @@ phi.Surfaces:Kernel
 	[SetTitle: int pid: 0; u32 from: 0;]
 		u8 text[32];
 		int i: 0;
-		while i < TITLE_SIZE - 1 and (Process.UserRange: from + i 1)
-			ptr<u8> byte: from + i;
+		while i < TITLE_SIZE - 1 and (Process.UserRange: from + i as u32 1)
+			ptr<u8> byte: from + i as u32;
 			if byte:0 is 0 break;
 			text:i is byte:0;
 			i++;

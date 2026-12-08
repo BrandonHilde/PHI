@@ -28,7 +28,7 @@ phi.Int64:Kernel
 	log scaled '\n';
 
 	# comparisons, shifts and bits
-	log (big > 4999999999) ' ' (big < small) ' ' (small < 0) ' ' (huge > big) ' ' (big is 5000000000) '\n';
+	log (big > 4999999999) ' ' (big < small) ' ' (small < 0) ' ' (huge > big as u64) ' ' (big is 5000000000) '\n';
 	i64 one: 1;
 	log (one << 40) ' ' ((one << 40) >> 38) ' ' (small >> 1) ' ' (huge >> 60) ' ' (big & 0xFFFF) ' ' (big | 1) ' ' (~small) '\n';
 

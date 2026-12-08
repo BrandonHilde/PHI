@@ -76,7 +76,7 @@ phi.LoadPlayers:Library
 		while int c: 0; c < count; c++;
 			next_at:c is start + c * STEP_EVERY / count;
 		;;
-		int stop: start + LoadSettings.seconds * 1000;
+		int stop: start + (LoadSettings.seconds * 1000) as int;
 		while (OS.GetTicks) - stop < 0
 			int now: (OS.GetTicks);
 			while int c: 0; c < count; c++;
@@ -94,7 +94,7 @@ phi.LoadPlayers:Library
 		;;
 		running is false;
 
-		int expected: count * LoadSettings.seconds * 1000 / Game.TICK;
+		int expected: count * (LoadSettings.seconds as int) * 1000 / Game.TICK;
 		int problems: 0;
 		if joins < count
 			problems++;

@@ -59,7 +59,7 @@ phi.Net:Program
 		while ok and text:i is not 0
 			u8 c: text:i;
 			if c >= '0' and c <= '9'
-				part is part * 10 + (c - '0');
+				part is part * 10 + c - '0';
 				digits++;
 				ok is part <= 255 and digits <= 3;
 			;;

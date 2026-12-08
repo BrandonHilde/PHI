@@ -1406,7 +1406,7 @@ phi.Tls13:Library
 	[end]
 
 	[Get16: ptr<u8> p: 0;]
-	[end: (p:0 << 8) | p:1]
+	[end: ((p:0 << 8) | p:1) as u16]
 
 	[Put24: ptr<u8> p: 0; u32 value: 0;]
 		p:0 is (value >> 16) as u8;

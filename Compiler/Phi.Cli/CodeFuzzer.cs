@@ -340,7 +340,8 @@ namespace Phi.Cli
         static string Literal(Kind kind, uint value, bool bare = false)
         {
             if (kind == Kind.U32 || (int)value >= 0) return value.ToString();
-            string text = $"0 - {(uint)(-(long)(int)value)}";
+            // (the least int is 0 - 2147483647 - 1: 2147483648 is a u32, and 0 - it isn't one, which PHI 1.2 refuses as C# does)
+            string text = value == 0x80000000 ? "0 - 2147483647 - 1" : $"0 - {(uint)(-(long)(int)value)}";
             return bare ? text : $"({text})";
         }
 

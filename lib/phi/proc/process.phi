@@ -213,7 +213,7 @@ phi.Process:Kernel
 					u32 offset: p * PAGE_SIZE;
 					u32 chunk: PAGE_SIZE;
 					if chunk > size - offset
-						chunk is size - offset;
+						chunk is (size - offset) as u32;
 					;;
 					while u32 b: 0; b < chunk; b++;
 						frame:b is image:(offset + b);
@@ -269,7 +269,7 @@ phi.Process:Kernel
 						if c >= 'a' and c <= 'z'
 							c is (c - 32) as u8;                  # file names are capitals on FAT16
 						;;
-						process_names:(pid * NAME_SIZE + copied) is c;
+						process_names:(pid * NAME_SIZE + copied as int) is c;
 						copied++;
 					;;
 				;;

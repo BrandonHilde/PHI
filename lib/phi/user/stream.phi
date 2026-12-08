@@ -34,7 +34,7 @@ phi.Stream:Program
 	bln opened[64];
 	ptr<u8> files[64];                  # what the system knows each by
 	u64 sizes[64];
-	u64 places[64];
+	i64 places[64];
 	bln web[64];                        # it's a URL's: what's in files is net.web's number for it
 	lock slots;                         # (threads open and close at once)
 
@@ -144,7 +144,7 @@ phi.Stream:Program
 	# how far in it's got (an i64, as every file position is); 0 if it isn't open
 	[Position: int s: -1;]
 		if not (Valid: s) return 0;
-	[end: places:s as i64]
+	[end: places:s]
 
 	# the file's size when it was opened (an i64); 0 if it isn't open
 	[Size: int s: -1;]

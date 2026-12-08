@@ -624,6 +624,9 @@ namespace Phi.Compiler.Semantics
             else if (result.Type.IsString) m.ReturnType = PhiType.Str;
             else if (result.Type.IsPointer) m.ReturnType = result.Type; // a ptr<u8> result still prints as text
             else if (MovedPointer(result) is PhiType moved) m.ReturnType = moved; // [end: text + n] is still a ptr<u8>
+            // (an 8- or 16-bit whole number is given back as itself, as every other type is: a u8's
+            // [end: best] gives a u8, so a List<u8>'s Largest goes back into a u8; since 1.2)
+            else if (SmallWhole(result.Type)) m.ReturnType = result.Type;
             else if (result.Type.IsNumeric) m.ReturnType = result.Type.IsUnsigned32 ? PhiType.U32 : PhiType.Int;
             else if (result.Type.IsWide || result.Type.IsFloat || result.Type.IsVec) m.ReturnType = result.Type;
             else if (result.Type.IsObject || result.Type.IsStruct)
@@ -5361,9 +5364,17 @@ namespace Phi.Compiler.Semantics
                 return value;
             }
             if (result.IsString) return value;
+            // an 8- or 16-bit answer from [end: value], and a return of something wider: the header says which
+            if (SmallWhole(result) && method.Decl.DeclaredResult == null && WholeNumber(value.Type) && WholeBits(value.Type) > WholeBits(result)
+                && Known(value) is null && ValueRange(value) is var (low, high) && (low < WholeRange(result).low || high > WholeRange(result).high))
+            {
+                Error(value.Span, $"{name} gives back {A(result)} ({from}), and this is {A(value.Type)}, which may not fit: " +
+                                  $"write `as {result}` for its low {WholeBits(result)} bits, or say what {name} gives back in its header ([{name}: ... : {value.Type}])");
+                return value;
+            }
             // (a whole number given back is held to the same rule as any other value going in: an
             // i64 or u64 too, so -1 never comes out of a u64 method as 18446744073709551615)
-            return result == PhiType.Int || result == PhiType.U32 || result.IsWide && WholeNumber(result)
+            return result == PhiType.Int || result == PhiType.U32 || result.IsWide && WholeNumber(result) || SmallWhole(result)
                 ? ConvertChecked(value, result, "the returned value")
                 : Convert(value, result.IsPointer || result.IsFloat || result.IsWide ? result : PhiType.Int, "the returned value");
         }
@@ -6521,6 +6532,68 @@ namespace Phi.Compiler.Semantics
             return Width(a) >= Width(b) ? a : b;
         }
 
+        /// <summary>
+        /// A signed number and an unsigned one of the same width, worked out together (C#'s rule, with
+        /// what the compiler can see): as the unsigned type when the signed one can't be negative (as
+        /// before 1.2), as the signed type when the unsigned one is below its top, else as a type that
+        /// holds both: an int and a u32 as i64s (given back), an i64 and a u64 an error, as no type
+        /// holds both. Null when there's nothing to choose (or the unsigned one is made signed here).
+        /// </summary>
+        PhiType? MixedSigns(BinaryExpr b, int width, Scope scope)
+        {
+            // (16-bit code has no 64-bit numbers: its sums stay as they were)
+            if (scope.Unit is UnitKind.Boot or UnitKind.Os) return null;
+            // (&, | and ^ work on bits, which come out the same in either type: unsigned, as before)
+            if (b.Op is BinaryOp.BitAnd or BinaryOp.BitOr or BinaryOp.BitXor) return null;
+            PhiType l = b.Left.Type, r = b.Right.Type;
+            if (l.IsPointer || r.IsPointer || PointerMath(b.Left) || PointerMath(b.Right) || !WholeNumber(l) || !WholeNumber(r)) return null;
+            bool Unsigned(PhiType t) => width == 64 ? t.Kind == TypeKind.U64 : t.Kind == TypeKind.U32;
+            bool Signed(PhiType t) => width == 64 ? t.Kind is TypeKind.I64 or TypeKind.I32 or TypeKind.I16 or TypeKind.I8 : t.Kind == TypeKind.I32;
+            bool leftUnsigned = Unsigned(l) && Signed(r), rightUnsigned = Unsigned(r) && Signed(l);
+            if (!leftUnsigned && !rightUnsigned) return null;
+            Expr signed = leftUnsigned ? b.Right : b.Left, unsigned = leftUnsigned ? b.Left : b.Right;
+            if (ValueRange(signed).low >= 0) return null;                       // never negative: as the unsigned type
+            PhiType signedType = width == 64 ? PhiType.I64 : PhiType.Int;
+            if (ValueRange(unsigned).high <= WholeRange(signedType).high)
+            {
+                // never past the signed type's top: as the signed type, with nothing to check
+                Expr made = Recast(unsigned, signedType);
+                if (leftUnsigned) b.Left = made; else b.Right = made;
+                return width == 64 ? PhiType.I64 : null;
+            }
+            if (width == 32) return PhiType.I64;
+            if (saidMixed.Add(b))
+                Error(b.Span, $"this works out {A(l)} and {A(r)} together, and no type holds every value of both (an i64 can be below 0, a u64 past an i64's top): " +
+                              $"write `as u64` on {Describe(signed)} if it's never below 0, or `as i64` on {Describe(unsigned)} if it's never past 9223372036854775807");
+            return PhiType.I64;
+        }
+        readonly HashSet<BinaryExpr> saidMixed = new();
+        /// <summary>The sums of an int and a u32 worked out as i64s, for saying so where one doesn't fit.</summary>
+        readonly HashSet<Expr> mixedSums = new();
+
+
+        /// <summary>A whole number as another type, explicitly, its value kept (the caller knows it fits).</summary>
+        static Expr Recast(Expr e, PhiType target) => e.Type == target ? e
+            : new CastExpr { Operand = e, TargetType = new TypeRef { Name = target.ToString(), Span = e.Span }, Span = e.Span, Type = target };
+
+        /// <summary>
+        /// Numbers written in place, worked out when building: a sum, difference or product that its
+        /// type can't hold is an error, as in C#, never another number (0 - 2147483649 in a u32).
+        /// </summary>
+        void ConstantFits(BinaryExpr b, PhiType type)
+        {
+            if (b.Op is not (BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply) || !WholeNumber(type)) return;
+            if (Known(b.Left) is not Int128 x || Known(b.Right) is not Int128 y) return;
+            Int128 exact = b.Op switch { BinaryOp.Add => x + y, BinaryOp.Subtract => x - y, _ => x * y };
+            var (low, high) = WholeRange(type);
+            if (exact >= low && exact <= high || !saidMixed.Add(b)) return;
+            string wider = type.IsWide ? "" : $": write ({Written(b.Left)} as i64) {OpText(b.Op)} {Written(b.Right)} to work it out in an i64";
+            Error(b.Span, $"{Written(b.Left)} {OpText(b.Op)} {Written(b.Right)} is {exact}, which {A(type)} can't hold, and that's what this is worked out in{wider}" +
+                          (type.IsWide ? "" : $", or `as {type}` around it for its low {WholeBits(type)} bits"));
+        }
+
+        static string OpText(BinaryOp op) => op switch { BinaryOp.Add => "+", BinaryOp.Subtract => "-", _ => "*" };
+
         static PhiType ArithmeticType(PhiType a, PhiType b) =>
             a.IsWide || b.IsWide ? (a.Kind == TypeKind.U64 || b.Kind == TypeKind.U64 ? PhiType.U64 : PhiType.I64)
             : a.IsUnsigned32 || b.IsUnsigned32 ? PhiType.U32 : PhiType.I32;
@@ -6921,6 +6994,10 @@ namespace Phi.Compiler.Semantics
 
                 case UnaryExpr unary when IsWideOperand(unary.Operand, scope):
                     unary.Type = unary.Op == UnaryOp.Not ? PhiType.Bool : unary.Operand.Type;
+                    // -x of a u64: no type holds every answer (as C# says too), unless x is known to be 0
+                    if (unary.Op == UnaryOp.Negate && unary.Operand.Type.Kind == TypeKind.U64 && ValueRange(unary.Operand).high > 0)
+                        Error(unary.Span, $"-{Written(unary.Operand)} is below 0, which a u64 never is, and an i64 doesn't hold every u64: " +
+                                          $"write -({Written(unary.Operand)} as i64) if it's never past 9223372036854775807");
                     break;
 
                 case UnaryExpr unary when unary.Operand.Type.IsVec:
@@ -6936,6 +7013,15 @@ namespace Phi.Compiler.Semantics
                 case UnaryExpr unary when unary.Operand.Type.IsFloat:
                     if (unary.Op == UnaryOp.BitNot) Error(unary.Span, "~ works on whole numbers, and this is " + A(unary.Operand.Type));
                     unary.Type = unary.Op == UnaryOp.Not ? PhiType.Bool : unary.Operand.Type;
+                    break;
+
+                // -x of a u32 is an i64, which holds every answer (as in C#), unless x is known to fit an int
+                // (16-bit code has no i64s: there it's an int, as before)
+                case UnaryExpr { Op: UnaryOp.Negate } unary when unary.Operand.Type.Kind == TypeKind.U32 && !unary.Operand.Type.IsPointer
+                                                               && scope.Unit is not (UnitKind.Boot or UnitKind.Os)
+                                                               && ValueRange(unary.Operand).high > int.MaxValue:
+                    unary.Operand = Recast(unary.Operand, PhiType.I64);
+                    unary.Type = PhiType.I64;
                     break;
 
                 case UnaryExpr unary:     // (the first case bound its operand: once, as a call on an object adds the object to its arguments)
@@ -7383,12 +7469,14 @@ namespace Phi.Compiler.Semantics
             {
                 bool shift = b.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRight;
                 PhiType wide = ArithmeticType(b.Left.Type, b.Right.Type);
+                if (!shift && MixedSigns(b, 64, scope) is PhiType both) wide = both;
                 if (shift && b.Right.Type.IsWide)
                     Error(b.Right.Span, $"a shift's count is a number of bits; write ({Describe(b.Right)} as int)");
                 if (shift) ShiftCountFits(b, 64);
                 b.Left = Convert(b.Left, shift ? b.Left.Type : wide, "the left side");
                 if (!shift) b.Right = Convert(b.Right, wide, "the right side");
                 b.Type = b.IsComparison ? PhiType.Bool : shift ? b.Left.Type : wide;
+                if (!shift) ConstantFits(b, wide);
                 return;
             }
 
@@ -7401,7 +7489,18 @@ namespace Phi.Compiler.Semantics
             // (math on a pointer keeps all of it: only where the answer goes can cut it)
             if (!b.Left.Type.IsPointer && !PointerMath(b.Left)) b.Left = Convert(b.Left, PhiType.Int, "the left side");
             if (!b.Right.Type.IsPointer && !PointerMath(b.Right)) b.Right = Convert(b.Right, PhiType.Int, "the right side");
+            if (!b.IsLogical && b.Op is not (BinaryOp.ShiftLeft or BinaryOp.ShiftRight) && MixedSigns(b, 32, scope) is PhiType wider)
+            {
+                // an int and a u32 that the compiler can't see share a type: both as i64s, which hold either
+                b.Left = Recast(b.Left, wider);
+                b.Right = Recast(b.Right, wider);
+                b.Type = b.IsComparison ? PhiType.Bool : wider;
+                if (!b.IsComparison) mixedSums.Add(b);
+                ConstantFits(b, wider);
+                return;
+            }
             b.Type = b.IsComparison || b.IsLogical ? PhiType.Bool : ArithmeticType(b.Left.Type, b.Right.Type);
+            if (!b.IsComparison && !b.IsLogical) ConstantFits(b, b.Type);
             if (b.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRight && !b.Type.IsPointer) ShiftCountFits(b, 32);
         }
 
@@ -7559,7 +7658,9 @@ namespace Phi.Compiler.Semantics
 
             if (bits < WholeBits(from))
             {
-                Error(e.Span, $"{what} is {A(target)}, and this is {A(from)}, which may not fit; keep it in {A(from)}, or write `as {target}` for its low {bits} bits");
+                Error(e.Span, $"{what} is {A(target)}, and this is {A(from)}" +
+                              (mixedSums.Contains(e) ? " (an int and a u32 together, which an i64 holds, as either may be what the other can't)" : "") +
+                              $", which may not fit; keep it in {A(from)}, or write `as {target}` for its low {bits} bits");
                 return e;
             }
 
@@ -7572,17 +7673,18 @@ namespace Phi.Compiler.Semantics
         readonly List<(VariableSymbol Counter, Int128 Low, Int128 High)> counterRanges = new();
 
         /// <summary>
-        /// A loop that counts from a number written in place up to one written in place, by a
-        /// number written in place (while u32 i: 1; i <= 3; i++;), with nothing in its body that sets
-        /// the counter or takes its address: in the body, the counter is between the two.
+        /// A loop that counts up from a start to a limit, by a number written in place
+        /// (while u32 i: 1; i <= 3; i++;  while int i: 0; i < count; i++;), with nothing in its body
+        /// that sets the counter or takes its address: in the body, the counter is between the least
+        /// the start can be and the most the limit can be (0 up to an int's greatest, for count).
         /// </summary>
         (VariableSymbol, Int128, Int128)? CountedRange(WhileStmt loop)
         {
             if (loop.Init?.Symbol is not VariableSymbol i || !WholeNumber(i.Type) || i.Decl.Volatile) return null;
-            Int128? start = loop.Init.Values.Count == 0 ? 0 : Known(loop.Init.Values[0]);
-            if (start is null) return null;
+            Int128? start = loop.Init.Values.Count == 0 ? 0 : ValueRange(loop.Init.Values[0]).low;
             if (loop.Condition is not BinaryExpr { Op: BinaryOp.Less or BinaryOp.LessEqual } cmp
-                || cmp.Left is not NameExpr { Symbol: VariableSymbol left } || left != i || Known(cmp.Right) is not Int128 limit) return null;
+                || cmp.Left is not NameExpr { Symbol: VariableSymbol left } || left != i || !WholeNumber(cmp.Right.Type)) return null;
+            Int128 limit = Known(cmp.Right) ?? ValueRange(cmp.Right).high;
             // (i++ and i++ 2 are bound as i is i + 1, i is i + 2)
             if (loop.Step is not AssignStmt { Target: NameExpr { Symbol: VariableSymbol stepped } } step || stepped != i) return null;
             Int128? by = step.Op == AssignOp.Add ? Known(step.Value)
@@ -7616,6 +7718,10 @@ namespace Phi.Compiler.Semantics
                 return new CastExpr { Operand = e, TargetType = new TypeRef { Name = target.ToString(), Span = e.Span }, Span = e.Span, Type = target };
             return Convert(e, target, what);
         }
+
+        /// <summary>An 8- or 16-bit whole number: i8, u8, i16, u16 (not a chr, a bln or an enum).</summary>
+        static bool SmallWhole(PhiType t) =>
+            !t.IsPointer && !t.IsArray && !t.IsEnum && t.Kind is TypeKind.I8 or TypeKind.U8 or TypeKind.I16 or TypeKind.U16;
 
         /// <summary>A whole-number type: i8 to u64, and chr (a u8's values). Not a pointer, an array, a bln or an enum.</summary>
         static bool WholeNumber(PhiType t) =>

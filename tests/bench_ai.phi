@@ -68,7 +68,7 @@ phi.BenchAi:Kernel
 			in_order is false;
 		;;
 		previous is popped_key;
-		ids is ids * 31 + id;
+		ids is ids * 31 + id as u32;
 	;;
 	call Bench.Stop: 'timers: 10000 events in and out';
 	log 'events in order: ' in_order ', last due at ' previous ', ids ' ids '\n';

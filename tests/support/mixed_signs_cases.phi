@@ -1,0 +1,51 @@
+# For mixed_signs and mixed_signs_program: a signed number and an unsigned one worked out
+# together (PHI 1.2, C#'s rule with what the compiler can see), and what methods give back.
+phi.MixedSignsCases:Library
+{
+	u8 bytes[4];
+
+	[Run]
+		int a: -5;
+		u32 b: 3;
+		u32 big: 4000000000;
+		i64 s: a + b;
+		log 'int + u32: ' s ' ' (a + big) ' ' (b - a) ' ' (a * b) ' ' (a / b) '\n';      # -2 3999999995 8 -15 -1
+		log 'compared: ' (a < b) ' ' (a < big) ' ' (a is b) ' ' (big > a) '\n';          # 1 1 0 1
+		int n: 7;
+		int fits: a + (b & 0xFF);                # the u32 can be seen to be below 2^31: an int
+		log 'fits: ' fits '\n';
+		u32 kept: b + 10;                        # the int can't be below 0: a u32, as before
+		log 'kept: ' kept ' ' (b + 7) ' ' (0x80000000 - 1) '\n';
+		u32 counted: 0;
+		while int i: 0; i < n; i++;
+			counted is counted + i;               # a counter counting up from 0 is never negative
+		;;
+		log 'counted: ' counted '\n';
+		log 'bits: ' (a & big) ' ' (a | b) ' ' (a ^ b) '\n';  # & | ^ on bits, unsigned as before
+		u32 three_billion: 3000000000;
+		log 'negated: ' (-three_billion) ' ' (-b) '\n';
+		log 'written: ' ((0 as i64) - 2147483649) '\n';
+		i64 wa: -5;
+		u64 wb: 3;
+		log 'i64 and u64: ' (wa + wb as i64) ' ' (wb + 2) ' ' (wa < 0) '\n';
+
+		bytes:0 is 7;
+		bytes:1 is 200;
+		u8 top: (Largest);
+		i8 low: (Negative);
+		log 'given back: ' top ' ' low ' ' ((Largest) + 100) '\n';
+	[end]
+
+	[Largest]
+		u8 best: 0;
+		while each x in bytes
+			if x > best
+				best is x;
+			;;
+		;;
+	[end: best]
+
+	[Negative]
+		i8 n: -3;
+	[end: n]
+}

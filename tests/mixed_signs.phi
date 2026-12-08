@@ -1,0 +1,9 @@
+# An int and a u32, an i64 and a u64, worked out together: never another number (PHI 1.2), in a
+# kernel; mixed_signs_program is the same as a program on the other systems.
+use support.mixed_signs_cases;
+
+phi.Test:Kernel
+{
+	call MixedSignsCases.Run;
+	exit 0;
+}

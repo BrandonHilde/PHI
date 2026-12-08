@@ -55,7 +55,7 @@ struct.WebReply
 	u64 size;
 	bln size_known;
 	int body;                   # Web.NONE, LENGTH, CHUNKED or UNTIL_CLOSE
-	u64 left;                   # what's left of the length, or of this chunk
+	i64 left;                   # what's left of the length, or of this chunk
 	bln ended;
 	bln failed;
 	bln kept;                   # it went out on a connection kept from before
@@ -844,7 +844,7 @@ phi.Web:Library
 
 	# the size line of a chunk: w.left is its size, or the answer has ended
 	[NextChunk: ptr<WebReply> w: 0;]
-		u64 size: 0;
+		i64 size: 0;
 		int digits: 0;
 		int b: (Byte: w);
 		while b >= 0 and (HexDigit: b) >= 0 and digits < 16
@@ -1022,7 +1022,7 @@ phi.Web:Library
 		u64 number: 0;
 		int i: 0;
 		while text:i >= '0' and text:i <= '9'
-			number is number * 10 + (text:i - '0');
+			number is number * 10 + text:i - '0';
 			i++;
 		;;
 	[end: number]

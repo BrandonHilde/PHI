@@ -41,7 +41,7 @@ phi.BenchMessages:Kernel
 	while int i: 0; i < MESSAGES; i++;
 		ptr<u8> got: buffer + i * SIZE;
 		if got:0 is MOVE
-			sum is sum + (Get32: got + 1) + (Get16: got + 5) + (Get16: got + 7) + got:9;
+			sum is sum + ((Get32: got + 1) + (Get16: got + 5) + (Get16: got + 7) + got:9) as u32;
 		;;
 	;;
 	call Bench.Stop: 'unpack 10000 move messages';

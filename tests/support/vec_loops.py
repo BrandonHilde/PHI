@@ -11,7 +11,9 @@ BITS = {'i8': 8, 'u8': 8, 'i16': 16, 'u16': 16, 'int': 32, 'u32': 32, 'i64': 64,
 
 def cases(t):
     f = t in FLOAT
-    c = [('add', 'q:i + r:i'), ('sub', 'q:i - r:i'), ('neg', '-q:i + r:i'), ('params', 'q:i * k + c'),
+    # (a u32's or u64's -x is below 0, which since PHI 1.2 isn't the type's: 0 - x wraps round, as lanes do)
+    neg = '0 - q:i + r:i' if t in ('u32', 'u64') else '-q:i + r:i'
+    c = [('add', 'q:i + r:i'), ('sub', 'q:i - r:i'), ('neg', neg), ('params', 'q:i * k + c'),
          ('constant', '7'), ('mix', '(q:i + k) * r:i - q:i')]
     if f:
         # (f32s are vector code one operation at a time; more are left as written, and still the same)

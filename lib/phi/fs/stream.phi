@@ -34,7 +34,7 @@ phi.Stream:Kernel
 	FatPlace files[64];
 	bln web[64];                        # it's a URL's: requests has net.web's number for it
 	int requests[64];
-	u64 web_places[64];
+	i64 web_places[64];
 	u64 web_sizes[64];
 	lock slots;                         # (programs and threads open and close at once)
 
@@ -86,7 +86,7 @@ phi.Stream:Kernel
 
 	[Position: int s: -1;]
 		if not (Valid: 0 s) return 0;
-		if web:s return web_places:s as i64;
+		if web:s return web_places:s;
 		i64 place: places:s;
 	[end: place]
 
