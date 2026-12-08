@@ -1543,7 +1543,7 @@ and written up. Libraries count warnings as bugs, so nothing is left behind.
 - A method gives back an 8- or 16-bit `[end: value]` as itself (`Largest<u8>` is a `u8`); an
   early `return` of something wider that may not fit says to write `as` or declare the result.
 - Lines changed: in PHI 38 (library 25, tests 11 and the vector tests' generator, samples 2), in
-  PHI-Code-Library 11 lines, in PHI OS none; most were digits read as `n * 10 + (c - '0')`, written
+  PHI-Code-Library 11, in PHI OS 2 (its browser); most were digits read as `n * 10 + (c - '0')`, written
   now `n * 10 + c - '0'`. Tests: `mixed_signs`, `mixed_signs_program`, `mixed_signs_errors`.
 
 Tested (2026-12-07): `phi test` passes on PHI OS kernels (QEMU), macOS, 32- and 64-bit Linux
