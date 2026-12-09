@@ -27,8 +27,8 @@ phi.Heap:Windows
 		ptr<u32> header: block;
 		header:0 is pages;
 		header:1 is wanted;
-		used_blocks++;
-		used_bytes++ wanted - 8;
+		atomic used_blocks++;
+		atomic used_bytes++ wanted - 8;
 		call CheckingLive.Add: block + 8;
 	[end: block + 8]
 
@@ -47,8 +47,8 @@ phi.Heap:Windows
 		ptr<u32> header: address - 8;
 		u32 pages: header:0;
 		u32 wanted: header:1;
-		used_blocks--;
-		used_bytes-- wanted - 8;
+		atomic used_blocks--;
+		atomic used_bytes-- wanted - 8;
 		ptr<u8> block: address - 8;
 		ptr<u8> start: block - ((pages - 1) * PAGE - wanted);
 		u32 old: 0;

@@ -161,8 +161,8 @@ phi.CheckingLive:Library
 		places is (Heap.Alloc: bigger * 8) as ptr<u64>;
 		counts is (Heap.Alloc: bigger * 4) as ptr<u32>;
 		# (the table isn't the program's: what the heap says is in use is as it would be without it)
-		Heap.used_blocks-- 2;
-		Heap.used_bytes-- bigger * 12;
+		atomic Heap.used_blocks-- 2;
+		atomic Heap.used_bytes-- bigger * 12;
 		room is bigger;
 		taken is 0;
 		while u32 i: 0; i < old_room; i++;
@@ -171,8 +171,8 @@ phi.CheckingLive:Library
 			;;
 		;;
 		if old_room is not 0
-			Heap.used_blocks++ 2;
-			Heap.used_bytes++ old_room * 12;
+			atomic Heap.used_blocks++ 2;
+			atomic Heap.used_bytes++ old_room * 12;
 			call Heap.Free: old_places as ptr<u8>;
 			call Heap.Free: old_counts as ptr<u8>;
 		;;
