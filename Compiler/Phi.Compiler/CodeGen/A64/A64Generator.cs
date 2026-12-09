@@ -353,6 +353,9 @@ namespace Phi.Compiler.CodeGen.A64
             }
             Inline(fn, m);
             IrPeephole.Run(fn, foldOffsets: true, optimise: true, reuseLoads: !program.Volatiles, hoistMost: 6);
+            // (a when's dispatch written again where each case jumps back to it; a loop's test not,
+            // which measured slower on an M1)
+            IrTails.Run(fn, tests: false);
             // (after the peephole, which makes a test of x & mask one instruction)
             Selects(fn);
             IrUnroll.Run(fn);

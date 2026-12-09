@@ -11,7 +11,7 @@ namespace Phi.Compiler.CodeGen.Ir
     /// kept in rax; spare: ARM's x4 and x5 for values no call comes near; limits: ARM's check
     /// of an index against a big number (and a loop's arithmetic and test against one) reading it
     /// from a register, given it once; unroll: ARM's short inner loops done four times a time round
-    /// (IrUnroll); tails: x64's loop tests and when dispatches written again where
+    /// (IrUnroll); tails: x64's loop tests and when dispatches (ARM's dispatches only) written again where
     /// a block jumps to them (IrTails); strides: x64's index arithmetic in a loop kept as a
     /// running total (IrStrides); pointers: there, an element's index stepped as a pointer
     /// once checks as the loop starts show it can't wrap. PHI_OPT_FN=Heap.Free,Map does

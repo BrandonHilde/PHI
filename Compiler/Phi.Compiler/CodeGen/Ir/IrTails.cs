@@ -20,6 +20,9 @@ namespace Phi.Compiler.CodeGen.Ir
     /// its line), at most
     /// MostInstructions of them, a when's only with a few cases, and no more than
     /// MostCopied instructions in all for a method.
+    ///
+    /// On ARM only a when's dispatch is copied (tests: false): on an M1, interp 1.84 times faster
+    /// (0.872 s to 0.474), but a loop's test copied made collatz 1.15 times slower (0.269 to 0.309).
     /// </summary>
     public static class IrTails
     {
@@ -27,7 +30,7 @@ namespace Phi.Compiler.CodeGen.Ir
         const int MostCases = 64;
         const int MostCopied = 160;
 
-        public static void Run(IrFunction fn)
+        public static void Run(IrFunction fn, bool tests = true)
         {
             if (!IrOptions.On("tails") || fn.Blocks.Count < 2) return;
             Thread(fn);
@@ -45,6 +48,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 foreach (Block b in fn.Blocks)
                 {
                     if (b.End is not JumpT { Target: var to } || to == b || !Copyable(to)) continue;
+                    if (!tests && to.End is not SwitchT) continue;
                     bool loops = tops.Contains(to) || IrBuilder.Successors(to).Any(n => index[n] <= index[to]);
                     if (!loops) continue;
                     int size = to.Instrs.Count(i => i is not LineMark);
