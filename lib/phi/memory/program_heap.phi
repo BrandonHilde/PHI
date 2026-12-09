@@ -112,6 +112,13 @@ phi.Heap:Program
 	u32 heap_bin: 0;
 	lock heap_lock;             # one thread at a time in Alloc, Free and LargestFree
 
+	# true once user.threads has started a thread (it says so first): until then new and free
+	# test this and no more, so a program with one thread runs as it did before threads kept
+	# blocks of their own (in 32-bit code, a call and its registers saved on every new and free
+	# made lists 1.22 times slower). A thread started another way uses the heap's way, as all
+	# did before: the lock is right whichever thread takes it.
+	bln threaded: false;
+
 	# the bytes new T[count] asks for: count times the size of a T, or 0xFFFFFFFF (which no heap
 	# has, so new gives 0, as when memory runs out) when that's more than a u32 holds, rather
 	# than its low 32 bits: a block too small for count elements, written past as it's filled
@@ -129,12 +136,9 @@ phi.Heap:Program
 		;;
 		ptr<u8> result: 0;
 		# a thread's own block of the size, without the lock, where the program has more than one
-		if wanted <= THREAD_MOST
-			ptr<ptr<ThreadHeap>> slot: (OS.ThreadHeap) as ptr<ptr<ThreadHeap>>;
-			if slot is not 0
-				result is (ThreadAlloc: slot wanted);
-				if result is not 0 return result;
-			;;
+		if threaded and wanted <= THREAD_MOST
+			result is (ThreadTake: wanted);
+			if result is not 0 return result;
 		;;
 		locked heap_lock
 			# a block of just this size, freed a moment ago: it's taken straight back
@@ -307,12 +311,8 @@ phi.Heap:Program
 	# give back memory from Alloc; freeing 0 does nothing
 	[Free: ptr<u8> address: 0;]
 		if address is 0 return;
-		ptr<ptr<ThreadHeap>> slot: (OS.ThreadHeap) as ptr<ptr<ThreadHeap>>;
-		if slot is not 0
-			ptr<ThreadHeap> own: slot:0;
-			if own is not 0
-				if (ThreadFree: own address) return;
-			;;
+		if threaded
+			if (ThreadGive: address) return;
 		;;
 		locked heap_lock
 			ptr<HeapBlock> b: address - HEADER;
@@ -344,6 +344,21 @@ phi.Heap:Program
 	[end]
 
 	# ---- a thread's own blocks (a program with more than one thread)
+
+	# Alloc's way while the program has threads (user.threads started one): a block of this
+	# thread's own, or 0 (for the heap's way: one thread so far, or none of its own to have)
+	[ThreadTake: u32 wanted: 0;]
+		ptr<ptr<ThreadHeap>> slot: (OS.ThreadHeap) as ptr<ptr<ThreadHeap>>;
+		if slot is 0 return 0;
+	[end: (ThreadAlloc: slot wanted)]
+
+	# Free's: true when the block now waits on this thread's own list
+	[ThreadGive: ptr<u8> address: 0;]
+		ptr<ptr<ThreadHeap>> slot: (OS.ThreadHeap) as ptr<ptr<ThreadHeap>>;
+		if slot is 0 return false;
+		ptr<ThreadHeap> own: slot:0;
+		if own is 0 return false;
+	[end: (ThreadFree: own address)]
 
 	# Alloc's way for a block of wanted bytes (8 to 256, a multiple of 8) on a thread whose
 	# block keeps its own at slot: off its list of the size, made the first time; 0 when there's
