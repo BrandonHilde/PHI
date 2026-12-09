@@ -1,0 +1,7 @@
+counted: 3613121548
+ends: 4044333798
+arrays: 4199670202
+filled up to 6
+filled up to 7
+filled up to 8
+caught: index out of range on line 96 in opt_unroll_program.phi; written: 12345678

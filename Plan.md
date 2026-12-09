@@ -1676,6 +1676,35 @@ before (its tests, a test of its own, the fuzzers), on every system; one commit 
 | 6 | **The heap: blocks of a few sizes kept ready** (size classes), measured on its own first | lists (C# 1.78 times faster) | more memory held back; every program uses the heap, so it's tested hardest of all (the checking heap, the fuzzers, PHI OS) |
 | 7 | **Arguments in registers** for PHI's own methods | fib (clang 1.38 times faster), sort, every call | a change of calling convention (`.philib` files rebuilt, assembly blocks that read arguments change); arguments aren't in the frame when a program stops; the most work and the most risk. After 1.2 (in Later), unless the user says otherwise |
 
+**Step 1, done (2026-12-08/09):** text built in one go on ARM (85b7e02, c3dddf4, 8de4a15): room made
+once, each value written where the last ended; texts written in the program, whole numbers, strs
+by name; a str that grows, and one with a size (in one go when the most fits, else a value at a
+time as before). relay's text part 1.69 times faster; `phi compare`'s strings 1.36 times (now 0.67
+of clang -O2's time).
+
+**Step 2, done (2026-12-09):** multiplies by 2^k and (2^up + 1) * 2^k as shifts, a narrowing after
+a fitting mask a copy, a class variable written again with only arithmetic between stored once
+(not in a program with a volatile), a loop's big numbers given a register once (f5d35ba, 655094e).
+relay's world 1.03 times faster. Left out: the CRC-32 instructions, as an assembly block takes its
+values through class variables, which threads calling `Crc32.Add` at once would share; it waits for
+assembly blocks that take arguments.
+
+**Step 3, built (2026-12-09):** `IrUnroll` (ARM, `PHI_OPT_OFF=unroll`): a loop of one small block
+(12 instructions at most, calling nothing, nothing that can throw but its index checks) with a
+step of a number and a test of `i < n`, done four times a time round when four more are certain
+(checked in 64 bits), the body as it was otherwise; each copy's own values its own. pixels 1.21
+times faster (0.41 s to 0.34 for 2000 rounds); the browser engine's program 0.67% bigger. Test:
+`opt_unroll_program`. Loads and stores in pairs (`ldp`/`stp`) not yet.
+
+**Step 4, looked into (2026-12-09): not the class variables.** interp's `pc` and `sp` are kept in
+registers through its loop already (IrBuilder's held class variables, as the loop writes them);
+only `bp`, which it reads and never writes, was read from memory each time. Held too (read
+before the loop and after each call, never written back, none the loop's test reads), interp took
+the same time (0.92 s both), so it was taken out again: a thread rule's risk for nothing. What's
+left between PHI and clang there is the dispatch: every case jumps back to one `cmp`, table load
+and `br`, where a compiler can give each case its own copy of the dispatch (each then guessed
+apart). That would be a step of its own, not in this plan yet.
+
 Not done at all: a multiply and an add fused into one instruction (clang's way in mandelbrot),
 as it changes a float's last digits; PHI and C# keep them apart.
 

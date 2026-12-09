@@ -346,6 +346,7 @@ namespace Phi.Compiler.CodeGen.A64
             IrPeephole.Run(fn, foldOffsets: true, optimise: true, reuseLoads: !program.Volatiles, hoistMost: 6);
             // (after the peephole, which makes a test of x & mask one instruction)
             Selects(fn);
+            IrUnroll.Run(fn);
             FoldIndexExtends(fn);
             foreach (StructSymbol tested in fn.TypeTables) TypeTable(tested);
             if (Unsupported(fn) is string not)

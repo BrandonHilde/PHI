@@ -9,7 +9,9 @@ namespace Phi.Compiler.CodeGen.Ir
     /// before, gives); hoist: what a loop works out the same every time, worked out before it;
     /// tidy: ARM's test of a value against 0 as one instruction; rax: x64's value read at once
     /// kept in rax; spare: ARM's x4 and x5 for values no call comes near; limits: ARM's check
-    /// of an index against a big number reading it from a register, given it once. PHI_OPT_FN=Heap.Free,Map does
+    /// of an index against a big number (and a loop's arithmetic and test against one) reading it
+    /// from a register, given it once; unroll: ARM's short inner loops done four times a time round
+    /// (IrUnroll). PHI_OPT_FN=Heap.Free,Map does
     /// same and hoist only in the methods whose names have one of those in them.
     /// </summary>
     public static class IrOptions
