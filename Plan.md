@@ -1775,7 +1775,13 @@ So step 7 became what measured faster:
 - *Arguments in registers on x86:* not measured, as nothing here times x86 code (Lima's Linux
   is ARM; the Windows VM's x86 is emulated). Chips from AMD's Zen 2 and Intel's recent ones pass
   a stored value to its load as the M1 does; older ones (Skylake) take 4 to 5 cycles, so it may
-  pay there. In Later, to be timed on a real x86 machine first.
+  pay there. Timed since by the Linux session (Intel Core Ultra 9 185H, Redwood Cove; fib's x64
+  code edited by hand, each version at 4 to 8 code offsets, since moving fib 0-14 bytes alone
+  moves it between 0.262 and 0.316 s): the argument in edi, 0.314-0.375 s; in edi with no rbp
+  frame, 0.282-0.329; as built, 0.262-0.316. No gain on this chip either; Skylake and AMD before
+  Zen 2 untested. The frame made only past the early return, on x64: 0.341-0.355, slower at every
+  offset, so it stays ARM's alone. (IrUnroll tried on x64 there made matrix 1.63 times slower,
+  from registers spilled; on ARM matrix takes the same with it and without, 85 ms.)
 
 Not done at all: a multiply and an add fused into one instruction (clang's way in mandelbrot),
 as it changes a float's last digits; PHI and C# keep them apart.
@@ -1821,8 +1827,9 @@ These come after the basics work:
 - **Faster code, after 1.2** (from the relay evaluation, `bench/relay/NOTES.md`): a value a loop
   reads but doesn't change read once before it (C# does; a loop waiting on another thread's
   variable is why it's held back: start with reads the loop's own test doesn't use, or settle
-  a `volatile`). PHI's own methods taking their arguments in registers on x86, only once timed
-  on a real x86 machine (step 7 of 1.2's optimisation plan measured no gain on the M1).
+  a `volatile`). PHI's own methods taking their arguments in registers on x86: no gain timed on
+  the M1 or an Intel Core Ultra 9 (Redwood Cove); only if older x86 chips (Skylake, AMD before
+  Zen 2) show one.
 
 - **Overflow caught as the program runs** (proposed 2026-12-07, the user agreeing it comes after
   1.2): a whole-number sum, difference or product that its type can't hold (`u - 5` for a `u32`
