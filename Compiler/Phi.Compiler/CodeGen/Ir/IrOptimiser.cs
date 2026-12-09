@@ -558,23 +558,67 @@ namespace Phi.Compiler.CodeGen.Ir
                 foreach (Block to in IrBuilder.Successors(fn.Blocks[k]))
                     if (index[to] <= k)
                         for (int j = index[to]; j <= k; j++) looped.Add(fn.Blocks[j]);
-            var weight = new Dictionary<long, int>();
+            // (each number by the width it's used at: a check's index is 64 bits; arithmetic's and a
+            // test's as its values are)
+            var weight = new Dictionary<(long Value, bool Wide), int>();
+            void Count((long, bool) key, Block b) => weight[key] = weight.GetValueOrDefault(key) + (looped.Contains(b) ? 3 : 1);
             foreach (Block b in fn.Blocks)
-                foreach (Instr i in b.Instrs)
-                    if (i is CheckI { LimitValue: null } c && !ArmCompares(c.Limit))
-                        weight[c.Limit] = weight.GetValueOrDefault(c.Limit) + (looped.Contains(b) ? 3 : 1);
-            var kept = new Dictionary<long, VReg>();
-            foreach (long limit in weight.Where(w => w.Value >= 3).OrderByDescending(w => w.Value).ThenBy(w => w.Key).Take(4).Select(w => w.Key))
             {
-                VReg value = fn.NewValue(true, "limit");
-                fn.Blocks[0].Instrs.Insert(0, new ConstI { Dst = value, Value = limit });
-                kept[limit] = value;
+                foreach (Instr i in b.Instrs)
+                {
+                    if (i is CheckI { LimitValue: null } c && !ArmCompares(c.Limit)) Count((c.Limit, true), b);
+                    // (in a loop only: a multiply by a number shifts don't make, an add or subtract
+                    // of one ARM can't take as it is)
+                    if (looped.Contains(b) && Kept(i) is long n && i is BinI bin) Count((n, bin.Dst.Wide), b);
+                }
+                if (looped.Contains(b) && b.End is BranchT { Float: false, TestMask: null, B.IsImm: true } br && !ArmCompares(br.B.Imm) && !ArmCompares(-br.B.Imm))
+                    Count((br.B.Imm, br.A.Wide), b);
+            }
+            var kept = new Dictionary<(long, bool), VReg>();
+            foreach (var key in weight.Where(w => w.Value >= 3).OrderByDescending(w => w.Value).ThenBy(w => w.Key.Value).ThenBy(w => w.Key.Wide).Take(4).Select(w => w.Key))
+            {
+                VReg value = fn.NewValue(key.Wide, "limit");
+                fn.Blocks[0].Instrs.Insert(0, new ConstI { Dst = value, Value = key.Value });
+                kept[key] = value;
             }
             if (kept.Count == 0) return;
             foreach (Block b in fn.Blocks)
+            {
                 for (int k = 0; k < b.Instrs.Count; k++)
-                    if (b.Instrs[k] is CheckI { LimitValue: null } c && kept.TryGetValue(c.Limit, out VReg? value))
+                {
+                    if (b.Instrs[k] is CheckI { LimitValue: null } c && kept.TryGetValue((c.Limit, true), out VReg? value))
                         b.Instrs[k] = new CheckI { Index = c.Index, LimitValue = value, At = c.At, Held = c.Held };
+                    else if (looped.Contains(b) && b.Instrs[k] is BinI bin && Kept(bin) is long n && kept.TryGetValue((n, bin.Dst.Wide), out VReg? made))
+                        b.Instrs[k] = new BinI { Op = bin.Op, Dst = bin.Dst, A = bin.A, B = Opnd.Of(made) };
+                }
+                if (looped.Contains(b) && b.End is BranchT { Float: false, TestMask: null, B.IsImm: true } br && kept.TryGetValue((br.B.Imm, br.A.Wide), out VReg? limit))
+                    b.End = new BranchT { Cond = br.Cond, A = br.A, B = Opnd.Of(limit), Then = br.Then, Else = br.Else };
+            }
+        }
+
+        /// <summary>
+        /// The number a loop's arithmetic makes each time round, that a register given it once
+        /// would save: a multiply by one that isn't 2^k or (2^up + 1) * 2^k (A64Generator's
+        /// MultiplyByShifts), an add or subtract of one ARM can't take (0 to 4095, or that times
+        /// 4096), with its first value a register. Null for any other.
+        /// </summary>
+        static long? Kept(Instr i)
+        {
+            if (i is not BinI { A.IsImm: false, B.IsImm: true } b) return null;
+            long n = b.B.Imm;
+            if (b.Op == BinOp.Mul)
+            {
+                if (n >= 2)
+                {
+                    long odd = n;
+                    while ((odd & 1) == 0) odd >>= 1;
+                    long rest = odd - 1;
+                    if (odd == 1 || (rest & (rest - 1)) == 0) return null;
+                }
+                return n is >= -1 and <= 1 ? null : n;
+            }
+            if (b.Op is BinOp.Add or BinOp.Sub) return ArmCompares(n) || ArmCompares(-n) ? null : n;
+            return null;
         }
 
         // ---------------------------------------------------------------- hoist
