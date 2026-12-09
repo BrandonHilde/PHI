@@ -1705,6 +1705,24 @@ left between PHI and clang there is the dispatch: every case jumps back to one `
 and `br`, where a compiler can give each case its own copy of the dispatch (each then guessed
 apart). That would be a step of its own, not in this plan yet.
 
+**Step 5, tried (2026-12-09): no gain.** The key's hash's high bits in its place, above its index
+(`(hash & ~mask) | (i + 1)`), so a place that isn't the key's is told without reading `hashes` or
+`keys`: maps took the same time (0.15 s both). Its 100,000 keys' arrays (keys, hashes, places,
+about 1.3 MB) are in the M1's caches, so those reads cost next to nothing; what's left against C
+is more likely the calls each lookup makes (Get, Hash.Of, FindHashed, their arguments through
+memory: step 7). Taken out again.
+
+**Step 6, measured (2026-12-09): the lock, not the sizes.** lists spends three quarters of its time
+in Heap.Alloc and Heap.Free (sampled), and their blocks of up to 512 bytes already wait on a list
+of their size (heap_kept), so size classes are there. The same heap with `locked heap_lock` taken
+out (for measuring only): lists 0.36 s to 0.25, 1.44 times faster, quicker than clang -O2's 0.279;
+the code inside is the same, so it's the lock's atomic swap and release, about 2.75 ns a call. The
+lock can't simply go: a program's threads, the system's audio callback and a C library calling a
+method back on a thread of its own all reach the heap. What tcmalloc and .NET do: each thread its
+own small cache of freed blocks by size (on PHI's thread block, x28 on ARM), taken from and given
+to without a lock, the shared heap (locked) only when it's empty or full. Not started: it changes
+the heap every program uses, on every system; the user's to say.
+
 Not done at all: a multiply and an add fused into one instruction (clang's way in mandelbrot),
 as it changes a float's last digits; PHI and C# keep them apart.
 
