@@ -2,11 +2,15 @@
 # its values put straight in it (IrBuilder: not built aside and copied), so how long it is stays
 # known. The same text, length and what's added after as before: numbers of each kind, an empty
 # value, a float, a call's text, a text that names another of the method's strs, each in a loop
-# (the str's room kept from one time round to the next). (A program: every system gives one answer.)
+# (the str's room kept from one time round to the next). Built in one go on ARM (IrBuilder's
+# BuildInOneGo: room made once, each value written where the last ended): texts written in the
+# program and whole numbers, declared, given with is, and added with ++ (after a length known and
+# one measured), the least int and the greatest u32. (A program: every system gives one answer.)
 
 phi.TextDeclaredProgram:Program
 {
 	call Lines;
+	call OneGo;
 	exit 0;
 
 	[Lines]
@@ -27,6 +31,22 @@ phi.TextDeclaredProgram:Program
 			f64 half: (t as f64) / 2.0;
 			str floats: ('half ' half);
 			log floats '\n';
+		;;
+	[end]
+
+	[OneGo]
+		str grown: 'start';
+		int least: -2147483647 - 1;
+		u32 most: 4294967295;
+		while int t: 0; t < 3; t++;
+			grown++ ' ' t ',' (t * 2);
+			log grown ' (' grown.len ')\n';
+			str edge: ('[' least '|' most '|' (0 - t) ']');
+			log edge ' (' edge.len ')\n';
+			edge is 'is ' t '' ' then ' (t + 100);
+			log edge ' (' edge.len ')\n';
+			edge++ ' and ' (t as u32) '.';
+			log edge ' (' edge.len ')\n';
 		;;
 	[end]
 

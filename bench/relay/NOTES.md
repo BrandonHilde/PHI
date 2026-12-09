@@ -241,3 +241,13 @@ length and that no value names. relay's text part 1.40 times faster (89.5 ms to 
 the two builds alternating, a Linux machine busy beside them), the whole program 1.04 times.
 Test: `text_declared_program` (numbers of each kind, an empty value, a float, a call's text, the
 str added to after: the same as the compiler before).
+
+**Built in one go (2026-12-08, the optimisation plan's step 1).** On ARM, a method's own str given
+texts written in the program and whole numbers (`str line: ('tick ' t ...)`, `line is ...`,
+`line++ ...`) gets its room made once (`phi_text_reserve`, objects.s), then each value written
+where the last ended (`TextBytesI`: the bytes as they are; `TextIntI`: `phi_int_to_str` there),
+then its zero and length (`TextEndI`): one call to make room, where there were nine calls that
+each made room, copied or wrote, and measured. relay's text part 1.69 times faster (60.6 ms to
+35.9), the whole program 1.04 times (571.7 to 547.6); the text part is now 1.30 times the
+assembly's time. Not for a value that's a str of unknown length, a str with a size (`str line:
+[80]`), an i64 or a float: `phi compare`'s strings builds those, so it's as it was.

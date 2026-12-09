@@ -290,6 +290,48 @@ namespace Phi.Compiler.CodeGen.Ir
     }
 
     /// <summary>
+    /// Text built in one go in a str that grows (IrBuilder.BuildInOneGo): room made once for Most
+    /// bytes more than it has (after what's there when Append, as long as the method keeps it at
+    /// Length), Dst = where the values go; 0 when the heap had no more (stopping with the text's
+    /// error, as GrowStoreI cut short does). Its room's word is at RoomOffset from Slot.
+    /// </summary>
+    public sealed class TextReserveI : Instr
+    {
+        public VReg Dst { get; init; } = null!;
+        public VReg Slot { get; init; } = null!;
+        public int RoomOffset { get; init; } = 8;
+        public string Length { get; init; } = "";
+        public int Most { get; init; }
+        public bool Append { get; init; }
+        public List<StoreI> Held { get; init; } = new();
+    }
+
+    /// <summary>Count bytes of a text written in the program (at Src) put at At, with no zero after (TextReserveI made the room).</summary>
+    public sealed class TextBytesI : Instr
+    {
+        public VReg At { get; init; } = null!;
+        public VReg Src { get; init; } = null!;
+        public int Count { get; init; }
+    }
+
+    /// <summary>A whole number (32 bits) written out at At, in decimal, with no zero after: Dst = where it ends.</summary>
+    public sealed class TextIntI : Instr
+    {
+        public VReg Dst { get; init; } = null!;
+        public VReg At { get; init; } = null!;
+        public Opnd Value { get; init; }
+        public bool Unsigned { get; init; }
+    }
+
+    /// <summary>A text built in one go ends at At: its zero written, and how long it is kept (at Length, plus 1).</summary>
+    public sealed class TextEndI : Instr
+    {
+        public VReg At { get; init; } = null!;
+        public VReg Slot { get; init; } = null!;
+        public string Length { get; init; } = "";
+    }
+
+    /// <summary>
     /// A text (or a whole number written out) put in a str with a size at Dst, Room bytes: after
     /// what's there (Append) or in its place; cut short, an error, unless MayCut.
     /// </summary>
@@ -975,6 +1017,10 @@ namespace Phi.Compiler.CodeGen.Ir
             CatchI c => $"catch [{c.Record}] at {c.Caught}",
             ArrayGrowI g => $"grow [{g.View}] to {g.Count} of {g.Size}",
             GrowStoreI gs => $"text [{gs.Slot}] {(gs.Append ? "++" : "is")} {gs.Value}{(gs.SourceIsString ? "" : " as a number")}",
+            TextReserveI tr => $"{tr.Dst} = room in text [{tr.Slot}] for {tr.Most} more{(tr.Append ? " after it" : "")}",
+            TextBytesI tb => $"text at {tb.At} = {tb.Count} bytes at {tb.Src}",
+            TextIntI ti => $"{ti.Dst} = text at {ti.At} of {ti.Value}{(ti.Unsigned ? " unsigned" : "")}",
+            TextEndI te => $"text [{te.Slot}] ends at {te.At}",
             NumberTextI nt => $"{nt.Dst} = text of {nt.Kind} {nt.Value}",
             ExitI ex => $"exit {ex.Code}",
             X87I x => x.B != null ? $"{x.Dst} = {x.A} fprem {x.B}" : $"{x.Dst} = {x.Instruction}{(x.Rounding >= 0 ? $" ({x.Rounding})" : "")} {x.A}",

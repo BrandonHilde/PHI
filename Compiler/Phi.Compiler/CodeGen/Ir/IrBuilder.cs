@@ -774,6 +774,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     {
                         Emit(new StoreI { Place = keptLength, Src = Opnd.Const(0), Kind = MemKind.D32 });
                         var declared = new NameExpr { Name = grown.Name, Symbol = grown, Type = grown.Type };
+                        if (BuildInOneGo(declared, joined.Parts, append: false)) return;
                         for (int k = 0; k < joined.Parts.Count; k++) PutText(declared, joined.Parts[k], append: k > 0);
                         return;
                     }

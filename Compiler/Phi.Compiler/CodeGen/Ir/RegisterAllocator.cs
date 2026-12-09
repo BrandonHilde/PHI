@@ -208,6 +208,22 @@ namespace Phi.Compiler.CodeGen.Ir
                     yield return gs.Slot;
                     if (gs.Value.Reg != null) yield return gs.Value.Reg;
                     break;
+                case TextReserveI tr:
+                    yield return tr.Slot;
+                    foreach (StoreI h in tr.Held) if (h.Src.Reg != null) yield return h.Src.Reg;
+                    break;
+                case TextBytesI tb:
+                    yield return tb.At;
+                    yield return tb.Src;
+                    break;
+                case TextIntI ti:
+                    yield return ti.At;
+                    if (ti.Value.Reg != null) yield return ti.Value.Reg;
+                    break;
+                case TextEndI te:
+                    yield return te.At;
+                    yield return te.Slot;
+                    break;
                 case NumberTextI nt: if (nt.Value.Reg != null) yield return nt.Value.Reg; break;
                 case AddrOfI ao: yield return ao.Of; break;
                 case X87I x87:
@@ -303,6 +319,8 @@ namespace Phi.Compiler.CodeGen.Ir
             HasTextI ht => ht.Dst,
             InterfaceMethodI im => im.Dst,
             ResultTextI rt => rt.Dst,
+            TextReserveI tr => tr.Dst,
+            TextIntI ti => ti.Dst,
             ObjCallI oc => oc.Dst,
             AtomicI at => at.Dst,
             _ => null,
@@ -310,7 +328,7 @@ namespace Phi.Compiler.CodeGen.Ir
 
         /// <summary>An instruction that calls something, which may change what a call changes.</summary>
         public static bool IsCall(Instr i) => i is CallI or ObjCallI or PrintI or RoutineI or CatchI or ArrayGrowI or SysCallI
-            or GrowStoreI or NumberTextI or FreeTextI or FixedStoreI or ResultTextI or CopyBytesI or HasTextI or CompareBytesI or ArrayRoutineI
+            or GrowStoreI or TextReserveI or TextIntI or NumberTextI or FreeTextI or FixedStoreI or ResultTextI or CopyBytesI or HasTextI or CompareBytesI or ArrayRoutineI
             || i is TextI { Op: not (TextOp.Literal or TextOp.OrEmpty) };
 
         public static IEnumerable<VReg> Uses(Terminator? t)

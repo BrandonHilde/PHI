@@ -401,7 +401,7 @@ namespace Phi.Compiler.CodeGen.A64
                             or HasTextI or FixedStoreI or ResultTextI or NumberTextI or ZeroI or CopyBytesI or CompareBytesI or AddrOfI
                             or FConstI or FBinI or FNegI or X87I or RoundF32I or ToFloatI or ToWholeI or LockI or UnlockI or AtomicI or RawCallI
                             or CatchI or UncatchI or CaughtI or ObjCallI or ArrayRoutineI or ObjectLineI or FreeTextI or ArrayGrowI
-                            or GrowStoreI or InterfaceMethodI or UnwindI or VecI or VecMakeI or VecGetI or VecSetI or VecReduceI => null,
+                            or GrowStoreI or TextReserveI or TextBytesI or TextIntI or TextEndI or InterfaceMethodI or UnwindI or VecI or VecMakeI or VecGetI or VecSetI or VecReduceI => null,
                         _ => KindName(i),
                     };
                     if (not != null) return not;

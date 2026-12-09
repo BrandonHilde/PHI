@@ -163,6 +163,7 @@ namespace Phi.Compiler.CodeGen.Ir
             }
             Need(CanSlot(build.Target) || TableSlot(build.Target) || CanFix(build.Target), $"text built in {Unknown(build.Target)}");
             List<Expr> parts = Flattened(build);
+            if (BuildInOneGo(build.Target, parts, build.Append)) return;
             for (int k = 0; k < parts.Count; k++) PutText(build.Target, parts[k], append: build.Append || k > 0);
         }
 
@@ -183,6 +184,60 @@ namespace Phi.Compiler.CodeGen.Ir
                 else parts.Add(part);
             }
             return parts;
+        }
+
+        /// <summary>
+        /// (ARM) Text built in one go in a method's own str that keeps its length: room made once
+        /// for the most its values can take, then each written where the last ended (a text written
+        /// in the program copied as it is, a whole number written out there), and its zero and
+        /// length after them: one call to make room, not one a value that makes room, copies and
+        /// measures each time. Only for values that are texts written in the program (128 bytes at
+        /// most) and whole numbers of 32 bits or less that call nothing and don't name the str, and
+        /// not where a text that doesn't fit is to be cut (textMayCut). False: built a value at a time.
+        /// </summary>
+        bool BuildInOneGo(Expr target, List<Expr> parts, bool append)
+        {
+            if (!arm || textMayCut || parts.Count < 2) return false;
+            if (target is not NameExpr { Symbol: VariableSymbol v } || !growingTexts.ContainsKey(v) || !textLengths.TryGetValue(v, out string? length)) return false;
+            int most = 0;
+            foreach (Expr part in parts)
+            {
+                if (SyntaxWalker.Nodes(part).Any(n => n is CallExpr || n is NameExpr { Call: not null } || n is NameExpr { Symbol: VariableSymbol named } && named == v)) return false;
+                PhiType t = Real(part);
+                if (part is StringExpr literal && t.IsString && !t.IsArray)
+                {
+                    int bytes = literal.Value.IndexOf('\0') is int zero and >= 0 ? zero : literal.Value.Length;
+                    if (bytes > 128) return false;
+                    most += bytes;
+                }
+                else if (t.IsNumeric && !t.IsPointer && !t.IsArray && !t.IsString && !t.IsTextPointer && !t.IsWide && !IsF(t) && !t.IsChar && Supported(t))
+                    most += 11;         // (-2147483648)
+                else return false;
+            }
+            VReg slot = SlotOf(target);
+            VReg at = fn.NewAddress();
+            Emit(new TextReserveI { Dst = at, Slot = slot, Length = length, Most = most, Append = append, Held = HeldStores() });
+            foreach (Expr part in parts)
+            {
+                if (part is StringExpr literal)
+                {
+                    int bytes = literal.Value.IndexOf('\0') is int zero and >= 0 ? zero : literal.Value.Length;
+                    if (bytes == 0) continue;
+                    VReg src = TextAddress(literal);
+                    Emit(new TextBytesI { At = at, Src = src, Count = bytes });
+                    VReg after = fn.NewAddress();
+                    Emit(new BinI { Op = BinOp.Add, Dst = after, A = at, B = Opnd.Const(bytes) });
+                    at = after;
+                    continue;
+                }
+                PhiType t = Real(part);
+                Opnd value = Small(Value(part, t.IsUnsigned32 ? PhiType.U32 : PhiType.Int), true);
+                VReg end = fn.NewAddress();
+                Emit(new TextIntI { Dst = end, At = at, Value = value, Unsigned = t.IsUnsigned32 });
+                at = end;
+            }
+            Emit(new TextEndI { At = at, Slot = slot, Length = length });
+            return true;
         }
 
         /// <summary>One value put in a str that grows (its slot found after the value, as the generator does).</summary>

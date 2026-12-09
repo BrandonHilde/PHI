@@ -1,4 +1,4 @@
-; provides: phi_str_room phi_grow_store phi_array_grow phi_text_array_grow phi_ask_grows
+; provides: phi_str_room phi_grow_store phi_text_reserve phi_array_grow phi_text_array_grow phi_ask_grows
 ; requires: phi_out_of_memory phi_strlen phi_read_line phi_strcpy phi_strcpy_n phi_int_to_str phi_uint_to_str phi_copy_bytes
 ;
 ; What PHI allocates itself, for macOS programs, as the x86 generator's routines have it
@@ -171,6 +171,65 @@ Lobj_store_done:
 	ldp x23, x24, [sp, #48]
 	ldp x25, x26, [sp, #64]
 	ldp x29, x30, [sp], #96
+	ret
+
+; Room for a text built in one go (the generator's TextReserveI): x0 = its slot, x1 = its room's
+; word, x2 = where the method keeps its length (plus 1, 0 for not known), w3 = the most the values
+; take, w4 = 1 to put them after what's there -> x0 = where they go (its text, or after what's
+; there), with room for that many and a zero; 0 if the heap had no more
+phi_text_reserve:
+	stp x29, x30, [sp, #-64]!
+	mov x29, sp
+	stp x19, x20, [sp, #16]
+	stp x21, x22, [sp, #32]
+	str x23, [sp, #48]
+	mov x19, x0
+	mov x20, x1
+	mov x21, x2
+	mov w22, w3
+	mov w23, #0                 ; where the values start
+	cbz w4, Lobj_reserve_room
+	; after what's there: as long as the method last knew it to be, when that's still where it ends
+	ldr x0, [x19]
+	adrp x9, Lobj_empty@PAGE
+	add x9, x9, Lobj_empty@PAGEOFF
+	cmp x0, #0
+	csel x0, x9, x0, eq
+	ldr w9, [x21]
+	subs w9, w9, #1
+	b.mi Lobj_reserve_measure
+	ldrb w10, [x0, w9, uxtw]
+	cbnz w10, Lobj_reserve_measure
+	mov w23, w9
+	b Lobj_reserve_room
+Lobj_reserve_measure:
+	bl phi_strlen
+	mov w23, w0
+Lobj_reserve_room:
+	add w2, w23, w22
+	add w2, w2, #1
+	mov w22, w2                 ; the room it must have, its zero too
+	mov x0, x19
+	mov x1, x20
+	bl phi_str_room
+	cmp w1, w22
+	b.lo Lobj_reserve_none      ; (the heap had no more: it kept the room it had)
+	mov x19, x0
+	cbz x2, Lobj_reserve_at
+	sub sp, sp, #16
+	str x2, [sp]
+	bl phi_heap_free            ; its old text, copied over
+	add sp, sp, #16
+Lobj_reserve_at:
+	add x0, x19, w23, uxtw
+	b Lobj_reserve_done
+Lobj_reserve_none:
+	mov x0, #0
+Lobj_reserve_done:
+	ldp x19, x20, [sp, #16]
+	ldp x21, x22, [sp, #32]
+	ldr x23, [sp, #48]
+	ldp x29, x30, [sp], #64
 	ret
 
 ; Room in an array that grows: x0 = its view, w1 = how many it's to hold, w2 = the bytes of each.

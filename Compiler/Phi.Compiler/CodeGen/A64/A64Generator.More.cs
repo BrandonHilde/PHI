@@ -131,6 +131,67 @@ namespace Phi.Compiler.CodeGen.A64
                         if (!gs.MayCut) E($"cbnz w0, {TextError(new List<StoreI>())}");
                         return true;
                     }
+                    case TextReserveI tr:
+                    {
+                        // phi_text_reserve (objects.s): the slot, its room's word, where its length is
+                        // kept, the most the values take, whether after what's there
+                        g.Need("phi_text_reserve");
+                        g.Heap("Heap.Alloc");
+                        g.Heap("Heap.Free");
+                        Into("x0", tr.Slot, true);
+                        E($"add x1, x0, #{tr.RoomOffset}");
+                        PlaceAddress("x2", tr.Length);
+                        MovImm("x3", tr.Most, false);
+                        MovImm("x4", tr.Append ? 1 : 0, false);
+                        E("bl phi_text_reserve");
+                        E($"cbz x0, {TextError(tr.Held)}");
+                        string t = Target(tr.Dst, "x9");
+                        if (t != "x0") E($"mov {t}, x0");
+                        Put(tr.Dst, t);
+                        return true;
+                    }
+                    case TextBytesI tb:
+                    {
+                        // the bytes as they are, 8, 4, 2 and 1 at a time (no more than 255: unscaled offsets)
+                        string at = Get(tb.At, "x16", true);
+                        string src = Get(tb.Src, "x17", true);
+                        int off = 0;
+                        foreach (var (size, reg, load, store) in new[] { (8, "x9", "ldur", "stur"), (4, "w9", "ldur", "stur"), (2, "w9", "ldurh", "sturh"), (1, "w9", "ldurb", "sturb") })
+                            while (tb.Count - off >= size)
+                            {
+                                E($"{load} {reg}, [{src}, #{off}]");
+                                E($"{store} {reg}, [{at}, #{off}]");
+                                off += size;
+                            }
+                        return true;
+                    }
+                    case TextIntI ti:
+                    {
+                        // phi_int_to_str (text.s), with room enough (TextReserveI made it): x0 is left at its end
+                        string routine = ti.Unsigned ? "phi_uint_to_str" : "phi_int_to_str";
+                        g.Need(routine);
+                        Into("x1", ti.Value, false);
+                        Into("x0", ti.At, true);
+                        MovImm("x2", 12, false);
+                        E($"bl {routine}");
+                        string t = Target(ti.Dst, "x9");
+                        if (t != "x0") E($"mov {t}, x0");
+                        Put(ti.Dst, t);
+                        return true;
+                    }
+                    case TextEndI te:
+                    {
+                        // its zero, and how long it is (plus 1) where the method keeps that
+                        string at = Get(te.At, "x16", true);
+                        string slot = Get(te.Slot, "x17", true);
+                        E($"strb wzr, [{at}]");
+                        E($"ldr x9, [{slot}]");
+                        E($"sub x9, {at}, x9");
+                        E("add w9, w9, #1");
+                        var (lb, lo) = Place(te.Length);
+                        Mem("str", "w9", lb, lo, 4);
+                        return true;
+                    }
                     case ResultTextI { Grow: true } rt:
                     {
                         // as the generator's method end: into the caller's slot, which grows
