@@ -12,7 +12,8 @@ namespace Phi.Compiler.CodeGen.Ir
     /// of an index against a big number (and a loop's arithmetic and test against one) reading it
     /// from a register, given it once; unroll: ARM's short inner loops done four times a time round
     /// (IrUnroll); tails: x64's loop tests and when dispatches written again where
-    /// a block jumps to them (IrTails). PHI_OPT_FN=Heap.Free,Map does
+    /// a block jumps to them (IrTails); strides: x64's index arithmetic in a loop kept as a
+    /// running total (IrStrides). PHI_OPT_FN=Heap.Free,Map does
     /// same and hoist only in the methods whose names have one of those in them.
     /// </summary>
     public static class IrOptions

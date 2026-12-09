@@ -1,0 +1,105 @@
+# A loop's index arithmetic kept as a running total (x64's IrStrides), each the same answer as
+# before: a table read down its columns (k * n + j) and along its rows, steps of 1, 3 and -2,
+# values that wrap past an int's greatest and a u32's, a shift and a multiply by a number, a
+# subtraction, u32 and i64 counters, a value a loop makes that's read after it (not kept
+# running), and an index past the end partway down a column, which stops there (caught, its line
+# the read's). (A program: every system gives one answer.)
+
+phi.OptStridesProgram:Program
+{
+	int cells[4096];
+	u32 check: 0;
+
+	while int i: 0; i < 4096; i++;
+		cells:i is (i * 7919) % 1000;
+	;;
+
+	call Table: 64;
+	log 'table: ' check '\n';
+	call Steps;
+	log 'steps: ' check '\n';
+	call Wrapping: 9 6000000007;
+	log 'wrapping: ' check '\n';
+	call Last: 64;
+
+	# past the end partway down a column
+	while int start: 0; start < 3; start++;
+		if call Column: start * 20 throws err
+			log 'caught: ' err '\n';
+		;;
+	;;
+	exit 0;
+
+	# down the columns, and along the rows
+	[Table: int n: 0;]
+		while int j: 0; j < n; j++;
+			int column: 0;
+			while int k: 0; k < n; k++;
+				column++ cells:(k * n + j);
+			;;
+			call Mix: column;
+		;;
+		while int k: 0; k < n; k++;
+			int row: 0;
+			while int j: 0; j < n; j++;
+				row++ cells:(k * n + j) * 3;
+			;;
+			call Mix: row;
+		;;
+	[end]
+
+	# steps of 3 and -2, a shift, a multiply by a number, a subtraction
+	[Steps]
+		int by3: 0;
+		while int k: 1; k < 1300; k++ 3;
+			by3++ cells:((k << 1) + 5) + cells:(k * 3 - 2);
+		;;
+		call Mix: by3;
+		int down: 0;
+		while int k: 2000; k > 0; k-- 2;
+			down++ cells:(4000 - k * 2) - cells:(k * 2 - 1);
+		;;
+		call Mix: down;
+	[end]
+
+	# wrapping: past an int's greatest, and a u32's
+	[Wrapping: u32 nine: 0; i64 big: 0;]
+		int wrapped: 0;
+		while int k: 0; k < 5000; k++;
+			wrapped++ k * 1000003 + 77777;
+		;;
+		call Mix: wrapped;
+		u32 uwrapped: 0;
+		while u32 k: 4294960000; k < 4294967290; k++;
+			uwrapped++ k * nine + 12345;
+		;;
+		call Mix: uwrapped as int;
+		i64 wide: 0;
+		while i64 k: 3000000000; k < 3000100000; k++;
+			wide++ k * big + 11;
+		;;
+		call Mix: (wide & 0x7FFFFFFF) as int;
+	[end]
+
+	# a value made in the loop and read after it
+	[Last: int n: 0;]
+		int last: 0;
+		while int k: 0; k < 50; k++;
+			last is k * n + 9;
+			check is check * 31 + cells:last as u32;
+		;;
+		log 'last: ' last ', ' check '\n';
+	[end]
+
+	[Mix: int value: 0;]
+		check is check * 31 + value as u32;
+	[end]
+
+	[Column: int j: 0;]
+		int total: 0;
+		while int k: 0; k < 70; k++;
+			total++ cells:(k * 64 + j);
+		;;
+		log 'not reached: ' total '\n';
+	[end]
+}

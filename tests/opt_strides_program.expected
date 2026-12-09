@@ -1,0 +1,7 @@
+table: 840365088
+steps: 150416696
+wrapping: 2742865357
+last: 3145, 84627709
+caught: index out of range on line 101 in opt_strides_program.phi
+caught: index out of range on line 101 in opt_strides_program.phi
+caught: index out of range on line 101 in opt_strides_program.phi
