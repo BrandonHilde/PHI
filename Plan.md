@@ -1746,6 +1746,11 @@ the heap every program uses, on every system; the user's to say.
   frees when it next takes the lock (exact once threads have gone); two threads freeing the
   same block at the same moment is no longer always caught (one after the other still is).
   Test: `heap_threads_program`.
+  On x86 (the Linux session's Intel Core Ultra 9 185H, one core, best of 9): OS.ThreadHeap in
+  every new and free sent Heap.Alloc and Heap.Free to the 32-bit generator, which doesn't take
+  it, so lists as a 32-bit program went 0.226 s to 0.304 (and 64-bit 0.233 to 0.253: the call
+  was 3.7% of it). Since 2b6ff49 new and free test Heap.threaded (user.threads sets it) and no
+  more until a thread has started: 32-bit 0.234, 64-bit 0.233.
 
 **Step 7, measured first (2026-12-09): registers aren't where fib's time goes.** fib's code by
 hand on the M1, three ways: its argument also passed in x0 (the store kept), 0.40 s, as before;
