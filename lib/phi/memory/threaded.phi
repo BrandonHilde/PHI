@@ -1,0 +1,8 @@
+# Whether the program has started a thread with user.threads (which says so first): PHI's heap
+# (memory.program_heap) keeps blocks for each thread only from then on, and until then new and
+# free test this and no more. A class of its own, so a heap of a project's own (patterns.md, "A
+# heap of your own") needs nothing but Alloc and Free, with or without threads.
+phi.Threaded:Program
+{
+	bln started: false;
+}

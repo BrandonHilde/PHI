@@ -34,6 +34,8 @@
 # (at most THREAD_KIND bytes of a size: 256 KB, all told, if it used every size), and
 # used_bytes and used_blocks catch up with a thread's news and frees when it next takes the lock.
 
+use memory.threaded;
+
 struct.HeapBlock
 {
 	u32 magic;                  # HEAP_MAGIC while this is a block of the heap
@@ -112,13 +114,6 @@ phi.Heap:Program
 	u32 heap_bin: 0;
 	lock heap_lock;             # one thread at a time in Alloc, Free and LargestFree
 
-	# true once user.threads has started a thread (it says so first): until then new and free
-	# test this and no more, so a program with one thread runs as it did before threads kept
-	# blocks of their own (in 32-bit code, a call and its registers saved on every new and free
-	# made lists 1.22 times slower). A thread started another way uses the heap's way, as all
-	# did before: the lock is right whichever thread takes it.
-	bln threaded: false;
-
 	# the bytes new T[count] asks for: count times the size of a T, or 0xFFFFFFFF (which no heap
 	# has, so new gives 0, as when memory runs out) when that's more than a u32 holds, rather
 	# than its low 32 bits: a block too small for count elements, written past as it's filled
@@ -136,7 +131,9 @@ phi.Heap:Program
 		;;
 		ptr<u8> result: 0;
 		# a thread's own block of the size, without the lock, where the program has more than one
-		if threaded and wanted <= THREAD_MOST
+		# (a test of Threaded.started until then: a call here, on every new, made lists as a 32-bit
+		# program 1.22 times slower, as the 32-bit generator took Alloc in place of the IR's code)
+		if Threaded.started and wanted <= THREAD_MOST
 			result is (ThreadTake: wanted);
 			if result is not 0 return result;
 		;;
@@ -311,7 +308,7 @@ phi.Heap:Program
 	# give back memory from Alloc; freeing 0 does nothing
 	[Free: ptr<u8> address: 0;]
 		if address is 0 return;
-		if threaded
+		if Threaded.started
 			if (ThreadGive: address) return;
 		;;
 		locked heap_lock

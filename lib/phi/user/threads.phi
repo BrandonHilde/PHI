@@ -29,6 +29,7 @@
 # running out becomes. One of less than 4 KB can't start.
 
 use lang.stack;
+use memory.threaded;
 
 phi.Threads:Program
 {
@@ -48,7 +49,7 @@ phi.Threads:Program
 	# (either way, what the thread is given takes the same place, the size of a pointer)
 	[Begin: method<int> work: 0; ptr<u8> value: 0; StackSize size: StackSize.NORMAL;]
 		if (size as u32) < 4096 return -1;
-		Heap.threaded is true;                  # (threads keep blocks of the heap's of their own from now on)
+		Threaded.started is true;               # (threads keep blocks of the heap's of their own from now on)
 		u32 bytes: (size as u32) + GUARD;
 		ptr<u8> stack: new u8[bytes];
 		if stack is 0 return -1;
