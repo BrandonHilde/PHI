@@ -1,0 +1,202 @@
+# A loop's test, and a when's dispatch at a loop's top, written again where a block jumps to it
+# (x64's IrTails), each the same answer as before: a small bytecode interpreter (a when in a
+# while true, each case going round to the next instruction, one jumping back, one returning),
+# an index past the code caught (its line the read's), an if inside a loop whose ways each test the loop again (collatz), a when with cases far apart
+# (tested one by one, not a table) and a default, a loop whose test is of f64s, one of u32s past
+# 2^31 and one of i64s, and a break out of a when. (A program: every system gives one answer.)
+
+phi.OptTailsProgram:Program
+{
+	u32 code[32];
+	i64 stack[16];
+
+	# count to 1000 by 1, adding each to a total: the total is 499500
+	call Put: 0 (Op: 3 0);         # PUSH 0     (the total)
+	call Put: 1 (Op: 3 0);         # PUSH 0     (the counter)
+	call Put: 2 (Op: 0 0);         # DUP 0      (the total)
+	call Put: 3 (Op: 0 1);         # DUP 1      (the counter)
+	call Put: 4 (Op: 2 0);         # ADD
+	call Put: 5 (Op: 1 0);         # SET 0
+	call Put: 6 (Op: 3 1);         # PUSH 1
+	call Put: 7 (Op: 0 1);         # DUP 1
+	call Put: 8 (Op: 2 0);         # ADD
+	call Put: 9 (Op: 1 1);         # SET 1
+	call Put: 10 (Op: 0 1);        # DUP 1
+	call Put: 11 (Op: 3 1000);     # PUSH 1000
+	call Put: 12 (Op: 4 2);        # JLT 2
+	call Put: 13 (Op: 5 0);        # HALT: the total
+	log 'interpreted: ' (Run) '\n';
+	call Put: 11 (Op: 3 7);        # PUSH 7: the total of 0 to 6
+	log 'interpreted again: ' (Run) '\n';
+	call Put: 4 (Op: 9 0);         # an instruction it doesn't know: -1
+	log 'unknown: ' (Run) '\n';
+	call Put: 4 (Op: 2 0);         # ADD again
+	call Put: 12 (Op: 4 40);       # JLT 40: past the code, so its next read stops with an error
+	if call Wild throws err
+		log 'caught: ' err '\n';
+	;;
+
+	int longest: 0;
+	int best_start: 0;
+	while int start: 1; start < 30000; start++;
+		int steps: (Collatz: start);
+		if steps > longest
+			longest is steps;
+			best_start is start;
+		;;
+	;;
+	log 'collatz: ' best_start ' takes ' longest '\n';
+
+	u32 far: 0;
+	while int i: 0; i < 50; i++;
+		far++ (Far: i * 37);
+	;;
+	log 'far apart: ' far '\n';
+
+	f64 x: 1.0;
+	int halvings: 0;
+	while x > 0.001
+		if halvings % 3 is 0
+			x is x * 0.5;
+		;;
+		else
+			x is x * 0.75;
+		;;
+		halvings++;
+	;;
+	log 'halvings: ' halvings '\n';
+
+	u32 big: 4294967000;
+	int ups: 0;
+	while big < 4294967290
+		if (big & 1) is 0
+			big++ 3;
+		;;
+		else
+			big++ 5;
+		;;
+		ups++;
+	;;
+	log 'u32 steps: ' ups ' to ' big '\n';
+
+	i64 wide: -5000000000;
+	int wides: 0;
+	while wide < 5000000000
+		if wides % 2 is 0
+			wide++ 700000000;
+		;;
+		else
+			wide++ 300000000;
+		;;
+		wides++;
+	;;
+	log 'i64 steps: ' wides ' to ' wide '\n';
+
+	int seen: 0;
+	while true
+		when seen % 4
+			is 0
+				seen++ 3;
+			;;
+			is 1
+				seen++ 2;
+			;;
+			is 2
+				seen++ 5;
+			;;
+			is 3
+				seen++ 1;
+			;;
+		;;
+		if seen > 100 break;
+	;;
+	log 'when, then out: ' seen '\n';
+	exit 0;
+
+	[Op: u32 op: 0; u32 arg: 0; : u32]
+	[end: op | (arg << 8)]
+
+	[Wild]
+		i64 total: (Run);
+		log 'not reached: ' total '\n';
+	[end]
+
+	[Put: int place: 0; u32 ins: 0;]
+		code:place is ins;
+	[end]
+
+	[Run: : i64]
+		int pc: 0;
+		int sp: 0;
+		while true
+			u32 ins: code:pc;
+			pc++;
+			when ins & 0xFF
+				is 0
+					stack:sp is stack:(ins >> 8);
+					sp++;
+				;;
+				is 1
+					sp--;
+					stack:(ins >> 8) is stack:sp;
+				;;
+				is 2
+					sp--;
+					stack:(sp - 1) is stack:(sp - 1) + stack:sp;
+				;;
+				is 3
+					stack:sp is (ins >> 8) as i64;
+					sp++;
+				;;
+				is 4
+					sp-- 2;
+					if stack:sp < stack:(sp + 1)
+						pc is (ins >> 8) as int;
+					;;
+				;;
+				is 5
+					return stack:0;
+				;;
+				else
+					return -1;
+				;;
+			;;
+		;;
+	[end: 0]
+
+	[Collatz: int start: 0;]
+		i64 n: start;
+		int steps: 0;
+		while n is not 1
+			if (n & 1) is 0
+				n is n >> 1;
+			;;
+			else
+				n is n * 3 + 1;
+			;;
+			steps++;
+		;;
+	[end: steps]
+
+	[Far: int value: 0; : u32]
+		u32 total: 0;
+		int v: value;
+		while v > 0
+			when v % 1000
+				is 1
+					total++ 11;
+				;;
+				is 300
+					total++ 300;
+				;;
+				is 999
+					total++ 7;
+				;;
+				else
+					total++ 1;
+				;;
+			;;
+			v-- 13;
+		;;
+	[end: total]
+}

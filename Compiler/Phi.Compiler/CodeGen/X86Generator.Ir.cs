@@ -51,6 +51,8 @@ namespace Phi.Compiler.CodeGen
                 return true;
             }
             IrPeephole.Run(fn, x32, optimise: !x32, reuseLoads: !program.Volatiles, hoistMost: 2);
+            // (a loop's test, or a when's dispatch, written again at the end of each block that jumps to it)
+            if (!x32) IrTails.Run(fn);
             if (x32 && Fits32(fn, sse: Host.IsLinux() || Host.IsWindows()) is string not32)
             {
                 if (IrTrace > 0) Console.Error.WriteLine($"ir: not {m.Name}: in 32-bit code, {not32}");

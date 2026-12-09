@@ -1,0 +1,10 @@
+interpreted: 499500
+interpreted again: 21
+unknown: -1
+caught: index out of range on line 132 in opt_tails_program.phi
+collatz: 26623 takes 307
+far apart: 4767
+halvings: 16
+u32 steps: 73 to 4294967291
+i64 steps: 20 to 5000000000
+when, then out: 103
