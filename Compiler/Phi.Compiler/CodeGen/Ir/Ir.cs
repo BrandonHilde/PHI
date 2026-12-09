@@ -325,11 +325,11 @@ namespace Phi.Compiler.CodeGen.Ir
         public bool Unsigned { get; init; }
     }
 
-    /// <summary>A text built in one go ends at At: its zero written, and how long it is kept (at Length, plus 1).</summary>
+    /// <summary>A text built in one go ends at At: its zero written, and how long it is kept (at Length, plus 1) when it's a str that grows (Slot; null for one with a size).</summary>
     public sealed class TextEndI : Instr
     {
         public VReg At { get; init; } = null!;
-        public VReg Slot { get; init; } = null!;
+        public VReg? Slot { get; init; }
         public string Length { get; init; } = "";
     }
 

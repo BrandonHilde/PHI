@@ -184,8 +184,9 @@ namespace Phi.Compiler.CodeGen.A64
                     {
                         // its zero, and how long it is (plus 1) where the method keeps that
                         string at = Get(te.At, "x16", true);
-                        string slot = Get(te.Slot, "x17", true);
                         E($"strb wzr, [{at}]");
+                        if (te.Slot == null) return true;
+                        string slot = Get(te.Slot, "x17", true);
                         E($"ldr x9, [{slot}]");
                         E($"sub x9, {at}, x9");
                         E("add w9, w9, #1");

@@ -55,7 +55,22 @@ phi.TextDeclaredProgram:Program
 			log joined ' (' joined.len ')\n';
 			joined++ ' ' sized;
 			log joined ' (' joined.len ')\n';
+			# (a str with a size: in one go when the most fits, a value at a time when it may not)
+			sized++ '!' t;
+			log sized ' (' sized.len ')\n';
+			str tiny: [8];
+			tiny is 'ab' t 'cd';
+			log tiny ' (' tiny.len ')\n';
 		;;
+		if call TooLong throws err
+			log 'caught: ' err '\n';
+		;;
+	[end]
+
+	[TooLong]
+		str tiny: [8];
+		tiny is 'abcdef' 123456;
+		log 'not reached: ' tiny '\n';
 	[end]
 
 	[Word: int n: 0; : str]

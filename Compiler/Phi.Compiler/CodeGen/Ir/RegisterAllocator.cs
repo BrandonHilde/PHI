@@ -223,7 +223,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     break;
                 case TextEndI te:
                     yield return te.At;
-                    yield return te.Slot;
+                    if (te.Slot != null) yield return te.Slot;
                     break;
                 case NumberTextI nt: if (nt.Value.Reg != null) yield return nt.Value.Reg; break;
                 case AddrOfI ao: yield return ao.Of; break;

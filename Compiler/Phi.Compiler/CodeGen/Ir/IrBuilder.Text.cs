@@ -199,12 +199,31 @@ namespace Phi.Compiler.CodeGen.Ir
         bool BuildInOneGo(Expr target, List<Expr> parts, bool append)
         {
             if (!arm || textMayCut || parts.Count < 2) return false;
-            if (target is not NameExpr { Symbol: VariableSymbol v } || !growingTexts.ContainsKey(v) || !textLengths.TryGetValue(v, out string? length)) return false;
-            int most = 0;
-            var named = new List<Expr>();       // (the strs by name among them)
+            if (target is not NameExpr { Symbol: VariableSymbol v }) return false;
+            if (!growingTexts.ContainsKey(v) || !textLengths.TryGetValue(v, out string? length))
+                return BuildFixedInOneGo(target, v, parts, append);
+            if (!InOneGo(parts, v, out int most, out List<Expr> named)) return false;
+            var (texts, more) = Measured(named);
+            VReg slot = SlotOf(target);
+            VReg at = fn.NewAddress();
+            Emit(new TextReserveI { Dst = at, Slot = slot, Length = length, Most = most, More = more, Append = append, Held = HeldStores() });
+            at = WriteInOneGo(parts, texts, at);
+            Emit(new TextEndI { At = at, Slot = slot, Length = length });
+            return true;
+        }
+
+        /// <summary>
+        /// Whether a text's values can be written in one go (BuildInOneGo): texts written in the
+        /// program (128 bytes at most), whole numbers of 32 bits or less, and other strs by name
+        /// (named); none calling, none naming v. most: the bytes the first two can take.
+        /// </summary>
+        bool InOneGo(List<Expr> parts, VariableSymbol v, out int most, out List<Expr> named)
+        {
+            most = 0;
+            named = new List<Expr>();
             foreach (Expr part in parts)
             {
-                if (SyntaxWalker.Nodes(part).Any(n => n is CallExpr || n is NameExpr { Call: not null } || n is NameExpr { Symbol: VariableSymbol named } && named == v)) return false;
+                if (SyntaxWalker.Nodes(part).Any(n => n is CallExpr || n is NameExpr { Call: not null } || n is NameExpr { Symbol: VariableSymbol same } && same == v)) return false;
                 PhiType t = Real(part);
                 if (part is StringExpr literal && t.IsString && !t.IsArray)
                 {
@@ -217,7 +236,12 @@ namespace Phi.Compiler.CodeGen.Ir
                     most += 11;         // (-2147483648)
                 else return false;
             }
-            // (the strs first: where each is and how long, what they come to added to the room)
+            return true;
+        }
+
+        /// <summary>The strs among the values, first: where each is and how long; what they come to (null for none).</summary>
+        (Dictionary<Expr, (VReg At, VReg Count)> Texts, VReg? More) Measured(List<Expr> named)
+        {
             var texts = new Dictionary<Expr, (VReg At, VReg Count)>();
             VReg? more = null;
             foreach (Expr part in named)
@@ -235,9 +259,12 @@ namespace Phi.Compiler.CodeGen.Ir
                     more = sum;
                 }
             }
-            VReg slot = SlotOf(target);
-            VReg at = fn.NewAddress();
-            Emit(new TextReserveI { Dst = at, Slot = slot, Length = length, Most = most, More = more, Append = append, Held = HeldStores() });
+            return (texts, more);
+        }
+
+        /// <summary>Each value written from at, where the one before ended: where the last ends.</summary>
+        VReg WriteInOneGo(List<Expr> parts, Dictionary<Expr, (VReg At, VReg Count)> texts, VReg at)
+        {
             foreach (Expr part in parts)
             {
                 if (part is StringExpr literal)
@@ -265,7 +292,54 @@ namespace Phi.Compiler.CodeGen.Ir
                 Emit(new TextIntI { Dst = end, At = at, Value = value, Unsigned = t.IsUnsigned32 });
                 at = end;
             }
-            Emit(new TextEndI { At = at, Slot = slot, Length = length });
+            return at;
+        }
+
+        /// <summary>
+        /// (ARM) BuildInOneGo for a str with a size: when the most its values can take (and what's
+        /// there, when added to) fits its room, they're written in one go; when it may not, a value
+        /// at a time as before, which stops with the text's error where one doesn't fit, as now.
+        /// </summary>
+        bool BuildFixedInOneGo(Expr target, VariableSymbol v, List<Expr> parts, bool append)
+        {
+            if (CanSlot(target) || !CanFix(target) || !InOneGo(parts, v, out int most, out List<Expr> named)) return false;
+            if (FixedPlace(target) is not (VReg dst, int room)) return false;
+            var (texts, more) = Measured(named);
+            // (where the values start: after what's there, or at its start)
+            VReg need = fn.NewValue(false);
+            VReg? had = null;
+            if (append)
+            {
+                had = fn.NewValue(false);
+                Emit(new TextI { Op = TextOp.Length, Dst = had, A = dst });
+                Emit(new BinI { Op = BinOp.Add, Dst = need, A = had, B = Opnd.Const(most + 1) });
+            }
+            else Emit(new ConstI { Dst = need, Value = most + 1 });
+            if (more != null)
+            {
+                VReg sum = fn.NewValue(false);
+                Emit(new BinI { Op = BinOp.Add, Dst = sum, A = need, B = more });
+                need = sum;
+            }
+            Block fast = fn.NewBlock(), slow = fn.NewBlock(), done = fn.NewBlock();
+            current.End = new BranchT { Cond = Cond.LeU, A = need, B = Opnd.Const(room), Then = fast, Else = slow };
+            Enter(fast);
+            VReg at = dst;
+            if (had != null)
+            {
+                VReg wideStart = fn.NewAddress();
+                Emit(new ExtendI { Dst = wideStart, Src = had, Signed = false });
+                VReg from = fn.NewAddress();
+                Emit(new BinI { Op = BinOp.Add, Dst = from, A = dst, B = wideStart });
+                at = from;
+            }
+            at = WriteInOneGo(parts, texts, at);
+            Emit(new TextEndI { At = at });
+            current.End = new JumpT { Target = done };
+            Enter(slow);
+            for (int k = 0; k < parts.Count; k++) PutPart(parts[k], append || k > 0, (dst, room), null);
+            current.End = new JumpT { Target = done };
+            Enter(done);
             return true;
         }
 
