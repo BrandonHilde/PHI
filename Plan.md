@@ -1654,6 +1654,31 @@ same output, and the same time (each was a well-predicted branch beside other wo
 the compiler before), `ProvedIndexTests` (11). Not yet: adjacent checks (pack's 12 stores at
 `pos` to `pos + 11`, a parameter's range), an array parameter's `.len`, ranges after an `if`.
 
+**Text built straight into its str (2026-12-08):** a declaration's (or `is`'s) text put in one value
+at a time, not built aside and copied, its length kept: relay's text part 1.40 times faster.
+
+### The optimisation plan
+
+Written at the user's ask, 2026-12-08 ("write a plan for optimization. Then start with the options
+that have the fewest downsides"), from `phi compare` (PHI's time over clang -O2's: 1.14 all told;
+over C#'s: 0.73) and relay (1.80 times the hand-written assembly's). In order of how few downsides
+each has, the first done first. Every step the same way: measured before and after (relay,
+`phi compare --runs 10`, QEMU's counts), the program's output the same as with the compiler
+before (its tests, a test of its own, the fuzzers), on every system; one commit each.
+
+| # | What | Where it shows | Downsides |
+|---|---|---|---|
+| 1 | **Text built in one go**: a text's length worked out at most, room made once, each value written in place (numbers written there, not each by a call) | strings (C# 1.86 times faster), relay's text (the assembly 2.19 times) | next to none: the text is the same; each write still checks its room, so a bound too small is slower, never wrong; the bound capped |
+| 2 | **The code generator's small things** (step 3 above): a byte stored without narrowing it first, `y * 64` as a shift, `* 24` as an add and a shift, a constant or a limit made once for a loop, a class's variable written three times in a block stored once, the library's CRC-32 on ARM's `crc32` instructions | most rows a little; crc | few: each a rule of its own, checked against the compiler before |
+| 3 | **Small inner loops unrolled** (2 to 4 times) on ARM, loads and stores paired (`ldp`/`stp`) | pixels (clang 1.62 times faster), crc, sieve, sort, relay's unpack | a bigger program (so only short inner loops, only where it's measured faster); the iterations left over need their own tail; an index error must stop where it does now, with the steps before it made (easy where the checks are proved, else not unrolled) |
+| 4 | **Why interp's class variables stay in memory** (`pc`, `sp`, `bp`), then kept in registers through the loop where the rules allow (written back before every call, lock and throw; never a `volatile` one) | interp (clang 1.40 times faster, C# 1.50) | another thread or an interrupt handler would see a change late: the rules must be right, and a mistake shows only with threads. Looked into first, built only if it's sound |
+| 5 | **Map lookups: a few bits of each key's hash beside its index**, so a key that isn't there, and most collisions, are told without reading the entries | maps (clang 1.86 times faster; PHI already 2.2 times faster than C#) | a little more memory an entry; the map's order kept (it's insertion order, as C#'s) |
+| 6 | **The heap: blocks of a few sizes kept ready** (size classes), measured on its own first | lists (C# 1.78 times faster) | more memory held back; every program uses the heap, so it's tested hardest of all (the checking heap, the fuzzers, PHI OS) |
+| 7 | **Arguments in registers** for PHI's own methods | fib (clang 1.38 times faster), sort, every call | a change of calling convention (`.philib` files rebuilt, assembly blocks that read arguments change); arguments aren't in the frame when a program stops; the most work and the most risk. After 1.2 (in Later), unless the user says otherwise |
+
+Not done at all: a multiply and an add fused into one instruction (clang's way in mandelbrot),
+as it changes a float's last digits; PHI and C# keep them apart.
+
 ## Later
 
 These come after the basics work:
