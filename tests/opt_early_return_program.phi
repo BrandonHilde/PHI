@@ -1,0 +1,112 @@
+# A method that may return at once (if n < 2 return n) makes its frame only where the rest
+# begins, when the way that returns needs nothing of it (ARM): what it reads there, its
+# arguments wherever they are, a class's variable, 64-bit numbers and addresses, comes out as
+# it did; the rest of it, past the frame, too; and one that calls itself without end still runs
+# out of stack, an error to catch.
+struct.Node
+{
+	int value;
+	ptr<Node> left;
+	ptr<Node> right;
+}
+
+phi.OptEarlyReturnProgram:Program
+{
+	u32 said: 0;
+	int limit: 0;
+	ptr<Node> nodes: new Node[15];
+
+	log 'fib: ' (Fib: 25) ' ' (Fib: 1) ' ' (Fib: 0) '\n';
+	log 'sum: ' (Sum: 1000) ', wide: ' (WideSum: 10000) '\n';
+	log 'product: ' (Product: 20) ', wraps: ' (Product: 40) '\n';
+	log 'bits: ' (Ands: 10) ' ' (Ors: 10) ' ' (Xors: 1000) '\n';
+
+	# a tree of 15 nodes, added up down its left and right
+	while int i: 0; i < 15; i++;
+		nodes:i.value is i + 1;
+		if 2 * i + 1 < 15
+			nodes:i.left is addr nodes:(2 * i + 1);
+			nodes:i.right is addr nodes:(2 * i + 2);
+		;;
+	;;
+	log 'tree: ' (Tree: addr nodes:0) '\n';
+
+	# each round says which it is: the calls it makes come in the order they did
+	log 'order: ' (Order: 4) ', said ' said '\n';
+	log 'from 0: ' (Fresh: 3) '\n';
+
+	log 'third: ' (Third: 1 2 3) ' ' (Third: 0 2 3) ', wide: ' (Wide: 5000000000) ' ' (Wide: 1) '\n';
+	limit is 7;
+	log 'class: ' (Under: 3) ' ' (Under: 9) '\n';
+
+	if call Runaway: 1 throws err
+		log 'runaway: ' (err.kind is ErrorKind.STACK) '\n';
+	;;
+	free nodes;
+
+	[Fib: int n: 0;]
+		if n < 2 return n;
+	[end: (Fib: n - 1) + (Fib: n - 2)]
+
+	[Sum: int n: 0;]
+		if n is 0 return 0;
+	[end: n + (Sum: n - 1)]
+
+	[WideSum: i64 n: 0; : i64]
+		if n is 0 return 0;
+	[end: (WideSum: n - 1) + n]
+
+	[Product: u32 n: 0; : u32]
+		if n < 2 return 1;
+	[end: n * (Product: n - 1)]
+
+	[Ands: int n: 0;]
+		if n is 0 return -1;
+	[end: (Ands: n - 1) & ~(1 << n)]
+
+	[Ors: int n: 0;]
+		if n is 0 return 1;
+	[end: (1 << n) | (Ors: n - 1)]
+
+	[Xors: int n: 0;]
+		if n is 0 return 0;
+	[end: (Xors: n - 1) ^ (n * 40503)]
+
+	[Tree: ptr<Node> node: 0;]
+		if node is 0 return 0;
+	[end: node.value + (Tree: node.left) + (Tree: node.right)]
+
+	[Order: int n: 0;]
+		if n is 0 return 0;
+	[end: (Say: n) + (Order: n - 1)]
+
+	[Say: int n: 0;]
+		said is said * 10 + (n as u32);
+	[end: n]
+
+	# what's read before it's set starts at 0 each time it's called
+	[Fresh: int n: 0;]
+		int seen;
+		if n is 0 return 0;
+		if n % 2 is 0
+			seen is 100;
+		;;
+		int was: seen;
+	[end: was + (Fresh: n - 1)]
+
+	[Third: int a: 0; int b: 0; int c: 0;]
+		if a is 0 return c;
+	[end: a + b + c + (Third: a - 1 b c)]
+
+	[Wide: i64 n: 0; : i64]
+		if n > 1000 return n * 3;
+	[end: (Wide: n * 10) + 1]
+
+	[Under: int n: 0;]
+		if n < limit return n + limit;
+	[end: (Under: n - 1) * 2]
+
+	[Runaway: int n: 0;]
+		if n is 0 return 0;
+	[end: (Runaway: n + 1) + 1]
+}

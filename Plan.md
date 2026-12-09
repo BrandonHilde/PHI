@@ -1754,14 +1754,23 @@ in x0 only, no store, 0.41; as it was but with the frame made only past `if n < 
 measuring, so a calling convention changed, every `.philib` built again and old ones refused,
 would buy nothing here; it isn't built. clang's fib (0.29) is quicker for another reason: it
 makes `(fib: n - 1) + (fib: n - 2)` a loop with a running total, calling itself half as often.
-So step 7 became the two that measured faster:
-- *A method's frame made only where it's needed:* a method that may return at once (fib's
-  `if n < 2 return n`) whose first block and the block that returns need nothing of the frame
-  (no call, nothing that can stop with an error, every value in a register) makes it where the
-  rest begins, as clang's do: the early way out is a compare, a branch and `ret` (ARM).
-- *A sum with a call of itself, a loop* (IrAccumulate, ARM and x64): clang's tail recursion with
-  an accumulator, for whole numbers with + * & | ^. A method that calls itself without end
-  still runs out of stack, as PHI promises: every 1024 times round, the call is made for real.
+So step 7 became what measured faster:
+- *Built: a method's frame made only where it's needed* (ARM, A64Generator's Frameless): a method
+  that may return at once (fib's `if n < 2 return n`) whose first block and the block that
+  returns need nothing of the frame (no call, nothing that can stop with an error, every value
+  in a register, no --debug) makes it where the rest begins, as clang's do; the early way out is
+  a load of its argument, a compare, a branch and `ret`. fib 0.40 s to 0.34 (1.18 times faster;
+  clang -O2 0.29). Test: `opt_early_return_program` (the same output as the compiler before).
+- *Tried, not built: clang's running total.* `[end: (Fib: n - 1) + (Fib: n - 2)]` made a loop
+  that adds Fib: n - 1 to a total and goes round with n - 2 (a pass of its own, for + * & | ^,
+  making the call for real every 1024 times round so a method that never stops calling itself
+  still runs out of stack): 0.37 s against 0.34 without it. It halves the calls but makes each
+  one dearer (four kept registers to save, and no frameless way out); tightened by hand, 0.36,
+  and 0.33 only with the argument in a register as well. Not worth a pass.
+- *Arguments in registers on x86:* not measured, as nothing here times x86 code (Lima's Linux
+  is ARM; the Windows VM's x86 is emulated). Chips from AMD's Zen 2 and Intel's recent ones pass
+  a stored value to its load as the M1 does; older ones (Skylake) take 4 to 5 cycles, so it may
+  pay there. In Later, to be timed on a real x86 machine first.
 
 Not done at all: a multiply and an add fused into one instruction (clang's way in mandelbrot),
 as it changes a float's last digits; PHI and C# keep them apart.
@@ -1807,8 +1816,8 @@ These come after the basics work:
 - **Faster code, after 1.2** (from the relay evaluation, `bench/relay/NOTES.md`): a value a loop
   reads but doesn't change read once before it (C# does; a loop waiting on another thread's
   variable is why it's held back: start with reads the loop's own test doesn't use, or settle
-  a `volatile`). (PHI's own methods taking their arguments in registers moved into 1.2's
-  optimisation plan as its step 7, at the user's say, 2026-12-09.)
+  a `volatile`). PHI's own methods taking their arguments in registers on x86, only once timed
+  on a real x86 machine (step 7 of 1.2's optimisation plan measured no gain on the M1).
 
 - **Overflow caught as the program runs** (proposed 2026-12-07, the user agreeing it comes after
   1.2): a whole-number sum, difference or product that its type can't hold (`u - 5` for a `u32`
