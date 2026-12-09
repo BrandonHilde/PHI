@@ -302,6 +302,8 @@ namespace Phi.Compiler.CodeGen.Ir
         public int RoomOffset { get; init; } = 8;
         public string Length { get; init; } = "";
         public int Most { get; init; }
+        /// <summary>A count added to Most as it runs (the lengths of the strs among the values), or null.</summary>
+        public VReg? More { get; init; }
         public bool Append { get; init; }
         public List<StoreI> Held { get; init; } = new();
     }

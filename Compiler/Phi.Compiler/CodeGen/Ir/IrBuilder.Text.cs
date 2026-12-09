@@ -192,7 +192,8 @@ namespace Phi.Compiler.CodeGen.Ir
         /// in the program copied as it is, a whole number written out there), and its zero and
         /// length after them: one call to make room, not one a value that makes room, copies and
         /// measures each time. Only for values that are texts written in the program (128 bytes at
-        /// most) and whole numbers of 32 bits or less that call nothing and don't name the str, and
+        /// most), whole numbers of 32 bits or less, and other strs by name (measured first: their
+        /// lengths added to the room wanted, their bytes copied), that call nothing and don't name the str, and
         /// not where a text that doesn't fit is to be cut (textMayCut). False: built a value at a time.
         /// </summary>
         bool BuildInOneGo(Expr target, List<Expr> parts, bool append)
@@ -200,6 +201,7 @@ namespace Phi.Compiler.CodeGen.Ir
             if (!arm || textMayCut || parts.Count < 2) return false;
             if (target is not NameExpr { Symbol: VariableSymbol v } || !growingTexts.ContainsKey(v) || !textLengths.TryGetValue(v, out string? length)) return false;
             int most = 0;
+            var named = new List<Expr>();       // (the strs by name among them)
             foreach (Expr part in parts)
             {
                 if (SyntaxWalker.Nodes(part).Any(n => n is CallExpr || n is NameExpr { Call: not null } || n is NameExpr { Symbol: VariableSymbol named } && named == v)) return false;
@@ -210,13 +212,32 @@ namespace Phi.Compiler.CodeGen.Ir
                     if (bytes > 128) return false;
                     most += bytes;
                 }
+                else if (part is NameExpr { Call: null, Symbol: VariableSymbol { } } && t.IsString && !t.IsArray && CanText(part)) named.Add(part);
                 else if (t.IsNumeric && !t.IsPointer && !t.IsArray && !t.IsString && !t.IsTextPointer && !t.IsWide && !IsF(t) && !t.IsChar && Supported(t))
                     most += 11;         // (-2147483648)
                 else return false;
             }
+            // (the strs first: where each is and how long, what they come to added to the room)
+            var texts = new Dictionary<Expr, (VReg At, VReg Count)>();
+            VReg? more = null;
+            foreach (Expr part in named)
+            {
+                VReg where = (VReg)TextValue(part).Reg!;
+                VReg count = TextLength(part);
+                VReg wide = fn.NewAddress();
+                Emit(new ExtendI { Dst = wide, Src = count, Signed = false });
+                texts[part] = (where, wide);
+                if (more == null) more = count;
+                else
+                {
+                    VReg sum = fn.NewValue(false);
+                    Emit(new BinI { Op = BinOp.Add, Dst = sum, A = more, B = count });
+                    more = sum;
+                }
+            }
             VReg slot = SlotOf(target);
             VReg at = fn.NewAddress();
-            Emit(new TextReserveI { Dst = at, Slot = slot, Length = length, Most = most, Append = append, Held = HeldStores() });
+            Emit(new TextReserveI { Dst = at, Slot = slot, Length = length, Most = most, More = more, Append = append, Held = HeldStores() });
             foreach (Expr part in parts)
             {
                 if (part is StringExpr literal)
@@ -227,6 +248,14 @@ namespace Phi.Compiler.CodeGen.Ir
                     Emit(new TextBytesI { At = at, Src = src, Count = bytes });
                     VReg after = fn.NewAddress();
                     Emit(new BinI { Op = BinOp.Add, Dst = after, A = at, B = Opnd.Const(bytes) });
+                    at = after;
+                    continue;
+                }
+                if (texts.TryGetValue(part, out var text))
+                {
+                    Emit(new CopyBytesI { Dst = at, Src = text.At, Count = text.Count });
+                    VReg after = fn.NewAddress();
+                    Emit(new BinI { Op = BinOp.Add, Dst = after, A = at, B = text.Count });
                     at = after;
                     continue;
                 }

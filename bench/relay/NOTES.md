@@ -251,3 +251,7 @@ each made room, copied or wrote, and measured. relay's text part 1.69 times fast
 35.9), the whole program 1.04 times (571.7 to 547.6); the text part is now 1.30 times the
 assembly's time. Not for a value that's a str of unknown length, a str with a size (`str line:
 [80]`), an i64 or a float: `phi compare`'s strings builds those, so it's as it was.
+Since then (the same day): a str by name among the values too (`all++ line ';'`): measured first,
+what they come to added to the room made, their bytes copied there. `phi compare`'s strings 1.06
+times faster (0.530 s to 0.500, best of 10); a str with a size (`str line: [80]`) is still built
+a value at a time.

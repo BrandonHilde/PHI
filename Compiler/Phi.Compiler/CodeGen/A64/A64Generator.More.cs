@@ -142,6 +142,7 @@ namespace Phi.Compiler.CodeGen.A64
                         E($"add x1, x0, #{tr.RoomOffset}");
                         PlaceAddress("x2", tr.Length);
                         MovImm("x3", tr.Most, false);
+                        if (tr.More != null) E($"add w3, w3, {Get(tr.More, "x9", false)}");
                         MovImm("x4", tr.Append ? 1 : 0, false);
                         E("bl phi_text_reserve");
                         E($"cbz x0, {TextError(tr.Held)}");

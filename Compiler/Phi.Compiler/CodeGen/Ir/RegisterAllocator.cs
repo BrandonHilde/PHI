@@ -210,6 +210,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     break;
                 case TextReserveI tr:
                     yield return tr.Slot;
+                    if (tr.More != null) yield return tr.More;
                     foreach (StoreI h in tr.Held) if (h.Src.Reg != null) yield return h.Src.Reg;
                     break;
                 case TextBytesI tb:
