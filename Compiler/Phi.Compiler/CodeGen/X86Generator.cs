@@ -4086,6 +4086,7 @@ namespace Phi.Compiler.CodeGen
         /// <summary>True when the element's index is a counter its loop keeps below the array's length.</summary>
         bool ProvedInRange(IndexExpr ix)
         {
+            if (ix.Proved) return true;
             if (ix.Index is not NameExpr { Call: null, Symbol: VariableSymbol i }) return false;
             for (int k = inRange.Count - 1; k >= 0; k--)
             {
@@ -5080,7 +5081,7 @@ namespace Phi.Compiler.CodeGen
             if (ix.Target is NameExpr { Symbol: VariableSymbol { Grows: true } text })
             {
                 EmitExpr(ix.Index);
-                if (unsafeDepth == 0)
+                if (unsafeDepth == 0 && !ix.Proved)
                 {
                     Emit($"mov edx, [{text.Label} + {RoomAt}]");
                     Emit($"and edx, {RoomMask}      ; its room");

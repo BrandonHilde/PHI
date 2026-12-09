@@ -1638,6 +1638,22 @@ Each measured three ways (relay, `phi compare` against C and C#, QEMU's counts) 
 every system. Not in 1.2 (in Later): reads a loop doesn't change taken before it, and arguments
 in registers.
 
+**Step 1, done (2026-12-08):** relay's text part is building its lines (60 ms of its 86), not
+hashing them (24 ms, as C): ten `phi_grow_store` calls a line, the line copied from a temporary
+into `line`, and its length lost in the copy and measured again (`bench/relay/NOTES.md`). The
+hash loop's extra instructions cost next to nothing on the M1, beside the multiply each byte waits
+for. So the text part's next step is building text, not its loop.
+
+**Step 2, the first part done (2026-12-08):** `IndexExpr.Proved`, set by the binder, honoured by
+both generators: an index whose every value `ValueRange` puts inside the limit (a counted loop's
+counter, a mask, a shift, a remainder that fit; arithmetic that may wrap falls back to its whole
+type), and a str's character at a counter its loop keeps below the str's length (`BelowLength`: the
+method's own str, the body only reading and writing its characters). relay: 21 checks fewer, the
+same output, and the same time (each was a well-predicted branch beside other work). Tests:
+`opt_proved_program` (proved and still-checked cases, each error on its own line; the same output as
+the compiler before), `ProvedIndexTests` (11). Not yet: adjacent checks (pack's 12 stores at
+`pos` to `pos + 11`, a parameter's range), an array parameter's `.len`, ranges after an `if`.
+
 ## Later
 
 These come after the basics work:

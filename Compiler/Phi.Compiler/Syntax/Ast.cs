@@ -1063,6 +1063,13 @@ namespace Phi.Compiler.Syntax
         /// <summary>Set by the binder when the index must be checked against this many elements.</summary>
         public int? CheckLimit { get; set; }
 
+        /// <summary>
+        /// Set by the binder when every value the index can have is in range (0 up to CheckLimit),
+        /// as C#'s JIT leaves a check out only where it proves it can't fail: a counter of a loop
+        /// that stops below the limit, a mask or a shift that fits. The check isn't made.
+        /// </summary>
+        public bool Proved { get; set; }
+
         /// <summary>Written in parentheses, (table:i): for a method that takes nothing that reads as a call, which an element isn't.</summary>
         public bool InParens { get; set; }
     }

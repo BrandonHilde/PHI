@@ -765,6 +765,18 @@ namespace Phi.Compiler.CodeGen.Ir
                     // its value (or no text): each time the declaration runs; the room it has stays
                     Need(gd.Values.Count <= 1 && gd.TextSize == null, "a str given more than one value where it's declared");
                     Mark(gd);
+                    // (a text built where it's declared, str line: ('tick ' t ...): its values put in
+                    // the str one by one, as BuildInline puts them in a slot of its own, so it isn't
+                    // built aside and copied, and how long it is stays known; not when a value names it)
+                    if (gd.Values.Count == 1 && gd.Values[0] is TextExpr joined && joined.Parts.Count > 0
+                        && textLengths.TryGetValue(grown, out string? keptLength)
+                        && !SyntaxWalker.Nodes(joined).Any(n => n is NameExpr { Symbol: VariableSymbol named } && named == grown))
+                    {
+                        Emit(new StoreI { Place = keptLength, Src = Opnd.Const(0), Kind = MemKind.D32 });
+                        var declared = new NameExpr { Name = grown.Name, Symbol = grown, Type = grown.Type };
+                        for (int k = 0; k < joined.Parts.Count; k++) PutText(declared, joined.Parts[k], append: k > 0);
+                        return;
+                    }
                     PutText(new NameExpr { Name = grown.Name, Symbol = grown, Type = grown.Type },
                             gd.Values.Count == 1 ? gd.Values[0] : new StringExpr { Value = "", Type = PhiType.Str, Span = gd.Span }, append: false);
                     // (how long it is isn't known yet: it's measured the first time it's added to)
@@ -1738,7 +1750,7 @@ namespace Phi.Compiler.CodeGen.Ir
             }
             else
             {
-                if (e.CheckLimit is int limit && !(index.IsImm && index.Imm >= 0 && index.Imm < limit) && !MaskedBelow(e.Index, limit))
+                if (e.CheckLimit is int limit && !e.Proved && !(index.IsImm && index.Imm >= 0 && index.Imm < limit) && !MaskedBelow(e.Index, limit))
                 {
                     VReg checkedIndex = InReg(index, Addr);
                     Emit(new CheckI { Index = checkedIndex, Limit = limit, At = e, Held = HeldStores() });
@@ -2551,7 +2563,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 if (index.IsImm && (index.Imm * scale < int.MinValue || index.Imm * scale > int.MaxValue)) index = InReg(index, Addr);
                 return (filled, index, scale);
             }
-            if (e.CheckLimit is int limit && !(index.IsImm && index.Imm >= 0 && index.Imm < limit) && !MaskedBelow(e.Index, limit))
+            if (e.CheckLimit is int limit && !e.Proved && !(index.IsImm && index.Imm >= 0 && index.Imm < limit) && !MaskedBelow(e.Index, limit))
             {
                 VReg checkedIndex = InReg(index, Addr);
                 Emit(new CheckI { Index = checkedIndex, Limit = limit, At = e, Held = HeldStores() });
@@ -2639,7 +2651,7 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 Opnd grownIndex = InReg(Convert(Value(c.Index), it, IndexType(it.IsSigned)), Addr);
                 VReg slot = SlotOf(c.Target);
-                if (unsafeDepth == 0)
+                if (unsafeDepth == 0 && !c.Proved)
                 {
                     VReg room = LoadAt(slot, PhiType.AddressSize, PhiType.U32);
                     VReg masked = fn.NewValue(false), limit = fn.NewAddress();
@@ -2650,7 +2662,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 return (LoadAt(slot, 0, PhiType.PointerTo(PhiType.U8)), grownIndex);
             }
             Opnd index = Convert(Value(c.Index), it, IndexType(it.IsSigned));
-            if (c.CheckLimit is int limitBytes && !(index.IsImm && index.Imm >= 0 && index.Imm < limitBytes))
+            if (c.CheckLimit is int limitBytes && !c.Proved && !(index.IsImm && index.Imm >= 0 && index.Imm < limitBytes))
             {
                 VReg checkedIndex = InReg(index, Addr);
                 Emit(new CheckI { Index = checkedIndex, Limit = limitBytes, At = c, Held = HeldStores() });

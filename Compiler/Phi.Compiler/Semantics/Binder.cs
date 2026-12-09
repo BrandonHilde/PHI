@@ -3974,7 +3974,10 @@ namespace Phi.Compiler.Semantics
                     loopDepth++;
                     var counted = CountedRange(loop);
                     if (counted != null) counterRanges.Add(counted.Value);
+                    VariableSymbol? measured = counted is var (counter, least, _) && least >= 0 ? BelowLength(loop, counter) : null;
+                    if (measured != null) counterBelowLengths.Add((counted!.Value.Item1, measured));
                     BindBlock(loop.Body, scope);
+                    if (measured != null) counterBelowLengths.RemoveAt(counterBelowLengths.Count - 1);
                     if (counted != null) counterRanges.RemoveAt(counterRanges.Count - 1);
                     loopDepth--;
                     blockNames.RemoveAt(blockNames.Count - 1);
@@ -7152,6 +7155,15 @@ namespace Phi.Compiler.Semantics
             }
 
             if (unsafeDepth == 0) index.CheckLimit = limit;
+            // (every value it can have in range: no check when it runs)
+            if (unsafeDepth == 0 && limit is int most && WholeNumber(index.Index.Type)
+                && ValueRange(index.Index) is var (least, greatest) && least >= 0 && greatest < most)
+                index.Proved = true;
+            // (a character of a str, at a counter its loop keeps below the str's length: BelowLength)
+            if (unsafeDepth == 0 && t.IsString && !t.IsArray
+                && index.Index is NameExpr { Call: null, Symbol: VariableSymbol at } && index.Target is NameExpr { Call: null, Symbol: VariableSymbol of }
+                && counterBelowLengths.Any(c => c.Counter == at && c.Of == of))
+                index.Proved = true;
 
             // a character of the text a call gives, (Name):i: checked against the room its
             // result has, which isn't known until every method is bound (CheckResultIndexes)
@@ -7722,6 +7734,41 @@ namespace Phi.Compiler.Semantics
 
         /// <summary>The counters of the counted loops around the code being bound, with the values each has in its body.</summary>
         readonly List<(VariableSymbol Counter, Int128 Low, Int128 High)> counterRanges = new();
+
+        /// <summary>Counters of loops around the code being bound that stay below a str's length (BelowLength), with the str.</summary>
+        readonly List<(VariableSymbol Counter, VariableSymbol Of)> counterBelowLengths = new();
+
+        /// <summary>
+        /// The str a counted loop's counter (0 or more) stays below the length of, in its body:
+        /// while int k: 0; k &lt; line.len; k++; with line a str of the method's own that the body
+        /// only reads and writes characters of and asks the length of. Its room, never less than its
+        /// length, is then the same all through the body (only giving it a text, adding to it,
+        /// passing it on or taking its address could change it), and k is below its length each
+        /// time the test is made, so line:k is inside its room: no check (IndexExpr.Proved).
+        /// </summary>
+        VariableSymbol? BelowLength(WhileStmt loop, VariableSymbol i)
+        {
+            if (loop.Condition is not BinaryExpr { Op: BinaryOp.Less, Left: NameExpr { Symbol: VariableSymbol left } } cmp || left != i) return null;
+            // (line.len: a str's length, bound as a name of its own or as a member)
+            VariableSymbol? text = cmp.Right switch
+            {
+                NameExpr { Symbol: LengthSymbol { Str: VariableSymbol str, Max: false } } => str,
+                MemberExpr { TextLength: true, Target: NameExpr { Symbol: VariableSymbol str } } => str,
+                _ => null,
+            };
+            if (text == null) return null;
+            if (!text.IsLocal || text.IsParameter || !text.Type.IsString || text.Type.IsArray || text.Decl == null || text.Decl.Volatile) return null;
+            // (the body isn't bound yet: by name, every use of it a character or its length)
+            int named = 0, allowed = 0;
+            foreach (Node n in loop.Body.SelectMany(SyntaxWalker.Nodes))
+            {
+                if (n is VarDecl d && d.Name == text.Name) return null;
+                if (n is NameExpr { Name: var name } && name == text.Name) named++;
+                if (n is IndexExpr { Target: NameExpr { Name: var indexed } } && indexed == text.Name) allowed++;
+                if (n is MemberExpr { Member: "len", Target: NameExpr { Name: var measuredName } } && measuredName == text.Name) allowed++;
+            }
+            return named == allowed ? text : null;
+        }
 
         /// <summary>
         /// A loop that counts up from a start to a limit, by a number written in place

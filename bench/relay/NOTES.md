@@ -197,3 +197,47 @@ one method so one is checked as before, the index past each in turn; the same ou
 compiler before; it fails with the length given one too big), the whole suite, and the
 fuzzers.
 
+
+## Where the text part's time goes (2026-12-08, 1.2's "Faster code" step 1)
+
+relay's text part was still 3.07 times the assembly's time (85.6 ms against 27.9) after the 4.6
+times of 2026-12-07. Read from `phi build relay.phi --target macos` (`obj/program.s`,
+`M_Relay_Text`), the 500,000 lines of about 45 bytes each:
+
+1. **The hash loop is 25 instructions a byte; C's is about 5.** For `hash is (hash ^ line:k) *
+   16777619` inside `while int k: 0; k < line.len; k++;`, each time round:
+   - the index check: `line`'s room read from the stack and masked (`ldr`, `and`), `cmp`, `b.hs`,
+     and its data pointer read again (`ldr`): 6, though `k < line.len` and a str's length is never
+     more than its room, so it can't fail (plan step 2: a check left out where it's proved);
+   - the loop's test: `line.len` worked out again (its data pointer read, `csel` against the empty
+     text, the kept length read, a branch for "not known"): 11, though nothing in the loop changes
+     `line`, a variable of this method's own whose address isn't taken;
+   - 16777619 made again (`movz`, `movk`): 2 (step 3's "a value kept in a register for the loop").
+   Without those: `ldrb`, `eor`, `mul`, `add`, `cmp`, `b.lt`, as C.
+2. **The line is built, then copied.** `str line: ('tick ' t ...)` builds the text in a
+   temporary (nine `phi_grow_store` calls, each number written as it goes), then copies it into
+   `line` with a tenth. The two blocks are kept from line to line (freed once, after the loop), so
+   it's a copy, not an allocation, each time: 45 bytes. A declaration given a new text could take
+   the temporary's block instead.
+3. **The length is lost in that copy.** The temporary's length is kept as it's built, but `line`'s
+   kept length is set to 0 ("not known") after the copy, so the first `line.len` measures the
+   whole line (`phi_strlen`). Copying a str whose length is known could keep it.
+
+**Measured, that was the wrong place.** With the loop's index check proved away (step 2 below),
+the text part took the same time (86.3 ms against 86.7). Split in two, each in a method as relay
+has it (500,000 lines): building the lines takes 60 ms, hashing their 22 million bytes 24 ms.
+The hash is a chain, each byte's `eor` and `mul` waiting for the last (about 4 cycles a byte on the
+M1, which C's and the assembly's 27.5 ms are too), and the M1 does the loop's other instructions
+beside it, so they cost next to nothing here. What's left between PHI and C is building the
+text: ten `phi_grow_store` calls a line, the numbers written by them, the copy into `line`, and
+its length measured again (2 and 3 above). (Measured in the main code instead, `one` is a class
+variable: its length isn't kept, and `phi_strlen` runs each time round the loop, 14 times slower.)
+
+**Built straight into the str (2026-12-08).** `str line: ('tick ' t ...)` now puts its values into
+`line` one by one (IrBuilder's growing str declaration, and `Flattened` for `line is (...)`), as a
+text built where it's used is put into a slot of its own: not built aside and copied, and `line`
+keeps how long it is, so `line.len` isn't measured. Only into a method's own str that keeps its
+length and that no value names. relay's text part 1.40 times faster (89.5 ms to 63.9, best of 15,
+the two builds alternating, a Linux machine busy beside them), the whole program 1.04 times.
+Test: `text_declared_program` (numbers of each kind, an empty value, a float, a call's text, the
+str added to after: the same as the compiler before).

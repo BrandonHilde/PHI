@@ -1,0 +1,24 @@
+tick 0: 0 players, best 0 at 0s (31)
+32 !
+u32 4000000000, i64 -9000000000, u8 0, chr a, bln 0 (51)
+blank: [] 0
+[none] and other 16
+half 0
+tick 1: 7 players, best 13 at 1s (32)
+33 !
+u32 4000000000, i64 -9000000000, u8 1, chr a, bln 0 (51)
+blank: [] 0
+[none] and other 16
+half 0.5
+tick 2: 14 players, best 26 at 2s (33)
+34 !
+u32 4000000000, i64 -9000000000, u8 2, chr a, bln 1 (51)
+blank: [] 0
+[many] and other 16
+half 1
+tick 3: 21 players, best 39 at 3s (33)
+34 !
+u32 4000000000, i64 -9000000000, u8 3, chr a, bln 1 (51)
+blank: [] 0
+[many] and other 16
+half 1.5

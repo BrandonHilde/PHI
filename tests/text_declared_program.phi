@@ -1,0 +1,39 @@
+# A str of a method's own given a text built where it's declared (str line: ('tick ' t ...)):
+# its values put straight in it (IrBuilder: not built aside and copied), so how long it is stays
+# known. The same text, length and what's added after as before: numbers of each kind, an empty
+# value, a float, a call's text, a text that names another of the method's strs, each in a loop
+# (the str's room kept from one time round to the next). (A program: every system gives one answer.)
+
+phi.TextDeclaredProgram:Program
+{
+	call Lines;
+	exit 0;
+
+	[Lines]
+		str other: 'other';
+		while int t: 0; t < 4; t++;
+			str line: ('tick ' t ': ' (t * 7 % 1000) ' players, best ' (t * 13) ' at ' (t % 60) 's');
+			log line ' (' line.len ')\n';
+			line++ '!';
+			log line.len ' ' line:(line.len - 1) '\n';
+			u32 big: 4000000000;
+			i64 wide: -9000000000;
+			str numbers: ('u32 ' big ', i64 ' wide ', u8 ' (t as u8) ', chr ' (97 as chr) ', bln ' (t > 1));
+			log numbers ' (' numbers.len ')\n';
+			str blank: ('' '' '');
+			log 'blank: [' blank '] ' blank.len '\n';
+			str called: ('[' (Word: t) '] and ' other);
+			log called ' ' called.len '\n';
+			f64 half: (t as f64) / 2.0;
+			str floats: ('half ' half);
+			log floats '\n';
+		;;
+	[end]
+
+	[Word: int n: 0; : str]
+		str w: 'none';
+		if n > 1
+			w is 'many';
+		;;
+	[end: w]
+}

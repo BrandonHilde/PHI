@@ -162,7 +162,27 @@ namespace Phi.Compiler.CodeGen.Ir
                 return;
             }
             Need(CanSlot(build.Target) || TableSlot(build.Target) || CanFix(build.Target), $"text built in {Unknown(build.Target)}");
-            for (int k = 0; k < build.Parts.Count; k++) PutText(build.Target, build.Parts[k], append: build.Append || k > 0);
+            List<Expr> parts = Flattened(build);
+            for (int k = 0; k < parts.Count; k++) PutText(build.Target, parts[k], append: build.Append || k > 0);
+        }
+
+        /// <summary>
+        /// A build's values, with a text built where it's used ('tick ' t ': ' ...) given as its own
+        /// values: put in the str one by one, not built in a slot of its own and then copied (and
+        /// the str keeps how long it is, which the copy lost). Only into a method's own str that
+        /// keeps its length (nothing else can read it while it's made) and that no value names.
+        /// </summary>
+        List<Expr> Flattened(StringBuildStmt build)
+        {
+            if (build.Target is not NameExpr { Symbol: VariableSymbol v } || !textLengths.ContainsKey(v)) return build.Parts;
+            var parts = new List<Expr>();
+            foreach (Expr part in build.Parts)
+            {
+                bool names = SyntaxWalker.Nodes(part).Any(n => n is NameExpr { Symbol: VariableSymbol named } && named == v);
+                if (part is TextExpr joined && joined.Parts.Count > 0 && !names) parts.AddRange(joined.Parts);
+                else parts.Add(part);
+            }
+            return parts;
         }
 
         /// <summary>One value put in a str that grows (its slot found after the value, as the generator does).</summary>
@@ -396,7 +416,7 @@ namespace Phi.Compiler.CodeGen.Ir
             }
             else
             {
-                if (e.CheckLimit is int limit && unsafeDepth == 0 && !(index.IsImm && index.Imm >= 0 && index.Imm < limit))
+                if (e.CheckLimit is int limit && !e.Proved && unsafeDepth == 0 && !(index.IsImm && index.Imm >= 0 && index.Imm < limit))
                 {
                     VReg checkedIndex = InReg(index, Addr);
                     Emit(new CheckI { Index = checkedIndex, Limit = limit, At = e, Held = HeldStores() });

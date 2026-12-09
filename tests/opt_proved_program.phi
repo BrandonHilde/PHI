@@ -1,0 +1,123 @@
+# Index checks left out where every value the index can have is in range (the binder's ValueRange:
+# IndexExpr.Proved), as C#'s JIT leaves out only checks it proves can't fail. Proved, so no check:
+# a counted loop's counter below the array's length; a mask, a shift and a remainder that fit;
+# a str's character at a counter its loop keeps below its length (the method's own str, which
+# the body only reads and writes characters of).
+# Still checked, each stopping at its own line: a counter that reaches the length (<=), one the
+# loop's body changes, a sum that wraps past an int to below 0, a product that wraps, and a
+# counter read after its loop. (A program: Linux, Windows and macOS give one answer.)
+
+phi.OptProvedProgram:Program
+{
+	u32 table[256];
+	u8 small[8];
+	int counts[4096];
+
+	# proved: the counter of a loop that stops below the length
+	while int i: 0; i < 256; i++;
+		table:i is (i as u32) * 2654435761;
+	;;
+	u32 sum: 0;
+	while u32 i: 0; i < 256; i++;
+		sum is sum * 31 + table:i;
+	;;
+	log 'counted: ' sum '\n';
+
+	# proved: masks, shifts and remainders that fit
+	u32 x: 0x12345678;
+	while int i: 0; i < 10000; i++;
+		x is x * 1664525 + 1013904223;
+		counts:(x & 4095)++;
+		counts:(x >> 20)++;
+		counts:((x % 4096) as int)++;
+		small:(x >> 29)++;
+	;;
+	int total: 0;
+	while int i: 0; i < 4096; i++;
+		total++ counts:i;
+	;;
+	log 'masked: ' total ' ' small:0 ' ' small:7 '\n';
+
+	# proved: a str's characters below its length, read and written
+	str line: 'tick ';
+	line++ 12345;
+	line++ ': one more line of text';
+	u32 h: 2166136261;
+	while int k: 0; k < line.len; k++;
+		h is (h ^ line:k) * 16777619;
+		if line:k is ' '
+			line:k is '_';
+		;;
+	;;
+	log 'str: ' h ' ' line '\n';
+
+	# checked: a str's character past its room, near a proved one
+	if call PastRoom throws err
+		log 'caught: ' err '\n';
+	;;
+	# checked: a counter that reaches the length
+	if call UpTo: 8 throws err
+		log 'caught: ' err '\n';
+	;;
+	# checked: a counter the loop changes
+	if call Changed throws err
+		log 'caught: ' err '\n';
+	;;
+	# checked: a sum that wraps past an int to below 0, then a remainder of it
+	if call Wraps: 2147483647 throws err
+		log 'caught: ' err '\n';
+	;;
+	# checked: a product that wraps
+	if call Product: 65537 throws err
+		log 'caught: ' err '\n';
+	;;
+	# checked: the counter after its loop, which is the length
+	if call After throws err
+		log 'caught: ' err '\n';
+	;;
+	log 'done\n';
+	exit 0;
+
+	[UpTo: int last: 0;]
+		while int i: 0; i <= last; i++;
+			small:i is 1;
+		;;
+	[end]
+
+	[Changed]
+		while int i: 0; i < 8; i++;
+			if i is 5
+				i is 9;
+			;;
+			small:i is 2;
+		;;
+	[end]
+
+	[Wraps: int r: 0;]
+		while int k: 0; k < 4; k++;
+			small:((r + k) % 8) is 3;
+		;;
+	[end]
+
+	[Product: int r: 0;]
+		while int k: 0; k < 2; k++;
+			counts:((r * 32768 + k) & 0x7FFFFFFF) is 4;
+		;;
+	[end]
+
+	[PastRoom]
+		str word: 'short';
+		while int k: 0; k < word.len; k++;
+			word:(k * 1000) is 'x';
+		;;
+	[end]
+
+	[After]
+		int i: 0;
+		while i < 8
+			small:i is 5;
+			i++;
+		;;
+		small:i is 6;
+	[end]
+}
