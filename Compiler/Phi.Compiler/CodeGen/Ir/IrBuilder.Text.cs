@@ -187,7 +187,7 @@ namespace Phi.Compiler.CodeGen.Ir
         }
 
         /// <summary>
-        /// (ARM) Text built in one go in a method's own str that keeps its length: room made once
+        /// (ARM and x64) Text built in one go in a method's own str that keeps its length: room made once
         /// for the most its values can take, then each written where the last ended (a text written
         /// in the program copied as it is, a whole number written out there), and its zero and
         /// length after them: one call to make room, not one a value that makes room, copies and
@@ -198,7 +198,7 @@ namespace Phi.Compiler.CodeGen.Ir
         /// </summary>
         bool BuildInOneGo(Expr target, List<Expr> parts, bool append)
         {
-            if (!arm || textMayCut || parts.Count < 2) return false;
+            if (!oneGo || textMayCut || parts.Count < 2) return false;
             if (target is not NameExpr { Symbol: VariableSymbol v }) return false;
             if (!growingTexts.ContainsKey(v) || !textLengths.TryGetValue(v, out string? length))
                 return BuildFixedInOneGo(target, v, parts, append);
@@ -296,7 +296,7 @@ namespace Phi.Compiler.CodeGen.Ir
         }
 
         /// <summary>
-        /// (ARM) BuildInOneGo for a str with a size: when the most its values can take (and what's
+        /// (ARM and x64) BuildInOneGo for a str with a size: when the most its values can take (and what's
         /// there, when added to) fits its room, they're written in one go; when it may not, a value
         /// at a time as before, which stops with the text's error where one doesn't fit, as now.
         /// </summary>

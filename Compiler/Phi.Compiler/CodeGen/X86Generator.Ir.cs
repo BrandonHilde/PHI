@@ -39,7 +39,7 @@ namespace Phi.Compiler.CodeGen
             // (a class's variable a loop may keep in a register: the generator's own rule, see EmitLoopHolding)
             HashSet<VariableSymbol> reached = ReachedByAddress();
             bool Holdable(VariableSymbol v) => !v.IsLocal && !v.IsParameter && !v.IsOutside && v.Unit == unit.Kind && !v.Decl.Volatile && !reached.Contains(v);
-            IrFunction? fn = IrBuilder.Build(m, Holdable, Catches && !m.IsInterruptHandler, GrowResults, unit.Kind == UnitKind.Program, RemembersLength, out string why);
+            IrFunction? fn = IrBuilder.Build(m, Holdable, Catches && !m.IsInterruptHandler, GrowResults, unit.Kind == UnitKind.Program, RemembersLength, out string why, oneGo: bits64 && !x32);
             if (fn == null)
             {
                 if (IrTrace > 0) Console.Error.WriteLine($"ir: not {m.Name}: {why}");
@@ -1138,6 +1138,108 @@ namespace Phi.Compiler.CodeGen
                         E("sete al");
                         Store(cmb.Dst, "rax");
                         break;
+                    case TextReserveI tr:
+                    {
+                        // text built in one go (IrBuilder's BuildInOneGo): room for the most its
+                        // values take, after what's there when added to (as long as the method last
+                        // knew it to be, when that's still where it ends), by phi_str_room; its old
+                        // text freed; rax = where the values go. No room: the text's error
+                        g.Need("phi_strlen");
+                        if (tr.More != null) Load("r11", tr.More, 32);
+                        Load("rdi", tr.Slot, 64);
+                        if (tr.Append)
+                        {
+                            string has = g.NewLabel("text"), measure = g.NewLabel("measure"), known = g.NewLabel("known");
+                            E("push rdi");
+                            E("mov rsi, [rdi]          ; what's there now");
+                            E("test rsi, rsi");
+                            E($"jnz {has}");
+                            E($"lea rsi, [rel {g.StringLabel("")}]");
+                            g.Label(has);
+                            E($"mov eax, dword {Place(tr.Length)}");
+                            E("dec eax");
+                            E($"js {measure}");
+                            E("cmp byte [rsi + rax], 0");
+                            E($"je {known}");
+                            g.Label(measure);
+                            E("call phi_strlen");
+                            g.Label(known);
+                            E("pop rdi");
+                        }
+                        else E("xor eax, eax");
+                        E($"lea ecx, [rax + {tr.Most + 1}]   ; the room wanted, its zero too");
+                        if (tr.More != null) E("add ecx, r11d");
+                        E("push rax                ; where the values start");
+                        E("push rcx");
+                        E($"lea rbx, [rdi + {tr.RoomOffset}]");
+                        g.EmitStrRoomCall(roomInEbx: true);
+                        string none = g.NewLabel("noroom"), done = g.NewLabel("room"), stayed = g.NewLabel("stayed");
+                        E("cmp ecx, [rsp]");
+                        E($"jb {none}");
+                        E("push rdi");
+                        E("test rdx, rdx");
+                        E($"jz {stayed}");
+                        E("push rdx");
+                        E($"call {g.HeapMethodLabel("Heap.Free")}   ; its old text, copied over");
+                        E("add rsp, 8");
+                        g.Label(stayed);
+                        E("pop rdi");
+                        E("add rsp, 8");
+                        E("pop rax");
+                        E("add rax, rdi");
+                        E($"jmp {done}");
+                        g.Label(none);
+                        E("add rsp, 16");
+                        WriteBack(tr.Held);
+                        MarkNow();
+                        g.EmitTextError();
+                        g.Label(done);
+                        Store(tr.Dst, "rax");
+                        break;
+                    }
+                    case TextBytesI tb:
+                    {
+                        // a text written in the program, as it is: 8, 4, 2 and 1 bytes at a time
+                        Load("r11", tb.At, 64);
+                        Load("rcx", tb.Src, 64);
+                        int off = 0;
+                        foreach (var (size, reg, kind) in new[] { (8, "rax", "qword"), (4, "eax", "dword"), (2, "ax", "word"), (1, "al", "byte") })
+                            while (tb.Count - off >= size)
+                            {
+                                E($"mov {reg}, {kind} [rcx + {off}]");
+                                E($"mov {kind} [r11 + {off}], {reg}");
+                                off += size;
+                            }
+                        break;
+                    }
+                    case TextIntI ti:
+                    {
+                        // a whole number written out at At (room enough: TextReserveI made it); the
+                        // routine leaves rdi at the zero after it
+                        string routine = ti.Unsigned ? "phi_uint_to_str" : "phi_int_to_str";
+                        g.Need(routine);
+                        Load("rax", ti.Value, 32);
+                        E("push rax");
+                        Load("rdi", ti.At, 64);
+                        E("pop rax");
+                        E("mov ecx, 12");
+                        E($"call {routine}");
+                        Store(ti.Dst, "rdi");
+                        break;
+                    }
+                    case TextEndI te:
+                    {
+                        // its zero, and how long it is (plus 1) where the method keeps that
+                        Load("r11", te.At, 64);
+                        E("mov byte [r11], 0");
+                        if (te.Slot == null) break;
+                        Load("rax", te.Slot, 64);
+                        E("mov rax, [rax]");
+                        E("sub r11, rax");
+                        E("add r11d, 1");
+                        E($"mov dword {Place(te.Length)}, r11d");
+                        break;
+                    }
                     case CopyBytesI cb:
                         // (by way of the stack: each may be where another goes)
                         E($"push {Operand(cb.Count, 64)}");

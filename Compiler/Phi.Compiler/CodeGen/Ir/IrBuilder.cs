@@ -67,6 +67,9 @@ namespace Phi.Compiler.CodeGen.Ir
         /// </summary>
         bool arm;
 
+        /// <summary>Text built in one go (BuildInOneGo): ARM's and x64's, which have the instructions for it.</summary>
+        bool oneGo;
+
         IrBuilder(MethodSymbol m, Func<VariableSymbol, bool> holdable, bool catches, bool growResults, bool program)
         {
             this.program = program;
@@ -84,14 +87,14 @@ namespace Phi.Compiler.CodeGen.Ir
 
         /// <summary>The method as the intermediate form, or null and why it isn't.</summary>
         public static IrFunction? Build(MethodSymbol m, Func<VariableSymbol, bool> holdable, bool catches, bool growResults, bool program,
-                                        Func<VariableSymbol, bool> remembersLength, out string why, bool arm = false)
+                                        Func<VariableSymbol, bool> remembersLength, out string why, bool arm = false, bool oneGo = false)
         {
             why = "";
             IrBuilder? builder = null;
             try
             {
                 halves = arm;
-                builder = new IrBuilder(m, holdable, catches, growResults, program) { remembersLength = remembersLength, arm = arm };
+                builder = new IrBuilder(m, holdable, catches, growResults, program) { remembersLength = remembersLength, arm = arm, oneGo = arm || oneGo };
                 builder.BuildBody();
                 return builder.fn;
             }
