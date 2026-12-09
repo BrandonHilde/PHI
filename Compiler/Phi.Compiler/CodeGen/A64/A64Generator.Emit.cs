@@ -1271,6 +1271,18 @@ namespace Phi.Compiler.CodeGen.A64
                         }
                         break;
                     }
+                    case BinOp.Mul when b.B.IsImm && MultiplyByShifts(b.B.Imm, wide) is (int up, int k):
+                    {
+                        // by 2^k: a shift; by (2^up + 1) * 2^k: an add of itself shifted, then a shift
+                        // (the same bits as mul gives, wrapping the same; a multiply takes 3 cycles)
+                        if (up > 0)
+                        {
+                            E($"add {t}, {a}, {a}, lsl #{up}");
+                            if (k > 0) E($"lsl {t}, {t}, #{k}");
+                        }
+                        else E($"lsl {t}, {a}, #{k}");
+                        break;
+                    }
                     case BinOp.And or BinOp.Or or BinOp.Xor when b.B.IsImm && LogicalImm(b.B.Imm, wide):
                         E($"{(b.Op == BinOp.And ? "and" : b.Op == BinOp.Or ? "orr" : "eor")} {t}, {a}, #{LogicalText(b.B.Imm, wide)}");
                         break;
@@ -1288,6 +1300,24 @@ namespace Phi.Compiler.CodeGen.A64
                     }
                 }
                 Put(b.Dst, t);
+            }
+
+            /// <summary>
+            /// A multiply by n done with shifts and an add: n is 2^k (up 0), or (2^up + 1) * 2^k, with
+            /// k 1 or more for a power of two alone and within the value's bits. Null for any other n.
+            /// </summary>
+            static (int Up, int K)? MultiplyByShifts(long n, bool wide)
+            {
+                int bits = wide ? 64 : 32;
+                if (n < 2) return null;
+                int k = 0;
+                while ((n & 1) == 0) { n >>= 1; k++; }
+                if (k >= bits) return null;
+                if (n == 1) return k > 0 ? (0, k) : null;
+                long rest = n - 1;
+                if ((rest & (rest - 1)) != 0) return null;          // (n isn't 2^up + 1)
+                int up = System.Numerics.BitOperations.Log2((ulong)rest);
+                return up >= 1 && up < bits ? (up, k) : null;
             }
 
             /// <summary>

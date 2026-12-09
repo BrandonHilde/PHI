@@ -1,0 +1,86 @@
+# The code generator's small things (the optimisation plan's step 2), each the same answer as
+# before: a multiply by a number that's 2^k, or (2^up + 1) * 2^k (3, 5, 9, 12, 24, 48, 80...)
+# done with shifts and an add on ARM, at 32 and 64 bits, signed and unsigned, wrapping as a
+# multiply does; others as they were; and a value narrowed to 8 or 16 bits just after a mask
+# that leaves it there (a copy, not a narrowing); a class's variable written again with only
+# arithmetic between (one store, not three), and kept where something between can stop the method
+# (an index past the end, caught by its caller, which then reads the variable as the line before
+# left it). (A program: every system gives one answer.)
+
+phi.OptSmallProgram:Program
+{
+	u32 check: 0;
+	u32 seed: 2463534242;
+	u8 four[4];
+	int values: 0 1 -1 7 -7 1000 -1000 65535 2147483647 -2147483647 123456789;
+	while int k: 0; k < values.len; k++;
+		int x: values:k;
+		u32 u: x as u32;
+		i64 w: (x as i64) * 3000000001;
+		call Mix: x * 2;
+		call Mix: x * 3;
+		call Mix: x * 5;
+		call Mix: x * 9;
+		call Mix: x * 12;
+		call Mix: x * 24;
+		call Mix: x * 48;
+		call Mix: x * 64;
+		call Mix: x * 80;
+		call Mix: x * 1024;
+		call Mix: x * 7;
+		call Mix: x * 100;
+		call Mix: x * 65537;
+		call Mix: (u * 3) as int;
+		call Mix: (u * 24) as int;
+		call Mix: (u * 1073741824) as int;
+		call Mix: (u * 2147483648) as int;
+		call Mix: ((w * 3) >> 13) as int;
+		call Mix: ((w * 24) >> 17) as int;
+		call Mix: ((w * 4294967296) >> 31) as int;
+		call Mix: ((w * 40) & 0x7FFFFFFF) as int;
+	;;
+	log 'multiplied: ' check '\n';
+
+	check is 0;
+	while int k: 0; k < values.len; k++;
+		int x: values:k;
+		u8 b: (x & 0xFF) as u8;
+		u8 c: (x & 0x7F) as u8;
+		u16 h: (x & 0xFFFF) as u16;
+		i8 s: (x & 0x7F) as i8;
+		i16 t: (x & 0x7FFF) as i16;
+		i8 big: (x & 0xFF) as i8;
+		call Mix: b as int;
+		call Mix: c as int;
+		call Mix: h as int;
+		call Mix: s as int;
+		call Mix: t as int;
+		call Mix: big as int;
+	;;
+	log 'narrowed: ' check '\n';
+
+	while int k: 0; k < 5; k++;
+		call Shuffle;
+	;;
+	log 'shuffled: ' seed '\n';
+	if call Partly: 9 throws err
+		log 'caught: ' err ', seed ' seed '\n';
+	;;
+	exit 0;
+
+	[Shuffle]
+		seed is seed ^ (seed << 13);
+		seed is seed ^ (seed >> 17);
+		seed is seed ^ (seed << 5);
+	[end]
+
+	[Partly: int pos: 0;]
+		seed is 4;
+		four:pos is 1;
+		seed is 5;
+	[end]
+
+	[Mix: int v: 0;]
+		check is check * 31 + (v as u32);
+	[end]
+}

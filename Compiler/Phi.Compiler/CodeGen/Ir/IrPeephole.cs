@@ -19,11 +19,75 @@ namespace Phi.Compiler.CodeGen.Ir
             ThreadJumps(fn);
             if (optimise) IrOptimiser.Run(fn, reuseLoads, hoistMost, arm: foldOffsets && !x32);
             Lea(fn);
+            MaskedNarrows(fn);
+            if (optimise && reuseLoads) StoresOnce(fn);
             RemoveDead(fn);
             ZeroWhatsReadFirst(fn);
             Fold(fn);
             TestBits(fn);
             if (x32 || foldOffsets) FoldOffsets(fn);
+        }
+
+        /// <summary>
+        /// A class's variable written again later in the block, with only arithmetic between (no
+        /// call, lock, check, throw or division that could stop or let anything else run, and no
+        /// read of it): the first write goes, as nothing could see it (seed is ...; seed is ...;
+        /// seed is ...; is one store, not three). Only in a program with no volatile anywhere, as
+        /// IrOptimiser's reads used again; another thread reading it between the writes would be
+        /// a race in the program, which locked, atomic or volatile is for.
+        /// </summary>
+        static void StoresOnce(IrFunction fn)
+        {
+            foreach (Block b in fn.Blocks)
+                for (int k = b.Instrs.Count - 1; k >= 0; k--)
+                {
+                    if (b.Instrs[k] is not StoreI first || first.Place.StartsWith("rbp") || !SimplePlace(first.Place)) continue;
+                    for (int j = k + 1; j < b.Instrs.Count; j++)
+                    {
+                        Instr i = b.Instrs[j];
+                        if (i is StoreI again && again.Place == first.Place && again.Kind == first.Kind)
+                        {
+                            b.Instrs.RemoveAt(k);
+                            break;
+                        }
+                        bool quiet = i switch
+                        {
+                            LineMark or ConstI or CopyI or UnI or ExtendI or NarrowI or SetCcI or SelectI or AddrI or LeaI or FConstI or FNegI => true,
+                            BinI bin => bin.Op is not (BinOp.DivS or BinOp.DivU or BinOp.RemS or BinOp.RemU),
+                            LoadI l => l.Place != first.Place && (l.Place.StartsWith("rbp") || SimplePlace(l.Place)),
+                            StoreI other => other.Place != first.Place && (other.Place.StartsWith("rbp") || SimplePlace(other.Place)),
+                            _ => false,
+                        };
+                        if (!quiet) break;
+                    }
+                }
+        }
+
+        /// <summary>A class variable's label as it is (letters, digits, _ and .), not an address worked out.</summary>
+        static bool SimplePlace(string place) => place.Length > 0 && place.All(c => char.IsLetterOrDigit(c) || c is '_' or '.');
+
+        /// <summary>
+        /// A value narrowed to 8 or 16 bits just after a mask that leaves it there already (x &amp;
+        /// 0xFF, then made a u8: ARM's and then uxtb) is copied, not narrowed: the same bits. Only
+        /// when nothing between sets the value again.
+        /// </summary>
+        static void MaskedNarrows(IrFunction fn)
+        {
+            foreach (Block b in fn.Blocks)
+                for (int k = 0; k < b.Instrs.Count; k++)
+                {
+                    if (b.Instrs[k] is not NarrowI narrow) continue;
+                    long most = narrow.Kind switch { MemKind.U8 => 0xFF, MemKind.U16 => 0xFFFF, MemKind.S8 => 0x7F, MemKind.S16 => 0x7FFF, _ => -1 };
+                    if (most < 0 || narrow.Dst.Wide != narrow.Src.Wide) continue;
+                    for (int j = k - 1; j >= 0; j--)
+                    {
+                        Instr before = b.Instrs[j];
+                        if (RegisterAllocator.Def(before) != narrow.Src) continue;
+                        if (before is BinI { Op: BinOp.And, B.IsImm: true } and && and.B.Imm >= 0 && and.B.Imm <= most)
+                            b.Instrs[k] = new CopyI { Dst = narrow.Dst, Src = narrow.Src };
+                        break;
+                    }
+                }
         }
 
         /// <summary>
