@@ -193,6 +193,15 @@ namespace Phi.Compiler.CodeGen.A64
                 output.AppendLine("\tmov x1, x20");
                 output.AppendLine($"\tbl {init}");
             }
+            // a program C calls back into may be called on a thread of the library's own, at any
+            // time: its locks are taken as ones another thread may want from the start
+            if (unit.ForeignC.Count > 0)
+            {
+                Need("phi_threads_many");
+                output.AppendLine("\tadrp x9, phi_threads_many@PAGE");
+                output.AppendLine("\tmov w10, #1");
+                output.AppendLine("\tstr w10, [x9, phi_threads_many@PAGEOFF]");
+            }
             foreach (string start in starts) output.AppendLine($"\tbl {start}");
             output.AppendLine("phi_halt:");
             output.AppendLine("\tmov w0, #0");

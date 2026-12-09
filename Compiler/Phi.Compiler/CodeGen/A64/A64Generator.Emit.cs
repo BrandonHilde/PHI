@@ -937,11 +937,24 @@ namespace Phi.Compiler.CodeGen.A64
 
                     case LockI lk:
                     {
-                        // an atomic swap until it's had (other threads may be after it too)
+                        // an atomic swap until it's had (other threads may be after it too); while the
+                        // program has one thread, a plain load and store, as x86's (X86Generator's
+                        // EmitLocked): lists 1.25 times faster, new and free each taking one.
+                        // phi_threads_many is set before a second thread can run PHI code, so a lock
+                        // held this way when one starts is seen as held. (Given back with stlr either
+                        // way: a plain store there measured no faster.)
                         string spin = g.NewLabel("lock"), wait = g.NewLabel("lockwait"), held = g.NewLabel("locked");
                         if (lk.At != null) E($"mov x16, {Get(lk.At, "x16", true)}");
                         else Address("x16", lk.Label);
                         E("mov w17, #1");
+                        g.Need("phi_threads_many");
+                        E("adrp x9, phi_threads_many@PAGE");
+                        E("ldr w9, [x9, phi_threads_many@PAGEOFF]");
+                        E($"cbnz w9, {spin}");
+                        E("ldr w9, [x16]");
+                        E($"cbnz w9, {spin}");
+                        E("str w17, [x16]");
+                        E($"b {held}");
                         Label(spin);
                         E("swpa w17, w9, [x16]");
                         E($"cbz w9, {held}");

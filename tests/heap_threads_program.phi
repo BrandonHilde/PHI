@@ -1,0 +1,146 @@
+# A program's heap once it has more than one thread: each thread keeps freed blocks of up to
+# 256 bytes of its own and takes them back without the lock, moving whole lists to and from the
+# heap's when one is empty or full (memory.program_heap's ThreadHeap). Four threads at once:
+# blocks of every size it keeps and some it doesn't, each still holding what was put in it;
+# blocks made by one thread and freed by another; a count for each block handed out that's
+# its own (what a ref asks); and once the threads have gone, what they kept is the heap's
+# again: counted as before, and merged to make room for a big block without the heap growing.
+use user.threads;
+
+phi.HeapThreadsProgram:Program
+{
+	const int PARTS: 4;
+	const int MANY: 3000;                   # blocks each thread holds at once
+	const int ROUNDS: 6;
+
+	int threads[4];
+	u32 wrong[4];
+	u32 made[4];
+	ptr<ptr<u8>> handed[4];                 # each thread's blocks, for another to free
+	ptr<u32> counts: 0;                     # Heap.Count of every block handed out at once
+
+	u32 blocks: Heap.used_blocks;
+	u32 bytes: Heap.used_bytes;
+
+	call RunAll: addr Churn;
+	log 'churned: ' made:0 ' ' made:1 ' ' made:2 ' ' made:3 ', wrong: ' (wrong:0 + wrong:1 + wrong:2 + wrong:3) '\n';
+
+	# each thread's blocks freed by the next thread
+	while int p: 0; p < PARTS; p++;
+		handed:p is new ptr<u8>[MANY];
+	;;
+	counts is new u32[PARTS * MANY];
+	call RunAll: addr Hand;
+	log 'a count each: ' (Unique) '\n';
+	call RunAll: addr TakeOver;
+	log 'freed by another: ' made:0 ' ' made:1 ' ' made:2 ' ' made:3 ', wrong: ' (wrong:0 + wrong:1 + wrong:2 + wrong:3) '\n';
+	while int p: 0; p < PARTS; p++;
+		free handed:p;
+	;;
+	free counts;
+
+	# what the threads kept is the heap's again: counted as it was before them, and (merged)
+	# room for a block as big as all they kept, without the heap growing
+	log 'the heap as it was: ' (Heap.used_blocks is blocks) ' ' (Heap.used_bytes is bytes) '\n';
+	ptr<u8> end_before: Heap.heap_end;
+	ptr<u8> large: new u8[PARTS * MANY * 64];
+	log 'room without growing: ' (large is not 0) ' ' (Heap.heap_end is end_before) '\n';
+	free large;
+
+	# the program's own thread keeps blocks of its own too, now it has others
+	ptr<u8> first: new u8[40];
+	first:0 is 5;
+	free first;
+	ptr<u8> again: new u8[40];
+	log 'the main thread: ' (again is first) ' ' again:0 ' ' ((Heap.Count: again) is not 0) '\n';
+	free again;
+
+	# the four at once, each a thread
+	[RunAll: method<int> work: 0;]
+		while int p: 0; p < PARTS; p++;
+			wrong:p is 0;
+			made:p is 0;
+			threads:p is (Threads.Start: work p);
+		;;
+		while int p: 0; p < PARTS; p++;
+			call Threads.Wait: threads:p;
+		;;
+	[end]
+
+	# blocks of 2 to 301 bytes made, filled, checked and freed, many held at once, in rounds
+	[Churn: int part: 0;]
+		ptr<ptr<u8>> mine: new ptr<u8>[MANY];
+		while int r: 0; r < ROUNDS; r++;
+			while int i: 0; i < MANY; i++;
+				int size: (i * 7 + r * 13 + part) % 300 + 2;
+				ptr<u8> b: new u8[size];
+				if b:0 is not 0 or b:(size - 1) is not 0
+					wrong:part is wrong:part + 1;
+				;;
+				b:0 is (i + part) & 255;
+				b:(size - 1) is (i + r) & 255;
+				mine:i is b;
+			;;
+			while int i: 0; i < MANY; i++;
+				int size: (i * 7 + r * 13 + part) % 300 + 2;
+				ptr<u8> b: mine:i;
+				if b:0 is not ((i + part) & 255) or b:(size - 1) is not ((i + r) & 255)
+					wrong:part is wrong:part + 1;
+				;;
+				# every other one now, the rest after: the lists fill and empty out of order
+				if i % 2 is 0
+					free b;
+					mine:i is 0;
+				;;
+			;;
+			while int i: 0; i < MANY; i++;
+				if mine:i is not 0
+					free mine:i;
+				;;
+			;;
+			made:part is made:part + 1;
+		;;
+		free mine;
+	[end]
+
+	# blocks made and marked by this thread, for the next one to free
+	[Hand: int part: 0;]
+		while int i: 0; i < MANY; i++;
+			ptr<u8> b: new u8[(i % 32 + 1) * 8];
+			b:0 is (part + 1) as u8;
+			handed:part:i is b;
+			counts:(part * MANY + i) is (Heap.Count: b);
+		;;
+	[end]
+
+	# the previous thread's blocks checked and freed, and as many made and freed of its own
+	[TakeOver: int part: 0;]
+		int other: (part + PARTS - 1) % PARTS;
+		while int i: 0; i < MANY; i++;
+			ptr<u8> b: handed:other:i;
+			if b:0 is not other + 1
+				wrong:part is wrong:part + 1;
+			;;
+			free b;
+		;;
+		while int i: 0; i < MANY; i++;
+			ptr<u8> b: new u8[(i % 32 + 1) * 8];
+			if b:0 is not 0
+				wrong:part is wrong:part + 1;
+			;;
+			free b;
+		;;
+		made:part is MANY;
+	[end]
+
+	# whether no two blocks handed out at once had the same count (and none 0)
+	[Unique]
+		int n: PARTS * MANY;
+		while int i: 0; i < n; i++;
+			if counts:i is 0 return false;
+			while int k: i + 1; k < n; k++;
+				if counts:i is counts:k return false;
+			;;
+		;;
+	[end: true]
+}

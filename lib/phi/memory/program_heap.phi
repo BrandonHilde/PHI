@@ -21,6 +21,18 @@
 # waiting there still counts as free. When nothing else fits, every block that's waiting
 # is given back properly first (GiveBackKept), merged with its neighbors, so the heap
 # never grows for want of memory that's only waiting.
+#
+# While the program has one thread, the lock is a plain store (nothing else can want it). Once
+# it has more, every thread would wait on it at each new and free (lists' work over four
+# threads took nine times as long as on one), so each thread keeps blocks of up to 256 bytes of
+# its own, as tcmalloc and .NET do: a ThreadHeap, which its thread's block points at. A block
+# it frees waits there, and its next new of that size takes it back, neither taking the lock.
+# Only when its list of a size is empty, or full, does it take the lock: a full list goes to the
+# heap whole, as one batch (Spill), and an empty one takes a batch whole (Refill), so the lock
+# is taken once in some hundreds of news and frees, and moving a batch reads none of its blocks. When the thread's method returns, its last instructions give
+# all of it back (ThreadGone). What's waiting on another thread's list is out of reach meanwhile
+# (at most THREAD_KIND bytes of a size: 256 KB, all told, if it used every size), and
+# used_bytes and used_blocks catch up with a thread's news and frees when it next takes the lock.
 
 struct.HeapBlock
 {
@@ -39,6 +51,18 @@ struct.HeapFreeLinks
 	ptr<HeapBlock> previous;
 }
 
+# a thread's own blocks, while the program has more than one (see the top)
+struct.ThreadHeap
+{
+	method<int> gone;                         # ThreadGone: its thread's last instructions call it
+	ptr<HeapBlock> lists[33];                 # by size / 8: freed blocks of 8 to 256 bytes, waiting
+	u32 held[33];                             # how many are on each
+	u32 count_next;                           # the counts it hands out (see Count): count_next on,
+	u32 count_left;                           # count_left of them, taken from handed a batch at a time
+	u32 blocks;                               # handed out less freed since it last took the lock
+	u32 bytes;                                # (as a u32 that wraps: added to used_blocks, it comes right)
+}
+
 phi.Heap:Program
 {
 	const u32 HEAP_MAGIC: 0x48454150;        # 'HEAP'
@@ -52,7 +76,10 @@ phi.Heap:Program
 	const u32 KEPT_SIZES: 65;                # one list for each size, in steps of 8 bytes
 	const u32 FREE: 0;                       # what a block's `used` says: free, and on a list by size
 	const u32 USED: 1;                       # handed out
-	const u32 KEPT: 2;                       # freed, and waiting on heap_kept for the next of its size
+	const u32 KEPT: 2;                       # freed, and waiting on heap_kept (or a thread's own list) for the next of its size
+	const u32 THREAD_MOST: 256;              # the most a block a thread keeps of its own has
+	const u32 THREAD_KIND: 8192;             # the most bytes a thread keeps of one size: 512 blocks of 16 bytes
+	const u32 THREAD_COUNTS: 1024;           # counts a thread takes from handed at a time
 
 	# The most the heap grows to, which the program decides: `call Heap.Limit: 600000000;`
 	# lets it have 600 MB, and a smaller number holds it to less. 0 is the default: 128 MB in a
@@ -75,6 +102,9 @@ phi.Heap:Program
 	u32 handed: 0;              # how many blocks have been handed out: each one's count (see Count)
 	ptr<HeapBlock> heap_bins[BINS];
 	ptr<HeapBlock> heap_kept[KEPT_SIZES];    # freed blocks of size / 8 * 8 bytes exactly, the last freed first
+	ptr<HeapBlock> heap_batches[33];         # threads' lists of a size given back whole: each the first
+	                                         # block of one, whose links' previous is the next batch and
+	                                         # whose bin says how many are in it (they count as kept_blocks)
 	u32 kept_blocks: 0;                      # how many are waiting there
 	ptr<u8> heap_zero_at: 0;    # for HeapZero
 	u32 heap_zero_words: 0;
@@ -98,6 +128,14 @@ phi.Heap:Program
 			wanted is SMALLEST;
 		;;
 		ptr<u8> result: 0;
+		# a thread's own block of the size, without the lock, where the program has more than one
+		if wanted <= THREAD_MOST
+			ptr<ptr<ThreadHeap>> slot: (OS.ThreadHeap) as ptr<ptr<ThreadHeap>>;
+			if slot is not 0
+				result is (ThreadAlloc: slot wanted);
+				if result is not 0 return result;
+			;;
+		;;
 		locked heap_lock
 			# a block of just this size, freed a moment ago: it's taken straight back
 			# (wanted is at most 512 where its list is asked for, so the index needs no check)
@@ -142,6 +180,28 @@ phi.Heap:Program
 
 	# a free block that fits, split if it's much bigger; 0 if none does
 	[Take: u32 wanted: 0;]
+		ptr<HeapBlock> b: (Carve: wanted);
+		if b is 0 return 0;
+
+		b:0.used is USED;
+		# its count, kept where a free block keeps its list (a block handed out is on none)
+		# (below 2 billion: a count's top bit says the block is freed by hand, see Hand)
+		handed++;
+		if handed is 0 or (handed & 0x80000000) is not 0
+			handed is 1;
+		;;
+		b:0.bin is handed;
+		used_bytes++ b:0.size;
+		used_blocks++;
+		ptr<u8> result: b + HEADER;
+		heap_zero_at is result;
+		heap_zero_words is b:0.size / 4;
+		call asm.HeapZero;
+	[end: result]
+
+	# Take's part that finds the block: off its list, split if it's much bigger, but not yet
+	# handed out (its used still FREE); 0 if none fits
+	[Carve: u32 wanted: 0;]
 		ptr<HeapBlock> b: (FindFree: wanted);
 		if b is 0 return 0;
 		call RemoveFree: b;
@@ -165,22 +225,7 @@ phi.Heap:Program
 			b:0.size is wanted;
 			call AddFree: rest;
 		;;
-
-		b:0.used is USED;
-		# its count, kept where a free block keeps its list (a block handed out is on none)
-		# (below 2 billion: a count's top bit says the block is freed by hand, see Hand)
-		handed++;
-		if handed is 0 or (handed & 0x80000000) is not 0
-			handed is 1;
-		;;
-		b:0.bin is handed;
-		used_bytes++ b:0.size;
-		used_blocks++;
-		ptr<u8> result: b + HEADER;
-		heap_zero_at is result;
-		heap_zero_words is b:0.size / 4;
-		call asm.HeapZero;
-	[end: result]
+	[end: b]
 
 	# room for a block of wanted bytes, from the kernel, at the end of the heap
 	[More: u32 wanted: 0;]
@@ -262,6 +307,13 @@ phi.Heap:Program
 	# give back memory from Alloc; freeing 0 does nothing
 	[Free: ptr<u8> address: 0;]
 		if address is 0 return;
+		ptr<ptr<ThreadHeap>> slot: (OS.ThreadHeap) as ptr<ptr<ThreadHeap>>;
+		if slot is not 0
+			ptr<ThreadHeap> own: slot:0;
+			if own is not 0
+				if (ThreadFree: own address) return;
+			;;
+		;;
 		locked heap_lock
 			ptr<HeapBlock> b: address - HEADER;
 			bln valid: address >= heap_start + HEADER and address < heap_end;
@@ -289,6 +341,244 @@ phi.Heap:Program
 				call GiveBack: b;
 			;;
 		;;
+	[end]
+
+	# ---- a thread's own blocks (a program with more than one thread)
+
+	# Alloc's way for a block of wanted bytes (8 to 256, a multiple of 8) on a thread whose
+	# block keeps its own at slot: off its list of the size, made the first time; 0 when there's
+	# none to have this way (Alloc then goes the heap's way, which asks the kernel for more)
+	[ThreadAlloc: ptr<ptr<ThreadHeap>> slot: 0; u32 wanted: 0;]
+		ptr<ThreadHeap> own: slot:0;
+		if own is 0
+			own is (ThreadMake: slot);
+			if own is 0 return 0;
+		;;
+		u32 kind: wanted >> 3;
+		ptr<HeapBlock> b: 0;
+		unsafe
+			b is own.lists:kind;
+		;;
+		if b is 0
+			call Refill: own wanted;
+			unsafe
+				b is own.lists:kind;
+			;;
+			if b is 0 return 0;
+		;;
+		ptr<HeapFreeLinks> links: b + HEADER;
+		unsafe
+			own.lists:kind is links:0.next;
+			own.held:kind--;
+		;;
+		if own.count_left is 0
+			call ThreadCounts: own;
+		;;
+		b:0.used is USED;
+		b:0.bin is own.count_next;
+		own.count_next++;
+		own.count_left--;
+		own.blocks++;
+		own.bytes++ wanted;
+		ptr<u64> words: b + HEADER;
+		u32 many: wanted >> 3;
+		unsafe
+			while u32 k: 0; k < many; k++;
+				words:k is 0;
+			;;
+		;;
+	[end: b + HEADER]
+
+	# Free's way on a thread with blocks of its own: the block waits on its list of the size
+	# (half of the list going to the heap's when it's full); false for one too big, which Free
+	# gives back the heap's way. What isn't a block of the heap's handed out stops the program.
+	[ThreadFree: ptr<ThreadHeap> own: 0; ptr<u8> address: 0;]
+		ptr<HeapBlock> b: address - HEADER;
+		bln valid: address >= heap_start + HEADER and address < heap_end;
+		if valid
+			valid is b:0.magic is HEAP_MAGIC and b:0.used is USED;
+		;;
+		if valid is false
+			call Corrupt: address;
+		;;
+		u32 size: b:0.size;
+		if size > THREAD_MOST return false;
+		u32 kind: size >> 3;
+		b:0.used is KEPT;
+		ptr<HeapFreeLinks> links: b + HEADER;
+		u32 held: 0;
+		unsafe
+			links:0.next is own.lists:kind;
+			own.lists:kind is b;
+			own.held:kind++;
+			held is own.held:kind;
+		;;
+		own.blocks--;
+		own.bytes-- size;
+		if held > THREAD_KIND / size
+			call Spill: own kind;
+		;;
+	[end: true]
+
+	# the thread's own blocks, made the first time it asks: a block of the heap's that isn't
+	# counted as handed out (nor given a count); 0 if there's no room
+	[ThreadMake: ptr<ptr<ThreadHeap>> slot: 0;]
+		u32 wanted: (sizeof ThreadHeap + 7) & ~7;
+		ptr<u8> room: 0;
+		locked heap_lock
+			room is (Take: wanted);
+			if room is 0 and (GiveBackKept)
+				room is (Take: wanted);
+			;;
+			if room is 0 and (More: wanted)
+				room is (Take: wanted);
+			;;
+			if room is not 0
+				ptr<HeapBlock> b: room - HEADER;
+				used_bytes-- b:0.size;
+				used_blocks--;
+				b:0.bin is 0;
+			;;
+		;;
+		if room is 0 return 0;
+		ptr<ThreadHeap> own: room as ptr<ThreadHeap>;
+		own.gone is addr ThreadGone;
+		slot:0 is own;
+	[end: own]
+
+	# (holding the lock) what the thread handed out and freed on its own, counted in
+	# used_blocks and used_bytes
+	[Settle: ptr<ThreadHeap> own: 0;]
+		used_blocks++ own.blocks;
+		used_bytes++ own.bytes;
+		own.blocks is 0;
+		own.bytes is 0;
+	[end]
+
+	# blocks of wanted bytes for the thread's empty list of the size: a batch another list gave
+	# back whole, else a quarter of what it keeps of a size, from the heap's that are waiting
+	# or cut from free blocks (one that's bigger than wanted goes on its own size's list)
+	[Refill: ptr<ThreadHeap> own: 0; u32 wanted: 0;]
+		u32 kind: wanted >> 3;
+		u32 many: THREAD_KIND / wanted / 4;
+		u32 had: 0;
+		locked heap_lock
+			call Settle: own;
+			ptr<HeapBlock> batch: 0;
+			unsafe
+				batch is heap_batches:kind;
+			;;
+			if batch is not 0
+				ptr<HeapFreeLinks> first: batch + HEADER;
+				unsafe
+					heap_batches:kind is first:0.previous;
+					own.lists:kind is batch;
+					own.held:kind is batch:0.bin;
+				;;
+				kept_blocks-- batch:0.bin;
+				had is many;
+			;;
+			bln more: true;
+			while more and had < many
+				ptr<HeapBlock> b: 0;
+				unsafe
+					b is heap_kept:kind;
+				;;
+				if b is not 0
+					ptr<HeapFreeLinks> taken: b + HEADER;
+					unsafe
+						heap_kept:kind is taken:0.next;
+					;;
+					kept_blocks--;
+				;;
+				else
+					b is (Carve: wanted);
+				;;
+				if b is 0
+					more is false;
+				;;
+				else
+					u32 size: b:0.size;
+					if size > THREAD_MOST
+						call GiveBack: b;
+						more is false;
+					;;
+					else
+						b:0.used is KEPT;
+						u32 its: size >> 3;
+						ptr<HeapFreeLinks> links: b + HEADER;
+						unsafe
+							links:0.next is own.lists:its;
+							own.lists:its is b;
+							own.held:its++;
+						;;
+						if its is kind
+							had++;
+						;;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	# (holding the lock) the thread's list of a size to the heap's whole, as a batch, where
+	# another thread's Refill takes it whole, and GiveBackKept finds it
+	[Batch: ptr<ThreadHeap> own: 0; u32 kind: 0;]
+		ptr<HeapBlock> b: 0;
+		u32 many: 0;
+		unsafe
+			b is own.lists:kind;
+			many is own.held:kind;
+		;;
+		if b is 0 return;
+		ptr<HeapFreeLinks> first: b + HEADER;
+		unsafe
+			first:0.previous is heap_batches:kind;
+			heap_batches:kind is b;
+			own.lists:kind is 0;
+			own.held:kind is 0;
+		;;
+		b:0.bin is many;
+		kept_blocks++ many;
+	[end]
+
+	# the thread's full list of a size, to the heap's
+	[Spill: ptr<ThreadHeap> own: 0; u32 kind: 0;]
+		locked heap_lock
+			call Settle: own;
+			call Batch: own kind;
+		;;
+	[end]
+
+	# a batch of counts for the thread to hand out (see Count), from handed: each block's
+	# its own, whichever thread hands it out
+	[ThreadCounts: ptr<ThreadHeap> own: 0;]
+		locked heap_lock
+			if handed >= 0x80000000 - THREAD_COUNTS
+				handed is 0;
+			;;
+			own.count_next is handed + 1;
+			own.count_left is THREAD_COUNTS;
+			handed++ THREAD_COUNTS;
+		;;
+	[end]
+
+	# the thread's method has returned (its last instructions call this, the value unused):
+	# what it kept of its own goes back to the heap's, and the ThreadHeap with it
+	[ThreadGone: int unused: 0;]
+		ptr<ptr<ThreadHeap>> slot: (OS.ThreadHeap) as ptr<ptr<ThreadHeap>>;
+		if slot is 0 return;
+		ptr<ThreadHeap> own: slot:0;
+		if own is 0 return;
+		locked heap_lock
+			call Settle: own;
+			while u32 kind: 1; kind <= THREAD_MOST >> 3; kind++;
+				call Batch: own kind;
+			;;
+			ptr<HeapBlock> mine: (own as ptr<u8>) - HEADER;
+			call GiveBack: mine;
+		;;
+		slot:0 is 0;
 	[end]
 
 	# what Free was given wasn't from Alloc, or was given back already: the program stops (a
@@ -344,6 +634,21 @@ phi.Heap:Program
 				ptr<HeapFreeLinks> links: b + HEADER;
 				heap_kept:size is links:0.next;
 				call GiveBack: b;
+			;;
+		;;
+		# and the threads' batches, a block at a time
+		while u32 kind: 1; kind < 33; kind++;
+			while heap_batches:kind is not 0
+				ptr<HeapBlock> batch: heap_batches:kind;
+				ptr<HeapFreeLinks> first: batch + HEADER;
+				heap_batches:kind is first:0.previous;
+				ptr<HeapBlock> b: batch;
+				while b is not 0
+					ptr<HeapFreeLinks> links: b + HEADER;
+					ptr<HeapBlock> next: links:0.next;
+					call GiveBack: b;
+					b is next;
+				;;
 			;;
 		;;
 		kept_blocks is 0;

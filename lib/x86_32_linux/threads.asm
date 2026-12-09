@@ -1,4 +1,4 @@
-; provides: phi_thread_setup phi_thread_block phi_main_thread OS_ThreadClone phi_threads_many
+; provides: phi_thread_setup phi_thread_block phi_main_thread OS_ThreadClone phi_threads_many OS_ThreadHeap
 ; init: phi_threads_init
 ; requires: phi_spare_stack
 ;
@@ -18,6 +18,7 @@ SYS_THREAD_EXIT     equ 1               ; exit: this thread only
 SYS_CLONE           equ 120
 CLONE_THREAD_FLAGS  equ 0x350F00        ; VM, FS, FILES, SIGHAND, THREAD, SYSVSEM, PARENT_SETTID, CHILD_CLEARTID
 THREAD_BLOCK        equ 1024            ; throw.asm's PHI_THREAD_SIZE
+THREAD_HEAP         equ 1016            ; throw.asm's PHI_THREAD_HEAP
 
 ; eax = a block of THREAD_BLOCK bytes: the running thread's from now on (no catches yet),
 ; reached through gs; keeps the other registers
@@ -25,6 +26,7 @@ phi_thread_setup:
     mov [eax], eax                      ; PHI_THREAD_SELF: its own address
     mov dword [eax + 4], 0              ; PHI_THREAD_CATCH
     mov dword [eax + 8], 0              ; PHI_THREAD_UNWIND
+    mov dword [eax + THREAD_HEAP], 0    ; no blocks of the heap of its own yet
     push ebx
     push ecx
     push eax
@@ -100,6 +102,7 @@ phi_host_thread_main:
     sub esp, SPARE_STACK
     push edi
     call ebx
+    call phi_thread_gone
     mov eax, SYS_THREAD_EXIT
     xor ebx, ebx
     int 0x80
@@ -110,3 +113,32 @@ phi_host_thread_main:
 ; exists): until then nothing else can want a lock, so locked takes one with a plain store
 align 4
 phi_threads_many: dd 0
+
+; the thread's method has returned: its own blocks of the heap go back (program_heap.phi's
+; ThreadGone, which its ThreadHeap names first), if it has any; keeps ebp, esi and edi
+phi_thread_gone:
+    call phi_thread_block
+    mov eax, [eax + THREAD_HEAP]
+    test eax, eax
+    jz .none
+    push ebp
+    mov ebp, esp
+    push dword 0                        ; (its value)
+    call [eax]
+    mov esp, ebp
+    pop ebp
+.none:
+    ret
+
+; OS.ThreadHeap: -> eax = where this thread's block keeps its own blocks of the heap, or 0
+; while the program has one thread (then the heap's lock costs next to nothing); keeps the
+; other registers
+OS_ThreadHeap:
+    xor eax, eax
+    cmp dword [phi_threads_many], 0
+    je .one
+    call phi_thread_block
+    add eax, THREAD_HEAP
+.one:
+    ret
+

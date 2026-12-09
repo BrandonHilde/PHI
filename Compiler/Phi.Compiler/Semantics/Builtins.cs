@@ -47,7 +47,10 @@ namespace Phi.Compiler.Semantics
         public bool ReturnsText { get; init; }
 
         /// <summary>What a call gives back, for one that Returns.</summary>
-        public PhiType ResultType => FloatInstruction != null ? PhiType.F64 : ReturnsText ? PhiType.PointerTo(PhiType.U8) : ReturnsUnsigned ? PhiType.U32 : PhiType.Int;
+        public PhiType ResultType => FloatInstruction != null ? PhiType.F64 : ReturnsText || ReturnsPointer ? PhiType.PointerTo(PhiType.U8) : ReturnsUnsigned ? PhiType.U32 : PhiType.Int;
+
+        /// <summary>The result is an address (a ptr&lt;u8&gt;) that isn't text (OS.ThreadHeap).</summary>
+        public bool ReturnsPointer { get; init; }
 
         /// <summary>
         /// A PHI OS program's call goes to OnHost too, in its PhiOS class (host/files_phios.phi):
@@ -186,6 +189,8 @@ namespace Phi.Compiler.Semantics
                     Description = "a macOS program: pthread_create, on a stack of size bytes, starting at its first instructions (lib/phi/host/threads_macos.phi); 0 if it started" },
             new() { Name = "OS.ThreadEntry", Label = "OS_ThreadEntry", Returns = true,
                     Description = "a Windows program: where a new thread starts, for CreateThread (lib/phi/host/threads_windows.phi)" },
+            new() { Name = "OS.ThreadHeap", Label = "OS_ThreadHeap", Returns = true, ReturnsPointer = true,
+                    Description = "program: where this thread's block keeps its own blocks of the heap (memory.program_heap's ThreadHeap), or 0 while the program has one thread" },
             new() { Name = "OS.ThreadFree", Label = "OS_ThreadFree", OnHost = "HostThreads.ThreadFree", Parameters = new[] { "thread" }, Returns = true,
                     Description = "program: give a finished thread's number back; 1, or 0 if it hasn't finished" },
             new() { Name = "OS.SurfaceOpen", Label = "OS_SurfaceOpen", OnHost = "HostWindow.SurfaceOpen", Parameters = new[] { "width", "height" }, Returns = true,

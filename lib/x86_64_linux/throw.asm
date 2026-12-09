@@ -18,6 +18,7 @@ PHI_THREAD_SELF   equ 0                 ; the block's own address
 PHI_THREAD_CATCH  equ 8                 ; the innermost catch, or 0
 PHI_THREAD_UNWIND equ 16                ; the innermost running method with things to give back, or 0
 PHI_THREAD_ERROR  equ 24                ; the error being thrown (an Error)
+PHI_THREAD_HEAP   equ 1008              ; its own blocks of the heap (program_heap.phi's ThreadHeap), or 0
 PHI_THREAD_SPARE  equ 1016              ; the top of its spare stack (system.asm's and threads.asm's)
 PHI_THREAD_SIZE   equ 1024
 ERROR_KIND    equ 0

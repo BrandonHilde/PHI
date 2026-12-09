@@ -1,5 +1,5 @@
 ; provides: OS_ThreadEntry OS_ThreadCreate phi_thread_main
-; requires: phi_throw phi_thread_key
+; requires: phi_throw phi_thread_key phi_threads_many
 ;
 ; A macOS program's threads (host/threads_macos.phi starts them with pthread_create): each
 ; runs on a stack pthread makes it of the size it was started with; the top of the memory
@@ -32,6 +32,9 @@ OS_ThreadCreate:
 	add x20, x20, #0xFFF
 	and x20, x20, #~0x3FFF      ; (16 KB pages)
 	mov x21, x11
+	adrp x9, phi_threads_many@PAGE
+	mov w10, #1
+	str w10, [x9, phi_threads_many@PAGEOFF]   ; from now on locks are taken for real
 	add x0, sp, #48             ; a pthread_attr_t: [sp + 48, sp + 112)
 	bl _pthread_attr_init
 	add x0, sp, #48
@@ -67,6 +70,7 @@ phi_thread_main:
 	str x28, [x28]              ; (its own address)
 	str xzr, [x28, #8]          ; no catch yet
 	str xzr, [x28, #16]         ; nothing to give back yet
+	str xzr, [x28, #1008]       ; no blocks of the heap of its own yet
 	str xzr, [x28, #1016]
 	adrp x9, phi_thread_key@PAGE    ; (where a foreign entry finds it: foreign.s)
 	ldr x0, [x9, phi_thread_key@PAGEOFF]
@@ -102,6 +106,15 @@ Lthreads_run:
 	ldr x9, [x19]
 	blr x9
 	add sp, sp, #16
+	; its own blocks of the heap go back (program_heap.phi's ThreadGone, which they name)
+	ldr x9, [x28, #1008]
+	cbz x9, Lthreads_heap
+	ldr x9, [x9]
+	sub sp, sp, #16
+	str xzr, [sp]
+	blr x9
+	add sp, sp, #16
+Lthreads_heap:
 	cbz x20, Lthreads_done
 	sub sp, sp, #32             ; the spare stack no longer: SS_DISABLE, then it's given back
 	str xzr, [sp]

@@ -1,4 +1,4 @@
-; provides: phi_throw phi_fault_entry phi_line_at phi_index_error phi_text_error phi_main_thread phi_stack_restore
+; provides: phi_throw phi_fault_entry phi_line_at phi_index_error phi_text_error phi_main_thread phi_stack_restore phi_threads_many OS_ThreadHeap
 ; requires: phi_print phi_exit phi_log_take phi_log_back
 ;
 ; Errors in macOS programs, as x86_64_linux/throw.asm has them: w0 = the line, x1 = the
@@ -9,8 +9,8 @@
 ; are printed and the program ends with -1.
 ;
 ; A thread's block: +0 itself, +8 the innermost catch (or 0), +16 the innermost running
-; method with things to give back (or 0), +24 the error being thrown, +1016 the top of its
-; spare stack. A catch's record, 8 bytes a field: +0 the catch before it, +8 sp, +16 x29,
+; method with things to give back (or 0), +24 the error being thrown, +1008 its own blocks of
+; the heap (program_heap.phi's ThreadHeap, or 0), +1016 the top of its spare stack. A catch's record, 8 bytes a field: +0 the catch before it, +8 sp, +16 x29,
 ; +24 the unwind list when it was set, +32 where to go, +40 how deep the thread was in the
 ; log's lock. A method's: +0 the record before it, +8 what gives back its things (called
 ; with x29 its frame), +16 its x29.
@@ -247,8 +247,27 @@ Lthrow_index:
 Lthrow_text:
 	.asciz "text doesn't fit in its str"
 
+; OS.ThreadHeap: -> x0 = where this thread's block keeps its own blocks of the heap (+1008),
+; or 0 while the program has one thread (then the heap's lock costs next to nothing)
+	.section __TEXT,__text,regular,pure_instructions
+	.p2align 2
+OS_ThreadHeap:
+	adrp x9, phi_threads_many@PAGE
+	ldr w9, [x9, phi_threads_many@PAGEOFF]
+	add x0, x28, #1008
+	cmp w9, #0
+	csel x0, xzr, x0, eq
+	ret
+
 	.section __DATA,__data
 	.p2align 4
 ; the first thread's block (x28 in _main); its spare stack is faults.s's
 phi_main_thread:
 	.space 1024
+
+; 1 once a second thread may run PHI code (set before it can: threads.s when one is started,
+; foreign.s when C calls in on a thread of its own, _main in a program C may call back): until
+; then nothing else can want a lock, so locked takes one with plain loads and stores
+	.p2align 2
+phi_threads_many:
+	.long 0

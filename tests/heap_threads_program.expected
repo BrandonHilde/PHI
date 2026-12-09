@@ -1,0 +1,6 @@
+churned: 6 6 6 6, wrong: 0
+a count each: 1
+freed by another: 3000 3000 3000 3000, wrong: 0
+the heap as it was: 1 1
+room without growing: 1 1
+the main thread: 1 0 1

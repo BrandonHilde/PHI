@@ -1674,7 +1674,7 @@ before (its tests, a test of its own, the fuzzers), on every system; one commit 
 | 4 | **Why interp's class variables stay in memory** (`pc`, `sp`, `bp`), then kept in registers through the loop where the rules allow (written back before every call, lock and throw; never a `volatile` one) | interp (clang 1.40 times faster, C# 1.50) | another thread or an interrupt handler would see a change late: the rules must be right, and a mistake shows only with threads. Looked into first, built only if it's sound |
 | 5 | **Map lookups: a few bits of each key's hash beside its index**, so a key that isn't there, and most collisions, are told without reading the entries | maps (clang 1.86 times faster; PHI already 2.2 times faster than C#) | a little more memory an entry; the map's order kept (it's insertion order, as C#'s) |
 | 6 | **The heap: blocks of a few sizes kept ready** (size classes), measured on its own first | lists (C# 1.78 times faster) | more memory held back; every program uses the heap, so it's tested hardest of all (the checking heap, the fuzzers, PHI OS) |
-| 7 | **Arguments in registers** for PHI's own methods | fib (clang 1.38 times faster), sort, every call | a change of calling convention (`.philib` files rebuilt, assembly blocks that read arguments change); arguments aren't in the frame when a program stops; the most work and the most risk. After 1.2 (in Later), unless the user says otherwise |
+| 7 | **Arguments in registers** for PHI's own methods | fib (clang 1.38 times faster), sort, every call | a change of calling convention (`.philib` files rebuilt, assembly blocks that read arguments change); arguments aren't in the frame when a program stops; the most work and the most risk. In 1.2 (the user, 2026-12-09: "Go ahead with both step 6 and 7. It can be added to 1.2") |
 
 **Step 1, done (2026-12-08/09):** text built in one go on ARM (85b7e02, c3dddf4, 8de4a15): room made
 once, each value written where the last ended; texts written in the program, whole numbers, strs
@@ -1723,6 +1723,46 @@ own small cache of freed blocks by size (on PHI's thread block, x28 on ARM), tak
 to without a lock, the shared heap (locked) only when it's empty or full. Not started: it changes
 the heap every program uses, on every system; the user's to say.
 
+**Step 6, built (2026-12-09, the user: "Go ahead with both step 6 and 7").** Two parts:
+- *One thread: the lock as x86 has it.* x86 already took a lock with a plain store while a
+  program has one thread (`phi_threads_many`, set before a second thread can run PHI code);
+  ARM didn't, and paid `swpa`'s acquire on every new and free. Now it does too (A64Generator's
+  LockI; the flag in throw.s, set by threads.s before `pthread_create`, by foreign.s for a
+  thread of C's, and by `_main` in a program C calls back). lists 0.35 s to 0.28 (1.25 times
+  faster; clang -O2 0.279). Given back with `stlr` either way: a plain store measured no faster.
+- *More than one: each thread's own blocks* (tcmalloc's and .NET's way). lists' work over four
+  threads took 3.2 s against 0.35 on one: nine times as long, every thread waiting on the
+  heap's lock. Now each thread keeps freed blocks of up to 256 bytes on lists of its own
+  (program_heap.phi's ThreadHeap, which its block points at: +1008 in 64-bit code, +1016 in
+  32-bit; `OS.ThreadHeap` gives it, or 0 while there's one thread, so a program with one keeps
+  the heap exactly as it was). A full list goes to the heap whole and an empty one takes a whole
+  one back, so the lock is taken once in some hundreds of calls and moving a batch reads none
+  of its blocks (a first try that moved half a list a block at a time made one thread 1.3 times
+  slower). Counts for refs are taken 1024 at a time, so every block's is still its own. A
+  thread's last instructions (each system's threads.asm, `phi_thread_gone`) give its lists back.
+  Over four threads 3.2 s to 0.11 (29 times faster); two 1.8 to 0.19; one worker 0.35 as before.
+  What it costs: a thread holds at most 8 KB of each size (256 KB if it used all 32), which other
+  threads can't have meanwhile; used_blocks and used_bytes catch up with a thread's news and
+  frees when it next takes the lock (exact once threads have gone); two threads freeing the
+  same block at the same moment is no longer always caught (one after the other still is).
+  Test: `heap_threads_program`.
+
+**Step 7, measured first (2026-12-09): registers aren't where fib's time goes.** fib's code by
+hand on the M1, three ways: its argument also passed in x0 (the store kept), 0.40 s, as before;
+in x0 only, no store, 0.41; as it was but with the frame made only past `if n < 2 return n`,
+0.37. The M1 hands a value stored a moment ago to the load that reads it back at no cost worth
+measuring, so a calling convention changed, every `.philib` built again and old ones refused,
+would buy nothing here; it isn't built. clang's fib (0.29) is quicker for another reason: it
+makes `(fib: n - 1) + (fib: n - 2)` a loop with a running total, calling itself half as often.
+So step 7 became the two that measured faster:
+- *A method's frame made only where it's needed:* a method that may return at once (fib's
+  `if n < 2 return n`) whose first block and the block that returns need nothing of the frame
+  (no call, nothing that can stop with an error, every value in a register) makes it where the
+  rest begins, as clang's do: the early way out is a compare, a branch and `ret` (ARM).
+- *A sum with a call of itself, a loop* (IrAccumulate, ARM and x64): clang's tail recursion with
+  an accumulator, for whole numbers with + * & | ^. A method that calls itself without end
+  still runs out of stack, as PHI promises: every 1024 times round, the call is made for real.
+
 Not done at all: a multiply and an add fused into one instruction (clang's way in mandelbrot),
 as it changes a float's last digits; PHI and C# keep them apart.
 
@@ -1767,8 +1807,8 @@ These come after the basics work:
 - **Faster code, after 1.2** (from the relay evaluation, `bench/relay/NOTES.md`): a value a loop
   reads but doesn't change read once before it (C# does; a loop waiting on another thread's
   variable is why it's held back: start with reads the loop's own test doesn't use, or settle
-  a `volatile`), and PHI's own methods taking their arguments in registers (a change of calling
-  convention that `.philib` files and assembly blocks must follow).
+  a `volatile`). (PHI's own methods taking their arguments in registers moved into 1.2's
+  optimisation plan as its step 7, at the user's say, 2026-12-09.)
 
 - **Overflow caught as the program runs** (proposed 2026-12-07, the user agreeing it comes after
   1.2): a whole-number sum, difference or product that its type can't hold (`u - 5` for a `u32`

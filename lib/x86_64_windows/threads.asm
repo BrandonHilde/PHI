@@ -1,4 +1,4 @@
-; provides: phi_thread_setup phi_thread_block phi_tls_index phi_main_thread OS_ThreadEntry phi_threads_many
+; provides: phi_thread_setup phi_thread_block phi_tls_index phi_main_thread OS_ThreadEntry phi_threads_many OS_ThreadHeap
 ; init: phi_threads_init
 ; requires: phi_imports phi_print phi_exit phi_stack_guarantee
 ;
@@ -12,6 +12,7 @@
 ; what it's to run. Arguments PHI pushes are 8 bytes each; each call keeps rsi and rdi.
 TLS_SLOTS           equ 64              ; the ones in the TEB itself
 THREAD_BLOCK        equ 1024            ; throw.asm's PHI_THREAD_SIZE
+THREAD_HEAP         equ 1008            ; throw.asm's PHI_THREAD_HEAP
 
 ; (the same as system.asm's: whichever comes first defines it)
 %ifnmacro PHI_CALL 1-4
@@ -41,6 +42,7 @@ phi_thread_setup:
     mov [rax], rax                      ; PHI_THREAD_SELF: its own address
     mov qword [rax + 8], 0              ; PHI_THREAD_CATCH
     mov qword [rax + 16], 0             ; PHI_THREAD_UNWIND
+    mov qword [rax + THREAD_HEAP], 0    ; no blocks of the heap of its own yet
     push rax
     push rcx
     push rdx
@@ -117,6 +119,7 @@ phi_host_thread_main:
     call phi_stack_guarantee
     push qword [rbx + 8]
     call [rbx]
+    call phi_thread_gone
     mov rsp, rbp
     pop r15
     pop r14
@@ -133,3 +136,34 @@ phi_host_thread_main:
 ; exists): until then nothing else can want a lock, so locked takes one with a plain store
 align 4
 phi_threads_many: dd 0
+
+; the thread's method has returned: its own blocks of the heap go back (program_heap.phi's
+; ThreadGone, which its ThreadHeap names first), if it has any; keeps rbp, rsi and rdi
+phi_thread_gone:
+    call phi_thread_block
+    mov rax, [rax + THREAD_HEAP]
+    test rax, rax
+    jz .none
+    push rbp
+    mov rbp, rsp
+    and rsp, -16
+    push qword 0
+    push qword 0                        ; (its value, twice: the stack stays 16 bytes aligned)
+    call [rax]
+    mov rsp, rbp
+    pop rbp
+.none:
+    ret
+
+; OS.ThreadHeap: -> rax = where this thread's block keeps its own blocks of the heap, or 0
+; while the program has one thread (then the heap's lock costs next to nothing); keeps the
+; other registers
+OS_ThreadHeap:
+    xor eax, eax
+    cmp dword [rel phi_threads_many], 0
+    je .one
+    call phi_thread_block
+    add rax, THREAD_HEAP
+.one:
+    ret
+

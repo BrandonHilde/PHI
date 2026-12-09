@@ -1,4 +1,5 @@
 ; provides: phi_thread_key phi_foreign_block
+; requires: phi_threads_many
 ; init: phi_foreign_init
 ;
 ; Where outside code comes into a macOS program (a foreign entry: C calling a PHI method)
@@ -47,6 +48,9 @@ phi_foreign_block:
 	cmn x0, #1
 	b.eq Lforeign_none
 	mov x19, x0
+	adrp x9, phi_threads_many@PAGE
+	mov w10, #1
+	str w10, [x9, phi_threads_many@PAGEOFF]   ; (a program C calls back set it at its start already)
 	str x19, [x19]              ; (its own address; mmap's memory is zeros: no catch, nothing to give back)
 	add x9, x19, #16, lsl #12
 	sub sp, sp, #32             ; sigaltstack(&{ ss_sp, ss_size, ss_flags }, 0)
