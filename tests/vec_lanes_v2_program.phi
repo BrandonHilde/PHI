@@ -406,7 +406,7 @@ phi.VecLanesV2Program:Program
 	[end]
 
 	[Test_i64: int s: 0;]
-		vec<i64> a: 0x8000000000000000 123456789012;
+		vec<i64> a: (0x8000000000000000 as i64) 123456789012;
 		vec<i64> b: -1 -98765;
 		log 'i64 a: ' a '\n';
 		log 'i64 add: ' (a + b) '\n';
@@ -458,7 +458,7 @@ phi.VecLanesV2Program:Program
 		log 'i64 lane: ' a:1 '\n';
 		a:0 is b:1;
 		log 'i64 set: ' a:0 '\n';
-		a:0 is 0x8000000000000000;
+		a:0 is (0x8000000000000000 as i64);
 		log 'i64 narrow: ' (a.Narrow: b) '\n';
 	[end]
 

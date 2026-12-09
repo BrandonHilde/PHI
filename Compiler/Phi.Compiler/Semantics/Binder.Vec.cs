@@ -66,7 +66,7 @@ namespace Phi.Compiler.Semantics
                 return values[0];
             }
             var made = new VecExpr { Type = vec, Span = span };
-            foreach (Expr value in values) made.Lanes.Add(Convert(value, vec.Lane!, what));
+            foreach (Expr value in values) made.Lanes.Add(ConvertChecked(value, vec.Lane!, what));
             return made;
         }
 
@@ -87,7 +87,7 @@ namespace Phi.Compiler.Semantics
                 }
                 // one number: in every lane
                 var every = new VecExpr { Type = target, Span = e.Span };
-                every.Lanes.Add(Convert(e, target.Lane!, what));
+                every.Lanes.Add(ConvertChecked(e, target.Lane!, what));
                 return every;
             }
             if (target.IsVec)

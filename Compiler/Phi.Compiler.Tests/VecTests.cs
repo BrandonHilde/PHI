@@ -18,6 +18,10 @@ namespace Phi.Compiler.Tests
         [InlineData("vec<bln> v;", "a vec's lanes are whole numbers (u8 to u64, int) or f32 or f64, and this is a bln")]
         [InlineData("vec<f32> v: 1.0 2.0;", "'v' is a vec<f32>, which has 4 lanes here, and 2 values were given; one value goes in every lane")]
         [InlineData("vec<u8> v: 300;", "300 doesn't fit a u8")]
+        // (a lane holds a number as a variable of its kind does: 2^63 isn't an i64's, in every lane or in one)
+        [InlineData("vec<i64> v: 0x8000000000000000;", "9223372036854775808 doesn't fit an i64")]
+        [InlineData("vec<i64> v: 0x8000000000000000 1;", "9223372036854775808 doesn't fit an i64")]
+        [InlineData("vec<u32> v: -1;", "can't be one")]
         [InlineData("vec<f32> v: 1.0;\n\t\tint x: v;", "'x' is an int, and this is a vec<f32>; for one lane, write v:0, or one of its methods that gives a number, like (v.Sum)")]
         [InlineData("vec<f32> v;\n\t\tint x: v:4;", "index 4 is outside 'v', which has 4 lanes here")]
         // what it does, and doesn't

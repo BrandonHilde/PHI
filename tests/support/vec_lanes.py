@@ -62,7 +62,7 @@ def lit(x, kind):
     if isfloat:
         s = repr(float(x))
         return s
-    if kind == 'i64' and x == -9223372036854775808: return '0x8000000000000000'
+    if kind == 'i64' and x == -9223372036854775808: return '(0x8000000000000000 as i64)'
     if kind == 'u64' and x >= 1 << 63: return hex(x)
     return str(x)
 
