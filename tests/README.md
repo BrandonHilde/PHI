@@ -633,6 +633,17 @@ where it's put, an index out of range). What a parser should make of an input it
 isn't known, so a program prints only which input it's on: the one that stopped it, or never
 ended, is the one before the first line missing, and the report says that line.
 
+**The checking heap gives freed pages back after a while** (since 2026-12-08). It used to keep
+every freed block's pages untouchable for ever, each one a mapping the kernel holds. A run of
+the libraries' release fuzzers on it (millions of blocks) grew macOS's kernel zone of VM objects
+to 2.1 GB, and the Mac stopped answering its watchdog and restarted (the panic report:
+`watchdog timeout: no checkins from watchdogd in 92 seconds`, `vm objects 2113M`); Linux would
+have refused the program its 65531st mapping instead. Now it keeps the last 16384 freed blocks
+(at most 256 MB) untouchable and then gives the oldest back, as AddressSanitizer's quarantine
+does (`memory/checking_live.phi`, `Keep` and `GiveBack`). A use after free of a block freed
+longer ago than that may no longer stop; a million blocks made and freed now hold about 16,700
+mappings at once.
+
 ```
 phi fuzz parsers                          # 100 programs, from a seed it prints (about 4 s each)
 phi fuzz parsers --count 300 --seed 1000  # the same 300 every time

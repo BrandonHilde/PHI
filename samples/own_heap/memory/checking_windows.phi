@@ -1,7 +1,7 @@
 # The checking heap for a Windows program (see program_heap.phi beside this): every block is
 # pages of its own, ending against a page that can't be touched, and a freed block's pages
-# can't be touched again. It takes at least two pages for each block, and never gets them
-# back, so it's not for everyday use.
+# can't be touched again until 16384 blocks or 256 MB freed after it (memory/checking_live.phi's
+# Keep). It takes at least two pages for each block, so it's not for everyday use.
 
 use 'kernel32.dll' as Kernel32;
 
@@ -53,8 +53,17 @@ phi.Heap:Windows
 		ptr<u8> start: block - ((pages - 1) * PAGE - wanted);
 		u32 old: 0;
 		call Kernel32.VirtualProtect: start (pages * PAGE) NO_ACCESS addr old;
+		# (kept so for a while, then given back: memory/checking_live.phi's GiveBack)
+		call CheckingLive.Keep: start (pages * PAGE);
+		u64 place: 0;
+		while true
+			u32 length: (CheckingLive.GiveBack: addr place);
+			if length is 0 break;
+			call Kernel32.VirtualFree: place as ptr<u8> 0 0x8000;  # MEM_RELEASE: the whole of what VirtualAlloc gave
+		;;
 	[end]
 }
 
 Kernel32.VirtualAlloc: ptr<u8> place  u32 size  u32 how  u32 protection: ptr<u8>;
 Kernel32.VirtualProtect: ptr<u8> place  u32 size  u32 protection  ptr<u32> old;
+Kernel32.VirtualFree: ptr<u8> place  u32 size  u32 how;

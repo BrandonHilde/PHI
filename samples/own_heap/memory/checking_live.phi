@@ -21,6 +21,20 @@ phi.CheckingLive:Library
 	bln growing: false;
 	lock live_lock;
 
+	# Freed blocks' pages are kept untouchable for a while, so a use after free stops, and then
+	# given back to the system, oldest first: as AddressSanitizer's quarantine does. Kept for ever,
+	# each one is a mapping the kernel holds: millions of blocks (a fuzzer's run) filled macOS's
+	# kernel memory until it stopped (2026-12-08), and Linux refuses a program more than 65530.
+	# A block freed this long ago may have another at its address; a `ref` to it still sees
+	# it's gone, since every block's count is its own.
+	const u32 MOST_KEPT: 16384;             # blocks kept at most
+	const u64 MOST_KEPT_BYTES: 0x10000000;  # and their bytes, all told (256 MB, as ASan keeps)
+	u64 kept_at[16384];
+	u32 kept_len[16384];
+	u32 kept_first: 0;
+	u32 kept_count: 0;
+	u64 kept_bytes: 0;
+
 	# a block was handed out at this address
 	[Add: ptr<u8> address: 0;]
 		if growing or address is 0 return;
@@ -73,6 +87,39 @@ phi.CheckingLive:Library
 			;;
 		;;
 	[end: count]
+
+	# a freed block's pages, now untouchable: kept for a while (GiveBack says when to let go)
+	[Keep: ptr<u8> start: 0; u32 length: 0;]
+		# (the table's own old blocks, freed by Grow while Add holds the lock, aren't kept: they
+		# stay untouchable for ever, as all freed blocks once did)
+		if growing return;
+		# (full only if threads free faster than GiveBack lets go: then these stay as they are)
+		locked live_lock
+			if kept_count < MOST_KEPT
+				u32 slot: (kept_first + kept_count) % MOST_KEPT;
+				kept_at:slot is start as u64;
+				kept_len:slot is length;
+				kept_count++;
+				kept_bytes++ length as u64;
+			;;
+		;;
+	[end]
+
+	# the oldest kept pages to give back to the system, when more are kept than the limits allow:
+	# their length, with their address at place (0 when none are to go)
+	[GiveBack: ptr<u64> place: 0;]
+		u32 length: 0;
+		if growing return 0;
+		locked live_lock
+			if kept_count > 0 and (kept_count >= MOST_KEPT or kept_bytes > MOST_KEPT_BYTES)
+				place:0 is kept_at:kept_first;
+				length is kept_len:kept_first;
+				kept_first is (kept_first + 1) % MOST_KEPT;
+				kept_count--;
+				kept_bytes-- length as u64;
+			;;
+		;;
+	[end: length]
 
 	# ---- inside
 

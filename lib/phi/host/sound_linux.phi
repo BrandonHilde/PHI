@@ -91,7 +91,11 @@ phi.SoundSystem:Linux
 		if ok
 			channel is (Get32: VALUES + 1);
 			sink_input is (Get32: VALUES + 6);
-			requested is (Get32: VALUES + 11);
+			u32 wants: (Get32: VALUES + 11);
+			if wants > 0x7FFFFFFF
+				wants is 0x7FFFFFFF;
+			;;
+			requested is wants as int;
 		;;
 		call Forget;
 	[end: ok]
@@ -247,6 +251,7 @@ phi.SoundSystem:Linux
 		if server >= 0 return true;
 		if incoming is 0
 			incoming is new u8[IN_ROOM];
+			if incoming is 0 return false;
 		;;
 		bln found: false;
 		ptr<u8> named: (LinuxEnvironment.Find: 'PULSE_SERVER');
@@ -525,11 +530,13 @@ phi.SoundSystem:Linux
 	[Whole: bln wait: false;]
 		while true
 			if have >= 20
-				int length: 20 + (Get32: 0);
-				if length > IN_ROOM or length < 20
+				# (the server's length checked before it's an int: one of 2^31 or more, made an int,
+				# stopped the program)
+				if (Get32: 0) > (IN_ROOM - 20) as u32
 					gone is true;
 					return false;
 				;;
+				int length: 20 + (Get32: 0) as int;
 				if have >= length return true;
 			;;
 			if not (Fill: wait) return false;
@@ -538,7 +545,7 @@ phi.SoundSystem:Linux
 
 	# the first packet is read: on to the next
 	[Forget]
-		int length: 20 + (Get32: 0);
+		int length: 20 + (Get32: 0) as int;         # (no more than IN_ROOM: Whole checked it)
 		int left: have - length;
 		while int i: 0; i < left; i++;
 			incoming:i is incoming:(length + i);

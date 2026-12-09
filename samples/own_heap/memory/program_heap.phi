@@ -1,9 +1,10 @@
 # A project's own heap, in place of the standard one: `use` looks beside the program first, so
 # new, free, objects and text that grows all come here. All it needs is a class Heap with Alloc and
 # Free. This one is for finding bugs: each block ends against a page that can't be touched, and
-# freed memory can't be touched or used again, so running off the end of a block, or using it
-# after free, stops at that line as an error that can be caught. It takes at least two pages for
-# each block, and never uses their addresses again, so it's not for everyday use.
+# freed memory can't be touched or used again until 16384 blocks or 256 MB have been freed after
+# it (as AddressSanitizer's quarantine), so running off the end of a block, or using it after
+# free, stops at that line as an error that can be caught. It takes at least two pages for each
+# block, so it's not for everyday use.
 #
 # A program takes the one for its system: Windows, Linux in 32 or 64 bits, or macOS.
 #
