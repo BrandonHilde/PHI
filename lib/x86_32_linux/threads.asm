@@ -16,26 +16,44 @@
 SYS_SET_THREAD_AREA equ 243
 SYS_THREAD_EXIT     equ 1               ; exit: this thread only
 SYS_CLONE           equ 120
-CLONE_THREAD_FLAGS  equ 0x350F00        ; VM, FS, FILES, SIGHAND, THREAD, SYSVSEM, PARENT_SETTID, CHILD_CLEARTID
+CLONE_THREAD_FLAGS  equ 0x3D0F00        ; VM, FS, FILES, SIGHAND, THREAD, SYSVSEM, SETTLS, PARENT_SETTID, CHILD_CLEARTID
 THREAD_BLOCK        equ 1024            ; throw.asm's PHI_THREAD_SIZE
 THREAD_HEAP         equ 1016            ; throw.asm's PHI_THREAD_HEAP
 
-; eax = a block of THREAD_BLOCK bytes: the running thread's from now on (no catches yet),
-; reached through gs; keeps the other registers
-phi_thread_setup:
+; eax = a block of THREAD_BLOCK bytes: its fields as a thread's starts (no catches yet);
+; keeps the other registers
+phi_thread_fresh:
     mov [eax], eax                      ; PHI_THREAD_SELF: its own address
     mov dword [eax + 4], 0              ; PHI_THREAD_CATCH
     mov dword [eax + 8], 0              ; PHI_THREAD_UNWIND
     mov dword [eax + THREAD_HEAP], 0    ; no blocks of the heap of its own yet
+    ret
+
+; eax = the bottom of 16 bytes, made the user_desc that gives a thread the block in ecx:
+; the entry (-1 the first time: Linux picks one), base, limit and its flags; keeps the
+; other registers
+phi_thread_desc:
+    push edx
+    mov edx, [phi_tls_entry]
+    mov [eax], edx
+    mov [eax + 4], ecx
+    mov dword [eax + 8], THREAD_BLOCK - 1
+    mov dword [eax + 12], 0x41          ; 32-bit, usable, the limit in bytes
+    pop edx
+    ret
+
+; eax = a block of THREAD_BLOCK bytes: the running thread's from now on (no catches yet),
+; reached through gs; keeps the other registers. (The program's first thread: another
+; thread's is given it by clone, OS_ThreadClone)
+phi_thread_setup:
+    call phi_thread_fresh
     push ebx
     push ecx
     push eax
-    sub esp, 16                         ; a user_desc: the entry (-1 the first time: Linux
-    mov ecx, [phi_tls_entry]            ; picks one), base, limit and its flags
-    mov [esp], ecx
-    mov [esp + 4], eax
-    mov dword [esp + 8], THREAD_BLOCK - 1
-    mov dword [esp + 12], 0x41          ; 32-bit, usable, the limit in bytes
+    sub esp, 16
+    mov ecx, eax
+    mov eax, esp
+    call phi_thread_desc
     mov eax, SYS_SET_THREAD_AREA
     mov ebx, esp
     int 0x80
@@ -70,19 +88,36 @@ phi_main_thread: times 1024 db 0        ; the block of the program's first threa
 ; args: its frame (what phi_host_thread_main finds, at the top of its stack), where Linux
 ; keeps its id -> its id, or -errno. A system call in PHI couldn't do this: the new thread
 ; comes back from clone here too, on its new stack, and goes on to its first instructions.
+;
+; Its block (above its method and value, in its frame) is made ready here, and clone gives
+; it its gs (CLONE_SETTLS, as a C library does), so it never runs with its parent's block.
+; (It once set its own with set_thread_area as it began. Linux keeps that entry for each
+; thread, but QEMU's user mode, which runs a 32-bit program on another processor, keeps
+; one for them all: two threads starting together could each load the other's, and then
+; share a block, and the log's lock, which tells threads apart by their blocks, let both
+; in. QEMU sets a thread's TLS at clone while it holds its own lock.)
 OS_ThreadClone:
     push ebx
     push esi
     push edi
     mov ecx, [esp + 16]                 ; its stack starts at its frame
-    mov edx, [esp + 20]                 ; Linux sets its id, and clears it when it has gone
+    lea eax, [ecx + 8]                  ; its block
+    call phi_thread_fresh
+    sub esp, 16                         ; (read by clone, so it can be on this stack)
+    mov esi, ecx
+    mov ecx, eax
+    mov eax, esp
+    call phi_thread_desc
+    mov ecx, esi
+    mov esi, esp                        ; the TLS it starts with: its block
+    mov edx, [esp + 36]                 ; Linux sets its id, and clears it when it has gone
     mov edi, edx
     mov eax, SYS_CLONE
     mov ebx, CLONE_THREAD_FLAGS
-    xor esi, esi
     int 0x80
     test eax, eax
     jz phi_host_thread_main             ; (the new thread, on its own stack)
+    add esp, 16
     pop edi
     pop esi
     pop ebx
@@ -92,8 +127,7 @@ OS_ThreadClone:
 ; its block; when the method returns, the thread ends. Below them is its spare stack
 ; (for the stack running out: system.asm's phi_fault_register), then the stack it runs on.
 phi_host_thread_main:
-    lea eax, [esp + 8]
-    call phi_thread_setup
+    lea eax, [esp + 8]                  ; its block, made ready and given it by clone
     mov ebx, [esp]
     mov edi, [esp + 4]
     mov [eax + THREAD_SPARE], esp
