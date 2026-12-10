@@ -1,0 +1,95 @@
+# runs only in 32 and 64 bits: arrays that grow
+# data.map's Map under many sets, gets and removes, each checked against plain arrays that
+# hold the same: keys from a small range (the table's places crowd, so looking for a key
+# goes past others, and removing one moves those after it back) and from all of a u32
+# (keys spread, the table grown many times). Removing moves the last key into the gap,
+# so a key removed from the middle and the last one are both done often.
+use data.map;
+
+phi.MapChurn:Library
+{
+	const int KEYS: 600;
+
+	u32 seed: 12345;
+	bln there[KEYS];
+	u32 kept[KEYS];
+	int wrong: 0;
+	new Map<u32 u32> map;
+
+	debug 'small range: ';
+	call Churn: 1 40000;
+	debug 'spread: ';
+	call Churn: 2654435761 40000;
+	debug 'wrong ' wrong '\n';
+
+	# the next of a run of numbers that looks random (the same run each time)
+	[Next: : u32]
+		seed is seed * 1664525 + 1013904223;
+	[end: seed >> 8]
+
+	# steps changes to the map, emptied first, whose keys are k * spread for k below KEYS;
+	# how many keys are in it at the end, and their values added up
+	[Churn: u32 spread: 1; int steps: 0;]
+		call map.Clear;
+		while int k: 0; k < KEYS; k++;
+			there:k is false;
+		;;
+		while int step: 0; step < steps; step++;
+			int k: ((Next) % KEYS) as int;
+			u32 key: k as u32 * spread;
+			u32 what: (Next) % 4;
+			if what <= 1
+				u32 value: (Next);
+				call map.Set: key value;
+				there:k is true;
+				kept:k is value;
+			;;
+			elif what is 2
+				bln removed: (map.Remove: key);
+				if removed is not there:k
+					wrong++;
+				;;
+				there:k is false;
+			;;
+			else
+				if (map.Has: key) is not there:k
+					wrong++;
+				;;
+				if there:k and (map.Get: key 0) is not kept:k
+					wrong++;
+				;;
+			;;
+			# now and then, every key looked at, and the count
+			if step % 5000 is 4999
+				call Check: spread;
+			;;
+		;;
+		call Check: spread;
+		u32 sum: 0;
+		while int k: 0; k < KEYS; k++;
+			if there:k
+				sum++ kept:k;
+			;;
+		;;
+		debug (map.Count) ' keys, ' sum '\n';
+	[end]
+
+	[Check: u32 spread: 1;]
+		int count: 0;
+		while int k: 0; k < KEYS; k++;
+			u32 key: k as u32 * spread;
+			if (map.Has: key) is not there:k
+				wrong++;
+			;;
+			if there:k
+				count++;
+				if (map.Get: key 0) is not kept:k
+					wrong++;
+				;;
+			;;
+		;;
+		if (map.Count) is not count
+			wrong++;
+		;;
+	[end]
+}

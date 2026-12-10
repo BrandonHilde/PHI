@@ -68,18 +68,33 @@ struct.Map<Key Value>
 	# key's value is value now, whether or not key was there
 	[Set: Key key; Value value;]
 		u32 hash: (Hash.Of: key);
-		int i: (FindHashed: key hash);
-		if i >= 0
-			values:i is value;
-			return;
-		;;
-		if (keys.len + 1) * 4 > places.len * 3
+		if places.len is 0
 			call Grow;
+		;;
+		# where it is, or the free place where looking for it stopped: a new key goes there,
+		# without looking again, unless the table must grow first
+		u32 mask: (places.len - 1) as u32;
+		u32 pos: (hash * 0x9E3779B1) >> shift;
+		unsafe
+			while places:pos is not 0
+				int i: places:pos - 1;
+				if hashes:i is hash and keys:i is key
+					values:i is value;
+					return;
+				;;
+				pos is (pos + 1) & mask;
+			;;
 		;;
 		keys++ key;
 		values++ value;
 		hashes++ hash;
-		call Index: keys.len - 1;
+		if keys.len * 4 > places.len * 3
+			call Grow;
+			return;
+		;;
+		unsafe
+			places:pos is keys.len;
+		;;
 	[end]
 
 	# key's value, or otherwise if key isn't there
@@ -90,17 +105,36 @@ struct.Map<Key Value>
 
 	# key and its value taken out; false if it wasn't there
 	[Remove: Key key;]
-		int i: (Find: key);
+		if places.len is 0 return false;
+		u32 hash: (Hash.Of: key);
+		u32 mask: (places.len - 1) as u32;
+		u32 pos: (hash * 0x9E3779B1) >> shift;
+		int i: -1;
+		unsafe
+			while places:pos is not 0
+				int found: places:pos - 1;
+				if hashes:found is hash and keys:found is key
+					i is found;
+					break;
+				;;
+				pos is (pos + 1) & mask;
+			;;
+		;;
 		if i < 0 return false;
-		call Unplace: i;
+		call Unplace: pos;
 		int last: keys.len - 1;
 		if i is not last
-			# the last one moves into the gap
-			call Unplace: last;
+			# the last one moves into the gap: its place in the table stays, and says i now
+			u32 spot: (Place: hashes:last);
+			unsafe
+				while places:spot is not last + 1
+					spot is (spot + 1) & mask;
+				;;
+				places:spot is i + 1;
+			;;
 			keys:i is keys:last;
 			values:i is values:last;
 			hashes:i is hashes:last;
-			call Index: i;
 		;;
 		keys.len is last;
 		values.len is last;
@@ -123,34 +157,24 @@ struct.Map<Key Value>
 	[Place: u32 hash: 0;]
 	[end: (hash * 0x9E3779B1) >> shift]
 
-	[Index: int i: 0;]
-		u32 mask: (places.len - 1) as u32;
-		u32 pos: (Place: hashes:i);
-		unsafe
-			while places:pos is not 0
-				pos is (pos + 1) & mask;
-			;;
-			places:pos is i + 1;
-		;;
-	[end]
-
-	[Unplace: int i: 0;]
+	# the place at pos made free: the keys after it that looked past it move back, so that
+	# looking for any of them never meets a gap before it's found (no tombstones)
+	[Unplace: u32 pos: 0;]
 		u32 mask: places.len - 1;
-		u32 pos: (Place: hashes:i);
-		while places:pos is not i + 1
-			pos is (pos + 1) & mask;
-		;;
 		u32 next: (pos + 1) & mask;
-		while places:next is not 0
-			int other: places:next - 1;
-			u32 home: (Place: hashes:other);
-			if ((next - home) & mask) >= ((next - pos) & mask)
-				places:pos is places:next;
-				pos is next;
+		# (every place is masked, and each one taken names a key that's there)
+		unsafe
+			while places:next is not 0
+				int other: places:next - 1;
+				u32 home: (hashes:other * 0x9E3779B1) >> shift;
+				if ((next - home) & mask) >= ((next - pos) & mask)
+					places:pos is places:next;
+					pos is next;
+				;;
+				next is (next + 1) & mask;
 			;;
-			next is (next + 1) & mask;
+			places:pos is 0;
 		;;
-		places:pos is 0;
 	[end]
 
 	[Grow]
@@ -168,8 +192,16 @@ struct.Map<Key Value>
 		while places.len < size
 			places++ places;
 		;;
-		while int i: 0; i < keys.len; i++;
-			call Index: i;
+		# every key placed again: where looking for it from its hash meets the first free place
+		u32 mask: (size - 1) as u32;
+		unsafe
+			while int i: 0; i < keys.len; i++;
+				u32 pos: (hashes:i * 0x9E3779B1) >> shift;
+				while places:pos is not 0
+					pos is (pos + 1) & mask;
+				;;
+				places:pos is i + 1;
+			;;
 		;;
 	[end]
 }
