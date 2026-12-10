@@ -253,6 +253,11 @@ OS_ClearScreen:
 
 phi_clear: db 27, '[2J', 27, '[H'
 phi_clear_end:
+; (with the program's variables, a page after its code: a store to memory the CPU has run code from,
+; or next to it, makes it throw away what it has ready and start again, every time: on Linux a log
+; or a throw was six or seven times slower with these among the code. phi_data and phi_code: the
+; generator's)
+phi_data
 phi_byte: db 0
 phi_last_byte: db 0
 align 8, db 0
@@ -263,6 +268,7 @@ phi_heap_end: dd 0
 phi_heap_reserved: dd 0
 phi_console_mode: dd 0
 phi_arguments: times ARGUMENTS_SIZE db 0
+phi_code
 
 ; eax = where this program goes when the CPU stops it (dividing by zero, or memory that
 ; isn't there): throw.asm's phi_fault_entry, with ebx = the kind of error. Windows tells a
@@ -390,6 +396,9 @@ CONTEXT_ESP   equ 0xC4
 CONTEXT_EBX   equ 0xA4                  ; in an x86 CONTEXT
 CONTEXT_ECX   equ 0xAC
 CONTEXT_EIP   equ 0xB8
-phi_fault_to: dd 0
 STACK_ROOM    equ 32768                 ; what's kept for the handler
+phi_data
+align 4, db 0
+phi_fault_to: dd 0
 phi_stack_room_old: dd 0
+phi_code

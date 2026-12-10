@@ -4,11 +4,11 @@ using Phi.Compiler;
 namespace Phi.Compiler.Tests
 {
     /// <summary>
-    /// A Linux program's variables are a part of the file of their own, a page after its code:
-    /// the library's (written between phi_data and phi_code in lib/) with the program's. A CPU
-    /// that has run code from a cache line starts again when the line is written to, every time,
-    /// so a variable written among code made a log or a throw several times slower. A variable
-    /// added to the library among its code fails here.
+    /// A Linux or a Windows program's variables are a part of the file of their own, a page after
+    /// its code: the library's (written between phi_data and phi_code in lib/) with the program's.
+    /// A CPU that has run code from a cache line starts again when the line is written to, every
+    /// time, so a variable written among code made a log or a throw several times slower. A
+    /// variable added to the library among its code fails here.
     /// </summary>
     public class DataSectionTests
     {
@@ -22,6 +22,8 @@ namespace Phi.Compiler.Tests
         [Theory]
         [InlineData(Host.Linux64)]
         [InlineData(Host.Linux)]
+        [InlineData(Host.Windows64)]
+        [InlineData(Host.Windows)]
         public void KeepsEveryVariableAwayFromTheCode(Host host)
         {
             CompileResult result = PhiCompiler.Compile(new SourceFile("test.phi", Program), host: host);
@@ -48,12 +50,10 @@ namespace Phi.Compiler.Tests
             Assert.EndsWith("phi_image_end:", text.TrimEnd());
         }
 
-        [Theory]
-        [InlineData(Host.Windows64)]
-        [InlineData(Host.PhiOS)]
-        public void LeavesOtherSystemsFilesAsTheyWere(Host host)
+        [Fact]
+        public void LeavesPhiOSFilesAsTheyWere()
         {
-            CompileResult result = PhiCompiler.Compile(new SourceFile("test.phi", Program), host: host);
+            CompileResult result = PhiCompiler.Compile(new SourceFile("test.phi", Program), host: Host.PhiOS);
             Assert.True(result.Success, string.Join("\n", result.Diagnostics.Select(d => d.ToString())));
             string text = string.Join("\n", result.Units.Select(u => u.Text));
             Assert.DoesNotContain("section .data", text);

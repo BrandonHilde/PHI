@@ -150,7 +150,13 @@ phi_write_all:
     xor eax, eax
     ret
 
-align 4
+; (with the program's variables, a page after its code: a store to memory the CPU has run code from,
+; or next to it, makes it throw away what it has ready and start again, every time: on Linux a log
+; or a throw was six or seven times slower with these among the code. phi_data and phi_code: the
+; generator's)
+phi_data
+align 4, db 0
 phi_written: dd 0
 phi_console_length: dd 0
 phi_console_buffer: times CONSOLE_BUFFER db 0
+phi_code

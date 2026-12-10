@@ -52,15 +52,24 @@ phi_thread_block:
     mov eax, [fs:0xE10 + eax * 4]
     ret
 
+phi_data
+align 4, db 0
 phi_tls_index: dd -1                    ; the program's TLS slot
+phi_code
 
 ; the program's first thread gets its block before any of its code runs
 phi_threads_init:
     mov eax, phi_main_thread
     jmp phi_thread_setup
 
+; (with the program's variables, a page after its code: a store to memory the CPU has run code from,
+; or next to it, makes it throw away what it has ready and start again, every time: on Linux a log
+; or a throw was six or seven times slower with these among the code. phi_data and phi_code: the
+; generator's)
+phi_data
 align 4, db 0
 phi_main_thread: times 1024 db 0        ; the block of the program's first thread
+phi_code
 
 ; -> where a new thread starts, for CreateThread
 OS_ThreadEntry:
@@ -95,8 +104,10 @@ phi_host_thread_main:
 
 ; 1 once a second thread has been started (set by the thread that starts it, before it
 ; exists): until then nothing else can want a lock, so locked takes one with a plain store
-align 4
+phi_data
+align 4, db 0
 phi_threads_many: dd 0
+phi_code
 
 ; the thread's method has returned: its own blocks of the heap go back (program_heap.phi's
 ; ThreadGone, which its ThreadHeap names first), if it has any; keeps ebp, esi and edi
