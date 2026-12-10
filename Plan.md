@@ -1749,8 +1749,14 @@ the heap every program uses, on every system; the user's to say.
   On x86 (the Linux session's Intel Core Ultra 9 185H, one core, best of 9): OS.ThreadHeap in
   every new and free sent Heap.Alloc and Heap.Free to the 32-bit generator, which doesn't take
   it, so lists as a 32-bit program went 0.226 s to 0.304 (and 64-bit 0.233 to 0.253: the call
-  was 3.7% of it). Since 2b6ff49 new and free test Heap.threaded (user.threads sets it) and no
-  more until a thread has started: 32-bit 0.234, 64-bit 0.233.
+  was 3.7% of it). Since 2b6ff49 new and free test a flag user.threads sets, and no more until
+  a thread has started: 32-bit 0.234, 64-bit 0.233. (2b6ff49 kept the flag in Heap, so a program
+  with a heap of its own and threads no longer built: `phi fuzz parsers` builds every program on
+  the checking heap, and all 100 failed. A heap of one's own needs only Alloc and Free, so the
+  flag is `Threaded.started` now, in a module of its own, memory.threaded: 7d91d3e.)
+  Found on the way: the checking heap (samples/own_heap) counted its blocks with `++` and `--`
+  outside any lock, so threads lost each other's counts and threads_program said "heap as it
+  was: 0" on it, before step 6 too. Its counts are `atomic` now (dcc25b5).
 
 **Step 7, measured first (2026-12-09): registers aren't where fib's time goes.** fib's code by
 hand on the M1, three ways: its argument also passed in x0 (the store kept), 0.40 s, as before;
@@ -1782,6 +1788,42 @@ So step 7 became what measured faster:
   Zen 2 untested. The frame made only past the early return, on x64: 0.341-0.355, slower at every
   offset, so it stays ARM's alone. (IrUnroll tried on x64 there made matrix 1.63 times slower,
   from registers spilled; on ARM matrix takes the same with it and without, 85 ms.)
+
+**After the plan (2026-12-09).** The x86 passes the Linux session built and timed (6da9f50 a loop's
+test and a `when`'s dispatch copied where a block jumps back to it, IrTails; f923fef a loop's
+index arithmetic kept as running totals, IrStrides; 68dd5d7 an element's index stepped as a
+pointer once checks before the loop show it can't wrap; eba0cb3 text built in one go on x64):
+PHI's time over gcc -O2's all told 1.14 to 0.99, over C#'s 0.72 to 0.64 (its Intel Core Ultra 9).
+On ARM:
+- *A `when`'s dispatch copied where its cases jump back* (IrTails with `tests: false`, f18ed66):
+  interp 0.872 s to 0.474 (1.84 times faster), the dispatch step 4 found. A loop's test copied as
+  well made collatz slower on the M1, so ARM copies only dispatches.
+- *maps* (91d3766), profiled first: Set 33%, Grow and its copying and zeroing 30%, Remove 20%,
+  lookups 17%. Set looked for a key and then looked again to place it; it now places a new key
+  where the looking stopped (1.15 times faster alone). Remove looked four times (Find, Unplace's
+  own search, then the last key taken out and put back to fill the gap), where the last key's
+  place doesn't change, only the number in it: it now looks once, and renumbers the last key
+  where it is. Grow places the keys in a loop of its own. maps 0.152 s to 0.121 (1.26 times
+  faster). Tried, not kept: an array's room looked at inline on ARM before calling
+  phi_array_grow (the same time: the M1 makes an always-taken call nearly free). New test
+  `map_churn`: 80,000 sets, gets and removes checked against plain arrays (the map before
+  passes it too, and a Remove broken on purpose fails it).
+
+**Found along the way (2026-12-09).**
+- *vec_lanes hadn't built since 7 December.* It wrote 2^63 into an i64 lane, which 1.2's number
+  rule (d6c9fcd) refuses; a test that builds for no system runs where its failure shows, and with
+  a Linux machine to hand that's 32-bit Linux, which says vec isn't there yet. So the "two that
+  always fail" there were hiding it, and vec went untested for two days. A vec's lanes didn't
+  follow the rule either (`vec<i64> v: 0x8000000000000000` built as -2^63, `vec<u32> v: -1` went
+  in without a word): both fixed in 9ec1e5e, and the whole suite passes now, 1232 of 1232.
+- *threads_program's lines mixed on 32-bit Linux*, 4 to 9 runs in 200, back to 1.1.0. Lima runs
+  32-bit x86 programs under QEMU's user mode, which keeps one set_thread_area entry for all
+  threads where Linux keeps one each; a thread set its own as it began, so two starting together
+  could load each other's block, and the log's lock, telling threads apart by their blocks, let
+  both in. clone gives a thread its block now (CLONE_SETTLS, as a C library does, c9eb729): 0 in
+  600. Linux itself was never wrong here; a thread no longer runs on its parent's block either.
+- *`else if`* read as an if inside the else that never closed, reported at the method's end; it
+  says to write `elif` where it's written now (55ba3d0).
 
 Not done at all: a multiply and an add fused into one instruction (clang's way in mandelbrot),
 as it changes a float's last digits; PHI and C# keep them apart.
