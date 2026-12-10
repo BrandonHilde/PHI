@@ -136,13 +136,14 @@ namespace Phi.Compiler.Tests
         [Fact]
         public void SaysWhatItKeptRunning()
         {
-            // IrStrides' note, at the first line its loop marks (the body's): i * k kept as a running
+            // IrStrides' note, at the while's line as the vector code's is: i * k kept as a running
             // total, and q:(i * k) stepped as a pointer
             string program = "phi.Test:Program\n{\n\texit 0;\n\n\t[Run: ptr<int> q: 0; int n: 0; int k: 0;]\n\t\tint total: 0;\n" +
                              "\t\twhile int i: 0; i < n; i++;\n\t\t\ttotal++ q:(i * k);\n\t\t;;\n\t[end: total]\n}\n";
             CompileResult result = Compile(program);
             Assert.True(result.Success, Errors(result));
-            Assert.Contains(result.Units, u => u.Text.Contains("the loop on line 8 keeps 1 value running, not worked out each time round, and steps 1 pointer where the index can't wrap"));
+            Assert.Contains(result.Units, u => u.Text.Contains("the loop on line 7 isn't vector code: an element is reached at something other than i itself"));
+            Assert.Contains(result.Units, u => u.Text.Contains("the loop on line 7 keeps 1 value running, not worked out each time round, and steps 1 pointer where the index can't wrap"));
         }
 
         [Fact]

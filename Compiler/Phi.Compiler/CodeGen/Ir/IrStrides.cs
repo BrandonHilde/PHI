@@ -251,7 +251,8 @@ namespace Phi.Compiler.CodeGen.Ir
                 fn.Blocks.InsertRange(fn.Blocks.IndexOf(loop) + 1, new[] { enter!, fast });
             }
 
-            if (loop.Instrs.OfType<LineMark>().FirstOrDefault(m => m.Node != null) is LineMark mark)
+            // (at the loop's own line: its test is marked with the while, the last mark in the block)
+            if (loop.Instrs.OfType<LineMark>().LastOrDefault(m => m.Node != null) is LineMark mark)
                 fn.Notes.Add((mark.Node, $"keeps {running.Count} value{(running.Count == 1 ? "" : "s")} running, not worked out each time round"
                     + (pointers.Count > 0 ? $", and steps {pointers.Count} pointer{(pointers.Count == 1 ? "" : "s")} where the index can't wrap" : "")));
 

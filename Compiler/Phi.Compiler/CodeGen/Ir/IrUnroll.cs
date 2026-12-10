@@ -120,8 +120,8 @@ namespace Phi.Compiler.CodeGen.Ir
                 four.Instrs.Add(Clone(step));
             }
             four.End = new BranchT { Cond = loop.Cond, A = counted, B = loop.B, Then = check, Else = loop.Else };
-            // (the line the loop's own marks name, if they name one)
-            Syntax.Node? at = body.Instrs.Concat(test.Instrs).OfType<LineMark>().FirstOrDefault(m => m.Node != null)?.Node;
+            // (the loop's own line: its test is marked with the while, the last mark in the test's block)
+            Syntax.Node? at = body.Instrs.Concat(test.Instrs).OfType<LineMark>().LastOrDefault(m => m.Node != null)?.Node;
             fn.Notes.Add((at, "is done four times a time round"));
         }
 
