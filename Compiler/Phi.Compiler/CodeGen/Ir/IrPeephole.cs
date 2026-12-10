@@ -239,6 +239,35 @@ namespace Phi.Compiler.CodeGen.Ir
         }
 
         /// <summary>
+        /// A block that only jumps on to the next one laid out, which nothing else comes to, is
+        /// one block with it (x64, after small methods are put in: a call's block, the method's
+        /// and what came after the call are three blocks in a row). What's worked out once in a
+        /// block is used again within it, and a loop that's one block is what IrStrides takes: a
+        /// loop that writes bytes through small methods is one block again.
+        /// </summary>
+        public static void JoinBlocks(IrFunction fn)
+        {
+            var into = new Dictionary<Block, int>();
+            var caught = new HashSet<Block>();
+            foreach (Block b in fn.Blocks)
+            {
+                foreach (Block to in IrBuilder.Successors(b)) into[to] = into.GetValueOrDefault(to) + 1;
+                if (b.End is TryT t) caught.Add(t.Caught);
+                foreach (Instr i in b.Instrs)
+                    if (i is CatchI c) caught.Add(c.Caught);
+            }
+            for (int k = 0; k + 1 < fn.Blocks.Count; k++)
+            {
+                Block b = fn.Blocks[k], next = fn.Blocks[k + 1];
+                if (b.End is not JumpT j || j.Target != next || into.GetValueOrDefault(next) != 1 || caught.Contains(next)) continue;
+                b.Instrs.AddRange(next.Instrs);
+                b.End = next.End;
+                fn.Blocks.RemoveAt(k + 1);
+                k--;   // (and the one after, if it's the same again)
+            }
+        }
+
+        /// <summary>
         /// What works out a value nothing reads goes, when working it out does nothing else: not
         /// a division (which stops on 0), a call, a store, a check, or a read through a pointer.
         /// </summary>

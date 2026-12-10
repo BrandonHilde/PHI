@@ -1,0 +1,365 @@
+# Index checks left out where the form shows they can't fail (x64's IrRanges), and kept
+# everywhere else: each case here is one whose checks can go beside one a step away whose
+# index does leave its array, which must stop on its own line as it always did, with what
+# came before it done. A counter under a number, an index worked out a line before, a small
+# method's parameter once it's put in, a test the code makes itself, masks, shifts and
+# remainders; and what mustn't be believed: arithmetic that wraps, a variable changed after
+# its test, one reached through its address, a counter the body moves.
+phi.OptRangesProgram:Program
+{
+	u8 bytes[100];
+	int cells[16];
+	int small[15];
+	int count: 0;
+	int got: 0;
+
+	while int k: 0; k < 16; k++;
+		cells:k is k * 3 + 1;
+	;;
+	while int k: 0; k < 15; k++;
+		small:k is k + 100;
+	;;
+
+	log 'ten tens: ' (Tens) '\n';
+	if call got is Elevens throws err
+		log 'eleven tens: ' err ', with ' bytes:99 ' ' bytes:90 '\n';
+	;;
+	log 'four at a time: ' (Fours: 24) '\n';
+	if call got is Fours: 25 throws err
+		log 'four at a time, 25: ' err ', with ' bytes:96 ' ' bytes:97 ' ' bytes:98 '\n';
+	;;
+	log 'put in: ' (Pairs) '\n';
+	if call got is PairsPast throws err
+		log 'put in, past: ' err ', with ' bytes:98 ' ' bytes:99 '\n';
+	;;
+	log 'spans: ' (Spans: 10) ' ' (SpansOfTen) '\n';
+	if call got is Spans: 11 throws err
+		log 'spans, 11: ' err '\n';
+	;;
+	if call got is Wraps throws err
+		log 'wraps: ' err '\n';
+	;;
+
+	while int x: -1; x <= 16; x++ 17;
+		log 'guarded ' x ': ' (Guarded: x) '\n';
+		if call got is GuardedPast: x throws err
+			log 'guarded past ' x ': ' err '\n';
+		;;
+		else
+			log 'guarded past ' x ': ' got '\n';
+		;;
+	;;
+	log 'guarded 9, 16 past: ' (Guarded: 9) ' ' (GuardedPast: 9) '\n';
+	if call got is GuardedPast: 16 throws err
+		log 'guarded past 16: ' err '\n';
+	;;
+	log 'moved 3: ' (Moved: 3) '\n';
+	if call got is Moved: 9 throws err
+		log 'moved 9: ' err '\n';
+	;;
+
+	log 'down: ' (Down) '\n';
+	if call got is DownPast throws err
+		log 'down past: ' err '\n';
+	;;
+	if call got is DownFrom: 17 throws err
+		log 'down from 17: ' err '\n';
+	;;
+	log 'down from 16: ' (DownFrom: 16) '\n';
+	log 'by threes: ' (Threes) '\n';
+	if call got is ThreesPast throws err
+		log 'by threes, past: ' err '\n';
+	;;
+
+	log 'masked: ' (Masked: 1000) ' ' (Shifted: 4000000000) ' ' (Left: 1000) '\n';
+	if call got is MaskedPast: 1000 throws err
+		log 'masked past: ' err '\n';
+	;;
+	if call got is LeftSigned: -5 throws err
+		log 'left of a negative: ' err '\n';
+	;;
+	log 'left of 37: ' (LeftSigned: 37) '\n';
+
+	if call got is Reached throws err
+		log 'reached: ' err '\n';
+	;;
+	log 'stopped: ' (Stopped) ' ' (StoppedLate) '\n';
+	if call got is Jumps throws err
+		log 'jumps: ' err '\n';
+	;;
+	log 'unsigned: ' (Unsigned) ' ' (UnsignedDown) '\n';
+	if call got is Negative: -3 throws err
+		log 'negative: ' err '\n';
+	;;
+	log 'not negative: ' (Negative: 3) '\n';
+	count is 0;
+	if call got is Counted throws err
+		log 'counted: ' err ', count ' count '\n';
+	;;
+	if call got is Caught: 20 throws err
+		log 'caught: ' err '\n';
+	;;
+	log 'caught, 16: ' (Caught: 16) '\n';
+	exit 0;
+
+	# ---------------------------------------------------------------- a counter under a number
+
+	# i under 10, so i * 10 + 9 is at most 99: no check is needed
+	[Tens]
+		int total: 0;
+		while int i: 0; i < 10; i++;
+			int pos: i * 10;
+			bytes:pos is i + 1;
+			bytes:(pos + 9) is i + 50;
+			total++ bytes:pos + bytes:(pos + 9);
+		;;
+	[end: total]
+
+	# i under 11: the last time round is past the end, after the ten before it
+	[Elevens]
+		int total: 0;
+		while int i: 0; i < 11; i++;
+			int pos: i * 10;
+			bytes:pos is i + 2;
+			bytes:(pos + 9) is i + 60;
+			total++ bytes:pos;
+		;;
+	[end: total]
+
+	# n isn't known: four stores at pos to pos + 3, the last one out with n 25 (99 is the last byte, and pos + 4 isn't there)
+	[Fours: int n: 0;]
+		int total: 0;
+		while int i: 0; i < n; i++;
+			int pos: i * 4 + 1;
+			bytes:(pos - 1) is 7;
+			bytes:pos is 8;
+			bytes:(pos + 1) is 9;
+			bytes:(pos + 3) is 10;
+			total++ pos;
+		;;
+	[end: total]
+
+	# ---------------------------------------------------------------- small methods put in
+
+	[Put: int pos: 0; int value: 0;]
+		bytes:pos is value as u8;
+		bytes:(pos + 1) is (value >> 8) as u8;
+	[end]
+
+	[Pairs]
+		while int i: 0; i < 50; i++;
+			call Put: i * 2 i * 300;
+		;;
+	[end: bytes:98 + bytes:99 * 256]
+
+	[PairsPast]
+		while int i: 0; i <= 50; i++;
+			call Put: i * 2 (i + 1) * 300;
+		;;
+	[end: 0]
+
+	# a loop from pos to pos + count, put in where a loop calls it: its limit is a value, not a number
+	[Span: int pos: 0; int count: 0;]
+		int total: 0;
+		while int k: pos; k < pos + count; k++;
+			total++ bytes:k;
+		;;
+	[end: total]
+
+	[Spans: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 10; i++;
+			total++ (Span: i * 10 n);
+		;;
+	[end: total]
+
+	# (count a number here: every k is under i * 10 + 10, which is at most 100)
+	[SpansOfTen]
+		int total: 0;
+		while int i: 0; i < 10; i++;
+			total++ (Span: i * 10 10);
+		;;
+	[end: total]
+
+	# ---------------------------------------------------------------- arithmetic that wraps
+
+	# i * 2147483648 is 0 for an even i and the least int for an odd one: never believed
+	[Wraps]
+		int total: 0;
+		while int i: 0; i < 3; i++ 2;
+			total++ cells:(i * 2147483647 + i);
+		;;
+		while int i: 1; i < 2; i++;
+			total++ cells:(i * 2147483647 + i);
+		;;
+	[end: total]
+
+	# ---------------------------------------------------------------- tests the code makes
+
+	[Guarded: int x: 0;]
+		if x >= 0 and x < 16
+			return cells:x;
+		;;
+	[end: -1]
+
+	[GuardedPast: int x: 0;]
+		if x >= 0 and x <= 16
+			return cells:x;
+		;;
+	[end: -1]
+
+	# the test was of x as it was
+	[Moved: int x: 0;]
+		if x >= 0 and x < 16
+			x is x + 8;
+			return cells:x;
+		;;
+	[end: -1]
+
+	# ---------------------------------------------------------------- down, and by threes
+
+	[Down]
+		int total: 0;
+		while int j: 15; j >= 0; j--;
+			total++ cells:j;
+		;;
+	[end: total]
+
+	[DownPast]
+		int total: 0;
+		while int j: 15; j >= -1; j--;
+			total++ cells:j;
+		;;
+	[end: total]
+
+	[DownFrom: int n: 0;]
+		int total: 0;
+		while int j: n - 1; j >= 0; j--;
+			total++ cells:j;
+		;;
+	[end: total]
+
+	[Threes]
+		int total: 0;
+		while int i: 0; i < 16; i++ 3;
+			total++ cells:i;
+		;;
+	[end: total]
+
+	[ThreesPast]
+		int total: 0;
+		while int i: 0; i < 16; i++ 3;
+			total++ cells:(i + 2);
+		;;
+	[end: total]
+
+	# ---------------------------------------------------------------- masks, shifts, remainders
+
+	[Masked: int n: 0;]
+		int total: 0;
+		while int x: n - 40; x < n; x++;
+			total++ cells:(x & 15);
+		;;
+	[end: total]
+
+	[MaskedPast: int n: 0;]
+		int total: 0;
+		while int x: n - 40; x < n; x++;
+			total++ small:(x & 15);
+		;;
+	[end: total]
+
+	[Shifted: u32 x: 0;]
+	[end: cells:(x >> 28) + cells:(x % 16)]
+
+	[Left: u32 x: 0;]
+	[end: small:(x % 15) + cells:((x / 3) & 7)]
+
+	# a negative number's remainder is negative
+	[LeftSigned: int x: 0;]
+	[end: cells:(x % 16)]
+
+	# ---------------------------------------------------------------- what mustn't be believed
+
+	# k is changed through its address between the test and the read
+	[Reached]
+		int k: 3;
+		ptr<int> p: addr k;
+		if k < 16
+			p:0 is 99;
+			return cells:k;
+		;;
+	[end: -1]
+
+	[Stopped]
+		int total: 0;
+		while int i: 0; i < 100; i++;
+			if i >= 16 break;
+			total++ cells:i;
+		;;
+	[end: total]
+
+	[StoppedLate]
+		int total: 0;
+		while int i: 0; i < 100; i++;
+			if i is 16 break;
+			total++ cells:i;
+		;;
+	[end: total]
+
+	# the body moves the counter
+	[Jumps]
+		int total: 0;
+		while int i: 0; i < 16; i++;
+			if cells:i is 13
+				i is i + 20;
+			;;
+			total++ cells:i;
+		;;
+	[end: total]
+
+	[Unsigned]
+		int total: 0;
+		while u32 u: 0; u < 16; u++;
+			total++ cells:u;
+		;;
+	[end: total]
+
+	# 3, 2, 1, 0, and then the greatest u32, which isn't under 16
+	[UnsignedDown]
+		int total: 0;
+		while u32 u: 3; u < 16; u--;
+			total++ cells:u;
+		;;
+	[end: total]
+
+	# as a u32 a negative x is a big one, and under 16 only when it isn't negative
+	[Negative: int x: 0;]
+		if x < 16
+			return cells:x;
+		;;
+	[end: -1]
+
+	# a class's variable as the counter: 16 as the loop ends
+	[Counted]
+		while count < 16
+			cells:count is cells:count + 1;
+			count++;
+		;;
+	[end: cells:count]
+
+	[Risky: int k: 0; int total: 0;]
+		if k % 5 is 4
+			throw 'a fifth';
+		;;
+	[end: total + k]
+
+	[Caught: int n: 0;]
+		int total: 0;
+		while int k: 0; k < n; k++;
+			if call total is Risky: k total throws err
+				total++ cells:k;
+			;;
+		;;
+	[end: total]
+}

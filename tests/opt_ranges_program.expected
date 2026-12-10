@@ -1,0 +1,36 @@
+ten tens: 600
+eleven tens: index out of range on line 123 in opt_ranges_program.phi, with 69 11
+four at a time: 1128
+four at a time, 25: index out of range on line 137 in opt_ranges_program.phi, with 7 8 9
+put in: 14700
+put in, past: index out of range on line 145 in opt_ranges_program.phi, with 152 58
+spans: 7650 7650
+spans, 11: index out of range on line 165 in opt_ranges_program.phi
+wraps: index out of range on line 193 in opt_ranges_program.phi
+guarded -1: -1
+guarded past -1: -1
+guarded 16: -1
+guarded past 16: index out of range on line 207 in opt_ranges_program.phi
+guarded 9, 16 past: 28 28
+guarded past 16: index out of range on line 207 in opt_ranges_program.phi
+moved 3: 34
+moved 9: index out of range on line 215 in opt_ranges_program.phi
+down: 376
+down past: index out of range on line 231 in opt_ranges_program.phi
+down from 17: index out of range on line 238 in opt_ranges_program.phi
+down from 16: 376
+by threes: 141
+by threes, past: index out of range on line 252 in opt_ranges_program.phi
+masked: 844 44 126
+masked past: index out of range on line 268 in opt_ranges_program.phi
+left of a negative: index out of range on line 280 in opt_ranges_program.phi
+left of 37: 16
+reached: index out of range on line 290 in opt_ranges_program.phi
+stopped: 376 376
+jumps: index out of range on line 317 in opt_ranges_program.phi
+unsigned: 376 22
+negative: index out of range on line 339 in opt_ranges_program.phi
+not negative: 10
+counted: index out of range on line 349 in opt_ranges_program.phi, count 16
+caught: index out of range on line 361 in opt_ranges_program.phi
+caught, 16: 180

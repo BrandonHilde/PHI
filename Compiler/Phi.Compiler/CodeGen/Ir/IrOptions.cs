@@ -16,7 +16,9 @@ namespace Phi.Compiler.CodeGen.Ir
     /// running total (IrStrides); pointers: there, an element's index stepped as a pointer
     /// once checks as the loop starts show it can't wrap; inline: x64's small methods put in where
     /// they're called (IrInline; ARM's always are); slots: x64's frame slots used again by a value
-    /// whose life starts after another's is over. PHI_OPT_FN=Heap.Free,Map does
+    /// whose life starts after another's is over; join: x64's blocks in a row made one, after
+    /// methods are put in; ranges: x64's index checks left out where every value the index can
+    /// have is inside its limit (IrRanges). PHI_OPT_FN=Heap.Free,Map does
     /// same and hoist only in the methods whose names have one of those in them.
     /// </summary>
     public static class IrOptions
