@@ -273,12 +273,17 @@ OS_ClearScreen:
 
 phi_clear: db 27, '[2J', 27, '[H'
 phi_clear_end:
+; (with the program's variables, a page after its code: a store to memory the CPU has run code from,
+; or next to it, makes it throw away what it has ready and start again, every time: a log or a throw
+; was six or seven times slower with these among the code. phi_data and phi_code: the generator's)
+phi_data
 phi_byte: db 0
 phi_last_byte: db 0
 align 4
 align 8
 phi_heap_end: dq 0                      ; the break: where the heap ends
 phi_arguments: times ARGUMENTS_SIZE db 0
+phi_code
 
 ; rax = where this program goes when the CPU stops it (dividing by zero, or memory that
 ; isn't there): throw.asm's phi_fault_entry, with ebx = the kind of error. Linux sends a
@@ -418,7 +423,9 @@ UCONTEXT_RBX     equ 40 + 11 * 8        ; in a ucontext: its registers' rbx and 
 UCONTEXT_RCX     equ 40 + 14 * 8
 UCONTEXT_RSP     equ 40 + 15 * 8
 UCONTEXT_RIP     equ 40 + 16 * 8
+phi_data
 align 8
 phi_fault_to: dq 0
+phi_code
 phi_fault_action:                       ; the kernel's sigaction: handler, flags, restorer, mask
     dq phi_fault_handler, SA_SIGINFO | SA_RESTORER | SA_ONSTACK, phi_fault_return, 0

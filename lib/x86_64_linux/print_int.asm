@@ -184,4 +184,7 @@ phi_strcpy_n:
     push rdx
     jmp phi_strcpy.measured
 
+; (with the program's variables, not among the code: see system.asm)
+phi_data
 phi_print_int_text:      times 12 db 0
+phi_code

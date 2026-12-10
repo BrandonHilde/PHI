@@ -61,6 +61,9 @@ phi_log_back:
 align 8, db 0
 ; (aligned: a locked instruction on a word that crosses a cache line is a split lock, which
 ; Linux makes a program wait for, tens of milliseconds each time)
+; (and with the program's variables, not among the code: see system.asm)
+phi_data
 align 8, db 0
 phi_log_owner: dq 0
 phi_log_depth: dd 0
+phi_code

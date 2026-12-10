@@ -153,6 +153,14 @@ deliberately simple:
 - In 32-bit code the variables start on a 4 KB page of their own. When code and variables it
   writes share a page, QEMU discards its translation of that code on every write, and hot
   loops ran up to ~200 times slower.
+  A real CPU does much the same by the cache line: a store to a 64-byte line it has run code
+  from, or the line after, makes it throw away what it has ready and start again, every time.
+  The library's own variables (the console's buffer, the first thread's block, the log's lock)
+  were written among its code: on a Core Ultra 9 185H a `log` was 2 to 7 times slower for it and
+  a throw 6 times. In a Linux program they're now with the program's variables, in a part of the
+  file of its own from the page after the code's last (NASM's `.data`; `phi_data` and `phi_code`
+  in `lib/` say which lines go there). PHI OS's and Windows' programs still keep the library's
+  variables among its code, where `phi_data` and `phi_code` are nothing.
 
 Built-in functions use a C-like convention: arguments pushed right to left as 32-bit values,
 the caller removes them, the result comes back in `eax`. PHI methods instead take their

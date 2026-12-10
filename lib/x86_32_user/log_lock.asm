@@ -65,6 +65,12 @@ phi_log_back:
 
 ; (aligned: a locked instruction on a word that crosses a cache line is a split lock, which
 ; Linux makes a program wait for, tens of milliseconds each time)
-align 4, db 0
+; (with a Linux program's variables, a page after its code: a store to memory the CPU has run code
+; from, or next to it, makes it start again, every time. PHI OS's programs keep them here, where
+; phi_data and phi_code are nothing, on a cache line of their own)
+phi_data
+align 64, db 0
 phi_log_owner: dd 0
 phi_log_depth: dd 0
+align 64, db 0
+phi_code
