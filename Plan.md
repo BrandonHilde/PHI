@@ -1804,7 +1804,8 @@ On ARM:
   own search, then the last key taken out and put back to fill the gap), where the last key's
   place doesn't change, only the number in it: it now looks once, and renumbers the last key
   where it is. Grow places the keys in a loop of its own. maps 0.152 s to 0.121 (1.26 times
-  faster). Tried, not kept: an array's room looked at inline on ARM before calling
+  faster); on x86 (the Linux session, best of 15, pinned) 64-bit 0.212 to 0.151 (1.40 times),
+  32-bit 0.274 to 0.199 (1.38 times), the same at three code offsets. Tried, not kept: an array's room looked at inline on ARM before calling
   phi_array_grow (the same time: the M1 makes an always-taken call nearly free). New test
   `map_churn`: 80,000 sets, gets and removes checked against plain arrays (the map before
   passes it too, and a Remove broken on purpose fails it).
@@ -1822,6 +1823,13 @@ On ARM:
   could load each other's block, and the log's lock, telling threads apart by their blocks, let
   both in. clone gives a thread its block now (CLONE_SETTLS, as a C library does, c9eb729): 0 in
   600. Linux itself was never wrong here; a thread no longer runs on its parent's block either.
+  64-bit programs under QEMU mix lines too, and about one run in 200 then hangs with three threads
+  spinning: the same with 1.1.0 (3 mixed and 1 hung in 200 both ways). There a thread's block
+  comes from fs, which QEMU keeps for each thread, so not that cause. On real x86 (the Linux
+  session's Core Ultra 9, 22 threads, not pinned) threads_program ran 21,000 times as a 64-bit
+  program and 21,000 as a 32-bit one, 10,000 of each with 80 threads on 22 CPUs: none wrong,
+  none hung (1.1.0's: 1000 of each, none). So it's QEMU's; the likeliest way is a lock given back
+  with a plain store, right under x86's store order, seen out of order on the ARM host.
 - *`else if`* read as an if inside the else that never closed, reported at the method's end; it
   says to write `elif` where it's written now (55ba3d0).
 
