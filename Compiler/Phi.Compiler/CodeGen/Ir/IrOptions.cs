@@ -14,7 +14,9 @@ namespace Phi.Compiler.CodeGen.Ir
     /// (IrUnroll); tails: x64's loop tests and when dispatches (ARM's dispatches only) written again where
     /// a block jumps to them (IrTails); strides: x64's index arithmetic in a loop kept as a
     /// running total (IrStrides); pointers: there, an element's index stepped as a pointer
-    /// once checks as the loop starts show it can't wrap. PHI_OPT_FN=Heap.Free,Map does
+    /// once checks as the loop starts show it can't wrap; inline: x64's small methods put in where
+    /// they're called (IrInline; ARM's always are); slots: x64's frame slots used again by a value
+    /// whose life starts after another's is over. PHI_OPT_FN=Heap.Free,Map does
     /// same and hoist only in the methods whose names have one of those in them.
     /// </summary>
     public static class IrOptions

@@ -54,7 +54,7 @@ namespace Phi.Compiler.CodeGen.Ir
         public static readonly string[] CalleeSaved32 = { "rsi", "rdi" };
 
         string[] callerSaved = CallerSaved, calleeSaved = CalleeSaved, floatRegisters = FloatRegisters, spare = Array.Empty<string>();
-        bool x32, reuseSaved, threeAddress;
+        bool x32, reuseSaved, threeAddress, shareSlots;
 
         /// <summary>What else is a call on a target (an instruction its emitter writes as one), or null.</summary>
         Func<Instr, bool>? alsoCall, sharesResult;
@@ -86,6 +86,7 @@ namespace Phi.Compiler.CodeGen.Ir
             // (x64's emitter reads these instructions' operands before it writes their result,
             // or works the result out in a register of its own when an operand is where it goes)
             if (!x32 && target == null && Hinted) allocator.sharesResult = SharesResult64;
+            if (!x32 && target == null && IrOptions.On("slots")) allocator.shareSlots = true;
             if (x32)
             {
                 allocator.x32 = true;
@@ -575,6 +576,38 @@ namespace Phi.Compiler.CodeGen.Ir
                 if (calleeSaved.Contains(register)) saved.Add(register);
                 iv.Register = register;
                 active.Add(iv);
+            }
+            // x64: a slot of the frame is another value's once its own value's life is over, as a
+            // register is. Each value without a register had a slot of its own, so a method with
+            // many short-lived ones (small methods put in where it calls them, each with a value or
+            // two kept across a call) had a frame of hundreds of slots, and a parser that calls
+            // itself ran out of stack in a tenth of the depth. Not a vec's two slots, nor the slots
+            // given before the scan (what a catch or an assembly block needs in the frame). A slot
+            // is taken again only after an instruction between: a result written where an operand
+            // of the same instruction was would be read after it's written.
+            if (shareSlots)
+            {
+                var until = new List<int>();   // each shared slot's value's end, from slotsForRaw + 1
+                int vecs = 0;
+                var inFrame = intervals.Values.Where(i => i.Weight >= 0 && i.Register == null && Slots.ContainsKey(i.Value))
+                    .OrderBy(i => i.Start).ThenBy(i => i.Value.Id).ToList();
+                foreach (Interval iv in inFrame.Where(i => !i.Value.Vec))
+                {
+                    int at = until.FindIndex(end => end + 1 < iv.Start);
+                    if (at < 0)
+                    {
+                        at = until.Count;
+                        until.Add(0);
+                    }
+                    until[at] = iv.End;
+                    Slots[iv.Value] = 8 * (slotsForRaw + at + 1);
+                }
+                foreach (Interval iv in inFrame.Where(i => i.Value.Vec))
+                {
+                    vecs += 2;
+                    Slots[iv.Value] = 8 * (slotsForRaw + until.Count + vecs);
+                }
+                slots = slotsForRaw + until.Count + vecs;
             }
             // (PHI_IR_REGS=1: each value's interval and where it went, for finding why one wasn't in a register)
             if (Environment.GetEnvironmentVariable("PHI_IR_REGS") == "1")

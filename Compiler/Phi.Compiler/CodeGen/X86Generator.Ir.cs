@@ -50,6 +50,9 @@ namespace Phi.Compiler.CodeGen
                 Emit("ud2");
                 return true;
             }
+            // (a small method put in where a 64-bit program calls it, as ARM's are)
+            if (bits64 && !x32 && unit.Kind == UnitKind.Program && IrOptions.On("inline"))
+                (inliner ??= new IrInline(unit, callee => IrBuilder.Build(callee, Holdable, Catches && !callee.IsInterruptHandler, GrowResults, true, RemembersLength, out _, oneGo: true), together: true)).Run(fn, m);
             IrPeephole.Run(fn, x32, optimise: !x32, reuseLoads: !program.Volatiles, hoistMost: 2);
             // (a loop's test, or a when's dispatch, written again at the end of each block that
             // jumps to it; then, in a loop that's one block, index arithmetic kept as running totals)
@@ -79,9 +82,14 @@ namespace Phi.Compiler.CodeGen
             if (IrTrace > 1) Console.Error.WriteLine(fn.Dump());
             // (what was done with each loop, in the listing too)
             foreach (var (at, note) in fn.Notes) Comment(LoopNote(at, note));
+            // (a line of a method put in is in that method's file, which the emitter names while it writes it)
+            SourceFile methodFile = file;
             new IrEmitter(this, fn, regs, m.Label, x32).Emit();
+            file = methodFile;
             return true;
         }
+
+        IrInline? inliner;
 
         /// <summary>A loop's note, with its line when the step that made it knew the loop's statement.</summary>
         string LoopNote(Syntax.Node? at, string note) => LoopNote(at != null ? LineOf(at) : null, note);
@@ -285,10 +293,14 @@ namespace Phi.Compiler.CodeGen
             /// <summary>32-bit code: what's written with 64-bit names is made 32-bit as it's written (see E).</summary>
             readonly bool x32;
 
+            /// <summary>The method's own file (a method put in where it's called has its lines in its own: LineMark.File).</summary>
+            readonly SourceFile methodFile;
+
             public IrEmitter(X86Generator generator, IrFunction function, RegisterAllocator allocation, string label, bool x32 = false)
             {
                 this.x32 = x32;
                 g = generator;
+                methodFile = generator.file;
                 fn = function;
                 regs = allocation;
                 methodLabel = label;
@@ -952,6 +964,9 @@ namespace Phi.Compiler.CodeGen
                 {
                     case LineMark mark:
                         pendingLine = mark.Node;
+                        // (a line of a method put in here is in that method's file: its comment,
+                        // and an error's line and file among what's written from here, name it)
+                        g.file = mark.File ?? methodFile;
                         break;
                     case ConstI { Dst.Vec: true } zv:
                     {

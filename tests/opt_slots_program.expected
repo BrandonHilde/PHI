@@ -1,0 +1,6 @@
+statements: 56510, calls 1020
+round a loop: 16914
+mixed: 531000008684
+deep: 917955
+caught: 285 -27
+small methods: 13930

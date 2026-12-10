@@ -1,0 +1,134 @@
+# A frame's slots used again (x64): a value with no register has a slot of the frame only
+# while it's alive, and the next one takes it. Many values kept across calls, one statement
+# after another; values that live round a loop beside ones that come and go inside it; f64s
+# and 64-bit numbers in the same slots as ints; a method that calls itself with a frame of
+# its own each time; and an error caught with what was in the frame still right.
+phi.OptSlotsProgram:Program
+{
+	u8 buffer[64];
+	int calls: 0;
+
+	log 'statements: ' (Statements) ', calls ' calls '\n';
+	log 'round a loop: ' (RoundALoop: 9) '\n';
+	log 'mixed: ' (Mixed: 7) '\n';
+	log 'deep: ' (Deep: 400 3) '\n';
+	log 'caught: ' (Caught: 5) ' ' (Caught: 70) '\n';
+	log 'small methods: ' (Small: 12) '\n';
+	exit 0;
+
+	# (calls itself, so it stays a call where it's put in)
+	[G: int n: 0;]
+		calls++;
+		if n < 1 return 1;
+	[end: (G: n - 1) + n]
+
+	[Six: int a: 0; int b: 0; int c: 0; int d: 0; int e: 0; int f: 0;]
+	[end: a + b * 2 + c * 3 + d * 5 + e * 7 + f * 11]
+
+	[Wide: i64 n: 0; : i64]
+		calls++;
+	[end: n * 3000000000 + 1]
+
+	[Root: f64 x: 0.0; : f64]
+		calls++;
+	[end: x * 0.5 + 0.25]
+
+	# each statement keeps five values across calls: more than the registers a call leaves alone
+	[Statements]
+		int total: 0;
+		total++ (Six: (G: 0) (G: 1) (G: 2) (G: 3) (G: 4) (G: 5));
+		total++ (Six: (G: 3) (G: 4) (G: 5) (G: 6) (G: 7) (G: 8));
+		total++ (Six: (G: 6) (G: 7) (G: 8) (G: 9) (G: 10) (G: 11));
+		total++ (Six: (G: 9) (G: 10) (G: 11) (G: 12) (G: 13) (G: 14));
+		total++ (Six: (G: 12) (G: 13) (G: 14) (G: 15) (G: 16) (G: 17));
+		total++ (Six: (G: 15) (G: 16) (G: 17) (G: 18) (G: 19) (G: 20));
+		total++ (Six: (G: 18) (G: 19) (G: 20) (G: 21) (G: 22) (G: 23));
+		total++ (Six: (G: 21) (G: 22) (G: 23) (G: 24) (G: 25) (G: 26));
+		total++ (Six: (G: 24) (G: 25) (G: 26) (G: 27) (G: 28) (G: 29));
+		total++ (Six: (G: 27) (G: 28) (G: 29) (G: 30) (G: 31) (G: 32));
+	[end: total]
+
+	# first, last and step live all the way round; a, b, c and d only inside, each time round
+	[RoundALoop: int n: 0;]
+		int first: (G: 3);
+		int last: (G: 4);
+		int step: (G: 1);
+		int total: 0;
+		while int i: 0; i < n; i++ step - 1;
+			int a: (G: i);
+			int b: (G: i + 1);
+			int c: (G: i + 2);
+			int d: (G: i + 3);
+			total++ (Six: a b c d first last);
+			int e: (G: i + 4);
+			int f: (G: i + 5);
+			total++ (Six: f e d c b a) - first;
+		;;
+	[end: total + first * 1000 + last]
+
+	# an int's slot is an i64's next, and an f64's after
+	[Mixed: int n: 0; : i64]
+		int a: (G: n);
+		int b: (G: n + 1);
+		int c: (G: n + 2);
+		int d: (G: n + 3);
+		int e: (G: n + 4);
+		int small: (Six: a b c d e 1);
+		i64 p: (Wide: n);
+		i64 q: (Wide: n + 1);
+		i64 r: (Wide: n + 2);
+		i64 s: (Wide: n + 3);
+		i64 t: (Wide: n + 4);
+		i64 big: p + q * 2 + r * 3 + s * 5 + t * 7;
+		f64 u: (Root: 1.0);
+		f64 v: (Root: 2.0);
+		f64 w: (Root: 3.0);
+		f64 x: (Root: 4.0);
+		f64 y: (Root: 5.0);
+		f64 parts: u + v * 2.0 + w * 4.0 + x * 8.0 + y * 16.0;
+		int again: (Six: (G: 1) (G: 2) (G: 3) (G: 4) (G: 5) (G: 6));
+	[end: big + small + (parts * 100.0) as i64 + again]
+
+	# every level has its own frame, and what it kept is still there when the levels under it come back
+	[Deep: int n: 0; int seed: 0;]
+		if n is 0 return seed;
+		int a: (G: seed & 3);
+		int b: (G: (seed + 1) & 3);
+		int c: (G: (seed + 2) & 3);
+		int d: (G: (seed + 3) & 3);
+		int e: (G: (seed + 5) & 3);
+		int lower: (Deep: n - 1 (seed * 31 + n) & 0xFFFF);
+	[end: (lower + (Six: a b c d e n)) & 0xFFFFFF]
+
+	# an index out of range in the middle: what's needed after the catch is in the frame
+	[Caught: int place: 0;]
+		int a: (G: 2);
+		int b: (G: 3);
+		int c: (G: 4);
+		int d: (G: 5);
+		int e: (G: 6);
+		int done: 0;
+		if call done is Store: place a + b throws err
+			done is -(Six: a b c d e 1);
+		;;
+		int f: (G: 7);
+	[end: done + (Six: f e d c b a)]
+
+	[Store: int place: 0; int value: 0;]
+		buffer:place is value as u8;
+	[end: buffer:place + place]
+
+	# small methods put in where they're called, their values coming and going in the caller's frame
+	[Twice: int n: 0;]
+	[end: n * 2 + (G: 1)]
+
+	[Small: int n: 0;]
+		int total: 0;
+		while int i: 0; i < n; i++;
+			int a: (Twice: i);
+			int b: (Twice: a);
+			int c: (Twice: b) + (Twice: i + 1);
+			total++ (Six: a b c (Twice: c) (Twice: total & 7) i);
+		;;
+	[end: total]
+}
