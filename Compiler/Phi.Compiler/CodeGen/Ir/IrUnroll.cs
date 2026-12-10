@@ -120,7 +120,9 @@ namespace Phi.Compiler.CodeGen.Ir
                 four.Instrs.Add(Clone(step));
             }
             four.End = new BranchT { Cond = loop.Cond, A = counted, B = loop.B, Then = check, Else = loop.Else };
-            fn.Notes.Add((null!, $"a loop in {fn.Name} done four times a time round"));
+            // (the line the loop's own marks name, if they name one)
+            Syntax.Node? at = body.Instrs.Concat(test.Instrs).OfType<LineMark>().FirstOrDefault(m => m.Node != null)?.Node;
+            fn.Notes.Add((at, "is done four times a time round"));
         }
 
         /// <summary>What a copy reads, renamed (its Dst, what it makes, is left: in these, Dst is never read).</summary>

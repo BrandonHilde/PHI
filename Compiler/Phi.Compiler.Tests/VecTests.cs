@@ -134,6 +134,27 @@ namespace Phi.Compiler.Tests
         }
 
         [Fact]
+        public void SaysWhatItKeptRunning()
+        {
+            // IrStrides' note, at the first line its loop marks (the body's): i * k kept as a running
+            // total, and q:(i * k) stepped as a pointer
+            string program = "phi.Test:Program\n{\n\texit 0;\n\n\t[Run: ptr<int> q: 0; int n: 0; int k: 0;]\n\t\tint total: 0;\n" +
+                             "\t\twhile int i: 0; i < n; i++;\n\t\t\ttotal++ q:(i * k);\n\t\t;;\n\t[end: total]\n}\n";
+            CompileResult result = Compile(program);
+            Assert.True(result.Success, Errors(result));
+            Assert.Contains(result.Units, u => u.Text.Contains("the loop on line 8 keeps 1 value running, not worked out each time round, and steps 1 pointer where the index can't wrap"));
+        }
+
+        [Fact]
+        public void SaysANoteWithoutALine()
+        {
+            // a step that doesn't know the loop's statement (ARM's IrUnroll, where its loop has no
+            // line marks) gives a note no line: x64's listing says "a loop", not a line of nothing
+            Assert.Equal("a loop is done four times a time round", CodeGen.X86Generator.LoopNote(null, "is done four times a time round"));
+            Assert.Equal("the loop on line 12 is done four times a time round", CodeGen.X86Generator.LoopNote(12, "is done four times a time round"));
+        }
+
+        [Fact]
         public void BuildsWhereItCan()
         {
             string program = InMethod(

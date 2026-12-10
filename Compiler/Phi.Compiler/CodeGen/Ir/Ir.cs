@@ -901,8 +901,9 @@ namespace Phi.Compiler.CodeGen.Ir
         public string Name { get; init; } = "";
         public List<Block> Blocks { get; } = new();
 
-        /// <summary>What the optimiser did with each loop, and why not more, for PHI_IR_TRACE.</summary>
-        public List<(Syntax.Node At, string Note)> Notes { get; } = new();
+        /// <summary>What the optimiser did with each loop, and why not more, for PHI_IR_TRACE: At is
+        /// the loop's statement, or null when a step doesn't know it (a note then says "a loop").</summary>
+        public List<(Syntax.Node? At, string Note)> Notes { get; } = new();
 
         /// <summary>The structs whose type tables the code names (ARM's: an is Struct test), which the generator writes.</summary>
         public List<Semantics.StructSymbol> TypeTables { get; } = new();

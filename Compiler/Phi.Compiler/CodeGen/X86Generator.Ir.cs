@@ -75,13 +75,18 @@ namespace Phi.Compiler.CodeGen
             if (frameBytes > MaxFrame)
                 diagnostics.Error(m.Decl.File, m.Decl.Span, $"{m.Decl.Name} needs {frameBytes} bytes of stack for its variables (at most {MaxFrame} in {FrameOwner}); declare large buffers in the class, or make them with new");
             if (IrTrace > 0)
-                foreach (var (at, note) in fn.Notes) Console.Error.WriteLine($"ir: {m.Name}: the loop on line {LineOf(at)} {note}");
+                foreach (var (at, note) in fn.Notes) Console.Error.WriteLine($"ir: {m.Name}: {LoopNote(at, note)}");
             if (IrTrace > 1) Console.Error.WriteLine(fn.Dump());
             // (what was done with each loop, in the listing too)
-            foreach (var (at, note) in fn.Notes) Comment($"the loop on line {LineOf(at)} {note}");
+            foreach (var (at, note) in fn.Notes) Comment(LoopNote(at, note));
             new IrEmitter(this, fn, regs, m.Label, x32).Emit();
             return true;
         }
+
+        /// <summary>A loop's note, with its line when the step that made it knew the loop's statement.</summary>
+        string LoopNote(Syntax.Node? at, string note) => LoopNote(at != null ? LineOf(at) : null, note);
+
+        internal static string LoopNote(int? line, string note) => line != null ? $"the loop on line {line} {note}" : $"a loop {note}";
 
         /// <summary>
         /// A value a call gives, or a + b and the like, that only the next instruction reads (or
