@@ -12,7 +12,8 @@ namespace Phi.Compiler.CodeGen.Ir
         /// <param name="optimise">IrOptimiser's steps too (not 32-bit code's, which has three registers: a value kept to use again takes one)</param>
         /// <param name="reuseLoads">and its reads of memory used again</param>
         /// <param name="hoistMost">how many values a loop may have worked out before it</param>
-        public static void Run(IrFunction fn, bool x32 = false, bool foldOffsets = false, bool optimise = false, bool reuseLoads = false, int hoistMost = 0)
+        /// <param name="lowBytes">a value narrowed to a byte or two only to be stored as that is stored as it was (x64)</param>
+        public static void Run(IrFunction fn, bool x32 = false, bool foldOffsets = false, bool optimise = false, bool reuseLoads = false, int hoistMost = 0, bool lowBytes = false)
         {
             IrOptimiser.Consts(fn);
             IrOptimiser.ConstDivisors(fn);
@@ -25,6 +26,12 @@ namespace Phi.Compiler.CodeGen.Ir
             ZeroWhatsReadFirst(fn);
             Fold(fn);
             TestBits(fn);
+            // (after Fold: a mask worked out into a temporary and copied is the mask itself by now)
+            if (lowBytes && IrOptions.On("bytes"))
+            {
+                NarrowStores(fn);
+                RemoveDead(fn);
+            }
             if (x32 || foldOffsets) FoldOffsets(fn);
         }
 
@@ -88,6 +95,73 @@ namespace Phi.Compiler.CodeGen.Ir
                         break;
                     }
                 }
+        }
+
+        /// <summary>
+        /// (x64) A value narrowed to a u8 (or masked with 0xFF) only to be stored as a byte: the
+        /// store takes the low byte of what it's given, so it's given the value as it was, and
+        /// the narrowing, which nothing else reads, goes (RemoveDead). The same for two bytes.
+        /// Only where the narrowing is in the store's block with nothing between that sets the
+        /// value again.
+        /// </summary>
+        static void NarrowStores(IrFunction fn)
+        {
+            var made = new Dictionary<VReg, int>();
+            var read = new Dictionary<VReg, int>();
+            foreach (Block b in fn.Blocks)
+            {
+                foreach (Instr i in b.Instrs)
+                {
+                    if (RegisterAllocator.Def(i) is VReg d) made[d] = made.GetValueOrDefault(d) + 1;
+                    foreach (VReg u in RegisterAllocator.Uses(i)) read[u] = read.GetValueOrDefault(u) + 1;
+                }
+                foreach (VReg u in RegisterAllocator.Uses(b.End)) read[u] = read.GetValueOrDefault(u) + 1;
+            }
+            static int Bits(MemKind kind) => kind switch { MemKind.U8 or MemKind.S8 => 8, MemKind.U16 or MemKind.S16 => 16, _ => 0 };
+            foreach (Block b in fn.Blocks)
+                for (int k = 0; k < b.Instrs.Count; k++)
+                {
+                    (Opnd Src, MemKind Kind)? store = b.Instrs[k] switch
+                    {
+                        StoreIdxI sx => (sx.Src, sx.Kind),
+                        StoreI st => (st.Src, st.Kind),
+                        _ => null,
+                    };
+                    if (store is not var (src, kind) || Bits(kind) is not (int bits and > 0) || src.Reg is not VReg v) continue;
+                    if (v.Pinned || v.Float || v.Vec || made.GetValueOrDefault(v) != 1 || read.GetValueOrDefault(v) != 1) continue;
+                    for (int j = k - 1; j >= 0; j--)
+                    {
+                        Instr before = b.Instrs[j];
+                        if (RegisterAllocator.Def(before) is not VReg d) continue;
+                        if (d != v)
+                        {
+                            // (what v was made from, set again since: not the same any more)
+                            if (RegisterAllocator.Uses(MadeBy(b, v, j)).Contains(d)) break;
+                            continue;
+                        }
+                        VReg? whole = before switch
+                        {
+                            NarrowI n when Bits(n.Kind) >= bits => n.Src,
+                            BinI { Op: BinOp.And, A.Reg: VReg a, B.IsImm: true } masked when (masked.B.Imm & ((1L << bits) - 1)) == (1L << bits) - 1 => a,
+                            _ => null,
+                        };
+                        if (whole == null || whole.Pinned || whole.Float || whole.Vec) break;
+                        b.Instrs[k] = b.Instrs[k] switch
+                        {
+                            StoreIdxI sx => new StoreIdxI { Base = sx.Base, Index = sx.Index, Scale = sx.Scale, Src = whole, Kind = sx.Kind, IndexSigned = sx.IndexSigned },
+                            StoreI st => new StoreI { Place = st.Place, Src = whole, Kind = st.Kind },
+                            _ => b.Instrs[k],
+                        };
+                        break;
+                    }
+                }
+            // the instruction that makes v, at or before j in b (v is made once, in this block: the search above found none later)
+            static Instr MadeBy(Block b, VReg v, int from)
+            {
+                for (int j = from; j >= 0; j--)
+                    if (RegisterAllocator.Def(b.Instrs[j]) == v) return b.Instrs[j];
+                return new LineMark();
+            }
         }
 
         /// <summary>

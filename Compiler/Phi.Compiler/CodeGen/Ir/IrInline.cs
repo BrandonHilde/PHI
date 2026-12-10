@@ -63,17 +63,21 @@ namespace Phi.Compiler.CodeGen.Ir
         {
             var inside = new List<string> { into.Label };
             inLoop.Clear();
-            if (together)
-            {
-                // (a jump back to a block laid out before it, or at it, is a loop: the blocks from there to here are in it)
-                var index = new Dictionary<Block, int>();
-                for (int k = 0; k < fn.Blocks.Count; k++) index[fn.Blocks[k]] = k;
-                for (int k = 0; k < fn.Blocks.Count; k++)
-                    foreach (Block next in IrBuilder.Successors(fn.Blocks[k]))
-                        if (index[next] <= k)
-                            for (int d = index[next]; d <= k; d++) inLoop.Add(fn.Blocks[d]);
-            }
+            if (together) inLoop.UnionWith(Loops(fn.Blocks));
             foreach (Block b in fn.Blocks.ToList()) InlineIn(fn, b, inside, null);
+        }
+
+        /// <summary>The blocks that are in a loop of their method's own: a jump back to a block laid out before it, or at it, is a loop, and the blocks from there to here are in it.</summary>
+        static HashSet<Block> Loops(List<Block> blocks)
+        {
+            var found = new HashSet<Block>();
+            var index = new Dictionary<Block, int>();
+            for (int k = 0; k < blocks.Count; k++) index[blocks[k]] = k;
+            for (int k = 0; k < blocks.Count; k++)
+                foreach (Block next in IrBuilder.Successors(blocks[k]))
+                    if (index.TryGetValue(next, out int to) && to <= k)
+                        for (int d = to; d <= k; d++) found.Add(blocks[d]);
+            return found;
         }
 
         /// <summary>The method's blocks that are in a loop of its own (together).</summary>
@@ -107,7 +111,13 @@ namespace Phi.Compiler.CodeGen.Ir
                 fn.Blocks.Insert(at + 1 + body.Blocks.Count, rest);
                 foreach (StructSymbol tested in body.TypeTables) fn.TypeTables.Add(tested);
                 inside.Add(call.Label);
-                foreach (Block cb in body.Blocks.ToList()) InlineIn(fn, cb, inside, within);
+                // (a call in a loop of the method put in is in a loop here now: it starts with Most
+                // of its own, as a call in one of this method's loops does. Fill put in where Pack
+                // calls it would else have used the call's whole, and the small methods its loop
+                // calls, which is where the time goes, would have stayed calls)
+                var looped = together ? Loops(body.Blocks) : null;
+                if (looped != null) inLoop.UnionWith(looped);
+                foreach (Block cb in body.Blocks.ToList()) InlineIn(fn, cb, inside, looped != null && looped.Contains(cb) ? null : within);
                 inside.RemoveAt(inside.Count - 1);
                 InlineIn(fn, rest, inside, left);
                 return;

@@ -21,6 +21,14 @@ namespace Phi.Compiler.CodeGen.Ir
     /// the loop reaching the element through a pointer stepped each time round, taken when checks
     /// made as the loop starts show the index can't wrap on the way (Guard); else the loop as it
     /// was. bench/matrix 1.43 times faster than with neither (0.0722 s to 0.0504).
+    ///
+    /// Values that are one of these plus a number (pos + 1 to pos + 11, beside pos) aren't kept
+    /// running beside it (one add from it either way, and a register each all the way round),
+    /// and their elements are at its pointer, that number further ([p + 1] to [p + 11]): a
+    /// message's twelve bytes written at one pointer, stepped by 12. The checks as the loop
+    /// starts leave room for the furthest of them, which wraps as an index of its own would.
+    /// The pointers' way has values of its own for what one time round makes and reads, so the
+    /// two ways of the loop don't share registers. bench/relay's pack: 0.25 s to 0.063.
     /// </summary>
     public static class IrStrides
     {
@@ -107,6 +115,24 @@ namespace Phi.Compiler.CodeGen.Ir
                 return side.By == null ? new Rate(other.Reg, side.Times) : null;
             }
 
+            // a value that's another of these plus a number: which one (the first of its line), and
+            // how much more; itself and 0 when it isn't
+            var based = new Dictionary<VReg, (VReg Root, long Plus)>();
+            foreach (var (d, k) in made.OrderBy(m => m.Value))
+            {
+                (VReg From, long Plus)? from = loop.Instrs[k] switch
+                {
+                    BinI { Op: BinOp.Add, A.Reg: VReg x, B.IsImm: true } add => (x, add.B.Imm),
+                    BinI { Op: BinOp.Add, A.IsImm: true, B.Reg: VReg y } add => (y, add.A.Imm),
+                    BinI { Op: BinOp.Sub, A.Reg: VReg x, B.IsImm: true } sub => (x, -sub.B.Imm),
+                    CopyI { Src.Reg: VReg c } => (c, 0),
+                    _ => null,
+                };
+                // (the other made before it in the block: this time round's)
+                based[d] = from is var (other, plus) && Math.Abs(plus) <= MostApart && based.TryGetValue(other, out var of)
+                    ? (of.Root, of.Plus + plus) : (d, 0);
+            }
+
             // read where: the values kept running are those read by something else than the
             // straight line itself, only in the loop, before the step
             var readers = new Dictionary<VReg, List<(Block, int)>>();
@@ -136,8 +162,11 @@ namespace Phi.Compiler.CodeGen.Ir
             };
             // (what's added each time round a number an instruction holds: below 2^31 either way)
             bool Fits(VReg v) => Math.Abs((double)rate[v].Times * s) < int.MaxValue;
-            var running = made.Keys.Where(v => Kept(v) && Worth(v) && Fits(v)).OrderBy(v => made[v]).Take(MostRunning).ToList();
-            var pointers = Pointers(fn, loop, test, counter, s, stepAt, defs, made, rate, Kept, Invariant, readers);
+            // (not one that's another running one plus a number: pos + 1 is one add from pos either
+            // way, and kept running it holds a register all the way round)
+            var worth = made.Keys.Where(v => Kept(v) && Worth(v) && Fits(v)).ToHashSet();
+            var running = worth.Where(v => based[v].Root == v || !worth.Contains(based[v].Root)).OrderBy(v => made[v]).Take(MostRunning).ToList();
+            var pointers = Pointers(fn, loop, test, counter, s, stepAt, defs, made, rate, based, Kept, Invariant, readers);
             if (running.Count == 0 && pointers.Count == 0) return;
 
             if (fn.Blocks.Any(b => b.End is TryT t && (t.Body == loop || t.Caught == loop))) return;
@@ -188,6 +217,30 @@ namespace Phi.Compiler.CodeGen.Ir
             foreach (VReg v in running) Need(v);
             foreach (Pointer pt in pointers) Need(pt.Value);
             foreach (int k in line) before.Instrs.Add(Copy(loop.Instrs[k]));
+            if (fast != null)
+            {
+                // the pointers' way has values of its own for what a time round makes and only
+                // that time round reads (a byte shifted out to be stored): the allocator gives a
+                // value one stretch of the layout, and one made in both ways of the loop would
+                // have a stretch from the first to the second, through everything between. Not a
+                // value worked out before the loop too, one the next time round or anything
+                // outside reads, or one made anywhere else.
+                var elsewhere = new HashSet<VReg>();
+                foreach (Block b in fn.Blocks.Where(b => b != loop && b != fast))
+                    foreach (Instr i in b.Instrs)
+                        if (RegisterAllocator.Def(i) is VReg d) elsewhere.Add(d);
+                var ahead0 = line.Select(k => RegisterAllocator.Def(loop.Instrs[k])!).ToHashSet();
+                var own = new Dictionary<VReg, VReg>();
+                foreach (var (d, at) in defs)
+                {
+                    if (d == counter || d.Pinned || readOutside.Contains(d) || elsewhere.Contains(d) || ahead0.Contains(d)) continue;
+                    int first = at.Min();
+                    if (readers.TryGetValue(d, out var reads) && reads.Any(r => r.Item1 == loop && r.Item2 <= first)) continue;
+                    own[d] = d.Vec ? fn.NewVec(d.Name) : d.Float ? fn.NewFloat(d.Name) : fn.NewValue(d.Wide, d.Name);
+                }
+                foreach (Instr i in fast.Instrs) Renamed(i, own);
+                Renamed(fast.End!, own);
+            }
             var after = new List<(VReg Value, Instr Add)>();
             foreach (VReg v in running)
             {
@@ -217,28 +270,26 @@ namespace Phi.Compiler.CodeGen.Ir
                 // step; a value only the pointer needed is made no more
                 var replace = new Dictionary<int, Instr>();
                 var drop = new List<int>(running.Select(v => made[v]));
-                var fastAfter = new List<Instr>();
+                var fastAfter = new List<(VReg? Value, Instr Add)>();
                 for (int n = 0; n < pointers.Count; n++)
                 {
                     Pointer pt = pointers[n];
-                    foreach (int at in pt.Mems)
+                    foreach (var (at, plus) in pt.Mems)
                         replace[at] = fast.Instrs[at] switch
                         {
-                            LoadIdxI l => new LoadIdxI { Dst = l.Dst, Base = starts[n], Index = Opnd.Const(0), Scale = l.Scale, Kind = l.Kind },
-                            StoreIdxI st => new StoreIdxI { Base = starts[n], Index = Opnd.Const(0), Scale = st.Scale, Src = st.Src, Kind = st.Kind },
+                            LoadIdxI l => new LoadIdxI { Dst = l.Dst, Base = starts[n], Index = Opnd.Const(plus), Scale = l.Scale, Kind = l.Kind },
+                            StoreIdxI st => new StoreIdxI { Base = starts[n], Index = Opnd.Const(plus), Scale = st.Scale, Src = st.Src, Kind = st.Kind },
                             _ => throw new InvalidOperationException("IrStrides: a pointer's element is a load or a store"),
                         };
-                    drop.Add(pt.ExtAt);
-                    if (pt.OnlyExtended && !running.Contains(pt.Value)) drop.Add(made[pt.Value]);
-                    fastAfter.Add(new BinI { Op = BinOp.Add, Dst = starts[n], A = starts[n], B = steps[n] });
+                    drop.AddRange(pt.Exts);
+                    fastAfter.Add((null, new BinI { Op = BinOp.Add, Dst = starts[n], A = starts[n], B = steps[n] }));
                 }
-                // (a running value the pointers' way still reads keeps its step)
-                var keptAfter = after.Where(a => !pointers.Any(pt => pt.Value == a.Value && pt.OnlyExtended)).Select(a => Clone(a.Add));
-                Rewrite(fast, fast.Instrs[stepAt], drop, replace, keptAfter.Concat(fastAfter).ToList());
+                // (a running value the pointers' way still reads keeps its step: Rewrite leaves out the others')
+                Rewrite(fast, fast.Instrs[stepAt], drop, replace, after.Select(a => ((VReg?)a.Value, Clone(a.Add))).Concat(fastAfter).ToList());
             }
             else before.End = new JumpT { Target = loop };
             // the loop as it was, the running values made no more but added to after the step
-            Rewrite(loop, step, running.Select(v => made[v]), new Dictionary<int, Instr>(), after.Select(a => a.Add).ToList());
+            Rewrite(loop, step, running.Select(v => made[v]), new Dictionary<int, Instr>(), after.Select(a => ((VReg?)a.Value, a.Add)).ToList());
             // laid out: before and its checks, the loop as it was, then the pointers' way (the
             // allocator gives a value one stretch of the layout: this way the loop as it was, whose
             // running values the pointers' way doesn't read, has them only before it)
@@ -256,8 +307,11 @@ namespace Phi.Compiler.CodeGen.Ir
                 fn.Notes.Add((mark.Node, $"keeps {running.Count} value{(running.Count == 1 ? "" : "s")} running, not worked out each time round"
                     + (pointers.Count > 0 ? $", and steps {pointers.Count} pointer{(pointers.Count == 1 ? "" : "s")} where the index can't wrap" : "")));
 
-            // what made a value goes too, where nothing else reads it (in this block, or outside the loop)
-            void Rewrite(Block b, Instr stepInstr, IEnumerable<int> dropAt, Dictionary<int, Instr> replaceAt, List<Instr> afterStep)
+            // what made a value goes too, where nothing else reads it (in this block, or outside the
+            // loop): its instruction, a running value's add after the step (Value: the value it
+            // adds to; null for a pointer's, which is read where it's stepped from), and an
+            // array's address made in the loop that only elements now at a pointer read
+            void Rewrite(Block b, Instr stepInstr, IEnumerable<int> dropAt, Dictionary<int, Instr> replaceAt, List<(VReg? Value, Instr Add)> afterStep)
             {
                 var dropped = new HashSet<int>(dropAt);
                 var kept = new List<(int At, Instr I)>();
@@ -271,40 +325,53 @@ namespace Phi.Compiler.CodeGen.Ir
                     var read = new HashSet<VReg>(readOutside);
                     foreach (var (_, i) in kept) read.UnionWith(RegisterAllocator.Uses(i));
                     read.UnionWith(RegisterAllocator.Uses(b.End));
-                    read.UnionWith(afterStep.SelectMany(RegisterAllocator.Uses));
-                    int removed = kept.RemoveAll(x => made.Values.Contains(x.At) && RegisterAllocator.Def(x.I) is VReg d && d != counter && !read.Contains(d));
+                    // (a running value's add reads the value itself, which is no reason to keep it; what it adds, it reads)
+                    foreach (var (value, add) in afterStep)
+                        read.UnionWith(RegisterAllocator.Uses(add).Where(u => u != value));
+                    int removed = kept.RemoveAll(x => RegisterAllocator.Def(x.I) is VReg d && d != counter && !read.Contains(d)
+                        && (made.Values.Contains(x.At) || x.I is AddrI && !d.Pinned && (!defs.TryGetValue(d, out var where) || where.Count == 1)));
+                    removed += afterStep.RemoveAll(a => a.Value != null && !read.Contains(a.Value));
                     more = removed > 0;
                 }
                 b.Instrs.Clear();
                 foreach (var (_, i) in kept)
                 {
                     b.Instrs.Add(i);
-                    if (i == stepInstr) b.Instrs.AddRange(afterStep);
+                    if (i == stepInstr) b.Instrs.AddRange(afterStep.Select(a => a.Add));
                 }
             }
         }
         /// <summary>
-        /// A value read only through a 32-bit index made 64 bits (Ext, at ExtAt), and that only
-        /// as the index of loads and stores at one Base with one Scale (Mems): an element's address
-        /// that can be a pointer stepped each time round. OnlyExtended: nothing else reads Value.
+        /// A value read through a 32-bit index made 64 bits (Ext), and that only as the index of
+        /// loads and stores at one Base with one Scale: an element's address that can be a pointer
+        /// stepped each time round. With it, the values that are it plus a number (pos + 1 to
+        /// pos + 11 beside pos) whose indexes are read the same way at the same base: their
+        /// elements are at the same pointer, that number further (Mems: each load or store, and
+        /// how many elements from the pointer; Exts: each one's index made 64 bits, which goes;
+        /// Least and Most: the furthest below and above, 0 when there's none). BaseLabel: the base
+        /// is an array's address made in the loop itself (the same every time round), by name.
         /// </summary>
-        sealed record Pointer(VReg Value, int ExtAt, ExtendI Ext, VReg Base, int Scale, List<int> Mems, bool OnlyExtended);
+        sealed record Pointer(VReg Value, ExtendI Ext, VReg Base, string? BaseLabel, int Scale, List<(int At, long Plus)> Mems, List<int> Exts, long Least, long Most);
 
         // (a step of a pointer's index below 2^29 either way, so that how far it can go fits in 64 bits with room)
         const long MostStep = 1 << 29;
 
+        /// <summary>How far from one another two values on one pointer may be (and from the value they're both made from).</summary>
+        const long MostApart = 1 << 16;
+
         /// <summary>The values whose elements can be reached through a pointer, when the loop's test says how far its counter goes (i &lt; n, n not changed, i going up).</summary>
         static List<Pointer> Pointers(IrFunction fn, Block loop, BranchT test, VReg counter, long s, int stepAt,
-            Dictionary<VReg, List<int>> defs, Dictionary<VReg, int> made, Dictionary<VReg, Rate> rate,
+            Dictionary<VReg, List<int>> defs, Dictionary<VReg, int> made, Dictionary<VReg, Rate> rate, Dictionary<VReg, (VReg Root, long Plus)> based,
             Func<VReg, bool> kept, Func<Opnd, bool> invariant, Dictionary<VReg, List<(Block, int)>> readers)
         {
             var found = new List<Pointer>();
             if (!IrOptions.On("pointers") || counter.Wide || s <= 0 || test.A != counter || test.Then != loop || test.Cond is not (Cond.LtS or Cond.LtU)) return found;
             if (test.B.Reg is VReg limit && (limit.Wide || !invariant(test.B))) return found;
             if (test.B.IsImm && Limit(test.Cond, test.B.Imm) + s > Most(test.Cond)) return found;
+            // an array's address made in the loop, once, is the same every time round: its name
+            string? Named(VReg b) => defs.TryGetValue(b, out var at) && at.Count == 1 && !b.Pinned && loop.Instrs[at[0]] is AddrI a ? a.Label : null;
             foreach (VReg v in made.Keys.OrderBy(v => made[v]))
             {
-                if (found.Count == MostRunning) break;
                 if (v.Wide || !kept(v)) continue;
                 Rate r = rate[v];
                 long times = r.Times * s;
@@ -328,15 +395,30 @@ namespace Phi.Compiler.CodeGen.Ir
                         _ => null,
                     };
                     if (mem is not var (memBase, index, memScale, signed, srcIs) || index.Reg != ext.Dst || signed != null || srcIs
-                        || !invariant(memBase) || at != null && (memBase != at || memScale != scale)) { fits = false; break; }
+                        || !invariant(memBase) && Named(memBase) == null || at != null && (memBase != at || memScale != scale)) { fits = false; break; }
                     at = memBase;
                     scale = memScale;
                     mems.Add(k);
                 }
                 if (!fits || at == null || !at.Wide) continue;
                 if (r.By == null && Math.Abs((double)times * scale) >= int.MaxValue) continue;
-                bool only = reads.All(x => x.Item2 == extAt);
-                found.Add(new Pointer(v, extAt, ext, at, scale, mems, only));
+                // one more on a pointer there already: made from the same value, at the same base
+                var (root, plus) = based[v];
+                string? label = Named(at);
+                int with = found.FindIndex(p => based[p.Value].Root == root && p.Scale == scale && p.Ext.Signed == ext.Signed
+                                                && (p.Base == at || label != null && p.BaseLabel == label));
+                if (with >= 0)
+                {
+                    Pointer first = found[with];
+                    long apart = plus - based[first.Value].Plus;
+                    if (Math.Abs(apart) > MostApart) continue;
+                    first.Mems.AddRange(mems.Select(m => (m, apart)));
+                    first.Exts.Add(extAt);
+                    found[with] = first with { Least = Math.Min(first.Least, apart), Most = Math.Max(first.Most, apart) };
+                    continue;
+                }
+                if (found.Count == MostRunning) continue;
+                found.Add(new Pointer(v, ext, at, label, scale, mems.Select(m => (m, 0L)).ToList(), new List<int> { extAt }, 0, 0));
             }
             return found;
         }
@@ -406,14 +488,27 @@ namespace Phi.Compiler.CodeGen.Ir
                 }
                 VReg start = Wide(pt.Value, pt.Ext.Signed);
                 VReg end = Op(BinOp.Add, start, Op(BinOp.Mul, step, rounds));
-                checks.Add((Cond.GeS, end, Opnd.Const(pt.Ext.Signed ? int.MinValue : 0)));
-                checks.Add((Cond.LeS, end, Bound(pt.Ext.Signed ? int.MaxValue : uint.MaxValue)));
+                // (with the furthest of the values on this pointer below and above: each of them
+                // is this one plus a number, and wraps as an index of its own would, so each has
+                // to stay one of its kind too, at the start and as far as the counter can go)
+                long least = (pt.Ext.Signed ? int.MinValue : 0) - pt.Least, most = (pt.Ext.Signed ? int.MaxValue : uint.MaxValue) - pt.Most;
+                checks.Add((Cond.GeS, end, Bound(least)));
+                checks.Add((Cond.LeS, end, Bound(most)));
+                if (pt.Least < 0) checks.Add((Cond.GeS, start, Bound(least)));
+                if (pt.Most > 0) checks.Add((Cond.LeS, start, Bound(most)));
                 // the pointer, and how far it goes each time round: made in a block of their own
                 // just before the pointers' way (so the allocator has them only from there)
                 VReg pointer = fn.NewAddress($"{pt.Value.Name}at");
                 VReg offset = fn.NewValue(true);
+                VReg from = pt.Base;
+                if (pt.BaseLabel != null)
+                {
+                    // (the loop's own instruction makes it each time round: here, once, for the pointer)
+                    from = fn.NewAddress();
+                    enter.Instrs.Add(new AddrI { Dst = from, Label = pt.BaseLabel });
+                }
                 enter.Instrs.Add(new BinI { Op = BinOp.Mul, Dst = offset, A = start, B = Opnd.Const(pt.Scale) });
-                enter.Instrs.Add(new BinI { Op = BinOp.Add, Dst = pointer, A = pt.Base, B = offset });
+                enter.Instrs.Add(new BinI { Op = BinOp.Add, Dst = pointer, A = from, B = offset });
                 starts.Add(pointer);
                 if (step.IsImm) steps.Add(Opnd.Const(step.Imm * pt.Scale));
                 else
@@ -461,5 +556,35 @@ namespace Phi.Compiler.CodeGen.Ir
             typeof(object).GetMethod("MemberwiseClone", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
 
         static Instr Copy(Instr i) => (Instr)MemberwiseCloneMethod.Invoke(i, null)!;
+
+        /// <summary>Each value an instruction (or a block's end) names that has another in own, replaced by it: what it makes, what it reads, its lists, and what it holds to write back.</summary>
+        static void Renamed(object node, Dictionary<VReg, VReg> own)
+        {
+            if (own.Count == 0) return;
+            foreach (System.Reflection.PropertyInfo p in node.GetType().GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            {
+                if (p.GetIndexParameters().Length > 0 || !p.CanRead) continue;
+                switch (p.GetValue(node))
+                {
+                    case VReg v when p.CanWrite:
+                        if (own.TryGetValue(v, out VReg? mine)) p.SetValue(node, mine);
+                        break;
+                    case Opnd o when p.CanWrite:
+                        if (o.Reg != null && own.TryGetValue(o.Reg, out VReg? other)) p.SetValue(node, Opnd.Of(other));
+                        break;
+                    case List<Opnd> operands:
+                        for (int k = 0; k < operands.Count; k++)
+                            if (operands[k].Reg is VReg r && own.TryGetValue(r, out VReg? its)) operands[k] = Opnd.Of(its);
+                        break;
+                    case List<VReg> values:
+                        for (int k = 0; k < values.Count; k++)
+                            if (own.TryGetValue(values[k], out VReg? its)) values[k] = its;
+                        break;
+                    case List<StoreI> held:
+                        foreach (StoreI h in held) Renamed(h, own);
+                        break;
+                }
+            }
+        }
     }
 }

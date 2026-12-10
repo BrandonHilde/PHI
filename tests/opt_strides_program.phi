@@ -5,8 +5,9 @@
 # running), an unchecked pointer's elements stepped as pointers with int and u32 counters, the
 # checks that keep that exact failing (a limit at an int's greatest, a step past 2^29, and an
 # index that wraps to where it should be, which a stepped pointer would miss), and an index past
-# the end partway down a column, which stops there (caught, its line the read's). (A program:
-# every system gives one answer.)
+# the end partway down a column, which stops there (caught, its line the read's); and elements
+# a number apart from one another reached at one pointer, with the checks failing for them
+# too. (A program: every system gives one answer.)
 phi.OptStridesProgram:Program
 {
 	int cells[4096];
@@ -29,6 +30,10 @@ phi.OptStridesProgram:Program
 	call BigStep: 600000000;
 	call Wraps: 1073741825;
 	log 'checks failing: ' check '\n';
+	call Fields: 300;
+	log 'fields: ' check '\n';
+	call FieldsWrapping: 1073741825;
+	log 'fields wrapping: ' check '\n';
 
 	# past the end partway down a column
 	while int start: 0; start < 3; start++;
@@ -163,6 +168,55 @@ phi.OptStridesProgram:Program
 			total++ p:(k * m + 1);
 		;;
 		call Mix: total;
+	[end]
+
+	# elements a number apart from one another are at one pointer, that number further: a
+	# record's fields written and read back, some before the pointer's own and some after,
+	# through an unchecked pointer and in an array whose checks can't fail
+	[Fields: int n: 0;]
+		ptr<u8> p: new u8[n * 8 + 8];
+		while int i: 0; i < n; i++;
+			int pos: i * 8;
+			p:pos is i as u8;
+			p:(pos + 1) is (i >> 8) as u8;
+			p:(pos + 3) is 7;
+			p:(pos + 7) is (i * 3) as u8;
+			p:(pos + 2) is (p:pos + p:(pos + 1)) as u8;
+		;;
+		int sum: 0;
+		while int i: 1; i < n; i++;
+			int pos: i * 8;
+			sum++ p:(pos - 8) + p:(pos - 1) * 3 + p:(pos + 2) * 5 + p:(pos + 7) * 7;
+		;;
+		call Mix: sum;
+		while int i: 0; i < 512; i++;
+			int pos: i * 8;
+			cells:(pos + 7) is cells:pos + cells:(pos + 3) + i;
+			cells:(pos + 1) is cells:(pos + 7) ^ i;
+		;;
+		sum is 0;
+		while int i: 0; i < 4096; i++;
+			sum is sum * 31 + cells:i;
+		;;
+		call Mix: sum;
+		free p;
+	[end]
+
+	# k * m is k again once it's wrapped (m is 2^30 + 1, k goes up in fours), and k * m + 1 is
+	# k + 1: the checks as the loop starts fail, and the loop as it was reads where it should
+	[FieldsWrapping: int m: 0;]
+		ptr<int> p: new int[64];
+		while int i: 0; i < 64; i++;
+			p:i is i * i + 3;
+		;;
+		int sum: 0;
+		while int k: 0; k < 60; k++ 4;
+			int pos: k * m;
+			sum++ p:pos + p:(pos + 1) * 3 + p:(pos + 3) * 7;
+			p:(pos + 2) is sum;
+		;;
+		call Mix: sum + p:58;
+		free p;
 	[end]
 
 	[Mix: int value: 0;]

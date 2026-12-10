@@ -4,6 +4,8 @@ wrapping: 2742865357
 last: 3145, 84627709
 pointers: 2242151165
 checks failing: 632844266
-caught: index out of range on line 175 in opt_strides_program.phi
-caught: index out of range on line 175 in opt_strides_program.phi
-caught: index out of range on line 175 in opt_strides_program.phi
+fields: 856100300
+fields wrapping: 769706094
+caught: index out of range on line 229 in opt_strides_program.phi
+caught: index out of range on line 229 in opt_strides_program.phi
+caught: index out of range on line 229 in opt_strides_program.phi

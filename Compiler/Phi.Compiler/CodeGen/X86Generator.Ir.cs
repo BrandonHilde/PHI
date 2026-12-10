@@ -54,7 +54,7 @@ namespace Phi.Compiler.CodeGen
             if (bits64 && !x32 && unit.Kind == UnitKind.Program && IrOptions.On("inline"))
                 (inliner ??= new IrInline(unit, callee => IrBuilder.Build(callee, Holdable, Catches && !callee.IsInterruptHandler, GrowResults, true, RemembersLength, out _, oneGo: true), together: true)).Run(fn, m);
             if (bits64 && !x32 && IrOptions.On("join")) IrPeephole.JoinBlocks(fn);
-            IrPeephole.Run(fn, x32, optimise: !x32, reuseLoads: !program.Volatiles, hoistMost: 2);
+            IrPeephole.Run(fn, x32, optimise: !x32, reuseLoads: !program.Volatiles, hoistMost: 2, lowBytes: bits64 && !x32);
             // (an index check the form shows can't fail, with the methods put in: left out)
             if (bits64 && !x32 && IrRanges.Run(fn) is > 0 and int proved && IrTrace > 0)
                 Console.Error.WriteLine($"ir: {m.Name}: {proved} index check{(proved == 1 ? "" : "s")} can't fail, and {(proved == 1 ? "isn't" : "aren't")} made");

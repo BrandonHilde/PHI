@@ -22,6 +22,7 @@ namespace Phi.Compiler.CodeGen.Ir
         {
             // (PHI_OPT_FN=a,b: only the methods whose names have one of these in them, to find the one that goes wrong)
             if (Only.Length > 0 && !Only.Any(fn.Name.Contains)) return;
+            if (!arm && IrOptions.On("bases")) Bases(fn);
             if (IrOptions.On("same"))
             {
                 if (IrOptions.On("copies")) Copies(fn);
@@ -32,6 +33,58 @@ namespace Phi.Compiler.CodeGen.Ir
         }
 
         static readonly string[] Only = (Environment.GetEnvironmentVariable("PHI_OPT_FN") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+
+        // ---------------------------------------------------------------- bases
+
+        /// <summary>
+        /// (x64) A class's array's address is worked out for each element read or written (a lea:
+        /// Same counts it too small to keep). Worked out again in one block with no call between,
+        /// it's worked out once, and that one first in its block: a loop that's one block, with
+        /// twelve stores into one array, then has one address, which Hoist takes out of the loop
+        /// before anything else. Only values made once and never read before they're made, so
+        /// every read of a later one comes after the first, which holds the same address.
+        /// </summary>
+        static void Bases(IrFunction fn)
+        {
+            var made = new Dictionary<VReg, int>();
+            foreach (Block b in fn.Blocks)
+                foreach (Instr i in b.Instrs)
+                    if (RegisterAllocator.Def(i) is VReg d) made[d] = made.GetValueOrDefault(d) + 1;
+            HashSet<VReg>? early = null;
+            var same = new Dictionary<VReg, VReg>();
+            var shared = new List<(Block In, AddrI First)>();
+            foreach (Block b in fn.Blocks)
+            {
+                var first = new Dictionary<string, AddrI>();
+                for (int k = 0; k < b.Instrs.Count; k++)
+                {
+                    Instr i = b.Instrs[k];
+                    // (kept across a call it would take a register the method has to save, or the frame)
+                    if (RegisterAllocator.IsCall(i) || i is RawCallI or X87I) first.Clear();
+                    if (i is not AddrI a || a.Dst.Pinned || made[a.Dst] != 1) continue;
+                    if ((early ??= Liveness.Of(fn).In[fn.Blocks[0]]).Contains(a.Dst)) continue;
+                    if (!first.TryGetValue(a.Label, out AddrI? before))
+                    {
+                        first[a.Label] = a;
+                        continue;
+                    }
+                    same[a.Dst] = before.Dst;
+                    b.Instrs.RemoveAt(k--);
+                    if (!shared.Contains((b, before))) shared.Add((b, before));
+                }
+            }
+            if (same.Count == 0) return;
+            foreach (Block b in fn.Blocks)
+            {
+                foreach (Instr i in b.Instrs) Uses(i, v => same.GetValueOrDefault(v, v));
+                if (b.End != null) Uses(b.End, v => same.GetValueOrDefault(v, v));
+            }
+            foreach (var (b, a) in shared)
+            {
+                b.Instrs.Remove(a);
+                b.Instrs.Insert(0, a);
+            }
+        }
 
         // ---------------------------------------------------------------- consts
 
