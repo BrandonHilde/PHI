@@ -1873,6 +1873,14 @@ namespace Phi.Compiler.Syntax
             }
             else if (AcceptWord("else"))
             {
+                // (C's else if: read on, it's an if inside the else that's never closed, and
+                // the error would come at the method's end; said here, it's read as the elif meant)
+                if (AtWord("if") && !Current.StartsLine)
+                {
+                    Error(Current.Span, "else if is written elif here, as in elif count is 2");
+                    stmt.Else = new List<Stmt> { ParseIf() };
+                    return whole;
+                }
                 Accept(TokenKind.Semicolon);
                 stmt.Else = ParseBlock("else");
             }

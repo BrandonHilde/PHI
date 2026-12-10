@@ -123,6 +123,16 @@ namespace Phi.Compiler.Tests
             Assert.Equal(6, error.File!.GetLocation(error.Span.Start).Line);
         }
 
+        [Fact]
+        public void ElseIfIsReportedWhereItIsWritten()
+        {
+            // it used to read as an if inside the else that never closed, reported at the method's end
+            CompileResult result = Compile(Boot("call M: 1;\n[M: int k: 0;]\nif k is 1\n log 'a';\n;;\nelse if k is 2\n log 'b';\n;;\n[end]"));
+            Diagnostic error = Assert.Single(result.Diagnostics);
+            Assert.Equal("else if is written elif here, as in elif count is 2", error.Message);
+            Assert.Equal(8, error.File!.GetLocation(error.Span.Start).Line);
+        }
+
         [Theory]
         [InlineData("[Count: int n: 0;]\n if n > 0\n  call Count: n - 1;\n ;;\n[end]")]
         [InlineData("[Factorial: int n: 0;]\n if n < 2\n  return 1;\n ;;\n[end: n * (Factorial: n - 1)]")]
