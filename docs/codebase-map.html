@@ -102,7 +102,8 @@ header .lede { color: var(--muted); max-width: 72ch; }
 .zoombar .btn { padding: 7px 10px; min-width: 34px; }
 .zpct { font: 500 0.8rem/1 var(--font-mono); font-variant-numeric: tabular-nums; min-width: 46px; text-align: center; color: var(--muted); }
 #map.panning { cursor: grabbing; }
-.hint { position: absolute; left: 12px; bottom: 8px; background: color-mix(in srgb, var(--surface) 85%, transparent); padding: 2px 6px; border-radius: 4px; font: 0.74rem/1.2 var(--font-mono); color: var(--muted); pointer-events: none; }
+.mapwrap:fullscreen .hint { display: none; }
+.hint { margin: 6px 12px 8px; padding: 2px 6px; border-radius: 4px; font: 0.74rem/1.2 var(--font-mono); color: var(--muted); pointer-events: none; }
 
 .panel { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px; display: grid; gap: 14px; max-height: calc(100vh - 24px); overflow: auto; min-width: 0; }
 .panel .kind { display: inline-flex; align-items: center; gap: 7px; }
@@ -182,15 +183,15 @@ footer { color: var(--muted); font-size: 0.82rem; }
 <div class="page">
 
 <header>
-  <span class="eyebrow">PHI · repository map · commit 7ff7c04</span>
+  <span class="eyebrow">PHI · repository map · version 1.2</span>
   <h1>PHI Codebase Map</h1>
   <p class="lede">How a <code>.phi</code> file becomes a program, which code does each step, and where to look when something goes wrong. Click a box for what it does and when to suspect it, or pick a symptom below the map to see where to look first.</p>
   <div class="stats">
-    <span><b>42k</b> lines of C# in the compiler</span>
-    <span><b>12k</b> in the <code>phi</code> command</span>
-    <span><b>11.6k</b> lines of assembly runtime</span>
-    <span><b>32k</b> lines of PHI standard library</span>
-    <span><b>450</b> test programs · <b>659</b> unit tests</span>
+    <span><b>48k</b> lines of C# in the compiler</span>
+    <span><b>14k</b> in the <code>phi</code> command</span>
+    <span><b>10.4k</b> lines of assembly runtime</span>
+    <span><b>35k</b> lines of PHI standard library</span>
+    <span><b>480</b> test programs · <b>737</b> unit tests</span>
   </div>
 </header>
 
@@ -261,13 +262,13 @@ footer { color: var(--muted); font-size: 0.82rem; }
         <tr><td><code>phi fuzz code|numbers|objects</code></td><td>Random programs with known output (the three *Fuzzer.cs files)</td></tr>
         <tr><td><code>phi compare</code></td><td>bench/ against C (gcc, or clang on a Mac) and C# (Compare.cs)</td></tr>
         <tr><td><code>phi profile</code>, <code>load</code>, <code>serve</code></td><td>Where time goes; many networked machines; a test web server</td></tr>
-        <tr><td><code>dotnet test</code></td><td>The compiler's 659 unit tests, about 30 seconds</td></tr>
+        <tr><td><code>dotnet test</code></td><td>The compiler's 737 unit tests, under a minute</td></tr>
       </tbody>
     </table></div>
   </div>
 </section>
 
-<footer>A snapshot of the PHI repository at commit 7ff7c04 (18 November 2026), with its neighbours PHI-Code-Library, PHI-OS and test-projects. Line counts are rounded and change as the code does. For more depth, read docs/architecture.md and tests/README.md.</footer>
+<footer>A snapshot of the PHI repository at version 1.2 (December 2026), with its neighbours PHI-Code-Library, PHI-OS and test-projects. Line counts are rounded and change as the code does. For more depth, read docs/architecture.md and tests/README.md.</footer>
 </div>
 
 <script>
@@ -304,7 +305,7 @@ const NODES = [
     when: ["Wrong results from Map, List, text helpers, the network or cryptography. The bug may be in the library, not the program.", "An edit to lib/ seems to change nothing: rebuild the compiler.", "can't find NAME in the vendor folder, or a program stops for want of a .dll or .so: python3 vendor/fetch.py hasn't been run (the libraries aren't in the repository).", "A vendor function declared wrongly: change vendor/NAME/package.json and run vendor/bindgen.py; tests/vendor/NAME_layout_program compares every struct's size with C's."] },
   { id: "philib", g: "source", x: 30, y: 320, t: "Compiled libraries", s: "NAME.philib",
     files: [["Libraries/CompiledLibrary.cs", "395"], ["Libraries/InterfaceWriter.cs", "224"]],
-    what: "A library built once with `phi build --library`. It holds its declarations as PHI text, which the parser reads like source, and its machine code for each system: x86 code the generator places in the program, and for macOS (when it's built on a Mac) an object file of clang's, which the program's link takes whole. It records an ABI version (now 1.2), and a file from an older compiler is refused.",
+    what: "A library built once with `phi build --library`. It holds its declarations as PHI text, which the parser reads like source, and its machine code for each system: x86 code the generator places in the program, and for macOS (when it's built on a Mac) an object file of clang's, which the program's link takes whole. It records an ABI version (now 1.3), and a file from an older compiler is refused.",
     when: ["`use corelib;` fails, or a library method has the wrong signature in a program: the interface InterfaceWriter wrote.", "A crash inside library code: rebuild the .philib with the current compiler, then debug the library as source."] },
 
   { id: "codelib", g: "repos", x: 30, y: 520, t: "Code Library", s: "PHI-Code-Library · 84k",
@@ -405,8 +406,8 @@ const NODES = [
 
   { id: "unittests", g: "tools", x: 30, y: 1025, t: "Unit tests", s: "Phi.Compiler.Tests · 5.9k",
     files: [["Compiler/Phi.Compiler.Tests/", "32 files"]],
-    what: "659 xUnit tests of the compiler itself: the lexer, templates, layout, division, the fuzzers, the language server, formatting and more. They call the compiler directly and need no QEMU. Run them with `dotnet test`. One of them, asked for with `PHI_ASM_SNAPSHOT`, hashes the x86 code of every test and sample on every system: a change meant for another back end shows there as no difference at all.",
-    when: ["Any compiler change. Run these first: they take about 30 seconds.", "A change that shouldn't touch x86's code: record the snapshot before it and check it after (AsmSnapshotTests.cs)."] },
+    what: "737 xUnit tests of the compiler itself: the lexer, templates, layout, division, the fuzzers, the language server, formatting and more. They call the compiler directly and need no QEMU. Run them with `dotnet test`. One of them, asked for with `PHI_ASM_SNAPSHOT`, hashes the x86 code of every test and sample on every system: a change meant for another back end shows there as no difference at all.",
+    when: ["Any compiler change. Run these first: they take under a minute.", "A change that shouldn't touch x86's code: record the snapshot before it and check it after (AsmSnapshotTests.cs)."] },
   { id: "editor", g: "tools", x: 250, y: 1025, t: "Editor support", s: "LanguageServer.cs · 535.7k",
     files: [["Phi.Cli/LanguageServer.cs", "535"], ["Language/ProgramIndex.cs", "482"], ["Phi.Cli/SourceCheck.cs", "422"], ["Language/Formatter.cs", "239"], ["Phi.Cli/Formatting.cs", "59"]],
     what: "`phi lsp` (the Language Server Protocol for editors), `phi check` and `phi fmt`. SourceCheck checks one file as what it is, without building it. ProgramIndex finds definitions and completions. Formatter lays out a file without changing its meaning.",
