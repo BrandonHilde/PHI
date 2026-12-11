@@ -231,6 +231,12 @@ phi.Heap:Program
 	# room for a block of wanted bytes, from the kernel, at the end of the heap
 	[More: u32 wanted: 0;]
 		u32 bytes: wanted + HEADER;
+		# a free block at the heap's end grows with the new memory, so only what it lacks is asked
+		# for: asking for all of it stopped a 32-bit program at its 128 MB with most of them free
+		# (80 MB of heap, 64 MB free at its end and 64 MB and a little wanted: refused)
+		if heap_last is not 0 and heap_last:0.used is FREE and heap_last:0.size < wanted
+			bytes is wanted - heap_last:0.size;
+		;;
 		if bytes < GROW_MIN
 			bytes is GROW_MIN;
 		;;

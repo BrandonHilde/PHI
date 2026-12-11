@@ -22,5 +22,11 @@ phi.HeapLimitProgram:Program
 	log 'raised to 12 MB, 4 MB more: ' (more is not 0) '\n';
 	ptr<u8> past: new u8[16777216];
 	log '16 MB past it: ' (past is 0) '\n';
+
+	# what's free at the heap's end counts toward a bigger block: with the 4 MB given back, 8 MB
+	# takes 4 MB more of the system, which the limit has room for (all 8 more wouldn't fit in it)
+	free more;
+	ptr<u8> bigger: new u8[8388608];
+	log 'the 4 MB given back, then 8 MB: ' (bigger is not 0) '\n';
 	exit 0;
 }
