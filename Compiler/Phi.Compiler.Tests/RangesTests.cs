@@ -17,7 +17,7 @@ namespace Phi.Compiler.Tests
             CompileResult result = PhiCompiler.Compile(new SourceFile("test.phi", text), host: host);
             Assert.True(result.Success, string.Join("\n", result.Diagnostics.Select(d => d.ToString())));
             string all = string.Join("\n", result.Units.Select(u => u.Text));
-            Match found = Regex.Match(all, @"^M_T_Run:\n(.*?)(?=^M_|\z)", RegexOptions.Multiline | RegexOptions.Singleline);
+            Match found = Regex.Match(all, @"^M_T_Run:\r?\n(.*?)(?=^M_|\z)", RegexOptions.Multiline | RegexOptions.Singleline);
             Assert.True(found.Success, "no method Run in the listing");
             return Regex.Matches(found.Groups[1].Value, @"cmp \w+, 100\b").Count;
         }
