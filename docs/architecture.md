@@ -157,7 +157,8 @@ deliberately simple:
   from, or the line after, makes it throw away what it has ready and start again, every time.
   The library's own variables (the console's buffer, the first thread's block, the log's lock)
   were written among its code: on a Core Ultra 9 185H a Linux `log` was 2 to 7 times slower for
-  it and a throw 6 times. In a Linux or a Windows program they're now with the program's
+  it and a throw 6 times, and on a Windows PC a `log` 2 to 5 times and a 32-bit program's throw
+  7 times. In a Linux or a Windows program they're now with the program's
   variables, in a part of the file of its own from the page after the code's last (NASM's
   `.data`; `phi_data` and `phi_code` in `lib/` say which lines go there). A Windows file's one
   section still covers both parts (a `--debug` build's second section is the variables' part).

@@ -1219,7 +1219,8 @@ PHI/
 
 ## Planned for 1.2
 
-What 1.2 is to have, as it's decided. Four things so far.
+What 1.2 has, as it was decided: four things. One piece of the first waits until after 1.2:
+raylib's own PHI library (the user, 2026-12-10: "We will wait on raylib"); it's in [Later](#later).
 
 ### One name for a C library, or a PHI library where there's no C
 
@@ -1299,7 +1300,9 @@ the example that's both C and PHI to test PHI's use conditions"):
   Windows 32 and 64; PHI on 32-bit Linux and on PHI OS (`tests/kernel32_example_library`, in
   plain `phi test`). `tests/phi_library_errors`: a different parameter, a different answer,
   a missing method.
-- Not done: raylib's PHI library itself, last of 1.2 and not a priority (the user).
+- Not in 1.2: raylib's PHI library itself. It was to be last of 1.2 and not a priority; the user,
+  2026-12-10: "We will wait on raylib." What 1.2 has is the way a name stands for either
+  library, tested with the example. The library is in [Later](#later).
 
 ### FAT32
 
@@ -1840,6 +1843,12 @@ as it changes a float's last digits; PHI and C# keep them apart.
 
 These come after the basics work:
 
+- **raylib on PHI OS:** a PHI library that stands in for raylib where there's no C (its 2D
+  drawing, window, keys and mouse on `gui.app` and `Draw`), so a program that says
+  `use vendor.raylib;` builds for PHI OS too. 1.2 has the way a `use` names a PHI library
+  beside a C one ("One name for a C library, or a PHI library where there's no C", above),
+  tested with a small example library; the raylib library itself was held back from 1.2
+  (the user, 2026-12-10)
 - **Graphics:** done: a linear framebuffer through QEMU's Bochs VBE adapter (`drivers.vbe`),
   drawing and the VGA font (`gfx.draw`, `gfx.font`), and the keyboard and mouse on their
   interrupts (`drivers.input`), and windows for programs with a desktop and widgets

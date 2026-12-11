@@ -153,7 +153,7 @@ In PowerShell, type `.\phi` for a program in the current folder, or add the fold
 
 ## Where PHI is
 
-PHI is at version 1.1. It builds:
+PHI is at version 1.2. It builds:
 
 | What | Where it runs |
 |---|---|
@@ -164,8 +164,9 @@ PHI is at version 1.1. It builds:
 
 It has been tested on a Windows 11 PC, a Linux PC and a Mac. Kernels and PHI OS run in the
 QEMU emulator; they haven't been run on real PC hardware yet. The
-[release notes](docs/releases/1.1.0.md) say what's new since
-[1.0](docs/releases/1.0.0.md), how it was checked and what it doesn't do yet.
+[release notes](docs/releases/1.2.0.md) say what's new since
+[1.1](docs/releases/1.1.0.md) (and [1.0](docs/releases/1.0.0.md)), how it was checked and what
+it doesn't do yet.
 
 ## Going further
 

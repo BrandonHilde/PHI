@@ -299,10 +299,30 @@ def pack(version, system):
     print(f"{os.path.relpath(archive, ROOT)}: {os.path.getsize(archive) / 1e6:.1f} MB")
 
 
+def check_map():
+    """The codebase map is one page whose whole content is its script: a mistake in it (1.1's
+    had a quote inside a quoted text) leaves the page empty. Where node is installed, the
+    script has to parse; where it isn't, this says so and goes on."""
+    import re, shutil, tempfile
+    with open(os.path.join(ROOT, "docs", "codebase-map.html"), encoding="utf-8") as f:
+        scripts = re.findall(r"<script[^>]*>(.*?)</script>", f.read(), re.S)
+    node = shutil.which("node")
+    if not node:
+        print("docs/codebase-map.html: its script wasn't checked (no node here)")
+        return
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as f:
+        f.write("\n".join(scripts))
+    done = subprocess.run([node, "--check", f.name], capture_output=True, text=True)
+    os.unlink(f.name)
+    if done.returncode != 0:
+        sys.exit("docs/codebase-map.html: its script doesn't parse, so the page would be empty:\n" + done.stderr.strip())
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     version = sys.argv[1]
+    check_map()
     for system in sys.argv[2:] or SYSTEMS:
         if system not in SYSTEMS:
             sys.exit(f"{system} isn't one of {', '.join(SYSTEMS)}")

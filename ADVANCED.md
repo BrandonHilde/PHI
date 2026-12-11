@@ -32,7 +32,7 @@ compiler yourself:
    others where there's a compiler for that system (clang on a Mac, MinGW for Windows, gcc
    on Linux). [vendor/MAINTAINING.md](vendor/MAINTAINING.md) has the details.
 
-`python3 release/pack.py 1.1.0` packs a release: one zip for each system.
+`python3 release/pack.py 1.2.0` packs a release: one zip for each system.
 
 ## The phi command
 
