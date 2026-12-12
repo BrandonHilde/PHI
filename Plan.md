@@ -1890,6 +1890,17 @@ These come after the basics work:
   the M1 or an Intel Core Ultra 9 (Redwood Cove); only if older x86 chips (Skylake, AMD before
   Zen 2) show one.
 
+- **Small things 1.2's checking found, after 1.2** (the Windows PC with the zip, 2026-12-11):
+  `phi fuzz parsers` makes Windows ask about the firewall for every program it makes, as
+  each is a new `.exe` that listens on a port (`ParserFuzzer.cs`, `Tcp.Listen`): have the
+  fuzzer's programs listen on 127.0.0.1 only, which Windows doesn't ask about (to try there
+  first). `phi test` sets a test aside when the C library it calls isn't on the computer
+  (`TestRunner.MissingLibrary`, 0xC0000135 on Windows), and says FAIL when a 32-bit program
+  finds the library in 64 bits only (0xC000007B; QEMU for Windows has a 64-bit `zlib1.dll` in
+  its folder, which is on the PATH): set that aside too. Two `phi build`s of one program into
+  one folder at once: one ends with an unhandled `IOException` reading `obj/program.bin`
+  (`Builder.Assemble`), where it should be an error line.
+
 - **Overflow caught as the program runs** (proposed 2026-12-07, the user agreeing it comes after
   1.2): a whole-number sum, difference or product that its type can't hold (`u - 5` for a `u32`
   of 3, an `int` past 2147483647) is an error when it runs, which `if call ... throws` catches,
