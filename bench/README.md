@@ -23,11 +23,13 @@ Apple's clang, with no 32-bit column, and builds the C with `-ffp-contract=off`:
 otherwise joins a multiply and an add into one instruction that rounds once, and `mandelbrot`
 prints a different last digit than PHI's.
 
-[RESULTS.md](RESULTS.md) is the last run that was saved, on x86 Linux. Times from another
+[RESULTS.md](RESULTS.md) is the last run that was saved, on x86 Linux, with PHI 1.2 as
+released (2026-12-12). Times from another
 machine or beside another C compiler aren't comparable with it (`gcc` and `clang` optimise
 some of these differently, `fib` most of all): to see whether a change made PHI slower,
 compare two runs on the same machine, and save a new file there only on purpose. On an M1
-Mac, clang 21 `-O2` was 1.13 times faster than PHI over these (November 2026).
+Mac, clang 21 `-O2` was 1.13 times faster than PHI over these (November 2026), and is level
+with PHI 1.2 (December 2026).
 
 ## A real program
 

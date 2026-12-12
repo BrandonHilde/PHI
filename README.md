@@ -29,8 +29,8 @@ phi.Hello:Program
   file, and the libraries most programs reach for are already in it.
 - **Small, fast programs.** A PHI program is an ordinary executable with no runtime to
   install: the raylib example below is a 25 KB program beside raylib's own library. Over our
-  benchmarks PHI is 1.35 times faster than C#, and optimised C is 1.14 times faster than PHI
-  ([the numbers](bench/RESULTS.md)).
+  twelve benchmarks PHI is 1.06 times faster than C built with `gcc -O2`, and 1.67 times
+  faster than C# ([the numbers](bench/RESULTS.md), from a Linux PC).
 - **C libraries from one line.** `use vendor.raylib;` and every function of raylib is there.
   Nothing to declare, nothing to link, nothing to install.
 - **Safe by default, close to the machine when you ask.** Array indexes are checked, objects

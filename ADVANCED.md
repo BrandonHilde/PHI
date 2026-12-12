@@ -129,10 +129,13 @@ and the [codebase map](docs/codebase-map.html) says where to look for each kind 
 Programs are built through PHI's own optimiser: values kept in registers, short methods put
 in place, nothing worked out twice, and simple loops over arrays made into vector code.
 
-Over the twelve benchmarks in `bench/`, on x86 Linux, a 64-bit PHI program is 1.35 times
-faster than C# and 2 times faster than C built without optimisation; C built with `gcc -O2`
-is 1.14 times faster than PHI ([bench/RESULTS.md](bench/RESULTS.md) has every time; the
-[release notes](docs/releases/1.0.0.md) say where PHI is ahead and behind).
+Over the twelve benchmarks in `bench/`, on x86 Linux, a 64-bit PHI program is 1.06 times
+faster than C built with `gcc -O2`, 1.67 times faster than C# and 2.5 times faster than C
+built without optimisation ([bench/RESULTS.md](bench/RESULTS.md) has every time, and where PHI
+is ahead and behind: `fib` is gcc's by 3 times, `interp` and `strings` PHI's by nearly 2). On
+a Mac with Apple Silicon it is level with `clang -O2` and 1.5 times faster than C#, and on a
+Windows PC 1.7 times faster than C#; the
+[1.2 release notes](docs/releases/1.2.0.md#faster-code) have those and what was done.
 
 - `phi compare` times each benchmark as PHI, C and C# on your own computer.
 - `phi test --bench` counts instructions for a set of larger workloads and fails if one got
