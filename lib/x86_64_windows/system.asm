@@ -1,5 +1,5 @@
 ; provides: phi_exit phi_fault_register phi_stack_restore phi_stack_guarantee phi_read_byte OS_ReadKey Bootloader_WaitForKeyPress phi_read_char OS_KeyAvailable OS_CurrentTask OS_Arguments OS_Grow OS_FreeMemory OS_TotalMemory OS_ClearScreen
-; requires: phi_flush phi_write_all phi_imports phi_thread_block phi_main_thread
+; requires: phi_flush phi_write_all phi_imports phi_thread_block phi_main_thread phi_throw phi_throw_end phi_fault_in_c
 ; init: phi_windows_start
 ;
 ; What a PHI OS program asks its kernel for, answered by kernel32.dll in a 64-bit Windows
@@ -351,10 +351,36 @@ phi_stack_restore:
 
 ; Windows' call (rcx = its EXCEPTION_POINTERS) -> eax = -1 to carry on in the changed
 ; CONTEXT, 0 to let Windows go on (and end the program, as before); it changes only what
-; a call may (rax, rcx, rdx, r8)
+; a call may (rax, rcx, rdx, r8 to r11). One in C the program called goes to throw.asm's
+; phi_fault_in_c: the line of the call, and no catch. (Here, not after C's own handlers as in a
+; 32-bit program: 64-bit Windows finds those by unwinding each frame from tables, which PHI's
+; code has none of, so one past them never reaches the thread's last handler, or the
+; unhandled-exception filter, and the program ended with no word.)
 phi_fault_handler:
     mov rdx, [rcx]                      ; the EXCEPTION_RECORD
     mov rcx, [rcx + 8]                  ; the CONTEXT
+    ; the program's code, or C's: r11 = where C was called from, or 0 in PHI code
+    xor r11d, r11d
+    mov r8, [rcx + CONTEXT_RIP]
+    lea r9, [rel section..text.start]
+    cmp r8, r9
+    jb .in_c
+    lea r9, [rel section..data.start]
+    cmp r8, r9
+    jb .in_phi
+.in_c:
+    call phi_thread_block
+    mov r11, [rax + THREAD_C_CALL]      ; (0, no call of the program's into C running: thrown as ever)
+    jmp .kind
+.in_phi:
+    ; stopped in the throw itself: sending it there again would only stop it again
+    lea r9, [rel phi_throw]
+    cmp r8, r9
+    jb .kind
+    lea r9, [rel phi_throw_end]
+    cmp r8, r9
+    jb .not_ours
+.kind:
     mov eax, [rdx]                      ; what happened
     cmp eax, 0xC0000094                 ; EXCEPTION_INT_DIVIDE_BY_ZERO
     je .divide
@@ -395,6 +421,15 @@ phi_fault_handler:
     mov [rcx + CONTEXT_RSP], rax
     mov eax, ERROR_STACK
 .send:
+    test r11, r11
+    jz .to_phi
+    mov [rcx + CONTEXT_RBX], rax
+    mov [rcx + CONTEXT_RCX], r11        ; the call into C, for its line
+    lea r8, [rel phi_fault_in_c]
+    mov [rcx + CONTEXT_RIP], r8
+    mov eax, -1                         ; EXCEPTION_CONTINUE_EXECUTION
+    ret
+.to_phi:
     mov r8, [rel phi_fault_to]
     cmp [rcx + CONTEXT_RIP], r8
     je .not_ours                        ; the entry itself was stopped: it would only be again
@@ -415,6 +450,7 @@ ERROR_STACK   equ 8
 SPARE_STACK   equ 16384
 STACK_GUARD   equ 4096
 THREAD_SPARE  equ 1016                  ; throw.asm's PHI_THREAD_SPARE
+THREAD_C_CALL equ 1000                  ; throw.asm's PHI_THREAD_C_CALL
 CONTEXT_RBX   equ 0x90                  ; in an x64 CONTEXT
 CONTEXT_RCX   equ 0x80
 CONTEXT_RSP   equ 0x98

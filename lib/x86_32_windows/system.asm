@@ -1,5 +1,5 @@
 ; provides: phi_exit phi_fault_register phi_stack_restore phi_stack_guarantee phi_read_byte OS_ReadKey Bootloader_WaitForKeyPress phi_read_char OS_KeyAvailable OS_CurrentTask OS_Arguments OS_Grow OS_FreeMemory OS_TotalMemory OS_ClearScreen
-; requires: phi_flush phi_write_all phi_imports phi_thread_block phi_main_thread
+; requires: phi_flush phi_write_all phi_imports phi_thread_block phi_main_thread phi_throw phi_throw_end phi_fault_in_c
 ; init: phi_windows_start
 ;
 ; What a PHI OS program asks its kernel for, answered by kernel32.dll (see imports.asm
@@ -292,6 +292,8 @@ phi_fault_register:
     push phi_fault_handler
     push 1                              ; before any other handler
     call [phi_imp_AddVectoredExceptionHandler]
+    push phi_fault_unhandled
+    call [phi_imp_SetUnhandledExceptionFilter]
     ret
 
 ; keeps room at the stack's end for Windows to call the handler when this thread's stack
@@ -334,10 +336,43 @@ phi_stack_restore:
 
 ; Windows' call (stdcall: [esp + 4] = its EXCEPTION_POINTERS) -> eax = -1 to carry on in
 ; the changed CONTEXT, 0 to let Windows go on (and end the program, as before)
+; The vectored handler takes the program's own code's; one in C it called goes to C's own
+; handlers first (a C library may catch its own, as Windows' do), and to the unhandled-exception
+; filter after them if none took it, which sends it to throw.asm's phi_fault_in_c: the line of
+; the call, and no catch. ebx (kept) is which of the two this is, then where C was called from.
 phi_fault_handler:
-    mov ecx, [esp + 4]
+    xor eax, eax
+    jmp phi_fault_common
+phi_fault_unhandled:
+    mov eax, 1
+phi_fault_common:
+    push ebx
+    mov ebx, eax
+    mov ecx, [esp + 8]
     mov edx, [ecx]                      ; the EXCEPTION_RECORD
     mov ecx, [ecx + 4]                  ; the CONTEXT
+    mov eax, [ecx + CONTEXT_EIP]
+    cmp eax, section..text.start
+    jb .in_c
+    cmp eax, section..data.start
+    jb .in_phi
+.in_c:
+    test ebx, ebx
+    jz .not_ours                        ; (C's own handlers first)
+    call phi_thread_block
+    mov ebx, [eax + THREAD_C_CALL]
+    test ebx, ebx
+    jz .not_ours                        ; (no call of the program's into C is running)
+    jmp .kind
+.in_phi:
+    test ebx, ebx
+    jnz .not_ours                       ; (the vectored handler didn't want it)
+    ; stopped in the throw itself: sending it there again would only stop it again
+    cmp eax, phi_throw
+    jb .kind
+    cmp eax, phi_throw_end
+    jb .not_ours
+.kind:
     mov eax, [edx]                      ; what happened
     cmp eax, 0xC0000094                 ; EXCEPTION_INT_DIVIDE_BY_ZERO
     je .divide
@@ -372,6 +407,15 @@ phi_fault_handler:
     mov [ecx + CONTEXT_ESP], eax
     mov eax, ERROR_STACK
 .send:
+    test ebx, ebx
+    jz .to_phi
+    mov [ecx + CONTEXT_EBX], eax
+    mov [ecx + CONTEXT_ECX], ebx        ; the call into C, for its line
+    mov dword [ecx + CONTEXT_EIP], phi_fault_in_c
+    mov eax, -1                         ; EXCEPTION_CONTINUE_EXECUTION
+    pop ebx
+    ret 4
+.to_phi:
     mov edx, [phi_fault_to]
     cmp [ecx + CONTEXT_EIP], edx
     je .not_ours                        ; the entry itself was stopped: it would only be again
@@ -380,9 +424,11 @@ phi_fault_handler:
     mov [ecx + CONTEXT_ECX], eax        ; where it happened, for its line
     mov [ecx + CONTEXT_EIP], edx
     mov eax, -1                         ; EXCEPTION_CONTINUE_EXECUTION
+    pop ebx
     ret 4
 .not_ours:
     xor eax, eax                        ; EXCEPTION_CONTINUE_SEARCH
+    pop ebx
     ret 4
 
 ERROR_DIVIDE  equ 3                     ; ErrorKind (lib/phi/lang/error.phi)
@@ -392,6 +438,7 @@ ERROR_STACK   equ 8
 SPARE_STACK   equ 16384
 STACK_GUARD   equ 4096
 THREAD_SPARE  equ 1020                  ; throw.asm's PHI_THREAD_SPARE
+THREAD_C_CALL equ 1012                  ; throw.asm's PHI_THREAD_C_CALL
 CONTEXT_ESP   equ 0xC4
 CONTEXT_EBX   equ 0xA4                  ; in an x86 CONTEXT
 CONTEXT_ECX   equ 0xAC

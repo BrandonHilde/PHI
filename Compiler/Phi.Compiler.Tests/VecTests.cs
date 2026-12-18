@@ -98,7 +98,11 @@ namespace Phi.Compiler.Tests
         [Theory]
         [InlineData("ptr<u8>", "p:i is (q:i + 5) as u8;", "is vector code too, 16 u8s at a time")]
         [InlineData("ptr<f32>", "p:i is q:i * 2.0;", "is vector code too, 4 f32s at a time")]
-        [InlineData("ptr<int>", "p:i is (q:i + 1) >> 1;", "isn't vector code: >> is of something worked out")]
+        // (since 1.2.1 >> of what's worked out is vector code in 32- and 64-bit lanes, as rounding is; in narrower
+        // ones the bits above a lane's that PHI's 32 bits keep would come in)
+        [InlineData("ptr<int>", "p:i is (q:i + 1) >> 1;", "is vector code too, 4 ints at a time")]
+        [InlineData("ptr<u8>", "p:i is ((q:i + 1) >> 1) as u8;", "isn't vector code: >> is of something worked out in u8s")]
+        [InlineData("ptr<int>", "p:i is q:i >> n;", "is vector code too, 4 ints at a time")]
         [InlineData("ptr<f32>", "p:i is q:i * 2.0 + 1.0;", "isn't vector code: its f32s are worked out in f64s")]
         [InlineData("ptr<u8>", "p:i is q:(i + 1);", "isn't vector code: an element is reached at something other than i itself")]
         public void MakesSimpleLoopsVectorCode(string pointer, string statement, string note)

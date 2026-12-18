@@ -12,15 +12,16 @@ phi.VecLoopsProgram:Program
 	call Kind_u64;
 	call Kind_f32;
 	call Kind_f64;
+	call Widened;
 	exit 0;
 
-	[V_i8_add: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[V_i8_add: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i + r:i) as i8;
 		;;
 	[end]
 
-	[S_i8_add: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[S_i8_add: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i + r:i) as i8;
@@ -28,13 +29,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i8_sub: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[V_i8_sub: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i - r:i) as i8;
 		;;
 	[end]
 
-	[S_i8_sub: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[S_i8_sub: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i - r:i) as i8;
@@ -42,13 +43,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i8_neg: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[V_i8_neg: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (-q:i + r:i) as i8;
 		;;
 	[end]
 
-	[S_i8_neg: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[S_i8_neg: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (-q:i + r:i) as i8;
@@ -56,13 +57,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i8_params: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[V_i8_params: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i * k + c) as i8;
 		;;
 	[end]
 
-	[S_i8_params: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[S_i8_params: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i * k + c) as i8;
@@ -70,13 +71,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i8_constant: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[V_i8_constant: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 7;
 		;;
 	[end]
 
-	[S_i8_constant: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[S_i8_constant: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 7;
@@ -84,13 +85,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i8_mix: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[V_i8_mix: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i + k) * r:i - q:i) as i8;
 		;;
 	[end]
 
-	[S_i8_mix: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[S_i8_mix: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i + k) * r:i - q:i) as i8;
@@ -98,13 +99,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i8_logic: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[V_i8_logic: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i & r:i) ^ (r:i | 5)) as i8;
 		;;
 	[end]
 
-	[S_i8_logic: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[S_i8_logic: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i & r:i) ^ (r:i | 5)) as i8;
@@ -112,13 +113,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i8_not: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[V_i8_not: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (~q:i + 1) as i8;
 		;;
 	[end]
 
-	[S_i8_not: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[S_i8_not: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (~q:i + 1) as i8;
@@ -126,13 +127,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i8_shl: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[V_i8_shl: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i << 3) as i8;
 		;;
 	[end]
 
-	[S_i8_shl: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[S_i8_shl: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i << 3) as i8;
@@ -140,13 +141,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i8_shr: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[V_i8_shr: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (r:i >> 2) as i8;
 		;;
 	[end]
 
-	[S_i8_shr: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[S_i8_shr: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (r:i >> 2) as i8;
@@ -154,16 +155,72 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i8_shr2: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[V_i8_shr2: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i >> 1) + (r:i << 1)) as i8;
 		;;
 	[end]
 
-	[S_i8_shr2: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2;]
+	[S_i8_shr2: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i >> 1) + (r:i << 1)) as i8;
+			;;
+		;;
+	[end]
+
+	[V_i8_shlby: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i << s) as i8;
+		;;
+	[end]
+
+	[S_i8_shlby: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i << s) as i8;
+			;;
+		;;
+	[end]
+
+	[V_i8_shrby: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (r:i >> s) as i8;
+		;;
+	[end]
+
+	[S_i8_shrby: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (r:i >> s) as i8;
+			;;
+		;;
+	[end]
+
+	[V_i8_round: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is ((q:i + r:i + c) >> s) as i8;
+		;;
+	[end]
+
+	[S_i8_round: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is ((q:i + r:i + c) >> s) as i8;
+			;;
+		;;
+	[end]
+
+	[V_i8_round3: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is ((q:i - c) >> 3) as i8;
+		;;
+	[end]
+
+	[S_i8_round3: ptr<i8> p: 0; ptr<i8> q: 0; ptr<i8> r: 0; int start: 0; int n: 0; i8 k: 3; i8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is ((q:i - c) >> 3) as i8;
 			;;
 		;;
 	[end]
@@ -488,6 +545,221 @@ phi.VecLoopsProgram:Program
 		call V_i8_shr2: a + sizeof i8 a r 0 n;
 		call S_i8_shr2: b + sizeof i8 b r 0 n;
 		log 'i8 shr2 overlapping: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 3;
+		call Fill_i8: b 64 3;
+		call V_i8_shlby: a q r 0 n;
+		call S_i8_shlby: b q r 0 n;
+		log 'i8 shlby from 0: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 3;
+		call Fill_i8: b 64 3;
+		call V_i8_shlby: a q r 3 n;
+		call S_i8_shlby: b q r 3 n;
+		log 'i8 shlby from 3: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 4;
+		call Fill_i8: b 64 4;
+		call V_i8_shlby: a a r 0 n;
+		call S_i8_shlby: b b r 0 n;
+		log 'i8 shlby in place: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 5;
+		call Fill_i8: b 64 5;
+		call V_i8_shlby: a + sizeof i8 a r 0 n;
+		call S_i8_shlby: b + sizeof i8 b r 0 n;
+		log 'i8 shlby overlapping: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shlby: a q r 0 n 3 2 0;
+		call S_i8_shlby: b q r 0 n 3 2 0;
+		log 'i8 shlby by 0: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shlby: a q r 0 n 3 2 5;
+		call S_i8_shlby: b q r 0 n 3 2 5;
+		log 'i8 shlby by 5: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shlby: a q r 0 n 3 2 7;
+		call S_i8_shlby: b q r 0 n 3 2 7;
+		log 'i8 shlby by 7: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shlby: a q r 0 n 3 2 8;
+		call S_i8_shlby: b q r 0 n 3 2 8;
+		log 'i8 shlby by 8: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shlby: a q r 0 n 3 2 33;
+		call S_i8_shlby: b q r 0 n 3 2 33;
+		log 'i8 shlby by 33: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shlby: a q r 0 n 3 2 63;
+		call S_i8_shlby: b q r 0 n 3 2 63;
+		log 'i8 shlby by 63: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shlby: a q r 0 n 3 2 64;
+		call S_i8_shlby: b q r 0 n 3 2 64;
+		log 'i8 shlby by 64: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shlby: a q r 0 n 3 2 70;
+		call S_i8_shlby: b q r 0 n 3 2 70;
+		log 'i8 shlby by 70: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shlby: a q r 0 n 3 2 -1;
+		call S_i8_shlby: b q r 0 n 3 2 -1;
+		log 'i8 shlby by -1: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 3;
+		call Fill_i8: b 64 3;
+		call V_i8_shrby: a q r 0 n;
+		call S_i8_shrby: b q r 0 n;
+		log 'i8 shrby from 0: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 3;
+		call Fill_i8: b 64 3;
+		call V_i8_shrby: a q r 3 n;
+		call S_i8_shrby: b q r 3 n;
+		log 'i8 shrby from 3: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 4;
+		call Fill_i8: b 64 4;
+		call V_i8_shrby: a a r 0 n;
+		call S_i8_shrby: b b r 0 n;
+		log 'i8 shrby in place: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 5;
+		call Fill_i8: b 64 5;
+		call V_i8_shrby: a + sizeof i8 a r 0 n;
+		call S_i8_shrby: b + sizeof i8 b r 0 n;
+		log 'i8 shrby overlapping: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shrby: a q r 0 n 3 2 0;
+		call S_i8_shrby: b q r 0 n 3 2 0;
+		log 'i8 shrby by 0: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shrby: a q r 0 n 3 2 5;
+		call S_i8_shrby: b q r 0 n 3 2 5;
+		log 'i8 shrby by 5: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shrby: a q r 0 n 3 2 7;
+		call S_i8_shrby: b q r 0 n 3 2 7;
+		log 'i8 shrby by 7: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shrby: a q r 0 n 3 2 8;
+		call S_i8_shrby: b q r 0 n 3 2 8;
+		log 'i8 shrby by 8: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shrby: a q r 0 n 3 2 33;
+		call S_i8_shrby: b q r 0 n 3 2 33;
+		log 'i8 shrby by 33: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shrby: a q r 0 n 3 2 63;
+		call S_i8_shrby: b q r 0 n 3 2 63;
+		log 'i8 shrby by 63: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shrby: a q r 0 n 3 2 64;
+		call S_i8_shrby: b q r 0 n 3 2 64;
+		log 'i8 shrby by 64: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shrby: a q r 0 n 3 2 70;
+		call S_i8_shrby: b q r 0 n 3 2 70;
+		log 'i8 shrby by 70: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_shrby: a q r 0 n 3 2 -1;
+		call S_i8_shrby: b q r 0 n 3 2 -1;
+		log 'i8 shrby by -1: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 3;
+		call Fill_i8: b 64 3;
+		call V_i8_round: a q r 0 n;
+		call S_i8_round: b q r 0 n;
+		log 'i8 round from 0: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 3;
+		call Fill_i8: b 64 3;
+		call V_i8_round: a q r 3 n;
+		call S_i8_round: b q r 3 n;
+		log 'i8 round from 3: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 4;
+		call Fill_i8: b 64 4;
+		call V_i8_round: a a r 0 n;
+		call S_i8_round: b b r 0 n;
+		log 'i8 round in place: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 5;
+		call Fill_i8: b 64 5;
+		call V_i8_round: a + sizeof i8 a r 0 n;
+		call S_i8_round: b + sizeof i8 b r 0 n;
+		log 'i8 round overlapping: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_round: a q r 0 n 3 2 0;
+		call S_i8_round: b q r 0 n 3 2 0;
+		log 'i8 round by 0: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_round: a q r 0 n 3 2 5;
+		call S_i8_round: b q r 0 n 3 2 5;
+		log 'i8 round by 5: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_round: a q r 0 n 3 2 7;
+		call S_i8_round: b q r 0 n 3 2 7;
+		log 'i8 round by 7: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_round: a q r 0 n 3 2 8;
+		call S_i8_round: b q r 0 n 3 2 8;
+		log 'i8 round by 8: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_round: a q r 0 n 3 2 33;
+		call S_i8_round: b q r 0 n 3 2 33;
+		log 'i8 round by 33: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_round: a q r 0 n 3 2 63;
+		call S_i8_round: b q r 0 n 3 2 63;
+		log 'i8 round by 63: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_round: a q r 0 n 3 2 64;
+		call S_i8_round: b q r 0 n 3 2 64;
+		log 'i8 round by 64: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_round: a q r 0 n 3 2 70;
+		call S_i8_round: b q r 0 n 3 2 70;
+		log 'i8 round by 70: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 6;
+		call Fill_i8: b 64 6;
+		call V_i8_round: a q r 0 n 3 2 -1;
+		call S_i8_round: b q r 0 n 3 2 -1;
+		log 'i8 round by -1: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 3;
+		call Fill_i8: b 64 3;
+		call V_i8_round3: a q r 0 n;
+		call S_i8_round3: b q r 0 n;
+		log 'i8 round3 from 0: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 3;
+		call Fill_i8: b 64 3;
+		call V_i8_round3: a q r 3 n;
+		call S_i8_round3: b q r 3 n;
+		log 'i8 round3 from 3: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 4;
+		call Fill_i8: b 64 4;
+		call V_i8_round3: a a r 0 n;
+		call S_i8_round3: b b r 0 n;
+		log 'i8 round3 in place: ' (Same_i8: a b 64) '\n';
+		call Fill_i8: a 64 5;
+		call Fill_i8: b 64 5;
+		call V_i8_round3: a + sizeof i8 a r 0 n;
+		call S_i8_round3: b + sizeof i8 b r 0 n;
+		log 'i8 round3 overlapping: ' (Same_i8: a b 64) '\n';
 		ptr<i8> mv7: (V_i8_matrix: q r 7);
 		ptr<i8> ms7: (S_i8_matrix: q r 7);
 		log 'i8 matrix 7: ' (Same_i8: mv7 ms7 49) '\n';
@@ -515,13 +787,13 @@ phi.VecLoopsProgram:Program
 		free b;
 	[end]
 
-	[V_u8_add: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[V_u8_add: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i + r:i) as u8;
 		;;
 	[end]
 
-	[S_u8_add: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[S_u8_add: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i + r:i) as u8;
@@ -529,13 +801,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u8_sub: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[V_u8_sub: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i - r:i) as u8;
 		;;
 	[end]
 
-	[S_u8_sub: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[S_u8_sub: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i - r:i) as u8;
@@ -543,13 +815,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u8_neg: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[V_u8_neg: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (-q:i + r:i) as u8;
 		;;
 	[end]
 
-	[S_u8_neg: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[S_u8_neg: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (-q:i + r:i) as u8;
@@ -557,13 +829,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u8_params: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[V_u8_params: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i * k + c) as u8;
 		;;
 	[end]
 
-	[S_u8_params: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[S_u8_params: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i * k + c) as u8;
@@ -571,13 +843,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u8_constant: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[V_u8_constant: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 7;
 		;;
 	[end]
 
-	[S_u8_constant: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[S_u8_constant: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 7;
@@ -585,13 +857,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u8_mix: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[V_u8_mix: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i + k) * r:i - q:i) as u8;
 		;;
 	[end]
 
-	[S_u8_mix: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[S_u8_mix: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i + k) * r:i - q:i) as u8;
@@ -599,13 +871,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u8_logic: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[V_u8_logic: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i & r:i) ^ (r:i | 5)) as u8;
 		;;
 	[end]
 
-	[S_u8_logic: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[S_u8_logic: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i & r:i) ^ (r:i | 5)) as u8;
@@ -613,13 +885,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u8_not: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[V_u8_not: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (~q:i + 1) as u8;
 		;;
 	[end]
 
-	[S_u8_not: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[S_u8_not: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (~q:i + 1) as u8;
@@ -627,13 +899,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u8_shl: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[V_u8_shl: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i << 3) as u8;
 		;;
 	[end]
 
-	[S_u8_shl: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[S_u8_shl: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i << 3) as u8;
@@ -641,13 +913,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u8_shr: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[V_u8_shr: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (r:i >> 2) as u8;
 		;;
 	[end]
 
-	[S_u8_shr: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[S_u8_shr: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (r:i >> 2) as u8;
@@ -655,16 +927,72 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u8_shr2: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[V_u8_shr2: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i >> 1) + (r:i << 1)) as u8;
 		;;
 	[end]
 
-	[S_u8_shr2: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2;]
+	[S_u8_shr2: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i >> 1) + (r:i << 1)) as u8;
+			;;
+		;;
+	[end]
+
+	[V_u8_shlby: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i << s) as u8;
+		;;
+	[end]
+
+	[S_u8_shlby: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i << s) as u8;
+			;;
+		;;
+	[end]
+
+	[V_u8_shrby: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (r:i >> s) as u8;
+		;;
+	[end]
+
+	[S_u8_shrby: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (r:i >> s) as u8;
+			;;
+		;;
+	[end]
+
+	[V_u8_round: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is ((q:i + r:i + c) >> s) as u8;
+		;;
+	[end]
+
+	[S_u8_round: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is ((q:i + r:i + c) >> s) as u8;
+			;;
+		;;
+	[end]
+
+	[V_u8_round3: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is ((q:i - c) >> 3) as u8;
+		;;
+	[end]
+
+	[S_u8_round3: ptr<u8> p: 0; ptr<u8> q: 0; ptr<u8> r: 0; int start: 0; int n: 0; u8 k: 3; u8 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is ((q:i - c) >> 3) as u8;
 			;;
 		;;
 	[end]
@@ -989,6 +1317,221 @@ phi.VecLoopsProgram:Program
 		call V_u8_shr2: a + sizeof u8 a r 0 n;
 		call S_u8_shr2: b + sizeof u8 b r 0 n;
 		log 'u8 shr2 overlapping: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 3;
+		call Fill_u8: b 64 3;
+		call V_u8_shlby: a q r 0 n;
+		call S_u8_shlby: b q r 0 n;
+		log 'u8 shlby from 0: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 3;
+		call Fill_u8: b 64 3;
+		call V_u8_shlby: a q r 3 n;
+		call S_u8_shlby: b q r 3 n;
+		log 'u8 shlby from 3: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 4;
+		call Fill_u8: b 64 4;
+		call V_u8_shlby: a a r 0 n;
+		call S_u8_shlby: b b r 0 n;
+		log 'u8 shlby in place: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 5;
+		call Fill_u8: b 64 5;
+		call V_u8_shlby: a + sizeof u8 a r 0 n;
+		call S_u8_shlby: b + sizeof u8 b r 0 n;
+		log 'u8 shlby overlapping: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shlby: a q r 0 n 3 2 0;
+		call S_u8_shlby: b q r 0 n 3 2 0;
+		log 'u8 shlby by 0: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shlby: a q r 0 n 3 2 5;
+		call S_u8_shlby: b q r 0 n 3 2 5;
+		log 'u8 shlby by 5: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shlby: a q r 0 n 3 2 7;
+		call S_u8_shlby: b q r 0 n 3 2 7;
+		log 'u8 shlby by 7: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shlby: a q r 0 n 3 2 8;
+		call S_u8_shlby: b q r 0 n 3 2 8;
+		log 'u8 shlby by 8: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shlby: a q r 0 n 3 2 33;
+		call S_u8_shlby: b q r 0 n 3 2 33;
+		log 'u8 shlby by 33: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shlby: a q r 0 n 3 2 63;
+		call S_u8_shlby: b q r 0 n 3 2 63;
+		log 'u8 shlby by 63: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shlby: a q r 0 n 3 2 64;
+		call S_u8_shlby: b q r 0 n 3 2 64;
+		log 'u8 shlby by 64: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shlby: a q r 0 n 3 2 70;
+		call S_u8_shlby: b q r 0 n 3 2 70;
+		log 'u8 shlby by 70: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shlby: a q r 0 n 3 2 -1;
+		call S_u8_shlby: b q r 0 n 3 2 -1;
+		log 'u8 shlby by -1: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 3;
+		call Fill_u8: b 64 3;
+		call V_u8_shrby: a q r 0 n;
+		call S_u8_shrby: b q r 0 n;
+		log 'u8 shrby from 0: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 3;
+		call Fill_u8: b 64 3;
+		call V_u8_shrby: a q r 3 n;
+		call S_u8_shrby: b q r 3 n;
+		log 'u8 shrby from 3: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 4;
+		call Fill_u8: b 64 4;
+		call V_u8_shrby: a a r 0 n;
+		call S_u8_shrby: b b r 0 n;
+		log 'u8 shrby in place: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 5;
+		call Fill_u8: b 64 5;
+		call V_u8_shrby: a + sizeof u8 a r 0 n;
+		call S_u8_shrby: b + sizeof u8 b r 0 n;
+		log 'u8 shrby overlapping: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shrby: a q r 0 n 3 2 0;
+		call S_u8_shrby: b q r 0 n 3 2 0;
+		log 'u8 shrby by 0: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shrby: a q r 0 n 3 2 5;
+		call S_u8_shrby: b q r 0 n 3 2 5;
+		log 'u8 shrby by 5: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shrby: a q r 0 n 3 2 7;
+		call S_u8_shrby: b q r 0 n 3 2 7;
+		log 'u8 shrby by 7: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shrby: a q r 0 n 3 2 8;
+		call S_u8_shrby: b q r 0 n 3 2 8;
+		log 'u8 shrby by 8: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shrby: a q r 0 n 3 2 33;
+		call S_u8_shrby: b q r 0 n 3 2 33;
+		log 'u8 shrby by 33: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shrby: a q r 0 n 3 2 63;
+		call S_u8_shrby: b q r 0 n 3 2 63;
+		log 'u8 shrby by 63: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shrby: a q r 0 n 3 2 64;
+		call S_u8_shrby: b q r 0 n 3 2 64;
+		log 'u8 shrby by 64: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shrby: a q r 0 n 3 2 70;
+		call S_u8_shrby: b q r 0 n 3 2 70;
+		log 'u8 shrby by 70: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_shrby: a q r 0 n 3 2 -1;
+		call S_u8_shrby: b q r 0 n 3 2 -1;
+		log 'u8 shrby by -1: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 3;
+		call Fill_u8: b 64 3;
+		call V_u8_round: a q r 0 n;
+		call S_u8_round: b q r 0 n;
+		log 'u8 round from 0: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 3;
+		call Fill_u8: b 64 3;
+		call V_u8_round: a q r 3 n;
+		call S_u8_round: b q r 3 n;
+		log 'u8 round from 3: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 4;
+		call Fill_u8: b 64 4;
+		call V_u8_round: a a r 0 n;
+		call S_u8_round: b b r 0 n;
+		log 'u8 round in place: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 5;
+		call Fill_u8: b 64 5;
+		call V_u8_round: a + sizeof u8 a r 0 n;
+		call S_u8_round: b + sizeof u8 b r 0 n;
+		log 'u8 round overlapping: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_round: a q r 0 n 3 2 0;
+		call S_u8_round: b q r 0 n 3 2 0;
+		log 'u8 round by 0: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_round: a q r 0 n 3 2 5;
+		call S_u8_round: b q r 0 n 3 2 5;
+		log 'u8 round by 5: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_round: a q r 0 n 3 2 7;
+		call S_u8_round: b q r 0 n 3 2 7;
+		log 'u8 round by 7: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_round: a q r 0 n 3 2 8;
+		call S_u8_round: b q r 0 n 3 2 8;
+		log 'u8 round by 8: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_round: a q r 0 n 3 2 33;
+		call S_u8_round: b q r 0 n 3 2 33;
+		log 'u8 round by 33: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_round: a q r 0 n 3 2 63;
+		call S_u8_round: b q r 0 n 3 2 63;
+		log 'u8 round by 63: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_round: a q r 0 n 3 2 64;
+		call S_u8_round: b q r 0 n 3 2 64;
+		log 'u8 round by 64: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_round: a q r 0 n 3 2 70;
+		call S_u8_round: b q r 0 n 3 2 70;
+		log 'u8 round by 70: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 6;
+		call Fill_u8: b 64 6;
+		call V_u8_round: a q r 0 n 3 2 -1;
+		call S_u8_round: b q r 0 n 3 2 -1;
+		log 'u8 round by -1: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 3;
+		call Fill_u8: b 64 3;
+		call V_u8_round3: a q r 0 n;
+		call S_u8_round3: b q r 0 n;
+		log 'u8 round3 from 0: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 3;
+		call Fill_u8: b 64 3;
+		call V_u8_round3: a q r 3 n;
+		call S_u8_round3: b q r 3 n;
+		log 'u8 round3 from 3: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 4;
+		call Fill_u8: b 64 4;
+		call V_u8_round3: a a r 0 n;
+		call S_u8_round3: b b r 0 n;
+		log 'u8 round3 in place: ' (Same_u8: a b 64) '\n';
+		call Fill_u8: a 64 5;
+		call Fill_u8: b 64 5;
+		call V_u8_round3: a + sizeof u8 a r 0 n;
+		call S_u8_round3: b + sizeof u8 b r 0 n;
+		log 'u8 round3 overlapping: ' (Same_u8: a b 64) '\n';
 		ptr<u8> mv7: (V_u8_matrix: q r 7);
 		ptr<u8> ms7: (S_u8_matrix: q r 7);
 		log 'u8 matrix 7: ' (Same_u8: mv7 ms7 49) '\n';
@@ -1016,13 +1559,13 @@ phi.VecLoopsProgram:Program
 		free b;
 	[end]
 
-	[V_i16_add: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[V_i16_add: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i + r:i) as i16;
 		;;
 	[end]
 
-	[S_i16_add: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[S_i16_add: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i + r:i) as i16;
@@ -1030,13 +1573,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i16_sub: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[V_i16_sub: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i - r:i) as i16;
 		;;
 	[end]
 
-	[S_i16_sub: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[S_i16_sub: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i - r:i) as i16;
@@ -1044,13 +1587,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i16_neg: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[V_i16_neg: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (-q:i + r:i) as i16;
 		;;
 	[end]
 
-	[S_i16_neg: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[S_i16_neg: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (-q:i + r:i) as i16;
@@ -1058,13 +1601,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i16_params: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[V_i16_params: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i * k + c) as i16;
 		;;
 	[end]
 
-	[S_i16_params: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[S_i16_params: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i * k + c) as i16;
@@ -1072,13 +1615,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i16_constant: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[V_i16_constant: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 7;
 		;;
 	[end]
 
-	[S_i16_constant: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[S_i16_constant: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 7;
@@ -1086,13 +1629,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i16_mix: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[V_i16_mix: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i + k) * r:i - q:i) as i16;
 		;;
 	[end]
 
-	[S_i16_mix: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[S_i16_mix: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i + k) * r:i - q:i) as i16;
@@ -1100,13 +1643,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i16_logic: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[V_i16_logic: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i & r:i) ^ (r:i | 5)) as i16;
 		;;
 	[end]
 
-	[S_i16_logic: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[S_i16_logic: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i & r:i) ^ (r:i | 5)) as i16;
@@ -1114,13 +1657,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i16_not: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[V_i16_not: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (~q:i + 1) as i16;
 		;;
 	[end]
 
-	[S_i16_not: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[S_i16_not: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (~q:i + 1) as i16;
@@ -1128,13 +1671,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i16_shl: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[V_i16_shl: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i << 3) as i16;
 		;;
 	[end]
 
-	[S_i16_shl: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[S_i16_shl: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i << 3) as i16;
@@ -1142,13 +1685,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i16_shr: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[V_i16_shr: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (r:i >> 2) as i16;
 		;;
 	[end]
 
-	[S_i16_shr: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[S_i16_shr: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (r:i >> 2) as i16;
@@ -1156,16 +1699,72 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i16_shr2: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[V_i16_shr2: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i >> 1) + (r:i << 1)) as i16;
 		;;
 	[end]
 
-	[S_i16_shr2: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2;]
+	[S_i16_shr2: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i >> 1) + (r:i << 1)) as i16;
+			;;
+		;;
+	[end]
+
+	[V_i16_shlby: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i << s) as i16;
+		;;
+	[end]
+
+	[S_i16_shlby: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i << s) as i16;
+			;;
+		;;
+	[end]
+
+	[V_i16_shrby: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (r:i >> s) as i16;
+		;;
+	[end]
+
+	[S_i16_shrby: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (r:i >> s) as i16;
+			;;
+		;;
+	[end]
+
+	[V_i16_round: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is ((q:i + r:i + c) >> s) as i16;
+		;;
+	[end]
+
+	[S_i16_round: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is ((q:i + r:i + c) >> s) as i16;
+			;;
+		;;
+	[end]
+
+	[V_i16_round3: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is ((q:i - c) >> 3) as i16;
+		;;
+	[end]
+
+	[S_i16_round3: ptr<i16> p: 0; ptr<i16> q: 0; ptr<i16> r: 0; int start: 0; int n: 0; i16 k: 3; i16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is ((q:i - c) >> 3) as i16;
 			;;
 		;;
 	[end]
@@ -1490,6 +2089,221 @@ phi.VecLoopsProgram:Program
 		call V_i16_shr2: a + sizeof i16 a r 0 n;
 		call S_i16_shr2: b + sizeof i16 b r 0 n;
 		log 'i16 shr2 overlapping: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 3;
+		call Fill_i16: b 64 3;
+		call V_i16_shlby: a q r 0 n;
+		call S_i16_shlby: b q r 0 n;
+		log 'i16 shlby from 0: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 3;
+		call Fill_i16: b 64 3;
+		call V_i16_shlby: a q r 3 n;
+		call S_i16_shlby: b q r 3 n;
+		log 'i16 shlby from 3: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 4;
+		call Fill_i16: b 64 4;
+		call V_i16_shlby: a a r 0 n;
+		call S_i16_shlby: b b r 0 n;
+		log 'i16 shlby in place: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 5;
+		call Fill_i16: b 64 5;
+		call V_i16_shlby: a + sizeof i16 a r 0 n;
+		call S_i16_shlby: b + sizeof i16 b r 0 n;
+		log 'i16 shlby overlapping: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shlby: a q r 0 n 3 2 0;
+		call S_i16_shlby: b q r 0 n 3 2 0;
+		log 'i16 shlby by 0: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shlby: a q r 0 n 3 2 5;
+		call S_i16_shlby: b q r 0 n 3 2 5;
+		log 'i16 shlby by 5: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shlby: a q r 0 n 3 2 15;
+		call S_i16_shlby: b q r 0 n 3 2 15;
+		log 'i16 shlby by 15: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shlby: a q r 0 n 3 2 16;
+		call S_i16_shlby: b q r 0 n 3 2 16;
+		log 'i16 shlby by 16: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shlby: a q r 0 n 3 2 33;
+		call S_i16_shlby: b q r 0 n 3 2 33;
+		log 'i16 shlby by 33: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shlby: a q r 0 n 3 2 63;
+		call S_i16_shlby: b q r 0 n 3 2 63;
+		log 'i16 shlby by 63: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shlby: a q r 0 n 3 2 64;
+		call S_i16_shlby: b q r 0 n 3 2 64;
+		log 'i16 shlby by 64: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shlby: a q r 0 n 3 2 70;
+		call S_i16_shlby: b q r 0 n 3 2 70;
+		log 'i16 shlby by 70: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shlby: a q r 0 n 3 2 -1;
+		call S_i16_shlby: b q r 0 n 3 2 -1;
+		log 'i16 shlby by -1: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 3;
+		call Fill_i16: b 64 3;
+		call V_i16_shrby: a q r 0 n;
+		call S_i16_shrby: b q r 0 n;
+		log 'i16 shrby from 0: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 3;
+		call Fill_i16: b 64 3;
+		call V_i16_shrby: a q r 3 n;
+		call S_i16_shrby: b q r 3 n;
+		log 'i16 shrby from 3: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 4;
+		call Fill_i16: b 64 4;
+		call V_i16_shrby: a a r 0 n;
+		call S_i16_shrby: b b r 0 n;
+		log 'i16 shrby in place: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 5;
+		call Fill_i16: b 64 5;
+		call V_i16_shrby: a + sizeof i16 a r 0 n;
+		call S_i16_shrby: b + sizeof i16 b r 0 n;
+		log 'i16 shrby overlapping: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shrby: a q r 0 n 3 2 0;
+		call S_i16_shrby: b q r 0 n 3 2 0;
+		log 'i16 shrby by 0: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shrby: a q r 0 n 3 2 5;
+		call S_i16_shrby: b q r 0 n 3 2 5;
+		log 'i16 shrby by 5: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shrby: a q r 0 n 3 2 15;
+		call S_i16_shrby: b q r 0 n 3 2 15;
+		log 'i16 shrby by 15: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shrby: a q r 0 n 3 2 16;
+		call S_i16_shrby: b q r 0 n 3 2 16;
+		log 'i16 shrby by 16: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shrby: a q r 0 n 3 2 33;
+		call S_i16_shrby: b q r 0 n 3 2 33;
+		log 'i16 shrby by 33: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shrby: a q r 0 n 3 2 63;
+		call S_i16_shrby: b q r 0 n 3 2 63;
+		log 'i16 shrby by 63: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shrby: a q r 0 n 3 2 64;
+		call S_i16_shrby: b q r 0 n 3 2 64;
+		log 'i16 shrby by 64: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shrby: a q r 0 n 3 2 70;
+		call S_i16_shrby: b q r 0 n 3 2 70;
+		log 'i16 shrby by 70: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_shrby: a q r 0 n 3 2 -1;
+		call S_i16_shrby: b q r 0 n 3 2 -1;
+		log 'i16 shrby by -1: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 3;
+		call Fill_i16: b 64 3;
+		call V_i16_round: a q r 0 n;
+		call S_i16_round: b q r 0 n;
+		log 'i16 round from 0: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 3;
+		call Fill_i16: b 64 3;
+		call V_i16_round: a q r 3 n;
+		call S_i16_round: b q r 3 n;
+		log 'i16 round from 3: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 4;
+		call Fill_i16: b 64 4;
+		call V_i16_round: a a r 0 n;
+		call S_i16_round: b b r 0 n;
+		log 'i16 round in place: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 5;
+		call Fill_i16: b 64 5;
+		call V_i16_round: a + sizeof i16 a r 0 n;
+		call S_i16_round: b + sizeof i16 b r 0 n;
+		log 'i16 round overlapping: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_round: a q r 0 n 3 2 0;
+		call S_i16_round: b q r 0 n 3 2 0;
+		log 'i16 round by 0: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_round: a q r 0 n 3 2 5;
+		call S_i16_round: b q r 0 n 3 2 5;
+		log 'i16 round by 5: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_round: a q r 0 n 3 2 15;
+		call S_i16_round: b q r 0 n 3 2 15;
+		log 'i16 round by 15: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_round: a q r 0 n 3 2 16;
+		call S_i16_round: b q r 0 n 3 2 16;
+		log 'i16 round by 16: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_round: a q r 0 n 3 2 33;
+		call S_i16_round: b q r 0 n 3 2 33;
+		log 'i16 round by 33: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_round: a q r 0 n 3 2 63;
+		call S_i16_round: b q r 0 n 3 2 63;
+		log 'i16 round by 63: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_round: a q r 0 n 3 2 64;
+		call S_i16_round: b q r 0 n 3 2 64;
+		log 'i16 round by 64: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_round: a q r 0 n 3 2 70;
+		call S_i16_round: b q r 0 n 3 2 70;
+		log 'i16 round by 70: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 6;
+		call Fill_i16: b 64 6;
+		call V_i16_round: a q r 0 n 3 2 -1;
+		call S_i16_round: b q r 0 n 3 2 -1;
+		log 'i16 round by -1: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 3;
+		call Fill_i16: b 64 3;
+		call V_i16_round3: a q r 0 n;
+		call S_i16_round3: b q r 0 n;
+		log 'i16 round3 from 0: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 3;
+		call Fill_i16: b 64 3;
+		call V_i16_round3: a q r 3 n;
+		call S_i16_round3: b q r 3 n;
+		log 'i16 round3 from 3: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 4;
+		call Fill_i16: b 64 4;
+		call V_i16_round3: a a r 0 n;
+		call S_i16_round3: b b r 0 n;
+		log 'i16 round3 in place: ' (Same_i16: a b 64) '\n';
+		call Fill_i16: a 64 5;
+		call Fill_i16: b 64 5;
+		call V_i16_round3: a + sizeof i16 a r 0 n;
+		call S_i16_round3: b + sizeof i16 b r 0 n;
+		log 'i16 round3 overlapping: ' (Same_i16: a b 64) '\n';
 		ptr<i16> mv7: (V_i16_matrix: q r 7);
 		ptr<i16> ms7: (S_i16_matrix: q r 7);
 		log 'i16 matrix 7: ' (Same_i16: mv7 ms7 49) '\n';
@@ -1517,13 +2331,13 @@ phi.VecLoopsProgram:Program
 		free b;
 	[end]
 
-	[V_u16_add: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[V_u16_add: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i + r:i) as u16;
 		;;
 	[end]
 
-	[S_u16_add: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[S_u16_add: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i + r:i) as u16;
@@ -1531,13 +2345,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u16_sub: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[V_u16_sub: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i - r:i) as u16;
 		;;
 	[end]
 
-	[S_u16_sub: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[S_u16_sub: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i - r:i) as u16;
@@ -1545,13 +2359,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u16_neg: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[V_u16_neg: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (-q:i + r:i) as u16;
 		;;
 	[end]
 
-	[S_u16_neg: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[S_u16_neg: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (-q:i + r:i) as u16;
@@ -1559,13 +2373,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u16_params: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[V_u16_params: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i * k + c) as u16;
 		;;
 	[end]
 
-	[S_u16_params: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[S_u16_params: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i * k + c) as u16;
@@ -1573,13 +2387,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u16_constant: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[V_u16_constant: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 7;
 		;;
 	[end]
 
-	[S_u16_constant: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[S_u16_constant: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 7;
@@ -1587,13 +2401,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u16_mix: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[V_u16_mix: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i + k) * r:i - q:i) as u16;
 		;;
 	[end]
 
-	[S_u16_mix: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[S_u16_mix: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i + k) * r:i - q:i) as u16;
@@ -1601,13 +2415,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u16_logic: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[V_u16_logic: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i & r:i) ^ (r:i | 5)) as u16;
 		;;
 	[end]
 
-	[S_u16_logic: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[S_u16_logic: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i & r:i) ^ (r:i | 5)) as u16;
@@ -1615,13 +2429,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u16_not: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[V_u16_not: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (~q:i + 1) as u16;
 		;;
 	[end]
 
-	[S_u16_not: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[S_u16_not: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (~q:i + 1) as u16;
@@ -1629,13 +2443,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u16_shl: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[V_u16_shl: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i << 3) as u16;
 		;;
 	[end]
 
-	[S_u16_shl: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[S_u16_shl: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i << 3) as u16;
@@ -1643,13 +2457,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u16_shr: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[V_u16_shr: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (r:i >> 2) as u16;
 		;;
 	[end]
 
-	[S_u16_shr: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[S_u16_shr: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (r:i >> 2) as u16;
@@ -1657,16 +2471,72 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u16_shr2: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[V_u16_shr2: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ((q:i >> 1) + (r:i << 1)) as u16;
 		;;
 	[end]
 
-	[S_u16_shr2: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2;]
+	[S_u16_shr2: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ((q:i >> 1) + (r:i << 1)) as u16;
+			;;
+		;;
+	[end]
+
+	[V_u16_shlby: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i << s) as u16;
+		;;
+	[end]
+
+	[S_u16_shlby: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i << s) as u16;
+			;;
+		;;
+	[end]
+
+	[V_u16_shrby: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (r:i >> s) as u16;
+		;;
+	[end]
+
+	[S_u16_shrby: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (r:i >> s) as u16;
+			;;
+		;;
+	[end]
+
+	[V_u16_round: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is ((q:i + r:i + c) >> s) as u16;
+		;;
+	[end]
+
+	[S_u16_round: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is ((q:i + r:i + c) >> s) as u16;
+			;;
+		;;
+	[end]
+
+	[V_u16_round3: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is ((q:i - c) >> 3) as u16;
+		;;
+	[end]
+
+	[S_u16_round3: ptr<u16> p: 0; ptr<u16> q: 0; ptr<u16> r: 0; int start: 0; int n: 0; u16 k: 3; u16 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is ((q:i - c) >> 3) as u16;
 			;;
 		;;
 	[end]
@@ -1991,6 +2861,221 @@ phi.VecLoopsProgram:Program
 		call V_u16_shr2: a + sizeof u16 a r 0 n;
 		call S_u16_shr2: b + sizeof u16 b r 0 n;
 		log 'u16 shr2 overlapping: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 3;
+		call Fill_u16: b 64 3;
+		call V_u16_shlby: a q r 0 n;
+		call S_u16_shlby: b q r 0 n;
+		log 'u16 shlby from 0: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 3;
+		call Fill_u16: b 64 3;
+		call V_u16_shlby: a q r 3 n;
+		call S_u16_shlby: b q r 3 n;
+		log 'u16 shlby from 3: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 4;
+		call Fill_u16: b 64 4;
+		call V_u16_shlby: a a r 0 n;
+		call S_u16_shlby: b b r 0 n;
+		log 'u16 shlby in place: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 5;
+		call Fill_u16: b 64 5;
+		call V_u16_shlby: a + sizeof u16 a r 0 n;
+		call S_u16_shlby: b + sizeof u16 b r 0 n;
+		log 'u16 shlby overlapping: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shlby: a q r 0 n 3 2 0;
+		call S_u16_shlby: b q r 0 n 3 2 0;
+		log 'u16 shlby by 0: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shlby: a q r 0 n 3 2 5;
+		call S_u16_shlby: b q r 0 n 3 2 5;
+		log 'u16 shlby by 5: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shlby: a q r 0 n 3 2 15;
+		call S_u16_shlby: b q r 0 n 3 2 15;
+		log 'u16 shlby by 15: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shlby: a q r 0 n 3 2 16;
+		call S_u16_shlby: b q r 0 n 3 2 16;
+		log 'u16 shlby by 16: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shlby: a q r 0 n 3 2 33;
+		call S_u16_shlby: b q r 0 n 3 2 33;
+		log 'u16 shlby by 33: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shlby: a q r 0 n 3 2 63;
+		call S_u16_shlby: b q r 0 n 3 2 63;
+		log 'u16 shlby by 63: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shlby: a q r 0 n 3 2 64;
+		call S_u16_shlby: b q r 0 n 3 2 64;
+		log 'u16 shlby by 64: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shlby: a q r 0 n 3 2 70;
+		call S_u16_shlby: b q r 0 n 3 2 70;
+		log 'u16 shlby by 70: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shlby: a q r 0 n 3 2 -1;
+		call S_u16_shlby: b q r 0 n 3 2 -1;
+		log 'u16 shlby by -1: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 3;
+		call Fill_u16: b 64 3;
+		call V_u16_shrby: a q r 0 n;
+		call S_u16_shrby: b q r 0 n;
+		log 'u16 shrby from 0: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 3;
+		call Fill_u16: b 64 3;
+		call V_u16_shrby: a q r 3 n;
+		call S_u16_shrby: b q r 3 n;
+		log 'u16 shrby from 3: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 4;
+		call Fill_u16: b 64 4;
+		call V_u16_shrby: a a r 0 n;
+		call S_u16_shrby: b b r 0 n;
+		log 'u16 shrby in place: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 5;
+		call Fill_u16: b 64 5;
+		call V_u16_shrby: a + sizeof u16 a r 0 n;
+		call S_u16_shrby: b + sizeof u16 b r 0 n;
+		log 'u16 shrby overlapping: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shrby: a q r 0 n 3 2 0;
+		call S_u16_shrby: b q r 0 n 3 2 0;
+		log 'u16 shrby by 0: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shrby: a q r 0 n 3 2 5;
+		call S_u16_shrby: b q r 0 n 3 2 5;
+		log 'u16 shrby by 5: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shrby: a q r 0 n 3 2 15;
+		call S_u16_shrby: b q r 0 n 3 2 15;
+		log 'u16 shrby by 15: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shrby: a q r 0 n 3 2 16;
+		call S_u16_shrby: b q r 0 n 3 2 16;
+		log 'u16 shrby by 16: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shrby: a q r 0 n 3 2 33;
+		call S_u16_shrby: b q r 0 n 3 2 33;
+		log 'u16 shrby by 33: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shrby: a q r 0 n 3 2 63;
+		call S_u16_shrby: b q r 0 n 3 2 63;
+		log 'u16 shrby by 63: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shrby: a q r 0 n 3 2 64;
+		call S_u16_shrby: b q r 0 n 3 2 64;
+		log 'u16 shrby by 64: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shrby: a q r 0 n 3 2 70;
+		call S_u16_shrby: b q r 0 n 3 2 70;
+		log 'u16 shrby by 70: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_shrby: a q r 0 n 3 2 -1;
+		call S_u16_shrby: b q r 0 n 3 2 -1;
+		log 'u16 shrby by -1: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 3;
+		call Fill_u16: b 64 3;
+		call V_u16_round: a q r 0 n;
+		call S_u16_round: b q r 0 n;
+		log 'u16 round from 0: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 3;
+		call Fill_u16: b 64 3;
+		call V_u16_round: a q r 3 n;
+		call S_u16_round: b q r 3 n;
+		log 'u16 round from 3: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 4;
+		call Fill_u16: b 64 4;
+		call V_u16_round: a a r 0 n;
+		call S_u16_round: b b r 0 n;
+		log 'u16 round in place: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 5;
+		call Fill_u16: b 64 5;
+		call V_u16_round: a + sizeof u16 a r 0 n;
+		call S_u16_round: b + sizeof u16 b r 0 n;
+		log 'u16 round overlapping: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_round: a q r 0 n 3 2 0;
+		call S_u16_round: b q r 0 n 3 2 0;
+		log 'u16 round by 0: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_round: a q r 0 n 3 2 5;
+		call S_u16_round: b q r 0 n 3 2 5;
+		log 'u16 round by 5: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_round: a q r 0 n 3 2 15;
+		call S_u16_round: b q r 0 n 3 2 15;
+		log 'u16 round by 15: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_round: a q r 0 n 3 2 16;
+		call S_u16_round: b q r 0 n 3 2 16;
+		log 'u16 round by 16: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_round: a q r 0 n 3 2 33;
+		call S_u16_round: b q r 0 n 3 2 33;
+		log 'u16 round by 33: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_round: a q r 0 n 3 2 63;
+		call S_u16_round: b q r 0 n 3 2 63;
+		log 'u16 round by 63: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_round: a q r 0 n 3 2 64;
+		call S_u16_round: b q r 0 n 3 2 64;
+		log 'u16 round by 64: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_round: a q r 0 n 3 2 70;
+		call S_u16_round: b q r 0 n 3 2 70;
+		log 'u16 round by 70: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 6;
+		call Fill_u16: b 64 6;
+		call V_u16_round: a q r 0 n 3 2 -1;
+		call S_u16_round: b q r 0 n 3 2 -1;
+		log 'u16 round by -1: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 3;
+		call Fill_u16: b 64 3;
+		call V_u16_round3: a q r 0 n;
+		call S_u16_round3: b q r 0 n;
+		log 'u16 round3 from 0: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 3;
+		call Fill_u16: b 64 3;
+		call V_u16_round3: a q r 3 n;
+		call S_u16_round3: b q r 3 n;
+		log 'u16 round3 from 3: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 4;
+		call Fill_u16: b 64 4;
+		call V_u16_round3: a a r 0 n;
+		call S_u16_round3: b b r 0 n;
+		log 'u16 round3 in place: ' (Same_u16: a b 64) '\n';
+		call Fill_u16: a 64 5;
+		call Fill_u16: b 64 5;
+		call V_u16_round3: a + sizeof u16 a r 0 n;
+		call S_u16_round3: b + sizeof u16 b r 0 n;
+		log 'u16 round3 overlapping: ' (Same_u16: a b 64) '\n';
 		ptr<u16> mv7: (V_u16_matrix: q r 7);
 		ptr<u16> ms7: (S_u16_matrix: q r 7);
 		log 'u16 matrix 7: ' (Same_u16: mv7 ms7 49) '\n';
@@ -2018,13 +3103,13 @@ phi.VecLoopsProgram:Program
 		free b;
 	[end]
 
-	[V_int_add: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[V_int_add: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i + r:i;
 		;;
 	[end]
 
-	[S_int_add: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[S_int_add: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i + r:i;
@@ -2032,13 +3117,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_int_sub: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[V_int_sub: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i - r:i;
 		;;
 	[end]
 
-	[S_int_sub: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[S_int_sub: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i - r:i;
@@ -2046,13 +3131,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_int_neg: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[V_int_neg: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is -q:i + r:i;
 		;;
 	[end]
 
-	[S_int_neg: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[S_int_neg: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is -q:i + r:i;
@@ -2060,13 +3145,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_int_params: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[V_int_params: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i * k + c;
 		;;
 	[end]
 
-	[S_int_params: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[S_int_params: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i * k + c;
@@ -2074,13 +3159,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_int_constant: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[V_int_constant: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 7;
 		;;
 	[end]
 
-	[S_int_constant: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[S_int_constant: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 7;
@@ -2088,13 +3173,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_int_mix: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[V_int_mix: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i + k) * r:i - q:i;
 		;;
 	[end]
 
-	[S_int_mix: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[S_int_mix: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i + k) * r:i - q:i;
@@ -2102,13 +3187,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_int_logic: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[V_int_logic: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i & r:i) ^ (r:i | 5);
 		;;
 	[end]
 
-	[S_int_logic: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[S_int_logic: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i & r:i) ^ (r:i | 5);
@@ -2116,13 +3201,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_int_not: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[V_int_not: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ~q:i + 1;
 		;;
 	[end]
 
-	[S_int_not: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[S_int_not: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ~q:i + 1;
@@ -2130,13 +3215,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_int_shl: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[V_int_shl: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i << 3;
 		;;
 	[end]
 
-	[S_int_shl: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[S_int_shl: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i << 3;
@@ -2144,13 +3229,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_int_shr: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[V_int_shr: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is r:i >> 2;
 		;;
 	[end]
 
-	[S_int_shr: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[S_int_shr: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is r:i >> 2;
@@ -2158,16 +3243,72 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_int_shr2: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[V_int_shr2: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i >> 1) + (r:i << 1);
 		;;
 	[end]
 
-	[S_int_shr2: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+	[S_int_shr2: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i >> 1) + (r:i << 1);
+			;;
+		;;
+	[end]
+
+	[V_int_shlby: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is q:i << s;
+		;;
+	[end]
+
+	[S_int_shlby: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is q:i << s;
+			;;
+		;;
+	[end]
+
+	[V_int_shrby: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is r:i >> s;
+		;;
+	[end]
+
+	[S_int_shrby: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is r:i >> s;
+			;;
+		;;
+	[end]
+
+	[V_int_round: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i + r:i + c) >> s;
+		;;
+	[end]
+
+	[S_int_round: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i + r:i + c) >> s;
+			;;
+		;;
+	[end]
+
+	[V_int_round3: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i - c) >> 3;
+		;;
+	[end]
+
+	[S_int_round3: ptr<int> p: 0; ptr<int> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i - c) >> 3;
 			;;
 		;;
 	[end]
@@ -2492,6 +3633,221 @@ phi.VecLoopsProgram:Program
 		call V_int_shr2: a + sizeof int a r 0 n;
 		call S_int_shr2: b + sizeof int b r 0 n;
 		log 'int shr2 overlapping: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 3;
+		call Fill_int: b 64 3;
+		call V_int_shlby: a q r 0 n;
+		call S_int_shlby: b q r 0 n;
+		log 'int shlby from 0: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 3;
+		call Fill_int: b 64 3;
+		call V_int_shlby: a q r 3 n;
+		call S_int_shlby: b q r 3 n;
+		log 'int shlby from 3: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 4;
+		call Fill_int: b 64 4;
+		call V_int_shlby: a a r 0 n;
+		call S_int_shlby: b b r 0 n;
+		log 'int shlby in place: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 5;
+		call Fill_int: b 64 5;
+		call V_int_shlby: a + sizeof int a r 0 n;
+		call S_int_shlby: b + sizeof int b r 0 n;
+		log 'int shlby overlapping: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shlby: a q r 0 n 3 2 0;
+		call S_int_shlby: b q r 0 n 3 2 0;
+		log 'int shlby by 0: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shlby: a q r 0 n 3 2 5;
+		call S_int_shlby: b q r 0 n 3 2 5;
+		log 'int shlby by 5: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shlby: a q r 0 n 3 2 31;
+		call S_int_shlby: b q r 0 n 3 2 31;
+		log 'int shlby by 31: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shlby: a q r 0 n 3 2 32;
+		call S_int_shlby: b q r 0 n 3 2 32;
+		log 'int shlby by 32: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shlby: a q r 0 n 3 2 33;
+		call S_int_shlby: b q r 0 n 3 2 33;
+		log 'int shlby by 33: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shlby: a q r 0 n 3 2 63;
+		call S_int_shlby: b q r 0 n 3 2 63;
+		log 'int shlby by 63: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shlby: a q r 0 n 3 2 64;
+		call S_int_shlby: b q r 0 n 3 2 64;
+		log 'int shlby by 64: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shlby: a q r 0 n 3 2 70;
+		call S_int_shlby: b q r 0 n 3 2 70;
+		log 'int shlby by 70: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shlby: a q r 0 n 3 2 -1;
+		call S_int_shlby: b q r 0 n 3 2 -1;
+		log 'int shlby by -1: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 3;
+		call Fill_int: b 64 3;
+		call V_int_shrby: a q r 0 n;
+		call S_int_shrby: b q r 0 n;
+		log 'int shrby from 0: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 3;
+		call Fill_int: b 64 3;
+		call V_int_shrby: a q r 3 n;
+		call S_int_shrby: b q r 3 n;
+		log 'int shrby from 3: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 4;
+		call Fill_int: b 64 4;
+		call V_int_shrby: a a r 0 n;
+		call S_int_shrby: b b r 0 n;
+		log 'int shrby in place: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 5;
+		call Fill_int: b 64 5;
+		call V_int_shrby: a + sizeof int a r 0 n;
+		call S_int_shrby: b + sizeof int b r 0 n;
+		log 'int shrby overlapping: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shrby: a q r 0 n 3 2 0;
+		call S_int_shrby: b q r 0 n 3 2 0;
+		log 'int shrby by 0: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shrby: a q r 0 n 3 2 5;
+		call S_int_shrby: b q r 0 n 3 2 5;
+		log 'int shrby by 5: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shrby: a q r 0 n 3 2 31;
+		call S_int_shrby: b q r 0 n 3 2 31;
+		log 'int shrby by 31: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shrby: a q r 0 n 3 2 32;
+		call S_int_shrby: b q r 0 n 3 2 32;
+		log 'int shrby by 32: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shrby: a q r 0 n 3 2 33;
+		call S_int_shrby: b q r 0 n 3 2 33;
+		log 'int shrby by 33: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shrby: a q r 0 n 3 2 63;
+		call S_int_shrby: b q r 0 n 3 2 63;
+		log 'int shrby by 63: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shrby: a q r 0 n 3 2 64;
+		call S_int_shrby: b q r 0 n 3 2 64;
+		log 'int shrby by 64: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shrby: a q r 0 n 3 2 70;
+		call S_int_shrby: b q r 0 n 3 2 70;
+		log 'int shrby by 70: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_shrby: a q r 0 n 3 2 -1;
+		call S_int_shrby: b q r 0 n 3 2 -1;
+		log 'int shrby by -1: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 3;
+		call Fill_int: b 64 3;
+		call V_int_round: a q r 0 n;
+		call S_int_round: b q r 0 n;
+		log 'int round from 0: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 3;
+		call Fill_int: b 64 3;
+		call V_int_round: a q r 3 n;
+		call S_int_round: b q r 3 n;
+		log 'int round from 3: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 4;
+		call Fill_int: b 64 4;
+		call V_int_round: a a r 0 n;
+		call S_int_round: b b r 0 n;
+		log 'int round in place: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 5;
+		call Fill_int: b 64 5;
+		call V_int_round: a + sizeof int a r 0 n;
+		call S_int_round: b + sizeof int b r 0 n;
+		log 'int round overlapping: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_round: a q r 0 n 3 2 0;
+		call S_int_round: b q r 0 n 3 2 0;
+		log 'int round by 0: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_round: a q r 0 n 3 2 5;
+		call S_int_round: b q r 0 n 3 2 5;
+		log 'int round by 5: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_round: a q r 0 n 3 2 31;
+		call S_int_round: b q r 0 n 3 2 31;
+		log 'int round by 31: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_round: a q r 0 n 3 2 32;
+		call S_int_round: b q r 0 n 3 2 32;
+		log 'int round by 32: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_round: a q r 0 n 3 2 33;
+		call S_int_round: b q r 0 n 3 2 33;
+		log 'int round by 33: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_round: a q r 0 n 3 2 63;
+		call S_int_round: b q r 0 n 3 2 63;
+		log 'int round by 63: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_round: a q r 0 n 3 2 64;
+		call S_int_round: b q r 0 n 3 2 64;
+		log 'int round by 64: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_round: a q r 0 n 3 2 70;
+		call S_int_round: b q r 0 n 3 2 70;
+		log 'int round by 70: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 6;
+		call Fill_int: b 64 6;
+		call V_int_round: a q r 0 n 3 2 -1;
+		call S_int_round: b q r 0 n 3 2 -1;
+		log 'int round by -1: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 3;
+		call Fill_int: b 64 3;
+		call V_int_round3: a q r 0 n;
+		call S_int_round3: b q r 0 n;
+		log 'int round3 from 0: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 3;
+		call Fill_int: b 64 3;
+		call V_int_round3: a q r 3 n;
+		call S_int_round3: b q r 3 n;
+		log 'int round3 from 3: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 4;
+		call Fill_int: b 64 4;
+		call V_int_round3: a a r 0 n;
+		call S_int_round3: b b r 0 n;
+		log 'int round3 in place: ' (Same_int: a b 64) '\n';
+		call Fill_int: a 64 5;
+		call Fill_int: b 64 5;
+		call V_int_round3: a + sizeof int a r 0 n;
+		call S_int_round3: b + sizeof int b r 0 n;
+		log 'int round3 overlapping: ' (Same_int: a b 64) '\n';
 		ptr<int> mv7: (V_int_matrix: q r 7);
 		ptr<int> ms7: (S_int_matrix: q r 7);
 		log 'int matrix 7: ' (Same_int: mv7 ms7 49) '\n';
@@ -2519,13 +3875,13 @@ phi.VecLoopsProgram:Program
 		free b;
 	[end]
 
-	[V_u32_add: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[V_u32_add: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i + r:i;
 		;;
 	[end]
 
-	[S_u32_add: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[S_u32_add: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i + r:i;
@@ -2533,13 +3889,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u32_sub: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[V_u32_sub: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i - r:i;
 		;;
 	[end]
 
-	[S_u32_sub: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[S_u32_sub: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i - r:i;
@@ -2547,13 +3903,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u32_neg: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[V_u32_neg: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 0 - q:i + r:i;
 		;;
 	[end]
 
-	[S_u32_neg: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[S_u32_neg: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 0 - q:i + r:i;
@@ -2561,13 +3917,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u32_params: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[V_u32_params: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i * k + c;
 		;;
 	[end]
 
-	[S_u32_params: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[S_u32_params: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i * k + c;
@@ -2575,13 +3931,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u32_constant: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[V_u32_constant: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 7;
 		;;
 	[end]
 
-	[S_u32_constant: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[S_u32_constant: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 7;
@@ -2589,13 +3945,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u32_mix: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[V_u32_mix: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i + k) * r:i - q:i;
 		;;
 	[end]
 
-	[S_u32_mix: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[S_u32_mix: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i + k) * r:i - q:i;
@@ -2603,13 +3959,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u32_logic: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[V_u32_logic: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i & r:i) ^ (r:i | 5);
 		;;
 	[end]
 
-	[S_u32_logic: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[S_u32_logic: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i & r:i) ^ (r:i | 5);
@@ -2617,13 +3973,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u32_not: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[V_u32_not: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ~q:i + 1;
 		;;
 	[end]
 
-	[S_u32_not: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[S_u32_not: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ~q:i + 1;
@@ -2631,13 +3987,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u32_shl: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[V_u32_shl: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i << 3;
 		;;
 	[end]
 
-	[S_u32_shl: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[S_u32_shl: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i << 3;
@@ -2645,13 +4001,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u32_shr: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[V_u32_shr: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is r:i >> 2;
 		;;
 	[end]
 
-	[S_u32_shr: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[S_u32_shr: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is r:i >> 2;
@@ -2659,16 +4015,72 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u32_shr2: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[V_u32_shr2: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i >> 1) + (r:i << 1);
 		;;
 	[end]
 
-	[S_u32_shr2: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+	[S_u32_shr2: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i >> 1) + (r:i << 1);
+			;;
+		;;
+	[end]
+
+	[V_u32_shlby: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is q:i << s;
+		;;
+	[end]
+
+	[S_u32_shlby: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is q:i << s;
+			;;
+		;;
+	[end]
+
+	[V_u32_shrby: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is r:i >> s;
+		;;
+	[end]
+
+	[S_u32_shrby: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is r:i >> s;
+			;;
+		;;
+	[end]
+
+	[V_u32_round: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i + r:i + c) >> s;
+		;;
+	[end]
+
+	[S_u32_round: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i + r:i + c) >> s;
+			;;
+		;;
+	[end]
+
+	[V_u32_round3: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i - c) >> 3;
+		;;
+	[end]
+
+	[S_u32_round3: ptr<u32> p: 0; ptr<u32> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i - c) >> 3;
 			;;
 		;;
 	[end]
@@ -2993,6 +4405,221 @@ phi.VecLoopsProgram:Program
 		call V_u32_shr2: a + sizeof u32 a r 0 n;
 		call S_u32_shr2: b + sizeof u32 b r 0 n;
 		log 'u32 shr2 overlapping: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 3;
+		call Fill_u32: b 64 3;
+		call V_u32_shlby: a q r 0 n;
+		call S_u32_shlby: b q r 0 n;
+		log 'u32 shlby from 0: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 3;
+		call Fill_u32: b 64 3;
+		call V_u32_shlby: a q r 3 n;
+		call S_u32_shlby: b q r 3 n;
+		log 'u32 shlby from 3: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 4;
+		call Fill_u32: b 64 4;
+		call V_u32_shlby: a a r 0 n;
+		call S_u32_shlby: b b r 0 n;
+		log 'u32 shlby in place: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 5;
+		call Fill_u32: b 64 5;
+		call V_u32_shlby: a + sizeof u32 a r 0 n;
+		call S_u32_shlby: b + sizeof u32 b r 0 n;
+		log 'u32 shlby overlapping: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shlby: a q r 0 n 3 2 0;
+		call S_u32_shlby: b q r 0 n 3 2 0;
+		log 'u32 shlby by 0: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shlby: a q r 0 n 3 2 5;
+		call S_u32_shlby: b q r 0 n 3 2 5;
+		log 'u32 shlby by 5: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shlby: a q r 0 n 3 2 31;
+		call S_u32_shlby: b q r 0 n 3 2 31;
+		log 'u32 shlby by 31: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shlby: a q r 0 n 3 2 32;
+		call S_u32_shlby: b q r 0 n 3 2 32;
+		log 'u32 shlby by 32: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shlby: a q r 0 n 3 2 33;
+		call S_u32_shlby: b q r 0 n 3 2 33;
+		log 'u32 shlby by 33: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shlby: a q r 0 n 3 2 63;
+		call S_u32_shlby: b q r 0 n 3 2 63;
+		log 'u32 shlby by 63: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shlby: a q r 0 n 3 2 64;
+		call S_u32_shlby: b q r 0 n 3 2 64;
+		log 'u32 shlby by 64: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shlby: a q r 0 n 3 2 70;
+		call S_u32_shlby: b q r 0 n 3 2 70;
+		log 'u32 shlby by 70: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shlby: a q r 0 n 3 2 -1;
+		call S_u32_shlby: b q r 0 n 3 2 -1;
+		log 'u32 shlby by -1: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 3;
+		call Fill_u32: b 64 3;
+		call V_u32_shrby: a q r 0 n;
+		call S_u32_shrby: b q r 0 n;
+		log 'u32 shrby from 0: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 3;
+		call Fill_u32: b 64 3;
+		call V_u32_shrby: a q r 3 n;
+		call S_u32_shrby: b q r 3 n;
+		log 'u32 shrby from 3: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 4;
+		call Fill_u32: b 64 4;
+		call V_u32_shrby: a a r 0 n;
+		call S_u32_shrby: b b r 0 n;
+		log 'u32 shrby in place: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 5;
+		call Fill_u32: b 64 5;
+		call V_u32_shrby: a + sizeof u32 a r 0 n;
+		call S_u32_shrby: b + sizeof u32 b r 0 n;
+		log 'u32 shrby overlapping: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shrby: a q r 0 n 3 2 0;
+		call S_u32_shrby: b q r 0 n 3 2 0;
+		log 'u32 shrby by 0: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shrby: a q r 0 n 3 2 5;
+		call S_u32_shrby: b q r 0 n 3 2 5;
+		log 'u32 shrby by 5: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shrby: a q r 0 n 3 2 31;
+		call S_u32_shrby: b q r 0 n 3 2 31;
+		log 'u32 shrby by 31: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shrby: a q r 0 n 3 2 32;
+		call S_u32_shrby: b q r 0 n 3 2 32;
+		log 'u32 shrby by 32: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shrby: a q r 0 n 3 2 33;
+		call S_u32_shrby: b q r 0 n 3 2 33;
+		log 'u32 shrby by 33: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shrby: a q r 0 n 3 2 63;
+		call S_u32_shrby: b q r 0 n 3 2 63;
+		log 'u32 shrby by 63: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shrby: a q r 0 n 3 2 64;
+		call S_u32_shrby: b q r 0 n 3 2 64;
+		log 'u32 shrby by 64: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shrby: a q r 0 n 3 2 70;
+		call S_u32_shrby: b q r 0 n 3 2 70;
+		log 'u32 shrby by 70: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_shrby: a q r 0 n 3 2 -1;
+		call S_u32_shrby: b q r 0 n 3 2 -1;
+		log 'u32 shrby by -1: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 3;
+		call Fill_u32: b 64 3;
+		call V_u32_round: a q r 0 n;
+		call S_u32_round: b q r 0 n;
+		log 'u32 round from 0: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 3;
+		call Fill_u32: b 64 3;
+		call V_u32_round: a q r 3 n;
+		call S_u32_round: b q r 3 n;
+		log 'u32 round from 3: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 4;
+		call Fill_u32: b 64 4;
+		call V_u32_round: a a r 0 n;
+		call S_u32_round: b b r 0 n;
+		log 'u32 round in place: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 5;
+		call Fill_u32: b 64 5;
+		call V_u32_round: a + sizeof u32 a r 0 n;
+		call S_u32_round: b + sizeof u32 b r 0 n;
+		log 'u32 round overlapping: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_round: a q r 0 n 3 2 0;
+		call S_u32_round: b q r 0 n 3 2 0;
+		log 'u32 round by 0: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_round: a q r 0 n 3 2 5;
+		call S_u32_round: b q r 0 n 3 2 5;
+		log 'u32 round by 5: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_round: a q r 0 n 3 2 31;
+		call S_u32_round: b q r 0 n 3 2 31;
+		log 'u32 round by 31: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_round: a q r 0 n 3 2 32;
+		call S_u32_round: b q r 0 n 3 2 32;
+		log 'u32 round by 32: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_round: a q r 0 n 3 2 33;
+		call S_u32_round: b q r 0 n 3 2 33;
+		log 'u32 round by 33: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_round: a q r 0 n 3 2 63;
+		call S_u32_round: b q r 0 n 3 2 63;
+		log 'u32 round by 63: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_round: a q r 0 n 3 2 64;
+		call S_u32_round: b q r 0 n 3 2 64;
+		log 'u32 round by 64: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_round: a q r 0 n 3 2 70;
+		call S_u32_round: b q r 0 n 3 2 70;
+		log 'u32 round by 70: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 6;
+		call Fill_u32: b 64 6;
+		call V_u32_round: a q r 0 n 3 2 -1;
+		call S_u32_round: b q r 0 n 3 2 -1;
+		log 'u32 round by -1: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 3;
+		call Fill_u32: b 64 3;
+		call V_u32_round3: a q r 0 n;
+		call S_u32_round3: b q r 0 n;
+		log 'u32 round3 from 0: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 3;
+		call Fill_u32: b 64 3;
+		call V_u32_round3: a q r 3 n;
+		call S_u32_round3: b q r 3 n;
+		log 'u32 round3 from 3: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 4;
+		call Fill_u32: b 64 4;
+		call V_u32_round3: a a r 0 n;
+		call S_u32_round3: b b r 0 n;
+		log 'u32 round3 in place: ' (Same_u32: a b 64) '\n';
+		call Fill_u32: a 64 5;
+		call Fill_u32: b 64 5;
+		call V_u32_round3: a + sizeof u32 a r 0 n;
+		call S_u32_round3: b + sizeof u32 b r 0 n;
+		log 'u32 round3 overlapping: ' (Same_u32: a b 64) '\n';
 		ptr<u32> mv7: (V_u32_matrix: q r 7);
 		ptr<u32> ms7: (S_u32_matrix: q r 7);
 		log 'u32 matrix 7: ' (Same_u32: mv7 ms7 49) '\n';
@@ -3020,13 +4647,13 @@ phi.VecLoopsProgram:Program
 		free b;
 	[end]
 
-	[V_i64_add: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[V_i64_add: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i + r:i;
 		;;
 	[end]
 
-	[S_i64_add: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[S_i64_add: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i + r:i;
@@ -3034,13 +4661,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i64_sub: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[V_i64_sub: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i - r:i;
 		;;
 	[end]
 
-	[S_i64_sub: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[S_i64_sub: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i - r:i;
@@ -3048,13 +4675,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i64_neg: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[V_i64_neg: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is -q:i + r:i;
 		;;
 	[end]
 
-	[S_i64_neg: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[S_i64_neg: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is -q:i + r:i;
@@ -3062,13 +4689,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i64_constant: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[V_i64_constant: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 7;
 		;;
 	[end]
 
-	[S_i64_constant: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[S_i64_constant: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 7;
@@ -3076,13 +4703,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i64_logic: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[V_i64_logic: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i & r:i) ^ (r:i | 5);
 		;;
 	[end]
 
-	[S_i64_logic: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[S_i64_logic: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i & r:i) ^ (r:i | 5);
@@ -3090,13 +4717,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i64_not: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[V_i64_not: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ~q:i + 1;
 		;;
 	[end]
 
-	[S_i64_not: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[S_i64_not: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ~q:i + 1;
@@ -3104,13 +4731,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i64_shl: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[V_i64_shl: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i << 3;
 		;;
 	[end]
 
-	[S_i64_shl: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[S_i64_shl: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i << 3;
@@ -3118,13 +4745,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i64_shr: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[V_i64_shr: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is r:i >> 2;
 		;;
 	[end]
 
-	[S_i64_shr: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[S_i64_shr: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is r:i >> 2;
@@ -3132,16 +4759,72 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_i64_shr2: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[V_i64_shr2: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i >> 1) + (r:i << 1);
 		;;
 	[end]
 
-	[S_i64_shr2: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2;]
+	[S_i64_shr2: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i >> 1) + (r:i << 1);
+			;;
+		;;
+	[end]
+
+	[V_i64_shlby: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is q:i << s;
+		;;
+	[end]
+
+	[S_i64_shlby: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is q:i << s;
+			;;
+		;;
+	[end]
+
+	[V_i64_shrby: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is r:i >> s;
+		;;
+	[end]
+
+	[S_i64_shrby: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is r:i >> s;
+			;;
+		;;
+	[end]
+
+	[V_i64_round: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i + r:i + c) >> s;
+		;;
+	[end]
+
+	[S_i64_round: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i + r:i + c) >> s;
+			;;
+		;;
+	[end]
+
+	[V_i64_round3: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i - c) >> 3;
+		;;
+	[end]
+
+	[S_i64_round3: ptr<i64> p: 0; ptr<i64> q: 0; ptr<i64> r: 0; int start: 0; int n: 0; i64 k: 3; i64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i - c) >> 3;
 			;;
 		;;
 	[end]
@@ -3410,6 +5093,221 @@ phi.VecLoopsProgram:Program
 		call V_i64_shr2: a + sizeof i64 a r 0 n;
 		call S_i64_shr2: b + sizeof i64 b r 0 n;
 		log 'i64 shr2 overlapping: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 3;
+		call Fill_i64: b 64 3;
+		call V_i64_shlby: a q r 0 n;
+		call S_i64_shlby: b q r 0 n;
+		log 'i64 shlby from 0: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 3;
+		call Fill_i64: b 64 3;
+		call V_i64_shlby: a q r 3 n;
+		call S_i64_shlby: b q r 3 n;
+		log 'i64 shlby from 3: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 4;
+		call Fill_i64: b 64 4;
+		call V_i64_shlby: a a r 0 n;
+		call S_i64_shlby: b b r 0 n;
+		log 'i64 shlby in place: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 5;
+		call Fill_i64: b 64 5;
+		call V_i64_shlby: a + sizeof i64 a r 0 n;
+		call S_i64_shlby: b + sizeof i64 b r 0 n;
+		log 'i64 shlby overlapping: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shlby: a q r 0 n 3 2 0;
+		call S_i64_shlby: b q r 0 n 3 2 0;
+		log 'i64 shlby by 0: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shlby: a q r 0 n 3 2 5;
+		call S_i64_shlby: b q r 0 n 3 2 5;
+		log 'i64 shlby by 5: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shlby: a q r 0 n 3 2 63;
+		call S_i64_shlby: b q r 0 n 3 2 63;
+		log 'i64 shlby by 63: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shlby: a q r 0 n 3 2 64;
+		call S_i64_shlby: b q r 0 n 3 2 64;
+		log 'i64 shlby by 64: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shlby: a q r 0 n 3 2 33;
+		call S_i64_shlby: b q r 0 n 3 2 33;
+		log 'i64 shlby by 33: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shlby: a q r 0 n 3 2 63;
+		call S_i64_shlby: b q r 0 n 3 2 63;
+		log 'i64 shlby by 63: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shlby: a q r 0 n 3 2 64;
+		call S_i64_shlby: b q r 0 n 3 2 64;
+		log 'i64 shlby by 64: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shlby: a q r 0 n 3 2 70;
+		call S_i64_shlby: b q r 0 n 3 2 70;
+		log 'i64 shlby by 70: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shlby: a q r 0 n 3 2 -1;
+		call S_i64_shlby: b q r 0 n 3 2 -1;
+		log 'i64 shlby by -1: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 3;
+		call Fill_i64: b 64 3;
+		call V_i64_shrby: a q r 0 n;
+		call S_i64_shrby: b q r 0 n;
+		log 'i64 shrby from 0: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 3;
+		call Fill_i64: b 64 3;
+		call V_i64_shrby: a q r 3 n;
+		call S_i64_shrby: b q r 3 n;
+		log 'i64 shrby from 3: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 4;
+		call Fill_i64: b 64 4;
+		call V_i64_shrby: a a r 0 n;
+		call S_i64_shrby: b b r 0 n;
+		log 'i64 shrby in place: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 5;
+		call Fill_i64: b 64 5;
+		call V_i64_shrby: a + sizeof i64 a r 0 n;
+		call S_i64_shrby: b + sizeof i64 b r 0 n;
+		log 'i64 shrby overlapping: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shrby: a q r 0 n 3 2 0;
+		call S_i64_shrby: b q r 0 n 3 2 0;
+		log 'i64 shrby by 0: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shrby: a q r 0 n 3 2 5;
+		call S_i64_shrby: b q r 0 n 3 2 5;
+		log 'i64 shrby by 5: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shrby: a q r 0 n 3 2 63;
+		call S_i64_shrby: b q r 0 n 3 2 63;
+		log 'i64 shrby by 63: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shrby: a q r 0 n 3 2 64;
+		call S_i64_shrby: b q r 0 n 3 2 64;
+		log 'i64 shrby by 64: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shrby: a q r 0 n 3 2 33;
+		call S_i64_shrby: b q r 0 n 3 2 33;
+		log 'i64 shrby by 33: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shrby: a q r 0 n 3 2 63;
+		call S_i64_shrby: b q r 0 n 3 2 63;
+		log 'i64 shrby by 63: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shrby: a q r 0 n 3 2 64;
+		call S_i64_shrby: b q r 0 n 3 2 64;
+		log 'i64 shrby by 64: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shrby: a q r 0 n 3 2 70;
+		call S_i64_shrby: b q r 0 n 3 2 70;
+		log 'i64 shrby by 70: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_shrby: a q r 0 n 3 2 -1;
+		call S_i64_shrby: b q r 0 n 3 2 -1;
+		log 'i64 shrby by -1: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 3;
+		call Fill_i64: b 64 3;
+		call V_i64_round: a q r 0 n;
+		call S_i64_round: b q r 0 n;
+		log 'i64 round from 0: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 3;
+		call Fill_i64: b 64 3;
+		call V_i64_round: a q r 3 n;
+		call S_i64_round: b q r 3 n;
+		log 'i64 round from 3: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 4;
+		call Fill_i64: b 64 4;
+		call V_i64_round: a a r 0 n;
+		call S_i64_round: b b r 0 n;
+		log 'i64 round in place: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 5;
+		call Fill_i64: b 64 5;
+		call V_i64_round: a + sizeof i64 a r 0 n;
+		call S_i64_round: b + sizeof i64 b r 0 n;
+		log 'i64 round overlapping: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_round: a q r 0 n 3 2 0;
+		call S_i64_round: b q r 0 n 3 2 0;
+		log 'i64 round by 0: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_round: a q r 0 n 3 2 5;
+		call S_i64_round: b q r 0 n 3 2 5;
+		log 'i64 round by 5: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_round: a q r 0 n 3 2 63;
+		call S_i64_round: b q r 0 n 3 2 63;
+		log 'i64 round by 63: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_round: a q r 0 n 3 2 64;
+		call S_i64_round: b q r 0 n 3 2 64;
+		log 'i64 round by 64: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_round: a q r 0 n 3 2 33;
+		call S_i64_round: b q r 0 n 3 2 33;
+		log 'i64 round by 33: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_round: a q r 0 n 3 2 63;
+		call S_i64_round: b q r 0 n 3 2 63;
+		log 'i64 round by 63: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_round: a q r 0 n 3 2 64;
+		call S_i64_round: b q r 0 n 3 2 64;
+		log 'i64 round by 64: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_round: a q r 0 n 3 2 70;
+		call S_i64_round: b q r 0 n 3 2 70;
+		log 'i64 round by 70: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 6;
+		call Fill_i64: b 64 6;
+		call V_i64_round: a q r 0 n 3 2 -1;
+		call S_i64_round: b q r 0 n 3 2 -1;
+		log 'i64 round by -1: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 3;
+		call Fill_i64: b 64 3;
+		call V_i64_round3: a q r 0 n;
+		call S_i64_round3: b q r 0 n;
+		log 'i64 round3 from 0: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 3;
+		call Fill_i64: b 64 3;
+		call V_i64_round3: a q r 3 n;
+		call S_i64_round3: b q r 3 n;
+		log 'i64 round3 from 3: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 4;
+		call Fill_i64: b 64 4;
+		call V_i64_round3: a a r 0 n;
+		call S_i64_round3: b b r 0 n;
+		log 'i64 round3 in place: ' (Same_i64: a b 64) '\n';
+		call Fill_i64: a 64 5;
+		call Fill_i64: b 64 5;
+		call V_i64_round3: a + sizeof i64 a r 0 n;
+		call S_i64_round3: b + sizeof i64 b r 0 n;
+		log 'i64 round3 overlapping: ' (Same_i64: a b 64) '\n';
 		ptr<i64> mv7: (V_i64_matrix: q r 7);
 		ptr<i64> ms7: (S_i64_matrix: q r 7);
 		log 'i64 matrix 7: ' (Same_i64: mv7 ms7 49) '\n';
@@ -3435,13 +5333,13 @@ phi.VecLoopsProgram:Program
 		free b;
 	[end]
 
-	[V_u64_add: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[V_u64_add: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i + r:i;
 		;;
 	[end]
 
-	[S_u64_add: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[S_u64_add: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i + r:i;
@@ -3449,13 +5347,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u64_sub: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[V_u64_sub: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i - r:i;
 		;;
 	[end]
 
-	[S_u64_sub: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[S_u64_sub: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i - r:i;
@@ -3463,13 +5361,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u64_neg: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[V_u64_neg: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 0 - q:i + r:i;
 		;;
 	[end]
 
-	[S_u64_neg: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[S_u64_neg: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 0 - q:i + r:i;
@@ -3477,13 +5375,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u64_constant: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[V_u64_constant: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 7;
 		;;
 	[end]
 
-	[S_u64_constant: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[S_u64_constant: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 7;
@@ -3491,13 +5389,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u64_logic: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[V_u64_logic: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i & r:i) ^ (r:i | 5);
 		;;
 	[end]
 
-	[S_u64_logic: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[S_u64_logic: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i & r:i) ^ (r:i | 5);
@@ -3505,13 +5403,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u64_not: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[V_u64_not: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is ~q:i + 1;
 		;;
 	[end]
 
-	[S_u64_not: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[S_u64_not: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is ~q:i + 1;
@@ -3519,13 +5417,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u64_shl: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[V_u64_shl: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i << 3;
 		;;
 	[end]
 
-	[S_u64_shl: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[S_u64_shl: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i << 3;
@@ -3533,13 +5431,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u64_shr: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[V_u64_shr: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is r:i >> 2;
 		;;
 	[end]
 
-	[S_u64_shr: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[S_u64_shr: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is r:i >> 2;
@@ -3547,16 +5445,72 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_u64_shr2: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[V_u64_shr2: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i >> 1) + (r:i << 1);
 		;;
 	[end]
 
-	[S_u64_shr2: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2;]
+	[S_u64_shr2: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i >> 1) + (r:i << 1);
+			;;
+		;;
+	[end]
+
+	[V_u64_shlby: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is q:i << s;
+		;;
+	[end]
+
+	[S_u64_shlby: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is q:i << s;
+			;;
+		;;
+	[end]
+
+	[V_u64_shrby: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is r:i >> s;
+		;;
+	[end]
+
+	[S_u64_shrby: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is r:i >> s;
+			;;
+		;;
+	[end]
+
+	[V_u64_round: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i + r:i + c) >> s;
+		;;
+	[end]
+
+	[S_u64_round: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i + r:i + c) >> s;
+			;;
+		;;
+	[end]
+
+	[V_u64_round3: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i - c) >> 3;
+		;;
+	[end]
+
+	[S_u64_round3: ptr<u64> p: 0; ptr<u64> q: 0; ptr<u64> r: 0; int start: 0; int n: 0; u64 k: 3; u64 c: 2; int s: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i - c) >> 3;
 			;;
 		;;
 	[end]
@@ -3825,6 +5779,221 @@ phi.VecLoopsProgram:Program
 		call V_u64_shr2: a + sizeof u64 a r 0 n;
 		call S_u64_shr2: b + sizeof u64 b r 0 n;
 		log 'u64 shr2 overlapping: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 3;
+		call Fill_u64: b 64 3;
+		call V_u64_shlby: a q r 0 n;
+		call S_u64_shlby: b q r 0 n;
+		log 'u64 shlby from 0: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 3;
+		call Fill_u64: b 64 3;
+		call V_u64_shlby: a q r 3 n;
+		call S_u64_shlby: b q r 3 n;
+		log 'u64 shlby from 3: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 4;
+		call Fill_u64: b 64 4;
+		call V_u64_shlby: a a r 0 n;
+		call S_u64_shlby: b b r 0 n;
+		log 'u64 shlby in place: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 5;
+		call Fill_u64: b 64 5;
+		call V_u64_shlby: a + sizeof u64 a r 0 n;
+		call S_u64_shlby: b + sizeof u64 b r 0 n;
+		log 'u64 shlby overlapping: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shlby: a q r 0 n 3 2 0;
+		call S_u64_shlby: b q r 0 n 3 2 0;
+		log 'u64 shlby by 0: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shlby: a q r 0 n 3 2 5;
+		call S_u64_shlby: b q r 0 n 3 2 5;
+		log 'u64 shlby by 5: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shlby: a q r 0 n 3 2 63;
+		call S_u64_shlby: b q r 0 n 3 2 63;
+		log 'u64 shlby by 63: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shlby: a q r 0 n 3 2 64;
+		call S_u64_shlby: b q r 0 n 3 2 64;
+		log 'u64 shlby by 64: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shlby: a q r 0 n 3 2 33;
+		call S_u64_shlby: b q r 0 n 3 2 33;
+		log 'u64 shlby by 33: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shlby: a q r 0 n 3 2 63;
+		call S_u64_shlby: b q r 0 n 3 2 63;
+		log 'u64 shlby by 63: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shlby: a q r 0 n 3 2 64;
+		call S_u64_shlby: b q r 0 n 3 2 64;
+		log 'u64 shlby by 64: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shlby: a q r 0 n 3 2 70;
+		call S_u64_shlby: b q r 0 n 3 2 70;
+		log 'u64 shlby by 70: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shlby: a q r 0 n 3 2 -1;
+		call S_u64_shlby: b q r 0 n 3 2 -1;
+		log 'u64 shlby by -1: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 3;
+		call Fill_u64: b 64 3;
+		call V_u64_shrby: a q r 0 n;
+		call S_u64_shrby: b q r 0 n;
+		log 'u64 shrby from 0: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 3;
+		call Fill_u64: b 64 3;
+		call V_u64_shrby: a q r 3 n;
+		call S_u64_shrby: b q r 3 n;
+		log 'u64 shrby from 3: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 4;
+		call Fill_u64: b 64 4;
+		call V_u64_shrby: a a r 0 n;
+		call S_u64_shrby: b b r 0 n;
+		log 'u64 shrby in place: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 5;
+		call Fill_u64: b 64 5;
+		call V_u64_shrby: a + sizeof u64 a r 0 n;
+		call S_u64_shrby: b + sizeof u64 b r 0 n;
+		log 'u64 shrby overlapping: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shrby: a q r 0 n 3 2 0;
+		call S_u64_shrby: b q r 0 n 3 2 0;
+		log 'u64 shrby by 0: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shrby: a q r 0 n 3 2 5;
+		call S_u64_shrby: b q r 0 n 3 2 5;
+		log 'u64 shrby by 5: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shrby: a q r 0 n 3 2 63;
+		call S_u64_shrby: b q r 0 n 3 2 63;
+		log 'u64 shrby by 63: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shrby: a q r 0 n 3 2 64;
+		call S_u64_shrby: b q r 0 n 3 2 64;
+		log 'u64 shrby by 64: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shrby: a q r 0 n 3 2 33;
+		call S_u64_shrby: b q r 0 n 3 2 33;
+		log 'u64 shrby by 33: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shrby: a q r 0 n 3 2 63;
+		call S_u64_shrby: b q r 0 n 3 2 63;
+		log 'u64 shrby by 63: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shrby: a q r 0 n 3 2 64;
+		call S_u64_shrby: b q r 0 n 3 2 64;
+		log 'u64 shrby by 64: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shrby: a q r 0 n 3 2 70;
+		call S_u64_shrby: b q r 0 n 3 2 70;
+		log 'u64 shrby by 70: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_shrby: a q r 0 n 3 2 -1;
+		call S_u64_shrby: b q r 0 n 3 2 -1;
+		log 'u64 shrby by -1: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 3;
+		call Fill_u64: b 64 3;
+		call V_u64_round: a q r 0 n;
+		call S_u64_round: b q r 0 n;
+		log 'u64 round from 0: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 3;
+		call Fill_u64: b 64 3;
+		call V_u64_round: a q r 3 n;
+		call S_u64_round: b q r 3 n;
+		log 'u64 round from 3: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 4;
+		call Fill_u64: b 64 4;
+		call V_u64_round: a a r 0 n;
+		call S_u64_round: b b r 0 n;
+		log 'u64 round in place: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 5;
+		call Fill_u64: b 64 5;
+		call V_u64_round: a + sizeof u64 a r 0 n;
+		call S_u64_round: b + sizeof u64 b r 0 n;
+		log 'u64 round overlapping: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_round: a q r 0 n 3 2 0;
+		call S_u64_round: b q r 0 n 3 2 0;
+		log 'u64 round by 0: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_round: a q r 0 n 3 2 5;
+		call S_u64_round: b q r 0 n 3 2 5;
+		log 'u64 round by 5: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_round: a q r 0 n 3 2 63;
+		call S_u64_round: b q r 0 n 3 2 63;
+		log 'u64 round by 63: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_round: a q r 0 n 3 2 64;
+		call S_u64_round: b q r 0 n 3 2 64;
+		log 'u64 round by 64: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_round: a q r 0 n 3 2 33;
+		call S_u64_round: b q r 0 n 3 2 33;
+		log 'u64 round by 33: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_round: a q r 0 n 3 2 63;
+		call S_u64_round: b q r 0 n 3 2 63;
+		log 'u64 round by 63: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_round: a q r 0 n 3 2 64;
+		call S_u64_round: b q r 0 n 3 2 64;
+		log 'u64 round by 64: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_round: a q r 0 n 3 2 70;
+		call S_u64_round: b q r 0 n 3 2 70;
+		log 'u64 round by 70: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 6;
+		call Fill_u64: b 64 6;
+		call V_u64_round: a q r 0 n 3 2 -1;
+		call S_u64_round: b q r 0 n 3 2 -1;
+		log 'u64 round by -1: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 3;
+		call Fill_u64: b 64 3;
+		call V_u64_round3: a q r 0 n;
+		call S_u64_round3: b q r 0 n;
+		log 'u64 round3 from 0: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 3;
+		call Fill_u64: b 64 3;
+		call V_u64_round3: a q r 3 n;
+		call S_u64_round3: b q r 3 n;
+		log 'u64 round3 from 3: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 4;
+		call Fill_u64: b 64 4;
+		call V_u64_round3: a a r 0 n;
+		call S_u64_round3: b b r 0 n;
+		log 'u64 round3 in place: ' (Same_u64: a b 64) '\n';
+		call Fill_u64: a 64 5;
+		call Fill_u64: b 64 5;
+		call V_u64_round3: a + sizeof u64 a r 0 n;
+		call S_u64_round3: b + sizeof u64 b r 0 n;
+		log 'u64 round3 overlapping: ' (Same_u64: a b 64) '\n';
 		ptr<u64> mv7: (V_u64_matrix: q r 7);
 		ptr<u64> ms7: (S_u64_matrix: q r 7);
 		log 'u64 matrix 7: ' (Same_u64: mv7 ms7 49) '\n';
@@ -3850,13 +6019,13 @@ phi.VecLoopsProgram:Program
 		free b;
 	[end]
 
-	[V_f32_add: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[V_f32_add: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i + r:i;
 		;;
 	[end]
 
-	[S_f32_add: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[S_f32_add: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i + r:i;
@@ -3864,13 +6033,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f32_sub: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[V_f32_sub: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i - r:i;
 		;;
 	[end]
 
-	[S_f32_sub: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[S_f32_sub: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i - r:i;
@@ -3878,13 +6047,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f32_neg: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[V_f32_neg: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is -q:i + r:i;
 		;;
 	[end]
 
-	[S_f32_neg: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[S_f32_neg: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is -q:i + r:i;
@@ -3892,13 +6061,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f32_params: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[V_f32_params: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i * k + c;
 		;;
 	[end]
 
-	[S_f32_params: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[S_f32_params: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i * k + c;
@@ -3906,13 +6075,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f32_constant: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[V_f32_constant: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 7;
 		;;
 	[end]
 
-	[S_f32_constant: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[S_f32_constant: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 7;
@@ -3920,13 +6089,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f32_mix: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[V_f32_mix: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i + k) * r:i - q:i;
 		;;
 	[end]
 
-	[S_f32_mix: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[S_f32_mix: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i + k) * r:i - q:i;
@@ -3934,13 +6103,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f32_div: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[V_f32_div: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i / r:i;
 		;;
 	[end]
 
-	[S_f32_div: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[S_f32_div: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i / r:i;
@@ -3948,13 +6117,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f32_scale: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[V_f32_scale: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i * k;
 		;;
 	[end]
 
-	[S_f32_scale: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[S_f32_scale: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i * k;
@@ -3962,13 +6131,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f32_half: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[V_f32_half: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is -q:i * 0.5;
 		;;
 	[end]
 
-	[S_f32_half: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[S_f32_half: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is -q:i * 0.5;
@@ -3976,13 +6145,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f32_mixed: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[V_f32_mixed: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i * 0.5 + r:i / 3.0;
 		;;
 	[end]
 
-	[S_f32_mixed: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25;]
+	[S_f32_mixed: ptr<f32> p: 0; ptr<f32> q: 0; ptr<f32> r: 0; int start: 0; int n: 0; f32 k: 1.5; f32 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i * 0.5 + r:i / 3.0;
@@ -4263,13 +6432,13 @@ phi.VecLoopsProgram:Program
 		free b;
 	[end]
 
-	[V_f64_add: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[V_f64_add: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i + r:i;
 		;;
 	[end]
 
-	[S_f64_add: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[S_f64_add: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i + r:i;
@@ -4277,13 +6446,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f64_sub: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[V_f64_sub: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i - r:i;
 		;;
 	[end]
 
-	[S_f64_sub: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[S_f64_sub: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i - r:i;
@@ -4291,13 +6460,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f64_neg: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[V_f64_neg: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is -q:i + r:i;
 		;;
 	[end]
 
-	[S_f64_neg: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[S_f64_neg: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is -q:i + r:i;
@@ -4305,13 +6474,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f64_params: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[V_f64_params: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i * k + c;
 		;;
 	[end]
 
-	[S_f64_params: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[S_f64_params: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i * k + c;
@@ -4319,13 +6488,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f64_constant: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[V_f64_constant: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is 7;
 		;;
 	[end]
 
-	[S_f64_constant: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[S_f64_constant: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is 7;
@@ -4333,13 +6502,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f64_mix: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[V_f64_mix: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is (q:i + k) * r:i - q:i;
 		;;
 	[end]
 
-	[S_f64_mix: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[S_f64_mix: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is (q:i + k) * r:i - q:i;
@@ -4347,13 +6516,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f64_div: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[V_f64_div: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i / r:i;
 		;;
 	[end]
 
-	[S_f64_div: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[S_f64_div: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i / r:i;
@@ -4361,13 +6530,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f64_scale: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[V_f64_scale: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i * k;
 		;;
 	[end]
 
-	[S_f64_scale: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[S_f64_scale: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i * k;
@@ -4375,13 +6544,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f64_half: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[V_f64_half: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is -q:i * 0.5;
 		;;
 	[end]
 
-	[S_f64_half: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[S_f64_half: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is -q:i * 0.5;
@@ -4389,13 +6558,13 @@ phi.VecLoopsProgram:Program
 		;;
 	[end]
 
-	[V_f64_mixed: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[V_f64_mixed: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			p:i is q:i * 0.5 + r:i / 3.0;
 		;;
 	[end]
 
-	[S_f64_mixed: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25;]
+	[S_f64_mixed: ptr<f64> p: 0; ptr<f64> q: 0; ptr<f64> r: 0; int start: 0; int n: 0; f64 k: 1.5; f64 c: 0.25; int s: 2;]
 		while int i: start; i < n; i++;
 			if true
 				p:i is q:i * 0.5 + r:i / 3.0;
@@ -4676,4 +6845,615 @@ phi.VecLoopsProgram:Program
 		free b;
 	[end]
 
+	[V_int_i8_as: ptr<int> p: 0; ptr<i8> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as int) * k + c;
+		;;
+	[end]
+
+	[S_int_i8_as: ptr<int> p: 0; ptr<i8> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as int) * k + c;
+			;;
+		;;
+	[end]
+
+	[V_int_i8_mix: ptr<int> p: 0; ptr<i8> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as int) + r:i * k;
+		;;
+	[end]
+
+	[S_int_i8_mix: ptr<int> p: 0; ptr<i8> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as int) + r:i * k;
+			;;
+		;;
+	[end]
+
+	[V_int_i8_sum: ptr<i8> q: 0; int start: 0; int n: 0;]
+		int total: 7;
+		while int i: start; i < n; i++;
+			total++ (q:i as int);
+		;;
+	[end: total]
+
+	[S_int_i8_sum: ptr<i8> q: 0; int start: 0; int n: 0;]
+		int total: 7;
+		while int i: start; i < n; i++;
+			if true
+				total++ (q:i as int);
+			;;
+		;;
+	[end: total]
+
+	[V_int_u8_as: ptr<int> p: 0; ptr<u8> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as int) * k + c;
+		;;
+	[end]
+
+	[S_int_u8_as: ptr<int> p: 0; ptr<u8> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as int) * k + c;
+			;;
+		;;
+	[end]
+
+	[V_int_u8_mix: ptr<int> p: 0; ptr<u8> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as int) + r:i * k;
+		;;
+	[end]
+
+	[S_int_u8_mix: ptr<int> p: 0; ptr<u8> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as int) + r:i * k;
+			;;
+		;;
+	[end]
+
+	[V_int_u8_sum: ptr<u8> q: 0; int start: 0; int n: 0;]
+		int total: 7;
+		while int i: start; i < n; i++;
+			total++ (q:i as int);
+		;;
+	[end: total]
+
+	[S_int_u8_sum: ptr<u8> q: 0; int start: 0; int n: 0;]
+		int total: 7;
+		while int i: start; i < n; i++;
+			if true
+				total++ (q:i as int);
+			;;
+		;;
+	[end: total]
+
+	[V_int_i16_as: ptr<int> p: 0; ptr<i16> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as int) * k + c;
+		;;
+	[end]
+
+	[S_int_i16_as: ptr<int> p: 0; ptr<i16> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as int) * k + c;
+			;;
+		;;
+	[end]
+
+	[V_int_i16_mix: ptr<int> p: 0; ptr<i16> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as int) + r:i * k;
+		;;
+	[end]
+
+	[S_int_i16_mix: ptr<int> p: 0; ptr<i16> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as int) + r:i * k;
+			;;
+		;;
+	[end]
+
+	[V_int_i16_sum: ptr<i16> q: 0; int start: 0; int n: 0;]
+		int total: 7;
+		while int i: start; i < n; i++;
+			total++ (q:i as int);
+		;;
+	[end: total]
+
+	[S_int_i16_sum: ptr<i16> q: 0; int start: 0; int n: 0;]
+		int total: 7;
+		while int i: start; i < n; i++;
+			if true
+				total++ (q:i as int);
+			;;
+		;;
+	[end: total]
+
+	[V_int_u16_as: ptr<int> p: 0; ptr<u16> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as int) * k + c;
+		;;
+	[end]
+
+	[S_int_u16_as: ptr<int> p: 0; ptr<u16> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as int) * k + c;
+			;;
+		;;
+	[end]
+
+	[V_int_u16_mix: ptr<int> p: 0; ptr<u16> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as int) + r:i * k;
+		;;
+	[end]
+
+	[S_int_u16_mix: ptr<int> p: 0; ptr<u16> q: 0; ptr<int> r: 0; int start: 0; int n: 0; int k: 3; int c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as int) + r:i * k;
+			;;
+		;;
+	[end]
+
+	[V_int_u16_sum: ptr<u16> q: 0; int start: 0; int n: 0;]
+		int total: 7;
+		while int i: start; i < n; i++;
+			total++ (q:i as int);
+		;;
+	[end: total]
+
+	[S_int_u16_sum: ptr<u16> q: 0; int start: 0; int n: 0;]
+		int total: 7;
+		while int i: start; i < n; i++;
+			if true
+				total++ (q:i as int);
+			;;
+		;;
+	[end: total]
+
+	[V_u32_i8_as: ptr<u32> p: 0; ptr<i8> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as u32) * k + c;
+		;;
+	[end]
+
+	[S_u32_i8_as: ptr<u32> p: 0; ptr<i8> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as u32) * k + c;
+			;;
+		;;
+	[end]
+
+	[V_u32_i8_mix: ptr<u32> p: 0; ptr<i8> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as u32) + r:i * k;
+		;;
+	[end]
+
+	[S_u32_i8_mix: ptr<u32> p: 0; ptr<i8> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as u32) + r:i * k;
+			;;
+		;;
+	[end]
+
+	[V_u32_i8_sum: ptr<i8> q: 0; int start: 0; int n: 0;]
+		u32 total: 7;
+		while int i: start; i < n; i++;
+			total++ (q:i as u32);
+		;;
+	[end: total]
+
+	[S_u32_i8_sum: ptr<i8> q: 0; int start: 0; int n: 0;]
+		u32 total: 7;
+		while int i: start; i < n; i++;
+			if true
+				total++ (q:i as u32);
+			;;
+		;;
+	[end: total]
+
+	[V_u32_u8_as: ptr<u32> p: 0; ptr<u8> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as u32) * k + c;
+		;;
+	[end]
+
+	[S_u32_u8_as: ptr<u32> p: 0; ptr<u8> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as u32) * k + c;
+			;;
+		;;
+	[end]
+
+	[V_u32_u8_mix: ptr<u32> p: 0; ptr<u8> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as u32) + r:i * k;
+		;;
+	[end]
+
+	[S_u32_u8_mix: ptr<u32> p: 0; ptr<u8> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as u32) + r:i * k;
+			;;
+		;;
+	[end]
+
+	[V_u32_u8_sum: ptr<u8> q: 0; int start: 0; int n: 0;]
+		u32 total: 7;
+		while int i: start; i < n; i++;
+			total++ (q:i as u32);
+		;;
+	[end: total]
+
+	[S_u32_u8_sum: ptr<u8> q: 0; int start: 0; int n: 0;]
+		u32 total: 7;
+		while int i: start; i < n; i++;
+			if true
+				total++ (q:i as u32);
+			;;
+		;;
+	[end: total]
+
+	[V_u32_i16_as: ptr<u32> p: 0; ptr<i16> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as u32) * k + c;
+		;;
+	[end]
+
+	[S_u32_i16_as: ptr<u32> p: 0; ptr<i16> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as u32) * k + c;
+			;;
+		;;
+	[end]
+
+	[V_u32_i16_mix: ptr<u32> p: 0; ptr<i16> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as u32) + r:i * k;
+		;;
+	[end]
+
+	[S_u32_i16_mix: ptr<u32> p: 0; ptr<i16> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as u32) + r:i * k;
+			;;
+		;;
+	[end]
+
+	[V_u32_i16_sum: ptr<i16> q: 0; int start: 0; int n: 0;]
+		u32 total: 7;
+		while int i: start; i < n; i++;
+			total++ (q:i as u32);
+		;;
+	[end: total]
+
+	[S_u32_i16_sum: ptr<i16> q: 0; int start: 0; int n: 0;]
+		u32 total: 7;
+		while int i: start; i < n; i++;
+			if true
+				total++ (q:i as u32);
+			;;
+		;;
+	[end: total]
+
+	[V_u32_u16_as: ptr<u32> p: 0; ptr<u16> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as u32) * k + c;
+		;;
+	[end]
+
+	[S_u32_u16_as: ptr<u32> p: 0; ptr<u16> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as u32) * k + c;
+			;;
+		;;
+	[end]
+
+	[V_u32_u16_mix: ptr<u32> p: 0; ptr<u16> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			p:i is (q:i as u32) + r:i * k;
+		;;
+	[end]
+
+	[S_u32_u16_mix: ptr<u32> p: 0; ptr<u16> q: 0; ptr<u32> r: 0; int start: 0; int n: 0; u32 k: 3; u32 c: 2;]
+		while int i: start; i < n; i++;
+			if true
+				p:i is (q:i as u32) + r:i * k;
+			;;
+		;;
+	[end]
+
+	[V_u32_u16_sum: ptr<u16> q: 0; int start: 0; int n: 0;]
+		u32 total: 7;
+		while int i: start; i < n; i++;
+			total++ (q:i as u32);
+		;;
+	[end: total]
+
+	[S_u32_u16_sum: ptr<u16> q: 0; int start: 0; int n: 0;]
+		u32 total: 7;
+		while int i: start; i < n; i++;
+			if true
+				total++ (q:i as u32);
+			;;
+		;;
+	[end: total]
+
+	[Widened:]
+		int n: 37;
+		ptr<i8> q_int_i8: new i8[400];
+		ptr<int> r_int_i8: new int[400];
+		ptr<int> a_int_i8: new int[64];
+		ptr<int> b_int_i8: new int[64];
+		call Fill_i8: q_int_i8 400 1;
+		call Fill_int: r_int_i8 400 2;
+		call Fill_int: a_int_i8 64 3;
+		call Fill_int: b_int_i8 64 3;
+		call V_int_i8_as: a_int_i8 q_int_i8 r_int_i8 0 n;
+		call S_int_i8_as: b_int_i8 q_int_i8 r_int_i8 0 n;
+		log 'int from i8 as from 0: ' (Same_int: a_int_i8 b_int_i8 64) '\n';
+		call Fill_int: a_int_i8 64 3;
+		call Fill_int: b_int_i8 64 3;
+		call V_int_i8_as: a_int_i8 q_int_i8 r_int_i8 3 n;
+		call S_int_i8_as: b_int_i8 q_int_i8 r_int_i8 3 n;
+		log 'int from i8 as from 3: ' (Same_int: a_int_i8 b_int_i8 64) '\n';
+		call Fill_int: a_int_i8 64 3;
+		call Fill_int: b_int_i8 64 3;
+		call V_int_i8_mix: a_int_i8 q_int_i8 r_int_i8 0 n;
+		call S_int_i8_mix: b_int_i8 q_int_i8 r_int_i8 0 n;
+		log 'int from i8 mix from 0: ' (Same_int: a_int_i8 b_int_i8 64) '\n';
+		call Fill_int: a_int_i8 64 3;
+		call Fill_int: b_int_i8 64 3;
+		call V_int_i8_mix: a_int_i8 q_int_i8 r_int_i8 3 n;
+		call S_int_i8_mix: b_int_i8 q_int_i8 r_int_i8 3 n;
+		log 'int from i8 mix from 3: ' (Same_int: a_int_i8 b_int_i8 64) '\n';
+		log 'int from i8 sum from 0: ' ((V_int_i8_sum: q_int_i8 0 n) is (S_int_i8_sum: q_int_i8 0 n)) '\n';
+		log 'int from i8 sum from 3: ' ((V_int_i8_sum: q_int_i8 3 n) is (S_int_i8_sum: q_int_i8 3 n)) '\n';
+		free q_int_i8;
+		free r_int_i8;
+		free a_int_i8;
+		free b_int_i8;
+		ptr<u8> q_int_u8: new u8[400];
+		ptr<int> r_int_u8: new int[400];
+		ptr<int> a_int_u8: new int[64];
+		ptr<int> b_int_u8: new int[64];
+		call Fill_u8: q_int_u8 400 1;
+		call Fill_int: r_int_u8 400 2;
+		call Fill_int: a_int_u8 64 3;
+		call Fill_int: b_int_u8 64 3;
+		call V_int_u8_as: a_int_u8 q_int_u8 r_int_u8 0 n;
+		call S_int_u8_as: b_int_u8 q_int_u8 r_int_u8 0 n;
+		log 'int from u8 as from 0: ' (Same_int: a_int_u8 b_int_u8 64) '\n';
+		call Fill_int: a_int_u8 64 3;
+		call Fill_int: b_int_u8 64 3;
+		call V_int_u8_as: a_int_u8 q_int_u8 r_int_u8 3 n;
+		call S_int_u8_as: b_int_u8 q_int_u8 r_int_u8 3 n;
+		log 'int from u8 as from 3: ' (Same_int: a_int_u8 b_int_u8 64) '\n';
+		call Fill_int: a_int_u8 64 3;
+		call Fill_int: b_int_u8 64 3;
+		call V_int_u8_mix: a_int_u8 q_int_u8 r_int_u8 0 n;
+		call S_int_u8_mix: b_int_u8 q_int_u8 r_int_u8 0 n;
+		log 'int from u8 mix from 0: ' (Same_int: a_int_u8 b_int_u8 64) '\n';
+		call Fill_int: a_int_u8 64 3;
+		call Fill_int: b_int_u8 64 3;
+		call V_int_u8_mix: a_int_u8 q_int_u8 r_int_u8 3 n;
+		call S_int_u8_mix: b_int_u8 q_int_u8 r_int_u8 3 n;
+		log 'int from u8 mix from 3: ' (Same_int: a_int_u8 b_int_u8 64) '\n';
+		log 'int from u8 sum from 0: ' ((V_int_u8_sum: q_int_u8 0 n) is (S_int_u8_sum: q_int_u8 0 n)) '\n';
+		log 'int from u8 sum from 3: ' ((V_int_u8_sum: q_int_u8 3 n) is (S_int_u8_sum: q_int_u8 3 n)) '\n';
+		free q_int_u8;
+		free r_int_u8;
+		free a_int_u8;
+		free b_int_u8;
+		ptr<i16> q_int_i16: new i16[400];
+		ptr<int> r_int_i16: new int[400];
+		ptr<int> a_int_i16: new int[64];
+		ptr<int> b_int_i16: new int[64];
+		call Fill_i16: q_int_i16 400 1;
+		call Fill_int: r_int_i16 400 2;
+		call Fill_int: a_int_i16 64 3;
+		call Fill_int: b_int_i16 64 3;
+		call V_int_i16_as: a_int_i16 q_int_i16 r_int_i16 0 n;
+		call S_int_i16_as: b_int_i16 q_int_i16 r_int_i16 0 n;
+		log 'int from i16 as from 0: ' (Same_int: a_int_i16 b_int_i16 64) '\n';
+		call Fill_int: a_int_i16 64 3;
+		call Fill_int: b_int_i16 64 3;
+		call V_int_i16_as: a_int_i16 q_int_i16 r_int_i16 3 n;
+		call S_int_i16_as: b_int_i16 q_int_i16 r_int_i16 3 n;
+		log 'int from i16 as from 3: ' (Same_int: a_int_i16 b_int_i16 64) '\n';
+		call Fill_int: a_int_i16 64 3;
+		call Fill_int: b_int_i16 64 3;
+		call V_int_i16_mix: a_int_i16 q_int_i16 r_int_i16 0 n;
+		call S_int_i16_mix: b_int_i16 q_int_i16 r_int_i16 0 n;
+		log 'int from i16 mix from 0: ' (Same_int: a_int_i16 b_int_i16 64) '\n';
+		call Fill_int: a_int_i16 64 3;
+		call Fill_int: b_int_i16 64 3;
+		call V_int_i16_mix: a_int_i16 q_int_i16 r_int_i16 3 n;
+		call S_int_i16_mix: b_int_i16 q_int_i16 r_int_i16 3 n;
+		log 'int from i16 mix from 3: ' (Same_int: a_int_i16 b_int_i16 64) '\n';
+		log 'int from i16 sum from 0: ' ((V_int_i16_sum: q_int_i16 0 n) is (S_int_i16_sum: q_int_i16 0 n)) '\n';
+		log 'int from i16 sum from 3: ' ((V_int_i16_sum: q_int_i16 3 n) is (S_int_i16_sum: q_int_i16 3 n)) '\n';
+		free q_int_i16;
+		free r_int_i16;
+		free a_int_i16;
+		free b_int_i16;
+		ptr<u16> q_int_u16: new u16[400];
+		ptr<int> r_int_u16: new int[400];
+		ptr<int> a_int_u16: new int[64];
+		ptr<int> b_int_u16: new int[64];
+		call Fill_u16: q_int_u16 400 1;
+		call Fill_int: r_int_u16 400 2;
+		call Fill_int: a_int_u16 64 3;
+		call Fill_int: b_int_u16 64 3;
+		call V_int_u16_as: a_int_u16 q_int_u16 r_int_u16 0 n;
+		call S_int_u16_as: b_int_u16 q_int_u16 r_int_u16 0 n;
+		log 'int from u16 as from 0: ' (Same_int: a_int_u16 b_int_u16 64) '\n';
+		call Fill_int: a_int_u16 64 3;
+		call Fill_int: b_int_u16 64 3;
+		call V_int_u16_as: a_int_u16 q_int_u16 r_int_u16 3 n;
+		call S_int_u16_as: b_int_u16 q_int_u16 r_int_u16 3 n;
+		log 'int from u16 as from 3: ' (Same_int: a_int_u16 b_int_u16 64) '\n';
+		call Fill_int: a_int_u16 64 3;
+		call Fill_int: b_int_u16 64 3;
+		call V_int_u16_mix: a_int_u16 q_int_u16 r_int_u16 0 n;
+		call S_int_u16_mix: b_int_u16 q_int_u16 r_int_u16 0 n;
+		log 'int from u16 mix from 0: ' (Same_int: a_int_u16 b_int_u16 64) '\n';
+		call Fill_int: a_int_u16 64 3;
+		call Fill_int: b_int_u16 64 3;
+		call V_int_u16_mix: a_int_u16 q_int_u16 r_int_u16 3 n;
+		call S_int_u16_mix: b_int_u16 q_int_u16 r_int_u16 3 n;
+		log 'int from u16 mix from 3: ' (Same_int: a_int_u16 b_int_u16 64) '\n';
+		log 'int from u16 sum from 0: ' ((V_int_u16_sum: q_int_u16 0 n) is (S_int_u16_sum: q_int_u16 0 n)) '\n';
+		log 'int from u16 sum from 3: ' ((V_int_u16_sum: q_int_u16 3 n) is (S_int_u16_sum: q_int_u16 3 n)) '\n';
+		free q_int_u16;
+		free r_int_u16;
+		free a_int_u16;
+		free b_int_u16;
+		ptr<i8> q_u32_i8: new i8[400];
+		ptr<u32> r_u32_i8: new u32[400];
+		ptr<u32> a_u32_i8: new u32[64];
+		ptr<u32> b_u32_i8: new u32[64];
+		call Fill_i8: q_u32_i8 400 1;
+		call Fill_u32: r_u32_i8 400 2;
+		call Fill_u32: a_u32_i8 64 3;
+		call Fill_u32: b_u32_i8 64 3;
+		call V_u32_i8_as: a_u32_i8 q_u32_i8 r_u32_i8 0 n;
+		call S_u32_i8_as: b_u32_i8 q_u32_i8 r_u32_i8 0 n;
+		log 'u32 from i8 as from 0: ' (Same_u32: a_u32_i8 b_u32_i8 64) '\n';
+		call Fill_u32: a_u32_i8 64 3;
+		call Fill_u32: b_u32_i8 64 3;
+		call V_u32_i8_as: a_u32_i8 q_u32_i8 r_u32_i8 3 n;
+		call S_u32_i8_as: b_u32_i8 q_u32_i8 r_u32_i8 3 n;
+		log 'u32 from i8 as from 3: ' (Same_u32: a_u32_i8 b_u32_i8 64) '\n';
+		call Fill_u32: a_u32_i8 64 3;
+		call Fill_u32: b_u32_i8 64 3;
+		call V_u32_i8_mix: a_u32_i8 q_u32_i8 r_u32_i8 0 n;
+		call S_u32_i8_mix: b_u32_i8 q_u32_i8 r_u32_i8 0 n;
+		log 'u32 from i8 mix from 0: ' (Same_u32: a_u32_i8 b_u32_i8 64) '\n';
+		call Fill_u32: a_u32_i8 64 3;
+		call Fill_u32: b_u32_i8 64 3;
+		call V_u32_i8_mix: a_u32_i8 q_u32_i8 r_u32_i8 3 n;
+		call S_u32_i8_mix: b_u32_i8 q_u32_i8 r_u32_i8 3 n;
+		log 'u32 from i8 mix from 3: ' (Same_u32: a_u32_i8 b_u32_i8 64) '\n';
+		log 'u32 from i8 sum from 0: ' ((V_u32_i8_sum: q_u32_i8 0 n) is (S_u32_i8_sum: q_u32_i8 0 n)) '\n';
+		log 'u32 from i8 sum from 3: ' ((V_u32_i8_sum: q_u32_i8 3 n) is (S_u32_i8_sum: q_u32_i8 3 n)) '\n';
+		free q_u32_i8;
+		free r_u32_i8;
+		free a_u32_i8;
+		free b_u32_i8;
+		ptr<u8> q_u32_u8: new u8[400];
+		ptr<u32> r_u32_u8: new u32[400];
+		ptr<u32> a_u32_u8: new u32[64];
+		ptr<u32> b_u32_u8: new u32[64];
+		call Fill_u8: q_u32_u8 400 1;
+		call Fill_u32: r_u32_u8 400 2;
+		call Fill_u32: a_u32_u8 64 3;
+		call Fill_u32: b_u32_u8 64 3;
+		call V_u32_u8_as: a_u32_u8 q_u32_u8 r_u32_u8 0 n;
+		call S_u32_u8_as: b_u32_u8 q_u32_u8 r_u32_u8 0 n;
+		log 'u32 from u8 as from 0: ' (Same_u32: a_u32_u8 b_u32_u8 64) '\n';
+		call Fill_u32: a_u32_u8 64 3;
+		call Fill_u32: b_u32_u8 64 3;
+		call V_u32_u8_as: a_u32_u8 q_u32_u8 r_u32_u8 3 n;
+		call S_u32_u8_as: b_u32_u8 q_u32_u8 r_u32_u8 3 n;
+		log 'u32 from u8 as from 3: ' (Same_u32: a_u32_u8 b_u32_u8 64) '\n';
+		call Fill_u32: a_u32_u8 64 3;
+		call Fill_u32: b_u32_u8 64 3;
+		call V_u32_u8_mix: a_u32_u8 q_u32_u8 r_u32_u8 0 n;
+		call S_u32_u8_mix: b_u32_u8 q_u32_u8 r_u32_u8 0 n;
+		log 'u32 from u8 mix from 0: ' (Same_u32: a_u32_u8 b_u32_u8 64) '\n';
+		call Fill_u32: a_u32_u8 64 3;
+		call Fill_u32: b_u32_u8 64 3;
+		call V_u32_u8_mix: a_u32_u8 q_u32_u8 r_u32_u8 3 n;
+		call S_u32_u8_mix: b_u32_u8 q_u32_u8 r_u32_u8 3 n;
+		log 'u32 from u8 mix from 3: ' (Same_u32: a_u32_u8 b_u32_u8 64) '\n';
+		log 'u32 from u8 sum from 0: ' ((V_u32_u8_sum: q_u32_u8 0 n) is (S_u32_u8_sum: q_u32_u8 0 n)) '\n';
+		log 'u32 from u8 sum from 3: ' ((V_u32_u8_sum: q_u32_u8 3 n) is (S_u32_u8_sum: q_u32_u8 3 n)) '\n';
+		free q_u32_u8;
+		free r_u32_u8;
+		free a_u32_u8;
+		free b_u32_u8;
+		ptr<i16> q_u32_i16: new i16[400];
+		ptr<u32> r_u32_i16: new u32[400];
+		ptr<u32> a_u32_i16: new u32[64];
+		ptr<u32> b_u32_i16: new u32[64];
+		call Fill_i16: q_u32_i16 400 1;
+		call Fill_u32: r_u32_i16 400 2;
+		call Fill_u32: a_u32_i16 64 3;
+		call Fill_u32: b_u32_i16 64 3;
+		call V_u32_i16_as: a_u32_i16 q_u32_i16 r_u32_i16 0 n;
+		call S_u32_i16_as: b_u32_i16 q_u32_i16 r_u32_i16 0 n;
+		log 'u32 from i16 as from 0: ' (Same_u32: a_u32_i16 b_u32_i16 64) '\n';
+		call Fill_u32: a_u32_i16 64 3;
+		call Fill_u32: b_u32_i16 64 3;
+		call V_u32_i16_as: a_u32_i16 q_u32_i16 r_u32_i16 3 n;
+		call S_u32_i16_as: b_u32_i16 q_u32_i16 r_u32_i16 3 n;
+		log 'u32 from i16 as from 3: ' (Same_u32: a_u32_i16 b_u32_i16 64) '\n';
+		call Fill_u32: a_u32_i16 64 3;
+		call Fill_u32: b_u32_i16 64 3;
+		call V_u32_i16_mix: a_u32_i16 q_u32_i16 r_u32_i16 0 n;
+		call S_u32_i16_mix: b_u32_i16 q_u32_i16 r_u32_i16 0 n;
+		log 'u32 from i16 mix from 0: ' (Same_u32: a_u32_i16 b_u32_i16 64) '\n';
+		call Fill_u32: a_u32_i16 64 3;
+		call Fill_u32: b_u32_i16 64 3;
+		call V_u32_i16_mix: a_u32_i16 q_u32_i16 r_u32_i16 3 n;
+		call S_u32_i16_mix: b_u32_i16 q_u32_i16 r_u32_i16 3 n;
+		log 'u32 from i16 mix from 3: ' (Same_u32: a_u32_i16 b_u32_i16 64) '\n';
+		log 'u32 from i16 sum from 0: ' ((V_u32_i16_sum: q_u32_i16 0 n) is (S_u32_i16_sum: q_u32_i16 0 n)) '\n';
+		log 'u32 from i16 sum from 3: ' ((V_u32_i16_sum: q_u32_i16 3 n) is (S_u32_i16_sum: q_u32_i16 3 n)) '\n';
+		free q_u32_i16;
+		free r_u32_i16;
+		free a_u32_i16;
+		free b_u32_i16;
+		ptr<u16> q_u32_u16: new u16[400];
+		ptr<u32> r_u32_u16: new u32[400];
+		ptr<u32> a_u32_u16: new u32[64];
+		ptr<u32> b_u32_u16: new u32[64];
+		call Fill_u16: q_u32_u16 400 1;
+		call Fill_u32: r_u32_u16 400 2;
+		call Fill_u32: a_u32_u16 64 3;
+		call Fill_u32: b_u32_u16 64 3;
+		call V_u32_u16_as: a_u32_u16 q_u32_u16 r_u32_u16 0 n;
+		call S_u32_u16_as: b_u32_u16 q_u32_u16 r_u32_u16 0 n;
+		log 'u32 from u16 as from 0: ' (Same_u32: a_u32_u16 b_u32_u16 64) '\n';
+		call Fill_u32: a_u32_u16 64 3;
+		call Fill_u32: b_u32_u16 64 3;
+		call V_u32_u16_as: a_u32_u16 q_u32_u16 r_u32_u16 3 n;
+		call S_u32_u16_as: b_u32_u16 q_u32_u16 r_u32_u16 3 n;
+		log 'u32 from u16 as from 3: ' (Same_u32: a_u32_u16 b_u32_u16 64) '\n';
+		call Fill_u32: a_u32_u16 64 3;
+		call Fill_u32: b_u32_u16 64 3;
+		call V_u32_u16_mix: a_u32_u16 q_u32_u16 r_u32_u16 0 n;
+		call S_u32_u16_mix: b_u32_u16 q_u32_u16 r_u32_u16 0 n;
+		log 'u32 from u16 mix from 0: ' (Same_u32: a_u32_u16 b_u32_u16 64) '\n';
+		call Fill_u32: a_u32_u16 64 3;
+		call Fill_u32: b_u32_u16 64 3;
+		call V_u32_u16_mix: a_u32_u16 q_u32_u16 r_u32_u16 3 n;
+		call S_u32_u16_mix: b_u32_u16 q_u32_u16 r_u32_u16 3 n;
+		log 'u32 from u16 mix from 3: ' (Same_u32: a_u32_u16 b_u32_u16 64) '\n';
+		log 'u32 from u16 sum from 0: ' ((V_u32_u16_sum: q_u32_u16 0 n) is (S_u32_u16_sum: q_u32_u16 0 n)) '\n';
+		log 'u32 from u16 sum from 3: ' ((V_u32_u16_sum: q_u32_u16 3 n) is (S_u32_u16_sum: q_u32_u16 3 n)) '\n';
+		free q_u32_u16;
+		free r_u32_u16;
+		free a_u32_u16;
+		free b_u32_u16;
+	[end]
 }

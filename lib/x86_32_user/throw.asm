@@ -1,4 +1,4 @@
-; provides: phi_throw phi_fault_init phi_fault_entry
+; provides: phi_throw phi_fault_init phi_fault_entry phi_fault_in_c phi_throw_end
 ; requires: phi_print phi_exit phi_fault_register phi_stack_restore phi_thread_block phi_log_take phi_log_back
 ; init: phi_fault_init
 ;
@@ -30,6 +30,7 @@ PHI_THREAD_SELF   equ 0                 ; the block's own address
 PHI_THREAD_CATCH  equ 4                 ; the innermost catch, or 0
 PHI_THREAD_UNWIND equ 8                 ; the innermost running method with things to give back, or 0
 PHI_THREAD_ERROR  equ 12                ; the error being thrown (an Error)
+PHI_THREAD_C_CALL equ 1012              ; where the C function running now was called (its call instruction), or 0
 PHI_THREAD_HEAP   equ 1016              ; its own blocks of the heap (program_heap.phi's ThreadHeap), or 0
 PHI_THREAD_SPARE  equ 1020              ; the top of its spare stack, on Linux and Windows (system.asm's and threads.asm's)
 PHI_THREAD_SIZE   equ 1024
@@ -228,6 +229,34 @@ phi_fault_entry:
 .stack:   db 'the stack ran out: calls too deep', 0
 .refused: db 'memory that is not there was used, or the CPU refused an instruction', 0
 
+; the same in C code the program called (a Windows program's: system.asm's filter sends it here,
+; with ecx = the call instruction that went into C, ebx = the kind): C's state is not to be
+; trusted after it, so no catch carries on (as C# has it), and the error says the line of the call
+phi_fault_in_c:
+    mov edx, .c_refused
+    cmp ebx, ERROR_KIND_DIVIDE
+    jne .c_not_divide
+    mov edx, .c_divided
+.c_not_divide:
+    cmp ebx, ERROR_KIND_EMPTY
+    jne .c_not_empty
+    mov edx, .c_empty
+.c_not_empty:
+    cmp ebx, ERROR_KIND_STACK
+    jne .c_stopped
+    mov edx, .c_stack
+.c_stopped:
+    call phi_thread_block
+    mov dword [eax + PHI_THREAD_CATCH], 0   ; nothing carries on past C
+    mov dword [eax + PHI_THREAD_C_CALL], 0
+    mov eax, ecx
+    call phi_line_at
+    jmp phi_throw
+.c_divided: db 'division by zero in C code called', 0
+.c_empty:   db 'a null pointer was used in C code called', 0
+.c_stack:   db 'the stack ran out in C code called', 0
+.c_refused: db 'memory that is not there was used, or the CPU refused an instruction, in C code called', 0
+
 ; eax = an address in the program's code -> eax = the line it's on, esi = its file's name;
 ; 0 and 0 when it isn't PHI code (an asm block, the runtime) or isn't known (the program's
 ; phi_lines, which the code generator writes: a count, then each line's address, line and
@@ -262,3 +291,7 @@ phi_line_at:
     pop ecx
     pop ebx
     ret
+
+; where this file's code ends: a fault from phi_throw to here is in the throw itself (a
+; handler stops the program then, where sending it here again would only stop it again)
+phi_throw_end:

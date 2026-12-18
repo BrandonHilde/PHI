@@ -1,4 +1,4 @@
-; provides: phi_throw phi_fault_entry phi_line_at phi_index_error phi_text_error phi_main_thread phi_stack_restore phi_threads_many OS_ThreadHeap
+; provides: phi_throw phi_fault_entry phi_fault_in_c phi_throw_end phi_line_at phi_index_error phi_text_error phi_main_thread phi_stack_restore phi_threads_many OS_ThreadHeap
 ; requires: phi_print phi_exit phi_log_take phi_log_back
 ;
 ; Errors in macOS programs, as x86_64_linux/throw.asm has them: w0 = the line, x1 = the
@@ -225,6 +225,40 @@ phi_text_error:
 	mov w3, #9                  ; ErrorKind.TEXT
 	b phi_throw
 
+; The same in C code the program called (faults.s's handler sends it here, with w0 = the
+; kind, x1 = the call instruction that went into C, and x28 a block of the handler's own:
+; the stopped code's x28 was C's to use). C's state is not to be trusted after it, so no
+; catch carries on (as C# has it: a fault in native code isn't caught), and the error says
+; the line of the call.
+phi_fault_in_c:
+	mov w3, w0
+	adrp x2, Lthrow_c_refused@PAGE
+	add x2, x2, Lthrow_c_refused@PAGEOFF
+	cmp w3, #3
+	b.ne 1f
+	adrp x2, Lthrow_c_divided@PAGE
+	add x2, x2, Lthrow_c_divided@PAGEOFF
+1:	cmp w3, #4
+	b.ne 2f
+	adrp x2, Lthrow_c_empty@PAGE
+	add x2, x2, Lthrow_c_empty@PAGEOFF
+2:	cmp w3, #8
+	b.ne 3f
+	adrp x2, Lthrow_c_stack@PAGE
+	add x2, x2, Lthrow_c_stack@PAGEOFF
+3:	str xzr, [x28, #8]          ; nothing carries on past C
+	mov x0, x1
+	mov x19, x2
+	mov w20, w3
+	bl phi_line_at
+	mov x2, x19
+	mov w3, w20
+	b phi_throw
+
+; where this file's throwing code ends: a fault from phi_throw to here is in the throw itself
+; (the handler stops the program then, where sending it here again would only stop it again)
+phi_throw_end:
+
 	.section __TEXT,__const
 Lthrow_prefix:
 	.byte 13, 10, 80, 72, 73, 58, 32, 0          ; CR LF "PHI: "
@@ -242,6 +276,14 @@ Lthrow_stack:
 	.asciz "the stack ran out: calls too deep"
 Lthrow_refused:
 	.asciz "memory that is not there was used, or the CPU refused an instruction"
+Lthrow_c_divided:
+	.asciz "division by zero in C code called"
+Lthrow_c_empty:
+	.asciz "a null pointer was used in C code called"
+Lthrow_c_stack:
+	.asciz "the stack ran out in C code called"
+Lthrow_c_refused:
+	.asciz "memory that is not there was used, or the CPU refused an instruction, in C code called"
 Lthrow_index:
 	.asciz "index out of range"
 Lthrow_text:

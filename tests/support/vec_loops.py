@@ -20,7 +20,10 @@ def cases(t):
         c += [('div', 'q:i / r:i'), ('scale', 'q:i * k'), ('half', '-q:i * 0.5'), ('mixed', 'q:i * 0.5 + r:i / 3.0')]
     else:
         c += [('logic', '(q:i & r:i) ^ (r:i | 5)'), ('not', '~q:i + 1'), ('shl', 'q:i << 3'), ('shr', 'r:i >> 2'),
-              ('shr2', '(q:i >> 1) + (r:i << 1)')]
+              ('shr2', '(q:i >> 1) + (r:i << 1)'),
+              # (since 1.2.1: a count the loop doesn't change, taken below the shift's width as the
+              # CPU takes it; and in 32- and 64-bit lanes, >> of what's worked out, as rounding is)
+              ('shlby', 'q:i << s'), ('shrby', 'r:i >> s'), ('round', '(q:i + r:i + c) >> s'), ('round3', '(q:i - c) >> 3')]
         if BITS[t] == 64:
             c = [x for x in c if x[0] not in ('params', 'mix')]   # (no 64-bit multiply in lanes)
     return c
@@ -32,6 +35,7 @@ out = ["# Made by tests/support/vec_loops.py: loops the optimiser makes vector c
 want = []
 for t in KINDS:
     out.append(f"\tcall Kind_{t};")
+out.append("\tcall Widened;")
 out.append("\texit 0;")
 out.append("")
 
@@ -43,7 +47,7 @@ for t in KINDS:
     for name, expr in cases(t):
         for vec in (True, False):
             m = f"{'V' if vec else 'S'}_{t}_{name}"
-            out.append(f"\t[{m}: ptr<{t}> p: 0; ptr<{t}> q: 0; ptr<{t}> r: 0; int start: 0; int n: 0; {t} k: {one}; {t} c: {two};]")
+            out.append(f"\t[{m}: ptr<{t}> p: 0; ptr<{t}> q: 0; ptr<{t}> r: 0; int start: 0; int n: 0; {t} k: {one}; {t} c: {two}; int s: 2;]")
             out.append(f"\t\twhile int i: start; i < n; i++;")
             # (a sum of 8- or 16-bit numbers is an int: it's kept to the lane's width on purpose, as
             # lanes do, so the store says so)
@@ -154,6 +158,15 @@ for t in KINDS:
         out.append(f"\t\tcall S_{t}_{name}: b + sizeof {t} b r 0 n;")
         out.append(f"\t\tlog '{t} {name} overlapping: ' (Same_{t}: a b 64) '\\n';")
         want.append(f"{t} {name} overlapping: -1")
+        # a count's every kind: none, inside the width, at it and past it (taken below it), below 0
+        if name in ('shlby', 'shrby', 'round'):
+            for by in (0, 5, BITS[t] - 1, BITS[t], 33, 63, 64, 70, -1):
+                out.append(f"\t\tcall Fill_{t}: a 64 6;")
+                out.append(f"\t\tcall Fill_{t}: b 64 6;")
+                out.append(f"\t\tcall V_{t}_{name}: a q r 0 n {one} {two} {by};")
+                out.append(f"\t\tcall S_{t}_{name}: b q r 0 n {one} {two} {by};")
+                out.append(f"\t\tlog '{t} {name} by {by}: ' (Same_{t}: a b 64) '\\n';")
+                want.append(f"{t} {name} by {by}: -1")
     for size in (7, 9, 19):
         out.append(f"\t\tptr<{t}> mv{size}: (V_{t}_matrix: q r {size});")
         out.append(f"\t\tptr<{t}> ms{size}: (S_{t}_matrix: q r {size});")
@@ -171,6 +184,60 @@ for t in KINDS:
     out.append(f"\t\tfree b;")
     out.append(f"\t[end]")
     out.append("")
+# narrow elements read into 32-bit lanes (since 1.2.1), widened as PHI widens them: by their sign
+WIDE = [(t, w) for t in ('int', 'u32') for w in ('i8', 'u8', 'i16', 'u16')]
+for t, w in WIDE:
+    for name, expr in (('as', f'(q:i as {t}) * k + c'), ('mix', f'(q:i as {t}) + r:i * k')):
+        for vec in (True, False):
+            m = f"{'V' if vec else 'S'}_{t}_{w}_{name}"
+            out.append(f"\t[{m}: ptr<{t}> p: 0; ptr<{w}> q: 0; ptr<{t}> r: 0; int start: 0; int n: 0; {t} k: 3; {t} c: 2;]")
+            out.append(f"\t\twhile int i: start; i < n; i++;")
+            if vec:
+                out.append(f"\t\t\tp:i is {expr};")
+            else:
+                out.append(f"\t\t\tif true")
+                out.append(f"\t\t\t\tp:i is {expr};")
+                out.append(f"\t\t\t;;")
+            out.append(f"\t\t;;")
+            out.append(f"\t[end]")
+            out.append("")
+    for vec in (True, False):
+        m = f"{'V' if vec else 'S'}_{t}_{w}_sum"
+        out.append(f"\t[{m}: ptr<{w}> q: 0; int start: 0; int n: 0;]")
+        out.append(f"\t\t{t} total: 7;")
+        out.append(f"\t\twhile int i: start; i < n; i++;")
+        if vec:
+            out.append(f"\t\t\ttotal++ (q:i as {t});")
+        else:
+            out.append(f"\t\t\tif true")
+            out.append(f"\t\t\t\ttotal++ (q:i as {t});")
+            out.append(f"\t\t\t;;")
+        out.append(f"\t\t;;")
+        out.append(f"\t[end: total]")
+        out.append("")
+out.append("\t[Widened:]")
+out.append("\t\tint n: 37;")
+for t, w in WIDE:
+    out.append(f"\t\tptr<{w}> q_{t}_{w}: new {w}[400];")
+    out.append(f"\t\tptr<{t}> r_{t}_{w}: new {t}[400];")
+    out.append(f"\t\tptr<{t}> a_{t}_{w}: new {t}[64];")
+    out.append(f"\t\tptr<{t}> b_{t}_{w}: new {t}[64];")
+    out.append(f"\t\tcall Fill_{w}: q_{t}_{w} 400 1;")
+    out.append(f"\t\tcall Fill_{t}: r_{t}_{w} 400 2;")
+    for name in ('as', 'mix'):
+        for start in (0, 3):
+            out.append(f"\t\tcall Fill_{t}: a_{t}_{w} 64 3;")
+            out.append(f"\t\tcall Fill_{t}: b_{t}_{w} 64 3;")
+            out.append(f"\t\tcall V_{t}_{w}_{name}: a_{t}_{w} q_{t}_{w} r_{t}_{w} {start} n;")
+            out.append(f"\t\tcall S_{t}_{w}_{name}: b_{t}_{w} q_{t}_{w} r_{t}_{w} {start} n;")
+            out.append(f"\t\tlog '{t} from {w} {name} from {start}: ' (Same_{t}: a_{t}_{w} b_{t}_{w} 64) '\\n';")
+            want.append(f"{t} from {w} {name} from {start}: -1")
+    for start in (0, 3):
+        out.append(f"\t\tlog '{t} from {w} sum from {start}: ' ((V_{t}_{w}_sum: q_{t}_{w} {start} n) is (S_{t}_{w}_sum: q_{t}_{w} {start} n)) '\\n';")
+        want.append(f"{t} from {w} sum from {start}: 1")
+    for v in ('q', 'r', 'a', 'b'):
+        out.append(f"\t\tfree {v}_{t}_{w};")
+out.append("\t[end]")
 out.append("}")
 open(sys.argv[1], 'w').write('\n'.join(out) + '\n')
 open(sys.argv[2], 'w').write('\n'.join(want) + '\n')

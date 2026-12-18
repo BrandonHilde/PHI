@@ -196,7 +196,7 @@ namespace Phi.Compiler.CodeGen
                         NumberTextI => true,
                         AtomicI at => at.Bytes <= 4,
                         LoadI or StoreI => true,
-                        LoadIdxI li => li.Scale <= 8 || li.Kind == MemKind.V128,
+                        LoadIdxI li => li.Scale <= 8 || li.Kind is MemKind.V128 or MemKind.V32 or MemKind.V64,
                         StoreIdxI si => si.Scale <= 8 || si.Kind == MemKind.V128,
                         CallI c => !c.Routine && c.Result is CallResult.None or CallResult.Eax or CallResult.Rax or CallResult.St0 or CallResult.EdxEax
                                    && c.ArgKinds.All(k => k is not MemKind.V128),
@@ -1416,10 +1416,13 @@ namespace Phi.Compiler.CodeGen
                         VStore(vl.Dst, t);
                         break;
                     }
-                    case LoadIdxI { Kind: MemKind.V128 } vli:
+                    case LoadIdxI { Kind: MemKind.V128 or MemKind.V32 or MemKind.V64 } vli:
                     {
+                        // (movss and movsd from memory: the bits as they are, the rest of the
+                        // register zeros, in 32-bit code too)
                         string t = VTarget(vli.Dst);
-                        E($"movdqu {t}, {Address(vli.Base, vli.Index, vli.Scale)}");
+                        string load = vli.Kind switch { MemKind.V32 => "movss", MemKind.V64 => "movsd", _ => "movdqu" };
+                        E($"{load} {t}, {Address(vli.Base, vli.Index, vli.Scale)}");
                         VStore(vli.Dst, t);
                         break;
                     }
@@ -1475,6 +1478,16 @@ namespace Phi.Compiler.CodeGen
                         string op = fb.Op switch { FOp.Add => "addsd", FOp.Sub => "subsd", FOp.Mul => "mulsd", _ => "divsd" };
                         E($"{op} {t}, {F(fb.B)}");
                         FStore(fb.Dst, t);
+                        break;
+                    }
+                    case X87I { B: null, Rounding: >= 0 } round when !x32 && X8664V2:
+                    {
+                        // (x86-64-v2 has SSE4.1's roundsd: the same whole number, its rounding
+                        // the x87's control word's (0 nearest even, 1 down, 2 up, 3 toward zero),
+                        // with 8 to leave the inexact exception unraised, as frndint's is masked)
+                        string t = FTarget(round.Dst);
+                        E($"roundsd {t}, {F(round.A)}, {round.Rounding | 8}");
+                        FStore(round.Dst, t);
                         break;
                     }
                     case X87I x87:

@@ -1048,8 +1048,10 @@ namespace Phi.Compiler.Semantics
                 }
             }
 
+            HashSet<MethodSymbol> held = CalledHoldingALock(methods);
             foreach (var (m, runner) in runs)
             {
+                if (held.Contains(m)) continue;
                 List<Node> nodes = m.Decl.Body.SelectMany(SyntaxWalker.Nodes).ToList();
                 var guarded = new HashSet<Node>(nodes.OfType<LockedStmt>().SelectMany(l => l.Body.SelectMany(SyntaxWalker.Nodes)));
                 foreach (Node n in nodes)
@@ -1072,6 +1074,48 @@ namespace Phi.Compiler.Semantics
                         "write it in a locked block, or with atomic");
                 }
             }
+        }
+
+        /// <summary>
+        /// The methods that only ever run with a lock held: every call of one is inside a locked
+        /// block, or in a method that's one of these itself (since 1.2.1: before, a method that
+        /// wrote shared variables was warned about whatever its callers held, as the assessment of
+        /// PHI Media found). One whose address is taken may be called from anywhere, so it isn't;
+        /// nor is one nothing calls. Worked out from all of them held, taking away each with a
+        /// call that isn't, until none goes.
+        /// </summary>
+        HashSet<MethodSymbol> CalledHoldingALock(List<MethodSymbol> methods)
+        {
+            var sites = new Dictionary<MethodSymbol, List<(MethodSymbol? Caller, bool Locked)>>();
+            var anywhere = new HashSet<MethodSymbol>();
+            void Look(IEnumerable<Stmt> body, MethodSymbol? caller)
+            {
+                var nodes = body.SelectMany(SyntaxWalker.Nodes).ToList();
+                var locked = new HashSet<Node>(nodes.OfType<LockedStmt>().SelectMany(l => l.Body.SelectMany(SyntaxWalker.Nodes)));
+                foreach (Node n in nodes)
+                {
+                    if (n is AddrExpr { Method: MethodSymbol taken }) anywhere.Add(taken);
+                    object? callee = n switch { CallStmt c => c.Resolved, CallExpr c => c.Resolved, _ => null };
+                    if (callee is not MethodSymbol called) continue;
+                    if (!sites.TryGetValue(called, out var list)) sites[called] = list = new();
+                    list.Add((caller, locked.Contains(n)));
+                }
+            }
+            foreach (var cls in classScopes.Keys) Look(cls.Body, null);
+            foreach (MethodSymbol m in methods) Look(m.Decl.Body, m);
+
+            var held = new HashSet<MethodSymbol>(methods.Where(m => sites.ContainsKey(m) && !anywhere.Contains(m)));
+            for (bool changed = true; changed;)
+            {
+                changed = false;
+                foreach (MethodSymbol m in held.ToList())
+                    if (sites[m].Any(s => !s.Locked && (s.Caller == null || !held.Contains(s.Caller))))
+                    {
+                        held.Remove(m);
+                        changed = true;
+                    }
+            }
+            return held;
         }
 
         /// <summary>The class variable a write changes (whole, or a field of it), or null: a method's

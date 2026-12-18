@@ -2728,6 +2728,10 @@ namespace Phi.Compiler.CodeGen
             else EmitExpr(value);
         }
 
+        /// <summary>In a thread's block, where the C call running now was made (throw.asm's PHI_THREAD_C_CALL).</summary>
+        const int CCallSlot = 1000;
+        const int CCallSlot32 = 1012;
+
         void EmitOutsideCall(OutsideFunctionDecl f, List<Expr> arguments)
         {
             string label = OutsideLabel(f);
@@ -2761,6 +2765,8 @@ namespace Phi.Compiler.CodeGen
                 Emit("push r12");
                 Emit("push rsi");
                 Emit("push rdi");
+                // the C call running before this one (a callback's), put back after it
+                Emit($"push qword [{BlockSegment}:{CCallSlot}]");
                 for (int i = 0; i < n; i++)
                 {
                     PhiType t = TypeAt(i);
@@ -2799,7 +2805,12 @@ namespace Phi.Compiler.CodeGen
                     Emit($"mov [rsp + {8 * k}], rax");
                 }
                 foreach (var (_, move) in inRegister) Emit(move);
+                // where C is called from, for the line of a fault in it (system.asm's handler)
+                string site = NewLabel("c_call");
+                Emit($"lea r11, [rel {site}]");
+                Emit($"mov [{BlockSegment}:{CCallSlot}], r11");
                 Emit($"mov eax, {floats}");
+                Label(site);
                 Emit($"call [rel {label}]");
                 Emit("mov rsp, r12");
                 if (intoPlace)
@@ -2819,6 +2830,7 @@ namespace Phi.Compiler.CodeGen
                     }
                 }
                 if (n > 0) Emit($"add rsp, {8 * n}");
+                Emit($"pop qword [{BlockSegment}:{CCallSlot}]");
                 Emit("pop rdi");
                 Emit("pop rsi");
                 Emit("pop r12");
@@ -2842,7 +2854,10 @@ namespace Phi.Compiler.CodeGen
             {
                 // esi keeps where the stack was, so the call is right whether the function takes
                 // its values off (stdcall: Windows' own) or leaves them (cdecl: C libraries');
-                // a float comes back in st0 and a 64-bit number in edx:eax, as PHI has them
+                // a float comes back in st0 and a 64-bit number in edx:eax, as PHI has them.
+                // The C call running before this one (a callback's) is put back after it.
+                EmitLoadBlock("eax");
+                Emit($"push dword [eax + {CCallSlot32}]");
                 if (n > 0) Emit("push esi");
                 int bytes = 0;
                 for (int i = n - 1; i >= 0; i--)
@@ -2858,17 +2873,29 @@ namespace Phi.Compiler.CodeGen
                     bytes += 4;
                 }
                 if (n > 0) Emit($"lea esi, [esp + {bytes}]");
+                // where C is called from, for the line of a fault in it (system.asm's filter)
+                string site = NewLabel("c_call");
+                EmitLoadBlock("eax");
+                Emit($"mov dword [eax + {CCallSlot32}], {site}");
+                Label(site);
                 Emit($"call [{label}]");
                 if (n > 0)
                 {
                     Emit("mov esp, esi");
                     Emit("pop esi");
                 }
+                Emit("mov ecx, eax");
+                EmitLoadBlock("eax");
+                Emit($"pop dword [eax + {CCallSlot32}]");
+                Emit("mov eax, ecx");
                 Narrowed();
                 return;
             }
 
             Emit("push r12");
+            // the C call running before this one (a callback's), put back after it
+            EmitLoadBlock("eax");
+            Emit($"push qword [rax + {CCallSlot}]");
             for (int i = 0; i < n; i++)
             {
                 PhiType t = TypeAt(i);
@@ -2930,9 +2957,21 @@ namespace Phi.Compiler.CodeGen
                     Emit($"mov [rsp + {32 + 8 * (i - 4)}], rax");
                 }
             }
+            // where C is called from, for the line of a fault in it (system.asm's handler)
+            {
+                string site = NewLabel("c_call");
+                EmitLoadBlock("eax");
+                Emit($"lea r11, [rel {site}]");
+                Emit($"mov [rax + {CCallSlot}], r11");
+                Label(site);
+            }
             Emit($"call [rel {label}]");
             Emit("mov rsp, r12");
             if (n > 0) Emit($"add rsp, {8 * n}");
+            Emit("mov r10, rax");
+            EmitLoadBlock("eax");
+            Emit($"pop qword [rax + {CCallSlot}]");
+            Emit("mov rax, r10");
             Emit("pop r12");
             if (result.IsFloat)
             {

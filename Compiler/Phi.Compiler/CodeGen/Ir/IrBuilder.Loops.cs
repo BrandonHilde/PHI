@@ -112,6 +112,10 @@ namespace Phi.Compiler.CodeGen.Ir
             return null;
         }
 
+        /// <summary>An element read into wider lanes: 8- and 16-bit whole numbers into 32-bit ones, as PHI widens them (by their sign).</summary>
+        static bool Widens(PhiType element, PhiType lane) =>
+            lane.Kind is TypeKind.I32 or TypeKind.U32 && element.Kind is TypeKind.U8 or TypeKind.I8 or TypeKind.U16 or TypeKind.I16;
+
         static bool Mentions(Expr e, VariableSymbol v) => SyntaxWalker.Nodes(e).Any(n => n is NameExpr { Symbol: VariableSymbol named } && named == v);
 
         static string StatementKind(Stmt s) => s switch
@@ -160,9 +164,12 @@ namespace Phi.Compiler.CodeGen.Ir
         /// <summary>
         /// Whether value works out lane by lane to what it is a number at a time (stored as the
         /// lane's type): why not, or null. A part that doesn't change in the loop is worked out
-        /// once, as it is; the rest are elements, + - * &amp; | ^ ~ and -, &lt;&lt; by a number,
-        /// &gt;&gt; of an element by a number (after + its bits above the lane's would come in), /
-        /// of floats, and `as` the lane's own type.
+        /// once, as it is; the rest are elements (in 32-bit lanes, 8- and 16-bit ones too, widened
+        /// as PHI widens them), + - * &amp; | ^ ~ and -, &lt;&lt; and &gt;&gt; by a number written
+        /// in or one the loop doesn't change (taken as the CPU takes it, below the shift's width),
+        /// &gt;&gt; of an element, or in 32- and 64-bit lanes of anything worked out in the lane's
+        /// own type (in narrower lanes, the bits above the lane's that PHI's 32 bits keep would come
+        /// in), / of floats, and `as` the lane's own type.
         /// </summary>
         string? Lanes(Expr e, WhileStmt loop, VectorLoop v)
         {
@@ -173,7 +180,7 @@ namespace Phi.Compiler.CodeGen.Ir
             switch (e)
             {
                 case IndexExpr element:
-                    if (element.Type != lane) return $"it reads {element.Type}s into {lane}s";
+                    if (element.Type != lane && !Widens(element.Type, lane)) return $"it reads {element.Type}s into {lane}s";
                     return Element(element, loop, v.Counter, v, written: false);
                 case CastExpr cast when cast.Type == lane && !isFloat && !cast.Operand.Type.IsFloat:
                     return Lanes(cast.Operand, loop, v);
@@ -196,10 +203,16 @@ namespace Phi.Compiler.CodeGen.Ir
                         case BinaryOp.ShiftLeft or BinaryOp.ShiftRight when !isFloat:
                         {
                             long most = bits == 64 ? 64 : 32;
-                            if (ConstantFolder.Evaluate(b.Right) is not long by || by < 0 || by >= most)
-                                return "a shift isn't by a number written in";
-                            if (b.Op == BinaryOp.ShiftRight && b.Left is not IndexExpr)
-                                return ">> is of something worked out (its bits above a lane's would come in), not of an element";
+                            if (ConstantFolder.Evaluate(b.Right) is long by)
+                            {
+                                if (by < 0 || by >= most) return "a shift's count isn't below its width";
+                            }
+                            else if (!Invariant(b.Right, loop, v.Counter) || b.Right.Type.IsFloat || b.Right.Type.IsWide || b.Right.Type.IsPointer)
+                                return "a shift isn't by a number written in, or by a whole number the loop doesn't change";
+                            if (b.Op == BinaryOp.ShiftRight && b.Left is not IndexExpr && (bits < 32 || b.Left.Type.Kind != lane.Kind))
+                                return bits < 32
+                                    ? $">> is of something worked out in {lane}s (its bits above a lane's would come in), not of an element"
+                                    : $">> is of something worked out as {A(b.Left.Type)}, not as {A(lane)}";
                             return Lanes(b.Left, loop, v);
                         }
                         default:
@@ -332,11 +345,23 @@ namespace Phi.Compiler.CodeGen.Ir
 
             // what doesn't change, once: each part in every lane
             var splats = new Dictionary<Expr, VReg>();
+            var counts = new Dictionary<Expr, VReg>();
             PhiType work = lane;
             foreach (var (_, value) in v.Stores) Hoist(value);
             foreach (var (_, _, value) in v.Sums) Hoist(value);
             void Hoist(Expr e)
             {
+                if (e is BinaryExpr { Op: BinaryOp.ShiftLeft or BinaryOp.ShiftRight } shift && ConstantFolder.Evaluate(shift.Right) == null
+                    && !Invariant(e, loop, i))
+                {
+                    // a count the loop doesn't change: once, below the shift's width as the CPU
+                    // takes a count (a lane's shift by its width or more would leave 0)
+                    VReg count = fn.NewValue(false);
+                    Emit(new BinI { Op = BinOp.And, Dst = count, A = InReg(Value(shift.Right, PhiType.Int), false), B = Opnd.Const(size == 8 ? 63 : 31) });
+                    counts[shift] = count;
+                    Hoist(shift.Left);
+                    return;
+                }
                 if (Invariant(e, loop, i))
                 {
                     var made = new VecExpr { Type = PhiType.VecOf(work), Span = e.Span };
@@ -388,7 +413,27 @@ namespace Phi.Compiler.CodeGen.Ir
                     case IndexExpr element:
                     {
                         VReg loaded = fn.NewVec();
-                        Emit(new LoadIdxI { Dst = loaded, Base = bases[(VariableSymbol)((NameExpr)element.Target).Symbol!], Index = at64, Scale = size, Kind = MemKind.V128 });
+                        VReg from = bases[(VariableSymbol)((NameExpr)element.Target).Symbol!];
+                        int has = element.Type.ElementSize;
+                        if (has == size)
+                        {
+                            Emit(new LoadIdxI { Dst = loaded, Base = from, Index = at64, Scale = size, Kind = MemKind.V128 });
+                            return loaded;
+                        }
+                        // narrower elements, as many as the lanes: their bytes, then each widened
+                        // (twice for bytes), with its sign or without as PHI widens it
+                        Emit(new LoadIdxI { Dst = loaded, Base = from, Index = at64, Scale = has, Kind = has == 1 ? MemKind.V32 : MemKind.V64 });
+                        TypeKind kind = element.Type.Kind;
+                        bool signed = kind is TypeKind.I8 or TypeKind.I16;
+                        while (has < size)
+                        {
+                            VReg wider = fn.NewVec();
+                            Emit(new VecI { Op = VOp.Widen, Dst = wider, A = loaded, Lane = kind,
+                                            To = has == 1 ? (signed ? TypeKind.I16 : TypeKind.U16) : (signed ? TypeKind.I32 : TypeKind.U32) });
+                            loaded = wider;
+                            kind = has == 1 ? (signed ? TypeKind.I16 : TypeKind.U16) : (signed ? TypeKind.I32 : TypeKind.U32);
+                            has *= 2;
+                        }
                         return loaded;
                     }
                     case CastExpr cast:
@@ -397,8 +442,8 @@ namespace Phi.Compiler.CodeGen.Ir
                         return One(u.Op == UnaryOp.Negate ? VOp.Neg : VOp.Not, Lanes(u.Operand), null, default);
                     case BinaryExpr { Op: BinaryOp.ShiftLeft or BinaryOp.ShiftRight } shift:
                     {
-                        long by = ConstantFolder.Evaluate(shift.Right)!.Value;
-                        return One(shift.Op == BinaryOp.ShiftLeft ? VOp.Shl : VOp.Shr, Lanes(shift.Left), null, Opnd.Const(by));
+                        Opnd by = counts.TryGetValue(shift, out VReg? count) ? count : Opnd.Const(ConstantFolder.Evaluate(shift.Right)!.Value);
+                        return One(shift.Op == BinaryOp.ShiftLeft ? VOp.Shl : VOp.Shr, Lanes(shift.Left), null, by);
                     }
                     case BinaryExpr b:
                     {

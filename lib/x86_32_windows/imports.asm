@@ -25,6 +25,7 @@
     PHI_FUNCTION GetConsoleMode
     PHI_FUNCTION SetConsoleMode
     PHI_FUNCTION AddVectoredExceptionHandler
+    PHI_FUNCTION SetUnhandledExceptionFilter
     PHI_FUNCTION TlsAlloc
     PHI_FUNCTION TlsSetValue
 %endmacro

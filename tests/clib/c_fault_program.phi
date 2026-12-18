@@ -1,0 +1,24 @@
+# A fault in C code the program called (zlib reading through a null pointer): the program
+# stops, saying the line of the call into C, even inside a catch: C's state isn't to be
+# trusted after it, so nothing carries on (as in C#). Until 1.2.1 a macOS program went
+# round its fault handler for ever here, as the handler's throw used x28, which was C's; a
+# 64-bit Linux or Windows one went to the catch, past C's frames.
+use 'zlib1.dll' '/usr/lib/libz.1.dylib' 'libz.so.1' as Z;
+
+phi.CFaultProgram:Program
+{
+	log 'before\n';
+	int r: 0;
+	if call r is Uncompress throws err
+		log 'caught, which it is not to be: ' err.message '\n';
+	;;
+	log 'after, which it is not to be ' r '\n';
+	exit 0;
+
+	[Uncompress: : int]
+		ulng size: 100;
+		ptr<u8> nothing: 16 as ptr<u8>;
+		[end: (Z.uncompress: nothing addr size nothing 50)]
+}
+
+Z.uncompress: ptr<u8> target ptr<ulng> targetSize ptr<u8> source ulng sourceSize;

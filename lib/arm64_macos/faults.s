@@ -1,5 +1,5 @@
 ; provides: phi_fault_register
-; requires: phi_fault_entry phi_main_thread
+; requires: phi_fault_entry phi_main_thread phi_fault_in_c phi_throw phi_throw_end
 ; init: phi_fault_register
 ;
 ; A program the CPU stops (an empty object or a null pointer used, memory that isn't there,
@@ -100,6 +100,68 @@ Lfault_to_spare:
 	str x15, [x10, #264]
 	mov w13, #8                 ; ErrorKind.STACK
 Lfault_send:
+	; stopped in the throw itself: sending it there again would only stop it again
+	adrp x14, phi_throw@PAGE
+	add x14, x14, phi_throw@PAGEOFF
+	cmp x11, x14
+	b.lo 1f
+	adrp x14, phi_throw_end@PAGE
+	add x14, x14, phi_throw_end@PAGEOFF
+	cmp x11, x14
+	b.lo Lfault_again
+1:	; stopped outside the program's code (its __text: the program, its compiled libraries
+	; and the runtime) is in C it called when the way back to PHI code is through a call
+	; into C: its x28 is C's then, and throw.s's phi_fault_in_c says the call's line
+	adrp x16, "section$start$__TEXT$__text"@PAGE
+	add x16, x16, "section$start$__TEXT$__text"@PAGEOFF
+	adrp x17, "section$end$__TEXT$__text"@PAGE
+	add x17, x17, "section$end$__TEXT$__text"@PAGEOFF
+	cmp x11, x16
+	b.lo Lfault_outside
+	cmp x11, x17
+	b.lo Lfault_inside
+Lfault_outside:
+	ldr x15, [x10, #256]        ; lr: where a function that has called nothing yet goes back to
+	ldr x12, [x10, #248]        ; x29: the chain of frames (macOS's code always keeps one)
+	mov w8, #4096               ; (frames looked at, at most)
+Lfault_frame:
+	and x15, x15, #0x7FFFFFFFFFFF   ; (a system library's are signed in their top bits)
+	cmp x15, x16
+	b.lo Lfault_up
+	cmp x15, x17
+	b.hs Lfault_up
+	; back in PHI code: it went into C if the instruction before is a bl to outside it
+	ldur w9, [x15, #-4]
+	lsr w14, w9, #26
+	cmp w14, #0x25
+	b.ne Lfault_inside          ; (another call: PHI's own jump to nowhere, thrown as ever)
+	sbfx x14, x9, #0, #26
+	sub x9, x15, #4             ; the bl
+	add x14, x9, x14, lsl #2    ; where it went
+	cmp x14, x16
+	b.lo Lfault_c
+	cmp x14, x17
+	b.lo Lfault_inside
+Lfault_c:
+	adrp x14, phi_c_fault_block@PAGE
+	add x14, x14, phi_c_fault_block@PAGEOFF
+	str x14, [x10, #240]        ; x28: a block for the throw, with no catch in it
+	str x13, [x10, #16]         ; x0: the kind
+	str x9, [x10, #24]          ; x1: the call
+	adrp x14, phi_fault_in_c@PAGE
+	add x14, x14, phi_fault_in_c@PAGEOFF
+	str x14, [x10, #272]
+	ret
+Lfault_up:
+	cbz x12, Lfault_inside
+	tst x12, #7
+	b.ne Lfault_inside
+	subs w8, w8, #1
+	b.eq Lfault_inside
+	ldr x15, [x12, #8]
+	ldr x12, [x12]
+	b Lfault_frame
+Lfault_inside:
 	adrp x14, phi_fault_entry@PAGE
 	add x14, x14, phi_fault_entry@PAGEOFF
 	cmp x11, x14
@@ -109,7 +171,20 @@ Lfault_send:
 	str x14, [x10, #272]
 	ret
 Lfault_again:
+	mov w0, #1
+	adrp x1, Lfault_again_said@PAGE
+	add x1, x1, Lfault_again_said@PAGEOFF
+	mov x2, #(Lfault_again_end - Lfault_again_said)
+	bl _write
 	movn w0, #0
 	bl __exit
 
+	.section __TEXT,__const
+Lfault_again_said:
+	.byte 13, 10
+	.ascii "PHI: the program was stopped again while it stopped for an error"
+	.byte 13, 10
+Lfault_again_end:
+
+	.zerofill __DATA,__bss,phi_c_fault_block,1024,4
 	.zerofill __DATA,__bss,phi_fault_spare,65536,4

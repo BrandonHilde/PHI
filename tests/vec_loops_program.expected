@@ -42,6 +42,49 @@ i8 shr2 from 0: -1
 i8 shr2 from 3: -1
 i8 shr2 in place: -1
 i8 shr2 overlapping: -1
+i8 shlby from 0: -1
+i8 shlby from 3: -1
+i8 shlby in place: -1
+i8 shlby overlapping: -1
+i8 shlby by 0: -1
+i8 shlby by 5: -1
+i8 shlby by 7: -1
+i8 shlby by 8: -1
+i8 shlby by 33: -1
+i8 shlby by 63: -1
+i8 shlby by 64: -1
+i8 shlby by 70: -1
+i8 shlby by -1: -1
+i8 shrby from 0: -1
+i8 shrby from 3: -1
+i8 shrby in place: -1
+i8 shrby overlapping: -1
+i8 shrby by 0: -1
+i8 shrby by 5: -1
+i8 shrby by 7: -1
+i8 shrby by 8: -1
+i8 shrby by 33: -1
+i8 shrby by 63: -1
+i8 shrby by 64: -1
+i8 shrby by 70: -1
+i8 shrby by -1: -1
+i8 round from 0: -1
+i8 round from 3: -1
+i8 round in place: -1
+i8 round overlapping: -1
+i8 round by 0: -1
+i8 round by 5: -1
+i8 round by 7: -1
+i8 round by 8: -1
+i8 round by 33: -1
+i8 round by 63: -1
+i8 round by 64: -1
+i8 round by 70: -1
+i8 round by -1: -1
+i8 round3 from 0: -1
+i8 round3 from 3: -1
+i8 round3 in place: -1
+i8 round3 overlapping: -1
 i8 matrix 7: -1
 i8 matrix 9: -1
 i8 matrix 19: -1
@@ -95,6 +138,49 @@ u8 shr2 from 0: -1
 u8 shr2 from 3: -1
 u8 shr2 in place: -1
 u8 shr2 overlapping: -1
+u8 shlby from 0: -1
+u8 shlby from 3: -1
+u8 shlby in place: -1
+u8 shlby overlapping: -1
+u8 shlby by 0: -1
+u8 shlby by 5: -1
+u8 shlby by 7: -1
+u8 shlby by 8: -1
+u8 shlby by 33: -1
+u8 shlby by 63: -1
+u8 shlby by 64: -1
+u8 shlby by 70: -1
+u8 shlby by -1: -1
+u8 shrby from 0: -1
+u8 shrby from 3: -1
+u8 shrby in place: -1
+u8 shrby overlapping: -1
+u8 shrby by 0: -1
+u8 shrby by 5: -1
+u8 shrby by 7: -1
+u8 shrby by 8: -1
+u8 shrby by 33: -1
+u8 shrby by 63: -1
+u8 shrby by 64: -1
+u8 shrby by 70: -1
+u8 shrby by -1: -1
+u8 round from 0: -1
+u8 round from 3: -1
+u8 round in place: -1
+u8 round overlapping: -1
+u8 round by 0: -1
+u8 round by 5: -1
+u8 round by 7: -1
+u8 round by 8: -1
+u8 round by 33: -1
+u8 round by 63: -1
+u8 round by 64: -1
+u8 round by 70: -1
+u8 round by -1: -1
+u8 round3 from 0: -1
+u8 round3 from 3: -1
+u8 round3 in place: -1
+u8 round3 overlapping: -1
 u8 matrix 7: -1
 u8 matrix 9: -1
 u8 matrix 19: -1
@@ -148,6 +234,49 @@ i16 shr2 from 0: -1
 i16 shr2 from 3: -1
 i16 shr2 in place: -1
 i16 shr2 overlapping: -1
+i16 shlby from 0: -1
+i16 shlby from 3: -1
+i16 shlby in place: -1
+i16 shlby overlapping: -1
+i16 shlby by 0: -1
+i16 shlby by 5: -1
+i16 shlby by 15: -1
+i16 shlby by 16: -1
+i16 shlby by 33: -1
+i16 shlby by 63: -1
+i16 shlby by 64: -1
+i16 shlby by 70: -1
+i16 shlby by -1: -1
+i16 shrby from 0: -1
+i16 shrby from 3: -1
+i16 shrby in place: -1
+i16 shrby overlapping: -1
+i16 shrby by 0: -1
+i16 shrby by 5: -1
+i16 shrby by 15: -1
+i16 shrby by 16: -1
+i16 shrby by 33: -1
+i16 shrby by 63: -1
+i16 shrby by 64: -1
+i16 shrby by 70: -1
+i16 shrby by -1: -1
+i16 round from 0: -1
+i16 round from 3: -1
+i16 round in place: -1
+i16 round overlapping: -1
+i16 round by 0: -1
+i16 round by 5: -1
+i16 round by 15: -1
+i16 round by 16: -1
+i16 round by 33: -1
+i16 round by 63: -1
+i16 round by 64: -1
+i16 round by 70: -1
+i16 round by -1: -1
+i16 round3 from 0: -1
+i16 round3 from 3: -1
+i16 round3 in place: -1
+i16 round3 overlapping: -1
 i16 matrix 7: -1
 i16 matrix 9: -1
 i16 matrix 19: -1
@@ -201,6 +330,49 @@ u16 shr2 from 0: -1
 u16 shr2 from 3: -1
 u16 shr2 in place: -1
 u16 shr2 overlapping: -1
+u16 shlby from 0: -1
+u16 shlby from 3: -1
+u16 shlby in place: -1
+u16 shlby overlapping: -1
+u16 shlby by 0: -1
+u16 shlby by 5: -1
+u16 shlby by 15: -1
+u16 shlby by 16: -1
+u16 shlby by 33: -1
+u16 shlby by 63: -1
+u16 shlby by 64: -1
+u16 shlby by 70: -1
+u16 shlby by -1: -1
+u16 shrby from 0: -1
+u16 shrby from 3: -1
+u16 shrby in place: -1
+u16 shrby overlapping: -1
+u16 shrby by 0: -1
+u16 shrby by 5: -1
+u16 shrby by 15: -1
+u16 shrby by 16: -1
+u16 shrby by 33: -1
+u16 shrby by 63: -1
+u16 shrby by 64: -1
+u16 shrby by 70: -1
+u16 shrby by -1: -1
+u16 round from 0: -1
+u16 round from 3: -1
+u16 round in place: -1
+u16 round overlapping: -1
+u16 round by 0: -1
+u16 round by 5: -1
+u16 round by 15: -1
+u16 round by 16: -1
+u16 round by 33: -1
+u16 round by 63: -1
+u16 round by 64: -1
+u16 round by 70: -1
+u16 round by -1: -1
+u16 round3 from 0: -1
+u16 round3 from 3: -1
+u16 round3 in place: -1
+u16 round3 overlapping: -1
 u16 matrix 7: -1
 u16 matrix 9: -1
 u16 matrix 19: -1
@@ -254,6 +426,49 @@ int shr2 from 0: -1
 int shr2 from 3: -1
 int shr2 in place: -1
 int shr2 overlapping: -1
+int shlby from 0: -1
+int shlby from 3: -1
+int shlby in place: -1
+int shlby overlapping: -1
+int shlby by 0: -1
+int shlby by 5: -1
+int shlby by 31: -1
+int shlby by 32: -1
+int shlby by 33: -1
+int shlby by 63: -1
+int shlby by 64: -1
+int shlby by 70: -1
+int shlby by -1: -1
+int shrby from 0: -1
+int shrby from 3: -1
+int shrby in place: -1
+int shrby overlapping: -1
+int shrby by 0: -1
+int shrby by 5: -1
+int shrby by 31: -1
+int shrby by 32: -1
+int shrby by 33: -1
+int shrby by 63: -1
+int shrby by 64: -1
+int shrby by 70: -1
+int shrby by -1: -1
+int round from 0: -1
+int round from 3: -1
+int round in place: -1
+int round overlapping: -1
+int round by 0: -1
+int round by 5: -1
+int round by 31: -1
+int round by 32: -1
+int round by 33: -1
+int round by 63: -1
+int round by 64: -1
+int round by 70: -1
+int round by -1: -1
+int round3 from 0: -1
+int round3 from 3: -1
+int round3 in place: -1
+int round3 overlapping: -1
 int matrix 7: -1
 int matrix 9: -1
 int matrix 19: -1
@@ -307,6 +522,49 @@ u32 shr2 from 0: -1
 u32 shr2 from 3: -1
 u32 shr2 in place: -1
 u32 shr2 overlapping: -1
+u32 shlby from 0: -1
+u32 shlby from 3: -1
+u32 shlby in place: -1
+u32 shlby overlapping: -1
+u32 shlby by 0: -1
+u32 shlby by 5: -1
+u32 shlby by 31: -1
+u32 shlby by 32: -1
+u32 shlby by 33: -1
+u32 shlby by 63: -1
+u32 shlby by 64: -1
+u32 shlby by 70: -1
+u32 shlby by -1: -1
+u32 shrby from 0: -1
+u32 shrby from 3: -1
+u32 shrby in place: -1
+u32 shrby overlapping: -1
+u32 shrby by 0: -1
+u32 shrby by 5: -1
+u32 shrby by 31: -1
+u32 shrby by 32: -1
+u32 shrby by 33: -1
+u32 shrby by 63: -1
+u32 shrby by 64: -1
+u32 shrby by 70: -1
+u32 shrby by -1: -1
+u32 round from 0: -1
+u32 round from 3: -1
+u32 round in place: -1
+u32 round overlapping: -1
+u32 round by 0: -1
+u32 round by 5: -1
+u32 round by 31: -1
+u32 round by 32: -1
+u32 round by 33: -1
+u32 round by 63: -1
+u32 round by 64: -1
+u32 round by 70: -1
+u32 round by -1: -1
+u32 round3 from 0: -1
+u32 round3 from 3: -1
+u32 round3 in place: -1
+u32 round3 overlapping: -1
 u32 matrix 7: -1
 u32 matrix 9: -1
 u32 matrix 19: -1
@@ -352,6 +610,49 @@ i64 shr2 from 0: -1
 i64 shr2 from 3: -1
 i64 shr2 in place: -1
 i64 shr2 overlapping: -1
+i64 shlby from 0: -1
+i64 shlby from 3: -1
+i64 shlby in place: -1
+i64 shlby overlapping: -1
+i64 shlby by 0: -1
+i64 shlby by 5: -1
+i64 shlby by 63: -1
+i64 shlby by 64: -1
+i64 shlby by 33: -1
+i64 shlby by 63: -1
+i64 shlby by 64: -1
+i64 shlby by 70: -1
+i64 shlby by -1: -1
+i64 shrby from 0: -1
+i64 shrby from 3: -1
+i64 shrby in place: -1
+i64 shrby overlapping: -1
+i64 shrby by 0: -1
+i64 shrby by 5: -1
+i64 shrby by 63: -1
+i64 shrby by 64: -1
+i64 shrby by 33: -1
+i64 shrby by 63: -1
+i64 shrby by 64: -1
+i64 shrby by 70: -1
+i64 shrby by -1: -1
+i64 round from 0: -1
+i64 round from 3: -1
+i64 round in place: -1
+i64 round overlapping: -1
+i64 round by 0: -1
+i64 round by 5: -1
+i64 round by 63: -1
+i64 round by 64: -1
+i64 round by 33: -1
+i64 round by 63: -1
+i64 round by 64: -1
+i64 round by 70: -1
+i64 round by -1: -1
+i64 round3 from 0: -1
+i64 round3 from 3: -1
+i64 round3 in place: -1
+i64 round3 overlapping: -1
 i64 matrix 7: -1
 i64 matrix 9: -1
 i64 matrix 19: -1
@@ -395,6 +696,49 @@ u64 shr2 from 0: -1
 u64 shr2 from 3: -1
 u64 shr2 in place: -1
 u64 shr2 overlapping: -1
+u64 shlby from 0: -1
+u64 shlby from 3: -1
+u64 shlby in place: -1
+u64 shlby overlapping: -1
+u64 shlby by 0: -1
+u64 shlby by 5: -1
+u64 shlby by 63: -1
+u64 shlby by 64: -1
+u64 shlby by 33: -1
+u64 shlby by 63: -1
+u64 shlby by 64: -1
+u64 shlby by 70: -1
+u64 shlby by -1: -1
+u64 shrby from 0: -1
+u64 shrby from 3: -1
+u64 shrby in place: -1
+u64 shrby overlapping: -1
+u64 shrby by 0: -1
+u64 shrby by 5: -1
+u64 shrby by 63: -1
+u64 shrby by 64: -1
+u64 shrby by 33: -1
+u64 shrby by 63: -1
+u64 shrby by 64: -1
+u64 shrby by 70: -1
+u64 shrby by -1: -1
+u64 round from 0: -1
+u64 round from 3: -1
+u64 round in place: -1
+u64 round overlapping: -1
+u64 round by 0: -1
+u64 round by 5: -1
+u64 round by 63: -1
+u64 round by 64: -1
+u64 round by 33: -1
+u64 round by 63: -1
+u64 round by 64: -1
+u64 round by 70: -1
+u64 round by -1: -1
+u64 round3 from 0: -1
+u64 round3 from 3: -1
+u64 round3 in place: -1
+u64 round3 overlapping: -1
 u64 matrix 7: -1
 u64 matrix 9: -1
 u64 matrix 19: -1
@@ -488,3 +832,51 @@ f64 mixed overlapping: -1
 f64 matrix 7: -1
 f64 matrix 9: -1
 f64 matrix 19: -1
+int from i8 as from 0: -1
+int from i8 as from 3: -1
+int from i8 mix from 0: -1
+int from i8 mix from 3: -1
+int from i8 sum from 0: 1
+int from i8 sum from 3: 1
+int from u8 as from 0: -1
+int from u8 as from 3: -1
+int from u8 mix from 0: -1
+int from u8 mix from 3: -1
+int from u8 sum from 0: 1
+int from u8 sum from 3: 1
+int from i16 as from 0: -1
+int from i16 as from 3: -1
+int from i16 mix from 0: -1
+int from i16 mix from 3: -1
+int from i16 sum from 0: 1
+int from i16 sum from 3: 1
+int from u16 as from 0: -1
+int from u16 as from 3: -1
+int from u16 mix from 0: -1
+int from u16 mix from 3: -1
+int from u16 sum from 0: 1
+int from u16 sum from 3: 1
+u32 from i8 as from 0: -1
+u32 from i8 as from 3: -1
+u32 from i8 mix from 0: -1
+u32 from i8 mix from 3: -1
+u32 from i8 sum from 0: 1
+u32 from i8 sum from 3: 1
+u32 from u8 as from 0: -1
+u32 from u8 as from 3: -1
+u32 from u8 mix from 0: -1
+u32 from u8 mix from 3: -1
+u32 from u8 sum from 0: 1
+u32 from u8 sum from 3: 1
+u32 from i16 as from 0: -1
+u32 from i16 as from 3: -1
+u32 from i16 mix from 0: -1
+u32 from i16 mix from 3: -1
+u32 from i16 sum from 0: 1
+u32 from i16 sum from 3: 1
+u32 from u16 as from 0: -1
+u32 from u16 as from 3: -1
+u32 from u16 mix from 0: -1
+u32 from u16 mix from 3: -1
+u32 from u16 sum from 0: 1
+u32 from u16 sum from 3: 1

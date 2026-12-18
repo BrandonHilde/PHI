@@ -107,7 +107,7 @@ namespace Phi.Compiler.CodeGen.A64
             i => i is X87I { Instruction: "fsin" or "fcos" } or X87I { B: not null },
             // (each of these writes its result in its last instruction, every operand read by then)
             i => i is BinI or UnI or ExtendI or NarrowI or LeaI or SetCcI { Float: false } or FBinI or FNegI
-                 or LoadIdxI { Kind: not (MemKind.F64 or MemKind.F32 or MemKind.F16 or MemKind.V128) }
+                 or LoadIdxI { Kind: not (MemKind.F64 or MemKind.F32 or MemKind.F16 or MemKind.V128 or MemKind.V32 or MemKind.V64) }
                  || i is CopyI { Dst.Vec: false } c && (c.Src.Reg == null || c.Src.Reg.Wide == c.Dst.Wide),
             // (the emitter writes x4 and x5 only as it sets up a call of the library's; x0 to x3
             // are also the f16 routine's, and x6 to x9 its own in other places)
@@ -258,7 +258,7 @@ namespace Phi.Compiler.CodeGen.A64
             static int Size(MemKind k) => k switch
             {
                 MemKind.U8 or MemKind.S8 => 1, MemKind.U16 or MemKind.S16 or MemKind.F16 => 2,
-                MemKind.D32 or MemKind.F32 => 4, MemKind.Q64 or MemKind.F64 => 8, _ => 16,
+                MemKind.D32 or MemKind.F32 or MemKind.V32 => 4, MemKind.Q64 or MemKind.F64 or MemKind.V64 => 8, _ => 16,
             };
             foreach (Block b in fn.Blocks)
                 for (int k = 0; k < b.Instrs.Count; k++)
@@ -306,7 +306,7 @@ namespace Phi.Compiler.CodeGen.A64
                 }
                 foreach (VReg v in RegisterAllocator.Uses(b.End)) uses[v] = uses.GetValueOrDefault(v) + 1;
             }
-            static bool Whole(MemKind k) => k is not (MemKind.F64 or MemKind.F32 or MemKind.F16 or MemKind.V128);
+            static bool Whole(MemKind k) => k is not (MemKind.F64 or MemKind.F32 or MemKind.F16 or MemKind.V128 or MemKind.V32 or MemKind.V64);
             static bool Simple(Instr i) => i is BinI or UnI or ExtendI or NarrowI or LeaI or CopyI { Dst: { Float: false, Vec: false } }
                 or SetCcI { Float: false } || i is LoadIdxI l && Whole(l.Kind) || i is LoadI ld && Whole(ld.Kind);
             foreach (Block b in fn.Blocks)
@@ -341,6 +341,8 @@ namespace Phi.Compiler.CodeGen.A64
             !v.IsLocal && !v.IsParameter && !v.IsOutside && v.Unit == unit.Kind && !v.Decl.Volatile
             && !(reachedByAddress ??= X86Generator.ReachedByAddress(unit)).Contains(v);
 
+        static readonly int IrTrace = int.TryParse(Environment.GetEnvironmentVariable("PHI_IR_TRACE"), out int trace) ? trace : 0;
+
         /// <summary>One method, from the intermediate form; false (and an error) when it can't be.</summary>
         bool EmitMethod(MethodSymbol m, string what, bool hold = true)
         {
@@ -374,6 +376,14 @@ namespace Phi.Compiler.CodeGen.A64
                 regs = RegisterAllocator.Allocate(fn, target: Registers);
             }
             ThroughX0(fn, regs);
+            // what was done with each loop, and why not more (PHI_IR_TRACE, as x64's)
+            if (IrTrace > 0)
+            {
+                Console.Error.WriteLine($"ir: {m.Name} ({fn.Values.Count} values, {regs.SlotCount} in the frame)");
+                foreach (var (at, note) in fn.Notes)
+                    Console.Error.WriteLine($"ir: {m.Name}: {X86Generator.LoopNote(at != null ? file.GetLocation(at.Span.Start).Line : null, note)}");
+                if (IrTrace > 1) Console.Error.WriteLine(fn.Dump());
+            }
             code.AppendLine();
             code.AppendLine($"; ---- {what}");
             code.AppendLine("\t.p2align 2");

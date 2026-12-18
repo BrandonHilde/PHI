@@ -10,6 +10,13 @@ phi.IrFpu:Program
 	call Show: 3.7;
 	call Show: -0.0;
 	call Show: 1e300;
+	# (since 1.2.1 a 64-bit x86-64-v2 program rounds with SSE4.1's roundsd: halves, to even both
+	# ways, and a fraction below 0 whose ceiling is -0)
+	call Show: 0.5;
+	call Show: -0.5;
+	call Show: -0.4;
+	call Show: 3.5;
+	call Show: -1.5;
 	call Mod: 7.5 2.0;
 	call Mod: -7.5 2.0;
 	call Mod: 7.5 -2.0;

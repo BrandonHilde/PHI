@@ -1,5 +1,5 @@
 ; provides: phi_exit phi_fault_register phi_stack_restore phi_spare_stack phi_read_byte OS_ReadKey Bootloader_WaitForKeyPress phi_read_char OS_KeyAvailable OS_CurrentTask OS_Arguments OS_Grow OS_FreeMemory OS_TotalMemory OS_ClearScreen
-; requires: phi_flush phi_write_all phi_thread_block phi_main_thread
+; requires: phi_flush phi_write_all phi_thread_block phi_main_thread phi_throw phi_throw_end phi_fault_in_c
 ; init: phi_linux_start
 ;
 ; What a PHI OS program asks its kernel for, answered by 64-bit Linux system calls (the
@@ -316,6 +316,10 @@ phi_fault_register:
     call .handle
     mov edi, SIGSEGV
     call .handle
+    mov edi, SIGBUS
+    call .handle
+    mov edi, SIGILL
+    call .handle
     pop r9
     pop r8
     pop rsi
@@ -357,6 +361,9 @@ phi_fault_handler:
     mov eax, ERROR_DIVIDE
     cmp edi, SIGFPE
     je .send
+    mov eax, ERROR_ACCESS
+    cmp edi, SIGILL
+    je .send                            ; (an instruction refused: its address is no memory's)
     ; the stack has run out if the memory is just by the stack pointer. On the spare stack
     ; itself there's nowhere further to go.
     mov rcx, [rsi + 16]
@@ -386,18 +393,54 @@ phi_fault_handler:
     jae .send
     mov eax, ERROR_EMPTY
 .send:
+    ; stopped in the throw itself: sending it there again would only stop it again
+    mov rcx, [rdx + UCONTEXT_RIP]
+    lea r9, [rel phi_throw]
+    cmp rcx, r9
+    jb .not_throw
+    lea r9, [rel phi_throw_end]
+    cmp rcx, r9
+    jb .again
+.not_throw:
+    ; stopped outside the program's code, in C it called: the line of the call, and no
+    ; catch (throw.asm's phi_fault_in_c). With no C call running, it's PHI's own jump to
+    ; nowhere, thrown as ever.
+    lea r9, [rel section..text.start]
+    cmp rcx, r9
+    jb .outside
+    lea r9, [rel section..data.start]
+    cmp rcx, r9
+    jb .inside
+.outside:
+    mov r8, rax
+    call phi_thread_block
+    mov r9, [rax + THREAD_C_CALL]
+    mov rax, r8
+    test r9, r9
+    jz .inside
+    mov [rdx + UCONTEXT_RBX], rax
+    mov [rdx + UCONTEXT_RCX], r9
+    lea rcx, [rel phi_fault_in_c]
+    mov [rdx + UCONTEXT_RIP], rcx
+    ret
+.inside:
     mov rcx, [rel phi_fault_to]
-    cmp [rdx + UCONTEXT_RIP], rcx
-    je .again                           ; the entry itself was stopped: it would only be again
     mov [rdx + UCONTEXT_RBX], rax
     mov rax, [rdx + UCONTEXT_RIP]
     mov [rdx + UCONTEXT_RCX], rax       ; where it happened, for its line
     mov [rdx + UCONTEXT_RIP], rcx
     ret
 .again:
+    mov eax, 1                          ; write
+    mov edi, 1
+    lea rsi, [rel .again_said]
+    mov edx, .again_said_end - .again_said
+    syscall
     mov eax, SYS_EXIT_GROUP
     mov edi, -1
     syscall
+.again_said: db 13, 10, 'PHI: the program was stopped again while it stopped for an error', 13, 10
+.again_said_end:
 
 ; where a signal handler returns to: the registers back from the context, as it changed them
 phi_fault_return:
@@ -410,6 +453,9 @@ SYS_MMAP         equ 9
 SYS_SIGALTSTACK  equ 131
 SPARE_STACK      equ 16384
 THREAD_SPARE     equ 1016               ; throw.asm's PHI_THREAD_SPARE
+THREAD_C_CALL    equ 1000               ; throw.asm's PHI_THREAD_C_CALL
+SIGILL           equ 4
+SIGBUS           equ 7
 SIGFPE           equ 8
 SIGSEGV          equ 11
 SA_SIGINFO       equ 4

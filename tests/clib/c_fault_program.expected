@@ -1,0 +1,3 @@
+before
+
+PHI: a null pointer was used in C code called on line 21 in c_fault_program.phi

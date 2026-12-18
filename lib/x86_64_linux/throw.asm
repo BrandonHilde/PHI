@@ -1,4 +1,4 @@
-; provides: phi_throw phi_fault_init phi_fault_entry
+; provides: phi_throw phi_fault_init phi_fault_entry phi_fault_in_c phi_throw_end
 ; requires: phi_print phi_exit phi_fault_register phi_stack_restore phi_thread_block phi_log_take phi_log_back
 ; init: phi_fault_init
 ;
@@ -18,6 +18,7 @@ PHI_THREAD_SELF   equ 0                 ; the block's own address
 PHI_THREAD_CATCH  equ 8                 ; the innermost catch, or 0
 PHI_THREAD_UNWIND equ 16                ; the innermost running method with things to give back, or 0
 PHI_THREAD_ERROR  equ 24                ; the error being thrown (an Error)
+PHI_THREAD_C_CALL equ 1000              ; where the C function running now was called (its call instruction), or 0
 PHI_THREAD_HEAP   equ 1008              ; its own blocks of the heap (program_heap.phi's ThreadHeap), or 0
 PHI_THREAD_SPARE  equ 1016              ; the top of its spare stack (system.asm's and threads.asm's)
 PHI_THREAD_SIZE   equ 1024
@@ -212,6 +213,35 @@ phi_fault_entry:
 .stack:   db 'the stack ran out: calls too deep', 0
 .refused: db 'memory that is not there was used, or the CPU refused an instruction', 0
 
+; the same in C code the program called (system.asm's handler sends it here, with rcx = the
+; call instruction that went into C, ebx = the kind): C's state is not to be trusted after
+; it, so no catch carries on (as C# has it: a fault in native code isn't caught), and the
+; error says the line of the call
+phi_fault_in_c:
+    lea rdx, [rel .refused]
+    cmp ebx, ERROR_KIND_DIVIDE
+    jne .not_divide
+    lea rdx, [rel .divided]
+.not_divide:
+    cmp ebx, ERROR_KIND_EMPTY
+    jne .not_empty
+    lea rdx, [rel .empty]
+.not_empty:
+    cmp ebx, ERROR_KIND_STACK
+    jne .stopped
+    lea rdx, [rel .stack]
+.stopped:
+    call phi_thread_block
+    mov qword [rax + PHI_THREAD_CATCH], 0   ; nothing carries on past C
+    mov qword [rax + PHI_THREAD_C_CALL], 0
+    mov rax, rcx
+    call phi_line_at
+    jmp phi_throw
+.divided: db 'division by zero in C code called', 0
+.empty:   db 'a null pointer was used in C code called', 0
+.stack:   db 'the stack ran out in C code called', 0
+.refused: db 'memory that is not there was used, or the CPU refused an instruction, in C code called', 0
+
 ; rax = an address in the program's code -> eax = the line it's on, rsi = its file's name;
 ; 0 and 0 when it isn't PHI code (an asm block, the runtime) or isn't known (the program's
 ; phi_lines: a count, then each line's address, line and file, 8 bytes each)
@@ -245,3 +275,7 @@ phi_line_at:
     pop rcx
     pop rbx
     ret
+
+; where this file's code ends: a fault from phi_throw to here is in the throw itself (the
+; handler stops the program then, where sending it here again would only stop it again)
+phi_throw_end:

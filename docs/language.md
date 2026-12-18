@@ -1207,6 +1207,11 @@ else
   asm block or the runtime there's none, and the message is the text alone). Uncaught, a
   program prints the error and ends with -1, as for any error, whether or not it catches
   anything anywhere else.
+- **A fault in C code the program called isn't caught**: C's state after it (a lock it holds,
+  a structure half made) is nothing PHI can put right, so the program stops, as C# stops on one
+  in native code, and says the line of the call into C (`a null pointer was used in C code
+  called on line 21 in zip.phi`). In a 32-bit Windows program a C library's own exception
+  handlers have it first, and may handle it.
 - **The stack running out is caught too** (`ErrorKind.STACK`: `the stack ran out: calls too deep
   on line 12 in parser.phi`), usually a method that never stops calling itself. It works on
   any thread of a program, on Linux, Windows or PHI OS, and it can happen and be caught again
@@ -1475,7 +1480,12 @@ while int i: 0; i < n; i++;
 It's `while T i: start; i < n; i++;` (an `int` or `u32` of the method's own, `n` one the loop
 doesn't change), whose body sets `p:i` or `list:i` (a pointer the loop leaves as it is, or a
 class's array) from elements at `i`, numbers that don't change in the loop, `+ - * & | ^ ~`,
-`-`, `<<` by a number, `>>` of an element by a number, `/` of floats, and `as` its own type.
+`-`, `<<` and `>>` by a number written in or one the loop doesn't change (taken below the
+shift's width, as the CPU takes it in the loop as written), `>>` of an element, or in 32- and
+64-bit lanes of anything worked out in the lane's own type (`(a:i + 8) >> 4`; in narrower lanes
+PHI's 32 bits would keep bits above the lane's), `/` of floats, and `as` its own type. In
+32-bit lanes, 8- and 16-bit elements are read too, widened as PHI widens them (by their sign):
+`o:i is p:i * 3 + 1` with `p` a `ptr<u8>` and `o` a `ptr<int>`.
 The answer is the same either way: what's written is checked when it runs not to be anything
 read (unless it's the very same elements), and a class's array to hold the whole range,
 or the loop is done as written (so an index past its end is the error it always was, at the
@@ -2627,7 +2637,9 @@ log (Threads.Done: t);                     # whether it has finished, without wa
   a class variable, or a field of one, outside a `locked` block or an `atomic` step gets a
   warning: another thread may be reading or writing it at the same moment. An element of
   an array isn't warned about, since that's how each thread keeps a result of its own
-  (`sums:part is sum;`).
+  (`sums:part is sum;`), nor is a method whose every call is inside a `locked` block (or in
+  a method that's such a one itself): it always runs with a lock held. One that's also
+  called without the lock, or whose address is taken, is.
 
 **Threads in programs** (in progress, H5 in [Plan.md](../Plan.md)). A program has the
 same calls, from `user.threads`, on PHI OS, Linux, Windows and macOS:

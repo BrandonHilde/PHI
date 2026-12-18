@@ -597,6 +597,10 @@ namespace Phi.Compiler.Tests
         [InlineData("call Threads.Start: addr Work 0;\n[Work: int n: 0;]\n total++;\n[end]", "Threads.Start runs Work on another thread, which shares 'total'")]
         [InlineData("call Threads.Start: addr Work 0;\n[Work: int n: 0;]\n call Add: n;\n[end]\n[Add: int n: 0;]\n total is total + n;\n[end]", "Threads.Start runs Add on another thread, which shares 'total'")]
         [InlineData("call Cores.Run: addr Work;\n[Work: int n: 0;]\n where.x is n;\n[end]", "Cores.Run runs Work on another thread, which shares 'where'")]
+        // a method called with a lock held in one place and without it in another is warned about still,
+        // as is one whose address is taken (it may be called from anywhere)
+        [InlineData("call Threads.Start: addr Work 0;\n[Work: int n: 0;]\n locked guard\n  call Add: n;\n ;;\n call Add: 1;\n[end]\n[Add: int n: 0;]\n total is total + n;\n[end]", "Threads.Start runs Add on another thread, which shares 'total'")]
+        [InlineData("call Threads.Start: addr Work 0;\nmethod<int> f: addr Add;\n[Work: int n: 0;]\n locked guard\n  call Add: n;\n ;;\n[end]\n[Add: int n: 0;]\n total is total + n;\n[end]", "Threads.Start runs Add on another thread, which shares 'total'")]
         public void AThreadWritingASharedVariableWarns(string body, string message)
         {
             CompileResult result = Compile("struct.Point\n{\n int x;\n}\n" + ThreadKernel + body + "\n}\n");
@@ -618,6 +622,8 @@ namespace Phi.Compiler.Tests
         [Theory]
         [InlineData("int t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n atomic total++ n;\n locked guard\n  total is total + 1;\n ;;\n sums:n is n;\n int mine: n;\n mine++;\n[end]")]
         [InlineData("total++;\ncall Work: 1;\n[Work: int n: 0;]\n total++;\n[end]")]      // no thread runs it
+        // (since 1.2.1) a method only ever called with a lock held, or from one that is: as PHI Media's assessment asked
+        [InlineData("int t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n locked guard\n  call Add: n;\n ;;\n[end]\n[Add: int n: 0;]\n total is total + n;\n call More;\n[end]\n[More]\n total++;\n[end]")]
         public void AThreadsGuardedOrOwnWritesDontWarn(string body)
         {
             CompileResult result = Compile("struct.Point\n{\n int x;\n}\n" + ThreadKernel + body + "\n}\n");

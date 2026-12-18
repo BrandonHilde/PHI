@@ -118,10 +118,12 @@ namespace Phi.Compiler.CodeGen.A64
                         Mem("str", "q" + s[1..], b, off, 16);
                         return true;
                     }
-                    case LoadIdxI { Kind: MemKind.V128 } load:
+                    case LoadIdxI { Kind: MemKind.V128 or MemKind.V32 or MemKind.V64 } load:
                     {
+                        // (ldr s or d: the rest of the register zeros)
                         string t = VTarget(load.Dst);
-                        Access("ldr", "q" + t[1..], load.Base, load.Index, load.Scale, 16, load.IndexSigned);
+                        var (letter, size) = load.Kind switch { MemKind.V32 => ("s", 4), MemKind.V64 => ("d", 8), _ => ("q", 16) };
+                        Access("ldr", letter + t[1..], load.Base, load.Index, load.Scale, size, load.IndexSigned);
                         VPut(load.Dst, t);
                         return true;
                     }

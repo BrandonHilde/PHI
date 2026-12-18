@@ -78,7 +78,7 @@ namespace Phi.Compiler.CodeGen.Ir
         static bool SharesResult64(Instr i) => i is BinI or UnI or ExtendI or NarrowI or LeaI or FBinI or FNegI
             or SetCcI { Float: false }
             || i is CopyI { Dst.Vec: false } c && (c.Src.Reg == null || c.Src.Reg.Wide == c.Dst.Wide)
-            || i is LoadIdxI { Kind: not (MemKind.F64 or MemKind.F32 or MemKind.F16 or MemKind.V128) };
+            || i is LoadIdxI { Kind: not (MemKind.F64 or MemKind.F32 or MemKind.F16 or MemKind.V128 or MemKind.V32 or MemKind.V64) };
 
         public static RegisterAllocator Allocate(IrFunction fn, bool x32 = false, Target? target = null)
         {
