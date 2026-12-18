@@ -9,7 +9,8 @@
 ;
 ; Each thread's block in a 64-bit Linux program (throw.asm's PHI_THREAD_...: its catches
 ; and the error it throws), reached through fs, whose base Linux keeps for each thread
-; (arch_prctl), as a C library does for its own thread data.
+; (arch_prctl), as a C library does for its own thread data; and through gs too, which is
+; how a compiled library's code reaches it (in a program that loads C, gs alone: fs is C's).
 SYS_ARCH_PRCTL      equ 158
 ARCH_SET_FS         equ 0x1002
 ARCH_SET_GS         equ 0x1001
@@ -20,7 +21,7 @@ THREAD_BLOCK        equ 1024            ; throw.asm's PHI_THREAD_SIZE
 THREAD_HEAP         equ 1008            ; throw.asm's PHI_THREAD_HEAP
 
 ; rax = a block of PHI_THREAD_SIZE bytes: the running thread's from now on (no catches
-; yet), reached through fs; keeps the other registers
+; yet), reached through fs and gs (gs alone in a program that loads C); keeps the other registers
 phi_thread_setup:
     mov [rax], rax                      ; PHI_THREAD_SELF: its own address
     mov qword [rax + 8], 0              ; PHI_THREAD_CATCH
@@ -33,11 +34,12 @@ phi_thread_setup:
     push rdi
     push r11
     mov rsi, rax
-%ifdef PHI_DYNAMIC
-    mov edi, ARCH_SET_GS                ; (fs is the C library's, in a program that loads one)
-%else
-    mov edi, ARCH_SET_FS
+%ifndef PHI_DYNAMIC
+    mov edi, ARCH_SET_FS                ; (fs is the C library's, in a program that loads one)
+    mov eax, SYS_ARCH_PRCTL
+    syscall
 %endif
+    mov edi, ARCH_SET_GS                ; gs, where a compiled library's code looks for it
     mov eax, SYS_ARCH_PRCTL
     syscall
 %ifdef PHI_DYNAMIC

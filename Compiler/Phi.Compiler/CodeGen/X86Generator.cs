@@ -4258,10 +4258,13 @@ namespace Phi.Compiler.CodeGen
         /// threads on several cores catch errors of their own and the scheduler keeps each task's;
         /// in a program, in each thread's block (throw.asm), through gs (PHI OS, 32-bit Linux) or
         /// fs (64-bit Linux; gs in one that loads C libraries, where fs is the C library's own:
-        /// threads.asm). Windows keeps fs and gs for itself, so there the block's address is
-        /// in a TLS slot (null here).
+        /// threads.asm). A compiled library's code on 64-bit Linux uses gs, which every 64-bit
+        /// Linux program sets: its code is finished before anyone knows whether the program it
+        /// goes into loads C (with fs, its catches were lost in one that does). Windows keeps fs
+        /// and gs for itself, so there the block's address is in a TLS slot (null here).
         /// </summary>
-        string? BlockSegment => unit.Kind == UnitKind.Kernel || Host == Host.Linux64 && unit.OutsideFunctions.Count == 0 ? "fs"
+        string? BlockSegment => unit.Kind == UnitKind.Kernel
+            || Host == Host.Linux64 && unit.OutsideFunctions.Count == 0 && program.Library == null ? "fs"
             : Host.IsWindows() ? null : "gs";
         string BlockField(string field) => unit.Kind == UnitKind.Kernel ? $"PHI_CORE_{field}" : $"PHI_THREAD_{field}";
 

@@ -621,6 +621,7 @@ namespace Phi.Compiler.Semantics
                 m.ReturnType = PhiType.Chr;
                 if (result is StringExpr) m.Decl.Result = Convert(result, m.ReturnType, "the returned value");
             }
+            else if (result.Type.IsError) m.ReturnType = PhiType.Error;   // (said already: no more errors from its calls)
             else if (result.Type.IsString) m.ReturnType = PhiType.Str;
             else if (result.Type.IsPointer) m.ReturnType = result.Type; // a ptr<u8> result still prints as text
             else if (MovedPointer(result) is PhiType moved) m.ReturnType = moved; // [end: text + n] is still a ptr<u8>
@@ -2339,7 +2340,7 @@ namespace Phi.Compiler.Semantics
                     // (the intermediate form is what writes vector code: 64-bit programs, for now)
                     if (PhiType.AddressSize != 8 || scope != null && scope.Unit != UnitKind.Program)
                     {
-                        Error(t.Span, "vec is in 64-bit programs for now (--target linux64 or windows64)");
+                        Error(t.Span, "vec is in 64-bit programs for now (--target linux64, windows64 or macos)");
                         return PhiType.Error;
                     }
                     return PhiType.VecOf(lane);
@@ -3673,6 +3674,12 @@ namespace Phi.Compiler.Semantics
             }
 
             if (OnlyElsewhere(name) is string elsewhere) return elsewhere;
+            // a name without its class is found in another class only while one class has it
+            var having = classScopes.Where(c => c.Value.Unit == scope.Unit && c.Key != scope.Class && c.Value.Names.ContainsKey(head))
+                                    .Select(c => c.Key.Name).Distinct().Order(StringComparer.Ordinal).ToList();
+            if (!name.Contains('.') && having.Count > 1)
+                return $"'{name}' is in {having.Count} classes ({string.Join(", ", having)}), so it needs its class: write " +
+                       string.Join(" or ", having.Take(3).Select(c => $"{c}.{name}"));
             if (scope.Unit == UnitKind.Kernel) return $"unknown name '{name}'";
             bool inOtherUnit = classScopes.Values.Any(s => s.Unit == other && s.Names.ContainsKey(head));
             if (inOtherUnit)
@@ -5419,7 +5426,7 @@ namespace Phi.Compiler.Semantics
             // i64 or u64 too, so -1 never comes out of a u64 method as 18446744073709551615)
             return result == PhiType.Int || result == PhiType.U32 || result.IsWide && WholeNumber(result) || SmallWhole(result)
                 ? ConvertChecked(value, result, "the returned value")
-                : Convert(value, result.IsPointer || result.IsFloat || result.IsWide ? result : PhiType.Int, "the returned value");
+                : Convert(value, result.IsPointer || result.IsFloat || result.IsWide || result.IsVec ? result : PhiType.Int, "the returned value");
         }
 
         void BindCall(CallStmt call, Scope scope)
@@ -5998,7 +6005,8 @@ namespace Phi.Compiler.Semantics
                 default:
                     Error(calleeSpan, OnlyElsewhere(calleeName) ?? (calleeName.StartsWith("sys.")
                         ? $"there's no system call {calleeName} for {host.Name()}: declare it as {calleeName}: number  type name ...; in this system's module"
-                        : TakesTypes(calleeName, scope) ?? FloatLibraryElsewhere(calleeName, scope) ?? RefElsewhere(calleeName, scope) ?? $"unknown method '{calleeName}'"));
+                        : TakesTypes(calleeName, scope) ?? FloatLibraryElsewhere(calleeName, scope) ?? RefElsewhere(calleeName, scope)
+                          ?? MethodInSeveralClasses(calleeName, scope) ?? $"unknown method '{calleeName}'"));
                     return null;
             }
         }
@@ -6387,6 +6395,18 @@ namespace Phi.Compiler.Semantics
         {
             if (scope.Method == null) method.UsedOutsideMethods = true;
             else if (scope.Method != method) method.UsedBy.Add(scope.Method);
+        }
+
+        /// <summary>A plain method name that several classes have, which FindCallee can't choose between: what to write.</summary>
+        string? MethodInSeveralClasses(string name, Scope scope)
+        {
+            if (name.Contains('.')) return null;
+            var having = methodsByFullName.Where(p => p.Key.Item1 == scope.Unit && p.Key.Item2.EndsWith("." + name))
+                                          .Select(p => p.Key.Item2[..^(name.Length + 1)]).Distinct().Order(StringComparer.Ordinal).ToList();
+            return having.Count > 1
+                ? $"'{name}' is a method of {having.Count} classes ({string.Join(", ", having)}), so it needs its class: write " +
+                  string.Join(" or ", having.Take(3).Select(c => $"{c}.{name}"))
+                : null;
         }
 
         object? FindCallee(string name, Scope scope)
@@ -7097,6 +7117,8 @@ namespace Phi.Compiler.Semantics
             }
         }
 
+        IndexExpr? indexOuter;
+
         void BindIndex(IndexExpr index, Scope scope)
         {
             // if Ok: 3  reads as an element of Ok; it was meant as a call
@@ -7108,12 +7130,28 @@ namespace Phi.Compiler.Semantics
                 return;
             }
 
+            // (xc:best:0 is (xc:best):0; this one's outer index, if it's the target of one, for saying so)
+            IndexExpr? outer = indexOuter;
+            indexOuter = index.Target is IndexExpr ? index : null;
             BindExpr(index.Target, scope);
+            indexOuter = null;
             index.Target = Cells(index.Target, scope);   // table:r:c is a cell of the row table:r
             BindExpr(index.Index, scope);
             PhiType t = index.Target.Type;
 
             if (t.IsError || index.Index.Type.IsError) { index.Type = PhiType.Error; return; }
+
+            // an index that is itself something to index: xc:best:0 written for xc:(best:0)
+            PhiType it = index.Index.Type;
+            if (it.IsArray || it.IsString || it.IsPointer || it.IsVec)
+            {
+                string by = Written(index.Index);
+                Error(index.Index.Span, outer != null
+                    ? $"an index needs a number, but '{by}' is {A(it)}: a:b:c is (a:b):c, so to index with one of {by}'s elements, write {Written(index.Target)}:({by}:{SourceText(outer.Index).Trim()})"
+                    : $"an index needs a number, but '{by}' is {A(it)}; to index with one of its elements, write {Written(index.Target)}:({by}:N)");
+                index.Type = PhiType.Error;
+                return;
+            }
 
             index.Index = Convert(index.Index, PhiType.Int, "an index");
 
@@ -7141,7 +7179,7 @@ namespace Phi.Compiler.Semantics
             }
             else
             {
-                Error(index.Span, $"'{Describe(index.Target)}' is a {t}, which can't be indexed");
+                Error(index.Span, $"'{Describe(index.Target)}' is {A(t)}, which can't be indexed");
                 index.Type = PhiType.Error;
                 return;
             }
@@ -8055,7 +8093,7 @@ namespace Phi.Compiler.Semantics
                 if (e.Type.IsWide || e.Type.IsNumeric) return e;
                 if (e is StringExpr { Character: not null } wideChar)
                     return new NumberExpr { Value = wideChar.Character!.Value, Span = wideChar.Span, Type = PhiType.Int };
-                Error(e.Span, $"{what} needs a number, but this is a {e.Type}");
+                Error(e.Span, $"{what} needs a number, but this is {A(e.Type)}");
                 return e;
             }
             if (e.Type.IsWide && (target.IsNumeric || target.IsMethod))
@@ -8110,7 +8148,7 @@ namespace Phi.Compiler.Semantics
                     return new NumberExpr { Value = ch.Character!.Value, Span = ch.Span, Type = PhiType.Int };
                 }
 
-                Error(e.Span, $"{what} needs a number, but this is a {e.Type}");
+                Error(e.Span, $"{what} needs a number, but this is {A(e.Type)}");
                 return e;
             }
 

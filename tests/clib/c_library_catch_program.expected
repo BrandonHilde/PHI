@@ -1,0 +1,6 @@
+zlib 1: 1
+guarded: -1 negative
+guarded fine: 5
+divide: -2
+program caught: negative
+threads: -533 -533 -533 -533

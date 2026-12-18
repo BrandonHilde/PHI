@@ -56,7 +56,7 @@ namespace Phi.Compiler.Tests
         {
             string program = InMethod("vec<f32> v: 1.0;");
             foreach (Host host in new[] { Host.Linux, Host.Windows, Host.PhiOS })
-                Assert.Contains(Compile(program, host).Diagnostics, d => d.Message.Contains("vec is in 64-bit programs for now (--target linux64 or windows64)"));
+                Assert.Contains(Compile(program, host).Diagnostics, d => d.Message.Contains("vec is in 64-bit programs for now (--target linux64, windows64 or macos)"));
             Assert.True(Compile(program, Host.Linux64).Success, Errors(Compile(program, Host.Linux64)));
             Assert.True(Compile(program, Host.Windows64).Success, Errors(Compile(program, Host.Windows64)));
         }

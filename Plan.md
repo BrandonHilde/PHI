@@ -1839,6 +1839,31 @@ On ARM:
 Not done at all: a multiply and an add fused into one instruction (clang's way in mandelbrot),
 as it changes a float's last digits; PHI and C# keep them apart.
 
+## 1.2.1
+
+The user, 2026-12-17 ("Lets put it in 1.2.1"), after PHI Media's assessment of PHI
+(`PhiMediaPlayer/assessment.md`, written on the Linux PC 2026-12-13 to 16) was checked against
+1.2.0: its one bug, and the error messages that misled. Notes: [docs/releases/1.2.1.md](docs/releases/1.2.1.md).
+
+- [x] **A compiled library's catches on 64-bit Linux in a program that calls C.** Its code reached
+  the thread's block through `fs` (`X86Generator.BlockSegment` chose by the unit, and a library
+  calls no C), which such a program leaves to the C library, so every catch inside a `.philib`
+  was lost there. Library code on 64-bit Linux uses `gs` now and every 64-bit Linux program
+  sets it (`x86_64_linux/threads.asm`); `CompiledLibrary.AbiVersion` 1.4, so a 1.2.0 `.philib`
+  is refused with "build it again". Test `tests/clib/c_library_catch_program` (fails on 1.2.0).
+- [x] **Messages:** `xc:best:0` written for `xc:(best:0)` (it said `xc` was an int); a name or
+  method without its class that several classes have (it said "unknown name"); `[M: ... : vec<u8>]`
+  refused (`FitResult` made any declared type but a number, pointer or float an int); a failed
+  `[end: value]` cascading to "can't print a nothing" at its calls; vec in 32 bits naming macOS;
+  "a int" → "an int". Tests `index_name_errors`, `vec_program` (Doubled's header).
+
+What the assessment asked for that waits (some already here): a warning for a `u8` appended to
+a `str`, `OS.Arguments` as an array, a way to wait for a thread to be woken, lanes moved
+about in `vec` (interleave), the thread warnings knowing a caller's lock or quieted for a
+library, symbols and DWARF on Linux (H8), `NASMENV=-O1` by default, `use` paths (#10, the
+user's to raise). Wrong in it: PHI has methods that take types (it said there were no
+generics), and `ind` is in the reserved words' table.
+
 ## Later
 
 These come after the basics work:

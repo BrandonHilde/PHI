@@ -60,8 +60,8 @@ phi.VecProgram:Program
 	[Lane: vec<int> v: 0; int i: 0;]
 	[end: v:i]
 
-	# called through a method value too
-	[Doubled: vec<int> v: 0;]
+	# called through a method value too; its header says what it gives back (refused before 1.2.1)
+	[Doubled: vec<int> v: 0; : vec<int>]
 	[end: v + v]
 
 	[FillPast: int n: 0;]

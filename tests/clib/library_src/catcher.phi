@@ -1,0 +1,34 @@
+# A library that throws and catches inside itself, for c_library_catch_program: compiled to a
+# .philib, in a program that calls C.
+phi.Catcher:Library
+{
+	str error: [80];
+	int zero: 0;
+
+	[Check: int x: 0;]
+		if x < 0
+			throw 'negative';
+		;;
+	[end: x]
+
+	# its own throw, caught by itself
+	[Guarded: int x: 0;]
+		int got: 0;
+		if call got is Check: x throws err
+			error is err.text;
+			return -1;
+		;;
+	[end: got]
+
+	# the CPU's error (a division by zero), caught by itself
+	[Divide: int x: 0;]
+		int got: 0;
+		if call got is Over: x throws err
+			error is err.text;
+			return -2;
+		;;
+	[end: got]
+
+	[Over: int x: 0;]
+	[end: x / zero]
+}

@@ -1,0 +1,43 @@
+# library: library_src/catcher.phi
+# A compiled library catching its own errors in a program that calls C: on 64-bit Linux a
+# .philib reached its catches through fs, which a program that loads C leaves to the C library,
+# so they were lost and the program stopped (PHI 1.2.0; found building PHI Media). Its own
+# throw, the CPU's error, a throw the program catches from it, and the same on threads.
+use 'zlib1.dll' '/usr/lib/libz.1.dylib' 'libz.so.1' as Z;
+use catcher;
+use user.threads;
+
+phi.CLibraryCatchProgram:Program
+{
+	int answers[4];
+
+	ptr<u8> version: (Z.zlibVersion);
+	log 'zlib 1: ' (version:0 is 49) '\n';
+	log 'guarded: ' (Catcher.Guarded: -5) ' ' Catcher.error '\n';
+	log 'guarded fine: ' (Catcher.Guarded: 5) '\n';
+	log 'divide: ' (Catcher.Divide: 3) '\n';
+	int got: 0;
+	if call got is Catcher.Check: -1 throws err
+		log 'program caught: ' err.text '\n';
+	;;
+
+	int threads[4];
+	while int p: 0; p < 4; p++;
+		threads:p is (Threads.Start: addr Work p);
+	;;
+	while int p: 0; p < 4; p++;
+		call Threads.Wait: threads:p;
+	;;
+	log 'threads: ' answers:0 ' ' answers:1 ' ' answers:2 ' ' answers:3 '\n';
+	exit 0;
+
+	[Work: int part: 0;]
+		int sum: 0;
+		while int i: 0; i < 200; i++;
+			sum++ (Catcher.Guarded: 0 - (i % 3)) + (Catcher.Divide: i);
+		;;
+		answers:part is sum;
+	[end]
+}
+
+Z.zlibVersion: : ptr<u8>;

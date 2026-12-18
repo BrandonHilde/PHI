@@ -1,0 +1,30 @@
+# Errors whose messages say how to write it (1.2.1, from building PHI Media): an index that is
+# itself an array, as a:b:c is (a:b):c; a name or a method without its class that two other
+# classes have; nothing more said of a method whose [end: value] is already an error.
+phi.Tables:Library
+{
+	const int NONE: 7;
+	[Twice: int x: 0;]
+	[end: x * 2]
+}
+
+phi.Other:Library
+{
+	const int NONE: 9;
+	[Twice: int x: 0;]
+	[end: x * 3]
+}
+
+phi.IndexNameErrors:Kernel
+{
+	int best[2];
+	int xc[4];
+	str s: 'ab';
+	log xc:best:0 '\n';
+	int r: xc:best;
+	int q: xc:s:1;
+	log (Get) ' ' (Twice: 2) '\n';
+
+	[Get:]
+	[end: NONE]
+}

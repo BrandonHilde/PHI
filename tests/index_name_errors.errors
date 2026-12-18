@@ -1,0 +1,5 @@
+23:9: error: an index needs a number, but 'best' is an int array: a:b:c is (a:b):c, so to index with one of best's elements, write xc:(best:0)
+24:12: error: an index needs a number, but 'best' is an int array; to index with one of its elements, write xc:(best:N)
+25:12: error: an index needs a number, but 's' is a str: a:b:c is (a:b):c, so to index with one of s's elements, write xc:(s:1)
+26:17: error: 'Twice' is a method of 2 classes (Other, Tables), so it needs its class: write Other.Twice or Tables.Twice
+29:8: error: 'NONE' is in 2 classes (Other, Tables), so it needs its class: write Other.NONE or Tables.NONE
