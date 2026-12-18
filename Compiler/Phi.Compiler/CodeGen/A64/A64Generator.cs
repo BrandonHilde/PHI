@@ -206,7 +206,8 @@ namespace Phi.Compiler.CodeGen.A64
             output.AppendLine("phi_halt:");
             output.AppendLine("\tmov w0, #0");
             output.AppendLine("\tb phi_exit");
-            output.Append(code);
+            // (a barrier after a read of a class variable nothing writes goes: A64Generator.Order.cs)
+            output.Append(Ordered ? DropOrders(code.ToString()) : code.ToString());
             output.AppendLine("Lphi_line_end:");
             foreach (LibraryFile lib in library)
             {
@@ -355,6 +356,13 @@ namespace Phi.Compiler.CodeGen.A64
             }
             Inline(fn, m);
             IrPeephole.Run(fn, foldOffsets: true, optimise: true, reuseLoads: !program.Volatiles, hoistMost: 6);
+            // (an index check the form shows can't fail, with the methods put in: left out, as x64's;
+            // then what only the checks read, an index made 64 bits or a big limit given a value)
+            if (IrRanges.Run(fn) is > 0 and int proved)
+            {
+                IrPeephole.RemoveDead(fn);
+                if (IrTrace > 0) Console.Error.WriteLine($"ir: {m.Name}: {proved} index check{(proved == 1 ? "" : "s")} can't fail, and {(proved == 1 ? "isn't" : "aren't")} made");
+            }
             // (a when's dispatch written again where each case jumps back to it; a loop's test not,
             // which measured slower on an M1)
             IrTails.Run(fn, tests: false);

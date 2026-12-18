@@ -1,8 +1,8 @@
 namespace Phi.Compiler.CodeGen.Ir
 {
     /// <summary>
-    /// An index check left out where the form shows it can't fail (x64, after small methods are
-    /// put in where they're called): every value an index can have is worked out, and a check
+    /// An index check left out where the form shows it can't fail (64-bit code, x64's and ARM's,
+    /// after small methods are put in where they're called): every value an index can have is worked out, and a check
     /// whose index is always inside its limit goes. As the binder's IndexExpr.Proved, which sees
     /// one expression: this sees a variable given an index worked out a line before (int pos:
     /// i * SIZE), a method's parameter once the method is put in (Put16's pos, the caller's
@@ -46,7 +46,7 @@ namespace Phi.Compiler.CodeGen.Ir
         public static int Run(IrFunction fn)
         {
             if (!IrOptions.On("ranges")) return 0;
-            if (!fn.Blocks.Any(b => b.Instrs.Any(i => i is CheckI { LimitValue: null }))) return 0;
+            if (!fn.Blocks.Any(b => b.Instrs.Any(i => i is CheckI))) return 0;
             // (an assembly block may write a variable of the method's where it is in the frame, which the form doesn't show)
             if (fn.Blocks.Any(b => b.Instrs.Any(i => i is RawCallI))) return 0;
             return new Pass(fn).Run();
@@ -189,8 +189,8 @@ namespace Phi.Compiler.CodeGen.Ir
 
                 foreach (Instr i in b.Instrs)
                 {
-                    if (leave != null && i is CheckI { LimitValue: null } check && Of(check.Index, now) is { None: false } index
-                        && index.Lo >= 0 && index.Hi < check.Limit)
+                    if (leave != null && i is CheckI check && Of(check.Index, now) is { None: false } index
+                        && index.Lo >= 0 && index.Hi < Limit(check, now))
                         leave.Add(i);
                     if (RegisterAllocator.Def(i) is not VReg d || !Whole(d)) continue;
                     Range gives = Gives(i, now).And(Range.All(d.Wide));
@@ -248,6 +248,15 @@ namespace Phi.Compiler.CodeGen.Ir
             }
 
             Range Of(Opnd o, Range[] now, bool wide) => o.IsImm ? Number(o.Imm, wide) : Of(o.Reg!, now);
+
+            /// <summary>
+            /// The least a check's limit can be: its number, or what its value always is at least (ARM's
+            /// limits step gives a big number to a value once, which its checks read; a length that's
+            /// read from memory could be anything, so none of its checks go).
+            /// </summary>
+            long Limit(CheckI check, Range[] now) =>
+                check.LimitValue is not VReg value ? check.Limit
+                : Of(value, now) is { None: false, Lo: >= 0 } limit ? limit.Lo : long.MinValue;
 
             /// <summary>What a test of a variable against b leaves it, on the way it goes when the test holds (or doesn't): the variable is within this there.</summary>
             static Range Leaves(Cond cond, Range b, bool holds, bool wide)

@@ -1888,15 +1888,36 @@ The user, 2026-12-17 ("All bug fixes etc go in 1.2.1"), after a second pass over
   `ImgReader`, medialib's decoders' own errors, `MdAvif` one picture at a time. PHI Media's build
   went from 73 library warnings to 2 (both right: its loader uses `Img.error`).
 
-Found and not changed, for the user to decide: **plain reads and writes on ARM aren't ordered**.
-The memory model in docs/language.md promises "each thread's writes are seen by the others in
-the order it made them", and that a plain read of a flag set with `atomic` shows what was written
-before it; it says "today every system PHI runs on is x86", which macOS isn't. The ARM generator's
-`atomic` and lock handover use ordered instructions (`swpal`, `casal`, `stlr`), but a class
-variable's plain `ldr`/`str` are unordered on Apple's CPUs. Either the ARM generator orders them
-(`ldar`/`stlr` for class variables: a cost on every one), or the promise is C#'s (only `atomic`,
-`locked` and `volatile` order; a flag is read with `atomic` too, which wants a plain atomic read).
-Also not changed: ARM doesn't run `IrRanges` (the index checks x64 proves away are all made);
+- [x] **ARM's reads and writes of class memory are ordered** (the user, 2026-12-18: "Start on 2
+  and 3. We will add those to 1.2.1"). The memory model promises each thread's writes are seen
+  in order, and a flag set with `atomic` and read plainly says a record is ready; ARM's plain
+  `ldr`/`str` don't. A litmus test on the M2 (one thread `data:i` then `flag:i`, the other waits
+  for `flag:i` and reads `data:i`) saw it out of order in every run: 1 to 24 in 819,200 with a
+  plain flag, 38 to 234 with an atomic one. Decided: keep the promise (a program right on x86 is
+  right on ARM), for a class's memory, where flags are (every `atomic` in PHI's library, the Code
+  Library and PHI OS is on a class variable), in a program that may have another thread
+  (OS.ThreadCreate anywhere in it, C that may call back, a compiled library): a read is `ldr`
+  then `dmb ishld`, a write `stlur` (FEAT_LRCPC2, every Apple CPU), a vec's write `dmb ish`
+  first; `A64Generator.Order.cs`. A program with one thread is as it was. Measured: `ldapur`
+  for reads, tried first, made the benchmarks 1.21 times slower all told (interp 2.4, whose
+  stack through `sp` was taken for class memory, crc 1.29: `ldapr` is ~4 times `ldr` where the
+  next read depends on it, an M2's; `ldr` + `dmb ishld` costs nothing there), and what a
+  pointer reaches stays plain (as C#'s), ordered by the class variables round it; docs/language.md
+  says so, and that a flag in an object is tested with `atomic ... when`. After: 0 in 20 runs.
+  Tests `tests/memory_order_program` (fails built by 1.2.0 on the Mac), `OrderTests`. A read of
+  a class variable no method writes or takes the address of (a literal table) loses its barrier
+  once the whole program is written (`DropOrders`; each method notes what it writes,
+  `NoteWrites`); a compiled library keeps them all. medialib on four threads (vbench `nt4`, best
+  of 3, checksums the same): AV1 720p/1080p 0.98/0.99, HEVC 1080p 0.98, H.264 1080p 1.045 (its
+  `MdH264Fast.fast_ready` and hook variables read for each block). bench/ (one thread each):
+  the same code but where ARM's `IrRanges` takes checks out, the same times (0.99 to 1.00).
+- [x] **ARM runs `IrRanges`:** after the peephole, as x64; a check whose limit ARM's `limits`
+  step gave a value (a big number) is read as that number, and what only the checks read goes
+  (`RemoveDead`). `RangesTests` runs its cases on ARM too. A check whose limit is a value that's
+  always one number is read as that number on x64 too: one x64 listing of 160 changed
+  (`same_place_program`'s copy of one fixed array into another, both counts known).
+
+Also not changed:
 `Float.Sqrt` on x86 is the x87's `fsqrt` at the system's precision (64 bits on Linux, where it's
 then rounded to 53, twice in all; 53 on 64-bit Windows), where ARM's and SSE's `sqrtsd` round
 once: whether any number comes out different isn't tested; `crypto.aes` keeps its round keys in the class (one key at a time).

@@ -2722,7 +2722,7 @@ locked counter_lock
 
 **What threads see of each other's writes** (PHI's memory model). The same on PHI OS,
 Linux, Windows and macOS, in kernels and programs, 32 and 64 bits, on x86 and on ARM (whose
-CPU orders less by itself: there `locked`, `atomic` and `volatile` are what make it so):
+CPU orders less by itself: there the instructions PHI writes do it, as the last part says):
 
 - **A `locked` block sees everything the last thread to hold its lock wrote** before it
   gave the lock back, in that block or before it. Data that's only ever changed inside
@@ -2738,19 +2738,35 @@ CPU orders less by itself: there `locked`, `atomic` and `volatile` are what make
   it's aligned, which every class variable, method variable, field and element is (a
   struct's [layout](#structs) puts each field on a multiple of its size), and memory a
   program arranges itself through a pointer is when the pointer is. Each thread's writes are seen by
-  the others in the order it made them. But a thread
+  the others in the order it made them, and its reads happen in the order it made them (a read of
+  a flag, then of what the flag says is ready, sees what was written before the flag). But a thread
   can read a variable before its own earlier write to another one is seen, and nothing
   stops two threads' read-change-write steps (`total++`) from losing one: that's what
   `atomic` and `locked` are for, and what the compiler warns about in code a thread runs.
   Class variables are always read from memory, so a loop that waits for one to change
   sees the change; a method's own variables are its thread's alone.
+- **Memory reached through a pointer** (an object, `new`'s memory, what `Threads.StartWith`
+  hands over) is ordered by the class variables round it: what a thread writes there before
+  it writes a class variable is seen by a thread that has read that variable's new value, so a
+  record on the heap with a class variable that says it's ready is seen whole. Two plain reads,
+  or two writes, of such memory alone aren't ordered with each other on ARM (nor in C#): a flag
+  kept in an object is set with `atomic` and tested with `atomic ... when` (`if atomic
+  job.done is 1 when 1`), or guarded by a lock.
 - **Wider values** (`i64`, `u64` in 32-bit code, floats, structs, text) can be seen half
   written by a plain read while another thread writes them: guard them with a lock.
 - `volatile` is for memory a device changes, not for threads: it doesn't order anything.
 
-These are the promises to rely on: today every system PHI runs on is x86, whose own rules
-give at least this much, and a later system with weaker ones (ARM) will keep these by
-putting what's needed into `atomic`, `locked` and lock handover.
+These are the promises to rely on, on every system. x86's own rules give them. On ARM (macOS
+on Apple's CPUs) `atomic` steps and lock handover are ordered instructions (`swpal`, `casal`,
+`ldaddal`, `stlr`), and in a program that may have another thread (one that starts threads,
+that C may call back, or a compiled library) a read of a class's memory is followed by
+`dmb ishld` (what's read or written after it waits for it) and a write is `stlur` (what was
+read or written before it is seen first); a vec's 16 bytes, which have no ordered write, have
+`dmb ish` before one. A program with one thread can't see an order, and its reads and writes
+are plain; so are a program's reads of a class variable nothing in it writes or takes the
+address of (a table written in as its data). `tests/memory_order_program` checks it with two threads: before 1.2.1, ARM's reads
+and writes were plain, and an M2 saw a flag's new value with the data written before it still
+old, in every run.
 
 ## The network (32-bit kernels)
 

@@ -345,7 +345,7 @@ namespace Phi.Compiler.CodeGen.Ir
         /// What works out a value nothing reads goes, when working it out does nothing else: not
         /// a division (which stops on 0), a call, a store, a check, or a read through a pointer.
         /// </summary>
-        static void RemoveDead(IrFunction fn)
+        internal static void RemoveDead(IrFunction fn)
         {
             for (bool removed = true; removed;)
             {

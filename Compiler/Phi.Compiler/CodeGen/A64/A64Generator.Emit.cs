@@ -96,6 +96,8 @@ namespace Phi.Compiler.CodeGen.A64
 
             public void Emit()
             {
+                // (what this method may change, for the barriers a whole program can do without: DropOrders)
+                if (g.Ordered) NoteWrites();
                 // a method that may return at once, with neither its first block nor the one that
                 // returns touching a kept register: they're saved where the rest begins, and
                 // the block that returns has none to put back
@@ -691,15 +693,24 @@ namespace Phi.Compiler.CodeGen.A64
                         {
                             E($"adrp x16, {at}@PAGE");
                             Load(l.Dst, l.Kind, (op, r, _) => E($"{op} {r}, [x16, {at}@PAGEOFF]"));
-                            break;
                         }
-                        var (b, off) = Place(l.Place);
-                        Load(l.Dst, l.Kind, b, off);
+                        else
+                        {
+                            var (b, off) = Place(l.Place);
+                            Load(l.Dst, l.Kind, b, off);
+                        }
+                        // (a class's memory: in order, A64Generator.Order.cs)
+                        if (ClassPlace(l.Place)) ReadOrdered(ClassLabel(l.Place));
                         break;
                     }
 
                     case StoreI st:
                     {
+                        if (ClassPlace(st.Place))
+                        {
+                            OrderedStore(st.Src, st.Kind, () => Place(st.Place));
+                            break;
+                        }
                         if (st.Kind is MemKind.F64 or MemKind.F32 or MemKind.F16)
                         {
                             string d = StoreFloat(st.Src, st.Kind);
@@ -728,10 +739,17 @@ namespace Phi.Compiler.CodeGen.A64
 
                     case LoadIdxI l:
                         Load(l.Dst, l.Kind, (op, r, size) => Access(op, r, l.Base, l.Index, l.Scale, size, l.IndexSigned));
+                        if (ClassBase(l.Base)) ReadOrdered(classBases![l.Base]);
                         break;
 
                     case StoreIdxI st:
                     {
+                        if (ClassBase(st.Base))
+                        {
+                            int bytes = st.Kind is MemKind.F64 or MemKind.F32 or MemKind.F16 ? FloatSize(st.Kind) : Ops(st.Kind).Size;
+                            OrderedStore(st.Src, st.Kind, () => ElementAt(st.Base, st.Index, st.Scale, bytes, st.IndexSigned));
+                            break;
+                        }
                         if (st.Kind is MemKind.F64 or MemKind.F32 or MemKind.F16)
                         {
                             string d = StoreFloat(st.Src, st.Kind);

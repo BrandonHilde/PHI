@@ -1,0 +1,78 @@
+# The memory model's promise for plain reads and writes of class variables, which x86 keeps by
+# itself and ARM only with ordered instructions (A64Generator.Order.cs): one thread writes
+# data:i, then flag:i; another waits for flag:i, then reads data:i, which must be new. Then the
+# same with the flag set by an atomic step and read plainly (a record made ready). Each array
+# is far from the others. Before ARM's reads and writes were ordered, an M2 saw some of each
+# out of order in every run of 400 rounds of 2048 (tens to hundreds); this runs fewer, as a
+# check. The rounds' threads start together (ready).
+use user.threads;
+
+phi.MemoryOrderProgram:Program
+{
+	const int N: 1024;
+	const int ROUNDS: 100;
+	u32 data[1024];
+	u32 gap[1024];
+	u32 flag[1024];
+	u32 gap2[1024];
+	u32 record[1024];
+	u32 gap3[1024];
+	u32 ready_flag[1024];
+	u32 ready: 0;
+	u32 late: 0;
+	u32 late_record: 0;
+
+	bln started: true;
+	while int r: 1; r <= ROUNDS; r++;
+		ready is 0;
+		int w: (Threads.Start: addr Writer r);
+		int d: (Threads.Start: addr Reader r);
+		if w < 0 or d < 0
+			started is false;
+			break;
+		;;
+		call Threads.Wait: w;
+		call Threads.Wait: d;
+	;;
+	log 'threads started: ' started '\n';
+	log 'a plain flag: ' late ' of ' (N * ROUNDS) ' seen before what was written first\n';
+	log 'an atomic flag: ' late_record ' of ' (N * ROUNDS) ' seen before what was written first\n';
+
+	[Writer: int r: 0;]
+		atomic ready++;
+		while ready < 2
+		;;
+		while int i: 0; i < N; i++;
+			data:i is r;
+			flag:i is r;
+		;;
+		while int i: 0; i < N; i++;
+			record:i is r;
+			atomic ready_flag:i is r;
+		;;
+	[end]
+
+	[Reader: int r: 0;]
+		atomic ready++;
+		while ready < 2
+		;;
+		u32 seen: 0;
+		while int i: 0; i < N; i++;
+			while flag:i is not r
+			;;
+			if data:i is not r
+				seen++;
+			;;
+		;;
+		u32 seen_record: 0;
+		while int i: 0; i < N; i++;
+			while ready_flag:i is not r
+			;;
+			if record:i is not r
+				seen_record++;
+			;;
+		;;
+		atomic late++ seen;
+		atomic late_record++ seen_record;
+	[end]
+}

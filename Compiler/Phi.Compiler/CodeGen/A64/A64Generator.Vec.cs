@@ -108,6 +108,8 @@ namespace Phi.Compiler.CodeGen.A64
                         var (b, off) = Place(load.Place);
                         string t = VTarget(load.Dst);
                         Mem("ldr", "q" + t[1..], b, off, 16);
+                        // (a class's: what's after it waits for it, A64Generator.Order.cs)
+                        if (ClassPlace(load.Place)) ReadOrdered(ClassLabel(load.Place));
                         VPut(load.Dst, t);
                         return true;
                     }
@@ -115,6 +117,7 @@ namespace Phi.Compiler.CodeGen.A64
                     {
                         string s = VIn(store.Src.Reg!);
                         var (b, off) = Place(store.Place);
+                        if (ClassPlace(store.Place)) E("dmb ish");
                         Mem("str", "q" + s[1..], b, off, 16);
                         return true;
                     }
@@ -124,12 +127,14 @@ namespace Phi.Compiler.CodeGen.A64
                         string t = VTarget(load.Dst);
                         var (letter, size) = load.Kind switch { MemKind.V32 => ("s", 4), MemKind.V64 => ("d", 8), _ => ("q", 16) };
                         Access("ldr", letter + t[1..], load.Base, load.Index, load.Scale, size, load.IndexSigned);
+                        if (ClassBase(load.Base)) ReadOrdered(classBases![load.Base]);
                         VPut(load.Dst, t);
                         return true;
                     }
                     case StoreIdxI { Kind: MemKind.V128 } store:
                     {
                         string s = VIn(store.Src.Reg!);
+                        if (ClassBase(store.Base)) E("dmb ish");
                         Access("str", "q" + s[1..], store.Base, store.Index, store.Scale, 16, store.IndexSigned);
                         return true;
                     }
