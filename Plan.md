@@ -1856,6 +1856,10 @@ The user, 2026-12-17 ("Lets put it in 1.2.1"), after PHI Media's assessment of P
   refused (`FitResult` made any declared type but a number, pointer or float an int); a failed
   `[end: value]` cascading to "can't print a nothing" at its calls; vec in 32 bits naming macOS;
   "a int" → "an int". Tests `index_name_errors`, `vec_program` (Doubled's header).
+- [x] **An expression quoted whole** (found building the browser with 1.2.1, 2026-12-17): `Written`
+  quoted a span that ends before the brackets closing round its last part (`3 * (2 << (f & 7`);
+  it takes in the brackets the text leaves open, at either end (`(a) + (a)`), and a fix that
+  says `as` or puts it in a sum brackets it (`WrittenAs`, `WrittenPart`). In `index_name_errors`.
 
 What the assessment asked for that waits (some already here): a warning for a `u8` appended to
 a `str`, `OS.Arguments` as an array, a way to wait for a thread to be woken, lanes moved

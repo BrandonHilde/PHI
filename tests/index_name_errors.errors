@@ -1,5 +1,9 @@
-23:9: error: an index needs a number, but 'best' is an int array: a:b:c is (a:b):c, so to index with one of best's elements, write xc:(best:0)
-24:12: error: an index needs a number, but 'best' is an int array; to index with one of its elements, write xc:(best:N)
-25:12: error: an index needs a number, but 's' is a str: a:b:c is (a:b):c, so to index with one of s's elements, write xc:(s:1)
-26:17: error: 'Twice' is a method of 2 classes (Other, Tables), so it needs its class: write Other.Twice or Tables.Twice
-29:8: error: 'NONE' is in 2 classes (Other, Tables), so it needs its class: write Other.NONE or Tables.NONE
+24:9: error: an index needs a number, but 'best' is an int array: a:b:c is (a:b):c, so to index with one of best's elements, write xc:(best:0)
+25:12: error: an index needs a number, but 'best' is an int array; to index with one of its elements, write xc:(best:N)
+26:12: error: an index needs a number, but 's' is a str: a:b:c is (a:b):c, so to index with one of s's elements, write xc:(s:1)
+37:8: error: 'NONE' is in 2 classes (Other, Tables), so it needs its class: write Other.NONE or Tables.NONE
+27:17: error: 'Twice' is a method of 2 classes (Other, Tables), so it needs its class: write Other.Twice or Tables.Twice
+31:2: error: 'p' is a u32 and 3 * (2 << (f & 7)) is an int: `p++ 3 * (2 << (f & 7))` works them out together as an i64, as `p is p + (3 * (2 << (f & 7)))` does, and that may not go back into a u32; if it's never below 0, have it in a u32 (putting it in one is checked as it runs); `(3 * (2 << (f & 7))) as u32` keeps its low bits, as 1.1 did; or keep 'p' in an i64
+32:2: error: 'p' is a u32 and (a) + (a) is an int: `p++ (a) + (a)` works them out together as an i64, as `p is p + ((a) + (a))` does, and that may not go back into a u32; if it's never below 0, have it in a u32 (putting it in one is checked as it runs); `((a) + (a)) as u32` keeps its low bits, as 1.1 did; or keep 'p' in an i64
+33:2: error: 'p' is a u32 and a - 9 is an int: `p-- a - 9` works them out together as an i64, as `p is p - (a - 9)` does, and that may not go back into a u32; if it's never below 0, have it in a u32 (putting it in one is checked as it runs); `(a - 9) as u32` keeps its low bits, as 1.1 did; or keep 'p' in an i64
+34:20: error: a shift by 40 of an int, 32 bits: a count must be 0 to 31; to shift in 64 bits, make the value one first: ((a + 1) as u64) << 40

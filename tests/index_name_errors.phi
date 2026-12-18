@@ -1,6 +1,7 @@
 # Errors whose messages say how to write it (1.2.1, from building PHI Media): an index that is
 # itself an array, as a:b:c is (a:b):c; a name or a method without its class that two other
-# classes have; nothing more said of a method whose [end: value] is already an error.
+# classes have; nothing more said of a method whose [end: value] is already an error; and an
+# expression quoted whole, its closing brackets too, in brackets where `as` would take only a part.
 phi.Tables:Library
 {
 	const int NONE: 7;
@@ -24,6 +25,13 @@ phi.IndexNameErrors:Kernel
 	int r: xc:best;
 	int q: xc:s:1;
 	log (Get) ' ' (Twice: 2) '\n';
+	u32 p: 0;
+	u8 f: 3;
+	int a: 5;
+	p++ 3 * (2 << (f & 7));
+	p++ (a) + (a);
+	p-- a - 9;
+	i64 w: (a + 1) << 40;
 
 	[Get:]
 	[end: NONE]

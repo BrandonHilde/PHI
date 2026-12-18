@@ -3649,10 +3649,72 @@ namespace Phi.Compiler.Semantics
         {
             if (e.Span.End > e.Span.Start && e.Span.End <= file.Text.Length)
             {
-                string text = SourceText(e).Trim();
-                if (text.Length is > 0 and <= 30 && !text.Contains('\n')) return text;
+                // (an expression's span ends where its last part does, before the brackets that close
+                // round that part, `3 * (2 << (f & 7))`, and starts after those that open round its first:
+                // they're taken in, as far as they're the brackets it leaves open)
+                int start = e.Span.Start, end = e.Span.End;
+                int depth = 0, lowest = 0;
+                for (int i = start; i < end; i++)
+                {
+                    if (file.Text[i] == '(') depth++;
+                    else if (file.Text[i] == ')') lowest = Math.Min(lowest, --depth);
+                }
+                // (lowest below 0: brackets closed that opened before it, `a) + (a` of `(a) + (a)`)
+                int before = -lowest, after = depth + before;
+                while (before > 0)
+                {
+                    int k = start - 1;
+                    while (k >= 0 && file.Text[k] is ' ' or '\t') k--;
+                    if (k < 0 || file.Text[k] != '(') break;
+                    start = k;
+                    before--;
+                }
+                while (after > 0)
+                {
+                    int k = end;
+                    while (k < file.Text.Length && file.Text[k] is ' ' or '\t') k++;
+                    if (k >= file.Text.Length || file.Text[k] != ')') break;
+                    end = k + 1;
+                    after--;
+                }
+                string text = file.Text[start..end].Trim();
+                if (before == 0 && after == 0 && text.Length is > 0 and <= 30 && !text.Contains('\n')) return text;
             }
             return Describe(e);
+        }
+
+        /// <summary>`e as T` as a fix to write: e in brackets when it's more than one part (a sum, a
+        /// shift ...), as `as` takes only the part beside it (`3 * 2 as u32` is 3 * (2 as u32)).</summary>
+        string WrittenAs(Expr e, string type)
+        {
+            string text = Written(e);
+            return OnePart(text) ? $"{text} as {type}" : $"({text}) as {type}";
+        }
+
+        string WrittenAs(Expr e, PhiType type) => WrittenAs(e, type.ToString());
+
+        /// <summary>e as one part of a sum it's put in: in brackets when it's more than one itself.</summary>
+        string WrittenPart(Expr e)
+        {
+            string text = Written(e);
+            return OnePart(text) ? text : $"({text})";
+        }
+
+        /// <summary>Whether text is one part: nothing outside brackets but a name, a number or an index
+        /// (`n`, `xc:best`, `(a + b)`), not `a + b` or `(a) + (a)`, whose parts are apart.</summary>
+        static bool OnePart(string text)
+        {
+            int depth = 0;
+            bool quoted = false;
+            foreach (char c in text)
+            {
+                if (c == '\'') quoted = !quoted;
+                else if (quoted) continue;
+                else if (c == '(') depth++;
+                else if (c == ')') depth--;
+                else if (depth == 0 && c is ' ' or '\t') return false;
+            }
+            return true;
         }
 
         string DescribeMissing(string name, Scope scope)
@@ -4546,11 +4608,11 @@ namespace Phi.Compiler.Semantics
             bool unsignedTarget = !target.Type.IsSigned;
             string op = OpText(assign.Op);
             string fix = unsignedTarget
-                ? $"if it's never below 0, have it in {A(target.Type)} (putting it in one is checked as it runs); `{Written(right)} as {target.Type}` keeps its low bits, as 1.1 did; or keep '{Describe(target)}' in an i64"
-                : $"if it's never past {WholeRange(target.Type).high}, have it in {A(target.Type)} (putting it in one is checked as it runs); `{Written(right)} as {target.Type}` keeps its low bits, as 1.1 did; or keep '{Describe(target)}' in an i64";
+                ? $"if it's never below 0, have it in {A(target.Type)} (putting it in one is checked as it runs); `{WrittenAs(right, target.Type)}` keeps its low bits, as 1.1 did; or keep '{Describe(target)}' in an i64"
+                : $"if it's never past {WholeRange(target.Type).high}, have it in {A(target.Type)} (putting it in one is checked as it runs); `{WrittenAs(right, target.Type)}` keeps its low bits, as 1.1 did; or keep '{Describe(target)}' in an i64";
             string plain = assign.Op switch { AssignOp.Add => "+", AssignOp.Subtract => "-", AssignOp.Multiply => "*", AssignOp.Divide => "/", _ => "%" };
             Error(assign.Span, $"'{Describe(target)}' is {A(target.Type)} and {Written(right)} is {A(right.Type)}: `{Describe(target)}{op} {Written(right)}` works them out " +
-                               $"together as an i64, as `{Describe(target)} is {Describe(target)} {plain} {Written(right)}` does, and that may not go back into {A(target.Type)}; {fix}");
+                               $"together as an i64, as `{Describe(target)} is {Describe(target)} {plain} {WrittenPart(right)}` does, and that may not go back into {A(target.Type)}; {fix}");
             return combined;
         }
 
@@ -7614,7 +7676,7 @@ namespace Phi.Compiler.Semantics
             if (ConstantFolder.Evaluate(b.Right) is not long count) return;
             if (count >= 0 && count < bits) return;
             string what = bits == 64 ? $"{A(b.Left.Type)}, 64 bits" : $"{A(b.Type)}, 32 bits";
-            string hint = bits == 32 && count < 64 ? $"; to shift in 64 bits, make the value one first: ({Written(b.Left)} as u64) << {count}" : "";
+            string hint = bits == 32 && count < 64 ? $"; to shift in 64 bits, make the value one first: ({WrittenAs(b.Left, "u64")}) << {count}" : "";
             Error(b.Right.Span, $"a shift by {count} of {what}: a count must be 0 to {bits - 1}{hint}");
         }
 
@@ -7988,7 +8050,7 @@ namespace Phi.Compiler.Semantics
                 && !(ConstantFolder.Evaluate(shifted) is long folded && folded >= 0 && folded <= int.MaxValue
                      && ConstantFolder.Evaluate(shifted.Right) is long m && m < 31))
                 diagnostics.Warning(file, e.Span, $"this shift is done in 32 bits and its answer then made {A(target)}, so what goes past bit 31 is lost; " +
-                                                  $"to shift in 64 bits, make the value 64 bits first: ({Written(shifted.Left)} as {target}) << {Written(shifted.Right)}");
+                                                  $"to shift in 64 bits, make the value 64 bits first: ({WrittenAs(shifted.Left, target)}) << {Written(shifted.Right)}");
 
             // a number written there that the type can't hold (u8 small: 300;) is a mistake, not
             // a wrap: what fits its bits either way goes in (-1 and 0xFF are both a u8's), and
