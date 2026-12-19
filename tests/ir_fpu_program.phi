@@ -1,6 +1,7 @@
 # The FPU's functions through the intermediate form (Float.Floor, Ceil, Round, Trunc, Abs, Sqrt)
 # and % on floats (fprem, with the left's sign): the same x87 instructions the generator uses,
-# so the same answers, edges included; compared with PHI_IR=0's output. Float.Cos and Sin are
+# so the same answers, edges included; compared with PHI_IR=0's output. (Float.Sqrt is SSE2's
+# sqrtsd on x86 since 1.2.1, which rounds as the generator's FPU, set to f64s, does.) Float.Cos and Sin are
 # lang.float's since 2026-11-22 (fdlibm's, in PHI): cos and sin of 1e300 are -0.575386 and
 # -0.817882, where the x87's fcos and fsin left it 1e300.
 phi.IrFpu:Program
@@ -24,14 +25,70 @@ phi.IrFpu:Program
 	call Mod: 5.0 0.0;
 	f32 small: 2.75;
 	log (Float.Floor: small) ' ' (Float.Sqrt: small) '\n';
+	# (each rounded once, to the nearest f64, by every system since 1.2.1: a 64-bit x86 program took
+	# the FPU's root, and where the FPU worked to 64 bits, as Linux starts it for C, rounded that to
+	# an f64, and each of these came out a bit lower or higher; a program sets it to f64s, so here
+	# Extended puts it as C has it, and Double back)
+	call asm.Extended;
+	call Root: 0x43e022bc 0x21615022;
+	call Root: 0x41832e5f 0x702eead4;
+	call Root: 0x40437c67 0xe2e9a706;
+	call Root: 0x4332411f 0x10feb2d5;
+	call Root: 0x45dfcff1 0x459bba5d;
+	call asm.Double;
 	exit 0;
 
 	[Show: f64 x: 0.0;]
 		log (Float.Floor: x) ' ' (Float.Ceil: x) ' ' (Float.Round: x) ' ' (Float.Trunc: x) ' ' (Float.Abs: x) ' ' (Float.Sqrt: (Float.Abs: x)) ' ' (Float.Cos: x) ' ' (Float.Sin: x) '\n';
 	[end]
 
+	[Root: int high: 0; u32 low: 0;]
+		f64 r: (Float.Sqrt: (Float.FromWords: high low));
+		log (Float.HighWord: r) ' ' (Float.LowWord: r) '\n';
+	[end]
+
 	[Mod: f64 a: 0.0; f64 b: 0.0;]
 		f64 r: a % b;
 		log r ' ' (a % b * 2.0) '\n';
 	[end]
+}
+
+# the FPU working to 64 bits, as a 64-bit Linux C program has it, and back to f64s (only 64-bit x86's
+# Float.Sqrt used it)
+asm.Extended
+{
+	ret
+}
+
+x64.Extended
+{
+	sub rsp, 8
+	mov word [rsp], 0x37F
+	fldcw [rsp]
+	add rsp, 8
+	ret
+}
+
+arm.Extended
+{
+	ret
+}
+
+asm.Double
+{
+	ret
+}
+
+x64.Double
+{
+	sub rsp, 8
+	mov word [rsp], 0x27F
+	fldcw [rsp]
+	add rsp, 8
+	ret
+}
+
+arm.Double
+{
+	ret
 }

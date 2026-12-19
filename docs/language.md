@@ -3304,7 +3304,10 @@ returns a little before the last of it is heard.
 
 `lib/phi/crypto/` has what TLS 1.3 (`https://`, in `net.tls`) is built from, written in
 PHI and checked against the published test vectors. Unlike the network, these
-work in any kind of program.
+work in any kind of program. Each class keeps what it's working on in the class (no heap is
+needed), so it's for one thread at a time: a program whose threads each encrypt or hash takes
+a lock around the calls (`Sha256State` and `Sha512State` are a hash's own, so pieces of
+different hashes can be fed in turn).
 
 ```phi
 use crypto.chachapoly;

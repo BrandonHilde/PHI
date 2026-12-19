@@ -1908,8 +1908,11 @@ The user, 2026-12-17 ("All bug fixes etc go in 1.2.1"), after a second pass over
   a class variable no method writes or takes the address of (a literal table) loses its barrier
   once the whole program is written (`DropOrders`; each method notes what it writes,
   `NoteWrites`); a compiled library keeps them all. medialib on four threads (vbench `nt4`, best
-  of 3, checksums the same): AV1 720p/1080p 0.98/0.99, HEVC 1080p 0.98, H.264 1080p 1.045 (its
-  `MdH264Fast.fast_ready` and hook variables read for each block). bench/ (one thread each):
+  of 3, checksums the same): AV1 720p/1080p 0.98/0.99, HEVC 1080p 0.98, H.264 1080p 1.045; 20
+  runs each then put H.264 at 1.007 (622 to 626.5 ms mean), and taking groups of barriers out of
+  the listing by hand put it on medialib's CABAC tables (`MdH264.renorm`, `next_mps`,
+  `next_lps`, made by the first `New`) and `MdH264Rec.tr_ok`, not the `MdH264Fast` hooks (2 ms
+  of it): written into the library (1.2.1's medialib), 622.0 ms, level. bench/ (one thread each):
   the same code but where ARM's `IrRanges` takes checks out, the same times (0.99 to 1.00).
 - [x] **ARM runs `IrRanges`:** after the peephole, as x64; a check whose limit ARM's `limits`
   step gave a value (a big number) is read as that number, and what only the checks read goes
@@ -1917,10 +1920,19 @@ The user, 2026-12-17 ("All bug fixes etc go in 1.2.1"), after a second pass over
   always one number is read as that number on x64 too: one x64 listing of 160 changed
   (`same_place_program`'s copy of one fixed array into another, both counts known).
 
-Also not changed:
-`Float.Sqrt` on x86 is the x87's `fsqrt` at the system's precision (64 bits on Linux, where it's
-then rounded to 53, twice in all; 53 on 64-bit Windows), where ARM's and SSE's `sqrtsd` round
-once: whether any number comes out different isn't tested; `crypto.aes` keeps its round keys in the class (one key at a time).
+- [x] **`Float.Sqrt` on x86 is `sqrtsd`** (X86Generator.Ir.cs, X87I fsqrt), where it was the
+  x87's `fsqrt` through memory. A program sets the FPU to 53 bits (`EmitFloatReset`, 0x27F),
+  and threads take it from the thread that made them (Linux) or start with it (Windows), so
+  PHI's own code rounded once; code C calls finds C's 64 bits on Linux, and an exact model of
+  64 then 53 differs from one rounding about once in 2000 roots. Seen in Lima with the FPU set
+  to 0x37F: `...1309066658` for `...57`. `tests/ir_fpu_program` takes five such roots with the
+  FPU at 0x37F (x64 blocks `Extended`, `Double`).
+- [x] **`crypto.aes`'s tables written in** (`aes_te0` to `aes_te3`, no `MakeTables`), and
+  language.md's Cryptography says each class is for one thread at a time. Not done: the round
+  keys per key, which was the plan, as every crypto class keeps its working state in the class
+  (ChaCha20, Poly1305, AesGcm's GHASH, bignum, X25519, EC, X509; even Sha256's `sha_w`), so a
+  key of AES's own would make nothing safe on two threads. PHI OS's browser does TLS on one
+  thread (its video thread and pool do no network). Crypto's state in objects is for after 1.2.1.
 
 What the assessment asked for that waits (some already here): a warning for a `u8` appended to
 a `str`, `OS.Arguments` as an array, a way to wait for a thread to be woken, lanes moved

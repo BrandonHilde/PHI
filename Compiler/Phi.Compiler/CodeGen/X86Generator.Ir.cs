@@ -1490,6 +1490,16 @@ namespace Phi.Compiler.CodeGen
                         FStore(round.Dst, t);
                         break;
                     }
+                    case X87I { B: null, Instruction: "fsqrt" } root:
+                    {
+                        // (SSE2's sqrtsd rounds once, to an f64, as ARM's fsqrt does: the FPU's
+                        // rounds to its own precision first, 64 bits where Linux starts it, and
+                        // about one root in 2000 then came out a last bit different)
+                        string t = FTarget(root.Dst);
+                        E($"sqrtsd {t}, {F(root.A)}");
+                        FStore(root.Dst, t);
+                        break;
+                    }
                     case X87I x87:
                     {
                         // through the stack to the FPU and back, as the generator works it out
