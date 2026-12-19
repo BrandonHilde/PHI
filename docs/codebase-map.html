@@ -183,7 +183,7 @@ footer { color: var(--muted); font-size: 0.82rem; }
 <div class="page">
 
 <header>
-  <span class="eyebrow">PHI · repository map · version 1.2</span>
+  <span class="eyebrow">PHI · repository map · version 1.2.1</span>
   <h1>PHI Codebase Map</h1>
   <p class="lede">How a <code>.phi</code> file becomes a program, which code does each step, and where to look when something goes wrong. Click a box for what it does and when to suspect it, or pick a symptom below the map to see where to look first.</p>
   <div class="stats">
@@ -191,7 +191,7 @@ footer { color: var(--muted); font-size: 0.82rem; }
     <span><b>14k</b> in the <code>phi</code> command</span>
     <span><b>10.4k</b> lines of assembly runtime</span>
     <span><b>35k</b> lines of PHI standard library</span>
-    <span><b>480</b> test programs · <b>737</b> unit tests</span>
+    <span><b>484</b> test programs · <b>756</b> unit tests</span>
   </div>
 </header>
 
@@ -262,13 +262,13 @@ footer { color: var(--muted); font-size: 0.82rem; }
         <tr><td><code>phi fuzz code|numbers|objects</code></td><td>Random programs with known output (the three *Fuzzer.cs files)</td></tr>
         <tr><td><code>phi compare</code></td><td>bench/ against C (gcc, or clang on a Mac) and C# (Compare.cs)</td></tr>
         <tr><td><code>phi profile</code>, <code>load</code>, <code>serve</code></td><td>Where time goes; many networked machines; a test web server</td></tr>
-        <tr><td><code>dotnet test</code></td><td>The compiler's 737 unit tests, under a minute</td></tr>
+        <tr><td><code>dotnet test</code></td><td>The compiler's 756 unit tests, under a minute</td></tr>
       </tbody>
     </table></div>
   </div>
 </section>
 
-<footer>A snapshot of the PHI repository at version 1.2 (December 2026), with its neighbours PHI-Code-Library, PHI-OS and test-projects. Line counts are rounded and change as the code does. For more depth, read docs/architecture.md and tests/README.md.</footer>
+<footer>A snapshot of the PHI repository at version 1.2.1 (December 2026), with its neighbours PHI-Code-Library, PHI-OS and test-projects. Line counts are rounded and change as the code does. For more depth, read docs/architecture.md and tests/README.md.</footer>
 </div>
 
 <script>
@@ -364,7 +364,7 @@ const NODES = [
     what: "Turns a method's checked tree into the intermediate form defined in Ir.cs: simple instructions over numbered values, in blocks. It takes only what it knows exactly. For anything else it refuses the method with a reason (NotYet), and the generator writes that method instead; for a macOS program, which has no generator, the reason is the error. What only ARM's builds do is behind its `arm` switch, so x86's code stays as it was.",
     when: ["A method's form is wrong. `PHI_IR_TRACE=2` prints it.", "A method you expected on the new path was refused. `PHI_IR_TRACE=1` gives the reason."] },
   { id: "peephole", g: "ir", x: 1100, y: 190, t: "Peephole and optimiser", s: "Ir/IrPeephole, IrOptimiser, IrInline, … · 2.8k",
-    files: [["Ir/IrPeephole.cs", "448"], ["Ir/IrOptimiser.cs (copies, values worked out twice, arithmetic out of loops)", "768"], ["Ir/IrInline.cs (small methods put in where they're called)", "235"], ["Ir/IrRanges.cs (index checks that can't fail left out)", "411"], ["Ir/IrStrides.cs (a loop's index arithmetic as running totals and stepped pointers)", "590"], ["Ir/IrTails.cs (a loop's test and a when's dispatch written again where a block jumps to them)", "165"], ["Ir/IrUnroll.cs (ARM: a short inner loop four times a time round)", "178"], ["Ir/IrOptions.cs (PHI_OPT_OFF)", "39"]],
+    files: [["Ir/IrPeephole.cs", "448"], ["Ir/IrOptimiser.cs (copies, values worked out twice, arithmetic out of loops)", "768"], ["Ir/IrInline.cs (small methods put in where they're called)", "235"], ["Ir/IrRanges.cs (index checks that can't fail left out, x64's and ARM's)", "420"], ["Ir/IrStrides.cs (a loop's index arithmetic as running totals and stepped pointers)", "590"], ["Ir/IrTails.cs (a loop's test and a when's dispatch written again where a block jumps to them)", "165"], ["Ir/IrUnroll.cs (ARM: a short inner loop four times a time round)", "178"], ["Ir/IrOptions.cs (PHI_OPT_OFF)", "39"]],
     what: "Rewrites of the form before registers are given out. The peephole's are small: jumps to jumps, `x * 3, 5 or 9` as one `lea`, dead values, constants folded, bit tests and, in 32-bit code and ARM's, constant offsets folded into an address. The optimiser's reach further in 64-bit code and ARM's: a copy and its source become one value, what was worked out or read a moment ago is used again while nothing it depends on has changed, and a multiply or float arithmetic that's the same every time round a loop moves before it. Since 1.2: small methods are put in where they're called (IrInline, ARM and 64-bit), an index check is left out where every value its index can have is inside the limit (IrRanges; a check that can fail is always made, on its line), a loop's index arithmetic is kept as running totals and elements reached through one stepped pointer (IrStrides), a loop's test and a `when`'s dispatch are written again where a block jumps back to them (IrTails), and on ARM a short inner loop is done four times a time round (IrUnroll).",
     when: ["Wrong output that goes away with a step turned off: PHI_OPT_OFF=all, then one step at a time (docs/architecture.md lists them all: same, hoist, share, inline, ranges, strides, tails, unroll, …; PHI_OPT_FN=Class.Method keeps same and hoist to one method).", "A peephole rewrite: comment out its line in Run to find which."] },
   { id: "regalloc", g: "ir", x: 1100, y: 300, t: "Register allocator", s: "Ir/RegisterAllocator · 654",
@@ -376,8 +376,8 @@ const NODES = [
     what: "Writes x86 for each instruction of the form. 32-bit code is written as 64-bit text and translated as it goes out (To32: rax to eax, qword to dword, …), and Not32 throws on anything 32-bit code doesn't have. IrVec writes vector code; IrText writes numbers as text.",
     when: ["NASM rejects an instruction in a new-path method.", "The form and the registers are right, but the instructions are wrong.", "32-bit only: the To32 translation."] },
   { id: "a64", g: "ir", x: 1350, y: 285, h: 100, t: "ARM back end", s: "CodeGen/A64/ · 4.7k",
-    files: [["CodeGen/A64/A64Generator.cs (a program's code and data; index extends, results through x0)", "833"], ["CodeGen/A64/A64Generator.Emit.cs (each instruction as ARM)", "1,618"], ["CodeGen/A64/A64Generator.Objects.cs (routines per struct and array)", "833"], ["CodeGen/A64/A64Generator.Vec.cs (NEON)", "600"], ["CodeGen/A64/A64Generator.More.cs (text, outside calls)", "528"], ["CodeGen/A64/A64Generator.Inline.cs (methods put in, csel, early returns)", "370"], ["CodeGen/A64/A64Generator.Library.cs (a .philib's object)", "108"]],
-    what: "A macOS program's code generator, all of it from the form: methods, each class's own statements (made a method), and the routines a struct or an array needs (free, clone, compare), written as ARM assembly for Apple's clang. Before registers are given out it puts small methods in where they're called, makes a short if and else a choice with no jump, and keeps a loop's class variables in registers; after, it saves kept registers only on the way that needs them. Errors and faults name the same line and file as x86's, so the tests' expected output is shared.",
+    files: [["CodeGen/A64/A64Generator.cs (a program's code and data; index extends, results through x0)", "894"], ["CodeGen/A64/A64Generator.Emit.cs (each instruction as ARM)", "1,807"], ["CodeGen/A64/A64Generator.Objects.cs (routines per struct and array)", "833"], ["CodeGen/A64/A64Generator.Vec.cs (NEON)", "607"], ["CodeGen/A64/A64Generator.More.cs (text, outside calls)", "591"], ["CodeGen/A64/A64Generator.Order.cs (threads' order: barriers after class reads, ordered writes)", "249"], ["CodeGen/A64/A64Generator.Inline.cs (methods put in, csel, early returns)", "214"], ["CodeGen/A64/A64Generator.Library.cs (a .philib's object)", "107"]],
+    what: "A macOS program's code generator, all of it from the form: methods, each class's own statements (made a method), and the routines a struct or an array needs (free, clone, compare), written as ARM assembly for Apple's clang. Before registers are given out it puts small methods in where they're called, makes a short if and else a choice with no jump, and keeps a loop's class variables in registers; after, it saves kept registers only on the way that needs them. Errors and faults name the same line and file as x86's, so the tests' expected output is shared. In a program that may have another thread, a read of a class's memory is followed by a barrier and a write is an ordered one, so threads see each other's writes in order as on x86 (docs/language.md); a table nothing writes is read plainly.",
     when: ["Wrong output on macOS and right with `--target linux64`: here, or what the IR builder does behind its `arm` switch.", "\"clang failed to assemble program.s\": an instruction written wrong (an offset or a jump out of reach, a number an instruction can't hold).", "A fuzz program wrong only on macOS. `PHI_INLINE_TRACE=1` and `PHI_IR_VERIFY=1` narrow it down."] },
   { id: "asm", g: "build", x: 1350, y: 530, t: "Assembly text", s: "NAME/*.asm · program.s",
     files: [["program.asm and one file per unit, in the build folder (x86, for NASM)", ""], ["program.s (a macOS program, for clang)", ""]],
@@ -406,7 +406,7 @@ const NODES = [
 
   { id: "unittests", g: "tools", x: 30, y: 1025, t: "Unit tests", s: "Phi.Compiler.Tests · 5.9k",
     files: [["Compiler/Phi.Compiler.Tests/", "32 files"]],
-    what: "737 xUnit tests of the compiler itself: the lexer, templates, layout, division, the fuzzers, the language server, formatting and more. They call the compiler directly and need no QEMU. Run them with `dotnet test`. One of them, asked for with `PHI_ASM_SNAPSHOT`, hashes the x86 code of every test and sample on every system: a change meant for another back end shows there as no difference at all.",
+    what: "756 xUnit tests of the compiler itself: the lexer, templates, layout, division, the fuzzers, the language server, formatting and more. They call the compiler directly and need no QEMU. Run them with `dotnet test`. One of them, asked for with `PHI_ASM_SNAPSHOT`, hashes the x86 code of every test and sample on every system: a change meant for another back end shows there as no difference at all.",
     when: ["Any compiler change. Run these first: they take under a minute.", "A change that shouldn't touch x86's code: record the snapshot before it and check it after (AsmSnapshotTests.cs)."] },
   { id: "editor", g: "tools", x: 250, y: 1025, t: "Editor support", s: "LanguageServer.cs · 535.7k",
     files: [["Phi.Cli/LanguageServer.cs", "535"], ["Language/ProgramIndex.cs", "482"], ["Phi.Cli/SourceCheck.cs", "422"], ["Language/Formatter.cs", "239"], ["Phi.Cli/Formatting.cs", "59"]],

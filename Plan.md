@@ -1942,6 +1942,27 @@ that take types (it said there were no generics), `ind` is in the reserved words
 code allocates registers (1763 of the media suite's 1772 methods; it said there was no register
 allocation) and works out floats in SSE (it said x87).
 
+- [x] **The Windows PC's run** (2026-12-19, from source): 756 units, `phi test` 1508/1510 (a full
+  disk; the 32-bit `web_program` taken by Defender as `Wacatac.B!ml`, as in 1.2.0's notes), C
+  library tests for what it has DLLs for (C fault test, `--debug`, `cdb`), vec loops with and
+  without `--x86-64-v2`, the Code Library's but medialib's media tests. Found and fixed: `phi build`
+  stopped with .NET's stack trace when Defender took `program.bin` (now a plain error,
+  `Builder.Assemble` and `Program.cs`); the media tools wrote references with CR LF (now `\n`,
+  PHI-Code-Library). `phi compare` level with 1.2.0 but 32-bit `strings` 1.17 times faster: the
+  same program code, the runtime's routines at other addresses.
+
+The 1.2.1 work is done. What's left is the release itself, in
+`~/Documents/prj/phi-1.2.1-release-plan.md`: the draft's zips, the Linux PC's run on them, the
+Windows zip's check, then `main` and publishing, each at the user's say.
+
+After 1.2.1, only at the user's say:
+- PHI Media's `ImgReader` in `view.phi`'s Load (its repo; the user, 2026-12-19: after the release).
+- Crypto's working state in objects, so its classes can be used from several threads.
+- The assessment's requests above.
+- Steadier timings: 32-bit `strings` moves by 1.17 with where the runtime's routines sit (the
+  runtime's hot loops aren't aligned); `lists` takes 3 to 4 times as long inside a whole
+  `phi compare` pass on Windows as alone, in 1.2.0 too.
+
 ## Later
 
 These come after the basics work:
