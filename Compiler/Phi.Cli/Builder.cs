@@ -643,7 +643,18 @@ namespace Phi.Cli
                 return null;
             }
 
-            return File.ReadAllBytes(binPath);
+            try
+            {
+                return File.ReadAllBytes(binPath);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // (Windows' Defender took a 32-bit build's program.bin for a trojan, a guess of its
+                // machine learning's, and the build stopped with .NET's stack trace)
+                result.Errors.Add($"couldn't read {binPath}, which NASM made: {e.Message} " +
+                                  "(an antivirus program may have taken it for something harmful)");
+                return null;
+            }
         }
 
         /// <summary>

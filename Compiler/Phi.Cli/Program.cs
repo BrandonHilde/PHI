@@ -153,6 +153,13 @@ catch (ToolNotFoundException e)
     Console.Error.WriteLine("error: " + e.Message);
     return 2;
 }
+catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+{
+    // a file phi reads or writes that the system won't let it (a full disk, an antivirus program's
+    // hold on it, a folder it can't write in): the reason, not a stack trace
+    Console.Error.WriteLine("error: " + e.Message);
+    return 2;
+}
 
 // The usage's entries for one command: each starts "  phi NAME" and runs to the next that starts so.
 static string UsageOf(string command)
