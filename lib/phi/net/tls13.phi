@@ -22,9 +22,12 @@
 # back to a root the program trusts (X509.Trust), and have signed the handshake
 # (CertificateVerify, with a P-256 or RSA-PSS key). A server shows a TlsIdentity: its
 # certificate (and any CA certificates between it and the root) and its P-256 key, which
-# signs the handshake (crypto.p256, RFC 6979 nonces). Keys are agreed with X25519, records
-# are encrypted with AES-128-GCM or ChaCha20-Poly1305, SHA-256 throughout. No session
-# resumption, early data, HelloRetryRequest or client certificates.
+# signs the handshake (crypto.p256, RFC 6979 nonces). Keys are agreed with X25519 or P-256
+# (secp256r1): a client offers both keys in its hello (some servers take only P-256: Amazon
+# CloudFront's, for some sites), and a server takes X25519 if the client has it; s.groups
+# says which to offer or take (1 X25519, 2 P-256, 3 both, the default), as s.offer does for
+# the suites. Records are encrypted with AES-128-GCM or ChaCha20-Poly1305, SHA-256
+# throughout. No session resumption, early data, HelloRetryRequest or client certificates.
 #
 # Either side can name the protocols it speaks over TLS (ALPN, RFC 7301), between spaces, in
 # the order it would rather have them: Tls13.Client: addr s 'example.com' 'h2 http/1.1', and
@@ -41,6 +44,7 @@ use crypto.hmac;
 use crypto.aesgcm;
 use crypto.chachapoly;
 use crypto.x25519;
+use crypto.p256;
 use crypto.random;
 use crypto.x509;
 use crypto.p256;
@@ -72,6 +76,8 @@ struct.TlsSession
 	u32 alert;                  # the alert the other side sent, if it sent one
 	u32 suite;                  # the cipher suite agreed
 	u32 offer;                  # suites to offer or take: 1 AES-128-GCM, 2 ChaCha20-Poly1305, 3 both
+	u32 groups;                 # key exchanges to offer or take: 1 X25519, 2 P-256, 3 both
+	u32 group;                  # the one agreed: X25519_GROUP or P256_GROUP
 	u32 stage;
 	bln encrypting;             # our records are encrypted
 	bln decrypting;             # theirs are
@@ -102,6 +108,8 @@ struct.TlsSession
 	u32 read_sequence;
 	u8 private[32];             # our X25519 key
 	u8 public[32];
+	u8 private256[32];          # our P-256 key
+	u8 public256[65];
 
 	ptr<TlsIdentity> identity;  # (a server) what it shows
 	str host: [255];            # (a client) who the server must be
@@ -141,6 +149,7 @@ phi.Tls13:Library
 	const u32 AES_128_GCM: 0x1301;
 	const u32 CHACHA20_POLY1305: 0x1303;
 	const u32 X25519_GROUP: 0x001D;
+	const u32 P256_GROUP: 0x0017;           # secp256r1
 	const u32 ECDSA_P256_SHA256: 0x0403;
 	const u32 ECDSA_P384_SHA384: 0x0503;
 	const u32 RSA_PSS_SHA256: 0x0804;
@@ -175,6 +184,7 @@ phi.Tls13:Library
 	u8 tls_finished_key[32];
 	u8 tls_verify[32];
 	u8 tls_shared[32];
+	u8 tls_peer_p256[65];
 	u8 tls_peer_public[32];
 	u8 tls_nonce[12];
 	u8 tls_info[300];
@@ -269,8 +279,13 @@ phi.Tls13:Library
 		if offer is 0 or offer > 3
 			offer is 3;
 		;;
+		u32 groups: s.groups;
+		if groups is 0 or groups > 3
+			groups is 3;
+		;;
 		call Bytes.Zero: s as ptr<u8> sizeof TlsSession;
 		s.offer is offer;
+		s.groups is groups;
 		s.server is server;
 		s.error is '';
 		s.input is new u8[INPUT_MAX];
@@ -307,6 +322,7 @@ phi.Tls13:Library
 		call Bytes.Zero: addr s.server_secret 32;
 		call Bytes.Zero: addr s.client_next 32;
 		call Bytes.Zero: addr s.private 32;
+		call Bytes.Zero: addr s.private256 32;
 	[end]
 
 	# what only the handshake needed
@@ -774,6 +790,7 @@ phi.Tls13:Library
 	[SendClientHello: ptr<TlsSession> s: 0; ptr<u8> host: 0;]
 		call Random.Fill: addr s.private 32;
 		call X25519.Base: addr s.public addr s.private;
+		if (s.groups & 2) is not 0 and not (Tls13.NewP256: s) return;
 
 		ptr<u8> h: tls_build;
 		u32 pos: 4;                           # after the message header, filled in at the end
@@ -825,12 +842,20 @@ phi.Tls13:Library
 			call Tls13.Put16: h + pos + 4 list;
 			pos++ 6 + list;
 		;;
-		# supported_groups: x25519
+		# supported_groups: x25519, secp256r1 (those it offers)
+		u32 named: 0;
+		if (s.groups & 1) is not 0
+			call Tls13.Put16: h + pos + 6 + named X25519_GROUP;
+			named++ 2;
+		;;
+		if (s.groups & 2) is not 0
+			call Tls13.Put16: h + pos + 6 + named P256_GROUP;
+			named++ 2;
+		;;
 		call Tls13.Put16: h + pos 10;
-		call Tls13.Put16: h + pos + 2 4;
-		call Tls13.Put16: h + pos + 4 2;
-		call Tls13.Put16: h + pos + 6 X25519_GROUP;
-		pos++ 8;
+		call Tls13.Put16: h + pos + 2 named + 2;
+		call Tls13.Put16: h + pos + 4 named;
+		pos++ 6 + named;
 		# signature_algorithms, the ones crypto.x509 checks: ECDSA (P-256 with SHA-256, P-384
 		# with SHA-384) and RSA-PSS for the handshake, and RSA PKCS #1 for certificates
 		u32 algorithms: 0x0403 0x0503 0x0804 0x0401 0x0501;
@@ -848,14 +873,24 @@ phi.Tls13:Library
 		h:(pos + 4) is 2;
 		call Tls13.Put16: h + pos + 5 0x0304;
 		pos++ 7;
-		# key_share: our X25519 public key
+		# key_share: our public keys, X25519's (32 bytes) and P-256's (65), those it offers
+		u32 shares: 0;
+		if (s.groups & 1) is not 0
+			call Tls13.Put16: h + pos + 6 + shares X25519_GROUP;
+			call Tls13.Put16: h + pos + 8 + shares 32;
+			call Bytes.Copy: h + pos + 10 + shares addr s.public 32;
+			shares++ 36;
+		;;
+		if (s.groups & 2) is not 0
+			call Tls13.Put16: h + pos + 6 + shares P256_GROUP;
+			call Tls13.Put16: h + pos + 8 + shares 65;
+			call Bytes.Copy: h + pos + 10 + shares addr s.public256 65;
+			shares++ 69;
+		;;
 		call Tls13.Put16: h + pos 51;
-		call Tls13.Put16: h + pos + 2 38;
-		call Tls13.Put16: h + pos + 4 36;
-		call Tls13.Put16: h + pos + 6 X25519_GROUP;
-		call Tls13.Put16: h + pos + 8 32;
-		call Bytes.Copy: h + pos + 10 addr s.public 32;
-		pos++ 42;
+		call Tls13.Put16: h + pos + 2 shares + 2;
+		call Tls13.Put16: h + pos + 4 shares;
+		pos++ 6 + shares;
 		call Tls13.Put16: h + extensions pos - extensions - 2;
 
 		h:0 is CLIENT_HELLO;
@@ -886,9 +921,17 @@ phi.Tls13:Library
 			if type is 43 and size is 2
 				tls13 is ((Tls13.Get16: body + pos) is 0x0304);
 			;;
-			if type is 51 and size is 36
+			if type is 51 and size is 36 and (s.groups & 1) is not 0
 				if (Tls13.Get16: body + pos) is X25519_GROUP and (Tls13.Get16: body + pos + 2) is 32
 					call Bytes.Copy: addr tls_peer_public body + pos + 4 32;
+					s.group is X25519_GROUP;
+					have_key is true;
+				;;
+			;;
+			if type is 51 and size is 69 and (s.groups & 2) is not 0
+				if (Tls13.Get16: body + pos) is P256_GROUP and (Tls13.Get16: body + pos + 2) is 65
+					call Bytes.Copy: addr tls_peer_p256 body + pos + 4 65;
+					s.group is P256_GROUP;
 					have_key is true;
 				;;
 			;;
@@ -896,7 +939,7 @@ phi.Tls13:Library
 		;;
 		if not tls13 return (Tls13.Fail: s 'the server doesn\'t speak TLS 1.3' ALERT_PROTOCOL_VERSION);
 		if not (Tls13.TakeSuite: s s.suite) return (Tls13.Fail: s 'the server chose a cipher PHI didn\'t offer' ALERT_HANDSHAKE_FAILURE);
-		if not have_key return (Tls13.Fail: s 'the server sent no X25519 key' ALERT_HANDSHAKE_FAILURE);
+		if not have_key return (Tls13.Fail: s 'the server sent no key of a kind this side offered' ALERT_HANDSHAKE_FAILURE);
 		if not (Tls13.HandshakeSecrets: s) return false;
 		call Tls13.SetReadKeys: s addr s.server_secret;
 		# from here on what we send is encrypted too, alerts included
@@ -1082,18 +1125,25 @@ phi.Tls13:Library
 			;;
 			if type is 51 and size >= 2
 				# key_share: two bytes of length, then each group, its key's length, the key
+				# (X25519's if it has one this side takes, else P-256's)
 				u32 k: 2;
-				while k + 4 <= size and not have_key
+				while k + 4 <= size and s.group is not X25519_GROUP
 					u32 group: (Tls13.Get16: e + k);
 					u32 key_size: (Tls13.Get16: e + k + 2);
 					if k + 4 + key_size > size
 						k is size;
 					;;
-					elif group is X25519_GROUP and key_size is 32
-						call Bytes.Copy: addr tls_peer_public e + k + 4 32;
-						have_key is true;
-					;;
 					else
+						if group is X25519_GROUP and key_size is 32 and (s.groups & 1) is not 0
+							call Bytes.Copy: addr tls_peer_public e + k + 4 32;
+							s.group is X25519_GROUP;
+							have_key is true;
+						;;
+						elif group is P256_GROUP and key_size is 65 and (s.groups & 2) is not 0
+							call Bytes.Copy: addr tls_peer_p256 e + k + 4 65;
+							s.group is P256_GROUP;
+							have_key is true;
+						;;
 						k++ 4 + key_size;
 					;;
 				;;
@@ -1126,15 +1176,22 @@ phi.Tls13:Library
 		;;
 		if not tls13 return (Tls13.Fail: s 'the client doesn\'t speak TLS 1.3' ALERT_PROTOCOL_VERSION);
 		if s.suite is 0 return (Tls13.Fail: s 'no cipher in common with the client' ALERT_HANDSHAKE_FAILURE);
-		if not have_key return (Tls13.Fail: s 'the client offers no X25519 key' ALERT_HANDSHAKE_FAILURE);
+		if not have_key return (Tls13.Fail: s 'the client offers no key of a kind this side takes' ALERT_HANDSHAKE_FAILURE);
 		if not can_sign return (Tls13.Fail: s 'the client can\'t check a signature by the server\'s key' ALERT_HANDSHAKE_FAILURE);
 		if asked and s.protocols:0 is not 0 and s.protocol:0 is 0
 			return (Tls13.Fail: s 'no protocol in common with the client (ALPN)' ALERT_NO_APPLICATION_PROTOCOL);
 		;;
 
 		# our key, and the ServerHello: the session id echoed, the suite, TLS 1.3, our key
-		call Random.Fill: addr s.private 32;
-		call X25519.Base: addr s.public addr s.private;
+		u32 key_size: 32;
+		if s.group is P256_GROUP
+			if not (Tls13.NewP256: s) return false;
+			key_size is 65;
+		;;
+		else
+			call Random.Fill: addr s.private 32;
+			call X25519.Base: addr s.public addr s.private;
+		;;
 		ptr<u8> h: tls_build;
 		u32 w: 4;
 		h:w is 3;
@@ -1147,18 +1204,23 @@ phi.Tls13:Library
 		call Tls13.Put16: h + w s.suite;
 		h:(w + 2) is 0;
 		w++ 3;
-		call Tls13.Put16: h + w 6 + 40;      # the extensions' length
+		call Tls13.Put16: h + w 6 + 8 + key_size;      # the extensions' length
 		w++ 2;
 		call Tls13.Put16: h + w 43;
 		call Tls13.Put16: h + w + 2 2;
 		call Tls13.Put16: h + w + 4 0x0304;
 		w++ 6;
 		call Tls13.Put16: h + w 51;
-		call Tls13.Put16: h + w + 2 36;
-		call Tls13.Put16: h + w + 4 X25519_GROUP;
-		call Tls13.Put16: h + w + 6 32;
-		call Bytes.Copy: h + w + 8 addr s.public 32;
-		w++ 40;
+		call Tls13.Put16: h + w + 2 4 + key_size;
+		call Tls13.Put16: h + w + 4 s.group;
+		call Tls13.Put16: h + w + 6 key_size;
+		if s.group is P256_GROUP
+			call Bytes.Copy: h + w + 8 addr s.public256 65;
+		;;
+		else
+			call Bytes.Copy: h + w + 8 addr s.public 32;
+		;;
+		w++ 8 + key_size;
 		h:0 is SERVER_HELLO;
 		call Tls13.Put24: h + 1 w - 4;
 		call Tls13.SendMessage: s h w;
@@ -1279,12 +1341,30 @@ phi.Tls13:Library
 		;;
 	[end: false]
 
-	# the handshake secrets, from our X25519 key and theirs (tls_peer_public), the hellos
-	# being in the transcript; false if their key was bad
+	# a P-256 key for this session (private256, public256); false (failed) if the random
+	# numbers never made one (each try is one unless it's 0 or past the curve's order)
+	[NewP256: ptr<TlsSession> s: 0;]
+		while int tries: 0; tries < 8; tries++;
+			call Random.Fill: addr s.private256 32;
+			if (P256.PublicFrom: addr s.public256 addr s.private256) return true;
+		;;
+	[end: (Tls13.Fail: s 'no P-256 key could be made' ALERT_INTERNAL_ERROR)]
+
+	# the handshake secrets, from our key and theirs (tls_peer_public for X25519, tls_peer_p256
+	# for P-256), the hellos being in the transcript; false if their key was bad
 	[HandshakeSecrets: ptr<TlsSession> s: 0;]
-		call X25519.ScalarMult: addr tls_shared addr s.private addr tls_peer_public;
-		call Bytes.Zero: addr s.private 32;
-		if (Bytes.Equal: addr tls_shared addr tls_zeros 32) return (Tls13.Fail: s 'a bad X25519 key' ALERT_HANDSHAKE_FAILURE);
+		if s.group is P256_GROUP
+			bln agreed: (P256.Agree: addr tls_shared addr s.private256 addr tls_peer_p256);
+			call Bytes.Zero: addr s.private256 32;
+			call Bytes.Zero: addr s.private 32;
+			if not agreed return (Tls13.Fail: s 'a bad P-256 key' ALERT_ILLEGAL_PARAMETER);
+		;;
+		else
+			call X25519.ScalarMult: addr tls_shared addr s.private addr tls_peer_public;
+			call Bytes.Zero: addr s.private 32;
+			call Bytes.Zero: addr s.private256 32;
+			if (Bytes.Equal: addr tls_shared addr tls_zeros 32) return (Tls13.Fail: s 'a bad X25519 key' ALERT_HANDSHAKE_FAILURE);
+		;;
 		# early secret (no pre-shared key) -> handshake secret, from the shared secret
 		call Hkdf.Extract: addr tls_zeros 32 addr tls_zeros 32 addr tls_scratch;
 		call Tls13.ExpandLabel: addr tls_scratch 'derived' addr tls_empty_hash 32 addr s.master_secret 32;

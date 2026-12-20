@@ -1,6 +1,6 @@
 # ECDSA on the P-256 curve (FIPS 186-4, SEC 1): checking signatures (what most
 # certificates and TLS servers that don't use RSA sign with), and making them with a
-# private key. The math is crypto.ec's, which crypto.p384 shares. Any kind of program.
+# private key; and ECDH (TLS's secp256r1 key exchange). The math is crypto.ec's, which crypto.p384 shares. Any kind of program.
 #
 #   use crypto.p256;
 #   bln good: (P256.Verify: public addr digest r s);         # a SHA-256 digest
@@ -10,6 +10,7 @@
 #   u8 public[65];
 #   bln ok: (P256.ReadPrivate: private public der length);   # a key file's DER (SEC 1 or PKCS #8)
 #   ok is (P256.Sign: r s private addr digest);
+#   ok is (P256.Agree: shared private their_public);       # ECDH: 32 bytes agreed
 #
 # public is the key as a certificate holds it, 65 bytes (04, then x and y); a private key
 # is 32 big-endian bytes; r and s are the signature's two numbers, 32 bytes each. Sign
@@ -49,6 +50,13 @@ phi.P256:Library
 	[PublicFrom: ptr<u8> public: 0; ptr<u8> private: 0;]
 		call P256.Ready;
 	[end: (Ec.PublicFrom: addr curve public private)]
+
+	# ECDH: shared (32 bytes) = the x of private (32 bytes) times the other side's public key
+	# (65 bytes: 04, x, y), as TLS agrees keys with P-256 (secp256r1); false if that isn't a
+	# point on the curve, or private isn't a key
+	[Agree: ptr<u8> shared: 0; ptr<u8> private: 0; ptr<u8> public: 0;]
+		call P256.Ready;
+	[end: (Ec.Agree: addr curve shared private public)]
 
 	# private (32 bytes) and public (65 bytes) = the key in a key file's DER: SEC 1's
 	# ECPrivateKey (openssl ecparam -genkey) or PKCS #8 holding one (openssl genpkey); false

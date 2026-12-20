@@ -11,6 +11,10 @@ and it read on: 1, failed 0
 closed: 1 -1
 another host: 0 0 (the server's certificate: the certificate isn't for this host; the other side refused the certificate (alert 42))
 chacha20 and a wildcard: 1 1 4867 4867
+keys, both offered: 1 1, agreed 29 29
+keys, a client with P-256 alone: 1 1, agreed 23 23, verified: 1
+keys, a server that takes P-256 alone: 1 1, agreed 23 23
+keys, none in common: 0 0 (the other side refused the handshake: no cipher or key in common (alert 40); the client offers no key of a kind this side takes)
 nothing trusted: 0 (the server's certificate: no trusted root signed the chain; the other side refused the certificate (alert 42))
 changed on the way: 0 (a record failed its integrity check; the other side sent alert 20)
 p-384 identity: 1 1 

@@ -4,7 +4,8 @@
 # root, joined in memory. The handshake, data both ways (a little, then 40000 bytes),
 # close_notify; then a client that wants another host, one that trusts nothing, one that
 # offers only ChaCha20-Poly1305, and a byte changed on the way, each of which must fail
-# (or, for ChaCha20, work); a server with a P-384 key; and protocols agreed over TLS (ALPN):
+# (or, for ChaCha20, work); keys agreed with X25519 or P-256, as each side offers or takes;
+# a server with a P-384 key; and protocols agreed over TLS (ALPN):
 # the server's first the client has, none named on either side, none in common.
 use net.tls13;
 
@@ -131,6 +132,25 @@ phi.TlsMemory:Library
 	call Tls13.Free: addr client;
 	call Tls13.Free: addr server;
 
+	# the key exchange (s.groups): X25519 when both have it, though the client offers P-256 too;
+	# P-256 when that's all one side has; and none in common
+	call Start: 'phi.test' 3 0 0 0 3 3;
+	log 'keys, both offered: ' client.connected ' ' server.connected ', agreed ' client.group ' ' server.group '\n';
+	call Tls13.Free: addr client;
+	call Tls13.Free: addr server;
+	call Start: 'phi.test' 3 0 0 0 2 3;
+	log 'keys, a client with P-256 alone: ' client.connected ' ' server.connected ', agreed ' client.group ' ' server.group ', verified: ' client.verified '\n';
+	call Tls13.Free: addr client;
+	call Tls13.Free: addr server;
+	call Start: 'phi.test' 3 0 0 0 3 2;
+	log 'keys, a server that takes P-256 alone: ' client.connected ' ' server.connected ', agreed ' client.group ' ' server.group '\n';
+	call Tls13.Free: addr client;
+	call Tls13.Free: addr server;
+	call Start: 'phi.test' 3 0 0 0 1 2;
+	log 'keys, none in common: ' client.connected ' ' server.connected ' (' client.error '; ' server.error ')\n';
+	call Tls13.Free: addr client;
+	call Tls13.Free: addr server;
+
 	call X509.Untrust;
 	call Start: 'phi.test' 3;
 	log 'nothing trusted: ' client.connected ' (' client.error '; ' server.error ')\n';
@@ -185,12 +205,14 @@ phi.TlsMemory:Library
 	call Tls13.Free: addr server;
 
 	# a fresh pair, joined until they're connected (or one fails)
-	[Start: ptr<u8> host: 0; u32 offer: 3; ptr<TlsIdentity> id: 0; ptr<u8> client_speaks: 0; ptr<u8> server_speaks: 0;]
+	[Start: ptr<u8> host: 0; u32 offer: 3; ptr<TlsIdentity> id: 0; ptr<u8> client_speaks: 0; ptr<u8> server_speaks: 0; u32 client_groups: 3; u32 server_groups: 3;]
 		if id is 0
 			id is addr identity;
 		;;
 		client.offer is offer;
 		server.offer is 3;
+		client.groups is client_groups;
+		server.groups is server_groups;
 		call Tls13.Client: addr client host client_speaks;
 		call Tls13.Server: addr server id server_speaks;
 		rounds is 0;

@@ -1,10 +1,11 @@
 # ECDSA (FIPS 186-4, SEC 1) on the NIST curves, y^2 = x^3 - 3x + b mod p: checking
-# signatures, and making them with a private key. Each curve is an EcCurve, which
+# signatures, and making them with a private key; and ECDH, agreeing a secret. Each curve is an EcCurve, which
 # crypto.p256 and crypto.p384 set up; this is the math they share. Any kind of program.
 #
 #   use crypto.p256;
 #   bln good: (P256.Verify: public addr digest r s);   # as P256 and P384 call these:
 #   bln good: (Ec.Verify: addr P256.curve public digest 32 r s);
+#   bln ok: (P256.Agree: shared private public);         # ECDH
 #
 # A number is c.bytes big-endian bytes (32 for P-256, 48 for P-384); a public key is as
 # a certificate holds it, 1 + 2 c.bytes bytes (04, then x and y); r and s are the
@@ -229,6 +230,22 @@ phi.Ec:Library
 		call Ec.ScalarMult: addr ec_point addr ec_d addr c.g;
 		public:0 is 4;
 		call Ec.Affine: public + 1 addr ec_point;
+	[end: true]
+
+	# ECDH (SEC 1's, as TLS's key exchange uses it): shared (c.bytes) = the x of private times
+	# the other side's public key (1 + 2 c.bytes bytes: 04, x, y); false if that isn't a point
+	# on the curve, private isn't a key, or the product is the point at infinity
+	[Agree: ptr<EcCurve> c: 0; ptr<u8> shared: 0; ptr<u8> private: 0; ptr<u8> public: 0;]
+		ec is c;
+		if public:0 is not 4 return false;
+		if not (Ec.Load: addr ec_q public + 1) return false;
+		if not (Ec.ReadScalar: addr ec_d private) return false;
+		call Ec.ScalarMult: addr ec_point addr ec_d addr ec_q;
+		if (Big.IsZero: addr ec_point.z c.limbs) return false;
+		u8 xy[96];
+		call Ec.Affine: addr xy addr ec_point;
+		call Bytes.Copy: shared addr xy c.bytes;
+		call Bytes.Zero: addr xy 96;
 	[end: true]
 
 	# private (c.bytes) and public (1 + 2 c.bytes) = the key in a key file's DER: SEC 1's
