@@ -183,6 +183,23 @@ Linux64 Everything: 328 bytes, aligned to 8
         }
 
         [Fact]
+        public void ALibrarysMarkIsItsInterface()
+        {
+            // (what a library built beside another records of it, to be refused with a different one:
+            // PhiCompiler.LibraryMark over its interface, whose structs' fields its code has places of)
+            static string Mark(string text)
+            {
+                var target = new CompiledTarget();
+                target.Interface.Add(new InterfaceFile("liba.phi", text));
+                return PhiCompiler.LibraryMark(target);
+            }
+            string before = "struct.Pic\n{\n\tint w;\n\tint h;\n}\n";
+            Assert.Equal(Mark(before), Mark(before));
+            Assert.NotEqual(Mark(before), Mark(before.Replace("\tint w;", "\tptr<u8> before;\n\tint w;")));
+            Assert.NotEqual(Mark(before), Mark(before.Replace("int h", "u16 h")));
+        }
+
+        [Fact]
         public void AModulesMarkLeavesOutCommentsAndSpacingAndNothingElse()
         {
             string Mark(string text) => PhiCompiler.ModuleMark(new SourceFile("lib/phi/user/sample.phi", text));

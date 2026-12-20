@@ -320,6 +320,14 @@ namespace Phi.Compiler
                 target.Modules.Add(module.Path[StandardLibrary.Length..^".phi".Length].Replace('/', '.'));
                 target.ModuleMarks.Add(ModuleMark(module));
             }
+            // and the compiled libraries it was built beside, as LibraryPrefix + their name: its code
+            // reads their structs' fields at the places they had then (a phi that doesn't know the
+            // prefix finds no module of that name, and passes over it)
+            foreach (CompiledTarget other in loaded.Where(f => f.Compiled != null).Select(f => f.Compiled!).DistinctBy(t => t.Path))
+            {
+                target.Modules.Add(LibraryPrefix + Path.GetFileNameWithoutExtension(other.Path));
+                target.ModuleMarks.Add(LibraryMark(other));
+            }
             return result;
         }
 
@@ -343,8 +351,50 @@ namespace Phi.Compiler
         static string? ChangedModule(CompiledTarget compiled, SourceFile main, IReadOnlyDictionary<string, string>? open)
         {
             for (int i = 0; i < compiled.Modules.Count && i < compiled.ModuleMarks.Count; i++)
-                if (Resolve(compiled.Modules[i], main, main, null, open) is SourceFile module && ModuleMark(module) != compiled.ModuleMarks[i])
+                if (!compiled.Modules[i].StartsWith(LibraryPrefix, StringComparison.Ordinal)
+                    && Resolve(compiled.Modules[i], main, main, null, open) is SourceFile module && ModuleMark(module) != compiled.ModuleMarks[i])
                     return compiled.Modules[i];
+            return null;
+        }
+
+        /// <summary>How a compiled library it used is named in a library's Modules (with its mark in ModuleMarks).</summary>
+        public const string LibraryPrefix = "philib:";
+
+        /// <summary>
+        /// What a compiled library is, for a library built beside it to tell whether it's been built
+        /// again since, differently: its interface for that system (its structs' fields, its classes'
+        /// methods and fields), whose places the other's code has in it. (A .philib that's built
+        /// again with the same interface changes nothing for those built beside it.)
+        /// </summary>
+        public static string LibraryMark(CompiledTarget compiled)
+        {
+            var text = new System.Text.StringBuilder();
+            foreach (InterfaceFile f in compiled.Interface)
+                text.Append(f.Name).Append('\0').Append(f.Text).Append('\0');
+            byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
+            return Convert.ToHexString(hash, 0, 8);
+        }
+
+        /// <summary>
+        /// The first compiled library a compiled library was built beside that isn't the one beside it
+        /// now (it's been built again, with another interface), or null. (2026-12-19: weblib.philib
+        /// built beside one medialib.philib, then given another whose MdVideo had new fields, read
+        /// a picture's width from where it had been: the browser wrote past a picture, with no word
+        /// from phi.)
+        /// </summary>
+        static string? ChangedLibrary(SourceFile library, SourceFile main, IReadOnlyDictionary<string, string>? open, LibraryPlatform? platform)
+        {
+            CompiledTarget compiled = library.Compiled!;
+            for (int i = 0; i < compiled.Modules.Count && i < compiled.ModuleMarks.Count; i++)
+            {
+                if (!compiled.Modules[i].StartsWith(LibraryPrefix, StringComparison.Ordinal)) continue;
+                string name = compiled.Modules[i][LibraryPrefix.Length..];
+                SourceFile? other;
+                try { other = Resolve(name, library, main, null, open, platform); }
+                catch (LibraryFileException) { continue; }
+                if (other?.Compiled != null && LibraryMark(other.Compiled) != compiled.ModuleMarks[i])
+                    return name;
+            }
             return null;
         }
 
@@ -472,6 +522,12 @@ namespace Phi.Compiler
                         {
                             diagnostics.Error(file, use.Span, $"{Path.GetFileName(used.Path)} was built with another {changed} (a module of the standard library, which has changed since): " +
                                                               "build it again from its source (phi build NAME.phi --library)");
+                            continue;
+                        }
+                        if (used.Compiled != null && ChangedLibrary(used, main, open, platform) is string other)
+                        {
+                            diagnostics.Error(file, use.Span, $"{Path.GetFileName(used.Path)} was built beside another {other}{CompiledLibrary.Extension} than this one (it has been built again since, and differs): " +
+                                                              "build it again from its source, beside this one (phi build NAME.phi --library)");
                             continue;
                         }
                         if (used.Compiled != null) LoadCompiled(used, into);
