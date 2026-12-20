@@ -117,6 +117,23 @@ Everything in these is written in PHI, down to the hardware:
 - **A multiplayer game server.** `phi run samples/mmo/server.phi` starts a server and three
   clients on one network.
 
+### Libraries written in PHI
+
+The [PHI Code Library](https://github.com/BrandonHilde/PHI-Code-Library) has more libraries,
+written in PHI, which work on every system PHI builds for, PHI OS too:
+- **imagelib:** pictures (PNG, JPEG, GIF, WebP, AVIF and more);
+- **fontlib:** fonts and smooth text;
+- **medialib:** sound and video (MP3, AAC, H.264, HEVC, AV1 and more);
+- **weblib:** web pages (HTML, CSS and JavaScript);
+- **svglib** and **vectorlib:** SVG pictures and smooth shapes;
+- **netlib:** HTTP;
+- **encodinglib:** text encodings;
+- **editlib:** text being edited;
+- **corelib:** compression.
+
+PHI OS's browser is built from them. They aren't in the zip: you build them with your `phi`, as
+[getting started](docs/getting-started.md#use-a-phi-library) shows.
+
 ## Get PHI
 
 1. **Download** the zip for your system from the

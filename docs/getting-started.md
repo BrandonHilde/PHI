@@ -228,6 +228,69 @@ so the folder it builds into is what you'd give someone else. With PHI built fro
 source, fetch the libraries once first: `python3 vendor/fetch.py`. `phi vendor` lists the
 libraries there are.
 
+## Use a PHI library
+
+The [PHI Code Library](https://github.com/BrandonHilde/PHI-Code-Library) has libraries written
+in PHI, for every system PHI builds for, PHI OS included:
+- pictures (`imagelib`);
+- fonts (`fontlib`);
+- sound and video (`medialib`);
+- web pages (`weblib`);
+- SVG and smooth shapes (`svglib`, `vectorlib`);
+- HTTP (`netlib`);
+- text encodings (`encodinglib`);
+- text being edited (`editlib`);
+- compression (`corelib`).
+
+They come as source. You build each one into a `.philib` with your own `phi`: a `.philib` only
+loads in the `phi` that built it, so build them again when you get a new `phi`. The build is a
+PowerShell script: Windows has PowerShell, and on Linux and macOS it's PowerShell 7 (`pwsh`).
+
+```
+git clone https://github.com/BrandonHilde/PHI-Code-Library
+cd PHI-Code-Library
+PHI_EXE=/path/to/phi pwsh ./build.ps1 image                  # Linux, macOS
+```
+
+On Windows, in PowerShell:
+
+```
+$env:PHI_EXE = 'C:\path\to\phi.exe'
+powershell -ExecutionPolicy Bypass -File .\build.ps1 image
+```
+
+`build.ps1 image` builds `imagelib` and what it needs (`corelib`) into `dist/`. With no library
+named, it builds them all. Put the `.philib` files beside your program, and `use` the library. This
+one, saved as `size.phi` beside a `picture.png`:
+
+```phi
+use imagelib;
+
+phi.Size:Program
+{
+	call ImageLib.Start;
+	str path: 'picture.png';
+	int size: (OS.FileSize: path) as int;      # (a picture is under 2 GB)
+	if size <= 0
+		log 'no ' path '\n';
+		exit 1;
+	;;
+	ptr<u8> bytes: new u8[size];
+	int got: (OS.ReadFile: path bytes size);
+	ptr<ImgImage> image: (Img.Decode: bytes got);
+	if image is 0
+		log 'not a picture: ' Img.error '\n';
+		exit 1;
+	;;
+	log path ' is ' image.w ' by ' image.h '\n';
+	call Img.Free: image;
+	exit 0;
+}
+```
+
+`phi run size.phi` (with `--target` for your system) says how big the picture is. Each library's
+`README.md` in the repository lists its API.
+
 ## When something goes wrong
 
 **Errors in your program** show the file, line and column:
