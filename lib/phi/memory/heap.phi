@@ -236,23 +236,34 @@ phi.Heap:Kernel
 		;;
 	[end: heap_bin]
 
-	# a free block of at least wanted bytes: the first that fits on wanted's own list
-	# (where some are smaller), else the first on a list of bigger ones; 0 if none
+	# A free block of at least wanted bytes: one of the first few on wanted's own list that fits
+	# (some there are smaller), else the first on a list of bigger ones (any of which fits), else
+	# one further down its own list; 0 if none (as memory.program_heap's: walking its own list to
+	# the end first cost a search of thousands of blocks each time)
 	[FindFree: u32 wanted: 0;]
 		u32 bin: (BinOf: wanted);
 		ptr<HeapBlock> found: 0;
 		ptr<HeapBlock> b: heap_bins:bin;
+		u32 looked: 0;
+		while b is not 0 and found is 0 and looked < 8
+			if b:0.size >= wanted
+				found is b;
+			;;
+			ptr<HeapFreeLinks> links: b + HEADER;
+			b is links:0.next;
+			looked++;
+		;;
+		u32 up: bin + 1;
+		while found is 0 and up < BINS
+			found is heap_bins:up;
+			up++;
+		;;
 		while b is not 0 and found is 0
 			if b:0.size >= wanted
 				found is b;
 			;;
 			ptr<HeapFreeLinks> links: b + HEADER;
 			b is links:0.next;
-		;;
-		bin++;
-		while found is 0 and bin < BINS
-			found is heap_bins:bin;
-			bin++;
 		;;
 	[end: found]
 

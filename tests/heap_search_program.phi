@@ -1,0 +1,45 @@
+# A new doesn't walk every free block of its size's list: with 20,000 free blocks of 520 bytes
+# (on the 512 to 1023 list, held apart by blocks in use), a new of 600 bytes walked all of them
+# each time, 150 us on an M2, before it took a bigger list's block. Now it looks at a few, then
+# the bigger lists. Timed against the same news with those blocks in use (no free ones there),
+# on an M2: under 1 ms that way; beside the free ones 3,000 ms before, 13 ms now. The test allows
+# 50 times the first (counted as 1 ms at least), so a busy or slow machine still passes.
+use user.stopwatch;
+
+phi.HeapSearchProgram:Program
+{
+	ptr<u8> gaps[20000];
+	ptr<u8> keep[20000];
+	while int i: 0; i < 20000; i++;
+		gaps:i is new u8[520];
+		keep:i is new u8[40];
+	;;
+	Stopwatch sw;
+	call sw.Start;
+	while int r: 0; r < 20000; r++;
+		ptr<u8> p: new u8[600];
+		p:599 is 1;
+		free p;
+	;;
+	i64 clear: (sw.Microseconds) as i64;
+	while int i: 0; i < 20000; i++;
+		free gaps:i;
+	;;
+	call sw.Start;
+	while int r: 0; r < 20000; r++;
+		ptr<u8> p: new u8[600];
+		p:599 is 1;
+		free p;
+	;;
+	i64 crowded: (sw.Microseconds) as i64;
+	if clear < 1000
+		clear is 1000;
+	;;
+	log 'beside 20000 free blocks a little too small, as quick as without them: ' (crowded < clear * 50) '\n';
+	# and the memory's all still there to use: the blocks given back merge, and a big one fits
+	while int i: 0; i < 20000; i++;
+		free keep:i;
+	;;
+	ptr<u8> big: new u8[10000000];
+	log 'a big block after: ' (big is not 0) '\n';
+}
