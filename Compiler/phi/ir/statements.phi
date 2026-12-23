@@ -1488,6 +1488,11 @@ phi.FormStatements:Library
 					VReg nothing: (FormCalls.Through: p c.arguments false);
 					return;
 				;;
+				if (p.signature.result.IsObject)
+					call Put.ObjectLine: c.head.start;
+					call TakeOver: c p.signature.result (FormCalls.Through: p c.arguments true);
+					return;
+				;;
 				ref VariableSymbol v;
 				call NeedsOwn: c v;
 				VReg came: (FormCalls.Through: p c.arguments true);
@@ -1502,6 +1507,16 @@ phi.FormStatements:Library
 				throw 'a call of a built-in or a method value';
 			;;
 		;;
+	[end]
+
+	# a call's new object: the target takes it over (the generator's EmitTakeOver)
+	[TakeOver: CallStmt c; ptr<PhiType> gives: 0; VReg made_: VReg.NONE;]
+		# (the target's struct, which may be an interface the result's struct has)
+		ref StructSymbol of: (Binder.TypeOf: c.result_target).struct_;
+		if of is empty
+			of is gives.struct_;
+		;;
+		call FormObjects.Take: c.result_target of made_ true;
 	[end]
 
 	# an assembly block: what it leaves in eax, an int, kept as a call's result is
@@ -1540,15 +1555,8 @@ phi.FormStatements:Library
 		ptr<PhiType> gives: callee.return_type;
 		ptr<PhiType> kept: (Binder.TypeOf: c.result_target);
 		if (gives.IsObject)
-			# a call's new object: the target takes it over (the generator's EmitTakeOver)
 			call Put.ObjectLine: c.head.start;
-			VReg made_: (FormCalls.Call: callee c.arguments true);
-			# (the target's struct, which may be an interface the result's struct has)
-			ref StructSymbol of: kept.struct_;
-			if of is empty
-				of is gives.struct_;
-			;;
-			call FormObjects.Take: c.result_target of made_ true;
+			call TakeOver: c gives (FormCalls.Call: callee c.arguments true);
 			return;
 		;;
 		if (Form.GivesText: callee)

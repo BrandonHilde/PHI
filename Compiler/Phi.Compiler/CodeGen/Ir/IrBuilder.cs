@@ -1589,6 +1589,14 @@ namespace Phi.Compiler.CodeGen.Ir
                         CallThrough(through, pcall.Arguments, wantResult: false);
                         return;
                     }
+                    if (through.Signature.Result.IsObject)
+                    {
+                        // its new object: the target takes it over, as from a call by name
+                        Emit(new ObjectLineI { At = pcall });
+                        VReg gave = CallThrough(through, pcall.Arguments, wantResult: true)!;
+                        TakeObject(pcall.ResultTarget, pcall.ResultTarget.Type.Struct ?? through.Signature.Result.Struct!, gave, move: true);
+                        return;
+                    }
                     Need(pcall.ResultTarget is NameExpr { Symbol: VariableSymbol { Type.IsObject: false } } && Ours((VariableSymbol)((NameExpr)pcall.ResultTarget).Symbol!),
                          "a call's result kept somewhere it doesn't take");
                     var kept = (VariableSymbol)((NameExpr)pcall.ResultTarget).Symbol!;
@@ -3161,7 +3169,7 @@ namespace Phi.Compiler.CodeGen.Ir
             // (an object is given as its address, as the generator pushes it)
             Need(s.Parameters.All(p => Supported(p) || p.IsString && !p.IsArray), "a call through a method value that takes what this form doesn't");
             bool givesText = s.Result.IsString && !s.Result.IsArray;
-            Need(s.Result.Kind == TypeKind.Void || Supported(s.Result) && !s.Result.IsObject || givesText, "a call through a method value that gives what this form doesn't");
+            Need(s.Result.Kind == TypeKind.Void || Supported(s.Result) && (arm || !s.Result.IsObject) || givesText, "a call through a method value that gives what this form doesn't");
             Need(arguments.Count == s.Parameters.Count, "a call through a method value that leaves out arguments");
             var values = new List<Opnd>();
             // (a str to write, str x;: where the caller's str is, as a call by name gives it)
@@ -3170,7 +3178,7 @@ namespace Phi.Compiler.CodeGen.Ir
             var call = new CallI
             {
                 Target = target,
-                Dst = wantResult && s.Result.Kind != TypeKind.Void ? New(s.Result) : null,
+                Dst = wantResult && s.Result.Kind != TypeKind.Void ? New(s.Result) : s.Result.IsObject ? fn.NewAddress() : null,
                 Result = s.Result.Kind == TypeKind.Void ? CallResult.None : s.Result.IsWide ? CallResult.EdxEax
                     : s.Result.IsVec ? CallResult.Xmm0
                     : IsF(s.Result) ? CallResult.St0 : Is64(s.Result) ? CallResult.Rax : CallResult.Eax,
@@ -3191,6 +3199,14 @@ namespace Phi.Compiler.CodeGen.Ir
                 call.ArgKinds.Add(Ptr);
             }
             Need(!wantResult || call.Dst != null, "a method value that gives nothing, used for a value");
+            if (!wantResult && s.Result.IsObject)
+            {
+                // a new object nothing takes: it goes back at once
+                Emit(call);
+                WriteBackTexts(pendingBefore);
+                Emit(new ObjCallI { Kind = "free", Struct = s.Result.Struct!, Arg = call.Dst });
+                return null;
+            }
             Emit(call);
             WriteBackTexts(pendingBefore);
             return call.Dst;

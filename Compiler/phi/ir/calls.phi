@@ -177,7 +177,8 @@ phi.FormCalls:Library
 		;;
 		bln gives_text: (Form.IsText: s.result);
 		bln nothing: (s.result.IsVoid);
-		bln number: (Form.Supported: s.result) and not (s.result.IsObject);
+		bln object: (s.result.IsObject);
+		bln number: (Form.Supported: s.result) and (Form.on_arm or not object);
 		if not nothing and not number and not gives_text call Form.Refuse: 'a call through a method value that gives what this form doesn\'t';
 		if arguments.list.len is not s.parameters.len call Form.Refuse: 'a call through a method value that leaves out arguments';
 		ref CallI one: new CallI;
@@ -203,6 +204,15 @@ phi.FormCalls:Library
 			call Argument: one (Ir.Of: (Put.AddressOf: (ResultSlot))) Form.ptr_kind;
 		;;
 		if want and one.dst is VReg.NONE call Form.Refuse: 'a method value that gives nothing, used for a value';
+		if object and not want
+			# a new object nothing takes: it goes back at once
+			one.dst is (Put.Address);
+			one.result is CallResult.RAX;
+			call Form.Emit: one;
+			call FormText.WriteBackTexts: pending;
+			call Put.Free: s.result.struct_ one.dst;
+			return VReg.NONE;
+		;;
 		call Form.Emit: one;
 		call FormText.WriteBackTexts: pending;
 	[end: one.dst]

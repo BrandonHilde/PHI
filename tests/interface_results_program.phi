@@ -10,18 +10,79 @@ interface.Plugin
 	[Where: : ptr<u8>]
 	[Size: : u32]
 	[Run: int times;]
+	[Made: int n; : Part]
+	[Kept: : ref Part]
+}
+
+struct.Part
+{
+	int value;
+	int more[500];
+}
+
+# what keeps a part of its own, and a ref to another's
+struct.Shelf
+{
+	new Part own;
+	ref Part seen;
 }
 
 phi.InterfaceResults:Program
 {
+	new Part whole;
+
 	new Doubler d: 21;
 	new Plugin p: d;
 	call Show: p;
 
 	new Tens t: 3;
+	whole.value is 77;
+	t.kept is whole as ref;
 	p is t;
 	call Show: p;
+
+	# an object of its own, and a ref: into a new variable, one there is already, a field and an element
+	new Part part: (p.Made: 5);
+	log part.value ' ';
+	part is (p.Made: 6);
+	log part.value ' ';
+	call part is p.Made: 7;
+	log part.value ' ';
+	new Shelf shelf;
+	shelf.own is (p.Made: 8);
+	log shelf.own.value ' ';
+	call shelf.own is p.Made: 9;
+	log shelf.own.value ' ';
+	new Part parts[2];
+	parts:0 is (p.Made: 10);
+	call parts:1 is p.Made: 11;
+	log parts:0.value ' ' parts:1.value ' ';
+	shelf.seen is (p.Kept);
+	log shelf.seen.value ' ';
+	ref Part one: (p.Kept);
+	call one is p.Kept;
+	log one.value '\n';
+
+	# (what nothing keeps goes back at once: there's no room in 130 MB for the 160 MB of them)
+	call Heap.Limit: 130000000;
+	while int i: 0; i < 40000; i++;
+		call p.Made: i;
+		call t.Made: i;
+		call p.Kept;
+	;;
+	log 'made and gone, ';
+	call Many: p t;
+	log 'and in a method\n';
+	call Heap.Limit: 0;
 	exit 0;
+
+	[Many: Plugin plugin; Tens tens;]
+		while int i: 0; i < 40000; i++;
+			call plugin.Made: i;
+			call tens.Made: i;
+			call plugin.Kept;
+		;;
+	[end]
 
 	[Show: Plugin plugin;]
 		log (plugin.Name) ' ' (plugin.Number) ' ' (plugin.Scaled: 2) ' ' (plugin.Letter) ' ' (plugin.Size) '\n';
@@ -34,6 +95,7 @@ phi.InterfaceResults:Program
 struct.Doubler has Plugin
 {
 	int value;
+	ref Part kept;
 
 	[Number]
 	[end: value * 2]
@@ -63,11 +125,20 @@ struct.Doubler has Plugin
 	[Run: int times;]
 		log 'doubler runs ' times '\n';
 	[end]
+
+	[Made: int n; : Part]
+		new Part part;
+		part.value is n;
+	[end: part]
+
+	[Kept: : ref Part]
+	[end: kept]
 }
 
 struct.Tens has Plugin
 {
 	int value;
+	ref Part kept;
 
 	[Number]
 	[end: value * 10]
@@ -92,6 +163,14 @@ struct.Tens has Plugin
 	[Run: int times;]
 		log 'tens runs ' times '\n';
 	[end]
+
+	[Made: int n; : Part]
+		new Part part;
+		part.value is n;
+	[end: part]
+
+	[Kept: : ref Part]
+	[end: kept]
 }
 
 phi.Note:Library

@@ -235,7 +235,11 @@ programs made at random that bind, `--broken 8000 --seed 5` for broken files, `-
 - a compiled library's interface left out an outside function's own name (`= 'symbol'`) and its `...`, so a program that
   called it from another file didn't link, or passed the rest wrongly;
 - `phi` ended with a .NET exception at a damaged library with a size below zero in it;
-- a zero byte in a file that isn't text went into the error message as itself.
+- a zero byte in a file that isn't text went into the error message as itself;
+- an object that a call gave and nothing kept (`call list.Make: 6;`) wasn't freed in an x86 program's own body, and nowhere
+  for a call through an interface or a method value;
+- a Mac program couldn't call a method that gives an object or a `ref` through an interface or a method value, as the
+  others can.
 
 At each gate, time and memory are no more than the C#'s on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and
 260 MB to read and check PHI Media, on the M1 Mac; both to be measured again at the freeze).

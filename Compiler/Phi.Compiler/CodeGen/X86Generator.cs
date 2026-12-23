@@ -3820,6 +3820,7 @@ namespace Phi.Compiler.CodeGen
             if (call.ResultTarget == null)
             {
                 if (result.IsFloat) Emit("fstp st0               ; the result isn't kept");
+                else if (result.IsObject) Emit($"call {ObjectRoutine("free", result.Struct!)}          ; the object isn't kept");
                 return;
             }
 
