@@ -1,0 +1,111 @@
+# Sorting by whatever says which comes first, keeping the order of those that are equal (a stable
+# sort, so sorting by one thing and then by another works, and the answer is the same everywhere:
+# what C#'s OrderBy gives, where List.Sort needn't). In 32-bit kernels and programs.
+#
+#   use data.sort;
+#   int ages: 30 4 17;
+#   call Sorting.By<int>: ages addr Smaller;        # 4 17 30
+#
+#   [Smaller: int a: 0; int b: 0; : bln]            # does a go before b?
+#   [end: a < b]
+#
+# before is asked only whether one goes before another, never the same two both ways. What's sorted
+# can be numbers, pointers, or refs to objects (say how in before's parameters: ref Node a;). Text
+# is sorted by Sorting.Texts, in the order of its bytes, and structs through pointers or numbers of
+# where they are.
+
+phi.Sorting:Library
+{
+	# items sorted: a before b wherever (before: a b) says so
+	[By<Item>: Item items[]; method<Item Item: bln> before: 0;]
+		int count: items.len;
+		if count < 2 return;
+		# runs of up to 8 by putting each in its place, then runs of twice as many from two at a time
+		int run: 8;
+		while int start: 0; start < count; start++ run;
+			int stop: start + run;
+			if stop > count
+				stop is count;
+			;;
+			while int i: start + 1; i < stop; i++;
+				Item one: items:i;
+				int k: i;
+				while k > start and (before: one items:(k - 1))
+					items:k is items:(k - 1);
+					k--;
+				;;
+				items:k is one;
+			;;
+		;;
+		if run >= count return;
+		Item other[];
+		while int c: 0; c < count; c++;
+			other++ items:c;
+		;;
+		bln swapped: false;               # (they take turns: what's sorted so far is in other when true)
+		while run < count
+			if swapped
+				call Merge<Item>: other items run before;
+			;;
+			else
+				call Merge<Item>: items other run before;
+			;;
+			swapped is not swapped;
+			run is run * 2;
+		;;
+		if swapped
+			while int b: 0; b < count; b++;
+				items:b is other:b;
+			;;
+		;;
+	[end]
+
+	# each two runs next to each other in from, as one in to
+	[Merge<Item>: Item from[]; Item to[]; int run: 0; method<Item Item: bln> before: 0;]
+		int count: from.len;
+		int start: 0;
+		while start < count
+			int middle: start + run;
+			if middle > count
+				middle is count;
+			;;
+			int stop: middle + run;
+			if stop > count
+				stop is count;
+			;;
+			int a: start;
+			int b: middle;
+			while int i: start; i < stop; i++;
+				# (the first run's goes first unless the second's is before it: equals keep their order)
+				if a < middle and (b >= stop or not (before: from:b from:a))
+					to:i is from:a;
+					a++;
+				;;
+				else
+					to:i is from:b;
+					b++;
+				;;
+			;;
+			start is stop;
+		;;
+	[end]
+
+	# texts (each a ptr<u8>: a str array's table, or any other) in the order of their bytes, which for
+	# UTF-8 is the order of its characters' numbers
+	[Texts: ptr<u8> texts[];]
+		call By<ptr<u8>>: texts addr TextBefore;
+	[end]
+
+	[TextBefore: ptr<u8> a: 0; ptr<u8> b: 0; : bln]
+	[end: (Compare: a b) < 0]
+
+	# below 0 if a goes before b, 0 if they're the same, above 0 if it goes after
+	[Compare: ptr<u8> a: 0; ptr<u8> b: 0; : int]
+		int i: 0;
+		while a:i is b:i and a:i is not 0
+			i++;
+		;;
+		int one: a:i;
+		int other: b:i;
+	[end: one - other]
+}

@@ -1,0 +1,262 @@
+# Files and folders on Linux, Windows and macOS, past what the OS. calls do: whole files of any
+# size, copies, folders made and deleted with all that's in them, and what a folder holds.
+#
+#   use user.files;
+#   if (Files.IsFile: 'game.phi') ...
+#   int size: 0;
+#   ptr<u8> source: (Files.Load: 'game.phi' addr size);     # all of it and a zero, or 0; free it
+#   if call Files.MakeFolders: 'build/game' throws err return;
+#   if call Files.Copy: 'a.bin' 'build/game/a.bin' throws err return;
+#   call Files.DeleteAll: 'build/old';                      # a folder and everything in it
+#
+#   new Listing here;
+#   if call here.Read: 'src' throws err return;             # what's in a folder, by name
+#   while int i: 0; i < here.names.len; i++;
+#       log here.names:i ' ' (here.IsFolder: i) '\n';
+#   ;;
+#   call here.All: 'src';                                   # every file in it, folders and all
+
+use host.entries;
+use host.folders_linux;
+use host.folders_macos;
+use host.folders_windows;
+use host.startup_linux;
+use host.startup_macos;
+use host.startup_windows;
+use data.buffer;
+use data.sort;
+
+phi.Files:Program
+{
+	# what's at path: HostEntry's NOTHING, FILE, FOLDER or OTHER
+	[Kind: ptr<u8> path: 0; : int]
+		u64 size: 0;
+		i64 written: 0;
+		if path:0 is 0 return HostEntry.NOTHING;
+	[end: (HostFolders.Look: path addr size addr written)]
+
+	[Exists: ptr<u8> path: 0; : bln]
+	[end: (Kind: path) is not HostEntry.NOTHING]
+
+	[IsFile: ptr<u8> path: 0; : bln]
+	[end: (Kind: path) is HostEntry.FILE]
+
+	[IsFolder: ptr<u8> path: 0; : bln]
+	[end: (Kind: path) is HostEntry.FOLDER]
+
+	# when it was last written, in milliseconds since 1970, or -1 if there's nothing there
+	[Written: ptr<u8> path: 0; : i64]
+		u64 size: 0;
+		i64 written: 0;
+		if path:0 is 0 or (HostFolders.Look: path addr size addr written) is HostEntry.NOTHING return -1;
+	[end: written]
+
+	# all of a file, with a zero after it (so text can be read as text), or 0 if it can't be read. Its
+	# size without the zero goes into size. The caller frees it.
+	[Load: ptr<u8> path: 0; ptr<int> size: 0; : ptr<u8>]
+		i64 length: (OS.FileSize: path);
+		if length < 0 or length > 0x7FFFFFF0 return 0;
+		int most: length as int;
+		ptr<u8> bytes: new u8[most + 1];
+		int got: (OS.ReadFile: path bytes most);
+		if got < 0
+			free bytes;
+			return 0;
+		;;
+		bytes:got is 0;
+		if size is not 0
+			size:0 is got;
+		;;
+	[end: bytes throws 0]
+
+	# all of a file, added to the end of target
+	[Read: ptr<u8> path: 0; Buffer target; : bln]
+		int size: 0;
+		ptr<u8> bytes: (Load: path addr size);
+		if bytes is 0 return false;
+		call target.AddBytes: bytes size;
+		free bytes;
+	[end: true throws false]
+
+	# a file that's what data has, and nothing else
+	[Write: ptr<u8> path: 0; Buffer data; : bln]
+	[end: (OS.WriteFile: path (data.Text) data.bytes.len) is 1 throws false]
+
+	[WriteText: ptr<u8> path: 0; ptr<u8> text: 0; : bln]
+		int length: 0;
+		while text:length is not 0
+			length++;
+		;;
+	[end: (OS.WriteFile: path text length) is 1 throws false]
+
+	# to is what from is, in place of a file that was there, and as runnable as it is
+	[Copy: ptr<u8> from: 0; ptr<u8> to: 0; : bln]
+		int size: 0;
+		ptr<u8> bytes: (Load: from addr size);
+		if bytes is 0 return false;
+		bln done: (OS.WriteFile: to bytes size) is 1;
+		free bytes;
+		if done
+			call HostFolders.CopyRights: from to;
+		;;
+	[end: done throws false]
+
+	# from called to now, in place of a file that was there, in one step: whoever opens to gets all of
+	# the one or all of the other, so writing a file beside it and then this never leaves half of one
+	[Replace: ptr<u8> from: 0; ptr<u8> to: 0; : bln]
+	[end: (HostFolders.Replace: from to) throws false]
+
+	# it can be run as a program (on Windows its name says that)
+	[MakeRunnable: ptr<u8> path: 0; : bln]
+	[end: (HostFolders.MakeRunnable: path) throws false]
+
+	# a folder, and any it's in that aren't there; true if it's there now
+	[MakeFolders: ptr<u8> path: 0; : bln]
+		if path:0 is 0 or (IsFolder: path) return true;
+		new Buffer part;
+		int i: 0;
+		while true
+			if path:i is 0 or path:i is '/' or (path:i is '\\' and HostStartup.ANY_CASE)
+				if part.bytes.len > 0 and not (IsFolder: (part.Text))
+					# (another program may have just made it: what matters is that it's there)
+					int made: (OS.MakeFolder: (part.Text));
+				;;
+				if path:i is 0 break;
+			;;
+			call part.AddByte: path:i;
+			i++;
+		;;
+	[end: (IsFolder: path) throws false]
+
+	# a file, or a folder and everything in it (a link in it goes, and not what it leads to); true if
+	# it's gone, or was never there
+	[DeleteAll: ptr<u8> path: 0; : bln]
+		int kind: (Kind: path);
+		if kind is HostEntry.FOLDER
+			new Buffer entries;
+			if (HostFolders.List: path entries)
+				int i: 0;
+				while i < entries.bytes.len
+					int what: entries.bytes:i;
+					ptr<u8> name: addr entries.bytes:(i + 1);
+					new Buffer whole;
+					call whole.Add: path;
+					call whole.AddByte: '/';
+					call whole.Add: name;
+					if what is HostEntry.FOLDER
+						bln gone: (DeleteAll: (whole.Text));
+					;;
+					elif what is HostEntry.LINK or what is HostEntry.FOLDER_LINK
+						call HostFolders.DeleteLink: (whole.Text) what;
+					;;
+					else
+						call Delete: (whole.Text);
+					;;
+					i++;
+					while entries.bytes:i is not 0
+						i++;
+					;;
+					i++;
+				;;
+			;;
+			int empty_now: (OS.DeleteFolder: path);
+		;;
+		elif kind is not HostEntry.NOTHING
+			call Delete: path;
+		;;
+	[end: not (Exists: path) throws false]
+
+	[Delete: ptr<u8> path: 0;]
+		if (OS.DeleteFile: path) is not 1
+			call HostFolders.Loosen: path;
+			int again: (OS.DeleteFile: path);
+		;;
+	[end]
+}
+
+# What a folder holds, in the order of their names' bytes: the same on every system.
+struct.Listing
+{
+	str names[];                # each one's name (or, after All, its path from that folder, with /)
+	u8 kinds[];                 # and what it is (HostEntry's)
+
+	# what's in a folder (but not in the folders in it); false if it isn't one
+	[Read: ptr<u8> path: 0; : bln]
+		names.len is 0;
+		kinds.len is 0;
+		new Buffer entries;
+		if not (HostFolders.List: path entries) return false;
+		call Keep: entries;
+	[end: true throws false]
+
+	# every file in a folder and in the folders in it, however deep (a link to a folder isn't gone into)
+	[All: ptr<u8> path: 0; : bln]
+		names.len is 0;
+		kinds.len is 0;
+		new Buffer entries;
+		if not (Deep: path '' entries) return false;
+		call Keep: entries;
+	[end: true throws false]
+
+	[Deep: ptr<u8> path: 0; ptr<u8> before: 0; Buffer entries; : bln]
+		new Buffer here;
+		if not (HostFolders.List: path here) return false;
+		int i: 0;
+		while i < here.bytes.len
+			u8 kind: here.bytes:i;
+			ptr<u8> name: addr here.bytes:(i + 1);
+			if kind is HostEntry.FOLDER
+				new Buffer folder;
+				call folder.Add: path;
+				call folder.AddByte: '/';
+				call folder.Add: name;
+				new Buffer inside;
+				call inside.Add: before;
+				call inside.Add: name;
+				call inside.AddByte: '/';
+				bln read: (Deep: (folder.Text) (inside.Text) entries);
+			;;
+			elif kind is not HostEntry.FOLDER_LINK
+				call entries.AddByte: kind;
+				call entries.Add: before;
+				call entries.Add: name;
+				call entries.AddByte: 0;
+			;;
+			i++;
+			while here.bytes:i is not 0
+				i++;
+			;;
+			i++;
+		;;
+	[end: true]
+
+	# entries (each a kind, a name and a zero) by name
+	[Keep: Buffer entries;]
+		ptr<u8> found[];
+		int i: 0;
+		while i < entries.bytes.len
+			found++ addr entries.bytes:(i + 1);
+			i++;
+			while entries.bytes:i is not 0
+				i++;
+			;;
+			i++;
+		;;
+		call Sorting.Texts: found;
+		while each name in found
+			names++ name;
+			ptr<u8> kind: name - 1;
+			kinds++ kind:0;
+		;;
+	[end]
+
+	[Count: : int]
+	[end: names.len]
+
+	# (a link to a folder is one, to read it by)
+	[IsFolder: int i; : bln]
+	[end: kinds:i is HostEntry.FOLDER or kinds:i is HostEntry.FOLDER_LINK]
+
+	[IsFile: int i; : bln]
+	[end: kinds:i is HostEntry.FILE or kinds:i is HostEntry.LINK]
+}

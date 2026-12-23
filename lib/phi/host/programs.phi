@@ -1,0 +1,205 @@
+# OS.Run, OS.Spawn, OS.Wait and OS.Kill in a program on Linux, Windows or macOS, in PHI: other
+# programs started by a command line, known by their process numbers. (user.programs' Command is
+# the fuller way: arguments one by one, what it writes, a time limit.)
+
+use host.process;
+use host.programs_linux;
+use host.programs_macos;
+use host.programs_windows;
+use host.startup_linux;
+use host.startup_macos;
+use host.startup_windows;
+
+phi.HostRun:Program
+{
+	new HostProcess started[];            # by OS.Run, until they're waited for
+	lock list;
+
+	# OS.Spawn: path run; its process number, or -1
+	[Spawn: ptr<u8> path: 0;]
+	[end: (Run: path '') throws below 0]
+
+	# OS.Run: the same, with a command line for it: arguments with spaces between them, one that
+	# has spaces in it in double quotes. A path that isn't there is looked for in PATH's folders.
+	[Run: ptr<u8> path: 0; ptr<u8> line: 0;]
+		int length: 0;
+		while line:length is not 0
+			length++;
+		;;
+		int size: 0;
+		while path:size is not 0
+			size++;
+		;;
+		# its name and each argument, each ended by a zero
+		ptr<u8> texts: new u8[length + size + 3];
+		int all: 0;
+		while int i: 0; i < size; i++;
+			texts:all is path:i;
+			all++;
+		;;
+		texts:all is 0;
+		all++;
+		int k: 0;
+		while k < length
+			while line:k is ' '
+				k++;
+			;;
+			if k >= length break;
+			bln quoted: false;
+			while k < length and (quoted or line:k is not ' ')
+				if line:k is '"'
+					quoted is not quoted;
+				;;
+				else
+					texts:all is line:k;
+					all++;
+				;;
+				k++;
+			;;
+			texts:all is 0;
+			all++;
+		;;
+		u8 found[1024];
+		int number: -1;
+		if (HostPrograms.CanRun: path)
+			number is (Begin: path texts all);
+		;;
+		elif (Search: path addr found 1024)
+			number is (Begin: addr found texts all);
+		;;
+		free texts;
+	[end: number throws below 0]
+
+	[Begin: ptr<u8> path: 0; ptr<u8> texts: 0; int size: 0; : int]
+		ptr<ptr<u8>> table: (HostPipe.Table: texts size);
+		new HostProcess p;
+		bln begun: (HostPrograms.Start: p path table 0 0 0);
+		free table;
+		if not begun return -1;
+		locked list
+			started++ p;
+		;;
+	[end: p.number]
+
+	# OS.Wait: until a program OS.Run started has ended; its exit code (-1 if it isn't one)
+	[Wait: int number: 0;]
+		new HostProcess p;
+		if not (Taken: number p) return -1;
+		bln ended: (HostPrograms.Ended: p (-1));
+		call HostPrograms.Forget: p;
+	[end: p.code]
+
+	# OS.Kill: a program OS.Run started, and any it started, ended at once; 1, or 0 if it isn't one.
+	# It's still to be waited for.
+	[Kill: int number: 0;]
+		new HostProcess p;
+		bln is_one: false;
+		locked list
+			while int i: 0; i < started.len; i++;
+				if started:i.number is number
+					p is started:i;
+					is_one is true;
+				;;
+			;;
+		;;
+		if not is_one return 0;
+		call HostPrograms.Kill: p;
+	[end: 1]
+
+	# the one with that number, taken off the list
+	[Taken: int number: 0; HostProcess p; : bln]
+		bln found: false;
+		locked list
+			while int i: 0; i < started.len and not found; i++;
+				if started:i.number is number
+					p is started:i;
+					started:i is started:(started.len - 1);
+					started.len--;
+					found is true;
+				;;
+			;;
+		;;
+	[end: found]
+
+	# where a program called name is: in the folders PATH names, in their order, for a name with
+	# no folder in it (any other name is where it is). Its path, into target; false if there's none.
+	[Search: ptr<u8> name: 0; ptr<u8> target: 0; int max: 0; : bln]
+		int length: 0;
+		bln placed: false;
+		while name:length is not 0
+			if name:length is '/' or (name:length is '\\' and HostStartup.ANY_CASE)
+				placed is true;
+			;;
+			length++;
+		;;
+		if placed or length is 0
+			return length > 0 and (Tried: '' 0 name target max);
+		;;
+		ptr<u8> folders: (Setting: 'PATH');
+		if folders is 0 return false;
+		int start: 0;
+		int pos: 0;
+		while true
+			if folders:pos is 0 or folders:pos is HostStartup.BETWEEN
+				if pos > start and (Tried: folders + start pos - start name target max) return true;
+				if folders:pos is 0 return false;
+				start is pos + 1;
+			;;
+			pos++;
+		;;
+	[end: false]
+
+	# is it name in that folder (or with .exe, on Windows)? its path, into target
+	[Tried: ptr<u8> folder: 0; int length: 0; ptr<u8> name: 0; ptr<u8> target: 0; int max: 0; : bln]
+		int size: 0;
+		while name:size is not 0
+			size++;
+		;;
+		if length + size + 6 > max return false;
+		int all: 0;
+		while int i: 0; i < length; i++;
+			target:all is folder:i;
+			all++;
+		;;
+		if length > 0
+			target:all is '/';
+			all++;
+		;;
+		while int k: 0; k < size; k++;
+			target:all is name:k;
+			all++;
+		;;
+		target:all is 0;
+		if (HostPrograms.CanRun: target) return true;
+		if not HostStartup.ANY_CASE return false;
+		ptr<u8> ending: '.exe';
+		while int e: 0; e < 5; e++;
+			target:(all + e) is ending:e;
+		;;
+	[end: (HostPrograms.CanRun: target)]
+
+	# what name is set to in this program's environment, or 0 if it isn't
+	[Setting: ptr<u8> name: 0; : ptr<u8>]
+		int size: 0;
+		ptr<u8> all: (HostStartup.Settings: addr size);
+		int i: 0;
+		while i < size
+			int k: 0;
+			while name:k is not 0 and (Same: all:(i + k) name:k)
+				k++;
+			;;
+			if k > 0 and name:k is 0 and all:(i + k) is '=' return all + i + k + 1;
+			while all:i is not 0
+				i++;
+			;;
+			i++;
+		;;
+	[end: 0]
+
+	# the same letter, as this system compares its settings' names
+	[Same: u8 a: 0; u8 b: 0; : bln]
+		if a is b return true;
+		if not HostStartup.ANY_CASE return false;
+		if a >= 'a' and a <= 'z' return b is a - 32;
+	[end: a >= 'A' and a <= 'Z' and b is a + 32]
+}

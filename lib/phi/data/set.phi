@@ -1,0 +1,52 @@
+# Sets: values that are there or aren't, each once, found by their hash as a Map's keys are
+# (32-bit kernels and programs).
+#
+#   use data.set;
+#   new Set<str> seen;
+#   if (seen.Add: name)                     # true if it wasn't there
+#       log name '\n';
+#   ;;
+#   bln there: (seen.Has: 'main');
+#   call seen.Remove: 'main';
+#   while each name in seen.map.keys        # every one, in the order they were added
+#       log name '\n';
+#   ;;
+#
+# The values are what a Map's keys can be: whole numbers, text, and pointers. Taking one out moves
+# the last into its place, so the order is the order they were added in until something's removed.
+
+use data.map;
+
+struct.Set<Item>
+{
+	Map<Item u8> map;
+
+	# item's in the set now; true if it wasn't before
+	[Add: Item item; : bln]
+		int before: map.keys.len;
+		call map.Set: item 1;
+	[end: map.keys.len > before]
+
+	[Has: Item item; : bln]
+	[end: (map.Has: item)]
+
+	# taken out; false if it wasn't there
+	[Remove: Item item; : bln]
+		if not (map.Has: item) return false;
+		call map.Remove: item;
+	[end: true]
+
+	[Count: : int]
+	[end: map.keys.len]
+
+	[Clear]
+		call map.Clear;
+	[end]
+
+	# everything in items put in as well
+	[AddAll: Item items[];]
+		while each item in items
+			call map.Set: item 1;
+		;;
+	[end]
+}

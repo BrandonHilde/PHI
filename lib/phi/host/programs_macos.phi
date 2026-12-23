@@ -1,0 +1,239 @@
+# Starting other programs from a macOS program, in PHI, for user.programs and host.programs
+# (OS.Run and the rest): libSystem's posix_spawn.
+
+use host.macos;
+use host.process;
+use host.startup_macos;
+
+phi.HostPrograms:MacOS
+{
+	const int NOW: 1;                     # WNOHANG: don't wait
+	const int INTERRUPTED: 4;             # EINTR
+	const int PIPE_SIGNAL: 13;            # SIGPIPE
+	const int KILL: 9;                    # SIGKILL
+	const int STOP: 17;                   # SIGSTOP
+	const int CAN_RUN: 1;                 # X_OK
+	const int USUAL_SIGNALS: 0x04;        # POSIX_SPAWN_SETSIGDEF: the signals named go back to what's usual
+	const int CLOSE_THE_REST: 0x4000;     # POSIX_SPAWN_CLOEXEC_DEFAULT: it gets the files it's given and no more
+	const int CLOSE_ON_EXEC: 2;           # F_SETFD, with FD_CLOEXEC
+
+	# path run with arguments (its name first, 0 after the last), in folder (0: this program's),
+	# with settings for its environment (NAME=value, 0 after the last; 0: this program's own).
+	# false if it can't be started.
+	[Start: HostProcess p; ptr<u8> path: 0; ptr<ptr<u8>> arguments: 0; ptr<ptr<u8>> settings: 0; ptr<u8> folder: 0; int pipes: 0; : bln]
+		p.process is 0;
+		p.input is HostPipe.NONE as ptr<u8>;
+		p.output is HostPipe.NONE as ptr<u8>;
+		p.errors is HostPipe.NONE as ptr<u8>;
+		p.ended is false;
+		p.code is -1;
+		int ends[6];                      # each pipe's reading end, then its writing end: input, output, errors
+		while int i: 0; i < 6; i++;
+			ends:i is -1;
+		;;
+		bln made: true;
+		if (pipes & HostPipe.INPUT) is not 0
+			made is (Pipe: addr ends:0);
+			call LibC.signal: PIPE_SIGNAL 1 as ptr<u8>;   # (writing to one that has ended is an answer, not the end of this program)
+		;;
+		if made and (pipes & HostPipe.OUTPUT) is not 0
+			made is (Pipe: addr ends:2);
+		;;
+		if made and (pipes & HostPipe.ERRORS) is not 0
+			made is (Pipe: addr ends:4);
+		;;
+		u64 actions[1];
+		u64 how[1];
+		call LibC.posix_spawn_file_actions_init: addr actions;
+		call LibC.posix_spawnattr_init: addr how;
+		call Stream: addr actions ends:0 0;
+		call Stream: addr actions ends:3 1;
+		if (pipes & HostPipe.TOGETHER) is not 0
+			call LibC.posix_spawn_file_actions_adddup2: addr actions 1 2;
+		;;
+		else
+			call Stream: addr actions ends:5 2;
+		;;
+		if folder is not 0
+			call LibC.posix_spawn_file_actions_addchdir_np: addr actions folder;
+		;;
+		u32 usual: 1 << (PIPE_SIGNAL - 1);
+		call LibC.posix_spawnattr_setsigdefault: addr how addr usual;
+		call LibC.posix_spawnattr_setflags: addr how (USUAL_SIGNALS | CLOSE_THE_REST) as i16;
+		ptr<ptr<u8>> given: settings;
+		if given is 0
+			ptr<ptr<ptr<u8>>> own: (LibC.EnvironmentTable);
+			given is own:0;
+		;;
+		int child: 0;
+		if made
+			made is ((LibC.posix_spawn: addr child path addr actions addr how arguments given) is 0);
+		;;
+		call LibC.posix_spawn_file_actions_destroy: addr actions;
+		call LibC.posix_spawnattr_destroy: addr how;
+		call CloseEnd: ends:0;
+		call CloseEnd: ends:3;
+		call CloseEnd: ends:5;
+		if not made
+			call CloseEnd: ends:1;
+			call CloseEnd: ends:2;
+			call CloseEnd: ends:4;
+			return false;
+		;;
+		p.input is ends:1 as ptr<u8>;
+		p.output is ends:2 as ptr<u8>;
+		p.errors is ends:4 as ptr<u8>;
+		p.process is child as ptr<u8>;
+		p.number is child;
+	[end: true]
+
+	# a pipe that no other program started meanwhile keeps open
+	[Pipe: ptr<int> ends: 0; : bln]
+		if (LibC.pipe: ends) is not 0 return false;
+		call LibC.fcntl: ends:0 CLOSE_ON_EXEC 1;
+		call LibC.fcntl: ends:1 CLOSE_ON_EXEC 1;
+	[end: true]
+
+	# the other program's stream is the pipe's end, or this program's own
+	[Stream: ptr<u64> actions: 0; int from: 0; int stream: 0;]
+		if from >= 0
+			call LibC.posix_spawn_file_actions_adddup2: actions from stream;
+		;;
+		else
+			call LibC.posix_spawn_file_actions_addinherit_np: actions stream;
+		;;
+	[end]
+
+	[CloseEnd: int fd: 0;]
+		if fd >= 0
+			call LibC.close: fd;
+		;;
+	[end]
+
+	# true once it has ended, waiting up to ms for that (-1: as long as it takes)
+	[Ended: HostProcess p; int ms: 0; : bln]
+		if p.ended return true;
+		int begun: (OS.GetTicks);
+		int how: 0;
+		if ms >= 0
+			how is NOW;
+		;;
+		while true
+			int state: 0;
+			int got: (LibC.waitpid: p.number addr state how);
+			if got is p.number
+				p.ended is true;
+				# (killed by a signal: 128 and the signal's number, as shells and .NET say it)
+				p.code is (state >> 8) & 255;
+				if (state & 127) is not 0
+					p.code is 128 + (state & 127);
+				;;
+				return true;
+			;;
+			if got < 0 and (Failure) is not INTERRUPTED
+				p.ended is true;          # (somebody else waited for it)
+				return true;
+			;;
+			if ms >= 0
+				if (OS.GetTicks) - begun >= ms return false;
+				call OS.Sleep: 1;
+			;;
+		;;
+	[end: false]
+
+	# why the last function failed (errno)
+	[Failure: : int]
+		ptr<int> place: (LibC.ErrorPlace);
+	[end: place:0]
+
+	# which of its pipes have something to read, or have ended: OUTPUT, ERRORS, both, or 0 after ms
+	[Ready: HostProcess p; int ms: 0; : int]
+		int asked[4];                     # two pollfds: the pipe, then what's asked (1: input) and answered
+		asked:0 is p.output as int;
+		asked:1 is 1;
+		asked:2 is p.errors as int;
+		asked:3 is 1;
+		int got: (LibC.poll: addr asked 2 ms);
+		if got <= 0 return 0;
+		int ready: 0;
+		if asked:0 >= 0 and ((asked:1 as u32) >> 16) is not 0
+			ready is HostPipe.OUTPUT;
+		;;
+		if asked:2 >= 0 and ((asked:3 as u32) >> 16) is not 0
+			ready is ready | HostPipe.ERRORS;
+		;;
+	[end: ready]
+
+	# up to max bytes from one of its pipes, waiting for the first: how many, 0 at its end, -1 if it failed
+	[Read: ptr<u8> pipe: 0; ptr<u8> to: 0; int max: 0; : int]
+		i64 got: (LibC.read: pipe as int to max as u64);
+		while got < 0 and (Failure) is INTERRUPTED
+			got is (LibC.read: pipe as int to max as u64);
+		;;
+	[end: got as int]
+
+	# all of data to its standard input; false if it isn't reading any more
+	[Write: ptr<u8> pipe: 0; ptr<u8> data: 0; int length: 0; : bln]
+		int done: 0;
+		while done < length
+			i64 n: (LibC.write: pipe as int data + done (length - done) as u64);
+			if n < 0 and (Failure) is INTERRUPTED continue;
+			if n <= 0 return false;
+			done++ n as int;
+		;;
+	[end: true]
+
+	[Close: ptr<u8> pipe: 0;]
+		call LibC.close: pipe as int;
+	[end]
+
+	# it, and every program it started that's still there, ended at once
+	[Kill: HostProcess p;]
+		if p.ended return;
+		call KillTree: p.number;
+	[end]
+
+	# (each is stopped first, so it starts nothing more while the ones it started are found)
+	[KillTree: int number: 0;]
+		call LibC.kill: number STOP;
+		int children[1024];
+		int count: (LibC.proc_listchildpids: number addr children 4096);
+		call LibC.kill: number KILL;
+		while int i: 0; i < count and i < 1024; i++;
+			call KillTree: children:i;
+		;;
+	[end]
+
+	# nothing to let go: macOS keeps only its number, until it's waited for
+	[Forget: HostProcess p;]
+		p.process is 0;
+	[end]
+
+	# is there a file at path that can be run?
+	[CanRun: ptr<u8> path: 0; : bln]
+		u64 size: 0;
+		u32 seconds: 0;
+		int mode: (MacLayout.StatOf: path addr size addr seconds);
+		if mode < 0 or (mode & 0xF000) is not 0x8000 return false;
+	[end: (LibC.access: path CAN_RUN) is 0]
+}
+
+LibC.pipe: ptr<int> ends;
+LibC.fcntl: int fd int what ... int value;
+LibC.signal: int number ptr<u8> how: ptr<u8>;
+LibC.kill: int process int signal;
+LibC.waitpid: int process ptr<int> state int how;
+LibC.poll: ptr<int> files u32 count int milliseconds;
+LibC.access: ptr<u8> path int how;
+LibC.ErrorPlace = '__error': : ptr<int>;
+LibC.proc_listchildpids: int process ptr<int> children int size;
+LibC.posix_spawn: ptr<int> child ptr<u8> path ptr<u64> actions ptr<u64> how ptr<ptr<u8>> arguments ptr<ptr<u8>> settings;
+LibC.posix_spawn_file_actions_init: ptr<u64> actions;
+LibC.posix_spawn_file_actions_destroy: ptr<u64> actions;
+LibC.posix_spawn_file_actions_adddup2: ptr<u64> actions int from int to;
+LibC.posix_spawn_file_actions_addinherit_np: ptr<u64> actions int fd;
+LibC.posix_spawn_file_actions_addchdir_np: ptr<u64> actions ptr<u8> folder;
+LibC.posix_spawnattr_init: ptr<u64> how;
+LibC.posix_spawnattr_destroy: ptr<u64> how;
+LibC.posix_spawnattr_setflags: ptr<u64> how i16 flags;
+LibC.posix_spawnattr_setsigdefault: ptr<u64> how ptr<u32> signals;

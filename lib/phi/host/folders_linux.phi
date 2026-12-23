@@ -1,0 +1,97 @@
+# What user.files needs of Linux beyond the OS. calls, 32 and 64 bits, in PHI.
+
+use host.linux32;
+use host.linux64;
+use host.entries;
+use data.buffer;
+
+phi.HostFolders:Linux
+{
+	# what's at path (HostEntry's; a link is what it leads to): its size, and when it was last
+	# written, in milliseconds since 1970
+	[Look: ptr<u8> path: 0; ptr<u64> size: 0; ptr<i64> written: 0; : int]
+	[end: (Kind: (LinuxLayout.Look: path false size written))]
+
+	[Kind: int mode: 0; : int]
+		if mode < 0 return HostEntry.NOTHING;
+		if (mode & 0xF000) is 0x8000 return HostEntry.FILE;
+		if (mode & 0xF000) is 0x4000 return HostEntry.FOLDER;
+		if (mode & 0xF000) is 0xA000 return HostEntry.LINK;
+	[end: HostEntry.OTHER]
+
+	# everything in a folder, however many, into entries: each a byte for its kind, its name and a
+	# zero, in the order Linux gives them. false if it isn't a folder.
+	[List: ptr<u8> path: 0; Buffer entries; : bln]
+		int fd: (sys.Open: path 0x10000 0);
+		if fd < 0 return false;
+		u8 records[32768];
+		int got: 1;
+		while got > 0
+			got is (sys.GetDents: fd addr records 32768);
+			int pos: 0;
+			while pos < got
+				ptr<u8> name: addr records:(pos + 19);    # a dirent64's name, after its numbers
+				if name:0 is not '.' or (name:1 is not 0 and (name:1 is not '.' or name:2 is not 0))
+					int kind: HostEntry.OTHER;
+					u8 what: records:(pos + 18);
+					if what is 8
+						kind is HostEntry.FILE;
+					;;
+					elif what is 4
+						kind is HostEntry.FOLDER;
+					;;
+					elif what is 10 or what is 0      # (some disks don't say: ask)
+						kind is (Linked: path name);
+					;;
+					call entries.AddByte: kind as u8;
+					call entries.Add: name;
+					call entries.AddByte: 0;
+				;;
+				pos++ (records:(pos + 16) | (records:(pos + 17) << 8)) as int;
+			;;
+		;;
+		call sys.Close: fd;
+	[end: got is 0]
+
+	[Linked: ptr<u8> folder: 0; ptr<u8> name: 0; : int]
+		new Buffer whole;
+		call whole.Add: folder;
+		call whole.AddByte: '/';
+		call whole.Add: name;
+		u64 size: 0;
+		i64 written: 0;
+		int kind: (Kind: (LinuxLayout.Look: (whole.Text) true addr size addr written));
+		if kind is not HostEntry.LINK return kind;
+		if (Look: (whole.Text) addr size addr written) is HostEntry.FOLDER return HostEntry.FOLDER_LINK;
+	[end: HostEntry.LINK]
+
+	# a link taken away, and not what it leads to
+	[DeleteLink: ptr<u8> path: 0; int kind: 0; : bln]
+	[end: (sys.Unlink: path) is 0]
+
+	# one that couldn't be deleted for being read-only can be now (Linux deletes it anyway)
+	[Loosen: ptr<u8> path: 0;]
+	[end]
+
+	# from put at to, in place of a file that's there, in one step
+	[Replace: ptr<u8> from: 0; ptr<u8> to: 0; : bln]
+	[end: (sys.Rename: from to) is 0]
+
+	# who can do what with to, as with from
+	[CopyRights: ptr<u8> from: 0; ptr<u8> to: 0;]
+		u64 size: 0;
+		i64 written: 0;
+		int mode: (LinuxLayout.Look: from false addr size addr written);
+		if mode >= 0
+			call sys.ChangeMode: to mode & 0xFFF;
+		;;
+	[end]
+
+	# everyone who can read it can run it as a program
+	[MakeRunnable: ptr<u8> path: 0; : bln]
+		u64 size: 0;
+		i64 written: 0;
+		int mode: (LinuxLayout.Look: path false addr size addr written);
+		if mode < 0 return false;
+	[end: (sys.ChangeMode: path (mode & 0xFFF) | ((mode & 0x124) >> 2)) is 0]
+}

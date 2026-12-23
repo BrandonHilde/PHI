@@ -1,0 +1,42 @@
+# What user.console needs of Linux, 32 and 64 bits, in PHI.
+
+use host.linux32;
+use host.linux64;
+
+phi.HostConsole:Linux
+{
+	const int INTERRUPTED: -4;            # EINTR
+	const int TERMINAL: 0x5401;           # TCGETS: a terminal's settings, which nothing else has
+	const int SIZE: 0x5413;               # TIOCGWINSZ
+
+	[Read: ptr<u8> to: 0; int max: 0; : int]
+		int got: (sys.Read: 0 to max as u32);
+		while got is INTERRUPTED
+			got is (sys.Read: 0 to max as u32);
+		;;
+	[end: got]
+
+	# all of data, to standard output (1) or standard error (2)
+	[Write: int stream: 0; ptr<u8> data: 0; int length: 0; : bln]
+		int done: 0;
+		while done < length
+			int n: (sys.Write: stream data + done (length - done) as u32);
+			if n is INTERRUPTED continue;
+			if n <= 0 return false;
+			done++ n;
+		;;
+	[end: true]
+
+	[IsTerminal: int stream: 0; : bln]
+		int settings[16];
+	[end: (sys.Ioctl: stream TERMINAL addr settings) is 0]
+
+	[Width: : int]
+		int size[2];
+		if (sys.Ioctl: 1 SIZE addr size) is not 0 return 0;
+	[end: ((size:0 as u32) >> 16) as int]
+
+	# colours are there on any terminal
+	[AllowColours: : bln]
+	[end: true]
+}

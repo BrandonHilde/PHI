@@ -1,0 +1,104 @@
+# Bytes that are added to: text or anything else being put together, of any length. A str ends at
+# its zero and doesn't know how long it is; a Buffer does, so adding to a long one costs what's
+# added, wherever it's kept, and it can hold zeros (32-bit kernels and programs).
+#
+#   use data.buffer;
+#   new Buffer page;
+#   call page.Add: 'mov eax, ';
+#   call page.AddNumber: 42;
+#   call page.AddByte: '\n';
+#   log (page.Text);                            # as text: good until the next Add
+#   call OS.WriteFile: 'a.asm' (page.Text) page.bytes.len;
+#
+# The bytes are the array bytes, which is the program's to read, index and walk. A Buffer is
+# copied, compared and freed whole, as any struct with an array that grows is.
+
+struct.Buffer
+{
+	u8 bytes[];
+
+	[Clear]
+		bytes.len is 0;
+	[end]
+
+	# text, as far as its zero
+	[Add: ptr<u8> text: 0;]
+		if text is 0 return;
+		int length: 0;
+		while text:length is not 0
+			length++;
+		;;
+		if length > 0
+			call AddAll: text as u8[length];
+		;;
+	[end]
+
+	# count bytes, whatever they are
+	[AddBytes: ptr<u8> data: 0; int count: 0;]
+		if count <= 0 return;
+		call AddAll: data as u8[count];
+	[end]
+
+	[AddAll: u8 more[];]
+		bytes++ more;
+	[end]
+
+	[AddByte: u8 value: 0;]
+		bytes++ value;
+	[end]
+
+	# count of the same byte
+	[AddRepeated: u8 value: 0; int count: 0;]
+		while int i: 0; i < count; i++;
+			bytes++ value;
+		;;
+	[end]
+
+	[AddNumber: i64 n: 0;]
+		if n < 0
+			bytes++ '-';
+			call AddUnsigned: (0 - n) as u64;
+			return;
+		;;
+		call AddUnsigned: n as u64;
+	[end]
+
+	[AddUnsigned: u64 n: 0;]
+		u8 digits[24];
+		int from: 24;
+		u64 left: n;
+		while from is 24 or left is not 0
+			from--;
+			digits:from is ('0' + (left % 10)) as u8;
+			left is left / 10;
+		;;
+		call AddBytes: addr digits:from 24 - from;
+	[end]
+
+	# n in hexadecimal, small letters, with zeros in front of it up to width digits
+	[AddHex: u64 n: 0; int width: 1;]
+		u8 digits[16];
+		int from: 16;
+		u64 left: n;
+		while from > 0 and (left is not 0 or 16 - from < width)
+			from--;
+			u32 digit: (left & 15) as u32;
+			if digit < 10
+				digits:from is ('0' + digit) as u8;
+			;;
+			else
+				digits:from is ('a' + digit - 10) as u8;
+			;;
+			left is left >> 4;
+		;;
+		call AddBytes: addr digits:from 16 - from;
+	[end]
+
+	# it as text, with a zero after it that isn't counted: good until it next changes. (Text that
+	# holds a zero of its own ends there for whoever reads it as text.)
+	[Text: : ptr<u8>]
+		bytes++ 0;
+		ptr<u8> first: addr bytes:0;
+		bytes.len--;
+	[end: first]
+}

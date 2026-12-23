@@ -1,0 +1,46 @@
+# A program this one started, and what the host modules that start one share (programs_linux.phi,
+# programs_macos.phi, programs_windows.phi): user.programs' Command has a HostProcess.
+
+struct.HostProcess
+{
+	ptr<u8> process;            # what the system knows it by: its number, or on Windows a handle; 0 for none
+	ptr<u8> group;              # on Windows, the job it's in with whatever it starts
+	int number;                 # its process number
+	ptr<u8> input;              # this program's ends of its pipes: what it writes for the other to
+	ptr<u8> output;             # read, and what it reads of the other's output and errors; -1 for
+	ptr<u8> errors;             # one that isn't there
+	bln ended;
+	int code;                   # its exit code, once it has ended
+}
+
+phi.HostPipe:Program
+{
+	# which of its streams are pipes to this program (the rest are this program's own)
+	const int INPUT: 1;
+	const int OUTPUT: 2;
+	const int ERRORS: 4;
+	const int TOGETHER: 8;                # what it writes to standard error goes where its output does
+	const int NONE: -1;
+
+	# texts, each ended by a zero, size bytes in all, as a table of where each is, with a 0 after
+	# the last: what the systems take. The caller frees it.
+	[Table: ptr<u8> texts: 0; int size: 0; : ptr<ptr<u8>>]
+		int count: 0;
+		while int i: 0; i < size; i++;
+			if texts:i is 0
+				count++;
+			;;
+		;;
+		ptr<ptr<u8>> table: new ptr<u8>[count + 1];
+		int start: 0;
+		int next: 0;
+		while int k: 0; k < size; k++;
+			if texts:k is 0
+				table:next is texts + start;
+				next++;
+				start is k + 1;
+			;;
+		;;
+		table:next is 0;
+	[end: table]
+}

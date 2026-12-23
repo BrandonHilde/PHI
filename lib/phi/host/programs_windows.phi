@@ -1,0 +1,367 @@
+# Starting other programs from a Windows program, 32 or 64 bits, in PHI, for user.programs and
+# host.programs (OS.Run and the rest): CreateProcessW, in a job of its own so that ending it
+# ends whatever it started.
+
+use 'kernel32.dll' as Kernel32;
+use host.process;
+use host.startup_windows;
+
+struct.WinStartup foreign                 # STARTUPINFOW
+{
+	u32 size;
+	ptr<u8> reserved;
+	ptr<u8> desktop;
+	ptr<u8> title;
+	u32 place[7];                         # where its window goes, how big it is, its colours
+	u32 flags;
+	u16 show;
+	u16 more_size;
+	ptr<u8> more;
+	ptr<u8> input;
+	ptr<u8> output;
+	ptr<u8> errors;
+}
+
+struct.WinStarted foreign                 # PROCESS_INFORMATION
+{
+	ptr<u8> process;
+	ptr<u8> thread;
+	u32 number;
+	u32 thread_number;
+}
+
+struct.WinShared foreign                  # SECURITY_ATTRIBUTES
+{
+	u32 size;
+	ptr<u8> security;
+	int inherited;
+}
+
+phi.HostPrograms:Windows
+{
+	const u32 HANDLES: 0x100;             # STARTF_USESTDHANDLES
+	const u32 SUSPENDED: 4;               # CREATE_SUSPENDED: nothing runs until it's in its job
+	const u32 WIDE_SETTINGS: 0x400;       # CREATE_UNICODE_ENVIRONMENT
+	const u32 INHERITED: 1;               # HANDLE_FLAG_INHERIT
+	const u32 FOREVER: 0xFFFFFFFF;
+	const u32 NO_FILE: 0xFFFFFFFF;
+	const u32 FOLDER: 0x10;
+	const u32 KILLED: 137;                # what ending one gives as its code, as on the other systems
+	const int LONGEST_LINE: 32767;
+
+	lock one;                             # (a program started meanwhile would keep this one's pipes open)
+
+	# path run with arguments (its name first, 0 after the last), in folder (0: this program's),
+	# with settings for its environment (NAME=value, 0 after the last; 0: this program's own).
+	# false if it can't be started.
+	[Start: HostProcess p; ptr<u8> path: 0; ptr<ptr<u8>> arguments: 0; ptr<ptr<u8>> settings: 0; ptr<u8> folder: 0; int pipes: 0; : bln]
+		p.process is 0;
+		p.group is 0;
+		p.input is HostPipe.NONE as ptr<u8>;
+		p.output is HostPipe.NONE as ptr<u8>;
+		p.errors is HostPipe.NONE as ptr<u8>;
+		p.ended is false;
+		p.code is -1;
+		ptr<u16> line: (Line: arguments);
+		if line is 0 return false;
+		ptr<u16> given: 0;
+		if settings is not 0
+			given is (Block: settings);
+		;;
+		bln begun: false;
+		locked one
+			begun is (Begin: p path line given folder pipes);
+		;;
+		free line;
+		if given is not 0
+			free given;
+		;;
+	[end: begun]
+
+	[Begin: HostProcess p; ptr<u8> path: 0; ptr<u16> line: 0; ptr<u16> settings: 0; ptr<u8> folder: 0; int pipes: 0; : bln]
+		u16 file[4096];
+		u16 place[4096];
+		if (Kernel32.MultiByteToWideChar: 65001 0 path (-1) addr file 4096) is 0 return false;
+		while int i: 0; file:i is not 0; i++;
+			if file:i is '/'
+				file:i is '\\';
+			;;
+		;;
+		ptr<u16> where: 0;
+		if folder is not 0
+			if (Kernel32.MultiByteToWideChar: 65001 0 folder (-1) addr place 4096) is 0 return false;
+			where is addr place;
+		;;
+		WinStartup startup;
+		startup.size is sizeof startup;
+		startup.flags is HANDLES;
+		startup.input is (Kernel32.GetStdHandle: -10);
+		startup.output is (Kernel32.GetStdHandle: -11);
+		startup.errors is (Kernel32.GetStdHandle: -12);
+		ptr<u8> none: HostPipe.NONE as ptr<u8>;
+		ptr<u8> input: none;                  # the other program's ends
+		ptr<u8> output: none;
+		ptr<u8> errors: none;
+		bln made: true;
+		if (pipes & HostPipe.INPUT) is not 0
+			made is (Pipe: addr input addr p.input);
+			startup.input is input;
+			if made
+				call Kernel32.SetHandleInformation: p.input INHERITED 0;
+			;;
+		;;
+		if made and (pipes & HostPipe.OUTPUT) is not 0
+			made is (Pipe: addr p.output addr output);
+			startup.output is output;
+			if made
+				call Kernel32.SetHandleInformation: p.output INHERITED 0;
+			;;
+		;;
+		if made and (pipes & HostPipe.ERRORS) is not 0
+			made is (Pipe: addr p.errors addr errors);
+			startup.errors is errors;
+			if made
+				call Kernel32.SetHandleInformation: p.errors INHERITED 0;
+			;;
+		;;
+		if (pipes & HostPipe.TOGETHER) is not 0
+			startup.errors is startup.output;
+		;;
+		WinStarted started;
+		if made
+			made is ((Kernel32.CreateProcessW: addr file line 0 0 1 SUSPENDED | WIDE_SETTINGS settings where addr startup addr started) is not 0);
+		;;
+		call Shut: input;
+		call Shut: output;
+		call Shut: errors;
+		if not made
+			call Shut: p.input;
+			call Shut: p.output;
+			call Shut: p.errors;
+			return false;
+		;;
+		p.group is (Kernel32.CreateJobObjectW: 0 0);
+		if p.group is not 0 and (Kernel32.AssignProcessToJobObject: p.group started.process) is 0
+			call Kernel32.CloseHandle: p.group;    # (then ending it ends it alone)
+			p.group is 0;
+		;;
+		call Kernel32.ResumeThread: started.thread;
+		call Kernel32.CloseHandle: started.thread;
+		p.process is started.process;
+		p.number is started.number as int;
+	[end: true]
+
+	# a pipe whose ends the program about to start can have
+	[Pipe: ptr<ptr<u8>> reading: 0; ptr<ptr<u8>> writing: 0; : bln]
+		WinShared shared;
+		shared.size is sizeof shared;
+		shared.inherited is 1;
+	[end: (Kernel32.CreatePipe: reading writing addr shared 0) is not 0]
+
+	[Shut: ptr<u8> handle: 0;]
+		if (handle as isz) is not HostPipe.NONE
+			call Kernel32.CloseHandle: handle;
+		;;
+	[end]
+
+	# the arguments as the one line Windows gives a program, quoted so that it takes them apart into
+	# the same ones: 0 if it's too long. The caller frees it.
+	[Line: ptr<ptr<u8>> arguments: 0; : ptr<u16>]
+		int most: 1;
+		while int i: 0; arguments:i is not 0; i++;
+			ptr<u8> each_: arguments:i;
+			int n: 0;
+			while each_:n is not 0
+				n++;
+			;;
+			most++ n * 2 + 3;
+		;;
+		ptr<u8> text: new u8[most];
+		int all: 0;
+		while int k: 0; arguments:k is not 0; k++;
+			if k > 0
+				text:all is ' ';
+				all++;
+			;;
+			call all is Quoted: arguments:k text all;
+		;;
+		text:all is 0;
+		ptr<u16> line: new u16[LONGEST_LINE + 1];
+		int length: (Kernel32.MultiByteToWideChar: 65001 0 text (-1) line LONGEST_LINE);
+		free text;
+		if length is 0
+			free line;
+			return 0;
+		;;
+	[end: line]
+
+	# one argument, into text from all on; where it ends
+	[Quoted: ptr<u8> argument: 0; ptr<u8> text: 0; int all: 0; : int]
+		bln quotes: argument:0 is 0;
+		while int i: 0; argument:i is not 0; i++;
+			if argument:i is ' ' or argument:i is '\t' or argument:i is '"'
+				quotes is true;
+			;;
+		;;
+		if quotes
+			text:all is '"';
+			all++;
+		;;
+		int slashes: 0;
+		while int k: 0; argument:k is not 0; k++;
+			if argument:k is '"'
+				while slashes >= 0            # (each before a quote is two, and one more for the quote)
+					text:all is '\\';
+					all++;
+					slashes--;
+				;;
+			;;
+			slashes++;
+			if argument:k is not '\\'
+				slashes is 0;
+			;;
+			text:all is argument:k;
+			all++;
+		;;
+		if quotes
+			while slashes > 0
+				text:all is '\\';
+				all++;
+				slashes--;
+			;;
+			text:all is '"';
+			all++;
+		;;
+	[end: all]
+
+	# settings as Windows takes them, which the caller frees
+	[Block: ptr<ptr<u8>> settings: 0; : ptr<u16>]
+		int room: 2;
+		while int i: 0; settings:i is not 0; i++;
+			ptr<u8> setting: settings:i;
+			int n: 0;
+			while setting:n is not 0
+				n++;
+			;;
+			room++ n + 1;
+		;;
+		ptr<u16> block: new u16[room];
+		int all: 0;
+		while int k: 0; settings:k is not 0; k++;
+			all++ (Kernel32.MultiByteToWideChar: 65001 0 settings:k (-1) block + all room - all);
+		;;
+		block:all is 0;
+		block:(all + 1) is 0;
+	[end: block]
+
+	# true once it has ended, waiting up to ms for that (-1: as long as it takes)
+	[Ended: HostProcess p; int ms: 0; : bln]
+		if p.ended return true;
+		if (Kernel32.WaitForSingleObject: p.process ms as u32) is not 0 return false;
+		u32 code: 0;
+		call Kernel32.GetExitCodeProcess: p.process addr code;
+		p.code is code as int;
+		p.ended is true;
+	[end: true]
+
+	# which of its pipes have something to read, or have ended: OUTPUT, ERRORS, both, or 0 after ms
+	[Ready: HostProcess p; int ms: 0; : int]
+		int begun: (OS.GetTicks);
+		while true
+			int ready: 0;
+			if (Waiting: p.output)
+				ready is HostPipe.OUTPUT;
+			;;
+			if (Waiting: p.errors)
+				ready is ready | HostPipe.ERRORS;
+			;;
+			if ready is not 0 return ready;
+			if (OS.GetTicks) - begun >= ms return 0;
+			call OS.Sleep: 1;
+		;;
+	[end: 0]
+
+	[Waiting: ptr<u8> pipe: 0; : bln]
+		if (pipe as isz) is HostPipe.NONE return false;
+		u32 bytes: 0;
+		if (Kernel32.PeekNamedPipe: pipe 0 0 0 addr bytes 0) is 0 return true;    # (its end)
+	[end: bytes > 0]
+
+	# up to max bytes from one of its pipes, waiting for the first: how many, 0 at its end
+	[Read: ptr<u8> pipe: 0; ptr<u8> to: 0; int max: 0; : int]
+		u32 count: 0;
+		if (Kernel32.ReadFile: pipe to max as u32 addr count 0) is 0 return 0;
+	[end: count as int]
+
+	# all of data to its standard input; false if it isn't reading any more
+	[Write: ptr<u8> pipe: 0; ptr<u8> data: 0; int length: 0; : bln]
+		int done: 0;
+		while done < length
+			u32 count: 0;
+			if (Kernel32.WriteFile: pipe data + done (length - done) as u32 addr count 0) is 0 or count is 0 return false;
+			done++ count as int;
+		;;
+	[end: true]
+
+	[Close: ptr<u8> pipe: 0;]
+		call Kernel32.CloseHandle: pipe;
+	[end]
+
+	# it, and every program it started that's still there, ended at once
+	[Kill: HostProcess p;]
+		if p.ended return;
+		if p.group is not 0
+			call Kernel32.TerminateJobObject: p.group KILLED;
+		;;
+		else
+			call Kernel32.TerminateProcess: p.process KILLED;
+		;;
+	[end]
+
+	[Forget: HostProcess p;]
+		if p.process is not 0
+			call Kernel32.CloseHandle: p.process;
+		;;
+		if p.group is not 0
+			call Kernel32.CloseHandle: p.group;
+		;;
+		p.process is 0;
+		p.group is 0;
+	[end]
+
+	# is there a file at path that can be run? (Windows says by its name)
+	[CanRun: ptr<u8> path: 0; : bln]
+		int length: 0;
+		while path:length is not 0
+			length++;
+		;;
+		if length < 5 or path:(length - 4) is not '.' return false;
+		u32 kind: 0;
+		while int i: length - 3; i < length; i++;
+			kind is (kind << 8) | (path:i | 32);
+		;;
+		# exe, com, bat, cmd
+		if kind is not 0x657865 and kind is not 0x636F6D and kind is not 0x626174 and kind is not 0x636D64 return false;
+		u16 wide[4096];
+		if (Kernel32.MultiByteToWideChar: 65001 0 path (-1) addr wide 4096) is 0 return false;
+		u32 what: (Kernel32.GetFileAttributesW: addr wide);
+	[end: what is not NO_FILE and (what & FOLDER) is 0]
+}
+
+Kernel32.MultiByteToWideChar: u32 page  u32 flags  ptr<u8> text  int length  ptr<u16> wide  int room;
+Kernel32.GetStdHandle: int which: ptr<u8>;
+Kernel32.CreatePipe: ptr<ptr<u8>> reading  ptr<ptr<u8>> writing  ptr<WinShared> shared  u32 size;
+Kernel32.SetHandleInformation: ptr<u8> handle  u32 which  u32 how;
+Kernel32.CreateProcessW: ptr<u16> file  ptr<u16> line  ptr<u8> process  ptr<u8> thread  int inherit  u32 flags  ptr<u16> settings  ptr<u16> folder  ptr<WinStartup> startup  ptr<WinStarted> started;
+Kernel32.CreateJobObjectW: ptr<u8> security  ptr<u16> name: ptr<u8>;
+Kernel32.AssignProcessToJobObject: ptr<u8> job  ptr<u8> process;
+Kernel32.TerminateJobObject: ptr<u8> job  u32 code;
+Kernel32.TerminateProcess: ptr<u8> process  u32 code;
+Kernel32.ResumeThread: ptr<u8> thread: u32;
+Kernel32.WaitForSingleObject: ptr<u8> handle  u32 milliseconds: u32;
+Kernel32.GetExitCodeProcess: ptr<u8> process  ptr<u32> code;
+Kernel32.PeekNamedPipe: ptr<u8> pipe  ptr<u8> to  u32 room  ptr<u32> read  ptr<u32> waiting  ptr<u32> left;
+Kernel32.ReadFile: ptr<u8> file  ptr<u8> buffer  u32 count  ptr<u32> read  ptr<u8> overlapped;
+Kernel32.WriteFile: ptr<u8> file  ptr<u8> data  u32 count  ptr<u32> written  ptr<u8> overlapped;
+Kernel32.CloseHandle: ptr<u8> handle;
+Kernel32.GetFileAttributesW: ptr<u16> path: u32;

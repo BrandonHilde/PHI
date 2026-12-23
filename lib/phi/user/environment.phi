@@ -1,0 +1,122 @@
+# What a program was started with, on Linux, Windows and macOS: its arguments one by one, its
+# environment, the folder it's in, its own file, and where to keep things.
+#
+#   use user.environment;
+#   while int i: 0; i < (Environment.Count); i++;
+#       log (Environment.Argument: i) '\n';     # 'my file.txt' is one argument, spaces and all
+#   ;;
+#   ptr<u8> editor: (Environment.Find: 'EDITOR');   # 0 if it isn't set
+#   str folder: '';
+#   call Environment.Folder: folder;
+#
+# (OS.Arguments gives the whole line as one text, on every system PHI has: with spaces between
+# the arguments, it can't say which spaces were in one.)
+
+use host.programs;
+
+phi.Environment:Program
+{
+	const int LONGEST: 4096;              # a path's most bytes, with its zero
+
+	lock once;
+	ptr<ptr<u8>> table: 0;
+	int count: 0;
+
+	# how many arguments it was given
+	[Count: : int]
+		call Load;
+	[end: count]
+
+	# one of them, 0 the first, or 0 if there aren't that many
+	[Argument: int i: 0; : ptr<u8>]
+		call Load;
+		if i < 0 or i >= count return 0;
+	[end: table:(i + 1)]
+
+	[Load]
+		locked once
+			if table is 0
+				int size: 0;
+				ptr<u8> all: (HostStartup.Arguments: addr size);
+				table is (HostPipe.Table: all size);
+				while table:count is not 0
+					count++;
+				;;
+				if count > 0              # (its own name isn't one)
+					count--;
+				;;
+			;;
+		;;
+	[end]
+
+	# what name is set to in its environment, or 0 if it isn't. (Windows has one Path, whatever
+	# its letters' case; the others tell PATH and Path apart.)
+	[Find: ptr<u8> name: 0; : ptr<u8>]
+	[end: (HostRun.Setting: name)]
+
+	# the folder it's in, which a path that doesn't start at the top starts from
+	[Folder: str target; : bln]
+		u8 path[4096];
+		bln found: (HostStartup.Folder: addr path LONGEST);
+		if found
+			target is addr path;
+		;;
+	[end: found]
+
+	[SetFolder: ptr<u8> path: 0; : bln]
+	[end: (HostStartup.SetFolder: path) throws false]
+
+	# its own file, whole
+	[Program: str target; : bln]
+		u8 path[4096];
+		bln found: (HostStartup.Program: addr path LONGEST);
+		if found
+			target is addr path;
+		;;
+	[end: found]
+
+	# where a program of that name is, in the folders PATH names (or with .exe, on Windows); a name
+	# with a folder in it is where it says. false if there's none that can be run.
+	[Where: ptr<u8> name: 0; str target; : bln]
+		u8 path[4096];
+		bln found: (HostRun.Search: name addr path LONGEST);
+		if found
+			target is addr path;
+		;;
+	[end: found throws false]
+
+	# the user's own folder
+	[Home: str target; : bln]
+		ptr<u8> home: (Find: 'HOME');
+		if home is 0
+			home is (Find: 'USERPROFILE');
+		;;
+		if home is 0 return false;
+		target is home;
+	[end: true]
+
+	# a folder for files that needn't last, with no / after it
+	[Temp: str target; : bln]
+		ptr<u8> folder: (Find: 'TMPDIR');
+		if folder is 0
+			folder is (Find: 'TEMP');
+		;;
+		if folder is 0
+			folder is '/tmp';
+		;;
+		int length: 0;
+		while folder:length is not 0
+			length++;
+		;;
+		while length > 1 and (folder:(length - 1) is '/' or folder:(length - 1) is '\\')
+			length--;
+		;;
+		u8 path[4096];
+		if length >= LONGEST return false;
+		while int i: 0; i < length; i++;
+			path:i is folder:i;
+		;;
+		path:length is 0;
+		target is addr path;
+	[end: true]
+}

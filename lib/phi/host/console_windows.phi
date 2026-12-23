@@ -1,0 +1,50 @@
+# What user.console needs of Windows, 32 and 64 bits, in PHI.
+
+use 'kernel32.dll' as Kernel32;
+
+phi.HostConsole:Windows
+{
+	const u32 ESCAPES: 4;                 # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+
+	# standard input (0), output (1) or error (2)
+	[Handle: int stream: 0; : ptr<u8>]
+	[end: (Kernel32.GetStdHandle: -10 - stream)]
+
+	# (a pipe whose other end has closed is its end)
+	[Read: ptr<u8> to: 0; int max: 0; : int]
+		u32 count: 0;
+		if (Kernel32.ReadFile: (Handle: 0) to max as u32 addr count 0) is 0 return 0;
+	[end: count as int]
+
+	# all of data, to standard output (1) or standard error (2)
+	[Write: int stream: 0; ptr<u8> data: 0; int length: 0; : bln]
+		int done: 0;
+		while done < length
+			u32 count: 0;
+			if (Kernel32.WriteFile: (Handle: stream) data + done (length - done) as u32 addr count 0) is 0 or count is 0 return false;
+			done++ count as int;
+		;;
+	[end: true]
+
+	[IsTerminal: int stream: 0; : bln]
+		u32 mode: 0;
+	[end: (Kernel32.GetConsoleMode: (Handle: stream) addr mode) is not 0]
+
+	[Width: : int]
+		u16 info[11];                     # its size, the cursor, colours, then its window: left, top, right, bottom
+		if (Kernel32.GetConsoleScreenBufferInfo: (Handle: 1) addr info) is 0 return 0;
+	[end: info:7 - info:5 + 1]
+
+	# colours, once a console's been asked for them (Windows 10 and later)
+	[AllowColours: : bln]
+		u32 mode: 0;
+		if (Kernel32.GetConsoleMode: (Handle: 1) addr mode) is 0 return false;
+	[end: (Kernel32.SetConsoleMode: (Handle: 1) mode | ESCAPES) is not 0]
+}
+
+Kernel32.GetStdHandle: int which: ptr<u8>;
+Kernel32.ReadFile: ptr<u8> file  ptr<u8> buffer  u32 count  ptr<u32> read  ptr<u8> overlapped;
+Kernel32.WriteFile: ptr<u8> file  ptr<u8> data  u32 count  ptr<u32> written  ptr<u8> overlapped;
+Kernel32.GetConsoleMode: ptr<u8> console  ptr<u32> mode;
+Kernel32.SetConsoleMode: ptr<u8> console  u32 mode;
+Kernel32.GetConsoleScreenBufferInfo: ptr<u8> console  ptr<u16> info;

@@ -1,0 +1,116 @@
+# What user.files needs of Windows beyond the OS. calls, 32 and 64 bits, in PHI.
+
+use 'kernel32.dll' as Kernel32;
+use host.entries;
+use data.buffer;
+
+phi.HostFolders:Windows
+{
+	const u32 FOLDER: 0x10;               # a file's attributes
+	const u32 NORMAL: 0x80;
+	const u32 LINK: 0x400;                # FILE_ATTRIBUTE_REPARSE_POINT
+	const u32 IS_LINK: 0xA000000C;        # what kind of one: a link, or a folder's junction
+	const u32 IS_JUNCTION: 0xA0000003;
+	const u32 REPLACE: 3;                 # MOVEFILE_REPLACE_EXISTING, and onto another disk
+
+	[Wide: ptr<u8> path: 0; ptr<u16> wide: 0; : bln]
+	[end: (Kernel32.MultiByteToWideChar: 65001 0 path (-1) wide 4096) is not 0]
+
+	# what's at path (HostEntry's): its size, and when it was last written, in milliseconds since 1970
+	[Look: ptr<u8> path: 0; ptr<u64> size: 0; ptr<i64> written: 0; : int]
+		u16 wide[4096];
+		if not (Wide: path addr wide) return HostEntry.NOTHING;
+		u32 info[9];                      # attributes, three times (low, high), the size (high, low)
+		if (Kernel32.GetFileAttributesExW: addr wide 0 addr info) is 0 return HostEntry.NOTHING;
+		size:0 is ((info:7 as u64) << 32) | info:8;
+		# (Windows counts tenths of a microsecond from 1601)
+		u64 time: ((info:6 as u64) << 32) | info:5;
+		written:0 is (time / 10000) as i64 - 11644473600000;
+		if (info:0 & FOLDER) is not 0 return HostEntry.FOLDER;
+	[end: HostEntry.FILE]
+
+	# everything in a folder, however many, into entries: each a byte for its kind, its name and a
+	# zero, in the order Windows gives them. false if it isn't a folder.
+	[List: ptr<u8> path: 0; Buffer entries; : bln]
+		u16 wide[4100];
+		if not (Wide: path addr wide) return false;
+		int n: 0;
+		while wide:n is not 0
+			n++;
+		;;
+		wide:n is '\\';
+		wide:(n + 1) is '*';
+		wide:(n + 2) is 0;
+		# WIN32_FIND_DATAW: attributes, three times, the size, which kind of link, then the name at 44
+		u32 found[148];
+		ptr<u8> search: (Kernel32.FindFirstFileW: addr wide addr found as ptr<u8>);
+		if (search as isz) is -1 return false;
+		bln more: true;
+		u8 name[1024];
+		while more
+			if (Kernel32.WideCharToMultiByte: 65001 0 (addr found as ptr<u8>) + 44 (-1) addr name 1024 0 0) > 0
+				if name:0 is not '.' or (name:1 is not 0 and (name:1 is not '.' or name:2 is not 0))
+					int kind: HostEntry.FILE;
+					bln link: (found:0 & LINK) is not 0 and (found:9 is IS_LINK or found:9 is IS_JUNCTION);
+					if (found:0 & FOLDER) is not 0
+						kind is HostEntry.FOLDER;
+						if link
+							kind is HostEntry.FOLDER_LINK;
+						;;
+					;;
+					elif link
+						kind is HostEntry.LINK;
+					;;
+					call entries.AddByte: kind as u8;
+					call entries.Add: addr name;
+					call entries.AddByte: 0;
+				;;
+			;;
+			more is ((Kernel32.FindNextFileW: search addr found as ptr<u8>) is not 0);
+		;;
+		call Kernel32.FindClose: search;
+	[end: true]
+
+	# a link taken away, and not what it leads to
+	[DeleteLink: ptr<u8> path: 0; int kind: 0; : bln]
+		u16 wide[4096];
+		if not (Wide: path addr wide) return false;
+		if kind is HostEntry.FOLDER_LINK return (Kernel32.RemoveDirectoryW: addr wide) is not 0;
+	[end: (Kernel32.DeleteFileW: addr wide) is not 0]
+
+	# one that couldn't be deleted for being read-only can be now
+	[Loosen: ptr<u8> path: 0;]
+		u16 wide[4096];
+		if (Wide: path addr wide)
+			call Kernel32.SetFileAttributesW: addr wide NORMAL;
+		;;
+	[end]
+
+	# from put at to, in place of a file that's there, in one step
+	[Replace: ptr<u8> from: 0; ptr<u8> to: 0; : bln]
+		u16 wide[4096];
+		u16 target[4096];
+		if not (Wide: from addr wide) or not (Wide: to addr target) return false;
+	[end: (Kernel32.MoveFileExW: addr wide addr target REPLACE) is not 0]
+
+	# (who can do what is the folder's to say, on Windows)
+	[CopyRights: ptr<u8> from: 0; ptr<u8> to: 0;]
+	[end]
+
+	# (a file runs by its name, on Windows)
+	[MakeRunnable: ptr<u8> path: 0; : bln]
+		u64 size: 0;
+		i64 written: 0;
+	[end: (Look: path addr size addr written) is HostEntry.FILE]
+}
+
+Kernel32.MultiByteToWideChar: u32 page  u32 flags  ptr<u8> text  int length  ptr<u16> wide  int room;
+Kernel32.WideCharToMultiByte: u32 page  u32 flags  ptr<u8> wide  int length  ptr<u8> text  int room  ptr<u8> default_character  ptr<u8> used_default;
+Kernel32.GetFileAttributesExW: ptr<u16> path  int level  ptr<u32> info;
+Kernel32.FindFirstFileW: ptr<u16> pattern  ptr<u8> found: ptr<u8>;
+Kernel32.FindNextFileW: ptr<u8> search  ptr<u8> found;
+Kernel32.FindClose: ptr<u8> search;
+Kernel32.DeleteFileW: ptr<u16> path;
+Kernel32.RemoveDirectoryW: ptr<u16> path;
+Kernel32.SetFileAttributesW: ptr<u16> path  u32 what;
+Kernel32.MoveFileExW: ptr<u16> from  ptr<u16> to  u32 how;

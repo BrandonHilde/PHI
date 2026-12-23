@@ -1,0 +1,101 @@
+# Standard input and output as bytes, for a program that others talk to or whose output is a file,
+# and what a terminal can show, on Linux, Windows and macOS. (log, debug and ask are for people:
+# lines of text.)
+#
+#   use user.console;
+#   u8 bytes[4096];
+#   int got: (Console.Read: addr bytes 4096);       # what's there, waiting for some; 0 at the end
+#   call Console.Write: addr bytes got;             # exactly these bytes
+#   log (Console.Colour: Colour.RED) 'error' (Console.Colour: Colour.PLAIN) '\n';
+#                                                   # (plain, where the output can't show colours)
+
+use host.console_linux;
+use host.console_macos;
+use host.console_windows;
+
+enum.Colour
+{
+	PLAIN: 0
+	BOLD: 1
+	RED: 31
+	GREEN: 32
+	YELLOW: 33
+	BLUE: 34
+	GREY: 90
+}
+
+phi.Console:Program
+{
+	bln asked: false;                     # can the output show colours? (asked once)
+	bln colours: false;
+
+	# up to max bytes of standard input, waiting for the first: how many, 0 at its end, below 0 if it failed
+	[Read: ptr<u8> to: 0; int max: 0; : int]
+	[end: (HostConsole.Read: to max)]
+
+	# exactly count bytes, waiting for them all; false if it ends first
+	[ReadAll: ptr<u8> to: 0; int count: 0; : bln]
+		int done: 0;
+		while done < count
+			int got: (HostConsole.Read: to + done count - done);
+			if got <= 0 return false;
+			done++ got;
+		;;
+	[end: true]
+
+	# bytes to standard output, as they are; false if nothing's reading it any more
+	[Write: ptr<u8> data: 0; int length: 0; : bln]
+	[end: (HostConsole.Write: 1 data length)]
+
+	# and to standard error
+	[WriteError: ptr<u8> data: 0; int length: 0; : bln]
+	[end: (HostConsole.Write: 2 data length)]
+
+	# does somebody see the output, or is it a file or another program?
+	[IsTerminal: : bln]
+	[end: (HostConsole.IsTerminal: 1)]
+
+	[InputIsTerminal: : bln]
+	[end: (HostConsole.IsTerminal: 0)]
+
+	# how many characters wide the terminal is, or 0 if it isn't one
+	[Width: : int]
+	[end: (HostConsole.Width)]
+
+	# can the output show colours?
+	[HasColour: : bln]
+		if not asked
+			colours is ((IsTerminal) and (HostConsole.AllowColours));
+			asked is true;
+		;;
+	[end: colours]
+
+	# what to write for what follows to be in a colour (Colour.PLAIN ends it), or nothing if the
+	# output can't show one
+	[Colour: Colour which; : ptr<u8>]
+		if not (HasColour) return '';
+		when which
+			is Colour.BOLD
+				return '\x1b[1m';
+			;;
+			is Colour.RED
+				return '\x1b[31m';
+			;;
+			is Colour.GREEN
+				return '\x1b[32m';
+			;;
+			is Colour.YELLOW
+				return '\x1b[33m';
+			;;
+			is Colour.BLUE
+				return '\x1b[34m';
+			;;
+			is Colour.GREY
+				return '\x1b[90m';
+			;;
+			is Colour.PLAIN
+				return '\x1b[0m';
+			;;
+		;;
+	[end: '']
+}

@@ -1,0 +1,170 @@
+# What a Windows program was started with, in PHI: its arguments, its environment, the folder it's
+# in and its own file, for user.environment and for starting other programs. Windows gives them
+# in UTF-16; here they're UTF-8, as all text is.
+
+use 'kernel32.dll' as Kernel32;
+
+phi.HostStartup:Windows
+{
+	const bln ANY_CASE: true;             # PATH and Path are one setting
+	const u8 BETWEEN: ';';                # PATH's folders
+	const u8 SEPARATOR: '\\';             # what's between the folders of a path (it takes / too)
+	const bln ONE_CASE_FILES: true;       # a.phi and A.PHI are one file
+
+	lock once;
+	ptr<u8> settings: 0;
+	int settings_size: 0;
+	ptr<u8> arguments: 0;
+	int arguments_size: 0;
+
+	# its environment: each NAME=value ended by a zero, size bytes in all
+	[Settings: ptr<int> size: 0; : ptr<u8>]
+		locked once
+			if settings is 0
+				ptr<u16> all: (Kernel32.GetEnvironmentStringsW);
+				int length: 0;            # (as far as the empty one that ends it)
+				while all:length is not 0
+					while all:length is not 0
+						length++;
+					;;
+					length++;
+				;;
+				settings is (Narrow: all length addr settings_size);
+				call Kernel32.FreeEnvironmentStringsW: all;
+			;;
+		;;
+		size:0 is settings_size;
+	[end: settings]
+
+	# length of UTF-16 as UTF-8, size bytes and a zero, which the caller frees
+	[Narrow: ptr<u16> wide: 0; int length: 0; ptr<int> size: 0; : ptr<u8>]
+		int room: 0;
+		if length > 0
+			room is (Kernel32.WideCharToMultiByte: 65001 0 wide as ptr<u8> length 0 0 0 0);
+		;;
+		ptr<u8> text: new u8[room + 1];
+		if room > 0
+			call Kernel32.WideCharToMultiByte: 65001 0 wide as ptr<u8> length text room 0 0;
+		;;
+		text:room is 0;
+		size:0 is room;
+	[end: text]
+
+	# its arguments, its own name first: each ended by a zero, size bytes in all. Windows gives one
+	# line, and each program takes it apart: this does as C's programs do (and .NET's).
+	[Arguments: ptr<int> size: 0; : ptr<u8>]
+		locked once
+			if arguments is 0
+				ptr<u16> all: (Kernel32.GetCommandLineW);
+				int length: 0;
+				while all:length is not 0
+					length++;
+				;;
+				int bytes: 0;
+				ptr<u8> line: (Narrow: all length addr bytes);
+				arguments is (Apart: line addr arguments_size);
+				free line;
+			;;
+		;;
+		size:0 is arguments_size;
+	[end: arguments]
+
+	[Apart: ptr<u8> line: 0; ptr<int> size: 0; : ptr<u8>]
+		int length: 0;
+		while line:length is not 0
+			length++;
+		;;
+		ptr<u8> texts: new u8[length + 2];
+		int all: 0;
+		int k: 0;
+		# its own name: as far as the closing quote, or a space
+		bln quoted: false;
+		while line:k is not 0 and (quoted or (line:k is not ' ' and line:k is not '\t'))
+			if line:k is '"'
+				quoted is not quoted;
+			;;
+			else
+				texts:all is line:k;
+				all++;
+			;;
+			k++;
+		;;
+		texts:all is 0;
+		all++;
+		while true
+			while line:k is ' ' or line:k is '\t'
+				k++;
+			;;
+			if line:k is 0 break;
+			quoted is false;
+			while line:k is not 0 and (quoted or (line:k is not ' ' and line:k is not '\t'))
+				int slashes: 0;
+				while line:k is '\\'
+					slashes++;
+					k++;
+				;;
+				# (before a quote two are one, and one left over makes the quote a letter)
+				int kept: slashes;
+				bln letter: false;
+				if line:k is '"'
+					kept is slashes / 2;
+					letter is (slashes % 2 is 1);
+				;;
+				while int i: 0; i < kept; i++;
+					texts:all is '\\';
+					all++;
+				;;
+				if line:k is '"' and not letter
+					if quoted and line:(k + 1) is '"'
+						texts:all is '"';     # (two in a quoted part are one)
+						all++;
+						k++;
+					;;
+					else
+						quoted is not quoted;
+					;;
+					k++;
+				;;
+				elif line:k is not 0 and (letter or slashes is 0)
+					texts:all is line:k;
+					all++;
+					k++;
+				;;
+			;;
+			texts:all is 0;
+			all++;
+		;;
+		size:0 is all;
+	[end: texts]
+
+	# the folder it's in, into target; false if it doesn't fit (or is gone)
+	[Folder: ptr<u8> target: 0; int max: 0; : bln]
+		u16 wide[4096];
+		int length: (Kernel32.GetCurrentDirectoryW: 4096 addr wide) as int;
+		if length is 0 or length >= 4096 return false;
+	[end: (Into: addr wide target max)]
+
+	[SetFolder: ptr<u8> path: 0; : bln]
+		u16 wide[4096];
+		if (Kernel32.MultiByteToWideChar: 65001 0 path (-1) addr wide 4096) is 0 return false;
+	[end: (Kernel32.SetCurrentDirectoryW: addr wide) is not 0]
+
+	# its own file, whole, into target
+	[Program: ptr<u8> target: 0; int max: 0; : bln]
+		u16 wide[4096];
+		int length: (Kernel32.GetModuleFileNameW: 0 addr wide 4096) as int;
+		if length is 0 or length >= 4096 return false;
+	[end: (Into: addr wide target max)]
+
+	[Into: ptr<u16> wide: 0; ptr<u8> target: 0; int max: 0; : bln]
+	[end: (Kernel32.WideCharToMultiByte: 65001 0 wide as ptr<u8> (-1) target max 0 0) > 0]
+}
+
+Kernel32.GetEnvironmentStringsW: : ptr<u16>;
+Kernel32.FreeEnvironmentStringsW: ptr<u16> all;
+Kernel32.GetCommandLineW: : ptr<u16>;
+Kernel32.GetCurrentDirectoryW: u32 room  ptr<u16> path: u32;
+Kernel32.SetCurrentDirectoryW: ptr<u16> path;
+Kernel32.GetModuleFileNameW: ptr<u8> module  ptr<u16> path  u32 room: u32;
+Kernel32.WideCharToMultiByte: u32 page  u32 flags  ptr<u8> wide  int length  ptr<u8> text  int room  ptr<u8> default_character  ptr<u8> used_default;
+Kernel32.MultiByteToWideChar: u32 page  u32 flags  ptr<u8> text  int length  ptr<u16> wide  int room;

@@ -25,6 +25,23 @@ phi.LinuxLayout:Linux32
 		seconds:0 is info:18;
 	[end: info:4 as int]
 
+	# as StatOf, with when it was last written in milliseconds since 1970; a link itself, if asked
+	[Look: ptr<u8> path: 0; bln itself: false; ptr<u64> size: 0; ptr<i64> written: 0; : int]
+		u32 info[24];
+		int no: 0;
+		if itself
+			no is (sys.LStat: path addr info);
+		;;
+		else
+			no is (sys.Stat: path addr info);
+		;;
+		if no is not 0 return -1;
+		u64 whole: info:12;
+		size:0 is (whole << 32) | info:11;
+		i64 seconds: info:18;
+		written:0 is seconds * 1000 + info:19 / 1000000;
+	[end: info:4 as int]
+
 	# reading goes on from position; false if Linux says no (_llseek takes its two halves)
 	[SeekTo: int fd: 0; u64 position: 0;]
 		u64 got: 0;
@@ -74,3 +91,20 @@ sys.GetSockName: 367  int fd  ptr<u8> address  ptr<int> length;
 sys.GetPeerName: 368  int fd  ptr<u8> address  ptr<int> length;
 sys.SendTo: 369  int fd  ptr<u8> data  u32 length  int flags  ptr<u8> to  int tolength;
 sys.RecvFrom: 371  int fd  ptr<u8> buffer  u32 length  int flags  ptr<u8> from  ptr<int> fromlength;
+
+# starting programs, and what this one was started with
+sys.Pipe2: 331  ptr<int> ends  int flags;
+sys.Dup2: 63  int from  int to;
+sys.Fork: 2;
+sys.Execve: 11  ptr<u8> path  ptr<ptr<u8>> arguments  ptr<ptr<u8>> settings;
+sys.ExitNow: 252  int code;
+sys.Wait4: 114  int process  ptr<int> state  int how  ptr<u8> usage;
+sys.Kill: 37  int process  int signal;
+sys.SignalAction: 174  int signal  ptr<u32> action  ptr<u32> before  int masksize;
+sys.Poll: 168  ptr<int> files  u32 count  int milliseconds;
+sys.GetFolder: 183  ptr<u8> target  u32 size;
+sys.ChangeFolder: 12  ptr<u8> path;
+sys.ReadLink: 85  ptr<u8> path  ptr<u8> target  u32 size;
+sys.Access: 33  ptr<u8> path  int how;
+sys.LStat: 196  ptr<u8> path  ptr<u32> info;
+sys.ChangeMode: 15  ptr<u8> path  int mode;

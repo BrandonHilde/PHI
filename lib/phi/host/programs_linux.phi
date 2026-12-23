@@ -1,0 +1,296 @@
+# Starting other programs from a Linux program, 32 or 64 bits, in PHI, for user.programs and
+# host.programs (OS.Run and the rest): fork and execve, with a pipe that closes as the program
+# starts and says why if it can't.
+
+use host.linux32;
+use host.linux64;
+use host.process;
+use host.startup_linux;
+
+phi.HostPrograms:Linux
+{
+	const int CLOSE_ON_EXEC: 0x80000;     # O_CLOEXEC
+	const int NOW: 1;                     # WNOHANG: don't wait
+	const int INTERRUPTED: -4;            # EINTR
+	const int PIPE_SIGNAL: 13;            # SIGPIPE
+	const int KILL: 9;                    # SIGKILL
+
+	const int STOP: 19;                   # SIGSTOP
+	const int CAN_RUN: 1;                 # X_OK
+
+	# path run with arguments (its name first, 0 after the last), in folder (0: this program's),
+	# with settings for its environment (NAME=value, 0 after the last; 0: this program's own).
+	# false if it can't be started.
+	[Start: HostProcess p; ptr<u8> path: 0; ptr<ptr<u8>> arguments: 0; ptr<ptr<u8>> settings: 0; ptr<u8> folder: 0; int pipes: 0; : bln]
+		p.process is 0;
+		p.input is HostPipe.NONE as ptr<u8>;
+		p.output is HostPipe.NONE as ptr<u8>;
+		p.errors is HostPipe.NONE as ptr<u8>;
+		p.ended is false;
+		p.code is -1;
+		int ends[8];                      # each pipe's reading end, then its writing end: input, output, errors, why
+		while int i: 0; i < 8; i++;
+			ends:i is -1;
+		;;
+		bln made: (sys.Pipe2: addr ends:6 CLOSE_ON_EXEC) is 0;
+		if made and (pipes & HostPipe.INPUT) is not 0
+			made is ((sys.Pipe2: addr ends:0 CLOSE_ON_EXEC) is 0);
+			call Signal: PIPE_SIGNAL 1;   # (writing to one that has ended is an answer, not the end of this program)
+		;;
+		if made and (pipes & HostPipe.OUTPUT) is not 0
+			made is ((sys.Pipe2: addr ends:2 CLOSE_ON_EXEC) is 0);
+		;;
+		if made and (pipes & HostPipe.ERRORS) is not 0
+			made is ((sys.Pipe2: addr ends:4 CLOSE_ON_EXEC) is 0);
+		;;
+		# (this program's environment, unless there's another: made before the fork)
+		ptr<ptr<u8>> given: settings;
+		if given is 0
+			int size: 0;
+			ptr<u8> all: (HostStartup.Settings: addr size);
+			given is (HostPipe.Table: all size);
+		;;
+		int child: -1;
+		if made
+			child is (sys.Fork);
+		;;
+		if child is 0
+			# the new process: nothing but system calls until it's the other program
+			call Signal: PIPE_SIGNAL 0;
+			if ends:0 >= 0
+				call sys.Dup2: ends:0 0;
+			;;
+			if ends:3 >= 0
+				call sys.Dup2: ends:3 1;
+			;;
+			if ends:5 >= 0
+				call sys.Dup2: ends:5 2;
+			;;
+			if (pipes & HostPipe.TOGETHER) is not 0
+				call sys.Dup2: 1 2;
+			;;
+			int why: 0;
+			if folder is not 0
+				why is (sys.ChangeFolder: folder);
+			;;
+			if why is 0
+				why is (sys.Execve: path arguments given);
+			;;
+			call sys.Write: ends:7 addr why as ptr<u8> 4;
+			call sys.ExitNow: 127;
+		;;
+		if settings is 0
+			free given;
+		;;
+		int told: 0;
+		if child > 0
+			call sys.Close: ends:7;
+			ends:7 is -1;
+			int failed: 0;
+			told is (sys.Read: ends:6 addr failed as ptr<u8> 4);
+			while told is INTERRUPTED
+				told is (sys.Read: ends:6 addr failed as ptr<u8> 4);
+			;;
+			if told > 0
+				int state: 0;
+				while (sys.Wait4: child addr state 0 0) is INTERRUPTED
+				;;
+			;;
+		;;
+		if child < 0 or told > 0
+			while int k: 0; k < 8; k++;
+				if ends:k >= 0
+					call sys.Close: ends:k;
+				;;
+			;;
+			return false;
+		;;
+		call sys.Close: ends:6;
+		if ends:0 >= 0
+			call sys.Close: ends:0;
+			p.input is ends:1 as ptr<u8>;
+		;;
+		if ends:3 >= 0
+			call sys.Close: ends:3;
+			p.output is ends:2 as ptr<u8>;
+		;;
+		if ends:5 >= 0
+			call sys.Close: ends:5;
+			p.errors is ends:4 as ptr<u8>;
+		;;
+		p.process is child as ptr<u8>;
+		p.number is child;
+	[end: true]
+
+	# what's to be done about a signal: 0 what's usual, 1 nothing
+	[Signal: int number: 0; int how: 0;]
+		u32 action[8];
+		while int i: 0; i < 8; i++;
+			action:i is 0;
+		;;
+		action:0 is how as u32;
+		call sys.SignalAction: number addr action 0 8;
+	[end]
+
+	# true once it has ended, waiting up to ms for that (-1: as long as it takes)
+	[Ended: HostProcess p; int ms: 0; : bln]
+		if p.ended return true;
+		int begun: (OS.GetTicks);
+		int how: 0;
+		if ms >= 0
+			how is NOW;
+		;;
+		while true
+			int state: 0;
+			int got: (sys.Wait4: p.number addr state how 0);
+			if got is p.number
+				p.ended is true;
+				# (killed by a signal: 128 and the signal's number, as shells and .NET say it)
+				p.code is (state >> 8) & 255;
+				if (state & 127) is not 0
+					p.code is 128 + (state & 127);
+				;;
+				return true;
+			;;
+			if got < 0 and got is not INTERRUPTED
+				p.ended is true;          # (somebody else waited for it)
+				return true;
+			;;
+			if ms >= 0
+				if (OS.GetTicks) - begun >= ms return false;
+				call OS.Sleep: 1;
+			;;
+		;;
+	[end: false]
+
+	# which of its pipes have something to read, or have ended: HostPipe.OUTPUT, HostPipe.ERRORS, both, or 0 after ms
+	[Ready: HostProcess p; int ms: 0; : int]
+		int asked[4];                     # two pollfds: the pipe, then what's asked (1: input) and answered
+		asked:0 is p.output as int;
+		asked:1 is 1;
+		asked:2 is p.errors as int;
+		asked:3 is 1;
+		int got: (sys.Poll: addr asked 2 ms);
+		if got <= 0 return 0;
+		int ready: 0;
+		if asked:0 >= 0 and ((asked:1 as u32) >> 16) is not 0
+			ready is HostPipe.OUTPUT;
+		;;
+		if asked:2 >= 0 and ((asked:3 as u32) >> 16) is not 0
+			ready is ready | HostPipe.ERRORS;
+		;;
+	[end: ready]
+
+	# up to max bytes from one of its pipes, waiting for the first: how many, 0 at its end, -1 if it failed
+	[Read: ptr<u8> pipe: 0; ptr<u8> to: 0; int max: 0; : int]
+		int got: (sys.Read: pipe as int to max as u32);
+		while got is INTERRUPTED
+			got is (sys.Read: pipe as int to max as u32);
+		;;
+		if got < 0 return -1;
+	[end: got]
+
+	# all of data to its standard input; false if it isn't reading any more
+	[Write: ptr<u8> pipe: 0; ptr<u8> data: 0; int length: 0; : bln]
+		int done: 0;
+		while done < length
+			int n: (sys.Write: pipe as int data + done (length - done) as u32);
+			if n is INTERRUPTED continue;
+			if n <= 0 return false;
+			done++ n;
+		;;
+	[end: true]
+
+	[Close: ptr<u8> pipe: 0;]
+		call sys.Close: pipe as int;
+	[end]
+
+	# it, and every program it started that's still there, ended at once
+	[Kill: HostProcess p;]
+		if p.ended return;
+		call KillTree: p.number;
+	[end]
+
+	# (each is stopped first, so it starts nothing more while the ones it started are found)
+	[KillTree: int number: 0;]
+		call sys.Kill: number STOP;
+		int children[];
+		u8 entries[4096];
+		int fd: (sys.Open: '/proc' 0x10000 0);
+		int got: 1;
+		while fd >= 0 and got > 0
+			got is (sys.GetDents: fd addr entries 4096);
+			int pos: 0;
+			while pos < got
+				ptr<u8> name: addr entries:(pos + 19);    # a dirent64's name, after its numbers
+				int one: 0;
+				while int k: 0; name:k >= '0' and name:k <= '9'; k++;
+					one is one * 10 + (name:k - '0');
+				;;
+				if one > 0 and (ParentOf: name) is number
+					children++ one;
+				;;
+				pos++ (entries:(pos + 16) | (entries:(pos + 17) << 8)) as int;
+			;;
+		;;
+		if fd >= 0
+			call sys.Close: fd;
+		;;
+		call sys.Kill: number KILL;
+		while each child in children
+			call KillTree: child;
+		;;
+	[end]
+
+	# who started the process called number in /proc, or -1: in its stat, after its name, which is
+	# in brackets and can hold anything, and a letter
+	[ParentOf: ptr<u8> number: 0; : int]
+		u8 path[40];
+		ptr<u8> start: '/proc/';
+		int n: 0;
+		while start:n is not 0
+			path:n is start:n;
+			n++;
+		;;
+		int k: 0;
+		while number:k is not 0 and k < 20
+			path:n is number:k;
+			n++;
+			k++;
+		;;
+		ptr<u8> ending: '/stat';
+		while int e: 0; e < 6; e++;
+			path:n is ending:e;
+			n++;
+		;;
+		int fd: (sys.Open: addr path 0 0);
+		if fd < 0 return -1;
+		u8 text[512];
+		int got: (sys.Read: fd addr text 511);
+		call sys.Close: fd;
+		int pos: got - 1;
+		while pos >= 0 and text:pos is not ')'
+			pos--;
+		;;
+		if pos < 0 return -1;
+		pos++ 4;
+		int parent: 0;
+		while pos < got and text:pos >= '0' and text:pos <= '9'
+			parent is parent * 10 + (text:pos - '0');
+			pos++;
+		;;
+	[end: parent]
+
+	# nothing to let go: Linux keeps only its number, until it's waited for
+	[Forget: HostProcess p;]
+		p.process is 0;
+	[end]
+
+	# is there a file at path that can be run?
+	[CanRun: ptr<u8> path: 0; : bln]
+		u64 size: 0;
+		u32 seconds: 0;
+		int mode: (LinuxLayout.StatOf: path addr size addr seconds);
+		if mode < 0 or (mode & 0xF000) is not 0x8000 return false;
+	[end: (sys.Access: path CAN_RUN) is 0]
+}

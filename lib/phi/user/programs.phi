@@ -1,0 +1,241 @@
+# Running other programs, on Linux, Windows and macOS: with arguments one by one, a folder and
+# settings of its own, what it writes kept or shown as it comes, text for it to read, and a limit
+# to how long it may take.
+#
+#   use user.programs;
+#   new Command nasm;
+#   nasm.program is 'nasm';                     # found as a shell finds it, or a path
+#   nasm.arguments++ '-f' 'bin' source '-o' target;
+#   nasm.keep is true;                          # what it writes goes into output and errors
+#   if call nasm.Run throws err
+#       log 'no nasm: ' err '\n';
+#       return;
+#   ;;
+#   if nasm.code is not 0
+#       log (nasm.errors.Text);
+#   ;;
+#
+# Run is start to finish. For one that's talked to, or whose output is wanted as it comes:
+#
+#   shell.keep is true;
+#   shell.sends is true;                        # this program writes what it reads
+#   if call shell.Start throws err return;
+#   call shell.Send: 'help\n' 5;
+#   while (shell.Read: 1000)                    # more of it, waiting up to a second for some
+#       ...                                     # (shell.output has all there's been)
+#   ;;
+#   call shell.Finish;                          # nothing more for it to read, and waits for its end
+#
+# A Command that's started is waited for (Run, Finish, or Wait until it's true): the system keeps
+# its exit code until it is.
+
+use host.programs;
+use data.buffer;
+
+struct.Command
+{
+	new str program;
+	str arguments[];
+	new str folder;             # where it runs; '' for this program's folder
+	str settings[];             # NAME=value, over this program's environment ('NAME=' for one to be empty)
+	bln keep;                   # what it writes is kept in output and errors (false: shown, as this program's is)
+	bln together;               # its errors go where its output does, in their order
+	bln sends;                  # it reads what Send gives it
+	bln quiet;                  # it has nothing to read (false, and not sends: it reads what this program would)
+	int limit;                  # the most milliseconds Run and Finish give it; 0 for as long as it takes
+
+	Buffer output;
+	Buffer errors;
+	int code;                   # its exit code, once it has ended (128 and more: a signal stopped it)
+	bln timed_out;              # it was stopped at its limit
+	bln going;                  # it's been started, and hasn't been seen to end
+
+	HostProcess its;            # (the system's side of it)
+
+	# start to finish. false if it couldn't be started; what it answered is code's.
+	[Run: : bln]
+		if not (Start) return false;
+		call Finish;
+	[end: true throws false]
+
+	# started, and left to run
+	[Start: : bln]
+		call output.Clear;
+		call errors.Clear;
+		code is -1;
+		timed_out is false;
+		going is false;
+		u8 path[4096];
+		if not (HostRun.Search: program addr path 4096) return false;
+
+		new Buffer texts;                 # its name and arguments, each ended by a zero
+		call texts.Add: program;
+		call texts.AddByte: 0;
+		while each argument in arguments
+			call texts.Add: argument;
+			call texts.AddByte: 0;
+		;;
+		ptr<ptr<u8>> table: (HostPipe.Table: addr texts.bytes:0 texts.bytes.len);
+
+		new Buffer own;                   # this program's settings but those given here, then those
+		ptr<ptr<u8>> set: 0;
+		if settings.len > 0
+			int size: 0;
+			ptr<u8> all: (HostStartup.Settings: addr size);
+			int start: 0;
+			while int i: 0; i < size; i++;
+				if all:i is 0
+					if not (Given: all + start)
+						call own.AddBytes: all + start i + 1 - start;
+					;;
+					start is i + 1;
+				;;
+			;;
+			while each setting in settings
+				call own.Add: setting;
+				call own.AddByte: 0;
+			;;
+			set is (HostPipe.Table: addr own.bytes:0 own.bytes.len);
+		;;
+
+		int pipes: 0;
+		if keep
+			pipes is HostPipe.OUTPUT;
+			if not together
+				pipes is pipes | HostPipe.ERRORS;
+			;;
+		;;
+		if together
+			pipes is pipes | HostPipe.TOGETHER;
+		;;
+		if sends or quiet
+			pipes is pipes | HostPipe.INPUT;
+		;;
+		ptr<u8> where: 0;
+		if folder.len > 0
+			where is folder;
+		;;
+		going is (HostPrograms.Start: its addr path table set where pipes);
+		free table;
+		if set is not 0
+			free set;
+		;;
+		if going and not sends
+			call EndInput;
+		;;
+	[end: going throws false]
+
+	# is the setting at text (NAME=value) one of those given here?
+	[Given: ptr<u8> text: 0; : bln]
+		while each setting in settings
+			int k: 0;
+			while setting:k is not 0 and setting:k is not '=' and (HostRun.Same: text:k setting:k as u8)
+				k++;
+			;;
+			if k > 0 and text:k is '=' and (setting:k is '=' or setting:k is 0) return true;
+		;;
+	[end: false]
+
+	# more for it to read; false if it isn't reading any more
+	[Send: ptr<u8> data: 0; int length: 0; : bln]
+		if (its.input as isz) is HostPipe.NONE return false;
+	[end: (HostPrograms.Write: its.input data length)]
+
+	# that was all of it: it reads the end
+	[EndInput]
+		call Shut: addr its.input;
+	[end]
+
+	[Shut: ptr<ptr<u8>> pipe: 0;]
+		if (pipe:0 as isz) is not HostPipe.NONE
+			call HostPrograms.Close: pipe:0;
+			pipe:0 is HostPipe.NONE as ptr<u8>;
+		;;
+	[end]
+
+	# is it still writing, as far as this has seen?
+	[Open: : bln]
+	[end: (its.output as isz) is not HostPipe.NONE or (its.errors as isz) is not HostPipe.NONE]
+
+	# more of what it writes, into output and errors, waiting up to ms for some: true if there was
+	[Read: int ms: 0; : bln]
+		if not (Open) return false;
+		int ready: (HostPrograms.Ready: its ms);
+		bln more: false;
+		if (ready & HostPipe.OUTPUT) is not 0
+			more is (Take: addr its.output output);
+		;;
+		if (ready & HostPipe.ERRORS) is not 0
+			more is (Take: addr its.errors errors) or more;
+		;;
+	[end: more]
+
+	# what a pipe has, into place; false at its end, which closes it
+	[Take: ptr<ptr<u8>> pipe: 0; Buffer place; : bln]
+		u8 bytes[65536];
+		int got: (HostPrograms.Read: pipe:0 addr bytes 65536);
+		if got <= 0
+			call Shut: pipe;
+			return false;
+		;;
+		call place.AddBytes: addr bytes got;
+	[end: true]
+
+	# true once it has ended, waiting up to ms for that (-1: as long as it takes); code says how.
+	# One that writes more than its pipe holds waits to be read, so read first: Finish does both.
+	[Wait: int ms: -1; : bln]
+		if not going return true;
+		if not (HostPrograms.Ended: its ms) return false;
+		code is its.code;
+		going is false;
+		call EndInput;
+		call HostPrograms.Forget: its;
+	[end: true]
+
+	# the rest of what it writes, and its end; stopped if it takes longer than limit
+	[Finish]
+		call EndInput;
+		int begun: (OS.GetTicks);
+		int left: -1;
+		int still: 0;
+		while going and (Open)
+			int wait: 100;
+			if limit > 0
+				left is limit - ((OS.GetTicks) - begun);
+				if left <= 0 break;
+				if left < wait
+					wait is left;
+				;;
+			;;
+			if (Read: wait)
+				still is 0;
+			;;
+			elif (HostPrograms.Ended: its 0)
+				# (it's ended, but one it started has its pipe: a second for anything more)
+				still++;
+				if still > 10 break;
+			;;
+		;;
+		if limit > 0
+			left is limit - ((OS.GetTicks) - begun);
+			if left < 0
+				left is 0;
+			;;
+		;;
+		if going and not (Wait: left)
+			timed_out is true;
+			call Stop;
+		;;
+		call Shut: addr its.output;
+		call Shut: addr its.errors;
+	[end]
+
+	# it, and every program it started, ended at once, whatever it was doing
+	[Stop]
+		if not going return;
+		call HostPrograms.Kill: its;
+		bln ended: (Wait: -1);
+		while (Read: 0)                   # (the last it wrote)
+		;;
+	[end]
+}

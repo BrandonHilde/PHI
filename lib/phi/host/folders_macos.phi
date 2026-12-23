@@ -1,0 +1,109 @@
+# What user.files needs of macOS beyond the OS. calls, in PHI.
+
+use host.macos;
+use host.entries;
+use data.buffer;
+
+phi.HostFolders:MacOS
+{
+	# what's at path (HostEntry's; a link is what it leads to): its size, and when it was last
+	# written, in milliseconds since 1970
+	[Look: ptr<u8> path: 0; ptr<u64> size: 0; ptr<i64> written: 0; : int]
+	[end: (Kind: (Mode: path false size written))]
+
+	# its mode, or -1 if there's nothing; a link itself, if asked
+	[Mode: ptr<u8> path: 0; bln itself: false; ptr<u64> size: 0; ptr<i64> written: 0; : int]
+		u64 info[18];
+		int no: 0;
+		if itself
+			no is (LibC.lstat: path addr info as ptr<u8>);
+		;;
+		else
+			no is (LibC.stat: path addr info as ptr<u8>);
+		;;
+		if no is not 0 return -1;
+		size:0 is info:12;                # (MacLayout says where each is)
+		written:0 is (info:6 * 1000 + info:7 / 1000000) as i64;
+	[end: ((info:0 >> 32) & 0xFFFF) as int]
+
+	[Kind: int mode: 0; : int]
+		if mode < 0 return HostEntry.NOTHING;
+		if (mode & 0xF000) is 0x8000 return HostEntry.FILE;
+		if (mode & 0xF000) is 0x4000 return HostEntry.FOLDER;
+		if (mode & 0xF000) is 0xA000 return HostEntry.LINK;
+	[end: HostEntry.OTHER]
+
+	# everything in a folder, however many, into entries: each a byte for its kind, its name and a
+	# zero, in the order macOS gives them. false if it isn't a folder.
+	[List: ptr<u8> path: 0; Buffer entries; : bln]
+		ptr<u8> listing: (LibC.opendir: path);
+		if listing is 0 return false;
+		ptr<u8> record: (LibC.readdir: listing);
+		while record is not 0
+			ptr<u8> name: record + 21;         # a dirent's name, after its numbers
+			if name:0 is not '.' or (name:1 is not 0 and (name:1 is not '.' or name:2 is not 0))
+				int kind: HostEntry.OTHER;
+				u8 what: record:20;
+				if what is 8
+					kind is HostEntry.FILE;
+				;;
+				elif what is 4
+					kind is HostEntry.FOLDER;
+				;;
+				elif what is 10 or what is 0      # (some disks don't say: ask)
+					kind is (Linked: path name);
+				;;
+				call entries.AddByte: kind as u8;
+				call entries.Add: name;
+				call entries.AddByte: 0;
+			;;
+			record is (LibC.readdir: listing);
+		;;
+		call LibC.closedir: listing;
+	[end: true]
+
+	[Linked: ptr<u8> folder: 0; ptr<u8> name: 0; : int]
+		new Buffer whole;
+		call whole.Add: folder;
+		call whole.AddByte: '/';
+		call whole.Add: name;
+		u64 size: 0;
+		i64 written: 0;
+		int kind: (Kind: (Mode: (whole.Text) true addr size addr written));
+		if kind is not HostEntry.LINK return kind;
+		if (Look: (whole.Text) addr size addr written) is HostEntry.FOLDER return HostEntry.FOLDER_LINK;
+	[end: HostEntry.LINK]
+
+	# a link taken away, and not what it leads to
+	[DeleteLink: ptr<u8> path: 0; int kind: 0; : bln]
+	[end: (LibC.unlink: path) is 0]
+
+	# one that couldn't be deleted for being read-only can be now (macOS deletes it anyway)
+	[Loosen: ptr<u8> path: 0;]
+	[end]
+
+	# from put at to, in place of a file that's there, in one step
+	[Replace: ptr<u8> from: 0; ptr<u8> to: 0; : bln]
+	[end: (LibC.rename: from to) is 0]
+
+	# who can do what with to, as with from
+	[CopyRights: ptr<u8> from: 0; ptr<u8> to: 0;]
+		u64 size: 0;
+		i64 written: 0;
+		int mode: (Mode: from false addr size addr written);
+		if mode >= 0
+			call LibC.chmod: to (mode & 0xFFF) as u32;
+		;;
+	[end]
+
+	# everyone who can read it can run it as a program
+	[MakeRunnable: ptr<u8> path: 0; : bln]
+		u64 size: 0;
+		i64 written: 0;
+		int mode: (Mode: path false addr size addr written);
+		if mode < 0 return false;
+	[end: (LibC.chmod: path ((mode & 0xFFF) | ((mode & 0x124) >> 2)) as u32) is 0]
+}
+
+LibC.lstat: ptr<u8> path ptr<u8> info;
+LibC.chmod: ptr<u8> path u32 mode;

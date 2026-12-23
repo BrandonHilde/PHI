@@ -1,0 +1,81 @@
+# What a Linux program was started with, in PHI: its arguments, its environment, the folder it's
+# in and its own file, for user.environment and for starting other programs. Linux gives them
+# as files: /proc/self/cmdline and environ, each text ended by a zero.
+
+use host.linux32;
+use host.linux64;
+
+phi.HostStartup:Linux
+{
+	const bln ANY_CASE: false;            # PATH and Path are two settings
+	const u8 BETWEEN: ':';                # PATH's folders
+	const u8 SEPARATOR: '/';              # what's between the folders of a path
+	const bln ONE_CASE_FILES: false;      # a.phi and A.PHI are two files
+
+	lock once;
+	ptr<u8> settings: 0;
+	int settings_size: 0;
+	ptr<u8> arguments: 0;
+	int arguments_size: 0;
+
+	# its environment: each NAME=value ended by a zero, size bytes in all
+	[Settings: ptr<int> size: 0; : ptr<u8>]
+		locked once
+			if settings is 0
+				settings is (Whole: '/proc/self/environ' addr settings_size);
+			;;
+		;;
+		size:0 is settings_size;
+	[end: settings]
+
+	# its arguments, its own name first: each ended by a zero, size bytes in all
+	[Arguments: ptr<int> size: 0; : ptr<u8>]
+		locked once
+			if arguments is 0
+				arguments is (Whole: '/proc/self/cmdline' addr arguments_size);
+			;;
+		;;
+		size:0 is arguments_size;
+	[end: arguments]
+
+	# a file whose size isn't known until it's read, with a zero after it
+	[Whole: ptr<u8> path: 0; ptr<int> size: 0; : ptr<u8>]
+		int room: 16384;
+		while true
+			ptr<u8> all: new u8[room];
+			int got: 0;
+			int fd: (sys.Open: path 0 0);
+			int n: 1;
+			while fd >= 0 and n > 0 and got < room - 1
+				n is (sys.Read: fd all + got (room - 1 - got) as u32);
+				if n > 0
+					got++ n;
+				;;
+			;;
+			if fd >= 0
+				call sys.Close: fd;
+			;;
+			if got < room - 1
+				all:got is 0;
+				size:0 is got;
+				return all;
+			;;
+			free all;
+			room is room * 2;
+		;;
+	[end: 0]
+
+	# the folder it's in, into target; false if it doesn't fit (or is gone)
+	[Folder: ptr<u8> target: 0; int max: 0; : bln]
+	[end: (sys.GetFolder: target max as u32) > 0]
+
+	[SetFolder: ptr<u8> path: 0; : bln]
+	[end: (sys.ChangeFolder: path) is 0]
+
+	# its own file, whole, into target
+	[Program: ptr<u8> target: 0; int max: 0; : bln]
+		int got: (sys.ReadLink: '/proc/self/exe' target (max - 1) as u32);
+		if got <= 0 or got >= max - 1 return false;
+		target:got is 0;
+	[end: true]
+}

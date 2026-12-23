@@ -1,0 +1,12 @@
+# What kinds of thing a folder holds, as the host modules that look say it (folders_linux.phi,
+# folders_macos.phi, folders_windows.phi), for user.files.
+
+phi.HostEntry:Program
+{
+	const int NOTHING: 0;
+	const int FILE: 1;
+	const int FOLDER: 2;
+	const int OTHER: 3;                   # a device, a pipe
+	const int LINK: 4;                    # a link to a file, or to nothing
+	const int FOLDER_LINK: 5;             # a link to a folder
+}

@@ -1,0 +1,47 @@
+# What user.console needs of macOS, in PHI.
+
+use host.macos;
+
+phi.HostConsole:MacOS
+{
+	const int INTERRUPTED: 4;             # EINTR
+	const int SIZE: 0x40087468;           # TIOCGWINSZ
+
+	[Failure: : int]
+		ptr<int> place: (LibC.ErrorPlace);
+	[end: place:0]
+
+	[Read: ptr<u8> to: 0; int max: 0; : int]
+		i64 got: (LibC.read: 0 to max as u64);
+		while got < 0 and (Failure) is INTERRUPTED
+			got is (LibC.read: 0 to max as u64);
+		;;
+	[end: got as int]
+
+	# all of data, to standard output (1) or standard error (2)
+	[Write: int stream: 0; ptr<u8> data: 0; int length: 0; : bln]
+		int done: 0;
+		while done < length
+			i64 n: (LibC.write: stream data + done (length - done) as u64);
+			if n < 0 and (Failure) is INTERRUPTED continue;
+			if n <= 0 return false;
+			done++ n as int;
+		;;
+	[end: true]
+
+	[IsTerminal: int stream: 0; : bln]
+	[end: (LibC.isatty: stream) is 1]
+
+	[Width: : int]
+		int size[2];
+		if (LibC.ioctl: 1 SIZE addr size as ptr<u8>) is not 0 return 0;
+	[end: ((size:0 as u32) >> 16) as int]
+
+	# colours are there on any terminal
+	[AllowColours: : bln]
+	[end: true]
+}
+
+LibC.isatty: int fd;
+LibC.ioctl: int fd u64 what ... ptr<u8> value;
+LibC.ErrorPlace = '__error': : ptr<int>;

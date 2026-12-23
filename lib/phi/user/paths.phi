@@ -1,0 +1,301 @@
+# Paths, as text: joining them, and taking them apart, on Linux, Windows and macOS. Nothing here
+# looks at the disk (user.files does); the answers are what .NET's Path gives.
+#
+#   use user.paths;
+#   str path: (Paths.Join: 'src' 'main.phi');       # src/main.phi (src\main.phi on Windows)
+#   log (Paths.Name: path) ' ' (Paths.Stem: path) ' ' (Paths.Extension: path) ' ' (Paths.Folder: path);
+#                                                   # main.phi main .phi src
+#   str list: (Paths.WithExtension: path '.lst');   # src/main.lst
+#   str whole: (Paths.Full: '../other/a.phi');      # from the top, with no . or .. in it
+#   str short: (Paths.Relative: '/work/prj' whole); # how to get there from a folder
+
+use user.environment;
+use data.buffer;
+
+phi.Paths:Program
+{
+	const int LONGEST: 4096;
+
+	# what's between a path's folders here (Windows takes / as well)
+	[IsBetween: u8 c: 0; : bln]
+	[end: c is '/' or (c is '\\' and HostStartup.ANY_CASE)]
+
+	# how much of path is where it starts from, which nothing takes off: / (on Windows C:\, C:, \ or
+	# \\server\share\), or 0 for one that starts from the folder the program's in
+	[Root: ptr<u8> path: 0; : int]
+		if not HostStartup.ANY_CASE
+			if path:0 is '/' return 1;
+			return 0;
+		;;
+		if (IsBetween: path:0) and (IsBetween: path:1)
+			int i: 2;
+			int parts: 0;
+			while path:i is not 0 and parts < 2
+				if (IsBetween: path:i)
+					parts++;
+				;;
+				i++;
+			;;
+			return i;
+		;;
+		if (IsBetween: path:0) return 1;
+		if (HasDrive: path)
+			if (IsBetween: path:2) return 3;
+			return 2;
+		;;
+	[end: 0]
+
+	[HasDrive: ptr<u8> path: 0; : bln]
+		u8 letter: path:0 | 32;
+	[end: HostStartup.ANY_CASE and letter >= 'a' and letter <= 'z' and path:1 is ':']
+
+	# does it start from the top, so that it's the same whatever folder the program's in?
+	[IsFull: ptr<u8> path: 0; : bln]
+		if not HostStartup.ANY_CASE return path:0 is '/';
+		if (IsBetween: path:0) return (IsBetween: path:1);
+	[end: (HasDrive: path) and (IsBetween: path:2)]
+
+	[Length: ptr<u8> text: 0; : int]
+		int n: 0;
+		while text:n is not 0
+			n++;
+		;;
+	[end: n]
+
+	# b, from the folder a (b alone, if it says where it starts)
+	[Join: ptr<u8> a: 0; ptr<u8> b: 0; : str]
+		new Buffer whole;
+		int length: (Length: a);
+		if (Root: b) is 0
+			call whole.Add: a;
+			if length > 0 and b:0 is not 0 and not (IsBetween: a:(length - 1)) and not (length is 2 and (HasDrive: a))
+				call whole.AddByte: HostStartup.SEPARATOR;
+			;;
+		;;
+		call whole.Add: b;
+		str joined: (whole.Text);
+	[end: joined]
+
+	# where its last part starts
+	[NameAt: ptr<u8> path: 0; : int]
+		int root: (Root: path);
+		int start: (Length: path);
+		while start > root and not (IsBetween: path:(start - 1))
+			start--;
+		;;
+	[end: start]
+
+	# where its extension starts, with its . (its end, if it has none)
+	[ExtensionAt: ptr<u8> path: 0; : int]
+		int start: (NameAt: path);
+		int length: (Length: path);
+		int i: length - 1;
+		while i >= start and path:i is not '.'
+			i--;
+		;;
+		if i < start or i is length - 1 return length;
+	[end: i]
+
+	# from to to of path, as text of its own
+	[Part: ptr<u8> path: 0; int from: 0; int to: 0; : str]
+		new Buffer part;
+		call part.AddBytes: path + from to - from;
+		str text: (part.Text);
+	[end: text]
+
+	# its last part: main.phi of src/main.phi
+	[Name: ptr<u8> path: 0; : str]
+	[end: (Part: path (NameAt: path) (Length: path))]
+
+	# the same without its extension: main
+	[Stem: ptr<u8> path: 0; : str]
+		int start: (NameAt: path);
+		int i: (Length: path) - 1;
+		while i >= start and path:i is not '.'
+			i--;
+		;;
+		if i < start return (Part: path start (Length: path));
+	[end: (Part: path start i)]
+
+	# .phi, or '' for none
+	[Extension: ptr<u8> path: 0; : str]
+	[end: (Part: path (ExtensionAt: path) (Length: path))]
+
+	# path with another extension (with or without its .), in place of what it had; '' for none
+	[WithExtension: ptr<u8> path: 0; ptr<u8> extension: 0; : str]
+		int start: (NameAt: path);
+		int length: (Length: path);
+		int i: length - 1;
+		while i >= start and path:i is not '.'
+			i--;
+		;;
+		if i < start
+			i is length;
+		;;
+		new Buffer whole;
+		call whole.AddBytes: path i;
+		if extension:0 is not 0 and extension:0 is not '.'
+			call whole.AddByte: '.';
+		;;
+		call whole.Add: extension;
+		str changed: (whole.Text);
+	[end: changed]
+
+	# the folder it's in: src of src/main.phi; '' for a name alone, and for the top itself
+	[Folder: ptr<u8> path: 0; : str]
+		int root: (Root: path);
+		int stop: (Length: path);
+		if stop <= root return '';
+		while stop > root and not (IsBetween: path:(stop - 1))
+			stop--;
+		;;
+		while stop > root and (IsBetween: path:(stop - 1))
+			stop--;
+		;;
+		# (one separator between two parts, and this system's)
+		new Buffer folder;
+		while int i: 0; i < stop; i++;
+			if not (IsBetween: path:i)
+				call folder.AddByte: path:i;
+			;;
+			elif i < root or not (IsBetween: path:(i - 1))
+				call folder.AddByte: HostStartup.SEPARATOR;
+			;;
+		;;
+		str text: (folder.Text);
+	[end: text]
+
+	# path from the top, with no . or .. or empty part in it, whether or not there's anything there
+	[Full: ptr<u8> path: 0; : str]
+		new Buffer whole;
+		if not (IsFull: path)
+			str here: '';
+			call Environment.Folder: here;
+			if HostStartup.ANY_CASE and (IsBetween: path:0)
+				call whole.AddBytes: here 2;                  # (this drive's top)
+			;;
+			elif (HasDrive: path) and (path:0 | 32) is not (here:0 | 32)
+				call whole.AddBytes: path 2;                  # (another drive's top)
+				call whole.AddByte: '\\';
+				path is path + 2;
+			;;
+			else
+				call whole.Add: here;
+				call whole.AddByte: HostStartup.SEPARATOR;
+				if (HasDrive: path)
+					path is path + 2;
+				;;
+			;;
+		;;
+		call whole.Add: path;
+		str full: (Tidy: (whole.Text));
+	[end: full]
+
+	[Tidy: ptr<u8> path: 0; : str]
+		new Buffer tidy;
+		int root: (Root: path);
+		while int r: 0; r < root; r++;
+			if (IsBetween: path:r)
+				call tidy.AddByte: HostStartup.SEPARATOR;
+			;;
+			else
+				call tidy.AddByte: path:r;
+			;;
+		;;
+		int starts[];                     # where each part kept starts, for a .. to go back to
+		int i: root;
+		bln ends_between: false;
+		while path:i is not 0
+			int start: i;
+			while path:i is not 0 and not (IsBetween: path:i)
+				i++;
+			;;
+			int size: i - start;
+			ends_between is false;
+			if path:i is not 0
+				ends_between is true;
+				i++;
+			;;
+			if size is 0 or (size is 1 and path:start is '.') continue;
+			if size is 2 and path:start is '.' and path:(start + 1) is '.'
+				if starts.len > 0
+					tidy.bytes.len is starts:(starts.len - 1);
+					starts.len--;
+				;;
+				continue;
+			;;
+			starts++ tidy.bytes.len;
+			call tidy.AddBytes: path + start size;
+			call tidy.AddByte: HostStartup.SEPARATOR;
+		;;
+		# (a / at the end stays if there was one, as .NET has it)
+		if not ends_between and starts.len > 0
+			tidy.bytes.len--;
+		;;
+		str text: (tidy.Text);
+	[end: text]
+
+	# the same letter of a path: Windows and macOS take A and a for one
+	[Same: u8 a: 0; u8 b: 0; : bln]
+		if a is b return true;
+		if not HostStartup.ONE_CASE_FILES return false;
+		if a >= 'a' and a <= 'z' return b is a - 32;
+	[end: a >= 'A' and a <= 'Z' and b is a + 32]
+
+	# how to get to path from a folder: ../other/a.phi; . for the folder itself, and path as it is if
+	# there's no way there (another drive)
+	[Relative: ptr<u8> folder: 0; ptr<u8> path: 0; : str]
+		str from: (Full: folder);
+		str to: (Full: path);
+		int root: (Root: from);
+		if root is not (Root: to) return to;
+		while int r: 0; r < root; r++;
+			if not (Same: from:r as u8 to:r as u8) return to;
+		;;
+		int from_length: from.len;
+		int to_length: to.len;
+		if from_length > root and (IsBetween: from:(from_length - 1) as u8)
+			from_length--;
+		;;
+		bln ends_between: false;
+		if to_length > root and (IsBetween: to:(to_length - 1) as u8)
+			to_length--;
+			ends_between is true;
+		;;
+		# as far as they go the same way, a whole part at a time
+		int common: root;
+		int i: root;
+		while i < from_length and i < to_length and (Same: from:i as u8 to:i as u8)
+			i++;
+			if (i is from_length or (IsBetween: from:i as u8)) and (i is to_length or (IsBetween: to:i as u8))
+				common is i;
+			;;
+		;;
+		if common is from_length and common is to_length return '.';
+		new Buffer way;
+		int k: common;
+		while k < from_length
+			if (IsBetween: from:k as u8) or k is root
+				if way.bytes.len > 0
+					call way.AddByte: HostStartup.SEPARATOR;
+				;;
+				call way.Add: '..';
+			;;
+			k++;
+		;;
+		int rest: common;
+		if rest < to_length and (IsBetween: to:rest as u8)
+			rest++;
+		;;
+		if rest < to_length
+			if way.bytes.len > 0
+				call way.AddByte: HostStartup.SEPARATOR;
+			;;
+			call way.Add: (Part: to rest to_length);
+			if ends_between
+				call way.AddByte: HostStartup.SEPARATOR;
+			;;
+		;;
+		str text: (way.Text);
+	[end: text]
+}
