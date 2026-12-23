@@ -1,0 +1,1378 @@
+# An ARM assembler, for the text PHI writes and what's in an arm. block: the lines Apple's clang takes, and the same bytes
+# from them. Assemble reads a text into sections (their bytes, and what's still to be filled in when it's known where
+# everything goes); assemble/object.phi writes those as an object file.
+#
+# A place that's in the same section is filled in here. What's in another, or in no section of this file, is left to the
+# linker (AsmLines.later).
+use assemble.code;
+use assemble.names;
+use assemble.read;
+use data.buffer;
+use data.numbers;
+use memory.mem;
+use user.strings;
+
+# what's to be filled in: at at_ in a section
+struct.AsmLater
+{
+	int section;
+	u32 at_;
+	int line;
+	AsmFix fix;
+	int scale;
+	AsmSum sum;
+}
+
+struct.AsmSection
+{
+	ptr<u8> segment;
+	ptr<u8> name;
+	u32 flags;                      # Apple's: what kind it is, and what's true of it
+	int align;                      # it starts at a multiple of 1 << this
+	bln zero;                       # it's only a size: nothing of it is in a file
+	ptr<u8> bytes;
+	int size;
+	int room;
+	int last;                       # the last name in it that's in the file's list, or -1
+	bln entered;
+	u64 address;                    # (these are assemble/object.phi's)
+	int moves;                      # how many places in it the linker fills in
+	int first_move;
+}
+
+struct.AsmMacro
+{
+	new str name;
+	str parts[];                    # what it's given is called, and what each is when it isn't given
+	str usual[];
+	ptr<u8> text;                   # where its lines are
+	int start;
+	int stop;
+}
+
+struct.AsmInside
+{
+	bln taken;                      # .if: its lines count
+	bln done;                       # and one of its branches has
+	bln outer;                      # and the .if it's in does
+}
+
+phi.AsmLines:Library
+{
+	const u32 CODE: 0x80000400;     # a section of nothing but instructions
+	const u32 SOME: 0x400;          # some instructions are in it
+
+	AsmSection sections[];
+	int current: 0;                 # the section being written
+	int before_: 0;                 # and the one before it (.previous)
+	AsmLater later[];
+	new AsmMacro macros[];
+	AsmInside inside[];
+	int starts: 0;                  # how many sections have been written to: each starts with a name, ltmp0 on
+	int calls: 0;                   # how many macros have been called: \@
+	int line: 0;
+	int depth: 0;
+	new Buffer errors;              # what's wrong, a line for each
+	int wrong: 0;
+	ptr<u8> file: '';               # the text's file, as an error says it
+
+	# text, which ends with a zero, as sections. False: errors says what's wrong with it.
+	[Assemble: ptr<u8> text: 0; ptr<u8> name: ''; : bln]
+		call Begin: text name;
+		call Lines: 0;
+		if wrong is 0
+			call FillIn;
+		;;
+	[end: wrong is 0]
+
+	[Begin: ptr<u8> text: 0; ptr<u8> name: '';]
+		call ArmCode.Start;
+		call AsmNames.Start;
+		call ArmRead.Start: text;
+		file is name;
+		sections.len is 0;
+		later.len is 0;
+		macros.len is 0;
+		inside.len is 0;
+		calls is 0;
+		line is 1;
+		depth is 0;
+		wrong is 0;
+		call errors.Clear;
+		starts is 0;
+		call Enter: (Section: '__TEXT' '__text' 0x80000000);
+		sections:0.align is 2;
+		before_ is current;
+	[end]
+
+	[Error: ptr<u8> what: 0;]
+		wrong++;
+		if wrong > 20 return;
+		call errors.Add: file;
+		call errors.AddByte: ':';
+		call errors.AddNumber: line as i64;
+		call errors.Add: ': error: ';
+		call errors.Add: what;
+		call errors.AddByte: '\n';
+	[end]
+
+	# the line from start, as an error shows it
+	[Shown: int start: 0; : str]
+		str shown: '';
+		int i: start;
+		while ArmRead.t:i is ' ' or ArmRead.t:i is '\t'
+			i++;
+		;;
+		while ArmRead.t:i is not '\n' and ArmRead.t:i is not 0 and shown.len < 120
+			shown++ ArmRead.t:i as chr;
+			i++;
+		;;
+	[end: shown]
+
+	# ---------------------------------------------------------------- sections
+
+	# the section of this name, made if it's the first time it's named
+	[Section: ptr<u8> segment: ''; ptr<u8> name: ''; u32 flags: 0; : int]
+		while int k: 0; k < sections.len; k++;
+			if (Strings.Same: sections:k.name name) and (Strings.Same: sections:k.segment segment) return k;
+		;;
+		AsmSection one;
+		one.segment is (Kept: segment);
+		one.name is (Kept: name);
+		one.flags is flags;
+		one.last is -1;
+		one.zero is (flags & 0xFF) is 1 or (flags & 0xFF) is 12 or (flags & 0xFF) is 18;
+		sections++ one;
+	[end: sections.len - 1]
+
+	# whether what's in a section is found by what it is (a text, a number), and not from a name
+	[Loose: int section: 0; : bln]
+		int kind: sections:section.flags as int & 0xFF;
+		if (kind >= 2 and kind <= 7) or kind is 9 or kind is 10 or kind is 13 or kind is 14 or kind is 20 return true;
+		if not (Strings.Same: sections:section.segment '__DATA') return false;
+	[end: (Strings.Same: sections:section.name '__cfstring') or (Strings.Same: sections:section.name '__objc_classrefs')]
+
+	[Kept: ptr<u8> text: ''; : ptr<u8>]
+		int size: (Strings.Length: text);
+		ptr<u8> kept: new u8[size + 1];
+		call Mem.Copy: kept text size as u32;
+	[end: kept]
+
+	# room for count more bytes in the section being written
+	[Room: int count: 0;]
+		int needs: sections:current.size + count;
+		if needs <= sections:current.room return;
+		int room: sections:current.room * 2;
+		if room < 4096
+			room is 4096;
+		;;
+		if room < needs
+			room is needs;
+		;;
+		ptr<u8> bytes: new u8[room];
+		if sections:current.size > 0
+			call Mem.Copy: bytes sections:current.bytes sections:current.size as u32;
+		;;
+		if sections:current.bytes is not 0
+			free sections:current.bytes;
+		;;
+		sections:current.bytes is bytes;
+		sections:current.room is room;
+	[end]
+
+	[Byte: int value: 0;]
+		if sections:current.zero
+			sections:current.size++;
+			return;
+		;;
+		if sections:current.size >= sections:current.room
+			call Room: 1;
+		;;
+		sections:current.bytes:(sections:current.size) is value as u8;
+		sections:current.size++;
+	[end]
+
+	[Whole: u64 value: 0; int count: 0;]
+		while int i: 0; i < count; i++;
+			call Byte: (value >> (i * 8)) as int & 255;
+		;;
+	[end]
+
+	[Word32: u32 value: 0;]
+		int size: sections:current.size;
+		if size + 4 > sections:current.room
+			call Room: 4;
+		;;
+		ptr<u32> at_: (sections:current.bytes + size) as ptr<u32>;
+		at_:0 is value;
+		sections:current.size is size + 4;
+	[end]
+
+	# to a multiple of 1 << power, with zeros, or fill, or among instructions ones that do nothing
+	[Align: int power: 0; int fill: -1; int most: 0;]
+		int size: sections:current.size;
+		int unit: 1 << power;
+		int count: (0 - size) & (unit - 1);
+		if most > 0 and count > most return;
+		if power > sections:current.align
+			sections:current.align is power;
+		;;
+		if count is 0 return;
+		if sections:current.zero
+			sections:current.size++ count;
+			return;
+		;;
+		if fill >= 0 or (sections:current.flags & 0x80000000) is 0
+			while int i: 0; i < count; i++;
+				call Byte: (Filled: fill);
+			;;
+			return;
+		;;
+		while (count & 3) is not 0
+			call Byte: 0;
+			count--;
+		;;
+		while count > 0
+			call Word32: 0xD503201F;
+			count is count - 4;
+		;;
+	[end]
+
+	[Filled: int fill: 0; : int]
+		if fill < 0 return 0;
+	[end: fill]
+
+	# ---------------------------------------------------------------- lines
+
+	# every line from p on, to the text's end (or to until, where a macro's lines stop)
+	[Lines: int until: 0;]
+		while true
+			if until > 0 and ArmRead.p >= until return;
+			call Statement;
+			# (past what's left of the line: a comment)
+			ptr<u8> t: ArmRead.t;
+			int i: ArmRead.p;
+			bln comment: false;
+			while t:i is not '\n' and t:i is not 0
+				if t:i is ';' or (t:i is '/' and t:(i + 1) is '/')
+					comment is true;
+				;;
+				if t:i is '%' and t:(i + 1) is '%' and not comment break;
+				i++;
+			;;
+			if t:i is 0
+				ArmRead.p is i;
+				if inside.len > 0 and depth is 0
+					call Error: '.if without its .endif';
+				;;
+				return;
+			;;
+			if t:i is '%'
+				ArmRead.p is i + 2;
+				continue;
+			;;
+			ArmRead.p is i + 1;
+			line++;
+		;;
+	[end]
+
+	[Statement]
+		ptr<u8> t: ArmRead.t;
+		int i: ArmRead.p;
+		while true
+			while t:i is ' ' or t:i is '\t' or t:i is '\r'
+				i++;
+			;;
+			u8 c: t:i;
+			if c is '\n' or c is ';' or c is 0
+				ArmRead.p is i;
+				return;
+			;;
+			if c is '/' or c is '#'
+				ArmRead.p is i;
+				if c is '#' or (ArmRead.AtEnd) return;
+				i is ArmRead.p;
+				c is t:i;
+			;;
+			int stop: i;
+			if (ArmRead.kinds:c & ArmRead.LETTER) is not 0
+				stop is (ArmRead.NameEnd: i);
+			;;
+			elif c is '"'
+				stop is i + 1;
+				while t:stop is not '"' and t:stop is not '\n' and t:stop is not 0
+					stop++;
+				;;
+				if t:stop is '"' and t:(stop + 1) is ':'
+					if (Counts)
+						call Label: (AsmNames.Of: (t + i + 1) (stop - i - 1));
+					;;
+					i is stop + 2;
+					continue;
+				;;
+				call Error: ('this line isn\'t one an assembler takes: ' (Shown: i));
+				return;
+			;;
+			elif (ArmRead.kinds:c & ArmRead.DIGIT) is not 0
+				stop is i;
+				while (ArmRead.kinds:(t:stop) & ArmRead.DIGIT) is not 0
+					stop++;
+				;;
+				int which: (ArmRead.Counted: t + i);
+				if t:stop is not ':' or which < 0
+					call Error: ('this line isn\'t one an assembler takes: ' (Shown: i));
+					return;
+				;;
+				if (Counts)
+					call Numbered: which;
+				;;
+				i is stop + 1;
+				continue;
+			;;
+			else
+				call Error: ('this line isn\'t one an assembler takes: ' (Shown: i));
+				return;
+			;;
+			if t:stop is ':'
+				if (Counts)
+					call Label: (AsmNames.Of: (t + i) (stop - i));
+				;;
+				i is stop + 1;
+				continue;
+			;;
+			ArmRead.p is stop;
+			if c is '.' and not (Assigned: stop)
+				call Directive: i stop;
+				return;
+			;;
+			if not (Counts) return;
+			if (Assigned: stop)
+				call ArmRead.Skip;
+				ArmRead.p++;
+				call Set: (AsmNames.Of: (t + i) (stop - i));
+				return;
+			;;
+			if macros.len > 0
+				int m: (MacroOf: i stop);
+				if m >= 0
+					call Call_: m;
+					return;
+				;;
+			;;
+			call Instruction: i stop;
+			return;
+		;;
+	[end]
+
+	# whether a name is followed by an = that gives it a number
+	[Assigned: int stop: 0; : bln]
+		ptr<u8> t: ArmRead.t;
+		int i: stop;
+		while t:i is ' ' or t:i is '\t'
+			i++;
+		;;
+	[end: t:i is '=' and t:(i + 1) is not '=']
+
+	# whether the lines here count: they're in no .if that isn't so
+	[Counts: : bln]
+		if inside.len is 0 return true;
+	[end: inside:(inside.len - 1).taken]
+
+	[Label: int name: 0;]
+		if AsmNames.all:name.section is not AsmNames.NOWHERE
+			str text: (NameOf: name);
+			call Error: ('\'' text '\' is a label already');
+			return;
+		;;
+		AsmNames.all:name.section is current;
+		AsmNames.all:name.value is sections:current.size as i64;
+		if not (AsmNames.IsOwn: name)
+			sections:current.last is name;
+		;;
+		AsmNames.all:name.before is sections:current.last;
+	[end]
+
+	[NameOf: int name: 0; : str]
+		str text: '';
+		while int i: 0; i < AsmNames.all:name.size; i++;
+			text++ AsmNames.all:name.text:i as chr;
+		;;
+	[end: text]
+
+	# 1: is what 1f ahead of here went to, and what 1b behind it will
+	[Numbered: int which: 0;]
+		int name: ArmRead.next_ones:which;
+		if name < 0
+			name is (AsmNames.Unnamed);
+		;;
+		ArmRead.next_ones:which is -1;
+		ArmRead.last_ones:which is name;
+		call Label: name;
+	[end]
+
+	[Set: int name: 0;]
+		AsmSum value;
+		call Certain: value;
+		if ArmRead.why is not 0
+			call Error: ArmRead.why;
+			ArmRead.why is 0;
+			return;
+		;;
+		if value.plus >= 0 or value.minus >= 0
+			if value.minus < 0 and AsmNames.all:(value.plus).section >= 0
+				# (another name for a place)
+				AsmNames.all:name.section is AsmNames.all:(value.plus).section;
+				AsmNames.all:name.value is AsmNames.all:(value.plus).value + value.value;
+				return;
+			;;
+			call Error: 'a name is given a value that isn\'t known here';
+			return;
+		;;
+		AsmNames.all:name.section is AsmNames.NUMBER;
+		AsmNames.all:name.value is value.value;
+	[end]
+
+	# a number at p; a . in it is where the line's first byte goes
+	[Number: AsmSum value;]
+		ArmRead.here_wanted is -1;
+		call ArmRead.NumberAt: value;
+		if ArmRead.here_wanted >= 0
+			AsmNames.all:(ArmRead.here_wanted).section is current;
+			AsmNames.all:(ArmRead.here_wanted).value is sections:current.size as i64;
+			call ArmRead.Settle: value;
+		;;
+	[end]
+
+	# a number that's needed here and now: how far apart two places of a section are is one
+	[Certain: AsmSum value;]
+		call Number: value;
+		if value.plus < 0 or value.minus < 0 return;
+		int section: AsmNames.all:(value.plus).section;
+		if section < 0 or section is not AsmNames.all:(value.minus).section return;
+		value.value is value.value + AsmNames.all:(value.plus).value - AsmNames.all:(value.minus).value;
+		value.plus is -1;
+		value.minus is -1;
+	[end]
+
+	# ---------------------------------------------------------------- an instruction
+
+	[Instruction: int start: 0; int stop: 0;]
+		ptr<u8> t: ArmRead.t;
+		int first: (ArmCode.Find: (t + start) (stop - start));
+		int suffix: ArmRead.BARE;
+		if first < 0
+			# add.16b v0, v1, v2: the vectors' shape with the name
+			int dot: start;
+			while dot < stop and t:dot is not '.'
+				dot++;
+			;;
+			if dot < stop
+				suffix is (ArmRead.Shape: (dot + 1) stop);
+				if suffix >= 0
+					first is (ArmCode.Find: (t + start) (dot - start));
+				;;
+			;;
+			if first < 0
+				call Error: ('there\'s no ARM instruction of this name: ' (Shown: start));
+				return;
+			;;
+		;;
+		ArmRead.here_wanted is -1;
+		call ArmRead.Operands;
+		if ArmRead.why is not 0
+			call Error: (ArmRead.why ': ' (Shown: start));
+			ArmRead.why is 0;
+			return;
+		;;
+		if ArmRead.here_wanted >= 0
+			AsmNames.all:(ArmRead.here_wanted).section is current;
+			AsmNames.all:(ArmRead.here_wanted).value is sections:current.size as i64;
+		;;
+		if not (ArmCode.Fit: first suffix)
+			call Error: ('this ARM instruction doesn\'t take these operands: ' (Shown: start));
+			return;
+		;;
+		if ArmRead.why is not 0
+			call Error: (ArmRead.why ': ' (Shown: start));
+			ArmRead.why is 0;
+			return;
+		;;
+		if (sections:current.flags & SOME) is 0
+			sections:current.flags is sections:current.flags | SOME;
+		;;
+		if ArmCode.fix is not AsmFix.NONE
+			call Fix;
+		;;
+		call Word32: ArmCode.word;
+	[end]
+
+	# what the instruction goes to or looks at: in it now if it's behind here in this section, or later
+	[Fix]
+		AsmLater one;
+		one.section is current;
+		one.at_ is sections:current.size as u32;
+		one.line is line;
+		one.fix is ArmCode.fix;
+		one.scale is ArmCode.fix_scale;
+		one.sum is ArmCode.fixed;
+		if (one.fix as int) <= (AsmFix.ADR as int) and one.sum.minus < 0
+			if AsmNames.all:(one.sum.plus).section is current
+				i64 far: AsmNames.all:(one.sum.plus).value + one.sum.value - one.at_ as i64;
+				ArmCode.word is ArmCode.word | (Bits: one.fix far);
+				return;
+			;;
+		;;
+		later++ one;
+	[end]
+
+	# how far a branch goes, or what's to be adr's, as it's in the instruction
+	[Bits: AsmFix fix: AsmFix.NONE; i64 far: 0; : u32]
+		int bits: 26;
+		int at_: 0;
+		if fix is AsmFix.B19
+			bits is 19;
+			at_ is 5;
+		;;
+		elif fix is AsmFix.B14
+			bits is 14;
+			at_ is 5;
+		;;
+		elif fix is AsmFix.ADR
+			if far < -1048576 or far > 1048575
+				call Error: 'adr can\'t look that far';
+				return 0;
+			;;
+			int n: far as int;
+			return ((n & 3) as u32 << 29) | (((n >> 2) & 0x7FFFF) as u32 << 5);
+		;;
+		if (far & 3) is not 0
+			call Error: 'a branch goes to where no instruction starts';
+			return 0;
+		;;
+		i64 most: (1 as i64) << (bits + 1);
+		if far < 0 - most or far >= most
+			call Error: 'a branch can\'t go that far';
+			return 0;
+		;;
+	[end: (((far >> 2) as int & ((1 << bits) - 1)) as u32) << at_]
+
+	# ---------------------------------------------------------------- when every line has been read
+
+	[FillIn]
+		int kept: 0;
+		while int k: 0; k < later.len; k++;
+			AsmLater one;
+			one is later:k;
+			line is one.line;
+			if (Known: one) continue;
+			if one.sum.plus >= 0
+				call Listed: one.sum.plus;
+			;;
+			if one.sum.minus >= 0
+				call Listed: one.sum.minus;
+			;;
+			later:kept is one;
+			kept++;
+		;;
+		later.len is kept;
+		while int k: 0; k < AsmNames.all.len; k++;
+			if AsmNames.all:k.size is 0 and AsmNames.all:k.section is AsmNames.NOWHERE and AsmNames.all:k.listed
+				call Error: 'a 1f or the like goes to a label that isn\'t there';
+				return;
+			;;
+		;;
+	[end]
+
+	[Listed: int name: 0;]
+		if AsmNames.all:name.section is AsmNames.NOWHERE and (AsmNames.IsOwn: name) and AsmNames.all:name.size > 0
+			str text: (NameOf: name);
+			call Error: ('there\'s no label \'' text '\'');
+			return;
+		;;
+		AsmNames.all:name.listed is true;
+	[end]
+
+	# whether one can be filled in already, and it is
+	[Known: AsmLater one; : bln]
+		ptr<u8> at_: sections:(one.section).bytes + one.at_;
+		ptr<u32> word: at_ as ptr<u32>;
+		int plus: one.sum.plus;
+		int minus: one.sum.minus;
+		if one.sum.how is AsmHow.WHOLE
+			if plus >= 0 and minus >= 0
+				if AsmNames.all:plus.section >= 0 and AsmNames.all:plus.section is AsmNames.all:minus.section and AsmNames.all:plus.before is AsmNames.all:minus.before
+					one.sum.value is one.sum.value + AsmNames.all:plus.value - AsmNames.all:minus.value;
+					one.sum.plus is -1;
+					one.sum.minus is -1;
+				;;
+			;;
+			elif plus >= 0 and AsmNames.all:plus.section is AsmNames.NUMBER
+				one.sum.value is one.sum.value + AsmNames.all:plus.value;
+				one.sum.plus is -1;
+			;;
+		;;
+		plus is one.sum.plus;
+		minus is one.sum.minus;
+		AsmFix fix: one.fix;
+		if (fix as int) >= (AsmFix.DATA1 as int) and (fix as int) <= (AsmFix.DATA8 as int)
+			if plus >= 0 or minus >= 0 return false;
+			int count: 1 << (fix as int - AsmFix.DATA1 as int);
+			u64 value: one.sum.value as u64;
+			while int i: 0; i < count; i++;
+				at_:i is (value >> (i * 8)) as u8;
+			;;
+			return true;
+		;;
+		if fix is AsmFix.MOVE
+			if plus >= 0 or minus >= 0 or one.sum.value < 0 or one.sum.value > 65535
+				call Error: 'mov\'s number isn\'t known, or is more than 16 bits';
+				return true;
+			;;
+			word:0 is word:0 | (one.sum.value as u32 << 5);
+			return true;
+		;;
+		if (fix as int) > (AsmFix.ADR as int) return false;
+		if minus >= 0
+			call Error: 'a branch to how far apart two places are';
+			return true;
+		;;
+		i64 far: 0;
+		if plus < 0
+			far is one.sum.value;
+		;;
+		elif AsmNames.all:plus.section is one.section
+			far is AsmNames.all:plus.value + one.sum.value - one.at_ as i64;
+		;;
+		elif fix is AsmFix.B26
+			return false;
+		;;
+		else
+			str text: (NameOf: plus);
+			call Error: ('\'' text '\' isn\'t in this section, where a conditional branch or adr can reach it');
+			return true;
+		;;
+		word:0 is word:0 | (Bits: fix far);
+	[end: true]
+
+	# ---------------------------------------------------------------- directives
+
+	# whether the word from start up to stop is one of the directives' names
+	[Is: int start: 0; int stop: 0; ptr<u8> name: ''; : bln]
+	[end: (ArmRead.Reads: start stop name)]
+
+	[Directive: int start: 0; int stop: 0;]
+		if (Is: start stop '.if') or (Is: start stop '.ifdef') or (Is: start stop '.ifndef') or (Is: start stop '.else') or (Is: start stop '.elseif') or (Is: start stop '.endif')
+			call If: start stop;
+			return;
+		;;
+		if not (Counts) return;
+		if (Is: start stop '.long') or (Is: start stop '.int') or (Is: start stop '.word')
+			call Data: 4;
+			return;
+		;;
+		if (Is: start stop '.quad') or (Is: start stop '.xword') or (Is: start stop '.8byte')
+			call Data: 8;
+			return;
+		;;
+		if (Is: start stop '.byte')
+			call Data: 1;
+			return;
+		;;
+		if (Is: start stop '.short') or (Is: start stop '.hword') or (Is: start stop '.2byte')
+			call Data: 2;
+			return;
+		;;
+		if (Is: start stop '.4byte')
+			call Data: 4;
+			return;
+		;;
+		if (Is: start stop '.p2align') or (Is: start stop '.align') or (Is: start stop '.balign')
+			call Aligned: (Is: start stop '.balign');
+			return;
+		;;
+		if (Is: start stop '.ascii') or (Is: start stop '.asciz') or (Is: start stop '.string')
+			call Text: not (Is: start stop '.ascii');
+			return;
+		;;
+		if (Is: start stop '.space') or (Is: start stop '.skip') or (Is: start stop '.zero')
+			call Space;
+			return;
+		;;
+		if (Is: start stop '.fill')
+			call Fill_;
+			return;
+		;;
+		if (Is: start stop '.double') or (Is: start stop '.float') or (Is: start stop '.single')
+			call Reals: (Is: start stop '.double');
+			return;
+		;;
+		if (Is: start stop '.section')
+			call NamedSection;
+			return;
+		;;
+		if (Is: start stop '.text')
+			call Enter: (Section: '__TEXT' '__text' 0x80000000);
+			return;
+		;;
+		if (Is: start stop '.data')
+			call Enter: (Section: '__DATA' '__data' 0);
+			return;
+		;;
+		if (Is: start stop '.const')
+			call Enter: (Section: '__TEXT' '__const' 0);
+			return;
+		;;
+		if (Is: start stop '.const_data')
+			call Enter: (Section: '__DATA' '__const' 0);
+			return;
+		;;
+		if (Is: start stop '.cstring')
+			call Enter: (Section: '__TEXT' '__cstring' 2);
+			return;
+		;;
+		if (Is: start stop '.previous')
+			call Enter: before_;
+			return;
+		;;
+		if (Is: start stop '.zerofill')
+			call Zerofill;
+			return;
+		;;
+		if (Is: start stop '.globl') or (Is: start stop '.global') or (Is: start stop '.private_extern') or (Is: start stop '.weak_definition') or (Is: start stop '.weak_reference')
+			call Marked: start stop;
+			return;
+		;;
+		if (Is: start stop '.set') or (Is: start stop '.equ')
+			call ArmRead.Skip;
+			int from: ArmRead.p;
+			int end_: (ArmRead.NameEnd: from);
+			ArmRead.p is end_;
+			call ArmRead.Skip;
+			if end_ is from or ArmRead.t:(ArmRead.p) is not ','
+				call Error: '.set takes a name, a , and what it is';
+				return;
+			;;
+			ArmRead.p++;
+			call Set: (AsmNames.Of: (ArmRead.t + from) (end_ - from));
+			return;
+		;;
+		if (Is: start stop '.macro')
+			call Macro;
+			return;
+		;;
+		if (Is: start stop '.rept')
+			call Repeated;
+			return;
+		;;
+		# (what says something to a debugger or another tool, and nothing about the bytes)
+		str quiet: '.file' '.loc' '.ident' '.build_version' '.macosx_version_min' '.arch' '.cpu' '.arch_extension' '.ltorg' '.loh' '.no_dead_strip' '.type' '.size' '.syntax' '.cfi_sections';
+		while each one in quiet
+			if (Is: start stop one) return;
+		;;
+		if ArmRead.t:start is '.' and stop - start > 5
+			if (Is: start (start + 5) '.cfi_') return;
+		;;
+		call Error: ('this isn\'t a directive phi\'s assembler knows: ' (Shown: start));
+	[end]
+
+	[Enter: int section: 0;]
+		if section is not current
+			before_ is current;
+			current is section;
+		;;
+		if sections:section.entered return;
+		# (as Apple's does, so what's in a section can always be found from a name)
+		sections:section.entered is true;
+		str text: ('ltmp' starts);
+		starts++;
+		ptr<u8> kept: (Kept: text);
+		call Label: (AsmNames.Of: kept (Strings.Length: kept));
+	[end]
+
+	# at a , past it: there's another
+	[More: : bln]
+		call ArmRead.SkipAll;
+		if ArmRead.t:(ArmRead.p) is not ',' return false;
+		ArmRead.p++;
+	[end: true]
+
+	# whether what was just read was well written, with nothing after it
+	[Ended: : bln]
+		if ArmRead.why is not 0
+			call Error: ArmRead.why;
+			ArmRead.why is 0;
+			return false;
+		;;
+		if (ArmRead.AtEnd) return true;
+		call Error: ('there\'s something after the end of this: ' (Shown: ArmRead.p));
+	[end: false]
+
+	# .long 1, 2, name - other
+	[Data: int count: 0;]
+		if (ArmRead.AtEnd) return;
+		while true
+			AsmSum value;
+			call Number: value;
+			if ArmRead.why is not 0 break;
+			if value.plus < 0 and value.minus < 0
+				if count is 4 and not sections:current.zero
+					call Word32: value.value as u32;
+				;;
+				else
+					call Whole: value.value as u64 count;
+				;;
+			;;
+			else
+				AsmLater one;
+				one.section is current;
+				one.at_ is sections:current.size as u32;
+				one.line is line;
+				one.fix is AsmFix.DATA4;
+				if count is 8
+					one.fix is AsmFix.DATA8;
+				;;
+				elif count is 1
+					one.fix is AsmFix.DATA1;
+				;;
+				elif count is 2
+					one.fix is AsmFix.DATA2;
+				;;
+				one.sum is value;
+				later++ one;
+				call Whole: 0 count;
+			;;
+			if not (More) break;
+		;;
+		bln ended: (Ended);
+	[end]
+
+	[Aligned: bln bytes: false;]
+		AsmSum value;
+		call Certain: value;
+		int fill: -1;
+		int most: 0;
+		if (More)
+			call ArmRead.Skip;
+			if ArmRead.t:(ArmRead.p) is not ','
+				AsmSum other;
+				call Number: other;
+				fill is other.value as int & 255;
+			;;
+			if (More)
+				AsmSum last;
+				call Number: last;
+				most is last.value as int;
+			;;
+		;;
+		if not (Ended) return;
+		int power: value.value as int;
+		if bytes
+			power is 0;
+			while (1 << power) < value.value as int
+				power++;
+			;;
+		;;
+		if value.plus >= 0 or power < 0 or power > 15
+			call Error: 'an alignment is a number from 0 to 15';
+			return;
+		;;
+		call Align: power fill most;
+	[end]
+
+	# "text", with what \ stands for in it
+	[Text: bln zero: false;]
+		while true
+			call ArmRead.Skip;
+			if ArmRead.t:(ArmRead.p) is not '"'
+				call Error: 'a text in " " is missing';
+				return;
+			;;
+			ArmRead.p++;
+			while ArmRead.t:(ArmRead.p) is not '"'
+				if ArmRead.t:(ArmRead.p) is 0 or ArmRead.t:(ArmRead.p) is '\n'
+					call Error: 'a text is without its last "';
+					return;
+				;;
+				call Byte: (ArmRead.Character);
+			;;
+			ArmRead.p++;
+			if zero
+				call Byte: 0;
+			;;
+			if not (More) break;
+		;;
+		bln ended: (Ended);
+	[end]
+
+	[Space]
+		AsmSum count;
+		call Certain: count;
+		int fill: 0;
+		if (More)
+			AsmSum other;
+			call Certain: other;
+			fill is other.value as int & 255;
+		;;
+		if not (Ended) return;
+		if count.plus >= 0 or count.value < 0 or count.value > 0x7FFFFFFF
+			call Error: '.space takes how many bytes, a number';
+			return;
+		;;
+		if sections:current.zero
+			sections:current.size++ count.value as int;
+			return;
+		;;
+		call Room: count.value as int;
+		call Mem.Fill: (sections:current.bytes + sections:current.size) fill as u8 count.value as u32;
+		sections:current.size++ count.value as int;
+	[end]
+
+	# .fill how many, how big, what
+	[Fill_]
+		AsmSum count;
+		AsmSum size;
+		AsmSum value;
+		size.value is 1;
+		call Certain: count;
+		if (More)
+			call Certain: size;
+			if (More)
+				call Certain: value;
+			;;
+		;;
+		if not (Ended) return;
+		if count.plus >= 0 or count.value < 0 or size.value < 0 or size.value > 8
+			call Error: '.fill takes how many, and how big each is (up to 8 bytes)';
+			return;
+		;;
+		while i64 i: 0; i < count.value; i++;
+			call Whole: value.value as u64 size.value as int;
+		;;
+	[end]
+
+	[Reals: bln double: false;]
+		while true
+			call ArmRead.Skip;
+			int start: ArmRead.p;
+			int stop: (ArmRead.RealEnd: start);
+			if stop is start
+				call Error: ('a number is missing: ' (Shown: start));
+				return;
+			;;
+			f64 value: (ArmRead.RealIn: start stop);
+			ArmRead.p is stop;
+			if double
+				ptr<u64> bits: addr value as ptr<u64>;
+				call Whole: bits:0 8;
+			;;
+			else
+				f32 small: value as f32;
+				ptr<u32> bits: addr small as ptr<u32>;
+				call Whole: bits:0 as u64 4;
+			;;
+			if not (More) break;
+		;;
+		bln ended: (Ended);
+	[end]
+
+	# .section __TEXT,__text,regular,pure_instructions
+	[NamedSection]
+		str parts[];
+		call ArmRead.Skip;
+		str part: '';
+		ptr<u8> t: ArmRead.t;
+		while not (ArmRead.AtEnd)
+			u8 c: t:(ArmRead.p);
+			ArmRead.p++;
+			if c is ','
+				parts++ part;
+				part is '';
+				call ArmRead.Skip;
+				continue;
+			;;
+			part++ c as chr;
+		;;
+		parts++ part;
+		if parts.len < 2
+			call Error: '.section takes a segment, a , and a section';
+			return;
+		;;
+		u32 flags: 0;
+		if parts.len > 2
+			str kinds: 'regular' 'zerofill' 'cstring_literals' '4byte_literals' '8byte_literals' 'literal_pointers' 'non_lazy_symbol_pointers'
+				'lazy_symbol_pointers' 'symbol_stubs' 'mod_init_funcs' 'mod_term_funcs' 'coalesced' '' 'interposing' '16byte_literals'
+				'' '' 'thread_local_regular' 'thread_local_zerofill' 'thread_local_variables';
+			int kind: (InList: kinds parts:2);
+			if kind < 0
+				call Error: ('this isn\'t a kind of section: ' parts:2);
+				return;
+			;;
+			flags is kind as u32;
+		;;
+		if parts.len > 3
+			new Pieces all;
+			call all.Split: parts:3 '+';
+			while each one in all.parts
+				str names: 'pure_instructions' 'no_toc' 'strip_static_syms' 'no_dead_strip' 'live_support' 'self_modifying_code' 'debug' 'none';
+				u32 values: 0x80000000 0x40000000 0x20000000 0x10000000 0x08000000 0x04000000 0x02000000 0;
+				int which: (InList: names one);
+				if which < 0
+					call Error: ('this isn\'t something a section is: ' one);
+					return;
+				;;
+				flags is flags | values:which;
+			;;
+		;;
+		if parts:0.len > 16 or parts:1.len > 16
+			call Error: 'a segment\'s and a section\'s name are 16 letters at most';
+			return;
+		;;
+		call Enter: (Section: parts:0 parts:1 flags);
+	[end]
+
+	[InList: str names[]; ptr<u8> name: ''; : int]
+		while int i: 0; i < names.len; i++;
+			if (Strings.Same: names:i name) return i;
+		;;
+	[end: -1]
+
+	# a word at p, up to a , or a blank
+	[WordAt: : str]
+		call ArmRead.Skip;
+		int stop: (ArmRead.NameEnd: ArmRead.p);
+		str word: '';
+		while ArmRead.p < stop
+			word++ ArmRead.t:(ArmRead.p) as chr;
+			ArmRead.p++;
+		;;
+	[end: word]
+
+	# .zerofill __DATA,__bss,name,size,align
+	[Zerofill]
+		str segment: (WordAt);
+		bln good: (More);
+		str name: (WordAt);
+		int section: (Section: segment name 1);
+		int was: current;
+		int was_before: before_;
+		if not (More) return;
+		call ArmRead.Skip;
+		int start: ArmRead.p;
+		int stop: (ArmRead.NameEnd: start);
+		ArmRead.p is stop;
+		AsmSum size;
+		AsmSum align;
+		align.plus is -1;
+		if not (More)
+			call Error: '.zerofill takes a segment, a section, a name and a size';
+			return;
+		;;
+		call Certain: size;
+		if (More)
+			call Certain: align;
+		;;
+		if not (Ended) return;
+		call Enter: section;
+		call Align: align.value as int (-1) 0;
+		call Label: (AsmNames.Of: (ArmRead.t + start) (stop - start));
+		sections:current.size++ size.value as int;
+		current is was;
+		before_ is was_before;
+	[end]
+
+	[Marked: int start: 0; int stop: 0;]
+		while true
+			call ArmRead.Skip;
+			int from: ArmRead.p;
+			int to: (ArmRead.NameEnd: from);
+			ArmRead.p is to;
+			if to is from
+				call Error: 'a name is missing';
+				return;
+			;;
+			int name: (AsmNames.Of: (ArmRead.t + from) (to - from));
+			AsmNames.all:name.listed is true;
+			if (Is: start stop '.weak_definition') or (Is: start stop '.weak_reference')
+				AsmNames.all:name.weak is true;
+			;;
+			else
+				AsmNames.all:name.global is true;
+				if (Is: start stop '.private_extern')
+					AsmNames.all:name.private_ is true;
+				;;
+			;;
+			if not (More) break;
+		;;
+		bln ended: (Ended);
+	[end]
+
+	# ---------------------------------------------------------------- lines that count or don't, and lines again
+
+	[If: int start: 0; int stop: 0;]
+		if (Is: start stop '.endif')
+			if inside.len is 0
+				call Error: '.endif without its .if';
+				return;
+			;;
+			inside.len--;
+			return;
+		;;
+		if (Is: start stop '.else') or (Is: start stop '.elseif')
+			if inside.len is 0
+				call Error: '.else without its .if';
+				return;
+			;;
+			int at_: inside.len - 1;
+			bln so: inside:at_.outer and not inside:at_.done;
+			if so and (Is: start stop '.elseif')
+				so is (Condition_);
+			;;
+			inside:at_.taken is so;
+			inside:at_.done is inside:at_.done or so;
+			return;
+		;;
+		AsmInside one;
+		one.outer is (Counts);
+		if one.outer
+			if (Is: start stop '.if')
+				one.taken is (Condition_);
+			;;
+			else
+				call ArmRead.Skip;
+				int from: ArmRead.p;
+				int to: (ArmRead.NameEnd: from);
+				ArmRead.p is to;
+				int name: (AsmNames.Of: (ArmRead.t + from) (to - from));
+				bln there: AsmNames.all:name.section is not AsmNames.NOWHERE;
+				one.taken is (there is (Is: start stop '.ifdef'));
+			;;
+		;;
+		one.done is one.taken;
+		inside++ one;
+	[end]
+
+	[Condition_: : bln]
+		AsmSum value;
+		call Certain: value;
+		if not (Ended) return false;
+		if value.plus >= 0 or value.minus >= 0
+			call Error: '.if takes a number that\'s known here';
+			return false;
+		;;
+	[end: value.value is not 0]
+
+	# from the line after this one, to where the line that closes it starts; p is at that line's end after it
+	int body_start: 0;
+	int body_stop: 0;
+	[Body: ptr<u8> opens: ''; ptr<u8> closes: ''; ptr<u8> closes_too: ''; : bln]
+		ptr<u8> t: ArmRead.t;
+		int i: ArmRead.p;
+		while t:i is not '\n' and t:i is not 0
+			i++;
+		;;
+		if t:i is not 0
+			i++;
+			line++;
+		;;
+		body_start is i;
+		int deep: 1;
+		while t:i is not 0
+			int start: i;
+			while t:i is ' ' or t:i is '\t'
+				i++;
+			;;
+			int stop: (ArmRead.NameEnd: i);
+			if (ArmRead.Reads: i stop opens)
+				deep++;
+			;;
+			elif (ArmRead.Reads: i stop closes) or (ArmRead.Reads: i stop closes_too)
+				deep--;
+				if deep is 0
+					body_stop is start;
+					ArmRead.p is stop;
+					return true;
+				;;
+			;;
+			i is stop;
+			while t:i is not '\n' and t:i is not 0
+				i++;
+			;;
+			if t:i is '\n'
+				i++;
+				line++;
+			;;
+		;;
+		call Error: (opens ' without its ' closes);
+		ArmRead.p is i;
+	[end: false]
+
+	[Macro]
+		new AsmMacro one;
+		one.name is (WordAt);
+		bln comma: (More);
+		while not (ArmRead.AtEnd)
+			str part: (WordAt);
+			if part.len is 0
+				call Error: 'a macro\'s part isn\'t a name';
+				return;
+			;;
+			str usual: '';
+			call ArmRead.Skip;
+			if ArmRead.t:(ArmRead.p) is '='
+				ArmRead.p++;
+				usual is (Given);
+			;;
+			elif ArmRead.t:(ArmRead.p) is ':'
+				while ArmRead.t:(ArmRead.p) is not ',' and ArmRead.t:(ArmRead.p) is not '\n' and ArmRead.t:(ArmRead.p) is not 0
+					ArmRead.p++;
+				;;
+			;;
+			one.parts++ part;
+			one.usual++ usual;
+			comma is (More);
+		;;
+		if not (Body: '.macro' '.endm' '.endmacro') return;
+		one.text is ArmRead.t;
+		one.start is body_start;
+		one.stop is body_stop;
+		macros++ one;
+	[end]
+
+	[MacroOf: int start: 0; int stop: 0; : int]
+		while int m: 0; m < macros.len; m++;
+			if macros:m.name.len is not stop - start continue;
+			int i: 0;
+			while i < stop - start and macros:m.name:i is ArmRead.t:(start + i)
+				i++;
+			;;
+			if i is stop - start return m;
+		;;
+	[end: -1]
+
+	# what a macro is given at p: up to a , outside parentheses and quotes
+	[Given: : str]
+		call ArmRead.Skip;
+		str given: '';
+		int deep: 0;
+		bln quoted: false;
+		ptr<u8> t: ArmRead.t;
+		while true
+			u8 c: t:(ArmRead.p);
+			if c is '\n' or c is 0 or (c is ';' and not quoted) break;
+			if c is '/' and t:(ArmRead.p + 1) is '/' and not quoted break;
+			if c is ',' and deep is 0 and not quoted break;
+			if c is '"'
+				quoted is not quoted;
+			;;
+			elif c is '(' or c is '[' or c is '{'
+				deep++;
+			;;
+			elif c is ')' or c is ']' or c is '}'
+				deep--;
+			;;
+			given++ c as chr;
+			ArmRead.p++;
+		;;
+	[end: (Strings.TrimEnd: given)]
+
+	[Call_: int m: 0;]
+		str given[];
+		while not (ArmRead.AtEnd)
+			given++ (Given);
+			if not (More) break;
+		;;
+		if given.len > macros:m.parts.len
+			str name: macros:m.name;
+			call Error: ('the macro ' name ' is given more than it takes');
+			return;
+		;;
+		new Buffer made_;
+		ptr<u8> t: macros:m.text;
+		int i: macros:m.start;
+		while i < macros:m.stop
+			u8 c: t:i;
+			if c is not '\\'
+				call made_.AddByte: c;
+				i++;
+				continue;
+			;;
+			if t:(i + 1) is '@'
+				call made_.AddNumber: calls as i64;
+				i++ 2;
+				continue;
+			;;
+			if t:(i + 1) is '(' and t:(i + 2) is ')'
+				i++ 3;
+				continue;
+			;;
+			int stop: i + 1;
+			while (ArmRead.kinds:(t:stop) & ArmRead.GOES_ON) is not 0 and t:stop is not '.'
+				stop++;
+			;;
+			int which: -1;
+			while int k: 0; k < macros:m.parts.len; k++;
+				if macros:m.parts:k.len is not stop - i - 1 continue;
+				ptr<u8> part: macros:m.parts:k;
+				int same: 0;
+				while same < stop - i - 1 and part:same is t:(i + 1 + same)
+					same++;
+				;;
+				if same is stop - i - 1
+					which is k;
+				;;
+			;;
+			if which < 0
+				call made_.AddByte: c;
+				i++;
+				continue;
+			;;
+			if which < given.len and given:which.len > 0
+				call made_.Add: given:which;
+			;;
+			else
+				call made_.Add: macros:m.usual:which;
+			;;
+			i is stop;
+		;;
+		calls++;
+		call Again: made_ 1;
+	[end]
+
+	[Repeated]
+		AsmSum count;
+		call Certain: count;
+		if not (Ended) return;
+		if not (Body: '.rept' '.endr' '.endrept') return;
+		if count.plus >= 0 or count.value < 0
+			call Error: '.rept takes how many times, a number';
+			return;
+		;;
+		new Buffer made_;
+		call made_.AddBytes: (ArmRead.t + body_start) (body_stop - body_start);
+		call Again: made_ count.value as int;
+	[end]
+
+	# lines made here, assembled so many times as if they'd been written here. (They stay: names are where they're written.)
+	[Again: Buffer made_; int times: 1;]
+		if depth > 100
+			call Error: 'macros that call each other without end';
+			return;
+		;;
+		int size: made_.bytes.len;
+		ptr<u8> kept: new u8[size + 1];
+		call Mem.Copy: kept (made_.Text) size as u32;
+		ptr<u8> text: ArmRead.t;
+		int p: ArmRead.p;
+		int at_: line;
+		depth++;
+		while int k: 0; k < times; k++;
+			ArmRead.t is kept;
+			ArmRead.p is 0;
+			call Lines: 0;
+			line is at_;
+		;;
+		depth--;
+		ArmRead.t is text;
+		ArmRead.p is p;
+	[end]
+}

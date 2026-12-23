@@ -1,0 +1,105 @@
+# The names in a program's assembly (labels, and names given a value), each kept once and known by a number. A name is
+# where it's first written in the text, which stays there for as long as it's being assembled.
+
+struct.AsmName
+{
+	ptr<u8> text;                   # not ended by a zero: it's in the middle of a line
+	int size;                       # 0: it has no name (1: and the like, which 1b and 1f go to)
+	u32 hash;
+	int section;                    # where it is: a section's number, or NOWHERE or NUMBER
+	i64 value;                      # and how far into it; or the number it is
+	bln global;                     # .globl: seen by other files
+	bln private_;                   # .private_extern: by other files of the program only
+	bln weak;                       # .weak_definition, .weak_reference
+	bln listed;                     # used where only the linker can fill it in: it's in the object file's list even if it's nowhere here
+	bln kept;                       # it's in the list though it's the assembler's own (what's at it can't be found from another)
+	int number;                     # which it is in that list
+	int before;                     # the last name before it in its section that's in the list: what it's counted from
+}
+
+phi.AsmNames:Library
+{
+	const int NOWHERE: -1;          # not in this file (yet)
+	const int NUMBER: -2;           # .set: a number, not a place
+
+	AsmName all[];
+	ptr<int> slots: 0;              # by hash: which it is, and 1
+	u32 mask: 0;
+
+	[Start]
+		all.len is 0;
+		if slots is not 0
+			free slots;
+		;;
+		mask is 0xFFFF;
+		slots is new int[mask + 1];
+	[end]
+
+	# the name of size letters at text, new if it's not been written before
+	[Of: ptr<u8> text: 0; int size: 0; : int]
+		u32 hash: 2166136261;
+		while int i: 0; i < size; i++;
+			hash is (hash ^ text:i) * 16777619;
+		;;
+		u32 at_: (hash ^ (hash >> 15)) & mask;
+		while slots:at_ is not 0
+			int found: slots:at_ - 1;
+			if all:found.hash is hash and all:found.size is size
+				ptr<u8> its: all:found.text;
+				int i: 0;
+				while i < size and its:i is text:i
+					i++;
+				;;
+				if i is size return found;
+			;;
+			at_ is (at_ + 1) & mask;
+		;;
+		AsmName one;
+		one.text is text;
+		one.size is size;
+		one.hash is hash;
+		one.section is NOWHERE;
+		one.before is -1;
+		int number: all.len;
+		all++ one;
+		slots:at_ is number + 1;
+		if all.len * 2 > mask as int
+			call Grow;
+		;;
+	[end: number]
+
+	# a label with no name
+	[Unnamed: : int]
+		AsmName one;
+		one.section is NOWHERE;
+		one.before is -1;
+		all++ one;
+	[end: all.len - 1]
+
+	[Grow]
+		free slots;
+		mask is mask * 2 + 1;
+		slots is new int[mask + 1];
+		while int k: 0; k < all.len; k++;
+			if all:k.size is 0 continue;
+			u32 hash: all:k.hash;
+			u32 at_: (hash ^ (hash >> 15)) & mask;
+			while slots:at_ is not 0
+				at_ is (at_ + 1) & mask;
+			;;
+			slots:at_ is k + 1;
+		;;
+	[end]
+
+	# One that's the assembler's own: it isn't in the object file's list. (Apple's way: its name starts with L.)
+	[IsOwn: int name: 0; : bln]
+		if all:name.size is 0 return true;
+		ptr<u8> text: all:name.text;
+	[end: text:0 is 'L']
+
+	# whether it's in the object file's list
+	[IsListed: int name: 0; : bln]
+		if all:name.kept return true;
+		if all:name.section is NOWHERE return all:name.listed;
+	[end: not (IsOwn: name)]
+}

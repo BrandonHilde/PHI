@@ -1,0 +1,1891 @@
+# An ARM instruction as the number it is: its name found in ArmTable, and what it's given (ArmRead's) put in the first of
+# that name's rows it fits.
+use assemble.read;
+use assemble.system;
+use assemble.table;
+use memory.mem;
+use user.strings;
+
+# what a row's operands ask for: the words ArmTable's rows have for them, in the order of ArmCode.asked
+enum.ArmAsk
+{
+	W: 0
+	X
+	WS
+	XS
+	R
+	RS
+	RR
+	B
+	H
+	S
+	D
+	Q
+	F
+	G
+	Z
+	ZHS
+	ZNAR
+	ZWIDE
+	ZD
+	ZS
+	ZSNAR
+	ZSWIDE
+	ZF
+	ZE
+	ZONE
+	ZTWO
+	ALL
+	INTS
+	BYT
+	BH
+	HS
+	FP
+	FPC
+	WORDS
+	WH
+	EACH
+	ANY
+	FPF
+	SAME
+	TWIN
+	NAR
+	WIDE
+	WIDEHS
+	NARROW
+	WIDES
+	FNAR
+	FWIDE
+	LONG
+	LONGS
+	EL
+	ELH
+	ELS
+	FOUR
+	HALF
+	CEL
+	FROM
+	FROMWORD
+	GENERAL
+	LANE
+	OTHER
+	HIGH
+	ACROSS
+	TABLE
+	VECTORS
+	LANES
+	SPREAD
+	IMM12
+	LOG
+	NLOG
+	MOV16
+	HW
+	BITS
+	LSBX
+	WIDX
+	LSBZ
+	WIDZ
+	RIGHT
+	LEFT
+	COND
+	NCOND
+	BIT
+	LAB26
+	LAB19
+	LAB14
+	ADR
+	ADRP
+	SHIFT
+	SHIFTR
+	MORE
+	EXTEND
+	FIMM
+	ZERO
+	FBITS
+	VRIGHT
+	VLEFT
+	VNONE
+	SIZE
+	VIMM
+	VMOVE
+	MASK
+	VFIMM
+	TURN
+	TURNED
+	TARGET
+	BARRIER
+	FLAGS
+	SYSTEM
+	CN
+	OPERATION
+	PREFETCH
+	WNEXT
+	XNEXT
+	MEM
+	PAIR
+	PAIRN
+	BASE
+	UN
+	VMEM
+	CHECKED
+	RANGE
+	WHOLE
+	PLAIN
+	NONE
+	NOUGHT
+	FULL
+	EXACT                       # .16b: a vector of that shape (its number is in the ask's own)
+	UNSIGNED                    # u5: a number of so many bits
+}
+
+# where in the program an instruction goes or looks, which is filled in when that's known
+enum.AsmFix
+{
+	NONE: 0
+	B26
+	B19
+	B14
+	ADR
+	PAGE
+	OFFSET_ADD
+	OFFSET_LOAD
+	GOT_PAGE
+	GOT_OFFSET
+	THREAD_PAGE
+	THREAD_OFFSET
+	MOVE
+	DATA1                       # (and .byte, .short, .long and .quad: a number of 1, 2, 4 or 8 bytes)
+	DATA2
+	DATA4
+	DATA8
+	GOT4
+}
+
+struct.ArmAsked
+{
+	ArmAsk what;
+	int at_;                        # which bit it goes in at
+	int own;                        # EXACT's shape, UNSIGNED's bits
+	bln optional;
+}
+
+struct.ArmRow
+{
+	int first;                      # its asks
+	int count;
+	int least;                      # how many it can't do without
+	u32 base;
+	int up;
+	bln n;
+	bln wh;
+	bln cx;
+	bln q3;
+	u32 halves;                     # what changes for 16-bit floats
+}
+
+struct.ArmEntry
+{
+	ptr<u8> text;
+	int size;
+	u32 hash;
+	u32 number;
+	int row;
+	int next;                       # the next row of this name, or -1
+	int last;                       # (the first one's: the last there is)
+}
+
+phi.ArmCode:Library
+{
+	str asked: 'w' 'x' 'ws' 'xs' 'r' 'rs' 'rr' 'b' 'h' 's' 'd' 'q' 'f' 'g' 'z' 'zhs' 'znar' 'zwide' 'zd' 'zs' 'zsnar' 'zswide'
+		'zf' 'ze' 'zone' 'ztwo' 'all' 'int' 'byt' 'bh' 'hs' 'fp' 'fpc' 'word' 'wh' 'each' 'any' 'fpf' 'same' 'twin' 'nar' 'wide'
+		'widehs' 'narrow' 'wides' 'fnar' 'fwide' 'long' 'longs' 'el' 'elh' 'els' 'four' 'half' 'cel' 'from' 'fromword' 'general' 'lane'
+		'other' 'high' 'across' 'table' 'vectors' 'lanes' 'spread' 'imm12' 'log' 'nlog' 'mov16' 'hw' 'bits' 'lsbx' 'widx'
+		'lsbz' 'widz' 'right' 'left' 'cond' 'ncond' 'bit' 'lab26' 'lab19' 'lab14' 'adr' 'adrp' 'shift' 'shiftr' 'more'
+		'extend' 'fimm' 'zero' 'fbits' 'vright' 'vleft' 'vnone' 'size' 'vimm' 'vmove' 'mask' 'vfimm' 'turn' 'turned'
+		'target' 'barrier' 'flags' 'system' 'cn' 'operation' 'prefetch' 'wnext' 'xnext' 'mem' 'pair' 'pairn' 'base' 'un' 'vmem' 'checked' 'range' 'whole' 'plain' 'none' 'nought' 'full';
+
+	const int SLOTS: 8192;
+	ArmAsked asks[];
+	ArmRow rows[];
+	ArmEntry entries[];
+	int slots[SLOTS];
+
+	# ---------------------------------------------------------------- the table
+
+	[Start]
+		if rows.len > 0 return;
+		while each line in ArmTable.rows
+			call Row: line;
+		;;
+	[end]
+
+	[Row: ptr<u8> line: '';]
+		new Pieces parts;
+		call parts.Split: line ':';
+		ArmRow row;
+		row.first is asks.len;
+		new Pieces code;
+		call code.Words: parts.parts:2;
+		row.base is (HexOf: code.parts:0);
+		while int k: 1; k < code.parts.len; k++;
+			ptr<u8> word: code.parts:k;
+			if (Strings.Starts: word '<<')
+				row.up is (HexOf: word + 2) as int;
+				if word:3 is not 0
+					row.up is (word:2 - '0') * 10 + word:3 - '0';
+				;;
+			;;
+			elif (Strings.Same: word 'n')
+				row.n is true;
+			;;
+			elif (Strings.Same: word 'wh')
+				row.wh is true;
+			;;
+			elif (Strings.Same: word 'cx')
+				row.cx is true;
+			;;
+			elif (Strings.Same: word 'q3')
+				row.q3 is true;
+			;;
+			elif (Strings.Same: word 'h1')
+				row.halves is 0x800000;
+			;;
+			elif (Strings.Same: word 'h2')
+				row.halves is 0x580000;
+			;;
+			elif (Strings.Same: word 'h3')
+				row.halves is 0x60C000;
+			;;
+			else
+				throw 'an ARM instruction\'s row has something after its code that isn\'t known';
+			;;
+		;;
+		new Pieces given;
+		call given.Words: parts.parts:1;
+		while each one in given.parts
+			call Ask: one;
+			if not asks:(asks.len - 1).optional and asks:(asks.len - 1).what is not ArmAsk.VNONE
+				row.least++;
+			;;
+			row.count++;
+		;;
+		int number: rows.len;
+		rows++ row;
+		new Pieces names;
+		call names.Words: parts.parts:0;
+		while each name in names.parts
+			call Named: name number;
+		;;
+	[end]
+
+	[HexOf: ptr<u8> text: ''; : u32]
+		u32 n: 0;
+		while int i: 0; text:i is not 0; i++;
+			int digit: (ArmRead.Hex: text:i);
+			if digit < 0 break;
+			n is (n << 4) | digit as u32;
+		;;
+	[end: n]
+
+	[Ask: ptr<u8> text: '';]
+		ArmAsked one;
+		str word: '';
+		int i: 0;
+		while text:i is not 0 and text:i is not '@' and text:i is not '?'
+			word++ text:i as chr;
+			i++;
+		;;
+		if text:i is '@'
+			i++;
+			while text:i >= '0' and text:i <= '9'
+				one.at_ is one.at_ * 10 + text:i - '0';
+				i++;
+			;;
+		;;
+		one.optional is (text:i is '?');
+		if word:0 is '.'
+			one.what is ArmAsk.EXACT;
+			str shapes: '8b' '4h' '2s' '1d' '1q' '' '' '' '16b' '8h' '4s' '2d';
+			while int k: 0; k < shapes.len; k++;
+				if (Strings.Same: (Strings.Part: word 1) shapes:k)
+					one.own is ArmRead.SHAPE + k;
+					if k is 4
+						one.own is ArmRead.SHAPE + 12;
+					;;
+				;;
+			;;
+			if (Strings.Same: word '.2h')
+				one.own is ArmRead.TWO_HALVES;
+			;;
+			asks++ one;
+			return;
+		;;
+		if word:0 is 'u' and word:1 >= '0' and word:1 <= '9'
+			one.what is ArmAsk.UNSIGNED;
+			one.own is word:1 - '0';
+			if word:2 is not 0
+				one.own is one.own * 10 + word:2 - '0';
+			;;
+			asks++ one;
+			return;
+		;;
+		while int k: 0; k < asked.len; k++;
+			if (Strings.Same: word asked:k)
+				one.what is k as ArmAsk;
+				asks++ one;
+				return;
+			;;
+		;;
+		throw ('an ARM instruction\'s row asks for a ' word ', which isn\'t known');
+	[end]
+
+	# a name of a row, or with a ~ in it four of them
+	[Named: ptr<u8> written: ''; int row: 0;]
+		str name: '';
+		int i: 0;
+		bln orders: false;
+		while written:i is not 0 and written:i is not '*'
+			if written:i is '~'
+				orders is true;
+			;;
+			name++ written:i as chr;
+			i++;
+		;;
+		u32 number: 0;
+		if written:i is '*'
+			number is (HexOf: written + i + 1);
+		;;
+		if not orders
+			call Enter: name number row;
+			return;
+		;;
+		call Enter: (Strings.Replace: name '~' '') number row;
+		call Enter: (Strings.Replace: name '~' 'a') (number | 0x800000) row;
+		call Enter: (Strings.Replace: name '~' 'l') (number | 0x400000) row;
+		call Enter: (Strings.Replace: name '~' 'al') (number | 0xC00000) row;
+	[end]
+
+	[Enter: ptr<u8> name: ''; u32 number: 0; int row: 0;]
+		ArmEntry one;
+		one.size is (Strings.Length: name);
+		ptr<u8> kept: new u8[one.size + 1];
+		call Mem.Copy: kept name one.size as u32;
+		one.text is kept;
+		one.hash is (HashOf: kept one.size);
+		one.number is number;
+		one.row is row;
+		one.next is -1;
+		int which: entries.len;
+		one.last is which;
+		int first: (Find: kept one.size);
+		entries++ one;
+		if first >= 0
+			entries:(entries:first.last).next is which;
+			entries:first.last is which;
+			return;
+		;;
+		u32 at_: one.hash & (SLOTS - 1) as u32;
+		while slots:at_ is not 0
+			at_ is (at_ + 1) & (SLOTS - 1) as u32;
+		;;
+		slots:at_ is which + 1;
+	[end]
+
+	[HashOf: ptr<u8> text: 0; int size: 0; : u32]
+		u32 hash: 5381;
+		while int i: 0; i < size; i++;
+			hash is hash * 33 + (text:i | 32);
+		;;
+	[end: hash ^ (hash >> 12)]
+
+	# the first row of a name, or -1
+	[Find: ptr<u8> text: 0; int size: 0; : int]
+		u32 hash: (HashOf: text size);
+		u32 at_: hash & (SLOTS - 1) as u32;
+		while slots:at_ is not 0
+			int found: slots:at_ - 1;
+			if entries:found.hash is hash and entries:found.size is size
+				ptr<u8> its: entries:found.text;
+				int i: 0;
+				while i < size and (text:i is its:i or (text:i >= 'A' and text:i <= 'Z' and (text:i | 32) is its:i))
+					i++;
+				;;
+				if i is size return found;
+			;;
+			at_ is (at_ + 1) & (SLOTS - 1) as u32;
+		;;
+	[end: -1]
+
+	# ---------------------------------------------------------------- an instruction
+
+	u32 word: 0;                    # the instruction, once it fits
+	AsmFix fix: AsmFix.NONE;        # what's to be filled in, and what with
+	int fix_scale: 0;               # OFFSET_LOAD: the bytes read are 1 << this
+	AsmSum fixed;
+
+	int g: 0;                       # the operand being looked at
+	int wide_: -1;                  # 1: the r registers are x ones, 0: w ones
+	int size_: -1;                  # the vectors' numbers' size (the narrow one's), 0 to 4
+	int whole: -1;                  # 1: all of a vector's register
+	bln half: false;                # 16-bit floats
+	bln laned: false;               # a lane@ has been put
+	bln post: false;                # memory's operand after it was taken with it
+
+	# The instruction of the row at first (Find's) and of the rows after it that takes ArmRead.given: into word; or false.
+	# suffix is the shape its name has after a point (add.16b), or BARE.
+	[Fit: int first: 0; int suffix: 0; : bln]
+		if suffix is not ArmRead.BARE
+			while int k: 0; k < ArmRead.count; k++;
+				if (ArmRead.given:k.kind is ArmPart.VECTOR or ArmRead.given:k.kind is ArmPart.VECTORS) and ArmRead.given:k.shape is ArmRead.BARE
+					ArmRead.given:k.shape is suffix;
+					break;
+				;;
+			;;
+		;;
+		else
+			# (every vector's shape is written, or none)
+			int bare: 0;
+			int shaped: 0;
+			while int k: 0; k < ArmRead.count; k++;
+				if ArmRead.given:k.kind is ArmPart.VECTOR
+					if ArmRead.given:k.shape is ArmRead.BARE
+						bare++;
+					;;
+					else
+						shaped++;
+					;;
+				;;
+			;;
+			if bare > 0 and shaped > 0 return false;
+		;;
+		int which: first;
+		while which >= 0
+			if (FitRow: which)
+				if (Unwise)
+					ArmRead.why is 'what this ARM instruction does with one register twice isn\'t defined';
+				;;
+				return true;
+			;;
+			which is entries:which.next;
+		;;
+	[end: false]
+
+	# whether it's a load or store whose registers are the same where ARM doesn't say what happens
+	[Unwise: : bln]
+		u32 w: word;
+		if (w & 0x0A000000) is not 0x08000000 return false;
+		u32 to: w & 31;
+		u32 base: (w >> 5) & 31;
+		u32 second: (w >> 10) & 31;
+		if (w & 0x3A000000) is 0x28000000
+			# two registers
+			u32 how: (w >> 23) & 3;
+			if how is not 0 and (w & 0x400000) is not 0 and to is second return true;
+			if (how & 1) is 0 or (w & 0x4000000) is not 0 or base is 31 return false;
+			return to is base or second is base;
+		;;
+		if (w & 0x3B200400) is 0x38000400 or (w & 0xFF200C00) is 0xF8200C00
+			# one, and its base moves
+			return (w & 0x4000000) is 0 and base is not 31 and to is base;
+		;;
+		if (w & 0x3FC00000) is 0x08000000
+			# what says whether it was stored
+			u32 status: (w >> 16) & 31;
+			if (w & 0x200000) is not 0
+				if (w & 0x80000000) is 0 return false;
+				if status is second return true;
+			;;
+			return status is to or (status is base and base is not 31);
+		;;
+	[end: false]
+
+	[FitRow: int which: 0; : bln]
+		int r: entries:which.row;
+		if ArmRead.count < rows:r.least return false;
+		word is rows:r.base | (entries:which.number << rows:r.up);
+		fix is AsmFix.NONE;
+		g is 0;
+		wide_ is -1;
+		size_ is -1;
+		whole is -1;
+		half is false;
+		laned is false;
+		int k: rows:r.first;
+		int stop: k + rows:r.count;
+		while k < stop
+			if g >= ArmRead.count and asks:k.optional
+				if not (Left: asks:k.what) return false;
+			;;
+			elif not (Take: k)
+				return false;
+			;;
+			k++;
+		;;
+		if g is not ArmRead.count return false;
+		if rows:r.n and wide_ is 1
+			word is word | 0x400000;
+		;;
+		if half
+			if rows:r.cx
+				word is word | 0x400000;
+			;;
+			elif rows:r.halves is 0
+				return false;
+			;;
+			else
+				word is word ^ rows:r.halves;
+			;;
+		;;
+		elif rows:r.cx
+			word is word | 0x800000;          # (size 2 or 3: bit 22 has been put)
+		;;
+		if rows:r.q3 and whole is 0 and (word & 0x4000) is not 0 return false;
+	[end: true]
+
+	# an operand that can be left out has been
+	[Left: ArmAsk what: ArmAsk.W; : bln]
+		if what is ArmAsk.UNSIGNED or what is ArmAsk.BARRIER
+			word is word | 0xF00;
+		;;
+	[end: true]
+
+	# ---------------------------------------------------------------- what's asked for
+
+	[Put: int value: 0; int at_: 0;]
+		word is word | (value as u32 << at_);
+	[end]
+
+	# a register of the width there's been, or the first of them
+	[Width: bln wide: false; : bln]
+		if wide_ < 0
+			wide_ is 0;
+			if wide
+				wide_ is 1;
+				word is word | 0x80000000;
+			;;
+			return true;
+		;;
+	[end: (wide_ is 1) is wide]
+
+	[Take: int k: 0; : bln]
+		int at_: asks:k.at_;
+		if g >= ArmRead.count and asks:k.what is not ArmAsk.VNONE return false;
+		ArmPart kind: ArmPart.NOTHING;
+		int reg: 0;
+		if g < ArmRead.count
+			kind is ArmRead.given:g.kind;
+			reg is ArmRead.given:g.reg;
+		;;
+		when asks:k.what
+			is ArmAsk.R
+				if kind is not ArmPart.WORD and kind is not ArmPart.LONG return false;
+				if not (Width: kind is ArmPart.LONG) return false;
+				word is word | (reg as u32 << at_);
+				g++;
+				return true;
+			;;
+			is ArmAsk.RS
+				if kind is ArmPart.STACK
+					if not (Width: ArmRead.given:g.wide) return false;
+				;;
+				else
+					if (kind is not ArmPart.WORD and kind is not ArmPart.LONG) or reg is 31 return false;
+					if not (Width: kind is ArmPart.LONG) return false;
+				;;
+				word is word | (reg as u32 << at_);
+				g++;
+				return true;
+			;;
+			is ArmAsk.W
+				if kind is not ArmPart.WORD return false;
+				word is word | (reg as u32 << at_);
+				g++;
+				return true;
+			;;
+			is ArmAsk.X
+				if kind is not ArmPart.LONG return false;
+				word is word | (reg as u32 << at_);
+				g++;
+				return true;
+			;;
+			is ArmAsk.MEM
+				return (Memory: at_);
+			;;
+			is ArmAsk.PAIR
+				return (Pair: at_ true);
+			;;
+			is ArmAsk.IMM12
+				return (Added);
+			;;
+			is ArmAsk.LAB26
+				return (Place: AsmFix.B26 26 0);
+			;;
+			is ArmAsk.LAB19
+				return (Place: AsmFix.B19 19 5);
+			;;
+			is ArmAsk.LAB14
+				return (Place: AsmFix.B14 14 5);
+			;;
+			is ArmAsk.ADRP
+				return (Page);
+			;;
+			is ArmAsk.MOV16
+				return (Moved16);
+			;;
+			is ArmAsk.UN
+				return (Near);
+			;;
+			is ArmAsk.UNSIGNED
+				return (Unsigned: asks:k.own at_);
+			;;
+			is ArmAsk.HW
+				if kind is not ArmPart.MOVED or ArmRead.given:g.moved is not ArmRead.LSL return false;
+				i64 by: ArmRead.given:g.number.value;
+				if by < 0 or by > 48 or by % 16 is not 0 or (wide_ is 0 and by > 16) return false;
+				g++;
+				call Put: (by / 16) as int 21;
+				return true;
+			;;
+			else
+				if (asks:k.what as int) >= (ArmAsk.B as int) and (asks:k.what as int) <= (ArmAsk.ZTWO as int) return (Float: asks:k.what at_);
+				if (asks:k.what as int) >= (ArmAsk.ALL as int) and (asks:k.what as int) <= (ArmAsk.SPREAD as int) return (Vector: asks:k.what at_);
+				if asks:k.what is ArmAsk.EXACT
+					if kind is not ArmPart.VECTOR or ArmRead.given:g.lane >= 0 return false;
+					int shape: ArmRead.given:g.shape;
+					if shape is not asks:k.own and shape is not ArmRead.BARE return false;
+					g++;
+					size_ is asks:k.own & 7;
+					call Put: reg at_;
+					return true;
+				;;
+				return (Other: asks:k.what at_ kind reg);
+			;;
+		;;
+	[end: false]
+
+	# whether a number, with no name in it, is given: from least to most, into taken
+	i64 taken: 0;
+	[Number: i64 least: 0; i64 most: 0; : bln]
+		if g >= ArmRead.count return false;
+		if ArmRead.given:g.kind is not ArmPart.NUMBER return false;
+		if ArmRead.given:g.number.plus >= 0 or ArmRead.given:g.number.minus >= 0 return false;
+		i64 n: ArmRead.given:g.number.value;
+		if n < least or n > most return false;
+		taken is n;
+		g++;
+	[end: true]
+
+	[Unsigned: int bits: 0; int at_: 0; : bln]
+		if not (Number: 0 (((1 as i64) << bits) - 1)) return false;
+		word is word | (taken as u32 << at_);
+	[end: true]
+
+	[Other: ArmAsk what: ArmAsk.W; int at_: 0; ArmPart kind: ArmPart.NOTHING; int reg: 0; : bln]
+		int width: 32;
+		if wide_ is 1
+			width is 64;
+		;;
+		when what
+			is ArmAsk.WS
+				if not (kind is ArmPart.STACK and not ArmRead.given:g.wide) and (kind is not ArmPart.WORD or reg is 31) return false;
+				g++;
+				call Put: reg at_;
+			;;
+			is ArmAsk.XS
+				if not (kind is ArmPart.STACK and ArmRead.given:g.wide) and (kind is not ArmPart.LONG or reg is 31) return false;
+				g++;
+				call Put: reg at_;
+			;;
+			is ArmAsk.RR
+				if kind is not ArmPart.WORD and kind is not ArmPart.LONG return false;
+				if not (Width: kind is ArmPart.LONG) return false;
+				g++;
+				call Put: reg at_;
+				call Put: reg 16;
+			;;
+			is ArmAsk.WNEXT
+				if kind is not ArmPart.WORD or reg is not ArmRead.given:(g - 1).reg + 1 or reg % 2 is 0 return false;
+				g++;
+			;;
+			is ArmAsk.XNEXT
+				if kind is not ArmPart.LONG or reg is not ArmRead.given:(g - 1).reg + 1 or reg % 2 is 0 return false;
+				g++;
+			;;
+			is ArmAsk.LOG
+				if not (Number: 0x8000000000000000 as i64 0x7FFFFFFFFFFFFFFF) return false;
+				return (Pattern: taken as u64 width);
+			;;
+			is ArmAsk.NLOG
+				if not (Number: 0x8000000000000000 as i64 0x7FFFFFFFFFFFFFFF) return false;
+				return (Pattern: ~(taken as u64) width);
+			;;
+			is ArmAsk.BITS
+				if not (Number: 0 (width - 1)) return false;
+				call Put: taken as int at_;
+			;;
+			is ArmAsk.LSBX
+				if not (Number: 0 (width - 1)) return false;
+				call Put: taken as int 16;
+				from is taken as int;
+			;;
+			is ArmAsk.WIDX
+				if not (Number: 1 (width - from)) return false;
+				call Put: (from + taken as int - 1) 10;
+			;;
+			is ArmAsk.LSBZ
+				if not (Number: 0 (width - 1)) return false;
+				from is taken as int;
+				call Put: ((width - from) % width) 16;
+			;;
+			is ArmAsk.WIDZ
+				if not (Number: 1 (width - from)) return false;
+				call Put: (taken as int - 1) 10;
+			;;
+			is ArmAsk.RIGHT
+				if not (Number: 0 (width - 1)) return false;
+				call Put: taken as int 16;
+				call Put: (width - 1) 10;
+			;;
+			is ArmAsk.LEFT
+				if not (Number: 0 (width - 1)) return false;
+				call Put: ((width - taken as int) % width) 16;
+				call Put: (width - 1 - taken as int) 10;
+			;;
+			is ArmAsk.COND
+				int c: (Condition);
+				if c < 0 return false;
+				call Put: c at_;
+			;;
+			is ArmAsk.NCOND
+				int c: (Condition);
+				if c < 0 or c > 13 return false;
+				call Put: (c ^ 1) at_;
+			;;
+			is ArmAsk.BIT
+				i64 most: 63;
+				if (word & 0x80000000) is 0 and ArmRead.given:(g - 1).kind is ArmPart.WORD
+					most is 31;
+				;;
+				if not (Number: 0 most) return false;
+				call Put: ((taken as int) & 31) 19;
+				call Put: ((taken as int) >> 5) 31;
+			;;
+			is ArmAsk.ADR
+				return (Address);
+			;;
+			is ArmAsk.SHIFT ArmAsk.SHIFTR
+				if kind is not ArmPart.MOVED or not ArmRead.given:g.said return false;
+				int how: ArmRead.given:g.moved;
+				if how > ArmRead.ROR or (how is ArmRead.ROR and what is ArmAsk.SHIFT) return false;
+				i64 by: ArmRead.given:g.number.value;
+				if by < 0 or by >= width return false;
+				g++;
+				call Put: how 22;
+				call Put: by as int 10;
+			;;
+			is ArmAsk.MORE
+				return (Extended: kind reg);
+			;;
+			is ArmAsk.EXTEND
+				if kind is not ArmPart.MOVED return false;
+				g++;                          # (MORE has put it)
+			;;
+			is ArmAsk.FIMM ArmAsk.VFIMM
+				int bits: (RealBits);
+				if bits < 0 return false;
+				if what is ArmAsk.FIMM
+					call Put: bits 13;
+				;;
+				else
+					call Put: (bits >> 5) 16;
+					call Put: (bits & 31) 5;
+				;;
+			;;
+			is ArmAsk.ZERO ArmAsk.NOUGHT
+				if kind is ArmPart.REAL
+					if ArmRead.given:g.real is not 0.0 return false;
+					g++;
+					return true;
+				;;
+				if what is ArmAsk.NOUGHT return false;
+				return (Number: 0 0);
+			;;
+			is ArmAsk.FBITS
+				if not (Number: 1 width) return false;
+				call Put: (64 - taken as int) 10;
+			;;
+			is ArmAsk.VRIGHT
+				if not (Number: 1 ((8 as i64) << size_)) return false;
+				call Put: ((16 << size_) - taken as int) 16;
+			;;
+			is ArmAsk.VLEFT
+				if not (Number: 0 (((8 as i64) << size_) - 1)) return false;
+				call Put: ((8 << size_) + taken as int) 16;
+			;;
+			is ArmAsk.VNONE
+				call Put: (8 << size_) 16;
+			;;
+			is ArmAsk.SIZE
+				return (Number: ((8 as i64) << size_) ((8 as i64) << size_));
+			;;
+			is ArmAsk.VIMM
+				if not (Number: 0 255) return false;
+				call Put: (((taken as int) >> 5) & 7) 16;
+				call Put: ((taken as int) & 31) 5;
+				if size_ is 1
+					word is word | 0x8000;    # (numbers of 16 bits: cmode 10x0)
+				;;
+			;;
+			is ArmAsk.VMOVE
+				return (VectorMoved: kind);
+			;;
+			is ArmAsk.MASK
+				if not (Number: 0x8000000000000000 as i64 0x7FFFFFFFFFFFFFFF) return false;
+				int bits: 0;
+				while int i: 0; i < 8; i++;
+					int byte: ((taken as u64) >> (i * 8)) as int & 255;
+					if byte is 255
+						bits is bits | (1 << i);
+					;;
+					elif byte is not 0
+						return false;
+					;;
+				;;
+				call Put: (bits >> 5) 16;
+				call Put: (bits & 31) 5;
+			;;
+			is ArmAsk.TURN
+				if not (Number: 0 270) return false;
+				if taken % 90 is not 0 return false;
+				call Put: (taken / 90) as int at_;
+			;;
+			is ArmAsk.TURNED
+				if not (Number: 90 270) return false;
+				if taken is not 90 and taken is not 270 return false;
+				call Put: (taken / 180) as int at_;
+			;;
+			is ArmAsk.TARGET
+				if (Says: 'c')
+					call Put: 2 5;
+				;;
+				elif (Says: 'j')
+					call Put: 4 5;
+				;;
+				elif (Says: 'jc')
+					call Put: 6 5;
+				;;
+				else
+					return false;
+				;;
+				g++;
+			;;
+			is ArmAsk.BARRIER
+				if kind is ArmPart.NUMBER
+					if not (Number: 0 15) return false;
+					call Put: taken as int at_;
+					return true;
+				;;
+				str names: '' 'oshld' 'oshst' 'osh' '' 'nshld' 'nshst' 'nsh' '' 'ishld' 'ishst' 'ish' '' 'ld' 'st' 'sy';
+				int found: (Which: names);
+				if found < 0 return false;
+				call Put: found at_;
+			;;
+			is ArmAsk.FLAGS
+				str names: 'spsel' 'daifset' 'daifclr' 'pan' 'uao' 'dit' 'ssbs' 'tco';
+				int fields: 0x000A0 0x300C0 0x300E0 0x00080 0x00060 0x30040 0x30020 0x30080;
+				int found: (Which: names);
+				if found < 0 return false;
+				call Put: fields:found 0;
+			;;
+			is ArmAsk.SYSTEM
+				int which: (SystemRegister);
+				if which < 0 return false;
+				call Put: which 5;
+			;;
+			is ArmAsk.CN
+				if kind is not ArmPart.NAME return false;
+				ptr<u8> t: ArmRead.t + ArmRead.given:g.start;
+				if (t:0 | 32) is not 'c' or t:1 < '0' or t:1 > '9' return false;
+				int n: t:1 - '0';
+				if t:2 >= '0' and t:2 <= '9'
+					n is n * 10 + t:2 - '0';
+				;;
+				if n > 15 return false;
+				g++;
+				call Put: n at_;
+			;;
+			is ArmAsk.OPERATION
+				# (at_ says which instruction it's of)
+				str of: 'dc_' 'ic_' 'at_' 'tlbi_' 'cfp_' 'cpp_' 'dvp_';
+				int found: (InSystem: ArmSystem.operations of:at_);
+				if found < 0 or (found >= 0x8000) is not (ArmRead.count is 2) return false;
+				call Put: (found & 0x7FFF) 5;
+			;;
+			is ArmAsk.PREFETCH
+				if kind is ArmPart.NUMBER
+					if not (Number: 0 31) return false;
+					call Put: taken as int 0;
+					return true;
+				;;
+				str names: 'pldl1keep' 'pldl1strm' 'pldl2keep' 'pldl2strm' 'pldl3keep' 'pldl3strm' 'pldslckeep' 'pldslcstrm' 'plil1keep' 'plil1strm' 'plil2keep' 'plil2strm'
+					'plil3keep' 'plil3strm' 'plislckeep' 'plislcstrm' 'pstl1keep' 'pstl1strm' 'pstl2keep' 'pstl2strm' 'pstl3keep' 'pstl3strm' 'pstslckeep' 'pstslcstrm';
+				int found: (Which: names);
+				if found < 0 return false;
+				call Put: found 0;
+			;;
+			is ArmAsk.PAIRN
+				return (Pair: at_ false);
+			;;
+			is ArmAsk.FULL
+				if not (Says: 'sy') return false;
+				g++;
+				call Put: 15 at_;
+			;;
+			is ArmAsk.NONE
+				return (Number: 0 0);
+			;;
+			is ArmAsk.BASE ArmAsk.PLAIN
+				if what is ArmAsk.PLAIN and ArmRead.given:g.said return false;
+				if kind is not ArmPart.MEMORY or ArmRead.given:g.index >= 0 or ArmRead.given:g.first return false;
+				if ArmRead.given:g.number.value is not 0 or ArmRead.given:g.number.plus >= 0 return false;
+				g++;
+				call Put: reg 5;
+			;;
+			is ArmAsk.VMEM
+				return (VectorMemory: kind reg);
+			;;
+			is ArmAsk.WHOLE
+				# (memory, but only at a multiple of what's read, and never moving the register)
+				if not (Memory: at_) return false;
+				if (word & 0x1200000) is 0 return false;
+			;;
+			is ArmAsk.RANGE
+				int range: 0;
+				if kind is ArmPart.NUMBER
+					if not (Number: 0 63) return false;
+					range is taken as int;
+				;;
+				else
+					str names: 'pldkeep' 'pstkeep' '' '' 'pldstrm' 'pststrm';
+					range is (Which: names);
+					if range < 0 return false;
+				;;
+				call Put: (range & 7) 0;
+				call Put: ((range >> 3) & 1) 12;
+				call Put: ((range >> 4) & 1) 13;
+				call Put: (range >> 5) 15;
+			;;
+			is ArmAsk.CHECKED
+				# (an address with a signature: 10 bits of eights)
+				if kind is not ArmPart.MEMORY or ArmRead.given:g.index >= 0 or ArmRead.given:g.number.plus >= 0 return false;
+				i64 far: ArmRead.given:g.number.value;
+				if far < -4096 or far > 4088 or far % 8 is not 0 return false;
+				int eights: (far / 8) as int;
+				call Put: reg 5;
+				call Put: (eights & 0x1FF) 12;
+				call Put: ((eights >> 9) & 1) 22;
+				if ArmRead.given:g.first
+					word is word | 0x800;
+				;;
+				g++;
+			;;
+			else
+				throw 'an ARM instruction\'s row asks for something nothing takes';
+			;;
+		;;
+	[end: true]
+
+	int from: 0;
+
+	# whether a word alone is this one
+	[Says: ptr<u8> name: ''; : bln]
+		if ArmRead.given:g.kind is not ArmPart.NAME return false;
+	[end: (ArmRead.Reads: ArmRead.given:g.start ArmRead.given:g.stop name)]
+
+	# which of some names a word alone is, and past it; or -1
+	[Which: str names[]; : int]
+		if ArmRead.given:g.kind is not ArmPart.NAME return -1;
+		while int i: 0; i < names.len; i++;
+			if (ArmRead.Reads: ArmRead.given:g.start ArmRead.given:g.stop names:i)
+				g++;
+				return i;
+			;;
+		;;
+	[end: -1]
+
+	[Condition: : int]
+		str names: 'eq' 'ne' 'hs' 'lo' 'mi' 'pl' 'vs' 'vc' 'hi' 'ls' 'ge' 'lt' 'gt' 'le' 'al' 'nv' 'cs' 'cc';
+		int found: (Which: names);
+		if found >= 16 return found - 14;
+	[end: found]
+
+	# ---------------------------------------------------------------- numbers of each kind
+
+	# add and sub: 12 bits, or 12 more above them; one below 0 is the other instruction's. Or a place's offset in its page.
+	[Added: : bln]
+		if ArmRead.given:g.kind is not ArmPart.NUMBER return false;
+		AsmSum n;
+		n is ArmRead.given:g.number;
+		if n.plus >= 0
+			if n.how is AsmHow.OFFSET
+				fix is AsmFix.OFFSET_ADD;
+			;;
+			elif n.how is AsmHow.THREAD_OFFSET
+				fix is AsmFix.THREAD_OFFSET;
+			;;
+			else
+				return false;
+			;;
+			fixed is n;
+			g++;
+			return true;
+		;;
+		i64 value: n.value;
+		g++;
+		int by: -1;
+		if g < ArmRead.count
+			if ArmRead.given:g.kind is not ArmPart.MOVED or ArmRead.given:g.moved is not ArmRead.LSL return false;
+			by is ArmRead.given:g.number.value as int;
+			if by is not 0 and by is not 12 return false;
+			g++;
+		;;
+		if value < 0
+			value is 0 - value;
+			word is word ^ 0x40000000;
+		;;
+		if by is 12
+			word is word | 0x400000;
+		;;
+		elif by < 0 and value > 4095 and value % 4096 is 0
+			value is value / 4096;
+			word is word | 0x400000;
+		;;
+		if value > 4095 return false;
+		call Put: value as int 10;
+	[end: true]
+
+	# a pattern of bits that's the same all along (and, orr, eor): N, how far it's turned, and how many ones
+	[Pattern: u64 value: 0; int width: 64; : bln]
+		if width is 32
+			u64 high: value >> 32;
+			if high is not 0 and high is not 0xFFFFFFFF return false;
+			value is value & 0xFFFFFFFF;
+			value is value | (value << 32);
+		;;
+		if value is 0 or value is 0xFFFFFFFFFFFFFFFF return false;
+		int size: 64;
+		while size > 2
+			int less: size / 2;
+			u64 mask: ((1 as u64) << less) - 1;
+			if (value & mask) is not ((value >> less) & mask) break;
+			size is less;
+		;;
+		u64 mask: 0xFFFFFFFFFFFFFFFF;
+		if size < 64
+			mask is ((1 as u64) << size) - 1;
+		;;
+		u64 one: value & mask;
+		# turned until its ones are all at the bottom
+		int turned: 0;
+		while turned < size
+			if (one & 1) is 1 and ((one >> (size - 1)) & 1) is 0 break;
+			one is ((one >> 1) | ((one & 1) << (size - 1))) & mask;
+			turned++;
+		;;
+		if turned is size return false;
+		int ones: 0;
+		while ones < size and ((one >> ones) & 1) is 1
+			ones++;
+		;;
+		if ones < 64 and (one >> ones) is not 0 return false;
+		int imms: ((0 - size * 2) & 63) | (ones - 1);
+		if size is 64
+			imms is ones - 1;
+			word is word | 0x400000;
+		;;
+		call Put: ((size - turned) % size) 16;
+		call Put: imms 10;
+	[end: true]
+
+	# mov of a number: movz, movn or orr, the first that does it
+	[Moved16: : bln]
+		if ArmRead.given:g.kind is not ArmPart.NUMBER return false;
+		if ArmRead.given:g.number.plus >= 0 or ArmRead.given:g.number.minus >= 0
+			if ArmRead.given:g.number.how is not AsmHow.WHOLE return false;
+			fix is AsmFix.MOVE;
+			fixed is ArmRead.given:g.number;
+			g++;
+			word is word | 0x52800000;
+			return true;
+		;;
+		u64 value: ArmRead.given:g.number.value as u64;
+		int hws: 4;
+		u64 all: 0xFFFFFFFFFFFFFFFF;
+		if wide_ is 0
+			u64 high: value >> 32;
+			if high is not 0 and high is not 0xFFFFFFFF return false;
+			value is value & 0xFFFFFFFF;
+			hws is 2;
+			all is 0xFFFFFFFF;
+		;;
+		g++;
+		while int k: 0; k < hws; k++;
+			if (value & ~((0xFFFF as u64) << (k * 16))) is 0
+				word is word | 0x52800000 | (k as u32 << 21) | (((value >> (k * 16)) as u32 & 0xFFFF) << 5);
+				return true;
+			;;
+		;;
+		u64 other: ~value & all;
+		while int k: 0; k < hws; k++;
+			if (other & ~((0xFFFF as u64) << (k * 16))) is 0
+				word is word | 0x12800000 | (k as u32 << 21) | (((other >> (k * 16)) as u32 & 0xFFFF) << 5);
+				return true;
+			;;
+		;;
+		if ArmRead.given:0.reg is 31 return false;        # (orr's 31 is sp)
+		word is word | 0x320003E0;
+		int width: 64;
+		if wide_ is 0
+			width is 32;
+		;;
+	[end: (Pattern: value width)]
+
+	# fmov's numbers: a sign, 16 to 31 of something, and 2 to the -3 up to 4; or -1
+	[RealBits: : int]
+		f64 value: 0.0;
+		if ArmRead.given:g.kind is ArmPart.REAL
+			value is ArmRead.given:g.real;
+		;;
+		elif ArmRead.given:g.kind is ArmPart.NUMBER and ArmRead.given:g.number.plus < 0
+			value is ArmRead.given:g.number.value as f64;
+		;;
+		else
+			return -1;
+		;;
+		g++;
+		ptr<u64> bits: addr value as ptr<u64>;
+		u64 b: bits:0;
+		if (b & 0xFFFFFFFFFFFF) is not 0 return -1;
+		int power: ((b >> 52) & 0x7FF) as int - 1023;
+		if power < -3 or power > 4 return -1;
+		int made_: ((b >> 48) & 15) as int | (((power + 3) ^ 4) << 4);
+		if (b >> 63) is not 0
+			made_ is made_ | 128;
+		;;
+	[end: made_]
+
+	[VectorMoved: ArmPart kind: ArmPart.NOTHING; : bln]
+		if kind is not ArmPart.MOVED or not ArmRead.given:g.said return false;
+		i64 by: ArmRead.given:g.number.value;
+		if ArmRead.given:g.moved is ArmRead.MSL
+			if size_ is not 2 or (word & 0x1000) is not 0 return false;
+			if by is not 8 and by is not 16 return false;
+			word is word | 0xC000;
+			if by is 16
+				word is word | 0x1000;
+			;;
+			g++;
+			return true;
+		;;
+		if ArmRead.given:g.moved is not ArmRead.LSL return false;
+		if by < 0 or by % 8 is not 0 or by >= ((8 as i64) << size_) return false;
+		g++;
+		call Put: (by / 8) as int 13;
+	[end: true]
+
+	# a register made longer and moved before it's added: add x0, sp, w1, uxtw #2
+	[Extended: ArmPart kind: ArmPart.NOTHING; int reg: 0; : bln]
+		if kind is not ArmPart.WORD and kind is not ArmPart.LONG return false;
+		g++;
+		int option: 2;
+		if wide_ is 1
+			option is 3;
+		;;
+		int by: 0;
+		if g < ArmRead.count
+			if ArmRead.given:g.kind is not ArmPart.MOVED return false;
+			int how: ArmRead.given:g.moved;
+			if how >= ArmRead.UXTB
+				option is how - ArmRead.UXTB;
+			;;
+			elif how is not ArmRead.LSL or not ArmRead.given:g.said
+				return false;
+			;;
+			by is ArmRead.given:g.number.value as int;
+			if by < 0 or by > 4 return false;
+		;;
+		if (kind is ArmPart.LONG) is not (wide_ is 1 and (option & 3) is 3) return false;
+		call Put: reg 16;
+		call Put: option 13;
+		call Put: by 10;
+	[end: true]
+
+	# ---------------------------------------------------------------- places
+
+	# a branch: to a name, or so many bytes on
+	[Place: AsmFix how: AsmFix.NONE; int bits: 0; int at_: 0; : bln]
+		if ArmRead.given:g.kind is ArmPart.NAME
+			call Named_: g;
+		;;
+		if ArmRead.given:g.kind is not ArmPart.NUMBER return false;
+		if ArmRead.given:g.number.plus >= 0
+			if ArmRead.given:g.number.how is not AsmHow.WHOLE return false;
+			fix is how;
+			fixed is ArmRead.given:g.number;
+			g++;
+			return true;
+		;;
+		i64 most: (1 as i64) << (bits + 1);
+		if not (Number: (0 - most) (most - 4)) return false;
+		if taken % 4 is not 0 return false;
+		call Put: ((taken / 4) as int & ((1 << bits) - 1)) at_;
+	[end: true]
+
+	# a word alone, as the name it is
+	[Named_: int which: 0;]
+		ArmRead.given:which.kind is ArmPart.NUMBER;
+		call ArmRead.NameIn: ArmRead.given:which.number ArmRead.given:which.start ArmRead.given:which.stop;
+	[end]
+
+	[Address: : bln]
+		if ArmRead.given:g.kind is ArmPart.NAME
+			call Named_: g;
+		;;
+		if ArmRead.given:g.kind is not ArmPart.NUMBER return false;
+		if ArmRead.given:g.number.plus >= 0
+			if ArmRead.given:g.number.how is not AsmHow.WHOLE return false;
+			fix is AsmFix.ADR;
+			fixed is ArmRead.given:g.number;
+			g++;
+			return true;
+		;;
+		if not (Number: -1048576 1048575) return false;
+		call Put: ((taken as int) & 3) 29;
+		call Put: (((taken as int) >> 2) & 0x7FFFF) 5;
+	[end: true]
+
+	[Page: : bln]
+		if ArmRead.given:g.kind is not ArmPart.NUMBER return false;
+		if ArmRead.given:g.number.plus >= 0
+			AsmHow how: ArmRead.given:g.number.how;
+			if how is AsmHow.PAGE
+				fix is AsmFix.PAGE;
+			;;
+			elif how is AsmHow.GOT_PAGE
+				fix is AsmFix.GOT_PAGE;
+			;;
+			elif how is AsmHow.THREAD_PAGE
+				fix is AsmFix.THREAD_PAGE;
+			;;
+			else
+				return false;
+			;;
+			fixed is ArmRead.given:g.number;
+			g++;
+			return true;
+		;;
+		if not (Number: -4294967296 4294963200) return false;
+		if taken % 4096 is not 0 return false;
+		int pages: (taken / 4096) as int;
+		call Put: (pages & 3) 29;
+		call Put: ((pages >> 2) & 0x7FFFF) 5;
+	[end: true]
+
+	# ---------------------------------------------------------------- memory
+
+	[Memory: int scale: 0; : bln]
+		if ArmRead.given:g.kind is not ArmPart.MEMORY return false;
+		word is word | (ArmRead.given:g.reg as u32 << 5);
+		if ArmRead.given:g.index >= 0
+			if ArmRead.given:g.first return false;
+			int how: ArmRead.given:g.moved;
+			int option: 3;
+			if how >= ArmRead.UXTB
+				option is how - ArmRead.UXTB;
+				if option is 3 return false;
+			;;
+			elif how is not ArmRead.LSL
+				return false;
+			;;
+			if ArmRead.given:g.wide
+				if option is not 3 and option is not 7 return false;
+			;;
+			elif option is not 2 and option is not 6
+				return false;
+			;;
+			if ArmRead.given:g.said
+				i64 by: ArmRead.given:g.number.value;
+				if by is not scale
+					if by is not 0 return false;
+				;;
+				else
+					word is word | 0x1000;
+				;;
+			;;
+			word is word | 0x200800 | (ArmRead.given:g.index as u32 << 16) | (option as u32 << 13);
+			g++;
+			return true;
+		;;
+		if ArmRead.given:g.number.plus >= 0
+			if ArmRead.given:g.first return false;
+			AsmHow what: ArmRead.given:g.number.how;
+			if what is AsmHow.OFFSET
+				fix is AsmFix.OFFSET_LOAD;
+			;;
+			elif what is AsmHow.GOT_OFFSET
+				fix is AsmFix.GOT_OFFSET;
+			;;
+			elif what is AsmHow.THREAD_OFFSET
+				fix is AsmFix.THREAD_OFFSET;
+			;;
+			else
+				return false;
+			;;
+			fix_scale is scale;
+			fixed is ArmRead.given:g.number;
+			word is word | 0x1000000;
+			g++;
+			return true;
+		;;
+		i64 value: ArmRead.given:g.number.value;
+		bln first: ArmRead.given:g.first;
+		g++;
+		if g < ArmRead.count
+			# [x0], #8: moved after
+			if first or value is not 0 return false;
+			if not (Number: -256 255) return false;
+			word is word | 0x400 | (((taken as u32) & 0x1FF) << 12);
+			return true;
+		;;
+		if first
+			if value < -256 or value > 255 return false;
+			word is word | 0xC00 | (((value as u32) & 0x1FF) << 12);
+			return true;
+		;;
+		if value >= 0 and (value & ((1 << scale) - 1)) is 0 and value >> scale < 4096
+			word is word | 0x1000000 | ((value >> scale) as u32 << 10);
+			return true;
+		;;
+		if value < -256 or value > 255 return false;
+		word is word | (((value as u32) & 0x1FF) << 12);
+	[end: true]
+
+	# ldur and the like: 9 bits, as they are
+	[Near: : bln]
+		if ArmRead.given:g.kind is not ArmPart.MEMORY or ArmRead.given:g.index >= 0 or ArmRead.given:g.first or ArmRead.given:g.number.plus >= 0 return false;
+		i64 value: ArmRead.given:g.number.value;
+		if value < -256 or value > 255 return false;
+		word is word | (ArmRead.given:g.reg as u32 << 5) | (((value as u32) & 0x1FF) << 12);
+		g++;
+	[end: true]
+
+	[Pair: int scale: 0; bln moves: true; : bln]
+		if ArmRead.given:g.kind is not ArmPart.MEMORY or ArmRead.given:g.index >= 0 or ArmRead.given:g.number.plus >= 0 return false;
+		i64 value: ArmRead.given:g.number.value;
+		bln first: ArmRead.given:g.first;
+		word is word | (ArmRead.given:g.reg as u32 << 5);
+		g++;
+		u32 how: 0x1000000;
+		if not moves
+			how is 0;
+			if first return false;
+		;;
+		elif first
+			how is 0x1800000;
+		;;
+		elif g < ArmRead.count
+			if value is not 0 or not (Number: -1024 1008) return false;
+			value is taken;
+			how is 0x800000;
+		;;
+		if (value & ((1 << scale) - 1)) is not 0 return false;
+		value is value >> scale;
+		if value < -64 or value > 63 return false;
+		word is word | how | (((value as u32) & 0x7F) << 15);
+	[end: true]
+
+	# { ... }, [x0] and what's after it: how many bytes there are, or a register
+	int bytes_: 0;
+	[VectorMemory: ArmPart kind: ArmPart.NOTHING; int reg: 0; : bln]
+		if kind is not ArmPart.MEMORY or ArmRead.given:g.index >= 0 or ArmRead.given:g.first or ArmRead.given:g.number.plus >= 0 or ArmRead.given:g.number.value is not 0 return false;
+		call Put: reg 5;
+		g++;
+		if g >= ArmRead.count return true;
+		word is word | 0x800000;
+		if ArmRead.given:g.kind is ArmPart.LONG
+			if ArmRead.given:g.reg is 31 return false;
+			call Put: ArmRead.given:g.reg 16;
+			g++;
+			return true;
+		;;
+		call Put: 31 16;
+	[end: (Number: bytes_ bytes_)]
+
+	# ---------------------------------------------------------------- floating point, one number
+
+	[Float: ArmAsk what: ArmAsk.B; int at_: 0; : bln]
+		if ArmRead.given:g.kind is not ArmPart.FLOAT return false;
+		int size: ArmRead.given:g.shape;
+		int reg: ArmRead.given:g.reg;
+		when what
+			is ArmAsk.B
+				if size is not 0 return false;
+			;;
+			is ArmAsk.H
+				if size is not 1 return false;
+			;;
+			is ArmAsk.S
+				if size is not 2 return false;
+			;;
+			is ArmAsk.D
+				if size is not 3 return false;
+			;;
+			is ArmAsk.Q
+				if size is not 4 return false;
+			;;
+			is ArmAsk.F
+				if size < 1 or size > 3 or (size_ >= 0 and size_ is not size) return false;
+				if size_ < 0
+					if size is 1
+						word is word | 0xC00000;
+					;;
+					elif size is 3
+						word is word | 0x400000;
+					;;
+				;;
+				size_ is size;
+			;;
+			is ArmAsk.G
+				if size < 1 or size > 3 or (size_ >= 0 and size_ is not size) return false;
+				if size_ < 0
+					half is (size is 1);
+					if size is 3
+						word is word | 0x400000;
+					;;
+				;;
+				size_ is size;
+			;;
+			is ArmAsk.Z ArmAsk.ZHS
+				if size > 3 or (size_ >= 0 and size_ is not size) return false;
+				if what is ArmAsk.ZHS and (size is 0 or size is 3) return false;
+				if size_ < 0
+					call Put: size 22;
+				;;
+				size_ is size;
+			;;
+			is ArmAsk.ZNAR ArmAsk.ZSNAR
+				if size > 2 return false;
+				size_ is size;
+				if what is ArmAsk.ZNAR
+					call Put: size 22;
+				;;
+			;;
+			is ArmAsk.ZWIDE ArmAsk.ZSWIDE
+				if size is not size_ + 1 return false;
+			;;
+			is ArmAsk.ZD
+				if size is not 3 return false;
+				size_ is 3;
+			;;
+			is ArmAsk.ZS ArmAsk.ZE
+				if size > 3 or (size_ >= 0 and size_ is not size) return false;
+				size_ is size;
+			;;
+			is ArmAsk.ZF
+				if size < 1 or size > 3 or (size_ >= 0 and size_ is not size) return false;
+				size_ is size;
+			;;
+			is ArmAsk.ZONE ArmAsk.ZTWO
+				size_ is size;
+				if what is ArmAsk.ZTWO
+					size_ is size - 1;
+				;;
+			;;
+			else
+				return false;
+			;;
+		;;
+		call Put: reg at_;
+		g++;
+	[end: true]
+
+	# ---------------------------------------------------------------- vectors
+
+	# whether the vector's shape is one of these (a bit for each: 8b 4h 2s 1d, and 8 further up 16b 8h 4s 2d), and the
+	# same as the ones before
+	[Shaped: int these: 0; : bln]
+		int shape: ArmRead.given:g.shape;
+		if shape is ArmRead.BARE return size_ >= 0;
+		if shape < ArmRead.SHAPE or shape >= ArmRead.ONE return false;
+		int which: shape - ArmRead.SHAPE;
+		if ((these >> which) & 1) is 0 return false;
+		if size_ >= 0 return size_ is (which & 7) and whole is which >> 3;
+		size_ is which & 7;
+		whole is which >> 3;
+	[end: true]
+
+	const int ALL_SHAPES: 0xF07;
+	const int LONG_SHAPES: 0xE00;   # 8h 4s 2d
+
+	[Vector: ArmAsk what: ArmAsk.ALL; int at_: 0; : bln]
+		int reg: ArmRead.given:g.reg;
+		int lane: ArmRead.given:g.lane;
+		if what is ArmAsk.GENERAL return (General: at_);
+		if (what as int) >= (ArmAsk.TABLE as int) return (List: what at_);
+		if ArmRead.given:g.kind is not ArmPart.VECTOR return false;
+		if (what as int) >= (ArmAsk.EL as int) and what is not ArmAsk.ACROSS
+			if lane < 0 return false;
+			return (OneOf: what at_ reg lane);
+		;;
+		if lane >= 0 return false;
+		int shape: ArmRead.given:g.shape;
+		int before: size_;
+		when what
+			is ArmAsk.ALL ArmAsk.EACH ArmAsk.ANY
+				if not (Shaped: ALL_SHAPES) return false;
+			;;
+			is ArmAsk.INTS
+				if not (Shaped: 0x707) return false;
+			;;
+			is ArmAsk.BYT
+				if not (Shaped: 0x101) return false;
+			;;
+			is ArmAsk.BH
+				if not (Shaped: 0x303) return false;
+			;;
+			is ArmAsk.HS ArmAsk.WH
+				if not (Shaped: 0x606) return false;
+			;;
+			is ArmAsk.FP ArmAsk.FPF ArmAsk.FPC
+				if not (Shaped: 0xE06) return false;
+				if what is ArmAsk.FPC and (size_ is 3 or (size_ is 2 and whole is 0)) return false;
+			;;
+			is ArmAsk.WORDS
+				if not (Shaped: 0x404) return false;
+			;;
+			is ArmAsk.SAME ArmAsk.TWIN
+				if shape is not ArmRead.BARE and shape is not ArmRead.SHAPE + whole * 8 + size_ return false;
+				if what is ArmAsk.TWIN
+					call Put: reg 16;
+				;;
+			;;
+			is ArmAsk.NAR ArmAsk.NARROW ArmAsk.FNAR
+				int high: ((word >> 30) & 1) as int;
+				if shape is ArmRead.BARE
+					if size_ < 0 return false;
+				;;
+				else
+					if shape < ArmRead.SHAPE or shape >= ArmRead.ONE return false;
+					int which: shape - ArmRead.SHAPE;
+					if which >> 3 is not high or (which & 7) > 2 return false;
+					if size_ >= 0 and size_ is not (which & 7) return false;
+					size_ is which & 7;
+				;;
+				whole is high;
+				if what is ArmAsk.FNAR and size_ is 0 return false;
+			;;
+			is ArmAsk.WIDE ArmAsk.WIDES ArmAsk.WIDEHS ArmAsk.FWIDE
+				if shape is ArmRead.BARE
+					if size_ < 0 return false;
+				;;
+				else
+					if shape <= ArmRead.SHAPE + 8 or shape > ArmRead.SHAPE + 11 return false;
+					int narrow: shape - ArmRead.SHAPE - 9;
+					if size_ >= 0 and size_ is not narrow return false;
+					size_ is narrow;
+				;;
+				whole is ((word >> 30) & 1) as int;
+				if (what is ArmAsk.WIDEHS or what is ArmAsk.FWIDE) and size_ is 0 return false;
+			;;
+			is ArmAsk.LONG
+				if shape < ArmRead.SHAPE or shape >= ArmRead.ONE return false;
+				int which: shape - ArmRead.SHAPE;
+				if (which & 7) is 0 or (which & 7) > 3 return false;
+				size_ is (which & 7) - 1;
+				whole is which >> 3;
+				call Put: whole 30;
+			;;
+			is ArmAsk.LONGS
+				if shape is not ArmRead.BARE and shape is not ArmRead.SHAPE + whole * 8 + size_ return false;
+			;;
+			is ArmAsk.ACROSS
+				# (the register before it has said the size, and the size is the vector's)
+				if shape < ArmRead.SHAPE or shape >= ArmRead.ONE return false;
+				int which: shape - ArmRead.SHAPE;
+				if (which & 7) is not size_ or ((0x703 >> which) & 1) is 0 return false;
+				call Put: (which >> 3) 30;
+				call Put: size_ 22;
+			;;
+			else
+				return false;
+			;;
+		;;
+		if before < 0
+			when what
+				is ArmAsk.ALL ArmAsk.INTS ArmAsk.BH ArmAsk.HS
+					call Put: whole 30;
+					call Put: size_ 22;
+				;;
+				is ArmAsk.BYT ArmAsk.WORDS ArmAsk.ANY ArmAsk.EACH ArmAsk.WH ArmAsk.FPF
+					call Put: whole 30;
+				;;
+				is ArmAsk.FP ArmAsk.FPC
+					call Put: whole 30;
+					half is (size_ is 1);
+					if size_ is 3
+						word is word | 0x400000;
+					;;
+				;;
+				is ArmAsk.NAR ArmAsk.WIDE ArmAsk.WIDEHS ArmAsk.LONG
+					call Put: size_ 22;
+				;;
+				is ArmAsk.FNAR ArmAsk.FWIDE
+					call Put: (size_ - 1) 22;
+				;;
+				else
+				;;
+			;;
+		;;
+		call Put: reg at_;
+		g++;
+	[end: true]
+
+	# one number of a vector: v1.s[2]
+	[OneOf: ArmAsk what: ArmAsk.EL; int at_: 0; int reg: 0; int lane: 0; : bln]
+		int shape: ArmRead.given:g.shape;
+		int size: shape - ArmRead.ONE;            # (or below 0: it isn't said)
+		if shape is not ArmRead.BARE and shape is not ArmRead.FOUR_BYTES and (size < 0 or size > 3) return false;
+		if shape is ArmRead.FOUR_BYTES and what is not ArmAsk.FOUR return false;
+		when what
+			is ArmAsk.EL ArmAsk.ELH ArmAsk.ELS ArmAsk.HALF ArmAsk.FOUR
+				int its: size_;
+				if what is ArmAsk.ELH or what is ArmAsk.HALF
+					its is 1;
+				;;
+				if what is ArmAsk.ELS or what is ArmAsk.FOUR
+					its is 2;
+				;;
+				if shape is not ArmRead.BARE and shape is not ArmRead.FOUR_BYTES and size is not its return false;
+				if its < 1 or lane >= (16 >> its) return false;
+				if its is 1
+					if reg > 15 return false;
+					call Put: (lane >> 2) 11;
+					call Put: ((lane >> 1) & 1) 21;
+					call Put: (lane & 1) 20;
+				;;
+				elif its is 2
+					call Put: (lane >> 1) 11;
+					call Put: (lane & 1) 21;
+				;;
+				else
+					call Put: lane 11;
+				;;
+			;;
+			is ArmAsk.CEL
+				if shape is not ArmRead.BARE and size is not size_ return false;
+				if size_ is 1
+					if lane > 3 or (whole is 0 and lane > 1) return false;
+					call Put: (lane >> 1) 11;
+					call Put: (lane & 1) 21;
+				;;
+				else
+					if lane > 1 return false;
+					call Put: lane 11;
+				;;
+			;;
+			is ArmAsk.FROM ArmAsk.FROMWORD
+				if size < 0
+					size is size_;
+				;;
+				if size < 0 or lane >= (16 >> size) or (size_ >= 0 and size_ is not size) return false;
+				if what is ArmAsk.FROMWORD and size < 2 return false;
+				u32 which: word & 0x1FC00;
+				if which is 0x3C00                # umov: w of b, h and s, x of d
+					if (size is 3) is not ((word & 0x40000000) is not 0) return false;
+				;;
+				elif which is 0x2C00              # smov: w of b and h, x of s too
+					if size is 3 or (size is 2 and (word & 0x40000000) is 0) return false;
+				;;
+				size_ is size;
+				call Put: ((lane << (size + 1)) | (1 << size)) 16;
+			;;
+			is ArmAsk.LANE
+				if size < 0 or lane >= (16 >> size) return false;
+				size_ is size;
+				laned is true;
+				call Put: ((lane << (size + 1)) | (1 << size)) 16;
+			;;
+			is ArmAsk.OTHER
+				if shape is not ArmRead.BARE and size is not size_ return false;
+				if lane >= (16 >> size_) return false;
+				call Put: (lane << size_) 11;
+			;;
+			is ArmAsk.HIGH
+				if (shape is not ArmRead.BARE and size is not 3) or lane is not 1 return false;
+			;;
+			else
+				return false;
+			;;
+		;;
+		call Put: reg at_;
+		g++;
+	[end: true]
+
+	# a number from a register of the ordinary kind
+	[General: int at_: 0; : bln]
+		ArmPart kind: ArmRead.given:g.kind;
+		if size_ is 3
+			if kind is not ArmPart.LONG return false;
+		;;
+		elif kind is not ArmPart.WORD
+			return false;
+		;;
+		if not laned
+			call Put: (1 << size_) 16;
+		;;
+		call Put: ArmRead.given:g.reg at_;
+		g++;
+	[end: true]
+
+	# { v0.16b, v1.16b }. at_ is how many the instruction's name says (ld2), or for tbl the bit it goes in at.
+	[List: ArmAsk what: ArmAsk.TABLE; int at_: 0; : bln]
+		if ArmRead.given:g.kind is not ArmPart.VECTORS return false;
+		int many: ArmRead.given:g.count;
+		int shape: ArmRead.given:g.shape;
+		int lane: ArmRead.given:g.lane;
+		int reg: ArmRead.given:g.reg;
+		if many > 1 and ArmRead.given:g.gap is not 1 return false;
+		if what is ArmAsk.TABLE
+			if lane >= 0 or (shape is not ArmRead.BARE and shape is not ArmRead.SHAPE + 8) return false;
+			call Put: (many - 1) 13;
+			call Put: reg at_;
+			g++;
+			return true;
+		;;
+		if what is ArmAsk.LANES
+			int size: shape - ArmRead.ONE;
+			if lane < 0 or size < 0 or size > 3 or many is not at_ return false;
+			if lane >= (16 >> size) return false;
+			# the number's place, over Q, S and the size's two bits; and what size it is
+			int place: lane << size;
+			call Put: (place >> 3) 30;
+			call Put: ((place >> 2) & 1) 12;
+			call Put: (place & 3) 10;
+			if size is 1
+				word is word | 0x4000;
+			;;
+			elif size > 1
+				word is word | 0x8000;
+				if size is 3
+					word is word | 0x400;
+				;;
+			;;
+			bytes_ is many << size;
+			call Put: reg 0;
+			g++;
+			return true;
+		;;
+		if lane >= 0 or shape < ArmRead.SHAPE or shape >= ArmRead.ONE return false;
+		int which: shape - ArmRead.SHAPE;
+		int size: which & 7;
+		if size > 3 return false;
+		if what is ArmAsk.SPREAD
+			if many is not at_ return false;
+			bytes_ is many << size;
+		;;
+		else
+			if at_ is 1
+				# (ld1 takes one to four)
+				u32 how: 0x7000;
+				if many is 2
+					how is 0xA000;
+				;;
+				elif many is 3
+					how is 0x6000;
+				;;
+				elif many is 4
+					how is 0x2000;
+				;;
+				word is word | how;
+			;;
+			elif many is not at_ or which is 3
+				return false;
+			;;
+			bytes_ is many * (8 << (which >> 3));
+		;;
+		call Put: (which >> 3) 30;
+		call Put: size 10;
+		call Put: reg 0;
+		g++;
+	[end: true]
+
+	# ---------------------------------------------------------------- the system's registers
+
+	# the number a list of ArmSystem's has for the word given here, which its name goes on with; past it. Or -1.
+	[InSystem: str list[]; ptr<u8> begins: ''; : int]
+		if ArmRead.given:g.kind is not ArmPart.NAME return -1;
+		int start: ArmRead.given:g.start;
+		int size: ArmRead.given:g.stop - start;
+		int first: (Strings.Length: begins);
+		while each line in list
+			ptr<u8> t: line;
+			int i: 0;
+			while t:i is not 0
+				int k: 0;
+				while k < first and t:(i + k) is begins:k
+					k++;
+				;;
+				if k is first
+					int j: 0;
+					while j < size and t:(i + k + j) is (ArmRead.Small: ArmRead.t:(start + j))
+						j++;
+					;;
+					if j is size and t:(i + k + j) is '='
+						g++;
+						return (HexOf: t + i + k + j + 1) as int;
+					;;
+				;;
+				while t:i is not ' ' and t:i is not 0
+					i++;
+				;;
+				if t:i is ' '
+					i++;
+				;;
+			;;
+		;;
+	[end: -1]
+
+	# op0, op1, CRn, CRm and op2 of one, as they're in the instruction (16 bits); or -1
+	[SystemRegister: : int]
+		if ArmRead.given:g.kind is not ArmPart.NAME return -1;
+		int found: (InSystem: ArmSystem.registers '');
+		if found >= 0 return found;
+		# S3_0_C1_C2_3: any of them
+		ptr<u8> t: ArmRead.t;
+		int i: ArmRead.given:g.start;
+		if (t:i | 32) is not 's' return -1;
+		int parts[5];
+		int limits: 3 7 15 15 7;
+		i++;
+		while int k: 0; k < 5; k++;
+			if k > 0
+				if t:i is not '_' return -1;
+				i++;
+			;;
+			if k is 2 or k is 3
+				if (t:i | 32) is not 'c' return -1;
+				i++;
+			;;
+			if t:i < '0' or t:i > '9' return -1;
+			int n: 0;
+			while t:i >= '0' and t:i <= '9' and n < 100
+				n is n * 10 + t:i - '0';
+				i++;
+			;;
+			if n > limits:k return -1;
+			parts:k is n;
+		;;
+		if i is not ArmRead.given:g.stop return -1;
+		g++;
+	[end: (parts:0 << 14) | (parts:1 << 11) | (parts:2 << 7) | (parts:3 << 3) | parts:4]
+}

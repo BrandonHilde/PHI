@@ -1,0 +1,69 @@
+# PHI's ARM assembler by itself, for comparing it with Apple's clang (tools/port/arm.py): what it makes of each file it's
+# given, FILE.s, is written beside it as FILE.phi.o. With --words, a file is instructions, one a line, and what's written
+# (FILE.words) is what each is, or what's wrong with it.
+use assemble.lines;
+use assemble.object;
+use data.buffer;
+use user.environment;
+use user.files;
+use user.strings;
+
+phi.ArmAsm:Program
+{
+	new Buffer made_;
+	bln words: false;
+	while int i: 0; i < (Environment.Count); i++;
+		ptr<u8> name: (Environment.Argument: i);
+		if (Strings.Same: name '--words')
+			words is true;
+			continue;
+		;;
+		int size: 0;
+		ptr<u8> text: (Files.Load: name addr size);
+		if words
+			call Words_: text size (name '.words');
+			continue;
+		;;
+		if not (AsmLines.Assemble: text name)
+			log (AsmLines.errors.Text);
+			continue;
+		;;
+		if not (AsmObject.Make: 0x000B0000)
+			log (AsmLines.errors.Text);
+			continue;
+		;;
+		str target: (name '.phi.o');
+		if (OS.WriteFile: target AsmObject.bytes AsmObject.size) is not 1
+			log 'can\'t write ' target '\n';
+		;;
+	;;
+
+	# (each line by itself: what one leaves for later is its own)
+	[Words_: ptr<u8> text: 0; int size: 0; str target;]
+		call made_.Clear;
+		call AsmLines.Begin: text '';
+		int i: 0;
+		while i < size
+			ArmRead.p is i;
+			while i < size and text:i is not '\n'
+				i++;
+			;;
+			i++;
+			int before: AsmLines.sections:0.size;
+			call AsmLines.Statement;
+			if AsmLines.wrong > 0
+				call made_.Add: (AsmLines.errors.Text);
+				call AsmLines.errors.Clear;
+				AsmLines.wrong is 0;
+				continue;
+			;;
+			if AsmLines.sections:0.size is before continue;
+			ptr<u32> word: (AsmLines.sections:0.bytes + before) as ptr<u32>;
+			call made_.AddHex: word:0 as u64 8;
+			call made_.AddByte: '\n';
+		;;
+		if call Files.Write: target made_ throws err
+			log 'can\'t write ' target '\n';
+		;;
+	[end]
+}

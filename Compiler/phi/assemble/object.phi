@@ -1,0 +1,490 @@
+# An assembled ARM program (AsmLines) as an object file for macOS: a Mach-O one, the same bytes as Apple's clang writes.
+#
+# What's in it: the sections one after another, those that are only a size at the end; each section's list of the places
+# the linker fills in; the names, the file's own first, then those it gives others, then those it wants; and their text.
+use assemble.lines;
+use assemble.names;
+use assemble.texts;
+use memory.mem;
+use user.strings;
+
+# a place for the linker, as it's in the file
+struct.AsmMove
+{
+	u32 at_;
+	u32 rest;                       # which name (or section), whether it's counted from there, its size, and what kind it is
+	int name;                       # the name, until its number is known; or -1
+}
+
+phi.AsmObject:Library
+{
+	const u32 UNSIGNED: 0;
+	const u32 SUBTRACTOR: 1;
+	const u32 BRANCH26: 2;
+	const u32 PAGE21: 3;
+	const u32 PAGEOFF12: 4;
+	const u32 GOT_PAGE21: 5;
+	const u32 GOT_PAGEOFF12: 6;
+	const u32 POINTER_TO_GOT: 7;
+	const u32 THREAD_PAGE21: 8;
+	const u32 THREAD_PAGEOFF12: 9;
+	const u32 ADDEND: 10;
+
+	ptr<u8> bytes: 0;               # the file
+	int size: 0;
+	int p: 0;
+	AsmMove moves[];
+	int locals[];
+	int given[];
+	int wanted[];
+	new AsmTexts texts;
+
+	# the file, for macOS from this version on (0x000B0000: 11.0). False: AsmLines.errors says why.
+	[Make: u32 oldest: 0; : bln]
+		moves.len is 0;
+		call Addresses;
+		call Moves;
+		if AsmLines.wrong > 0 return false;
+		call Names;
+		call Write: oldest;
+	[end: true]
+
+	# ---------------------------------------------------------------- where everything goes
+
+	u64 whole: 0;                   # all of the sections, with the ones that are only a size
+	u64 stored: 0;                  # and what of that is in the file
+
+	[Addresses]
+		whole is 0;
+		stored is 0;
+		while int pass: 0; pass < 2; pass++;
+			while int k: 0; k < AsmLines.sections.len; k++;
+				if AsmLines.sections:k.zero is not (pass is 1) continue;
+				u64 unit: (1 as u64) << AsmLines.sections:k.align;
+				whole is (whole + unit - 1) & ~(unit - 1);
+				AsmLines.sections:k.address is whole;
+				whole is whole + AsmLines.sections:k.size as u64;
+				if pass is 0
+					stored is whole;
+				;;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what the linker fills in
+
+	[Address: int name: 0; : i64]
+		int section: AsmNames.all:name.section;
+		if section < 0 return AsmNames.all:name.value;
+	[end: AsmLines.sections:section.address as i64 + AsmNames.all:name.value]
+
+	# The name in the list that a place is counted from: itself, or the last before it. -1: there's none, so it's counted from
+	# its section.
+	[Base: int name: 0; : int]
+		if AsmNames.all:name.section < 0 or not (AsmNames.IsOwn: name) or AsmNames.all:name.kept return name;
+		if (AsmLines.Loose: AsmNames.all:name.section) return -1;
+	[end: AsmNames.all:name.before]
+
+	# each section's, the last first
+	[Moves]
+		int count: AsmLines.later.len;
+		# (own names that are in the list after all, before any is counted from another)
+		while int k: 0; k < count; k++;
+			int name: AsmLines.later:k.sum.plus;
+			if name < 0 or AsmLines.later:k.sum.minus >= 0 continue;
+			if AsmNames.all:name.section < 0 or not (AsmNames.IsOwn: name) continue;
+			bln own: (Alone: k);
+			if (AsmLines.later:k.sum.value is not 0 or not own) and (AsmLines.Loose: AsmNames.all:name.section)
+				AsmNames.all:name.kept is true;
+			;;
+		;;
+		while int s: 0; s < AsmLines.sections.len; s++;
+			AsmLines.sections:s.first_move is moves.len;
+			while int k: count - 1; k >= 0; k--;
+				if AsmLines.later:k.section is s
+					call Move: k;
+				;;
+			;;
+			AsmLines.sections:s.moves is moves.len - AsmLines.sections:s.first_move;
+		;;
+	[end]
+
+	# whether one can be counted from a section and not a name: a whole address, not of a text
+	[Alone: int k: 0; : bln]
+		if AsmLines.later:k.fix is not AsmFix.DATA8 return false;
+		int section: AsmNames.all:(AsmLines.later:k.sum.plus).section;
+	[end: (AsmLines.sections:section.flags & 0xFF) is not 2]
+
+	[Add: u32 at_: 0; int name: 0; u32 low: 0; bln from_here: false; u32 power: 2; u32 kind: 0;]
+		AsmMove one;
+		one.at_ is at_;
+		one.name is name;
+		one.rest is low | (power << 25) | (kind << 28);
+		if from_here
+			one.rest is one.rest | 0x1000000;
+		;;
+		moves++ one;
+	[end]
+
+	[Move: int k: 0;]
+		AsmLater one;
+		one is AsmLines.later:k;
+		AsmLines.line is one.line;
+		int s: one.section;
+		ptr<u8> bytes_: AsmLines.sections:s.bytes + one.at_;
+		int plus: one.sum.plus;
+		int minus: one.sum.minus;
+		i64 value: one.sum.value;
+		if (one.fix as int) >= (AsmFix.DATA1 as int) and (one.fix as int) <= (AsmFix.DATA8 as int)
+			u32 power: (one.fix as int - AsmFix.DATA1 as int) as u32;
+			if one.sum.how is AsmHow.GOT
+				bln here: minus >= 0;
+				if minus >= 0
+					# (name@GOT - . only)
+					if AsmNames.all:minus.section is not s or AsmNames.all:minus.value is not one.at_ as i64 or value is not 0
+						call AsmLines.Error: 'only name@GOT, or name@GOT - ., is something the linker can fill in';
+						return;
+					;;
+				;;
+				call Add: one.at_ plus 0 here power POINTER_TO_GOT;
+				return;
+			;;
+			if minus >= 0
+				if plus < 0
+					call AsmLines.Error: 'a number less a place isn\'t something the linker can fill in';
+					return;
+				;;
+				int first: (Base: plus);
+				int second: (Base: minus);
+				if first < 0 or second < 0 or first is second or AsmNames.all:minus.section is AsmNames.NOWHERE
+					call AsmLines.Error: 'the linker can\'t fill in how far apart these two places are';
+					return;
+				;;
+				value is value + (Address: plus) - (Address: first) - (Address: minus) + (Address: second);
+				call Add: one.at_ second 0 false power SUBTRACTOR;
+				call Add: one.at_ first 0 false power UNSIGNED;
+			;;
+			else
+				int base: (Base: plus);
+				if base < 0
+					if power is not 3
+						call AsmLines.Error: 'an address is 8 bytes (.quad)';
+						return;
+					;;
+					value is value + (Address: plus);
+					call Add: one.at_ (-1) (AsmNames.all:plus.section + 1) as u32 false power UNSIGNED;
+				;;
+				else
+					if base is not plus
+						value is value + (Address: plus) - (Address: base);
+					;;
+					call Add: one.at_ base 0 false power UNSIGNED;
+				;;
+			;;
+			int count: 1 << power;
+			while int i: 0; i < count; i++;
+				bytes_:i is ((value as u64) >> (i * 8)) as u8;
+			;;
+			return;
+		;;
+		if minus >= 0
+			call AsmLines.Error: 'an instruction can\'t look at how far apart two places are';
+			return;
+		;;
+		u32 kind: BRANCH26;
+		bln from_here: true;
+		when one.fix
+			is AsmFix.B26
+				kind is BRANCH26;
+			;;
+			is AsmFix.PAGE
+				kind is PAGE21;
+			;;
+			is AsmFix.OFFSET_ADD AsmFix.OFFSET_LOAD
+				kind is PAGEOFF12;
+				from_here is false;
+			;;
+			is AsmFix.GOT_PAGE
+				kind is GOT_PAGE21;
+			;;
+			is AsmFix.GOT_OFFSET
+				kind is GOT_PAGEOFF12;
+				from_here is false;
+			;;
+			is AsmFix.THREAD_PAGE
+				kind is THREAD_PAGE21;
+			;;
+			is AsmFix.THREAD_OFFSET
+				kind is THREAD_PAGEOFF12;
+				from_here is false;
+			;;
+			else
+				call AsmLines.Error: 'the linker can\'t fill this in';
+				return;
+			;;
+		;;
+		int base: (Base: plus);
+		if base < 0
+			call AsmLines.Error: 'the linker can\'t find this place: no name is before it';
+			return;
+		;;
+		if base is not plus
+			value is value + (Address: plus) - (Address: base);
+		;;
+		if value is not 0
+			if kind > PAGEOFF12
+				call AsmLines.Error: 'nothing can be added to an @GOT or @TLVP place';
+				return;
+			;;
+			if value < -8388608 or value > 8388607
+				call AsmLines.Error: 'a place too far from any name for the linker';
+				return;
+			;;
+			call Add: one.at_ (-1) ((value as u32) & 0xFFFFFF) false 2 ADDEND;
+		;;
+		call Add: one.at_ base 0 from_here 2 kind;
+	[end]
+
+	# ---------------------------------------------------------------- the names
+
+	[Names]
+		locals.len is 0;
+		given.len is 0;
+		wanted.len is 0;
+		call texts.Clear;
+		while int k: 0; k < AsmNames.all.len; k++;
+			if not (AsmNames.IsListed: k) continue;
+			call texts.Add: AsmNames.all:k.text AsmNames.all:k.size k;
+			if AsmNames.all:k.section is AsmNames.NOWHERE
+				wanted++ k;
+			;;
+			elif AsmNames.all:k.global
+				given++ k;
+			;;
+			else
+				locals++ k;
+			;;
+		;;
+		call Sort: given;
+		call Sort: wanted;
+		int number: 0;
+		while each k in locals
+			AsmNames.all:k.number is number;
+			number++;
+		;;
+		while each k in given
+			AsmNames.all:k.number is number;
+			number++;
+		;;
+		while each k in wanted
+			AsmNames.all:k.number is number;
+			number++;
+		;;
+		call texts.Settle;
+	[end]
+
+	# a before b, letter by letter
+	[Before: int a: 0; int b: 0; : bln]
+		ptr<u8> one: AsmNames.all:a.text;
+		ptr<u8> two: AsmNames.all:b.text;
+		int n: AsmNames.all:a.size;
+		if AsmNames.all:b.size < n
+			n is AsmNames.all:b.size;
+		;;
+		while int i: 0; i < n; i++;
+			if one:i is not two:i return one:i < two:i;
+		;;
+	[end: AsmNames.all:a.size < AsmNames.all:b.size]
+
+	[Sort: int list[];]
+		# (a heap: no more than n log n however they come)
+		int n: list.len;
+		while int start: n / 2 - 1; start >= 0; start--;
+			call Sink: list start n;
+		;;
+		while int stop: n - 1; stop > 0; stop--;
+			int one: list:0;
+			list:0 is list:stop;
+			list:stop is one;
+			call Sink: list 0 stop;
+		;;
+	[end]
+
+	[Sink: int list[]; int start: 0; int count: 0;]
+		int at_: start;
+		while at_ * 2 + 1 < count
+			int child: at_ * 2 + 1;
+			if child + 1 < count
+				if (Before: list:child list:(child + 1))
+					child++;
+				;;
+			;;
+			if not (Before: list:at_ list:child) return;
+			int one: list:at_;
+			list:at_ is list:child;
+			list:child is one;
+			at_ is child;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- the file
+
+	[U32: u32 value: 0;]
+		ptr<u32> at_: (bytes + p) as ptr<u32>;
+		at_:0 is value;
+		p is p + 4;
+	[end]
+
+	[U64: u64 value: 0;]
+		ptr<u64> at_: (bytes + p) as ptr<u64>;
+		at_:0 is value;
+		p is p + 8;
+	[end]
+
+	# a segment's or a section's name: 16 bytes
+	[Name16: ptr<u8> text: ''; ]
+		int i: 0;
+		while i < 16 and text:i is not 0
+			bytes:(p + i) is text:i;
+			i++;
+		;;
+		p is p + 16;
+	[end]
+
+	[Write: u32 oldest: 0;]
+		int count: AsmLines.sections.len;
+		int commands: 72 + 80 * count + 24 + 24 + 80;
+		int start: 32 + commands;
+		int lists: (start + stored as int + 7) & ~7;
+		# (from the first byte: the sections' end is brought to a multiple of 8 counted from their start)
+		lists is start + ((stored as int + 7) & ~7);
+		int names: lists + moves.len * 8;
+		int total: locals.len + given.len + wanted.len;
+		int text: names + total * 16;
+		if bytes is not 0
+			free bytes;
+		;;
+		size is text + texts.size;
+		bytes is new u8[size];
+		p is 0;
+		call U32: 0xFEEDFACF;
+		call U32: 0x0100000C;
+		call U32: 0;
+		call U32: 1;
+		call U32: 4;
+		call U32: commands as u32;
+		call U64: 0;
+		call U32: 0x19;
+		call U32: (72 + 80 * count) as u32;
+		call Name16: '';
+		call U64: 0;
+		call U64: whole;
+		call U64: start as u64;
+		call U64: stored;
+		call U32: 7;
+		call U32: 7;
+		call U32: count as u32;
+		call U32: 0;
+		while int k: 0; k < count; k++;
+			call Name16: AsmLines.sections:k.name;
+			call Name16: AsmLines.sections:k.segment;
+			call U64: AsmLines.sections:k.address;
+			call U64: AsmLines.sections:k.size as u64;
+			if AsmLines.sections:k.zero
+				call U32: 0;
+			;;
+			else
+				call U32: start as u32 + AsmLines.sections:k.address as u32;
+			;;
+			call U32: AsmLines.sections:k.align as u32;
+			if AsmLines.sections:k.moves is 0
+				call U32: 0;
+			;;
+			else
+				call U32: (lists + AsmLines.sections:k.first_move * 8) as u32;
+			;;
+			call U32: AsmLines.sections:k.moves as u32;
+			call U32: AsmLines.sections:k.flags;
+			call U32: 0;
+			call U64: 0;
+		;;
+		call U32: 0x32;
+		call U32: 24;
+		call U32: 1;
+		call U32: oldest;
+		call U32: 0;
+		call U32: 0;
+		call U32: 2;
+		call U32: 24;
+		call U32: names as u32;
+		call U32: total as u32;
+		call U32: text as u32;
+		call U32: texts.size as u32;
+		call U32: 0xB;
+		call U32: 80;
+		call U32: 0;
+		call U32: locals.len as u32;
+		call U32: locals.len as u32;
+		call U32: given.len as u32;
+		call U32: (locals.len + given.len) as u32;
+		call U32: wanted.len as u32;
+		while int k: 0; k < count; k++;
+			if AsmLines.sections:k.zero or AsmLines.sections:k.size is 0 continue;
+			call Mem.Copy: (bytes + start + AsmLines.sections:k.address as int) AsmLines.sections:k.bytes AsmLines.sections:k.size as u32;
+		;;
+		p is lists;
+		while int k: 0; k < moves.len; k++;
+			call U32: moves:k.at_;
+			if moves:k.name >= 0
+				call U32: moves:k.rest | 0x8000000 | AsmNames.all:(moves:k.name).number as u32;
+			;;
+			else
+				call U32: moves:k.rest;
+			;;
+		;;
+		while each k in locals
+			call Listed: k;
+		;;
+		while each k in given
+			call Listed: k;
+		;;
+		while each k in wanted
+			call Listed: k;
+		;;
+		call Mem.Copy: (bytes + text) texts.bytes texts.size as u32;
+	[end]
+
+	[Listed: int k: 0;]
+		u32 kind: 0;
+		u32 where: 0;
+		int section: AsmNames.all:k.section;
+		if section is AsmNames.NUMBER
+			kind is 2;
+		;;
+		elif section >= 0
+			kind is 14;
+			where is section as u32 + 1;
+		;;
+		if AsmNames.all:k.private_
+			kind is kind | 16;
+		;;
+		if AsmNames.all:k.global or section is AsmNames.NOWHERE
+			kind is kind | 1;
+		;;
+		u32 more: 0;
+		if AsmNames.all:k.weak
+			more is 0x80;
+			if section is AsmNames.NOWHERE
+				more is 0x40;
+			;;
+		;;
+		call U32: texts.places:(AsmNames.all:k.number) as u32;
+		call U32: kind | (where << 8) | (more << 16);
+		if section is AsmNames.NOWHERE
+			call U64: 0;
+		;;
+		else
+			call U64: (Address: k) as u64;
+		;;
+	[end]
+}

@@ -1,0 +1,1034 @@
+# Reading a line of ARM assembly, as Apple's clang does: an instruction's operands, and numbers worked out from others.
+# t is the text, which ends with a zero, and p is where in it.
+use assemble.names;
+use data.numbers;
+
+# what an instruction may be given
+enum.ArmPart
+{
+	NOTHING: 0
+	WORD                        # w0 to w30, and wzr (31)
+	LONG                        # x0 to x30, and xzr (31)
+	STACK                       # sp, or wsp (wide says which)
+	FLOAT                       # b0 h0 s0 d0 q0: its size is 0 to 4
+	VECTOR                      # v0.16b, v0.s[1], or v0 alone where the instruction's name says the rest (add.16b)
+	VECTORS                     # { v0.16b, v1.16b }, and [1] after it
+	NUMBER                      # #5, name, name + 5, name@PAGE
+	REAL                        # #1.5
+	MOVED                       # lsl #3, uxtw, uxtw #2, msl #8
+	MEMORY                      # [x0], [x0, #8]!, [x0, x1, lsl #3]
+	NAME                        # a word: a condition, a barrier, or a label
+}
+
+# what a number is the address of, or how much of it is wanted
+enum.AsmHow
+{
+	WHOLE: 0
+	PAGE                        # @PAGE: the 4 KB page it's in, from the instruction's own
+	OFFSET                      # @PAGEOFF: how far into its page
+	GOT_PAGE                    # @GOTPAGE and @GOTPAGEOFF: the same, of where its address is kept
+	GOT_OFFSET
+	THREAD_PAGE                 # @TLVPPAGE and @TLVPPAGEOFF: of a thread's own variable
+	THREAD_OFFSET
+	GOT                         # @GOT
+}
+
+# a number: value, plus where one name is, less where another is
+struct.AsmSum
+{
+	i64 value;
+	int plus;                       # a name, or -1
+	int minus;
+	AsmHow how;
+}
+
+struct.ArmGiven
+{
+	ArmPart kind;
+	int reg;
+	bln wide;                       # x and not w: STACK's, and a MEMORY's index
+	int shape;                      # a VECTOR's (ArmRead's below), or a FLOAT's size
+	int lane;                       # the [1] after it, or -1
+	int count;                      # VECTORS: how many
+	int gap;                        # and from each to the next (1)
+	AsmSum number;                  # NUMBER's, MOVED's, a MEMORY's offset
+	f64 real;
+	bln said;                       # MOVED, and a MEMORY's register or index: a number is written after it
+	int moved;                      # how it's moved: ArmRead.LSL and the rest, and UXTB + 0 to 7
+	bln first;                      # MEMORY: ! after it, so the register is moved before
+	int index;                      # its second register, or -1
+	int start;                      # where it's written
+	int stop;
+}
+
+phi.ArmRead:Library
+{
+	# a vector's shape: how many numbers of what size
+	const int BARE: 0;              # it isn't said
+	const int SHAPE: 16;            # and 8 for the whole register (16b, not 8b), and 0 to 4 for b h s d q
+	const int ONE: 32;              # one of its numbers (v0.s[1]): and 0 to 3 for b h s d
+	const int TWO_HALVES: 48;       # .2h
+	const int FOUR_BYTES: 49;       # .4b
+
+	const int LSL: 0;
+	const int LSR: 1;
+	const int ASR: 2;
+	const int ROR: 3;
+	const int MSL: 4;
+	const int UXTB: 8;
+
+	const int LETTER: 1;            # what a character can be: a name's first
+	const int GOES_ON: 2;           # a later one
+	const int DIGIT: 4;
+
+	u8 kinds[256];
+	ptr<u8> t: 0;
+	int p: 0;
+	ptr<u8> why: 0;                 # what's wrong with the line, or 0
+	ArmGiven given[8];
+	int count: 0;
+	int last_ones[1000];            # 1: to 999: and the name each stands for behind here
+	int next_ones[1000];            # and ahead, or -1
+
+	[Start: ptr<u8> text: 0;]
+		if kinds:97 is 0                  # ('a')
+			while int c: 0; c < 256; c++;
+				int k: 0;
+				if (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c is '_' or c is '.' or c is '$'
+					k is LETTER | GOES_ON;
+				;;
+				if c >= '0' and c <= '9'
+					k is GOES_ON | DIGIT;
+				;;
+				kinds:c is k as u8;
+			;;
+		;;
+		t is text;
+		p is 0;
+		why is 0;
+		while int i: 0; i < last_ones.len; i++;
+			last_ones:i is -1;
+			next_ones:i is -1;
+		;;
+	[end]
+
+	[Wrong: ptr<u8> what: 0;]
+		if why is 0
+			why is what;
+		;;
+	[end]
+
+	[Skip]
+		while t:p is ' ' or t:p is '\t' or t:p is '\r'
+			p++;
+		;;
+	[end]
+
+	# past the comments and blanks at p, to the line's end or what's next
+	[SkipAll]
+		call Skip;
+		while t:p is '/' and t:(p + 1) is '*'
+			p++ 2;
+			while t:p is not 0 and not (t:p is '*' and t:(p + 1) is '/')
+				p++;
+			;;
+			if t:p is not 0
+				p++ 2;
+			;;
+			call Skip;
+		;;
+	[end]
+
+	# at the end of what the line says: a comment is after it, or nothing
+	[AtEnd: : bln]
+		call SkipAll;
+		u8 c: t:p;
+	[end: c is '\n' or c is 0 or c is ';' or (c is '/' and t:(p + 1) is '/')]
+
+	[NameEnd: int from: 0; : int]
+		ptr<u8> s: t;
+		int i: from;
+		while (kinds:(s:i) & GOES_ON) is not 0
+			i++;
+		;;
+	[end: i]
+
+	# whether the letters from start up to stop are word's, small or capital
+	[Reads: int start: 0; int stop: 0; ptr<u8> word: ''; : bln]
+		int i: 0;
+		while start + i < stop
+			u8 c: t:(start + i);
+			if c >= 'A' and c <= 'Z'
+				c is (c + 32) as u8;
+			;;
+			if word:i is not c return false;
+			i++;
+		;;
+	[end: word:i is 0]
+
+	[Small: int c: 0; : int]
+		if c >= 'A' and c <= 'Z' return c + 32;
+	[end: c]
+
+	# ---------------------------------------------------------------- numbers
+
+	# past a #, and the number after it
+	[NumberAt: AsmSum of;]
+		call Skip;
+		if t:p is '#'
+			p++;
+		;;
+		ptr<u8> s: t;
+		int i: p;
+		# (nearly all of them: a few digits and nothing more)
+		u32 c: s:i;
+		if c >= '1' and c <= '9'
+			i64 n: 0;
+			while (kinds:(s:i) & DIGIT) is not 0
+				n is n * 10 + s:i - '0';
+				i++;
+			;;
+			c is s:i;
+			if (c is ']' or c is '\n' or c is ',') and i - p < 18
+				of.value is n;
+				of.plus is -1;
+				of.minus is -1;
+				of.how is AsmHow.WHOLE;
+				p is i;
+				return;
+			;;
+		;;
+		call Sum: of 1;
+		if t:p is '@' and of.plus >= 0 and of.how is AsmHow.WHOLE
+			call HowAt: of;
+		;;
+	[end]
+
+	# how tightly what's at p holds the numbers beside it (0: it isn't an operator), and how long it is
+	[Holds: ptr<int> length: 0; : int]
+		u8 c: t:p;
+		u8 d: t:(p + 1);
+		length:0 is 1;
+		if c is '*' or c is '%' return 6;
+		if c is '/'
+			if d is '/' return 0;
+			return 6;
+		;;
+		if c is '+' or c is '-' return 5;
+		if (c is '<' and d is '<') or (c is '>' and d is '>')
+			length:0 is 2;
+			return 4;
+		;;
+		if (c is '=' and d is '=') or (c is '!' and d is '=') or (c is '<' and d is '>') or (c is '<' and d is '=') or (c is '>' and d is '=')
+			length:0 is 2;
+			return 3;
+		;;
+		if c is '<' or c is '>' return 3;
+		if (c is '&' and d is '&') or (c is '|' and d is '|')
+			length:0 is 2;
+			return 1;
+		;;
+		if c is '|' or c is '^' or c is '&' return 2;
+	[end: 0]
+
+	[Sum: AsmSum of; int level: 0;]
+		call One: of;
+		while true
+			call Skip;
+			int length: 0;
+			int holds: (Holds: addr length);
+			if holds is 0 or holds < level return;
+			u8 c: t:p;
+			u8 d: t:(p + 1);
+			p++ length;
+			AsmSum other;
+			call Sum: other (holds + 1);
+			if why is not 0 return;
+			if c is '+'
+				if (of.plus >= 0 and other.plus >= 0) or (of.minus >= 0 and other.minus >= 0)
+					call Wrong: 'more than one name added';
+				;;
+				of.value++ other.value;
+				if other.plus >= 0
+					of.plus is other.plus;
+				;;
+				if other.minus >= 0
+					of.minus is other.minus;
+				;;
+				call Settle: of;
+				continue;
+			;;
+			if c is '-'
+				of.value is of.value - other.value;
+				if (of.minus >= 0 and other.plus >= 0) or (of.plus >= 0 and other.minus >= 0)
+					call Wrong: 'more than one name taken away';
+				;;
+				if other.plus >= 0
+					of.minus is other.plus;
+				;;
+				if other.minus >= 0
+					of.plus is other.minus;
+				;;
+				call Settle: of;
+				continue;
+			;;
+			if of.plus >= 0 or of.minus >= 0 or other.plus >= 0 or other.minus >= 0
+				call Wrong: 'only + and - work with a name that isn\'t a number yet';
+				return;
+			;;
+			i64 a: of.value;
+			i64 b: other.value;
+			i64 made_: 0;
+			if c is '*'
+				made_ is a * b;
+			;;
+			elif (c is '/' or c is '%') and b is 0
+				call Wrong: 'a number divided by zero';
+			;;
+			elif c is '/'
+				made_ is a / b;
+			;;
+			elif c is '%'
+				made_ is a % b;
+			;;
+			elif c is '<' and d is '<'
+				if b >= 0 and b < 64
+					made_ is a << (b as int);
+				;;
+			;;
+			elif c is '>' and d is '>'
+				if b >= 0 and b < 64
+					made_ is a >> (b as int);
+				;;
+			;;
+			elif c is '&' and d is '&'
+				made_ is (Yes: (a is not 0 and b is not 0) 1);
+			;;
+			elif c is '|' and d is '|'
+				made_ is (Yes: (a is not 0 or b is not 0) 1);
+			;;
+			elif c is '&'
+				made_ is a & b;
+			;;
+			elif c is '|'
+				made_ is a | b;
+			;;
+			elif c is '^'
+				made_ is a ^ b;
+			;;
+			# (a comparison that's so is -1, all its bits)
+			elif c is '='
+				made_ is (Yes: (a is b) (-1));
+			;;
+			elif c is '!' or (c is '<' and d is '>')
+				made_ is (Yes: (a is not b) (-1));
+			;;
+			elif c is '<' and d is '='
+				made_ is (Yes: (a <= b) (-1));
+			;;
+			elif c is '<'
+				made_ is (Yes: (a < b) (-1));
+			;;
+			elif d is '='
+				made_ is (Yes: (a >= b) (-1));
+			;;
+			else
+				made_ is (Yes: (a > b) (-1));
+			;;
+			of.value is made_;
+		;;
+	[end]
+
+	[Yes: bln so: false; int then: 1; : int]
+		if so return then;
+	[end: 0]
+
+	# two places in one section, both met already: how far apart they are is a number from here on
+	[Settle: AsmSum of;]
+		if of.plus < 0 or of.minus < 0 return;
+		if of.plus is of.minus
+			of.plus is -1;
+			of.minus is -1;
+			return;
+		;;
+		int section: AsmNames.all:(of.plus).section;
+		if section < 0 or section is not AsmNames.all:(of.minus).section or AsmNames.all:(of.plus).before is not AsmNames.all:(of.minus).before return;
+		of.value is of.value + AsmNames.all:(of.plus).value - AsmNames.all:(of.minus).value;
+		of.plus is -1;
+		of.minus is -1;
+	[end]
+
+	# a number, a name, or one with a sign or in parentheses
+	[One: AsmSum of;]
+		call Skip;
+		of.value is 0;
+		of.plus is -1;
+		of.minus is -1;
+		of.how is AsmHow.WHOLE;
+		u8 c: t:p;
+		if (kinds:c & DIGIT) is not 0
+			call Digits: of;
+			return;
+		;;
+		if c is '-' or c is '~' or c is '!' or c is '+'
+			p++;
+			call One: of;
+			if c is '+' return;
+			if of.plus >= 0 or of.minus >= 0
+				if c is not '-'
+					call Wrong: 'only + and - work with a name that isn\'t a number yet';
+					return;
+				;;
+				int was: of.plus;
+				of.plus is of.minus;
+				of.minus is was;
+			;;
+			if c is '-'
+				of.value is 0 - of.value;
+			;;
+			elif c is '~'
+				of.value is ~of.value;
+			;;
+			else
+				of.value is (Yes: (of.value is 0) 1);
+			;;
+			return;
+		;;
+		if c is '('
+			p++;
+			call Sum: of 1;
+			call Skip;
+			if t:p is not ')'
+				call Wrong: 'a ( without its )';
+				return;
+			;;
+			p++;
+			return;
+		;;
+		if c is '\''
+			p++;
+			of.value is (Character);
+			if t:p is '\''
+				p++;
+			;;
+			return;
+		;;
+		int start: p;
+		int stop: 0;
+		if c is '"'
+			start++;
+			stop is start;
+			while t:stop is not '"' and t:stop is not 0 and t:stop is not '\n'
+				stop++;
+			;;
+			p is stop + 1;
+		;;
+		elif (kinds:c & LETTER) is not 0
+			stop is (NameEnd: p);
+			p is stop;
+		;;
+		else
+			call Wrong: 'a number or a name is missing';
+			return;
+		;;
+		if stop - start is 1 and t:start is '.'
+			of.plus is (AsmNames.Unnamed);
+			here_wanted is of.plus;
+			return;
+		;;
+		call NameIn: of start stop;
+	[end]
+
+	int here_wanted: -1;            # . is where the line starts: whoever reads it puts this name there
+
+	# the name from start up to stop, and @PAGE or the like after it
+	[NameIn: AsmSum of; int start: 0; int stop: 0;]
+		int name: (AsmNames.Of: (t + start) (stop - start));
+		of.value is 0;
+		of.plus is name;
+		of.minus is -1;
+		of.how is AsmHow.WHOLE;
+		if AsmNames.all:name.section is AsmNames.NUMBER
+			of.value is AsmNames.all:name.value;
+			of.plus is -1;
+			return;
+		;;
+		if t:p is '@'
+			call HowAt: of;
+		;;
+	[end]
+
+	[HowAt: AsmSum of;]
+		int from: p + 1;
+		p is (NameEnd: from);
+		str names: 'page' 'pageoff' 'gotpage' 'gotpageoff' 'tlvppage' 'tlvppageoff' 'got';
+		while int k: 0; k < names.len; k++;
+			if (Reads: from p names:k)
+				of.how is (k + 1) as AsmHow;
+				return;
+			;;
+		;;
+		call Wrong: 'what\'s after the @ isn\'t PAGE, PAGEOFF, GOTPAGE or GOTPAGEOFF';
+	[end]
+
+	# digits: a number, or 1b and 1f, the 1: behind and ahead
+	[Digits: AsmSum of;]
+		ptr<u8> s: t;
+		int i: p;
+		int i0: p;
+		u64 n: 0;
+		u8 c: s:i;
+		u8 d: (s:(i + 1) | 32) as u8;
+		if c is '0' and d is 'x'
+			i++ 2;
+			while true
+				int digit: (Hex: s:i);
+				if digit < 0 break;
+				n is (n << 4) | digit as u64;
+				i++;
+			;;
+			p is i;
+			of.value is n as i64;
+			return;
+		;;
+		if c is '0' and d is 'b' and (s:(i + 2) is '0' or s:(i + 2) is '1')
+			i++ 2;
+			while s:i is '0' or s:i is '1'
+				n is n * 2 + s:i - '0';
+				i++;
+			;;
+			p is i;
+			of.value is n as i64;
+			return;
+		;;
+		int base: 10;
+		if c is '0'
+			base is 8;
+		;;
+		while (kinds:(s:i) & DIGIT) is not 0
+			n is n * base as u64 + s:i - '0';
+			i++;
+		;;
+		p is i;
+		d is s:i;
+		if (d is 'b' or d is 'f') and (kinds:(s:(i + 1)) & GOES_ON) is 0
+			int which: (Counted: s + i0);
+			if which >= 0
+				call Near: of which (d is 'f');
+				return;
+			;;
+		;;
+		of.value is n as i64;
+	[end]
+
+	# the number at text, if a label can be that; or -1
+	[Counted: ptr<u8> text: 0; : int]
+		int n: 0;
+		int i: 0;
+		while (kinds:(text:i) & DIGIT) is not 0
+			n is n * 10 + text:i - '0';
+			if n >= last_ones.len return -1;
+			i++;
+		;;
+	[end: n]
+
+	[Near: AsmSum of; int which: 0; bln ahead: false;]
+		p++;
+		if ahead
+			if next_ones:which < 0
+				next_ones:which is (AsmNames.Unnamed);
+			;;
+			of.plus is next_ones:which;
+		;;
+		else
+			if last_ones:which < 0
+				call Wrong: 'there\'s no such number\'s label behind here';
+				return;
+			;;
+			of.plus is last_ones:which;
+		;;
+		if t:p is '@'
+			call HowAt: of;
+		;;
+	[end]
+
+	[Hex: u8 c: 0; : int]
+		if c >= '0' and c <= '9' return c - '0';
+		int small: c | 32;
+		if small >= 'a' and small <= 'f' return small - 'a' + 10;
+	[end: -1]
+
+	# a character of a text, or what \ and the ones after it stand for
+	[Character: : int]
+		u8 c: t:p;
+		p++;
+		if c is not '\\' return c;
+		c is t:p;
+		p++;
+		if c is 'n' return 10;
+		if c is 't' return 9;
+		if c is 'r' return 13;
+		if c is 'b' return 8;
+		if c is 'f' return 12;
+		if c is 'x' or c is 'X'
+			int n: 0;
+			while (Hex: t:p) >= 0
+				n is n * 16 + (Hex: t:p);
+				p++;
+			;;
+			return n & 255;
+		;;
+		if c >= '0' and c <= '7'
+			int n: c - '0';
+			int more: 2;
+			while more > 0 and t:p >= '0' and t:p <= '7'
+				n is n * 8 + t:p - '0';
+				p++;
+				more--;
+			;;
+			return n & 255;
+		;;
+	[end: c]
+
+	# ---------------------------------------------------------------- operands
+
+	# what the instruction is given: everything to the line's end
+	[Operands]
+		count is 0;
+		if (AtEnd) return;
+		while true
+			if count is 8
+				call Wrong: 'too many operands';
+				return;
+			;;
+			call Operand;
+			if why is not 0 return;
+			given:(count - 1).stop is p;
+			if (AtEnd) return;
+			if t:p is not ','
+				call Wrong: 'a , is missing between two operands, or there\'s something after the last';
+				return;
+			;;
+			p++;
+		;;
+	[end]
+
+	# the register the name from start up to stop is, into at_; or false
+	[Register: int at_: 0; int start: 0; int stop: 0; : bln]
+		int size: stop - start;
+		if size < 2 or size > 3 return false;
+		u32 a: t:start | 32;
+		u32 b: t:(start + 1);
+		if b >= '0' and b <= '9'
+			int n: (b - '0') as int;
+			if size is 3
+				u32 c: t:(start + 2);
+				if c < '0' or c > '9' or n is 0 return false;
+				n is n * 10 + (c - '0') as int;
+				if n > 31 return false;
+			;;
+			if a is 'x' or a is 'w'
+				given:at_.kind is ArmPart.WORD;
+				if a is 'x'
+					given:at_.kind is ArmPart.LONG;
+				;;
+				given:at_.reg is n;
+				return true;
+			;;
+			int kind: 0;
+			if a is 'b'
+				kind is 1;
+			;;
+			elif a is 'h'
+				kind is 2;
+			;;
+			elif a is 's'
+				kind is 3;
+			;;
+			elif a is 'd'
+				kind is 4;
+			;;
+			elif a is 'q'
+				kind is 5;
+			;;
+			if kind is 0 return false;
+			given:at_.kind is ArmPart.FLOAT;
+			given:at_.shape is kind - 1;
+			given:at_.reg is n;
+			return true;
+		;;
+		if (Reads: start stop 'sp') or (Reads: start stop 'wsp')
+			given:at_.kind is ArmPart.STACK;
+			given:at_.reg is 31;
+			given:at_.wide is (size is 2);
+			return true;
+		;;
+		if (Reads: start stop 'xzr') or (Reads: start stop 'fp') or (Reads: start stop 'lr')
+			given:at_.kind is ArmPart.LONG;
+			given:at_.reg is 31;
+			if a is 'f'
+				given:at_.reg is 29;
+			;;
+			elif a is 'l'
+				given:at_.reg is 30;
+			;;
+			return true;
+		;;
+		if (Reads: start stop 'wzr')
+			given:at_.kind is ArmPart.WORD;
+			given:at_.reg is 31;
+			return true;
+		;;
+	[end: false]
+
+	# v0 to v31 at p, with .16b or the like after it; or false, and p is where it was
+	[Vector: int at_: 0; : bln]
+		if (t:p | 32) is not 'v' or (kinds:(t:(p + 1)) & DIGIT) is 0 return false;
+		int i: p + 1;
+		int n: 0;
+		while (kinds:(t:i) & DIGIT) is not 0 and i < p + 4
+			n is n * 10 + t:i - '0';
+			i++;
+		;;
+		if n > 31 return false;
+		int shape: BARE;
+		if t:i is '.'
+			int stop: (NameEnd: i + 1);
+			shape is (Shape: (i + 1) stop);
+			if shape < 0 return false;
+			i is stop;
+		;;
+		elif (kinds:(t:i) & GOES_ON) is not 0
+			return false;
+		;;
+		given:at_.reg is n;
+		given:at_.shape is shape;
+		p is i;
+	[end: true]
+
+	# 16b, or s: a shape's number; or -1
+	[Shape: int start: 0; int stop: 0; : int]
+		int i: start;
+		int n: 0;
+		while (kinds:(t:i) & DIGIT) is not 0
+			n is n * 10 + t:i - '0';
+			i++;
+		;;
+		if stop is not i + 1 return -1;
+		int size: 0;
+		u8 c: (t:i | 32) as u8;
+		if c is 'h'
+			size is 1;
+		;;
+		elif c is 's'
+			size is 2;
+		;;
+		elif c is 'd'
+			size is 3;
+		;;
+		elif c is 'q'
+			size is 4;
+		;;
+		elif c is not 'b'
+			return -1;
+		;;
+		if i is start and size < 4 return ONE + size;
+		if n << size is 16 return SHAPE + 8 + size;
+		if n << size is 8 return SHAPE + size;
+		if n is 2 and size is 1 return TWO_HALVES;
+		if n is 4 and size is 0 return FOUR_BYTES;
+	[end: -1]
+
+	# [1] after a vector, or -1
+	[Lane: : int]
+		if t:p is not '[' return -1;
+		p++;
+		AsmSum which;
+		call NumberAt: which;
+		call Skip;
+		if t:p is not ']' or which.plus >= 0 or which.value < 0 or which.value > 15
+			call Wrong: 'which of a vector\'s numbers isn\'t a number from 0 to 15 in [ ]';
+			return -1;
+		;;
+		p++;
+	[end: which.value as int]
+
+	[Operand]
+		call SkipAll;
+		int at_: count;
+		count++;
+		given:at_.kind is ArmPart.NOTHING;
+		given:at_.lane is -1;
+		given:at_.start is p;
+		u8 c: t:p;
+		if c is '#'
+			if (Real: at_) return;
+			given:at_.kind is ArmPart.NUMBER;
+			call NumberAt: given:at_.number;
+			return;
+		;;
+		if c is '['
+			call Memory: at_;
+			return;
+		;;
+		if c is '{'
+			call Vectors: at_;
+			return;
+		;;
+		if (kinds:c & LETTER) is 0
+			given:at_.kind is ArmPart.NUMBER;
+			if (kinds:c & DIGIT) is not 0
+				if (Real: at_) return;
+			;;
+			call NumberAt: given:at_.number;
+			return;
+		;;
+		int stop: (NameEnd: p);
+		if (Register: at_ p stop)
+			p is stop;
+			return;
+		;;
+		if (Vector: at_)
+			given:at_.kind is ArmPart.VECTOR;
+			given:at_.lane is (Lane);
+			return;
+		;;
+		if (Moved: at_ p stop) return;
+		# (a word alone: what it is, the instruction knows)
+		int after: stop;
+		while t:after is ' ' or t:after is '\t'
+			after++;
+		;;
+		u8 d: t:after;
+		if d is ',' or d is '\n' or d is 0 or d is ';' or (d is '/' and t:(after + 1) is '/')
+			given:at_.kind is ArmPart.NAME;
+			given:at_.start is p;
+			p is stop;
+			return;
+		;;
+		given:at_.kind is ArmPart.NUMBER;
+		call NumberAt: given:at_.number;
+	[end]
+
+	# lsl #3, uxtw: whether the word is one, and its number if it has one
+	[Moved: int at_: 0; int start: 0; int stop: 0; : bln]
+		if stop - start is not 3 and stop - start is not 4 return false;
+		int how: (MovedHow: start stop);
+		if how < 0 return false;
+		given:at_.kind is ArmPart.MOVED;
+		given:at_.moved is how;
+		given:at_.said is false;
+		given:at_.number.value is 0;
+		given:at_.number.plus is -1;
+		p is stop;
+		call Skip;
+		if t:p is '#' or (kinds:(t:p) & DIGIT) is not 0
+			given:at_.said is true;
+			call NumberAt: given:at_.number;
+		;;
+	[end: true]
+
+	[MovedHow: int start: 0; int stop: 0; : int]
+		str names: 'lsl' 'lsr' 'asr' 'ror' 'msl' '' '' '' 'uxtb' 'uxth' 'uxtw' 'uxtx' 'sxtb' 'sxth' 'sxtw' 'sxtx';
+		while int k: 0; k < names.len; k++;
+			if (Reads: start stop names:k) return k;
+		;;
+	[end: -1]
+
+	# #1.5: a number with a point or an e in it, which isn't hexadecimal
+	[Real: int at_: 0; : bln]
+		int i: p;
+		if t:i is '#'
+			i++;
+		;;
+		while t:i is ' '
+			i++;
+		;;
+		int start: i;
+		if t:i is '-' or t:i is '+'
+			i++;
+		;;
+		if (kinds:(t:i) & DIGIT) is 0 return false;
+		while (kinds:(t:i) & DIGIT) is not 0
+			i++;
+		;;
+		if t:i is not '.' and not ((t:i | 32) is 'e' and (Exponent: i)) return false;
+		i is (RealEnd: start);
+		given:at_.kind is ArmPart.REAL;
+		given:at_.real is (RealIn: start i);
+		p is i;
+	[end: true]
+
+	[Exponent: int i: 0; : bln]
+		if t:(i + 1) is '-' or t:(i + 1) is '+'
+			i++;
+		;;
+	[end: (kinds:(t:(i + 1)) & DIGIT) is not 0]
+
+	[RealEnd: int start: 0; : int]
+		int i: start;
+		if t:i is '-' or t:i is '+'
+			i++;
+		;;
+		while (kinds:(t:i) & DIGIT) is not 0
+			i++;
+		;;
+		if t:i is '.'
+			i++;
+			while (kinds:(t:i) & DIGIT) is not 0
+				i++;
+			;;
+		;;
+		if (t:i | 32) is 'e'
+			if (Exponent: i)
+				i++ 2;
+				while (kinds:(t:i) & DIGIT) is not 0
+					i++;
+				;;
+			;;
+		;;
+	[end: i]
+
+	[RealIn: int start: 0; int stop: 0; : f64]
+		str text: '';
+		while int i: start; i < stop; i++;
+			if t:i is not '+' or i > start
+				text++ t:i as chr;
+			;;
+		;;
+		f64 value: 0.0;
+		call Numbers.F64: text addr value;
+	[end: value]
+
+	[Memory: int at_: 0;]
+		p++;
+		call Skip;
+		given:at_.number.value is 0;
+		given:at_.number.plus is -1;
+		given:at_.number.minus is -1;
+		given:at_.number.how is AsmHow.WHOLE;
+		given:at_.index is -1;
+		given:at_.first is false;
+		given:at_.said is false;
+		given:at_.moved is LSL;
+		int stop: (NameEnd: p);
+		if not (Register: at_ p stop)
+			call Wrong: 'memory\'s [ isn\'t followed by a register';
+			return;
+		;;
+		if not (given:at_.kind is ArmPart.LONG and given:at_.reg is not 31) and not (given:at_.kind is ArmPart.STACK and given:at_.wide)
+			call Wrong: 'memory is reached through an x register or sp';
+			return;
+		;;
+		p is stop;
+		call Skip;
+		if t:p is ','
+			p++;
+			call Skip;
+			stop is (NameEnd: p);
+			int base: given:at_.reg;
+			if stop > p and (Register: at_ p stop)
+				given:at_.index is given:at_.reg;
+				given:at_.wide is (given:at_.kind is ArmPart.LONG);
+				if given:at_.kind is not ArmPart.LONG and given:at_.kind is not ArmPart.WORD
+					call Wrong: 'the register added to an address is an x or a w one';
+					return;
+				;;
+				p is stop;
+				call Skip;
+				if t:p is ','
+					p++;
+					call Skip;
+					stop is (NameEnd: p);
+					int how: (MovedHow: p stop);
+					if how < 0
+						call Wrong: 'after the register added to an address goes lsl, uxtw, sxtw or sxtx';
+						return;
+					;;
+					given:at_.moved is how;
+					p is stop;
+					call Skip;
+					if t:p is not ']'
+						given:at_.said is true;
+						call NumberAt: given:at_.number;
+					;;
+					elif how is LSL
+						call Wrong: 'lsl is without how far';
+					;;
+				;;
+			;;
+			else
+				given:at_.said is true;
+				call NumberAt: given:at_.number;
+			;;
+			given:at_.reg is base;
+		;;
+		given:at_.kind is ArmPart.MEMORY;
+		call Skip;
+		if t:p is not ']'
+			call Wrong: 'memory\'s [ is without its ]';
+			return;
+		;;
+		p++;
+		call Skip;
+		if t:p is '!'
+			p++;
+			given:at_.first is true;
+		;;
+	[end]
+
+	# { v0.16b, v1.16b }[1], or { v0.16b - v3.16b }
+	[Vectors: int at_: 0;]
+		p++;
+		call Skip;
+		if not (Vector: at_)
+			call Wrong: 'a list of vectors starts with one (v0.16b)';
+			return;
+		;;
+		int first: given:at_.reg;
+		int shape: given:at_.shape;
+		int before: first;
+		int many: 1;
+		int gap: 1;
+		call Skip;
+		if t:p is '-'
+			p++;
+			call Skip;
+			if not (Vector: at_)
+				call Wrong: 'a list of vectors ends with one (v0.16b - v3.16b)';
+				return;
+			;;
+			many is ((given:at_.reg - first) & 31) + 1;
+			call Skip;
+		;;
+		while t:p is ','
+			p++;
+			call Skip;
+			if not (Vector: at_)
+				call Wrong: 'a list of vectors has only vectors in it';
+				return;
+			;;
+			if many is 1
+				gap is (given:at_.reg - before) & 31;
+			;;
+			if given:at_.shape is not shape or ((given:at_.reg - before) & 31) is not gap or gap > 2
+				call Wrong: 'a list\'s vectors are of one shape, and one after the other';
+				return;
+			;;
+			before is given:at_.reg;
+			many++;
+			call Skip;
+		;;
+		if t:p is not '}' or many > 4
+			call Wrong: 'a list of vectors is without its }, or has more than four';
+			return;
+		;;
+		p++;
+		given:at_.kind is ArmPart.VECTORS;
+		given:at_.reg is first;
+		given:at_.shape is shape;
+		given:at_.count is many;
+		given:at_.gap is gap;
+		given:at_.lane is (Lane);
+	[end]
+}

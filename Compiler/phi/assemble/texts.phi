@@ -1,0 +1,144 @@
+# The text of an object file's names: each ended by a zero, and one that's the end of another (_Add in _Buffer_Add) kept in
+# that. In the order Apple's tools have them: by their last letters, and the longer first.
+use assemble.names;
+
+struct.AsmText
+{
+	u64 key;                        # its last 8 letters, the last one highest
+	int name;
+}
+
+struct.AsmTexts
+{
+	AsmText all[];
+	ptr<u8> bytes;
+	int size;
+	ptr<int> places;                # where each starts, by its number in the list
+
+	[Clear]
+		all.len is 0;
+		if bytes is not 0
+			free bytes;
+			bytes is 0;
+		;;
+		if places is not 0
+			free places;
+			places is 0;
+		;;
+		size is 0;
+	[end]
+
+	[Add: ptr<u8> text: 0; int length: 0; int name: 0;]
+		AsmText one;
+		one.name is name;
+		u64 key: 0;
+		int i: 0;
+		while i < 8
+			key is key << 8;
+			if i < length
+				key is key | text:(length - 1 - i) as u64;
+			;;
+			i++;
+		;;
+		one.key is key;
+		all++ one;
+		size++ length + 1;
+	[end]
+
+	# whether a goes before b
+	[First: u64 a: 0; int one: 0; u64 b: 0; int two: 0; : bln]
+		if a is not b return a > b;
+		ptr<u8> its: AsmNames.all:one.text;
+		ptr<u8> other: AsmNames.all:two.text;
+		int i: AsmNames.all:one.size - 9;
+		int j: AsmNames.all:two.size - 9;
+		while i >= 0 and j >= 0
+			if its:i is not other:j return its:i > other:j;
+			i--;
+			j--;
+		;;
+	[end: i > j]
+
+	# their order, and where each is. (AsmNames has their numbers.)
+	[Settle]
+		int n: all.len;
+		ptr<AsmText> from: new AsmText[n + 1];
+		ptr<AsmText> to: new AsmText[n + 1];
+		while int i: 0; i < n; i++;
+			from:i.key is all:i.key;
+			from:i.name is all:i.name;
+		;;
+		int run: 1;
+		while run < n
+			int start: 0;
+			while start < n
+				int middle: start + run;
+				if middle > n
+					middle is n;
+				;;
+				int stop: middle + run;
+				if stop > n
+					stop is n;
+				;;
+				int a: start;
+				int b: middle;
+				int k: start;
+				while k < stop
+					bln first: a < middle;
+					if first and b < stop
+						first is not (First: from:b.key from:b.name from:a.key from:a.name);
+					;;
+					if first
+						to:k.key is from:a.key;
+						to:k.name is from:a.name;
+						a++;
+					;;
+					else
+						to:k.key is from:b.key;
+						to:k.name is from:b.name;
+						b++;
+					;;
+					k++;
+				;;
+				start is stop;
+			;;
+			ptr<AsmText> other: from;
+			from is to;
+			to is other;
+			run is run * 2;
+		;;
+		bytes is new u8[size + 16];
+		places is new int[n + 1];
+		size is 1;
+		int before: -1;
+		while int i: 0; i < n; i++;
+			int name: from:i.name;
+			ptr<u8> text: AsmNames.all:name.text;
+			int length: AsmNames.all:name.size;
+			if before >= 0
+				if (IsEnd: text length before)
+					places:(AsmNames.all:name.number) is size - length - 1;
+					continue;
+				;;
+			;;
+			places:(AsmNames.all:name.number) is size;
+			while int j: 0; j < length; j++;
+				bytes:(size + j) is text:j;
+			;;
+			size++ length + 1;
+			before is name;
+		;;
+		size is (size + 7) & ~7;
+		free from;
+		free to;
+	[end]
+
+	[IsEnd: ptr<u8> text: 0; int length: 0; int of: 0; : bln]
+		int more: AsmNames.all:of.size - length;
+		if more < 0 return false;
+		ptr<u8> its: AsmNames.all:of.text;
+		while int i: 0; i < length; i++;
+			if its:(more + i) is not text:i return false;
+		;;
+	[end: true]
+}
