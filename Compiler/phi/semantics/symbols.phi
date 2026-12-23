@@ -1,0 +1,303 @@
+# What names stand for once a program is bound (Compiler/Phi.Compiler/Semantics/Symbols.cs).
+use words;
+use source;
+use syntax.tree;
+use semantics.types;
+
+enum.UnitKind
+{
+	BOOT                        # the 512-byte boot sector at 0x7C00 (16-bit)
+	OS                          # the OS classes, loaded right after it at 0x7E00 (16-bit)
+	KERNEL                      # the Kernel classes: a 32-bit protected-mode kernel at 0x10000
+	PROGRAM                     # the Program classes: a program run by a kernel, or by another system
+}
+
+# What a name stands for.
+interface.Symbol
+{
+	[SymbolName: : Word]
+}
+
+# What a call calls: a method, a built-in, an assembly block, a system call, an outside library's
+# function, a vec's own method, or the method a variable holds the address of.
+interface.Callee
+{
+	[CalleeName: : Word]        # NONE for one with no name of its own
+}
+
+# What a variable holding an object does with it.
+enum.Ownership
+{
+	NONE                        # not an object
+	OWNED                       # new T x: PHI allocates it, and frees it when x goes away
+	AT_                         # new T x at address: memory that's there already; never allocated or freed
+	BORROWED                    # a struct parameter: the caller's object, for the length of the call
+}
+
+# A value known when the program is built, which goes in its data: a number, or a text.
+struct.StaticValue
+{
+	i64 number;
+	bln is_text;
+	Word text;
+}
+
+struct.VariableSymbol has Symbol
+{
+	Word name;
+	ptr<PhiType> type;
+	Word label;                 # its storage's, in the assembly
+	ref VarDecl decl;
+	UnitKind unit;
+	bln is_parameter;
+	Ownership ownership;
+	bln is_local;               # declared in a method (as a parameter or in its body)
+	int capacity;               # for a str (and each element of a str array): bytes of storage, with its zero
+
+	# A str declared without a size, in a 32-bit kernel or a program: its text is on the heap and grows as
+	# it's written, up to capacity - 1 characters. Its own storage is the text's address (0 until
+	# something is written) and its room. A class variable's constant text starts in the program's data
+	# instead; the top bit of its room says so, so it's never freed.
+	bln grows;
+
+	# A str parameter with no default (str into;): the caller's own text. It holds the address of where the
+	# text is and its room, laid out as a str that grows keeps them. A caller whose str has a size passes
+	# room with the Fixed bit, so writing is cut to fit.
+	bln text_ref;
+	bln written;                # such a one that the method writes into, or passes on to a method that does
+	bln is_outside;             # a class variable whose storage is in other code: a compiled library's, or one the final build compiles
+
+	# A str array whose elements grow. Its storage is the table of each element's text (so it's still a
+	# ptr<ptr<u8>>), then each element's room. An element starts in a buffer of capacity bytes of its own
+	# (the top bit of its room says so) and moves to the heap when it needs more.
+	bln growing_elements;
+
+	# An array without a size (int scores[];): like an array parameter, its storage is where its elements
+	# are (on the heap), how many there are, and the room there is; ++ makes more room as it's needed.
+	bln growing_array;
+
+	bln is_static;              # its values are known when the program is built, and go straight in the data:
+	StaticValue static_values[];
+	bln needs_init_code;        # its declaration runs code where it appears
+
+	[SymbolName: : Word]
+	[end: name]
+
+	# how many elements an array has, and 1 for anything else
+	[Count: : int]
+		if (type.IsArray) return type.length;
+	[end: 1]
+}
+
+struct.ConstantSymbol has Symbol
+{
+	Word name;
+	i64 value;
+	ptr<PhiType> type;
+
+	[SymbolName: : Word]
+	[end: name]
+}
+
+# const f64 HALF: 0.5; Where it's used is that number, as if written there.
+struct.FloatConstantSymbol has Symbol
+{
+	Word name;
+	f64 value;
+	ptr<PhiType> type;
+
+	[SymbolName: : Word]
+	[end: name]
+}
+
+# One of a vec's own methods: (a.Min: b), (v.Sum). The vec it's called on is the call's first
+# argument, then what it's given.
+struct.VecMethod has Callee
+{
+	Word name;
+	ptr<PhiType> vec_;
+	ptr<PhiType> result;
+
+	[CalleeName: : Word]
+	[end: name]
+}
+
+# x.len: the element count of an array, or the current length of a str; x.max: the most it can hold.
+struct.LengthSymbol has Symbol
+{
+	Word name;
+	ref VariableSymbol open_;   # an array parameter whose .len (or .max, with max) is read when it runs
+	bln max;
+	bln has_count;              # an array's, known when the program is built
+	int count;
+	ref VariableSymbol text_of; # the str whose length is measured when it runs
+	ref Expr filled;            # the [atmost N] array whose count is read when it runs
+	ref Expr text;              # the text kept in place (a str field) whose length is measured
+	ref VariableSymbol text_ref; # a str parameter that's the caller's text (str into;), whose .max is read
+	ref Expr view;              # a struct's array field without a size, whose count (or room, with max) is read
+
+	[SymbolName: : Word]
+	[end: name]
+}
+
+# task.id: a field reached from a variable by name, at a fixed offset.
+struct.FieldPathSymbol has Symbol
+{
+	Word name;
+	ref VariableSymbol root;
+	int offset;
+	ptr<PhiType> type;
+
+	[SymbolName: : Word]
+	[end: name]
+}
+
+# A field of the struct a struct method was called on, by name: self:0.field.
+struct.SelfFieldSymbol has Symbol
+{
+	Word name;
+	ref VariableSymbol self_;
+	int offset;
+	ptr<PhiType> type;
+
+	[SymbolName: : Word]
+	[end: name]
+}
+
+# A field reached through one or more objects: start at root's storage plus base_offset, then for each
+# hop read the address stored there and add the hop. pt.x is root pt, hops [x]; a.next.value is root a,
+# hops [next, value].
+struct.PathSymbol has Symbol
+{
+	Word name;
+	ref VariableSymbol root;
+	int base_offset;
+	int hops[];
+	ptr<PhiType> type;
+
+	[SymbolName: : Word]
+	[end: name]
+}
+
+# A new field inside a struct (directly or in an inline struct field): where, and of what. An array
+# field without a size is one too, with its element type as array: the struct owns the room its elements
+# are in (and the objects in it, for objects), and of is the element's struct for objects, otherwise
+# Structs.elements.
+struct.OwnedSlot
+{
+	int offset;
+	ref StructSymbol of;
+	ptr<PhiType> array;
+}
+
+struct.EnumValue
+{
+	Word name;
+	i64 value;
+}
+
+# enum.Name: its values by name, in the order they were written.
+struct.EnumSymbol
+{
+	Word name;
+	int number;
+	ref EnumDecl decl;
+	EnumValue members[];
+}
+
+struct.FieldSymbol
+{
+	Word name;
+	ptr<PhiType> type;
+	int offset;
+}
+
+struct.StructSymbol
+{
+	Word name;
+	int number;
+	ref StructDecl decl;
+	ref FieldSymbol fields[];
+	int size;
+	bln layout_done;
+	int alignment;              # what it starts on a multiple of: its largest field's (see PhiType.Alignment)
+
+	# Every object this struct owns, in address order: its new fields, including those of struct fields
+	# stored inside it. Freeing, copying or comparing one of these structs also frees, copies or compares
+	# these. Until they've been worked out (after every struct is laid out) the list is empty whatever the
+	# struct owns: WillOwnObjects is what to ask before then.
+	OwnedSlot owned_slots[];
+	bln owned_slots_found;
+
+	# interface.Name: no fields of its own. A variable of it (always new) owns an object of any struct that
+	# has it, and its methods are called on whichever struct that is.
+	bln is_interface;
+	ref StructSymbol interfaces[];    # the interfaces this struct has (struct.Circle has Shape)
+	ref StructSymbol members[];       # for an interface: the structs that have it, in the order they were declared
+
+	# For an interface: what each of its methods takes after self, and returns, taken from the first struct
+	# that has it (every other one must agree). Empty until worked out.
+	ref MethodSignature signatures[];
+	int table_start;            # where its methods start in a struct's type table, after every earlier interface's
+
+	# an empty list would read as 'owns nothing', and a check that relied on it would pass without a word
+	[OwnsObjects: : bln]
+		if not owned_slots_found
+			throw 'what ' (Words.Text: name) ' owns was asked before it was worked out';
+		;;
+	[end: owned_slots.len > 0]
+
+	[Find: Word wanted: Word.NONE; ref FieldSymbol found; : bln]
+		while each f in fields
+			if f.name is wanted
+				found is f;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# a struct that has an interface: each of its objects on the heap keeps, just before it, the address of
+	# the struct's type table, so a Shape knows what it holds
+	[Typed: : bln]
+	[end: interfaces.len > 0]
+}
+
+struct.MethodSymbol has Callee
+{
+	Word name;
+	Word label;
+	ref MethodDecl decl;
+	UnitKind unit;
+	ref VariableSymbol parameters[];
+	ref VariableSymbol locals[];    # its own variables (not its parameters), in its stack frame
+	ref MethodSymbol used_by[];     # the methods whose code names this one (calls it, or takes its address)
+	bln used_outside_methods;       # named by a class's own code, or needed whoever calls it (an interface's method)
+	ref Expr return_values[];       # its return statements', for working out result_capacity
+
+	# For one that returns a str: the bytes its result can take, with the zero. The caller gives it a
+	# buffer this big to copy the result into.
+	int result_capacity;
+	ptr<PhiType> return_type;
+
+	# Its [end: value] has been bound, so return_type is known. A call can be bound before the method it
+	# calls, so this happens on first use (Binder.ReturnTypeOf).
+	bln result_bound;
+	bln result_binding;
+	bln return_type_assumed;        # its [end: value] uses its own result, so its type was assumed to be a number
+	bln is_hook;
+	bln is_interrupt_handler;
+	bln is_outside;                 # its code is elsewhere: in a compiled library, or one the final build compiles
+
+	[CalleeName: : Word]
+	[end: name]
+}
+
+# A call through a method variable: its value is the address to call.
+struct.PointerCall has Callee
+{
+	ref Expr target;
+	ref MethodSignature signature;
+
+	[CalleeName: : Word]
+	[end: Word.NONE]
+}

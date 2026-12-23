@@ -1,0 +1,556 @@
+# What a value is, once names have been looked up (PhiType in Compiler/Phi.Compiler/Semantics/Symbols.cs).
+#
+# Each type there is is kept once, by Types: two types are the same when they're the same address, so
+# comparing them is comparing two numbers, and Types.PointerTo: t always gives the same one back. They
+# stay until the compiler ends.
+#
+# int is i32 and byt is u8; bln is 8-bit 0/1; str is a zero-terminated byte buffer with a fixed
+# capacity; ptr<T> is an address; a struct's fields are laid out on their own multiples. An OBJECT is a
+# struct reached through the address it lives at (a new variable or field, an at variable, a struct
+# parameter): it's used like the struct itself.
+use words;
+use semantics.symbols;
+use data.buffer;
+
+enum.TypeKind
+{
+	ERROR
+	VOID
+	I8
+	U8
+	I16
+	U16
+	I32
+	U32
+	BOOL
+	STR
+	POINTER
+	STRUCT
+	METHOD
+	OBJECT
+	ENUM
+	I64
+	U64
+	F16
+	F32
+	F64
+	CHR
+	LOCK
+	VEC
+}
+
+# What a method takes and returns, for method<...> types. Each is kept once too.
+struct.MethodSignature
+{
+	ptr<PhiType> parameters[];
+	bln lent[];                 # for each: a str into (method<str into>), the caller's own text
+	ptr<PhiType> result;
+}
+
+struct.PhiType
+{
+	TypeKind kind;
+	int length;                 # an array's elements, and 0 for everything else
+
+	# An array name[atmost N] has room for length elements and keeps how many are in it in a u32 right
+	# after them, so its elements are where any array's are
+	bln filled;
+
+	# An array parameter of any length (int numbers[]): where its elements are, how many there are, and
+	# the most the caller's array holds, known when it runs
+	bln open;
+
+	# Text kept in place (a struct's str name: [24]): the text's bytes and the zero that ends it. Below 0:
+	# a struct's new str field, text that grows on the heap, which the struct owns: the text's address
+	# (0 while it's empty), then its room
+	int room;
+	ptr<PhiType> pointee;
+	ptr<PhiType> lane;          # a vec's
+	ref StructSymbol struct_;
+	ref EnumSymbol enum_;
+	ref MethodSignature signature;
+
+	Word shown;                 # as it's written, once someone's asked
+	int next;                   # the next one in the same place of Types' table, and 1
+
+	[IsArray: : bln]
+	[end: length > 0 or open]
+
+	[IsError: : bln]
+	[end: kind is TypeKind.ERROR]
+
+	[IsVoid: : bln]
+	[end: kind is TypeKind.VOID]
+
+	[IsString: : bln]
+	[end: kind is TypeKind.STR and length is 0 and not open]
+
+	# a str kept in place, like a struct's str field: its value is where its text is
+	[IsInlineText: : bln]
+	[end: room > 0 and (IsString)]
+
+	[IsHeapText: : bln]
+	[end: room < 0 and (IsString)]
+
+	[IsPointer: : bln]
+	[end: kind is TypeKind.POINTER and length is 0 and not open]
+
+	# a ptr<u8> or ptr<chr>: the address of zero-terminated text, written out as that text
+	[IsTextPointer: : bln]
+	[end: (IsPointer) and (pointee is Types.u8_ or pointee is Types.chr_)]
+
+	[IsStruct: : bln]
+	[end: kind is TypeKind.STRUCT and length is 0 and not open]
+
+	# a struct reached through its address: x.field works on it as on a struct
+	[IsObject: : bln]
+	[end: kind is TypeKind.OBJECT and length is 0 and not open]
+
+	# an array of objects (new T name[N]): each element holds the address of one PHI owns
+	[IsObjectArray: : bln]
+	[end: kind is TypeKind.OBJECT and (length > 0 or open)]
+
+	# whether x.field reaches a field of struct_: a struct or an object
+	[HasFields: : bln]
+	[end: (kind is TypeKind.STRUCT or kind is TypeKind.OBJECT) and length is 0 and not open]
+
+	# the address of a method that can be called: method<int: int>
+	[IsMethod: : bln]
+	[end: kind is TypeKind.METHOD and length is 0 and not open]
+
+	# a single value that fits in a register: whole numbers, bln, pointers and enums
+	[IsNumeric: : bln]
+		if length > 0 or open return false;
+	[end: (kind >= TypeKind.I8 and kind <= TypeKind.BOOL) or kind is TypeKind.POINTER or kind is TypeKind.ENUM or kind is TypeKind.CHR]
+
+	[IsChar: : bln]
+	[end: kind is TypeKind.CHR and length is 0 and not open]
+
+	[IsBool: : bln]
+	[end: kind is TypeKind.BOOL and length is 0 and not open]
+
+	# A 64-bit whole number. Not IsNumeric: it takes two registers in 32-bit code, so only code that
+	# knows that handles it, and a 32-bit place takes one only through as
+	[IsWide: : bln]
+	[end: (kind is TypeKind.I64 or kind is TypeKind.U64) and length is 0 and not open]
+
+	# A floating point number. Not IsNumeric: it becomes a whole number only through as
+	[IsFloat: : bln]
+	[end: (kind is TypeKind.F16 or kind is TypeKind.F32 or kind is TypeKind.F64) and length is 0 and not open]
+
+	# one of an enum's values: a number that only its own names go into
+	[IsEnum: : bln]
+	[end: kind is TypeKind.ENUM and length is 0 and not open]
+
+	[IsLock: : bln]
+	[end: kind is TypeKind.LOCK and length is 0 and not open]
+
+	# several numbers worked on at once: a vec<T>
+	[IsVec: : bln]
+	[end: kind is TypeKind.VEC and length is 0 and not open]
+
+	# how many a vec holds
+	[Lanes: : int]
+		if kind is not TypeKind.VEC return 0;
+	[end: Types.VEC_BYTES / (lane.ElementSize)]
+
+	# what a vec's lanes can be: whole numbers of any size, f32 and f64
+	[CanBeLane: : bln]
+		if length > 0 or open return false;
+	[end: (kind >= TypeKind.I8 and kind <= TypeKind.U32) or kind is TypeKind.I64 or kind is TypeKind.U64 or kind is TypeKind.F32 or kind is TypeKind.F64]
+
+	[IsSigned: : bln]
+	[end: kind is TypeKind.I8 or kind is TypeKind.I16 or kind is TypeKind.I32 or kind is TypeKind.ENUM or kind is TypeKind.I64]
+
+	# 32-bit unsigned values: math and comparisons on them must be unsigned
+	[IsUnsigned32: : bln]
+	[end: (kind is TypeKind.U32 or kind is TypeKind.POINTER or kind is TypeKind.METHOD) and length is 0 and not open]
+
+	# bytes one element takes in memory
+	[ElementSize: : int]
+		when kind
+			is TypeKind.I8 TypeKind.U8 TypeKind.BOOL TypeKind.CHR
+				return 1;
+			;;
+			is TypeKind.I16 TypeKind.U16 TypeKind.F16
+				return 2;
+			;;
+			is TypeKind.POINTER TypeKind.METHOD TypeKind.OBJECT
+				return Types.address_size;
+			;;
+			is TypeKind.I32 TypeKind.U32 TypeKind.ENUM TypeKind.LOCK TypeKind.F32
+				return 4;
+			;;
+			is TypeKind.STR
+				# arrays of texts hold pointers, texts kept in place, or text slots that grow
+				if room > 0 return room;
+				if room < 0 return 2 * Types.address_size;
+				return Types.address_size;
+			;;
+			is TypeKind.STRUCT
+				return struct_.size;
+			;;
+			is TypeKind.I64 TypeKind.U64 TypeKind.F64
+				return 8;
+			;;
+			is TypeKind.VEC
+				return Types.VEC_BYTES;
+			;;
+			else
+			;;
+		;;
+	[end: 0]
+
+	# What a value of this type starts on a multiple of, in a struct (the one rule: each field on a
+	# multiple of this, and a struct's size one of its largest): a number, bln, chr, pointer, object or
+	# method value its own size; text kept in place 1 (it's bytes); text that grows, an array that grows
+	# and an array of texts' table an address's; an array its element's, and an atmost one's 4 at least
+	# (its count); a struct its own.
+	[Alignment: : int]
+		if open or (IsHeapText) return Types.address_size;
+		int element: (ElementSize);
+		if element < 1
+			element is 1;
+		;;
+		if kind is TypeKind.STR
+			element is Types.address_size;
+			if room > 0
+				element is 1;
+			;;
+		;;
+		elif kind is TypeKind.STRUCT
+			element is struct_.alignment;
+		;;
+		if filled and element < 4
+			element is 4;
+		;;
+	[end: element]
+
+	# bytes the whole value takes: every element, and a filled array's count
+	[ByteSize: : int]
+		if open return Types.address_size + 8;
+		if (IsInlineText) return room;
+		if (IsHeapText) return 2 * Types.address_size;
+		if filled return (CountOffset) + 4;
+		if length > 1 return (ElementSize) * length;
+	[end: (ElementSize)]
+
+	# Where a filled array keeps its count, from the start of the array: after the elements, on a
+	# multiple of 4 (u8 buf[atmost 5] has it at 8). A filled array of texts that grow has each one's room
+	# after the table, then the count.
+	[CountOffset: : int]
+		if (IsTextTable) return 2 * Types.address_size * length;
+	[end: ((ElementSize) * length + 3) / 4 * 4]
+
+	# an array of strs that each keep their text elsewhere: a table of their addresses
+	[IsTextTable: : bln]
+	[end: kind is TypeKind.STR and room is 0 and (length > 0 or open)]
+}
+
+phi.Types:Library
+{
+	const int VEC_BYTES: 16;    # how many bytes a vec is: one register's
+
+	# Bytes in an address for the program being compiled: 8 in 64-bit code, 4 otherwise. Set for each
+	# program, so pointers, method values and objects' places, and the structs they're in, are laid out
+	# for where it runs.
+	int address_size: 4;
+
+	ref PhiType all[];
+	int places[1024];           # by a type's hash: the first one there, and 1
+	ref MethodSignature signatures[];
+
+	ptr<PhiType> error: (Plain: TypeKind.ERROR);
+	ptr<PhiType> void_: (Plain: TypeKind.VOID);
+	ptr<PhiType> i8_: (Plain: TypeKind.I8);
+	ptr<PhiType> u8_: (Plain: TypeKind.U8);
+	ptr<PhiType> i16_: (Plain: TypeKind.I16);
+	ptr<PhiType> u16_: (Plain: TypeKind.U16);
+	ptr<PhiType> int_: (Plain: TypeKind.I32);
+	ptr<PhiType> u32_: (Plain: TypeKind.U32);
+	ptr<PhiType> bln_: (Plain: TypeKind.BOOL);
+	ptr<PhiType> str_: (Plain: TypeKind.STR);
+	ptr<PhiType> i64_: (Plain: TypeKind.I64);
+	ptr<PhiType> u64_: (Plain: TypeKind.U64);
+	ptr<PhiType> f16_: (Plain: TypeKind.F16);
+	ptr<PhiType> f32_: (Plain: TypeKind.F32);
+	ptr<PhiType> f64_: (Plain: TypeKind.F64);
+	ptr<PhiType> chr_: (Plain: TypeKind.CHR);      # a byte that log and str building write as its character, not its number
+	ptr<PhiType> lock_: (Plain: TypeKind.LOCK);    # a u32, 0 while it's free, that locked blocks take and give back
+	ptr<PhiType> heap_text: (Text: -1);            # a struct's new str field
+
+	[Plain: TypeKind kind; : ptr<PhiType>]
+		PhiType one;
+		one.kind is kind;
+	[end: (Kept: one)]
+
+	[Text: int room: 0; : ptr<PhiType>]
+		PhiType one;
+		one.kind is TypeKind.STR;
+		one.room is room;
+	[end: (Kept: one)]
+
+	# text of up to so many characters, kept in place
+	[TextOf: int characters: 0; : ptr<PhiType>]
+	[end: (Text: characters + 1)]
+
+	[PointerTo: ptr<PhiType> pointee: 0; : ptr<PhiType>]
+		PhiType one;
+		one.kind is TypeKind.POINTER;
+		one.pointee is pointee;
+	[end: (Kept: one)]
+
+	[Of: ref StructSymbol s; : ptr<PhiType>]
+		PhiType one;
+		one.kind is TypeKind.STRUCT;
+		one.struct_ is s;
+	[end: (Kept: one)]
+
+	[ObjectOf: ref StructSymbol s; : ptr<PhiType>]
+		PhiType one;
+		one.kind is TypeKind.OBJECT;
+		one.struct_ is s;
+	[end: (Kept: one)]
+
+	[EnumOf: ref EnumSymbol e; : ptr<PhiType>]
+		PhiType one;
+		one.kind is TypeKind.ENUM;
+		one.enum_ is e;
+	[end: (Kept: one)]
+
+	# vec<T>: as many Ts as a vector register holds, worked on by one instruction each: 16 u8s, 8 i16s,
+	# 4 f32s, 2 f64s. It's a value, copied whole, 16 bytes on a multiple of 16
+	[VecOf: ptr<PhiType> lane: 0; : ptr<PhiType>]
+		PhiType one;
+		one.kind is TypeKind.VEC;
+		one.lane is lane;
+	[end: (Kept: one)]
+
+	# a method<...> of what a signature being put together says
+	[MethodOf: MethodSignature made; : ptr<PhiType>]
+		PhiType one;
+		one.kind is TypeKind.METHOD;
+		one.signature is (Signature: made);
+	[end: (Kept: one)]
+
+	# one of a type's elements
+	[Element: ptr<PhiType> t: 0; : ptr<PhiType>]
+		if t.length is 0 and not t.open and not t.filled return t;
+		PhiType one: t:0;
+		one.length is 0;
+		one.filled is false;
+		one.open is false;
+	[end: (Kept: one)]
+
+	[ArrayOf: ptr<PhiType> t: 0; int length: 0; bln filled: false; : ptr<PhiType>]
+		PhiType one: t:0;
+		one.length is length;
+		if filled
+			one.filled is true;
+		;;
+	[end: (Kept: one)]
+
+	# an array of them of any length, as a parameter
+	[OpenOf: ptr<PhiType> t: 0; : ptr<PhiType>]
+		PhiType one: t:0;
+		one.length is 0;
+		one.filled is false;
+		one.open is true;
+	[end: (Kept: one)]
+
+	# the one kept that's the same as this, which is kept if there's none yet
+	[Kept: PhiType one; : ptr<PhiType>]
+		u32 hash: one.kind as u32;
+		hash is hash * 31 + one.length as u32;
+		hash is hash * 31 + one.room as u32;
+		hash is hash * 31 + ((one.pointee as usz) >> 4) as u32;
+		hash is hash * 31 + ((one.lane as usz) >> 4) as u32;
+		if one.struct_ is not empty
+			hash is hash * 31 + (one.struct_).number as u32;
+		;;
+		if one.enum_ is not empty
+			hash is hash * 31 + (one.enum_).number as u32;
+		;;
+		int place: ((hash * 0x9E3779B1) >> 22) as int;
+		int at_: places:place;
+		while at_ is not 0
+			ref PhiType its: all:(at_ - 1);
+			if its.kind is one.kind and its.length is one.length and its.filled is one.filled and its.open is one.open and its.room is one.room
+				if its.pointee is one.pointee and its.lane is one.lane and its.struct_ is one.struct_ and its.enum_ is one.enum_ and its.signature is one.signature
+					return (Where: its);
+				;;
+			;;
+			at_ is its.next;
+		;;
+		ref PhiType made: new PhiType;
+		made.kind is one.kind;
+		made.length is one.length;
+		made.filled is one.filled;
+		made.open is one.open;
+		made.room is one.room;
+		made.pointee is one.pointee;
+		made.lane is one.lane;
+		made.struct_ is one.struct_;
+		made.enum_ is one.enum_;
+		made.signature is one.signature;
+		made.next is places:place;
+		all++ made;
+		places:place is all.len;
+	[end: (Where: made)]
+
+	[Where: ptr<PhiType> t: 0; : ptr<PhiType>]
+	[end: t]
+
+	[Signature: MethodSignature made; : ref MethodSignature]
+		while each s in signatures
+			if (SameSignature: s made) return s;
+		;;
+		ref MethodSignature kept: new MethodSignature;
+		while int i: 0; i < made.parameters.len; i++;
+			kept.parameters++ made.parameters:i;
+			bln lent: i < made.lent.len;
+			if lent
+				lent is made.lent:i;
+			;;
+			kept.lent++ lent;
+		;;
+		kept.result is made.result;
+		signatures++ kept;
+	[end: kept]
+
+	[SameSignature: MethodSignature a; MethodSignature b; : bln]
+		if a.result is not b.result or a.parameters.len is not b.parameters.len return false;
+		while int i: 0; i < a.parameters.len; i++;
+			if a.parameters:i is not b.parameters:i return false;
+			bln lent: i < b.lent.len;
+			if lent
+				lent is b.lent:i;
+			;;
+			if a.lent:i is not lent return false;
+		;;
+	[end: true]
+
+	# ------------------------------------------------------------ as it's written, for messages
+
+	[Show: ptr<PhiType> t: 0; : ptr<u8>]
+		if t.shown is Word.NONE
+			new Buffer text;
+			call Write: t text;
+			t.shown is (Words.Of: (text.Text));
+		;;
+	[end: (Words.Text: t.shown)]
+
+	[Write: ptr<PhiType> t: 0; Buffer text;]
+		when t.kind
+			is TypeKind.I8
+				call text.Add: 'i8';
+			;;
+			is TypeKind.U8
+				call text.Add: 'u8';
+			;;
+			is TypeKind.I16
+				call text.Add: 'i16';
+			;;
+			is TypeKind.U16
+				call text.Add: 'u16';
+			;;
+			is TypeKind.I32
+				call text.Add: 'int';
+			;;
+			is TypeKind.U32
+				call text.Add: 'u32';
+			;;
+			is TypeKind.BOOL
+				call text.Add: 'bln';
+			;;
+			is TypeKind.STR
+				call text.Add: 'str';
+			;;
+			is TypeKind.POINTER
+				call text.Add: 'ptr<';
+				call text.Add: (Show: t.pointee);
+				call text.AddByte: '>';
+			;;
+			is TypeKind.STRUCT TypeKind.OBJECT
+				call text.Add: (RefWritten: (t.struct_).name);
+			;;
+			is TypeKind.ENUM
+				call text.Add: (Words.Text: (t.enum_).name);
+			;;
+			is TypeKind.I64
+				call text.Add: 'i64';
+			;;
+			is TypeKind.U64
+				call text.Add: 'u64';
+			;;
+			is TypeKind.F16
+				call text.Add: 'f16';
+			;;
+			is TypeKind.CHR
+				call text.Add: 'chr';
+			;;
+			is TypeKind.LOCK
+				call text.Add: 'lock';
+			;;
+			is TypeKind.F32
+				call text.Add: 'f32';
+			;;
+			is TypeKind.F64
+				call text.Add: 'f64';
+			;;
+			is TypeKind.VEC
+				call text.Add: 'vec<';
+				call text.Add: (Show: t.lane);
+				call text.AddByte: '>';
+			;;
+			is TypeKind.METHOD
+				call WriteSignature: t.signature text;
+			;;
+			is TypeKind.VOID
+				call text.Add: 'nothing';
+			;;
+			else
+				call text.AddByte: '?';
+			;;
+		;;
+		if t.filled
+			call text.Add: ' array (at most ';
+			call text.AddNumber: t.length;
+			call text.AddByte: ')';
+		;;
+		elif (t.IsArray)
+			call text.Add: ' array';
+		;;
+	[end]
+
+	[WriteSignature: ref MethodSignature s; Buffer text;]
+		call text.Add: 'method<';
+		while int i: 0; i < s.parameters.len; i++;
+			if i > 0
+				call text.AddByte: ' ';
+			;;
+			call text.Add: (Show: s.parameters:i);
+			if s.lent:i
+				call text.Add: ' into';
+			;;
+		;;
+		if not ((s.result).IsVoid)
+			call text.Add: ': ';
+			call text.Add: (Show: s.result);
+		;;
+		call text.AddByte: '>';
+	[end]
+
+	# a ref's type as it's written: ref Node, for Ref<Node>
+	[RefWritten: Word name: Word.NONE; : ptr<u8>]
+		ptr<u8> text: (Words.Text: name);
+		if not (IsRefName: name) return text;
+		new Buffer written;
+		call written.Add: 'ref ';
+		call written.AddBytes: text + 4 (Words.Size: name) - 5;
+	[end: (Words.Text: (Words.Of: (written.Text)))]
+
+	[IsRefName: Word name: Word.NONE; : bln]
+		ptr<u8> text: (Words.Text: name);
+	[end: text:0 is 'R' and text:1 is 'e' and text:2 is 'f' and text:3 is '<']
+}
