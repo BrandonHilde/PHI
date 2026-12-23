@@ -12,6 +12,9 @@ phi.FormDump:Library
 	new Buffer out_;
 	ref SourceFile file;            # whose places are being written, which the C# counts in UTF-16's units
 	ref SourceFile own;
+	ref IrFunction fn_;
+	int names[];                    # each value's number here, and 1
+	VReg named[];
 
 	[A: ptr<u8> text: 0;]
 		call out_.Add: text;
@@ -52,7 +55,14 @@ phi.FormDump:Library
 			return;
 		;;
 		call A: ' v';
-		call out_.AddNumber: (v as int) - 1;
+		while names.len <= v as int
+			names++ 0;
+		;;
+		if names:(v as int) is 0
+			named++ v;
+			names:(v as int) is named.len;
+		;;
+		call out_.AddNumber: names:(v as int) - 1;
 	[end]
 
 	[OP: Opnd v;]
@@ -106,6 +116,14 @@ phi.FormDump:Library
 			return;
 		;;
 		call A: ' b';
+		int place: b.place;
+		if place < fn_.blocks.len
+			if fn_.blocks:place is b
+				call out_.AddNumber: place;
+				return;
+			;;
+		;;
+		call A: '?';
 		call out_.AddNumber: b.id;
 	[end]
 
@@ -241,34 +259,43 @@ phi.FormDump:Library
 			call W: n.note;
 			call A: '\n';
 		;;
-		call A: ' values ';
-		while int k: 1; k < fn.values.len; k++;
-			chr kind: 'n';
-			if fn.values:k.is_vec
-				kind is 'v';
-			;;
-			elif fn.values:k.is_float
-				kind is 'f';
-			;;
-			elif fn.values:k.wide
-				kind is 'w';
-			;;
-			call out_.AddByte: kind;
-			if fn.values:k.pinned
-				call out_.AddByte: '!';
-			;;
-		;;
-		call A: '\n';
+		names.len is 0;
+		named.len is 0;
+		fn_ is fn;
+		call fn.Number;
 		while each b in fn.blocks
 			call A: 'b';
-			call out_.AddNumber: b.id;
-			call A: ':\n';
+			call out_.AddNumber: b.place;
+			call A: ':';
+			call I: b.id;
+			call A: '\n';
 			while each i in b.instrs
 				ref Instr one: i;
 				call One: one;
 			;;
 			call End_: b.finish;
 		;;
+		call A: ' values';
+		while each v in named
+			int k: v as int;
+			if fn.values:k.is_vec
+				call A: ' v';
+			;;
+			elif fn.values:k.is_float
+				call A: ' f';
+			;;
+			elif fn.values:k.wide
+				call A: ' w';
+			;;
+			else
+				call A: ' n';
+			;;
+			call out_.AddNumber: fn.values:k.id;
+			if fn.values:k.pinned
+				call out_.AddByte: '!';
+			;;
+		;;
+		call A: '\n';
 	[end]
 
 	[One: ref Instr any;]

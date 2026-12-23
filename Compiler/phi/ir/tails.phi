@@ -1,0 +1,234 @@
+# A loop's test, or a when's dispatch at a loop's top, written again at the end of each block that jumps to it
+# (Compiler/Phi.Compiler/CodeGen/Ir/IrTails.cs, which says what was measured). Threading: a jump to a block that does
+# nothing but jump on goes straight to where that one goes. Copying: a block that jumps to a small block ending in a
+# test or a when (a loop's: it goes back to a block laid out at or before it, or a jump comes back to it) gets a copy of
+# that block's instructions and its test in place of the jump, so each copy is guessed apart from the others.
+#
+# Only blocks of instructions that call nothing and stop for no error but an index out of range or a memory fault are
+# copied (a line mark copied with them, so the error still names its line), and only so many of them.
+#
+# On ARM only a when's dispatch is copied (tests: false): a loop's test copied was slower on an M1.
+use ir.ir;
+use ir.walk;
+use ir.options;
+use ir.peephole;
+
+phi.IrTails:Library
+{
+	const int MOST_INSTRUCTIONS: 8;
+	const int MOST_CASES: 64;
+	const int MOST_COPIED: 160;
+
+	[Run: ref IrFunction fn; bln tests: true;]
+		if not (IrOptions.On: 'tails') or fn.blocks.len < 2 return;
+		call Thread: fn;
+		int copied: 0;
+		new BlockList ways;
+		bln changed: true;
+		while changed and copied < MOST_COPIED
+			changed is false;
+			call fn.Number;
+			# (the blocks a jump comes back to: a loop's top)
+			bln tops[];
+			while each b in fn.blocks
+				tops++ false;
+			;;
+			while each b in fn.blocks
+				call b.Successors: ways;
+				while each next in ways.list
+					if next.place <= b.place
+						tops:(next.place) is true;
+					;;
+				;;
+			;;
+			while each b in fn.blocks
+				ref Block to;
+				ref Terminator last: b.finish;
+				if last is JumpT j
+					to is j.target;
+				;;
+				if to is empty continue;
+				if to is b or not (Copyable: to) continue;
+				ref Terminator its: to.finish;
+				bln when_: false;
+				if its is SwitchT s
+					when_ is true;
+				;;
+				if not tests and not when_ continue;
+				bln loops: tops:(to.place);
+				call to.Successors: ways;
+				while each n in ways.list
+					if n.place <= to.place
+						loops is true;
+					;;
+				;;
+				if not loops continue;
+				int size: 0;
+				while each i in to.instrs
+					ref Instr one: i;
+					if one is LineMark mark continue;
+					size++;
+				;;
+				if copied + size > MOST_COPIED continue;
+				while each i in to.instrs
+					ref Instr one: i;
+					ref Instr copy;
+					call IrWalk.Copy: one copy;
+					b.instrs++ copy;
+				;;
+				ref Terminator end_;
+				call CopyEnd: its end_;
+				b.finish is end_;
+				copied++ size;
+				changed is true;
+			;;
+		;;
+		# (where a throw comes to is reached through its catch, not a jump)
+		new BlockList work;
+		work.list++ fn.blocks:0;
+		while each b in fn.blocks
+			while each i in b.instrs
+				if i is CatchI c
+					work.list++ c.caught;
+				;;
+			;;
+		;;
+		call IrPeephole.Reached: fn work ways;
+	[end]
+
+	# Jumps to a block with nothing in it but a jump on (or a line mark) sent where that one goes.
+	[Thread: ref IrFunction fn;]
+		while each b in fn.blocks
+			if b.finish is empty continue;
+			ref Terminator last: b.finish;
+			when last
+				is JumpT j
+					call Final: j.target j.target;
+				;;
+				is BranchT br
+					call Final: br.then br.then;
+					call Final: br.otherwise br.otherwise;
+				;;
+				is SwitchT sw
+					while int k: 0; k < sw.case_targets.len; k++;
+						ref Block to: sw.case_targets:k;
+						call Final: to to;
+						sw.case_targets:k is to;
+					;;
+					call Final: sw.default sw.default;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end]
+
+	[Final: ref Block b; ref Block found;]
+		ref Block now: b;
+		IrWalk.stamp++;
+		while now.finish exists
+			ref Block to;
+			ref Terminator last: now.finish;
+			if last is JumpT j
+				to is j.target;
+			;;
+			if to is empty break;
+			bln only: true;
+			while each i in now.instrs
+				ref Instr one: i;
+				if one is LineMark mark continue;
+				only is false;
+				break;
+			;;
+			if not only or now.mark is IrWalk.stamp break;
+			now.mark is IrWalk.stamp;
+			now is to;
+		;;
+		found is now;
+	[end]
+
+	[Copyable: ref Block b; : bln]
+		if b.finish is empty return false;
+		ref Terminator last: b.finish;
+		when last
+			is SwitchT sw
+				if sw.case_values.len > MOST_CASES return false;
+			;;
+			is BranchT br
+			;;
+			else
+				return false;
+			;;
+		;;
+		int n: 0;
+		while each i in b.instrs
+			ref Instr one: i;
+			bln plain: false;
+			when one
+				is LineMark m
+					continue;
+				;;
+				# (a division can stop the program: not copied)
+				is BinI bin
+					plain is (not (IrPeephole.Divides: bin.op));
+				;;
+				# (an index check: each copy stops with its own line, the class variables it holds written back first, as the
+				# one it came from)
+				is CheckI c
+					plain is true;
+				;;
+				is ConstI c
+					plain is true;
+				;;
+				is CopyI c
+					plain is true;
+				;;
+				is UnI c
+					plain is true;
+				;;
+				is ExtendI c
+					plain is true;
+				;;
+				is NarrowI c
+					plain is true;
+				;;
+				is SetCcI c
+					plain is true;
+				;;
+				is LoadI c
+					plain is true;
+				;;
+				is LoadIdxI c
+					plain is true;
+				;;
+				is LeaI c
+					plain is true;
+				;;
+				is AddrI c
+					plain is true;
+				;;
+				else
+				;;
+			;;
+			if not plain return false;
+			n++;
+		;;
+	[end: n <= MOST_INSTRUCTIONS]
+
+	[CopyEnd: ref Terminator t; ref Terminator made_;]
+		when t
+			is BranchT br
+				ref BranchT one: new BranchT;
+				call IrWalk.Fill<BranchT>: one br;
+				made_ is one;
+			;;
+			is SwitchT sw
+				ref SwitchT one: new SwitchT;
+				call IrWalk.Fill<SwitchT>: one sw;
+				made_ is one;
+			;;
+			else
+			;;
+		;;
+	[end]
+}

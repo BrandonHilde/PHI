@@ -1,0 +1,54 @@
+# Which of the optimiser's steps are on: PHI_OPT_OFF=share,entry (or all) leaves some out, to find which one a
+# wrong program comes from (Compiler/Phi.Compiler/CodeGen/Ir/IrOptions.cs says what each is). PHI_OPT_FN=Heap.Free,Map
+# does same and hoist only in the methods whose names have one of those in them.
+use user.environment;
+use user.strings;
+
+phi.IrOptions:Library
+{
+	bln asked;
+	str off: '';                    # ,share,entry,
+	str only: '';
+
+	# The plainest code PHI writes, for one build: no step of the optimiser (what PHI_OPT_OFF=all asks for).
+	bln plain: false;
+
+	[On: ptr<u8> name: 0; : bln]
+		if plain return false;
+		if not asked
+			asked is true;
+			ptr<u8> given: (Environment.Find: 'PHI_OPT_OFF');
+			if given is not 0
+				off is ',';
+				while int k: 0; given:k is not 0; k++;
+					if given:k is not ' '
+						off++ given:k as chr;
+					;;
+				;;
+				off++ ',';
+			;;
+			given is (Environment.Find: 'PHI_OPT_FN');
+			if given is not 0
+				only is given;
+			;;
+		;;
+		if off.len is 0 return true;
+		if (Strings.Contains: off ',all,') return false;
+		str one: (',' name ',');
+	[end: not (Strings.Contains: off one)]
+
+	# is a method one PHI_OPT_FN asks for? Every one is, when it isn't given.
+	[Asked: ptr<u8> name: 0; : bln]
+		if only.len is 0 return true;
+		int start: 0;
+		while int k: 0; k <= only.len; k++;
+			if k < only.len
+				if only:k is not ',' continue;
+			;;
+			if k > start
+				if (Strings.Contains: name (Strings.Part: only start k - start)) return true;
+			;;
+			start is k + 1;
+		;;
+	[end: false]
+}

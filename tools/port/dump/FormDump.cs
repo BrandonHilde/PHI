@@ -19,7 +19,14 @@ static class FormDump
     }
     static void W(string? word) { if (string.IsNullOrEmpty(word)) o.Append(" -"); else o.Append(' ').Append(word); }
     static void LIT(string? text) { if (text == null) o.Append(" -"); else S(text); }
-    static void V(VReg? v) { if (v == null) o.Append(" -"); else o.Append(" v").Append(v.Id); }
+    static readonly Dictionary<VReg, int> values = new();
+    static readonly Dictionary<Block, int> places = new();
+    static void V(VReg? v)
+    {
+        if (v == null) { o.Append(" -"); return; }
+        if (!values.TryGetValue(v, out int n)) values[v] = n = values.Count;
+        o.Append(" v").Append(n);
+    }
     static void OP(Opnd v) { if (v.IsImm) o.Append(" #").Append(v.Imm); else V(v.Reg); }
     static void QOP(Opnd? v) { if (v is Opnd its) OP(its); else o.Append(" -"); }
     static void I(long n) => o.Append(' ').Append(n);
@@ -27,7 +34,7 @@ static class FormDump
     static void B(bool b) => o.Append(b ? " 1" : " 0");
     static void QB(bool? b) { if (b is bool its) B(its); else o.Append(" -"); }
     static void D(double d) => o.Append(' ').Append(BitConverter.DoubleToInt64Bits(d));
-    static void BL(Block? b) { if (b == null) o.Append(" -"); else o.Append(" b").Append(b.Id); }
+    static void BL(Block? b) { if (b == null) o.Append(" -"); else if (places.TryGetValue(b, out int n)) o.Append(" b").Append(n); else o.Append(" b?").Append(b.Id); }
     static void AT(Node? n) { if (n == null) o.Append(" -"); else I(n.Span.Start); }
     static void F(SourceFile? f) => W(f?.Path);
     static void NAME(StructSymbol? s) => W(s?.Name);
@@ -53,15 +60,18 @@ static class FormDump
         foreach (var (home, its) in fn.Owned) o.Append($" owns {home} {its.Name}\n");
         foreach (StructSymbol s in fn.TypeTables) o.Append($" type {s.Name}\n");
         foreach (var (at, note) in fn.Notes) { o.Append(" note"); AT(at); o.Append($" {note}\n"); }
-        o.Append(" values ");
-        foreach (VReg v in fn.Values) o.Append(v.Vec ? 'v' : v.Float ? 'f' : v.Wide ? 'w' : 'n').Append(v.Pinned ? "!" : "");
-        o.Append('\n');
+        values.Clear();
+        places.Clear();
+        foreach (Block b in fn.Blocks) places[b] = places.Count;
         foreach (Block b in fn.Blocks)
         {
-            o.Append($"b{b.Id}:\n");
+            o.Append($"b{places[b]}: {b.Id}\n");
             foreach (Instr i in b.Instrs) One(i);
             End(b.End);
         }
+        o.Append(" values");
+        foreach (VReg v in values.Keys) o.Append(v.Vec ? " v" : v.Float ? " f" : v.Wide ? " w" : " n").Append(v.Id).Append(v.Pinned ? "!" : "");
+        o.Append('\n');
     }
 
     static void One(Instr i)

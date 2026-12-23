@@ -630,7 +630,7 @@ phi.FormValues:Library
 	# what an object's type table is: the 8 bytes before it (ARM's)
 	[TypeTableIn: VReg object; : VReg]
 		VReg table: (Put.Address);
-		call Put.LoadOffset: table object -8 MemKind.Q64;
+		call Put.LoadOffset: table object (-8) MemKind.Q64;
 	[end: table]
 
 	# jumps to yes when e holds (a number not 0), and to no when it doesn't
@@ -907,7 +907,7 @@ phi.FormValues:Library
 		bln wide: (t.IsWide);
 		bln unsigned: (t.IsUnsigned32);
 		if wide
-			unsigned is t.kind is TypeKind.U64;
+			unsigned is (t.kind is TypeKind.U64);
 		;;
 		BinOp op: (OpOf: b.op unsigned);
 		bln shift: op is BinOp.SHL or op is BinOp.SHR or op is BinOp.SAR;
@@ -1002,7 +1002,7 @@ phi.FormValues:Library
 		VReg fd: (Put.Float);
 		if b.op is BinaryOp.MODULO
 			# what's left over, with the left's sign (like C's fmod), as the generator: fprem
-			call Put.X87: fd fa fb Word.NONE -1;
+			call Put.X87: fd fa fb Word.NONE (-1);
 			return fd;
 		;;
 		call Put.FBin: op fd fa fb;

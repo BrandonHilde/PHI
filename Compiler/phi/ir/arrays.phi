@@ -210,7 +210,7 @@ phi.FormArrays:Library
 		HasKind kind: has_.kind;
 		if kind is HasKind.TEXT or kind is HasKind.CHARACTER
 			ref HasTextI one: new HasTextI;
-			one.character is kind is HasKind.CHARACTER;
+			one.character is (kind is HasKind.CHARACTER);
 			if one.character
 				one.value is (Ir.Of: (FormValues.InReg: (FormValues.Value: has_.value) false));
 			;;
@@ -371,7 +371,7 @@ phi.FormArrays:Library
 		if not grows and t.open
 			bln view: false;
 			if named
-				view is Form.facts:(Form.FactsOf: its).param_view is not Word.NONE;
+				view is (Form.facts:(Form.FactsOf: its).param_view is not Word.NONE);
 			;;
 			if not view call Form.Refuse: ((FormValues.Unknown: target) ' given an array');
 		;;
@@ -1248,7 +1248,7 @@ phi.FormArrays:Library
 		VReg empty_: (FormText.Empty);
 		call Put.StoreIdx: texts3 (Ir.Of: k) word (Ir.Of: empty_) Form.ptr_kind;
 		VReg in_data: (Put.Number);
-		call Put.Const: in_data -2147483648;
+		call Put.Const: in_data (-2147483648);
 		call Put.StoreIdx: rooms3 (Ir.Of: k) word (Ir.Of: in_data) MemKind.D32;
 		call Next: k test;
 		call Form.Enter: after;

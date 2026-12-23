@@ -309,9 +309,10 @@ phi.TreeDump:Program
 		str why: '';
 		if not (Arm.Make: m made_ why)
 			ref IrFunction none;
-			call FormDump.Function: m.name file none why;
+			if (Strings.Same: stage 'ir:built') call FormDump.Function: m.name file none why;
 			return;
 		;;
+		call Arm.Steps: m made_ (Strings.Part: stage 3);
 		call FormDump.Function: m.name file made_ why;
 	[end]
 

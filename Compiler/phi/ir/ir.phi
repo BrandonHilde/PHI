@@ -41,6 +41,10 @@ struct.ValueInfo
 	bln pinned;
 	Word name;
 
+	# The number the C# gives it, which is what values are put in order by. A method put in where it's called
+	# brings its own numbers with it, from 0 again, so two values can have one.
+	int id;
+
 	# an i64 or u64 (wide, and not a float's or vec's register)
 	[Int64: : bln]
 	[end: wide and not is_float and not is_vec]
@@ -1123,6 +1127,8 @@ struct.Block
 	ref Terminator finish;
 	int place;                  # where it is in its function's blocks, while a pass that asks keeps it (Number)
 	bln laid_out;               # it has its place in the order blocks are written in (Form.LayOut)
+	int mark;                   # IrWalk.stamp when the pass now going over them has seen it
+	bln in_loop;                # it's in a loop of the method's own (IrInline)
 
 	[Insert: int at_: 0; ref Instr one;]
 		instrs++ one;
@@ -1155,10 +1161,22 @@ struct.Block
 				found.list++ b.otherwise;
 			;;
 			is SwitchT s
-				while each c in s.case_targets
-					found.list++ c;
+				# (each once)
+				while int k: 0; k <= s.case_targets.len; k++;
+					ref Block one: s.default;
+					if k < s.case_targets.len
+						one is s.case_targets:k;
+					;;
+					bln had: false;
+					while each f in found.list
+						if f is one
+							had is true;
+						;;
+					;;
+					if not had
+						found.list++ one;
+					;;
 				;;
-				found.list++ s.default;
 			;;
 			is TryT t
 				found.list++ t.body;
@@ -1204,6 +1222,7 @@ struct.IrFunction
 	Word name;
 	ref Block blocks[];
 	ValueInfo values[];             # each VReg's, by its number; the first is none's
+	int numbered;                   # how many of them are the function's own (ValueInfo.id)
 
 	# 48 bytes in the frame for what's worked out a part at a time (a vec's lanes one by one, a number written
 	# out as text), within one instruction; none until one needs it.
@@ -1251,6 +1270,8 @@ struct.IrFunction
 		values:at_.is_float is is_float;
 		values:at_.is_vec is is_vec;
 		values:at_.name is name;
+		values:at_.id is numbered;
+		numbered++;
 	[end: at_ as VReg]
 
 	[NeedScratch: : Word]
@@ -1268,6 +1289,16 @@ struct.IrFunction
 		made_ is new Block;
 		made_.id is blocks.len;
 		blocks++ made_;
+	[end]
+
+	[InsertBlock: int at_: 0; ref Block one;]
+		blocks++ one;
+		int i: blocks.len - 1;
+		while i > at_
+			blocks:i is blocks:(i - 1);
+			i--;
+		;;
+		blocks:at_ is one;
 	[end]
 
 	# each block's place in the list, for what a pass keeps for each

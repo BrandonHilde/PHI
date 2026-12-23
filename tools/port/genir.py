@@ -2,7 +2,8 @@
 # Compiler/phi/ir/ir.phi), which both sides' dumpers are made from: run it after an instruction's fields change,
 # and it writes tools/port/dump/FormDump.cs and Compiler/phi/ir/formdump.phi. Each function is written whole: what
 # it keeps in its frame, its values, its blocks in order and every field of every instruction, so two that are
-# written the same are the same.
+# written the same are the same. A value is numbered by where it's first named, and a block by its place (the C#'s own
+# numbers for them, which two can share once a method is put in where it's called, are written once each, beside them).
 import os
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # C#'s name = the port's : what it is (V a value, OP an operand, LO a list of them, QOP one that may not be there,
@@ -114,7 +115,14 @@ static class FormDump
     }
     static void W(string? word) { if (string.IsNullOrEmpty(word)) o.Append(" -"); else o.Append(' ').Append(word); }
     static void LIT(string? text) { if (text == null) o.Append(" -"); else S(text); }
-    static void V(VReg? v) { if (v == null) o.Append(" -"); else o.Append(" v").Append(v.Id); }
+    static readonly Dictionary<VReg, int> values = new();
+    static readonly Dictionary<Block, int> places = new();
+    static void V(VReg? v)
+    {
+        if (v == null) { o.Append(" -"); return; }
+        if (!values.TryGetValue(v, out int n)) values[v] = n = values.Count;
+        o.Append(" v").Append(n);
+    }
     static void OP(Opnd v) { if (v.IsImm) o.Append(" #").Append(v.Imm); else V(v.Reg); }
     static void QOP(Opnd? v) { if (v is Opnd its) OP(its); else o.Append(" -"); }
     static void I(long n) => o.Append(' ').Append(n);
@@ -122,7 +130,7 @@ static class FormDump
     static void B(bool b) => o.Append(b ? " 1" : " 0");
     static void QB(bool? b) { if (b is bool its) B(its); else o.Append(" -"); }
     static void D(double d) => o.Append(' ').Append(BitConverter.DoubleToInt64Bits(d));
-    static void BL(Block? b) { if (b == null) o.Append(" -"); else o.Append(" b").Append(b.Id); }
+    static void BL(Block? b) { if (b == null) o.Append(" -"); else if (places.TryGetValue(b, out int n)) o.Append(" b").Append(n); else o.Append(" b?").Append(b.Id); }
     static void AT(Node? n) { if (n == null) o.Append(" -"); else I(n.Span.Start); }
     static void F(SourceFile? f) => W(f?.Path);
     static void NAME(StructSymbol? s) => W(s?.Name);
@@ -148,15 +156,18 @@ static class FormDump
         foreach (var (home, its) in fn.Owned) o.Append($" owns {home} {its.Name}\\n");
         foreach (StructSymbol s in fn.TypeTables) o.Append($" type {s.Name}\\n");
         foreach (var (at, note) in fn.Notes) { o.Append(" note"); AT(at); o.Append($" {note}\\n"); }
-        o.Append(" values ");
-        foreach (VReg v in fn.Values) o.Append(v.Vec ? 'v' : v.Float ? 'f' : v.Wide ? 'w' : 'n').Append(v.Pinned ? "!" : "");
-        o.Append('\\n');
+        values.Clear();
+        places.Clear();
+        foreach (Block b in fn.Blocks) places[b] = places.Count;
         foreach (Block b in fn.Blocks)
         {
-            o.Append($"b{b.Id}:\\n");
+            o.Append($"b{places[b]}: {b.Id}\\n");
             foreach (Instr i in b.Instrs) One(i);
             End(b.End);
         }
+        o.Append(" values");
+        foreach (VReg v in values.Keys) o.Append(v.Vec ? " v" : v.Float ? " f" : v.Wide ? " w" : " n").Append(v.Id).Append(v.Pinned ? "!" : "");
+        o.Append('\\n');
     }
 
     static void One(Instr i)
@@ -208,6 +219,9 @@ phi.FormDump:Library
 	new Buffer out_;
 	ref SourceFile file;            # whose places are being written, which the C# counts in UTF-16's units
 	ref SourceFile own;
+	ref IrFunction fn_;
+	int names[];                    # each value's number here, and 1
+	VReg named[];
 
 	[A: ptr<u8> text: 0;]
 		call out_.Add: text;
@@ -248,7 +262,14 @@ phi.FormDump:Library
 			return;
 		;;
 		call A: ' v';
-		call out_.AddNumber: (v as int) - 1;
+		while names.len <= v as int
+			names++ 0;
+		;;
+		if names:(v as int) is 0
+			named++ v;
+			names:(v as int) is named.len;
+		;;
+		call out_.AddNumber: names:(v as int) - 1;
 	[end]
 
 	[OP: Opnd v;]
@@ -302,6 +323,14 @@ phi.FormDump:Library
 			return;
 		;;
 		call A: ' b';
+		int place: b.place;
+		if place < fn_.blocks.len
+			if fn_.blocks:place is b
+				call out_.AddNumber: place;
+				return;
+			;;
+		;;
+		call A: '?';
 		call out_.AddNumber: b.id;
 	[end]
 
@@ -437,34 +466,43 @@ phi.FormDump:Library
 			call W: n.note;
 			call A: '\\n';
 		;;
-		call A: ' values ';
-		while int k: 1; k < fn.values.len; k++;
-			chr kind: 'n';
-			if fn.values:k.is_vec
-				kind is 'v';
-			;;
-			elif fn.values:k.is_float
-				kind is 'f';
-			;;
-			elif fn.values:k.wide
-				kind is 'w';
-			;;
-			call out_.AddByte: kind;
-			if fn.values:k.pinned
-				call out_.AddByte: '!';
-			;;
-		;;
-		call A: '\\n';
+		names.len is 0;
+		named.len is 0;
+		fn_ is fn;
+		call fn.Number;
 		while each b in fn.blocks
 			call A: 'b';
-			call out_.AddNumber: b.id;
-			call A: ':\\n';
+			call out_.AddNumber: b.place;
+			call A: ':';
+			call I: b.id;
+			call A: '\\n';
 			while each i in b.instrs
 				ref Instr one: i;
 				call One: one;
 			;;
 			call End_: b.finish;
 		;;
+		call A: ' values';
+		while each v in named
+			int k: v as int;
+			if fn.values:k.is_vec
+				call A: ' v';
+			;;
+			elif fn.values:k.is_float
+				call A: ' f';
+			;;
+			elif fn.values:k.wide
+				call A: ' w';
+			;;
+			else
+				call A: ' n';
+			;;
+			call out_.AddNumber: fn.values:k.id;
+			if fn.values:k.pinned
+				call out_.AddByte: '!';
+			;;
+		;;
+		call A: '\\n';
 	[end]
 
 '''

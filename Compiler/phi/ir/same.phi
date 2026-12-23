@@ -1,0 +1,899 @@
+# What was worked out, read or checked a moment ago isn't worked out, read or checked again while nothing it's made
+# from has changed (IrOptimiser.Same in Compiler/Phi.Compiler/CodeGen/Ir/IrOptimiser.cs).
+use ir.ir;
+use ir.walk;
+use ir.live;
+use ir.options;
+use ir.peephole;
+use words;
+
+# What an instruction works out (what, x, y and z are the same for two that work out the same from the same values:
+# the C#'s text), and what's known of it where a block ends, or so far in it: the value that holds it.
+struct.Known
+{
+	int what;                       # which instruction, its operator, the kind of what it makes, which operands are numbers
+	i64 x;
+	i64 y;
+	i64 z;
+	VReg one;                       # the values it's made from
+	VReg two;
+	VReg holder;                    # (none: a check, which has none)
+	bln memory;                     # it reads memory, so a write between two of them parts them
+	ref Instr source;               # the instruction in this block that worked it out; none when it came from the blocks before
+
+	[MadeFrom: VReg v; : bln]
+	[end: one is v or two is v]
+}
+
+struct.SameValue
+{
+	VReg from;
+	VReg to;
+}
+
+struct.SameValues
+{
+	SameValue list[];
+
+	[Find: VReg v; : VReg]
+		while each s in list
+			if s.from is v return s.to;
+		;;
+	[end: v]
+
+	[Set: VReg v; VReg to;]
+		while int k: 0; k < list.len; k++;
+			if list:k.from is v
+				list:k.to is to;
+				return;
+			;;
+		;;
+		SameValue one;
+		one.from is v;
+		one.to is to;
+		list++ one;
+	[end]
+
+	# v is another value now
+	[Changed: VReg v;]
+		int left: 0;
+		while int k: 0; k < list.len; k++;
+			if list:k.from is v or list:k.to is v continue;
+			list:left is list:k;
+			left++;
+		;;
+		list.len is left;
+	[end]
+}
+
+struct.KnownState
+{
+	new Known table[];
+
+	# from holds what to holds (it was copied from it, and neither has changed): what reads from reads to
+	SameValues leader;
+
+	# The same, for one that was worked out again by something too small to be worth keeping a value for (i + 1, an
+	# index made 64 bits): it's still made and still read, but what's worked out from it is known to be what's worked
+	# out from the other.
+	SameValues alike;
+
+	[Read: VReg v; : VReg]
+	[end: (leader.Find: v)]
+
+	[L: VReg v; : VReg]
+	[end: (alike.Find: (leader.Find: v))]
+
+	# where a key is in the table, or -1
+	[Find: Known key; : int]
+		while int k: 0; k < table.len; k++;
+			if table:k.what is key.what and table:k.x is key.x and table:k.y is key.y and table:k.z is key.z return k;
+		;;
+	[end: -1]
+
+	[Put: Known key;]
+		int at_: (Find: key);
+		if at_ >= 0
+			table:at_ is key;
+			return;
+		;;
+		table++ key;
+	[end]
+
+	[Changed: VReg d;]
+		int left: 0;
+		while int k: 0; k < table.len; k++;
+			if table:k.holder is d or table:k.one is d or table:k.two is d continue;
+			if left is not k
+				table:left is table:k;
+			;;
+			left++;
+		;;
+		table.len is left;
+		call leader.Changed: d;
+		call alike.Changed: d;
+	[end]
+
+	[MemoryChanged]
+		int left: 0;
+		while int k: 0; k < table.len; k++;
+			if table:k.memory continue;
+			if left is not k
+				table:left is table:k;
+			;;
+			left++;
+		;;
+		table.len is left;
+	[end]
+
+	[Clear]
+		table.len is 0;
+		leader.list.len is 0;
+		alike.list.len is 0;
+	[end]
+}
+
+# a value given on as a block ends: h = its own
+struct.Gives
+{
+	ref Block from;
+	ref CopyI copy;
+}
+
+phi.IrSame:Library
+{
+	ref IrFunction fn;
+	bln loads;
+	bln on_arm;
+	bln before_on;
+	ref KnownState ends[];          # each block's, by its place
+	ref KnownState s;               # the block's now being gone over
+	ref Instr kept[];
+	new Gives gives[];
+
+	# what's happened in this block so far, which parts it from what the blocks before know
+	int changed[];                  # by value: turn, when it's changed in this one
+	int turn;
+	bln wrote;
+	bln called;
+	# a value made for what the blocks before know: what each of them calls it (each block's, from where joined says)
+	SameValue joined[];             # (to: where its names start in each_)
+	VReg each_[];
+	new BlockList before;
+	new Known theirs[];
+
+	new Known key;                  # KeyOf's
+	bln key_pinned;
+	# what a value in it is called in the block before that's being asked
+	bln there;
+	SameValue renamed[];
+
+	[Run: ref IrFunction of; bln may_load: false; bln arm_: false;]
+		fn is of;
+		loads is may_load;
+		on_arm is arm_;
+		before_on is (IrOptions.On: 'before');
+		call fn.Number;
+		int count: fn.blocks.len;
+		new BlockList preds[];
+		new BlockList ways;
+		bln caught[];
+		while int k: 0; k < count; k++;
+			preds++;
+			caught++ false;
+		;;
+		while int k: 0; k < count; k++;
+			ref Block b: fn.blocks:k;
+			call b.Successors: ways;
+			while each to in ways.list
+				# (each once: two ways from one block to another are one here)
+				int n: preds:(to.place).list.len;
+				if n > 0
+					if preds:(to.place).list:(n - 1) is b continue;
+				;;
+				preds:(to.place).list++ b;
+			;;
+			if b.finish exists
+				ref Terminator last: b.finish;
+				if last is TryT t
+					caught:(t.caught.place) is true;
+				;;
+			;;
+		;;
+
+		# first each block by itself; then each again with what all the blocks before it know (those laid out after it,
+		# which come round a loop to it, as the first time left them)
+		ends.len is 0;
+		kept.len is 0;
+		gives.len is 0;
+		changed.len is 0;
+		turn is 0;
+		ref Block none[];
+		while int k: 0; k < count; k++;
+			ref Block b: fn.blocks:k;
+			before.list.len is 0;
+			ref KnownState state: new KnownState;
+			ends++ state;
+			call Block: b false;
+		;;
+		while int k: 0; k < count; k++;
+			ref Block b: fn.blocks:k;
+			bln from: k > 0 and preds:k.list.len > 0 and not caught:k;
+			before.list.len is 0;
+			while each p in preds:k.list
+				ref Terminator last: p.finish;
+				if p is b
+					from is false;
+				;;
+				if last is TryT t
+					from is false;
+				;;
+				before.list++ p;
+			;;
+			ref KnownState was: ends:k;
+			ref KnownState state: new KnownState;
+			ends:k is state;
+			call Block: b from;
+			free was;
+		;;
+		if gives.len > 0 and (IrOptions.On: 'gives') call MakeInPlace;
+		while each e in ends
+			ref KnownState one: e;
+			free one;
+		;;
+		ends.len is 0;
+	[end]
+
+	# a block that gives its value on (h = t as it ends), where t is made once and read only in that block: it's made in
+	# h there, and the copy goes
+	[MakeInPlace]
+		new Tally made_;
+		call made_.Makes: fn;
+		int readers[];                      # the block that reads each value: -1 for none, -2 for several
+		while int k: 0; k < fn.values.len; k++;
+			readers++ -1;
+		;;
+		while int k: 0; k < fn.blocks.len; k++;
+			ref Block b: fn.blocks:k;
+			while each i in b.instrs
+				ref Instr its: i;
+				call IrWalk.Reads: its;
+				call ReadIn: k readers;
+			;;
+			call IrWalk.EndReads: b.finish;
+			call ReadIn: k readers;
+		;;
+		while int g: 0; g < gives.len; g++;
+			ref Block p: gives:g.from;
+			ref CopyI copy: gives:g.copy;
+			VReg t: (Ir.Reg: copy.src);
+			VReg h: copy.dst;
+			if fn.values:(t as int).pinned or (made_.Get: t) is not 1 or readers:(t as int) is not p.place continue;
+			# (t isn't read before it's made, which would be last time round's; and nothing between reads h, or gives it: there
+			# it still holds what came round)
+			int at_: -1;
+			bln early: false;
+			int where_: -1;
+			while int k: 0; k < p.instrs.len; k++;
+				ref Instr i: p.instrs:k;
+				if at_ < 0
+					if (IrWalk.Def: i) is t
+						at_ is k;
+					;;
+					else
+						call IrWalk.Reads: i;
+						if (IrWalk.reads.Has: t)
+							early is true;
+						;;
+					;;
+				;;
+				if i is copy
+					where_ is k;
+				;;
+			;;
+			if at_ < 0 or early or where_ < 0 continue;
+			call p.Remove: where_;
+			bln used: false;
+			while int k: at_; k < p.instrs.len; k++;
+				ref Instr i: p.instrs:k;
+				call IrWalk.Reads: i;
+				if (IrWalk.reads.Has: h)
+					used is true;
+				;;
+				if (IrWalk.Def: i) is h
+					used is true;
+				;;
+			;;
+			call IrWalk.EndReads: p.finish;
+			if (IrWalk.reads.Has: h)
+				used is true;
+			;;
+			if used
+				p.instrs++ copy;
+				continue;
+			;;
+			while int k: at_; k < p.instrs.len; k++;
+				ref Instr i: p.instrs:k;
+				call IrWalk.Reads: i;
+				call IrWalk.reads.Swap: t h;
+				ptr<int> makes: (IrWalk.Makes: i);
+				if makes is not 0
+					if makes:0 is t as int
+						makes:0 is h as int;
+					;;
+				;;
+			;;
+			call IrWalk.EndReads: p.finish;
+			call IrWalk.reads.Swap: t h;
+			made_.of:(t as int) is 0;
+		;;
+	[end]
+
+	[ReadIn: int block_: 0; int readers[];]
+		while each place in IrWalk.reads.list
+			int v: place:0;
+			if readers:v is -1
+				readers:v is block_;
+			;;
+			elif readers:v is not block_
+				readers:v is -2;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what an instruction works out
+
+	# One instruction, as cheap as the copy that would stand in for it (and on ARM an index made 64 bits or a base with a
+	# number added goes into the read itself, when nothing else reads it): never taken out, only known to be the same as
+	# the one before.
+	[Small: ref Instr i; : bln]
+		when i
+			is BinI b
+				if (IrPeephole.Divides: b.op) return false;
+				if b.op is not BinOp.MUL return true;
+				if not (Ir.IsImm: b.b) return false;
+				i64 by: (Ir.Imm: b.b);
+				return by is 3 or by is 5 or by is 9;
+			;;
+			is ExtendI n
+				return true;
+			;;
+			is UnI n
+				return true;
+			;;
+			is NarrowI n
+				return true;
+			;;
+			is LeaI n
+				return true;
+			;;
+			is SetCcI c
+				return not c.is_float;
+			;;
+			is AddrI n
+				return not on_arm;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# Instructions that write no memory and call nothing: what's known stays known past them.
+	[Quiet: ref Instr i; : bln]
+		when i
+			is LineMark n
+				return true;
+			;;
+			is BinI n
+				return true;
+			;;
+			is LoadIdxI n
+				return true;
+			;;
+			is ExtendI n
+				return true;
+			;;
+			is CopyI n
+				return true;
+			;;
+			is LoadI n
+				return true;
+			;;
+			is CheckI n
+				return true;
+			;;
+			is ConstI n
+				return true;
+			;;
+			is AddrI n
+				return true;
+			;;
+			is UnI n
+				return true;
+			;;
+			is NarrowI n
+				return true;
+			;;
+			is SetCcI n
+				return true;
+			;;
+			is SelectI n
+				return true;
+			;;
+			is LeaI n
+				return true;
+			;;
+			is FConstI n
+				return true;
+			;;
+			is FBinI n
+				return true;
+			;;
+			is FNegI n
+				return true;
+			;;
+			is ToFloatI n
+				return true;
+			;;
+			is ToWholeI n
+				return true;
+			;;
+			is RoundF32I n
+				return true;
+			;;
+			is SignCheckI n
+				return true;
+			;;
+			is AddrOfI n
+				return true;
+			;;
+			is VecI n
+				return true;
+			;;
+			is VecMakeI n
+				return true;
+			;;
+			is VecGetI n
+				return true;
+			;;
+			is VecSetI n
+				return true;
+			;;
+			is VecReduceI n
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a value's kind, in a key
+	[KindOf: VReg v; : int]
+		int n: v as int;
+		if fn.values:n.is_vec return 0;
+		if fn.values:n.is_float return 1;
+		if fn.values:n.wide return 2;
+	[end: 3]
+
+	# a value named in a key, by the value it's a copy of
+	[V: VReg v; : i64]
+		VReg named: v;
+		if there
+			while each r in renamed
+				if r.from is v
+					named is r.to;
+				;;
+			;;
+		;;
+		else
+			named is (s.L: v);
+		;;
+		if fn.values:(named as int).pinned
+			key_pinned is true;
+		;;
+		if key.one is VReg.NONE
+			key.one is named;
+		;;
+		else
+			key.two is named;
+		;;
+	[end: named as int]
+
+	# an operand: a number is itself (and by is added to what the key is)
+	[O: Opnd o; int by: 0; : i64]
+		if (Ir.IsImm: o)
+			key.what++ by;
+			return (Ir.Imm: o);
+		;;
+	[end: (V: (Ir.Reg: o))]
+
+	[What: int kind: 0; int op: 0; VReg dst;]
+		key.what is kind * 65536 + op * 32;
+		if dst is not VReg.NONE
+			key.what++ (KindOf: dst) * 4;
+		;;
+	[end]
+
+	# What an instruction works out, in key: false for one that's always done.
+	[KeyOf: ref Instr i; : bln]
+		key.what is 0;
+		key.x is 0;
+		key.y is 0;
+		key.z is 0;
+		key.one is VReg.NONE;
+		key.two is VReg.NONE;
+		key.holder is VReg.NONE;
+		key.memory is false;
+		key.source is empty;
+		key_pinned is false;
+		when i
+			is BinI b
+				call What: 1 b.op as int b.dst;
+				key.x is (O: b.a 1);
+				key.y is (O: b.b 2);
+			;;
+			is LoadIdxI l
+				key.memory is true;
+				if not loads return false;
+				call What: 2 l.kind as int l.dst;
+				key.x is (V: l.base);
+				key.y is (O: l.index 2);
+				key.z is l.scale as i64 * 4;
+				if l.has_index_signed
+					key.z++ 1 + l.index_signed as int;
+				;;
+			;;
+			is LoadI l
+				key.memory is true;
+				if not loads return false;
+				call What: 3 l.kind as int l.dst;
+				key.x is l.place as int;
+			;;
+			is ExtendI e
+				call What: 4 e.signed as int e.dst;
+				key.x is (V: e.src);
+			;;
+			is AddrI a
+				call What: 5 0 a.dst;
+				key.x is a.label as int;
+			;;
+			is CheckI c
+				call What: 6 0 VReg.NONE;
+				key.x is (V: c.index);
+				key.y is c.limit;
+				if c.limit_value is not VReg.NONE
+					key.z is (V: c.limit_value);
+				;;
+			;;
+			is UnI u
+				call What: 7 u.op as int u.dst;
+				key.x is (V: u.a);
+			;;
+			is NarrowI n
+				call What: 8 n.kind as int n.dst;
+				key.x is (V: n.src);
+			;;
+			is SetCcI c
+				call What: 9 (c.cond as int) * 2 + c.is_float as int c.dst;
+				key.x is (V: c.a);
+				key.y is (O: c.b 2);
+			;;
+			is LeaI l
+				call What: 10 l.factor l.dst;
+				key.x is (V: l.a);
+				key.y is l.add;
+			;;
+			is FBinI f
+				call What: 11 f.op as int VReg.NONE;
+				key.x is (V: f.a);
+				key.y is (V: f.b);
+			;;
+			is FNegI f
+				call What: 12 0 VReg.NONE;
+				key.x is (V: f.a);
+			;;
+			is ToFloatI f
+				call What: 13 f.signed as int VReg.NONE;
+				key.x is (V: f.src);
+			;;
+			is ToWholeI f
+				call What: 14 0 f.dst;
+				key.x is (V: f.src);
+			;;
+			is SignCheckI c
+				call What: 15 0 VReg.NONE;
+				key.x is (V: c.value);
+			;;
+			else
+				return false;
+			;;
+		;;
+		VReg d: (IrWalk.Def: i);
+		if d is not VReg.NONE and fn.values:(d as int).pinned return false;
+	[end: not key_pinned]
+
+	# ---------------------------------------------------------------- a block
+
+	# d is made: what was known of it isn't so now
+	[Made: VReg d;]
+		int n: d as int;
+		call s.Changed: d;
+		while changed.len <= n
+			changed++ 0;
+		;;
+		changed:n is turn;
+		while int k: 0; k < joined.len; k++;
+			if joined:k.from is d
+				joined:k is joined:(joined.len - 1);
+				joined.len is joined.len - 1;
+				break;
+			;;
+		;;
+		# (a variable whose address is taken is memory too)
+		if fn.values:n.pinned
+			call s.MemoryChanged;
+			wrote is true;
+		;;
+	[end]
+
+	[HasChanged: VReg v; : bln]
+		if v as int >= changed.len return false;
+	[end: changed:(v as int) is turn]
+
+	# where a joined value's names start in each_, or -1
+	[Joined: VReg v; : int]
+		while each j in joined
+			if j.from is v return j.to as int;
+		;;
+	[end: -1]
+
+	[Join: VReg v;]
+		SameValue one;
+		one.from is v;
+		one.to is each_.len as VReg;
+		joined++ one;
+		while each t in theirs
+			each_++ t.holder;
+		;;
+	[end]
+
+	# What every block before this one knows i's value as, where each ends (theirs); false when one doesn't. (key is i's,
+	# and is again after.)
+	[Before: ref Instr i; bln memory: false; : bln]
+		theirs.len is 0;
+		if before.list.len is 0 or called or memory and wrote or not before_on return false;
+		while each one in kept
+			if one is i return false;
+		;;
+		VReg one: key.one;
+		VReg two: key.two;
+		if one is not VReg.NONE and (HasChanged: one) and (Joined: one) < 0 return false;
+		if two is not VReg.NONE and (HasChanged: two) and (Joined: two) < 0 return false;
+		new Known mine: key;
+		bln all: true;
+		there is true;
+		while int p: 0; p < before.list.len and all; p++;
+			ref KnownState its: ends:(before.list:p.place);
+			# the same instruction as that block would name it: its own values for the joined ones
+			renamed.len is 0;
+			call Rename: one p its;
+			call Rename: two p its;
+			all is false;
+			if (KeyOf: i)
+				int at_: (its.Find: key);
+				if at_ >= 0
+					all is not memory or its.table:at_.source exists;
+					theirs++ its.table:at_;
+				;;
+			;;
+		;;
+		there is false;
+		key is mine;
+	[end: all]
+
+	[Rename: VReg v; int p: 0; ref KnownState its;]
+		if v is VReg.NONE return;
+		SameValue one;
+		one.from is v;
+		int start: (Joined: v);
+		if start >= 0
+			one.to is each_:(start + p);
+		;;
+		else
+			one.to is (its.L: v);
+		;;
+		if one.to is not v
+			renamed++ one;
+		;;
+	[end]
+
+	[IsKept: ref Instr i; : bln]
+		while each one in kept
+			if one is i return true;
+		;;
+	[end: false]
+
+	# key, held by v and worked out by i (or by a block before: none)
+	[Know: VReg v; ref Instr i;]
+		key.holder is v;
+		key.source is i;
+		call s.Put: key;
+	[end]
+
+	# One block, start to end. With from (then before is every block that comes to this one): what all of them know where
+	# they end is known here too, in a value each of them gives (h = its own, where they differ) as it ends.
+	[Block: ref Block b; bln from: false;]
+		s is ends:(b.place);
+		turn++;
+		wrote is false;
+		called is false;
+		joined.len is 0;
+		each_.len is 0;
+		if not from
+			before.list.len is 0;
+		;;
+		ref Instr none;
+		while int k: 0; k < b.instrs.len; k++;
+			ref Instr i: b.instrs:k;
+			VReg def: (IrWalk.Def: i);
+			call IrWalk.Reads: i;
+			while each place in IrWalk.reads.list
+				if place:0 is not def as int
+					place:0 is (s.Read: place:0 as VReg) as int;
+				;;
+			;;
+			if not (Quiet: i)
+				when i
+					is StoreI st
+						call s.MemoryChanged;
+						wrote is true;
+						# (a class's variable just written holds what was written: reading it again in this block is that value; not
+						# where blocks meet, so a loop's test that reads it still reads it each time round)
+						if loads and not (Ir.IsImm: st.src) and (st.kind is MemKind.D32 or st.kind is MemKind.Q64) and not (IrPeephole.InFrame: st.place)
+							VReg written: (s.Read: (Ir.Reg: st.src));
+							int w: written as int;
+							if (st.kind is MemKind.Q64) is fn.values:w.wide and not fn.values:w.is_float and not fn.values:w.is_vec and not fn.values:w.pinned
+								call What: 3 st.kind as int written;
+								key.x is st.place as int;
+								key.y is 0;
+								key.z is 0;
+								key.one is written;
+								key.two is VReg.NONE;
+								key.memory is true;
+								call Know: written none;
+							;;
+						;;
+					;;
+					is StoreIdxI st
+						call s.MemoryChanged;
+						wrote is true;
+					;;
+					else
+						call s.Clear;
+						called is true;
+					;;
+				;;
+				if def is not VReg.NONE call Made: def;
+				continue;
+			;;
+			if i is CopyI copy
+				VReg src: (Ir.Reg: copy.src);
+				if src is not VReg.NONE and not fn.values:(def as int).pinned and not fn.values:(src as int).pinned
+					if (IrPeephole.Alike: fn def src)
+						# (the program's own copy, i is t: what reads i still reads i, or t would have to be kept as long as i is; but what's
+						# worked out from i is what's worked out from t)
+						VReg l: (s.L: src);
+						if l is def
+							# (it holds that already)
+							call b.Remove: k;
+							k--;
+							continue;
+						;;
+						call Made: def;
+						call s.alike.Set: def l;
+						continue;
+					;;
+				;;
+			;;
+			bln has_key: (KeyOf: i);
+			bln memory: key.memory;
+			if not has_key or (IsKept: i)
+				if def is not VReg.NONE call Made: def;
+				if has_key and not (key.MadeFrom: def) call Know: def i;
+				continue;
+			;;
+			int known: (s.Find: key);
+			if def is VReg.NONE
+				# a check: one that's been made, of the same index against the same size, isn't made again
+				if known >= 0
+					call b.Remove: k;
+					k--;
+				;;
+				elif (Before: i false)
+					call Know: VReg.NONE none;
+					call b.Remove: k;
+					k--;
+				;;
+				else
+					call Know: VReg.NONE i;
+				;;
+				continue;
+			;;
+			if (Small: i)
+				if known >= 0
+					VReg same: s.table:known.holder;
+					if same is def continue;
+					call Made: def;
+					call s.alike.Set: def same;
+					continue;
+				;;
+				bln told: (Before: i false);
+				call Made: def;
+				if not (key.MadeFrom: def) call Know: def i;
+				if told call Join: def;
+				continue;
+			;;
+			VReg holder: VReg.NONE;
+			if known >= 0
+				holder is s.table:known.holder;
+			;;
+			elif (Before: i memory)
+				if memory
+					while each t in theirs
+						kept++ t.source;
+					;;
+				;;
+				holder is theirs:0.holder;
+				bln all: not (HasChanged: holder);
+				while each t in theirs
+					if t.holder is not holder
+						all is false;
+					;;
+				;;
+				if not all
+					int d: def as int;
+					holder is (fn.Made: fn.values:d.wide fn.values:d.is_float fn.values:d.is_vec Word.NONE);
+					while int p: 0; p < before.list.len; p++;
+						ref CopyI give: new CopyI;
+						give.dst is holder;
+						give.src is (Ir.Of: theirs:p.holder);
+						ref Block its: before.list:p;
+						its.instrs++ give;
+						Gives one;
+						one.from is its;
+						one.copy is give;
+						gives++ one;
+					;;
+					call Join: holder;
+				;;
+			;;
+			if holder is VReg.NONE
+				call Made: def;
+				if not (key.MadeFrom: def) call Know: def i;
+				continue;
+			;;
+			if known < 0
+				call Know: holder none;
+				known is (s.Find: key);
+			;;
+			if holder is def
+				call b.Remove: k;
+				k--;
+				continue;
+			;;
+			ref CopyI held: new CopyI;
+			held.dst is def;
+			held.src is (Ir.Of: holder);
+			b.instrs:k is held;
+			key is s.table:known;
+			call Made: def;
+			# (what's known of the holder is still so, unless it was made from def itself)
+			if not (key.MadeFrom: def) call s.Put: key;
+			call s.leader.Set: def holder;
+		;;
+		call IrWalk.EndReads: b.finish;
+		while each place in IrWalk.reads.list
+			place:0 is (s.Read: place:0 as VReg) as int;
+		;;
+	[end]
+}

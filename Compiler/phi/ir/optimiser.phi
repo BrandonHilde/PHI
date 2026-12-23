@@ -1,0 +1,613 @@
+# What the form can be spared before registers are given out (Compiler/Phi.Compiler/CodeGen/Ir/IrOptimiser.cs), each
+# step one that only takes instructions away (or moves them to where they run less often), and none that changes
+# what a program does: its results, its errors and their lines, its floats to the last bit. Each can be left out
+# (IrOptions) to find which one a wrong program comes from.
+#
+# Consts: a test of a number written in the program (while true) is no test.
+# Same (same.phi): what was worked out, read or checked a moment ago isn't worked out, read or checked again while
+# nothing it's made from has changed.
+# Hoist: arithmetic that comes to the same every time round a loop is done once, before it.
+#
+# (The C#'s Bases, which is x64's, isn't here yet.)
+use ir.ir;
+use ir.walk;
+use ir.live;
+use ir.options;
+use ir.peephole;
+use ir.same;
+use words;
+
+# a number a loop's checks and arithmetic want in a register, and how much
+struct.Wanted
+{
+	i64 value;
+	bln wide;
+	int weight;
+	VReg kept;
+}
+
+struct.WantedList
+{
+	Wanted list[];
+}
+
+phi.IrOptimiser:Library
+{
+	new Tally made_;
+
+	# loads: reads of memory may be used again (never in a program with a volatile anywhere: every read of one goes to
+	# the memory, and the form doesn't say which reads those are). hoist_most: how many values one loop may have worked
+	# out before it (each holds a register all the way round).
+	[Run: ref IrFunction fn; bln loads: false; int hoist_most: 0; bln on_arm: false;]
+		if not (IrOptions.Asked: (Words.Text: fn.name)) return;
+		if (IrOptions.On: 'same')
+			if (IrOptions.On: 'copies') call Copies: fn;
+			call IrSame.Run: fn loads on_arm;
+		;;
+		if (IrOptions.On: 'hoist') and hoist_most > 0 call Hoist: fn hoist_most;
+		if on_arm and (IrOptions.On: 'limits') call Limits: fn;
+	[end]
+
+	# ---------------------------------------------------------------- consts
+
+	# A branch on a value given a number in the same block, and nowhere else, against a number: it always goes one way,
+	# so it's a jump. The blocks nothing reaches then go with ThreadJumps.
+	[Consts: ref IrFunction fn;]
+		if not (IrOptions.On: 'consts') return;
+		call made_.Makes: fn;
+		while each one in fn.blocks
+			ref Block b: one;
+			if b.finish is empty continue;
+			ref Terminator last: b.finish;
+			if last is BranchT br
+				int v: br.a as int;
+				if br.is_float or not (Ir.IsImm: br.b) or fn.values:v.pinned or fn.values:v.is_float or fn.values:v.is_vec continue;
+				if (made_.Get: br.a) is not 1 continue;
+				int at_: b.instrs.len - 1;
+				while at_ >= 0
+					ref Instr i: b.instrs:at_;
+					if (IrWalk.Def: i) is br.a break;
+					at_--;
+				;;
+				if at_ < 0 continue;
+				ref Instr maker: b.instrs:at_;
+				if maker is ConstI known
+					int holds: (Holds: br known.value fn.values:v.wide);
+					if holds < 0 continue;
+					ref JumpT jump: new JumpT;
+					jump.target is br.otherwise;
+					if holds > 0
+						jump.target is br.then;
+					;;
+					b.finish is jump;
+				;;
+			;;
+		;;
+	[end]
+
+	# does the test hold of the number a? -1: not one that's asked
+	[Holds: BranchT br; i64 a: 0; bln wide: false; : int]
+		i64 n: (Ir.Imm: br.b);
+		if br.has_test_mask
+			if br.cond is not Cond.EQ and br.cond is not Cond.NE return -1;
+			i64 bits: a & br.test_mask;
+			if not wide
+				bits is bits & 0xFFFFFFFF;
+			;;
+			if br.cond is Cond.NE return (bits is not 0) as int;
+			return (bits is 0) as int;
+		;;
+		i64 sa: a;
+		i64 sb: n;
+		if not wide
+			sa is (a & 0xFFFFFFFF) as u32 as int;
+			sb is (n & 0xFFFFFFFF) as u32 as int;
+		;;
+		u64 ua: sa as u64;                  # (32 bits made 64 with their sign are in the same order without it)
+		u64 ub: sb as u64;
+		when br.cond
+			is Cond.EQ
+				return (sa is sb) as int;
+			;;
+			is Cond.NE
+				return (sa is not sb) as int;
+			;;
+			is Cond.LT_S
+				return (sa < sb) as int;
+			;;
+			is Cond.LE_S
+				return (sa <= sb) as int;
+			;;
+			is Cond.GT_S
+				return (sa > sb) as int;
+			;;
+			is Cond.GE_S
+				return (sa >= sb) as int;
+			;;
+			is Cond.LT_U
+				return (ua < ub) as int;
+			;;
+			is Cond.LE_U
+				return (ua <= ub) as int;
+			;;
+			is Cond.GT_U
+				return (ua > ub) as int;
+			;;
+			else
+			;;
+		;;
+	[end: (ua >= ub) as int]
+
+	# x / n and x % n (32 bits), where n is a value given one number, in one place only, and never read before it's
+	# given it (a method put in where it's called leaves these): divided by that number, which the generators do with a
+	# multiply or a shift and no test for 0. Every read of n comes after its one ConstI, as Copies has it.
+	[ConstDivisors: ref IrFunction fn;]
+		if not (IrOptions.On: 'consts') return;
+		bln any: false;
+		while each one in fn.blocks
+			while each i in one.instrs
+				if i is BinI n
+					if (Divides: fn n)
+						any is true;
+					;;
+				;;
+			;;
+		;;
+		if not any return;
+		call made_.Makes: fn;
+		bln known[];
+		i64 numbers[];
+		while int k: 0; k < fn.values.len; k++;
+			known++ false;
+			numbers++ 0 as i64;
+		;;
+		any is false;
+		while each one in fn.blocks
+			while each i in one.instrs
+				if i is ConstI c
+					int v: c.dst as int;
+					if fn.values:v.pinned or fn.values:v.wide or fn.values:v.is_float or fn.values:v.is_vec continue;
+					known:v is ((made_.Get: c.dst) is 1);
+					numbers:v is c.value;
+					any is any or known:v;
+				;;
+			;;
+		;;
+		if not any return;
+		new Liveness live;
+		call live.Of: fn;
+		while each one in fn.blocks
+			while each i in one.instrs
+				if i is BinI n
+					if (Divides: fn n)
+						VReg by: (Ir.Reg: n.b);
+						if known:(by as int) and not (live.In: 0 by)
+							n.b is (Ir.Const: numbers:(by as int));
+						;;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	[Divides: ref IrFunction fn; BinI n; : bln]
+		if not (IrPeephole.Divides: n.op) return false;
+	[end: not fn.values:(n.dst as int).wide and not (Ir.IsImm: n.b)]
+
+	# ---------------------------------------------------------------- copies
+
+	# x = y, where each is given a value in one place only and neither is ever read before it's given one: x is y
+	# wherever it's read (every read of x comes after the copy, with y not given again between: if it were, there'd be a
+	# way to that read past no copy at all). So what reads x reads y, and the copy goes, and the register x had. A method
+	# put in where it's called leaves these: its parameters, copied from the caller's values.
+	[Copies: ref IrFunction fn;]
+		call made_.Makes: fn;
+		new Liveness live;
+		call live.Of: fn;
+		VReg same[];
+		while int k: 0; k < fn.values.len; k++;
+			same++ VReg.NONE;
+		;;
+		bln any: false;
+		while each one in fn.blocks
+			ref Block b: one;
+			int left: 0;
+			while int k: 0; k < b.instrs.len; k++;
+				ref Instr i: b.instrs:k;
+				bln goes: false;
+				if i is CopyI c
+					goes is (IsCopy: fn c live same);
+				;;
+				if goes
+					any is true;
+					continue;
+				;;
+				b.instrs:left is i;
+				left++;
+			;;
+			b.instrs.len is left;
+		;;
+		if not any return;
+		while each one in fn.blocks
+			ref Block b: one;
+			while each i in b.instrs
+				ref Instr its: i;
+				call IrWalk.Reads: its;
+				call Rename: same;
+			;;
+			call IrWalk.EndReads: b.finish;
+			call Rename: same;
+		;;
+	[end]
+
+	[Rename: VReg same[];]
+		while each place in IrWalk.reads.list
+			place:0 is (First: same place:0 as VReg) as int;
+		;;
+	[end]
+
+	[First: VReg same[]; VReg v; : VReg]
+		VReg now: v;
+		while same:(now as int) is not VReg.NONE
+			now is same:(now as int);
+		;;
+	[end: now]
+
+	[Once: ref IrFunction fn; VReg v; Liveness live; : bln]
+		if fn.values:(v as int).pinned or (made_.Get: v) is not 1 return false;
+	[end: not (live.In: 0 v)]
+
+	# a copy that goes (same then says whose)
+	[IsCopy: ref IrFunction fn; CopyI c; Liveness live; VReg same[]; : bln]
+		if (Ir.IsImm: c.src) return false;
+		VReg y: (Ir.Reg: c.src);
+		if not (Once: fn c.dst live) or not (Once: fn y live) return false;
+		if not (IrPeephole.Alike: fn c.dst y) return false;
+		if (First: same y) is c.dst return false;
+		same:(c.dst as int) is y;
+	[end: true]
+
+	# ---------------------------------------------------------------- limits
+
+	# A number ARM's cmp takes as it is: 0 to 4095, or one of those times 4096.
+	[ArmCompares: i64 n: 0; : bln]
+		if n >= 0 and n <= 4095 return true;
+	[end: n & 4095 is 0 and n >> 12 >= 0 and n >> 12 <= 4095]
+
+	# (ARM) An index checked against a number cmp can't take as it is (an array of 1,200,000 bytes) is checked against a
+	# value given that number once, at the method's start, which every check against it reads: a check is then a compare
+	# and a branch, not the number made in two halves first, every time. The checks are the same checks, where they were,
+	# each with its line: none is left out or moved. Only for a number three checks or more compare with, or one in a
+	# loop, and at most four of them in a method (each holds a register all through it).
+	[Limits: ref IrFunction fn;]
+		call fn.Number;
+		# the blocks in a loop: from one a later block jumps back to, up to that block
+		bln looped[];
+		while int k: 0; k < fn.blocks.len; k++;
+			looped++ false;
+		;;
+		new BlockList ways;
+		while int k: 0; k < fn.blocks.len; k++;
+			ref Block b: fn.blocks:k;
+			call b.Successors: ways;
+			while each to in ways.list
+				while int j: to.place; j <= k; j++;
+					looped:j is true;
+				;;
+			;;
+		;;
+		# (each number by the width it's used at: a check's index is 64 bits; arithmetic's and a test's as its values are)
+		new WantedList wanted;
+		while int at_: 0; at_ < fn.blocks.len; at_++;
+			ref Block b: fn.blocks:at_;
+			int by: 1;
+			if looped:at_
+				by is 3;
+			;;
+			while each i in b.instrs
+				if i is CheckI c
+					if c.limit_value is VReg.NONE and not (ArmCompares: c.limit)
+						call Want: wanted c.limit true by;
+					;;
+				;;
+				elif i is BinI n
+					# (in a loop only: a multiply by a number shifts don't make, an add or subtract of one ARM can't take as it is)
+					if looped:at_ and (Kept: n)
+						call Want: wanted (Ir.Imm: n.b) fn.values:(n.dst as int).wide by;
+					;;
+				;;
+			;;
+			if looped:at_ and b.finish exists
+				ref Terminator last: b.finish;
+				if last is BranchT br
+					if (Tests: br)
+						call Want: wanted (Ir.Imm: br.b) fn.values:(br.a as int).wide by;
+					;;
+				;;
+			;;
+		;;
+		Wanted kept[];
+		while kept.len < 4
+			int best: -1;
+			while int k: 0; k < wanted.list.len; k++;
+				if wanted.list:k.weight < 3 continue;
+				if best < 0
+					best is k;
+					continue;
+				;;
+				bln sooner: wanted.list:k.weight > wanted.list:best.weight;
+				if wanted.list:k.weight is wanted.list:best.weight
+					sooner is wanted.list:k.value < wanted.list:best.value or (wanted.list:k.value is wanted.list:best.value and not wanted.list:k.wide and wanted.list:best.wide);
+				;;
+				if sooner
+					best is k;
+				;;
+			;;
+			if best < 0 break;
+			VReg value: (fn.NewValue: wanted.list:best.wide (Words.Of: 'limit'));
+			ref ConstI one: new ConstI;
+			one.dst is value;
+			one.value is wanted.list:best.value;
+			ref Block first: fn.blocks:0;
+			call first.Insert: 0 one;
+			wanted.list:best.kept is value;
+			kept++ wanted.list:best;
+			wanted.list:best.weight is 0;
+		;;
+		if kept.len is 0 return;
+		while int at_: 0; at_ < fn.blocks.len; at_++;
+			ref Block b: fn.blocks:at_;
+			while each i in b.instrs
+				if i is CheckI c
+					if c.limit_value is VReg.NONE
+						VReg value: (KeptIn: kept c.limit true);
+						if value is not VReg.NONE
+							c.limit_value is value;
+							c.limit is 0;
+						;;
+					;;
+				;;
+				elif i is BinI n
+					if looped:at_ and (Kept: n)
+						VReg value: (KeptIn: kept (Ir.Imm: n.b) fn.values:(n.dst as int).wide);
+						if value is not VReg.NONE
+							n.b is (Ir.Of: value);
+						;;
+					;;
+				;;
+			;;
+			if looped:at_ and b.finish exists
+				ref Terminator last: b.finish;
+				if last is BranchT br
+					if not br.is_float and not br.has_test_mask and (Ir.IsImm: br.b)
+						VReg value: (KeptIn: kept (Ir.Imm: br.b) fn.values:(br.a as int).wide);
+						if value is not VReg.NONE
+							br.b is (Ir.Of: value);
+						;;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	[Tests: BranchT br; : bln]
+		if br.is_float or br.has_test_mask or not (Ir.IsImm: br.b) return false;
+		i64 n: (Ir.Imm: br.b);
+	[end: not (ArmCompares: n) and not (ArmCompares: 0 - n)]
+
+	[Want: WantedList all; i64 value: 0; bln wide: false; int by: 0;]
+		while int k: 0; k < all.list.len; k++;
+			if all.list:k.value is value and all.list:k.wide is wide
+				all.list:k.weight++ by;
+				return;
+			;;
+		;;
+		Wanted one;
+		one.value is value;
+		one.wide is wide;
+		one.weight is by;
+		all.list++ one;
+	[end]
+
+	[KeptIn: Wanted kept[]; i64 value: 0; bln wide: false; : VReg]
+		while each k in kept
+			if k.value is value and k.wide is wide return k.kept;
+		;;
+	[end: VReg.NONE]
+
+	# Is b's number one a loop's arithmetic makes each time round, that a register given it once would save: a multiply by
+	# one that isn't 2^k or (2^up + 1) * 2^k (what the generator makes of shifts), an add or subtract of one ARM can't take
+	# (0 to 4095, or that times 4096), with its first value a register?
+	[Kept: BinI b; : bln]
+		if (Ir.IsImm: b.a) or not (Ir.IsImm: b.b) return false;
+		i64 n: (Ir.Imm: b.b);
+		if b.op is BinOp.MUL
+			if n >= 2
+				i64 odd: n;
+				while odd & 1 is 0
+					odd is odd >> 1;
+				;;
+				i64 rest: odd - 1;
+				if odd is 1 or rest & (rest - 1) is 0 return false;
+			;;
+			return n < -1 or n > 1;
+		;;
+		if b.op is BinOp.ADD or b.op is BinOp.SUB return not (ArmCompares: n) and not (ArmCompares: 0 - n);
+	[end: false]
+
+	# ---------------------------------------------------------------- hoist
+
+	# Arithmetic that can't stop the program and reads no memory: the same from the same values, wherever it's done.
+	[Movable: ref Instr i; : bln]
+		when i
+			# (a multiply by 3, 5 or 9 is one quick instruction, and one by a number may be an address's scale)
+			is BinI b
+				return b.op is BinOp.MUL and not (Ir.IsImm: b.b) and not (Ir.IsImm: b.a);
+			;;
+			is FBinI f
+				return true;
+			;;
+			is FNegI f
+				return true;
+			;;
+			is ToFloatI f
+				return true;
+			;;
+			is ToWholeI f
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# A loop is the blocks from the one a jump goes back to (its first) to the one that jumps, as they're laid out, when
+	# its first block is the only way in. What one of its instructions works out from values nothing in the loop changes,
+	# into a value nothing else gives and nothing reads before, is worked out in a block of its own just before the loop:
+	# once, not every time round. The innermost loops first, so what's the same all the way round an outer one too moves
+	# out of both.
+	[Hoist: ref IrFunction fn; int most: 0;]
+		IrWalk.stamp++;
+		int done: IrWalk.stamp;
+		int last[];
+		new BlockList ways;
+		while true
+			call fn.Number;
+			# each loop's first block, and its last
+			last.len is 0;
+			while int k: 0; k < fn.blocks.len; k++;
+				last++ -1;
+			;;
+			while int k: 0; k < fn.blocks.len; k++;
+				ref Block b: fn.blocks:k;
+				call b.Successors: ways;
+				while each to in ways.list
+					if to.place <= k
+						last:(to.place) is k;
+					;;
+				;;
+			;;
+			int head: -1;
+			while int k: 0; k < fn.blocks.len; k++;
+				if last:k < 0 or fn.blocks:k.mark is done continue;
+				if head < 0 or last:k - k < last:head - head
+					head is k;
+				;;
+			;;
+			if head < 0 return;
+			ref Block first: fn.blocks:head;
+			first.mark is done;
+			call HoistLoop: fn first head last:head most;
+		;;
+	[end]
+
+	[HoistLoop: ref IrFunction fn; ref Block head; int from: 0; int to: 0; int most: 0;]
+		if from is 0 return;
+		# the first block is the only way in, and not where a throw comes back to
+		new BlockList next;
+		new BlockList ways;
+		while int k: 0; k < fn.blocks.len; k++;
+			if k >= from and k <= to continue;
+			ref Block b: fn.blocks:k;
+			call b.Successors: next;
+			bln comes: false;
+			while each n in next.list
+				if n.place is from
+					comes is true;
+				;;
+				elif n.place > from and n.place <= to
+					return;
+				;;
+			;;
+			if comes
+				ways.list++ b;
+			;;
+		;;
+		if ways.list.len is 0 return;
+		while each w in ways.list
+			ref Terminator last: w.finish;
+			if last is TryT t return;
+			if last is SwitchT s return;
+		;;
+		# (a value moved out is kept all the way round: across a call that's a register the method has to save, or for a
+		# float the frame, so a loop that calls is left as it is)
+		bln any: false;
+		while int k: from; k <= to; k++;
+			while each i in fn.blocks:k.instrs
+				ref Instr its: i;
+				if (IrWalk.IsCall: its) return;
+				if its is RawCallI r return;
+				if its is X87I x return;
+				if (Movable: its)
+					any is true;
+				;;
+			;;
+		;;
+		if not any return;
+
+		call made_.Makes: fn;
+		bln inside[];                       # made in the loop, and not moved out of it
+		while int k: 0; k < fn.values.len; k++;
+			inside++ false;
+		;;
+		while int k: from; k <= to; k++;
+			while each i in fn.blocks:k.instrs
+				ref Instr its: i;
+				inside:((IrWalk.Def: its) as int) is true;
+			;;
+		;;
+		new Liveness live;
+		call live.Of: fn;
+		ref Instr moved[];
+		while int at_: from; at_ <= to; at_++;
+			ref Block b: fn.blocks:at_;
+			while int k: 0; k < b.instrs.len and moved.len < most; k++;
+				ref Instr i: b.instrs:k;
+				if not (Movable: i) continue;
+				VReg d: (IrWalk.Def: i);
+				if fn.values:(d as int).pinned or fn.values:(d as int).is_vec or (made_.Get: d) is not 1 or (live.In: from d) continue;
+				call IrWalk.Reads: i;
+				bln same: true;
+				while each place in IrWalk.reads.list
+					if fn.values:(place:0).pinned or inside:(place:0)
+						same is false;
+					;;
+				;;
+				if not same continue;
+				call b.Remove: k;
+				k--;
+				moved++ i;
+				inside:(d as int) is false;
+			;;
+		;;
+		if moved.len is 0 return;
+
+		ref Block before: new Block;
+		while each b in fn.blocks
+			if b.id >= before.id
+				before.id is b.id + 1;
+			;;
+		;;
+		while each i in moved
+			before.instrs++ i;
+		;;
+		ref JumpT on: new JumpT;
+		on.target is head;
+		before.finish is on;
+		while each w in ways.list
+			ref Terminator last: w.finish;
+			if last is JumpT j
+				j.target is before;
+			;;
+			elif last is BranchT br
+				if br.then is head
+					br.then is before;
+				;;
+				if br.otherwise is head
+					br.otherwise is before;
+				;;
+			;;
+		;;
+		call fn.InsertBlock: from before;
+	[end]
+}

@@ -1,0 +1,567 @@
+# A small method put in where it's called (Compiler/Phi.Compiler/CodeGen/Ir/IrInline.cs): its intermediate form
+# built again for the call, its blocks set between the call's block's two halves, its parameters the call's
+# arguments and its return a jump on. A call costs a frame, the registers kept and the arguments through memory.
+#
+# Only a method that keeps nothing in its frame: no objects, strs or arrays of its own, nothing whose address is
+# taken. Its lines are marked as its own file's (LineMark.file), and the emitter names that file while it writes
+# them, so an error or a fault in it names the line and file it's on, as when it's called.
+#
+# Never a compiled library's method in the program that uses it (the program has the text of some, for the ones that
+# take types): its code is the library's, and so are the class variables it works on.
+use ir.ir;
+use ir.form;
+use ir.walk;
+use ir.peephole;
+use syntax.tree;
+use source;
+use semantics.declare;
+use semantics.symbols;
+use semantics.types;
+use words;
+
+phi.IrInline:Library
+{
+	# The most instructions a method put in where it's called may have, and how deep (a call in one put in, put in too).
+	const int MOST: 48;
+	const int DEPTH: 3;
+
+	# Together (x64): the most for a call that isn't in a loop of the method's own.
+	const int MOST_OUTSIDE: 12;
+
+	ref BoundUnit unit;
+	int method_of[];                # by a label's word: where its method is in the unit, and 1; 0 for none, -1 for two
+	bln never[];                    # by a label's word: it's never put in
+
+	# One call's whole (x64's; ARM's are each up to MOST): a method put in, and those put in inside it, together come to
+	# no more than MOST where the call is in a loop of the method's own, and MOST_OUTSIDE where it isn't.
+	bln together;
+
+	int left[];                     # how many more instructions each call that's being put in may take (together)
+	Word inside[];                  # the methods now being put in one another, the outermost first
+
+	[Start: ref BoundUnit of; bln all_together: false;]
+		unit is of;
+		together is all_together;
+		method_of.len is 0;
+		never.len is 0;
+		while int k: 0; k < of.methods.len; k++;
+			ref MethodSymbol m: of.methods:k;
+			if m.decl is empty or m.is_outside or m.is_hook or m.is_interrupt_handler continue;
+			int label: m.label as int;
+			while method_of.len <= label
+				method_of++ 0;
+			;;
+			if method_of:label is 0
+				method_of:label is k + 1;
+			;;
+			else
+				method_of:label is -1;
+			;;
+		;;
+	[end]
+
+	# Each call in fn of a method small and simple enough, replaced by the method's own code.
+	[Run: ref IrFunction fn; ref MethodSymbol of;]
+		inside.len is 0;
+		inside++ of.label;
+		left.len is 0;
+		if together call Loops: fn;
+		new BlockList all;
+		while each b in fn.blocks
+			all.list++ b;
+		;;
+		while each b in all.list
+			ref Block one: b;
+			call In: fn one (-1);
+		;;
+	[end]
+
+	# The blocks that are in a loop of their method's own: a jump back to a block laid out before it, or at it, is a loop,
+	# and the blocks from there to here are in it.
+	[Loops: ref IrFunction fn;]
+		call fn.Number;
+		new BlockList ways;
+		while int k: 0; k < fn.blocks.len; k++;
+			ref Block b: fn.blocks:k;
+			call b.Successors: ways;
+			while each to in ways.list
+				while int d: to.place; d <= k; d++;
+					fn.blocks:d.in_loop is true;
+				;;
+			;;
+		;;
+	[end]
+
+	# from: which of left the call these are inside of may take from (together), or -1: a call of the method's own, which
+	# starts with MOST or MOST_OUTSIDE.
+	[In: ref IrFunction fn; ref Block b; int from: -1;]
+		while int k: 0; k < b.instrs.len; k++;
+			ref Instr i: b.instrs:k;
+			ref CallI call_;
+			if i is CallI c
+				call_ is c as ref;
+			;;
+			if call_ is empty continue;
+			int within: -1;
+			int most: MOST;
+			if together
+				within is from;
+				if within < 0
+					within is left.len;
+					if b.in_loop
+						left++ MOST;
+					;;
+					else
+						left++ MOST_OUTSIDE;
+					;;
+				;;
+				most is left:within;
+			;;
+			ref IrFunction body;
+			if not (Inlined: fn call_ most body) continue;
+			if within >= 0
+				left:within -- (Size: body);
+			;;
+			# the block's two halves, the method's blocks between them; the call's line again after them
+			ref Block rest: new Block;
+			rest.id is fn.blocks.len;
+			call LineBefore: fn b k rest;
+			while int j: k + 1; j < b.instrs.len; j++;
+				rest.instrs++ b.instrs:j;
+			;;
+			rest.finish is b.finish;
+			rest.in_loop is b.in_loop;
+			b.instrs.len is k;
+			ref JumpT enter: new JumpT;
+			enter.target is body.blocks:0;
+			b.finish is enter;
+			while each cb in body.blocks
+				ref Terminator last: cb.finish;
+				if last is RetT ret
+					if call_.dst is not VReg.NONE
+						ref Instr gives;
+						call Given: fn call_ ret.value gives;
+						cb.instrs++ gives;
+					;;
+					ref JumpT on: new JumpT;
+					on.target is rest;
+					cb.finish is on;
+				;;
+			;;
+			int at_: 0;
+			while fn.blocks:at_ is not b
+				at_++;
+			;;
+			call Insert: fn at_ + 1 body rest;
+			while each tested in body.type_tables
+				fn.type_tables++ tested;
+			;;
+			inside++ call_.label;
+			# (a call in a loop of the method put in is in a loop here now: it starts with MOST of its own, as a call in one of
+			# this method's loops does)
+			if together call Loops: body;
+			while each cb in body.blocks
+				ref Block one: cb;
+				int its: within;
+				if one.in_loop
+					its is -1;
+				;;
+				call In: fn one its;
+			;;
+			inside.len is inside.len - 1;
+			call In: fn rest from;
+			return;
+		;;
+	[end]
+
+	# the method's blocks, and the rest of the call's, put at a place in fn's
+	[Insert: ref IrFunction fn; int at_: 0; ref IrFunction body; ref Block rest;]
+		int more: body.blocks.len + 1;
+		int count: fn.blocks.len;
+		ref Block none;
+		while int k: 0; k < more; k++;
+			fn.blocks++ rest;
+		;;
+		while int k: count - 1; k >= at_; k--;
+			fn.blocks:(k + more) is fn.blocks:k;
+		;;
+		while int k: 0; k < body.blocks.len; k++;
+			fn.blocks:(at_ + k) is body.blocks:k;
+		;;
+		fn.blocks:(at_ + body.blocks.len) is rest;
+	[end]
+
+	# the method's values become fn's, with the numbers they had (ValueInfo.id)
+	[Adopt: ref IrFunction fn; ref IrFunction body;]
+		if fn.values.len is 0
+			fn.values++;
+		;;
+		int more: fn.values.len - 1;
+		while int v: 1; v < body.values.len; v++;
+			fn.values++ body.values:v;
+		;;
+		while each cb in body.blocks
+			while each i in cb.instrs
+				ref Instr its: i;
+				call IrWalk.Reads: its;
+				call Move: more;
+				ptr<int> makes: (IrWalk.Makes: its);
+				if makes is not 0
+					if makes:0 > 0
+						makes:0 ++ more;
+					;;
+				;;
+			;;
+			call IrWalk.EndReads: cb.finish;
+			call Move: more;
+		;;
+	[end]
+
+	[Move: int more: 0;]
+		while each place in IrWalk.reads.list
+			place:0 ++ more;
+		;;
+	[end]
+
+	[Size: ref IrFunction body; : int]
+		int n: 0;
+		while each b in body.blocks
+			while each i in b.instrs
+				ref Instr its: i;
+				if its is LineMark mark continue;
+				n++;
+			;;
+		;;
+	[end: n]
+
+	# The line the code at b's instruction k is for, at the start of rest: the mark before it, in the order the blocks are
+	# written.
+	[LineBefore: ref IrFunction fn; ref Block b; int k: 0; ref Block rest;]
+		int at_: fn.blocks.len - 1;
+		while fn.blocks:at_ is not b
+			at_--;
+		;;
+		while at_ >= 0
+			ref Block from: fn.blocks:at_;
+			int j: from.instrs.len - 1;
+			if from is b
+				j is k - 1;
+			;;
+			while j >= 0
+				ref Instr i: from.instrs:j;
+				if i is LineMark mark
+					ref LineMark line: new LineMark;
+					line.node is mark.node;
+					line.file is mark.file;
+					rest.instrs++ line;
+					return;
+				;;
+				j--;
+			;;
+			at_--;
+		;;
+	[end]
+
+	# What the method gives back, into the call's result (as the call's own code takes it from x0).
+	[Given: ref IrFunction fn; CallI call_; Opnd value; ref Instr made_;]
+		int d: call_.dst as int;
+		if (Ir.IsImm: value)
+			ref ConstI number: new ConstI;
+			number.dst is call_.dst;
+			number.value is (Ir.Imm: value);
+			made_ is number;
+			return;
+		;;
+		VReg from: (Ir.Reg: value);
+		if not fn.values:d.is_float and fn.values:d.wide and (call_.result is CallResult.EAX or not fn.values:(from as int).wide)
+			ref ExtendI wider: new ExtendI;
+			wider.dst is call_.dst;
+			wider.src is from;
+			made_ is wider;
+			return;
+		;;
+		ref CopyI copy: new CopyI;
+		copy.dst is call_.dst;
+		copy.src is value;
+		made_ is copy;
+	[end]
+
+	# The called method's form, made for this call (its parameters the arguments), or false when it isn't to be put in.
+	[Inlined: ref IrFunction fn; CallI call_; int most: 0; ref IrFunction body; : bln]
+		if call_.outside or call_.routine or call_.target is not VReg.NONE or inside.len > DEPTH return false;
+		while each one in inside
+			if one is call_.label return false;
+		;;
+		int label: call_.label as int;
+		if label >= method_of.len return false;
+		if method_of:label <= 0 return false;
+		while never.len <= label
+			never++ false;
+		;;
+		if never:label return false;
+		# (a vec's result is a call's still; a 64-bit number's is whole in x0 here, as any other)
+		if call_.result is CallResult.XMM0 return false;
+		while each a in call_.arg_kinds
+			if a is MemKind.F32 or a is MemKind.F16 or a is MemKind.V128 return false;
+		;;
+		ref MethodSymbol m: unit.methods:(method_of:label - 1);
+		str why: '';
+		bln made_: (Form.Build: m body why);
+		# (what's wrong with the method itself is wrong at every call of it)
+		if made_
+			made_ is (Itself: body);
+		;;
+		if not made_
+			never:label is true;
+			return false;
+		;;
+		# (small enough itself, but more than this call has left)
+		if (Size: body) > most return false;
+		while each b in body.blocks
+			ref Terminator last: b.finish;
+			if last is RetT ret
+				if not ret.has_value and call_.dst is not VReg.NONE return false;
+				if ret.has_value and (Ir.IsImm: ret.value) and call_.dst is not VReg.NONE and fn.values:(call_.dst as int).is_float return false;
+			;;
+		;;
+		call Adopt: fn body;
+		# each read of a parameter (where the call would have put it: the last argument at rbp + 16, the one before 8
+		# above) is the argument itself
+		int n: call_.args.len;
+		ref SourceFile its: (Declaring.FileOf: m.decl);
+		while each b in body.blocks
+			# (its lines are its own file's: an error in it names the line it's on, as when it's called)
+			while int k: 0; k < b.instrs.len; k++;
+				ref Instr i: b.instrs:k;
+				if i is LineMark mark
+					if mark.file is empty
+						mark.file is its;
+					;;
+				;;
+				elif i is LoadI load
+					if not (IrPeephole.InFrame: load.place) continue;
+					int off: (Above: load.place) - 16;
+					if off < 0 or off % 8 is not 0 or off / 8 >= n return false;
+					ref Instr read;
+					if not (Argument: fn load call_.args:(n - 1 - off / 8) read) return false;
+					b.instrs:k is read;
+				;;
+			;;
+		;;
+	[end: true]
+
+	# N, of a place that's rbp + N; -1 for another
+	[Above: Word place; : int]
+		ptr<u8> text: (Words.Text: place);
+		if (Words.Size: place) < 7 return -1;
+		if text:3 is not ' ' or text:4 is not '+' or text:5 is not ' ' return -1;
+		int n: 0;
+		while int k: 6; k < (Words.Size: place); k++;
+			if text:k < '0' or text:k > '9' return -1;
+			n is n * 10 + text:k - '0';
+		;;
+	[end: n]
+
+	# may the method be put in, wherever it's called?
+	[Itself: ref IrFunction body; : bln]
+		if body.homes is not 0 or body.scratch is not Word.NONE or body.unwind_record is not 0 or body.owned.len > 0 return false;
+		if body.owned_texts.len > 0 or body.owned_views.len > 0 or body.owned_table_texts.len > 0 return false;
+		while each v in body.values
+			if v.pinned return false;
+		;;
+		if (Size: body) > MOST return false;
+		while each b in body.blocks
+			ref Terminator last: b.finish;
+			bln takes_: false;
+			when last
+				is JumpT j
+					takes_ is true;
+				;;
+				is BranchT br
+					takes_ is true;
+				;;
+				is SwitchT s
+					takes_ is true;
+				;;
+				is RetT ret
+					takes_ is (not ret.is_vec);
+				;;
+				else
+				;;
+			;;
+			if not takes_ return false;
+			while each i in b.instrs
+				ref Instr its: i;
+				if not (Simple: its) return false;
+			;;
+		;;
+	[end: true]
+
+	# A parameter's read, from the argument: as reading its 8 bytes of the frame as its kind would give it.
+	[Argument: ref IrFunction fn; LoadI load; Opnd a; ref Instr made_; : bln]
+		int d: load.dst as int;
+		int from: (Ir.Reg: a) as int;
+		bln wide: fn.values:d.wide;
+		if load.kind is MemKind.F64
+			if from is 0 or not fn.values:from.is_float or not fn.values:d.is_float return false;
+			call Copied: load.dst a made_;
+			return true;
+		;;
+		if fn.values:d.is_float or fn.values:d.is_vec or (from is not 0 and (fn.values:from.is_float or fn.values:from.is_vec)) return false;
+		if from is 0
+			i64 v: (Ir.Imm: a);
+			when load.kind
+				is MemKind.U8
+					v is v & 0xFF;
+				;;
+				is MemKind.S8
+					v is (v << 56) >> 56;
+				;;
+				is MemKind.U16
+					v is v & 0xFFFF;
+				;;
+				is MemKind.S16
+					v is (v << 48) >> 48;
+				;;
+				is MemKind.D32
+					if wide
+						v is v & 0xFFFFFFFF;
+					;;
+					else
+						v is (v << 32) >> 32;
+					;;
+				;;
+				is MemKind.Q64
+				;;
+				else
+					return false;
+				;;
+			;;
+			ref ConstI number: new ConstI;
+			number.dst is load.dst;
+			number.value is v;
+			made_ is number;
+			return true;
+		;;
+		when load.kind
+			is MemKind.U8 MemKind.S8 MemKind.U16 MemKind.S16
+				if wide return false;
+				ref NarrowI narrow: new NarrowI;
+				narrow.dst is load.dst;
+				narrow.src is (Ir.Reg: a);
+				narrow.kind is load.kind;
+				made_ is narrow;
+			;;
+			is MemKind.D32
+				if wide
+					call Extended: load.dst (Ir.Reg: a) made_;
+				;;
+				else
+					call Copied: load.dst a made_;
+				;;
+			;;
+			is MemKind.Q64
+				if fn.values:from.wide or not wide
+					call Copied: load.dst a made_;
+				;;
+				else
+					call Extended: load.dst (Ir.Reg: a) made_;
+				;;
+			;;
+			else
+				return false;
+			;;
+		;;
+	[end: true]
+
+	[Copied: VReg dst; Opnd src; ref Instr made_;]
+		ref CopyI one: new CopyI;
+		one.dst is dst;
+		one.src is src;
+		made_ is one;
+	[end]
+
+	[Extended: VReg dst; VReg src; ref Instr made_;]
+		ref ExtendI one: new ExtendI;
+		one.dst is dst;
+		one.src is src;
+		made_ is one;
+	[end]
+
+	# An instruction a method put in where it's called may have: nothing in its frame but its parameters, read.
+	[Simple: ref Instr i; : bln]
+		when i
+			is StoreI s
+				return not (IrPeephole.InFrame: s.place);
+			;;
+			is AddrI a
+				return not (IrPeephole.InFrame: a.label);
+			;;
+			is CallI c
+				return not c.outside and not c.routine;
+			;;
+			is LineMark n
+				return true;
+			;;
+			is BinI n
+				return true;
+			;;
+			is LoadI n
+				return true;
+			;;
+			is LoadIdxI n
+				return true;
+			;;
+			is StoreIdxI n
+				return true;
+			;;
+			is ConstI n
+				return true;
+			;;
+			is CopyI n
+				return true;
+			;;
+			is ExtendI n
+				return true;
+			;;
+			is NarrowI n
+				return true;
+			;;
+			is CheckI n
+				return true;
+			;;
+			is UnI n
+				return true;
+			;;
+			is SetCcI n
+				return true;
+			;;
+			is LeaI n
+				return true;
+			;;
+			is FConstI n
+				return true;
+			;;
+			is FBinI n
+				return true;
+			;;
+			is FNegI n
+				return true;
+			;;
+			is ToFloatI n
+				return true;
+			;;
+			is SignCheckI n
+				return true;
+			;;
+			is StopI n
+				return true;
+			;;
+			is ThrowI n
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+}

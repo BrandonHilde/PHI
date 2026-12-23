@@ -5,9 +5,16 @@ use ir.ir;
 use ir.form;
 use ir.lengths;
 use ir.loops;
+use ir.inline;
+use ir.peephole;
+use ir.ranges;
+use ir.tails;
+use ir.unroll;
+use a64.shape;
 use syntax.tree;
 use syntax.nodes;
 use semantics.binder;
+use semantics.state;
 use semantics.types;
 use semantics.symbols;
 use user.strings;
@@ -16,12 +23,14 @@ use user.environment;
 phi.Arm:Library
 {
 	ref BoundUnit unit;
+	bln volatiles;                          # the program has a volatile: every read of memory is made
 	int starts;                             # how many classes' own statements have been made methods
 
 	# A program's unit, before its methods are made.
 	[Start: ref BoundUnit of;]
 		unit is of;
 		starts is 0;
+		volatiles is Binder.volatiles;
 		Form.on_arm is true;
 		Form.one_go is true;
 		Form.program is true;
@@ -39,6 +48,7 @@ phi.Arm:Library
 			FormLoops.off is (Strings.Same: vectorize '0') or (Strings.Same: vectorize 'off');
 		;;
 		call Lengths.Start: of;
+		call IrInline.Start: of false;
 	[end]
 
 	# a program that catches errors (if call ... throws): what it means is the library's catch records
@@ -85,4 +95,27 @@ phi.Arm:Library
 	[Make: ref MethodSymbol m; ref IrFunction made_; str why; : bln]
 		Form.holds is true;
 	[end: (Form.Build: m made_ why)]
+
+	# What's done to a method's form before its values are given registers, up to and with a step (every one, when it's
+	# empty), named as the C#'s A64Generator.Watch does.
+	[Steps: ref MethodSymbol m; ref IrFunction fn; ptr<u8> until: '';]
+		if (Strings.Same: until 'built') return;
+		call IrInline.Run: fn m;
+		if (Strings.Same: until 'inlined') return;
+		call IrPeephole.Run: fn false true true not volatiles 6;
+		if (Strings.Same: until 'peephole') return;
+		# (an index check the form shows can't fail, with the methods put in: left out; then what only the checks read, an
+		# index made 64 bits or a big limit given a value)
+		if (IrRanges.Run: fn) > 0 call IrPeephole.RemoveDead: fn;
+		if (Strings.Same: until 'ranges') return;
+		# (a when's dispatch written again where each case jumps back to it; a loop's test not, which measured slower on an M1)
+		call IrTails.Run: fn false;
+		if (Strings.Same: until 'tails') return;
+		# (after the peephole, which makes a test of x & mask one instruction)
+		call Shape.Selects: fn;
+		if (Strings.Same: until 'selects') return;
+		call IrUnroll.Run: fn;
+		if (Strings.Same: until 'unrolled') return;
+		call Shape.FoldIndexExtends: fn;
+	[end]
 }

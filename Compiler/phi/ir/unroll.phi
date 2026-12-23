@@ -1,0 +1,325 @@
+# (ARM) A short inner loop done four times a time round (Compiler/Phi.Compiler/CodeGen/Ir/IrUnroll.cs): while i < n, a
+# body of one block of a few instructions, then i is i + c, and the test again. Every way into the body goes first to a
+# test of its own, made in 64 bits so nothing wraps: when i + 3c < n, there are four more times round for certain, and
+# a block of the body and its step four times over runs, then the loop's own test; when not, the body as it was, once.
+# Each time round is the same instructions in the same order as before, with the same checks. Only a body that calls
+# nothing, locks nothing and can't throw or stop any way but its index checks, and sets neither i nor n; n a number or a
+# value.
+use ir.ir;
+use ir.walk;
+use ir.options;
+use ir.peephole;
+use words;
+
+phi.IrUnroll:Library
+{
+	const int TIMES: 4;
+	const int MOST_INSTRUCTIONS: 12;
+
+	new Tally made_;                # how often the body makes each value
+	bln own[];                      # by value: one the body makes for itself
+	VReg renamed[];                 # by value: what it's called in the copy now being made (or none: itself)
+
+	[Run: ref IrFunction fn;]
+		if not (IrOptions.On: 'unroll') return;
+		new BlockList all;
+		while each b in fn.blocks
+			all.list++ b;
+		;;
+		while each b in all.list
+			ref Block one: b;
+			ref Terminator last: b.finish;
+			if last is BranchT loop call Try: fn one loop;
+		;;
+	[end]
+
+	[Try: ref IrFunction fn; ref Block test_; BranchT loop;]
+		if loop.is_float or loop.has_test_mask or (loop.cond is not Cond.LT_S and loop.cond is not Cond.LT_U) return;
+		ref Block body: loop.then;
+		if body is test_ return;
+		ref Terminator back: body.finish;
+		bln again: false;
+		if back is JumpT j
+			again is (j.target is test_);
+		;;
+		if not again return;
+		# the test's block: the step alone (i is i + c), then the test of i
+		ref BinI step_;
+		int line: -1;                   # (the loop's own line: its test is marked with the while, the last mark in the test's block)
+		while each i in body.instrs
+			if i is LineMark mark
+				line is mark.node;
+			;;
+		;;
+		while each i in test_.instrs
+			ref Instr one: i;
+			when one
+				is LineMark mark
+					line is mark.node;
+				;;
+				is BinI b
+					if step_ exists return;
+					step_ is b as ref;
+				;;
+				else
+					return;
+				;;
+			;;
+		;;
+		if step_ is empty return;
+		VReg counted: loop.a;
+		if step_.op is not BinOp.ADD or (Ir.Reg: step_.a) is not counted or not (Ir.IsImm: step_.b) or step_.dst is not counted return;
+		i64 by: (Ir.Imm: step_.b);
+		if by <= 0 or by > 1024 return;
+		int c: counted as int;
+		if fn.values:c.wide or fn.values:c.is_float or fn.values:c.is_vec or fn.values:c.pinned return;
+		VReg limit: (Ir.Reg: loop.b);
+		if limit is not VReg.NONE and (fn.values:(limit as int).wide or fn.values:(limit as int).pinned) return;
+		# the body: a few instructions, nothing that calls, locks, throws or stops the program but an index check, setting
+		# neither i nor n
+		int work: 0;
+		while each i in body.instrs
+			ref Instr one: i;
+			if not (Takes: one) return;
+			VReg set: (IrWalk.Def: one);
+			if set is not VReg.NONE and (set is counted or set is limit) return;
+			if one is LineMark mark continue;
+			work++;
+		;;
+		if work is 0 or work > MOST_INSTRUCTIONS return;
+		call Own: fn body;
+
+		# every way into the body now goes to the check first
+		ref Block check;
+		ref Block four;
+		int before: fn.blocks.len;
+		call fn.NewBlock: check;
+		call fn.NewBlock: four;
+		while int k: 0; k < before; k++;
+			ref Block from: fn.blocks:k;
+			ref Terminator last: from.finish;
+			if last is JumpT j
+				if j.target is body
+					j.target is check;
+				;;
+			;;
+			elif last is BranchT br
+				if br.then is body
+					br.then is check;
+				;;
+				if br.otherwise is body
+					br.otherwise is check;
+				;;
+			;;
+		;;
+
+		# the check: i + 3c < n, in 64 bits (each as its own kind of number), or the body once
+		bln signed: loop.cond is Cond.LT_S;
+		VReg wide_counter: (fn.NewValue: true);
+		call Extend: check wide_counter counted signed;
+		VReg last_: (fn.NewValue: true);
+		ref BinI sum: new BinI;
+		sum.op is BinOp.ADD;
+		sum.dst is last_;
+		sum.a is (Ir.Of: wide_counter);
+		sum.b is (Ir.Const: by * (TIMES - 1));
+		check.instrs++ sum;
+		Opnd wide_limit: Opnd.ZERO;
+		if limit is not VReg.NONE
+			VReg wider: (fn.NewValue: true);
+			call Extend: check wider limit signed;
+			wide_limit is (Ir.Of: wider);
+		;;
+		else
+			i64 n: (Ir.Imm: loop.b);
+			if signed
+				wide_limit is (Ir.Const: (n << 32) >> 32);
+			;;
+			else
+				wide_limit is (Ir.Const: n & 0xFFFFFFFF);
+			;;
+		;;
+		ref BranchT asks: new BranchT;
+		asks.cond is Cond.LT_S;
+		asks.a is last_;
+		asks.b is wide_limit;
+		asks.then is four;
+		asks.otherwise is body;
+		check.finish is asks;
+
+		# four times round: the body and its step, four times over; then the loop's own test
+		while int k: 0; k < TIMES; k++;
+			while int v: 0; v < renamed.len; v++;
+				renamed:v is VReg.NONE;
+			;;
+			while each i in body.instrs
+				ref Instr one: i;
+				ref Instr copy;
+				call IrWalk.Copy: one copy;
+				call IrWalk.Reads: copy;
+				while each place in IrWalk.reads.list
+					VReg now: renamed:(place:0);
+					if now is not VReg.NONE
+						place:0 is now as int;
+					;;
+				;;
+				int d: (IrWalk.Def: one) as int;
+				if d > 0 and own:d
+					VReg fresh: (fn.Made: fn.values:d.wide fn.values:d.is_float fn.values:d.is_vec Word.NONE);
+					ptr<int> makes: (IrWalk.Makes: copy);
+					makes:0 is fresh as int;
+					renamed:d is fresh;
+				;;
+				four.instrs++ copy;
+			;;
+			ref Instr stepped;
+			ref Instr was: step_;
+			call IrWalk.Copy: was stepped;
+			four.instrs++ stepped;
+		;;
+		ref BranchT round: new BranchT;
+		round.cond is loop.cond;
+		round.a is counted;
+		round.b is loop.b;
+		round.then is check;
+		round.otherwise is loop.otherwise;
+		four.finish is round;
+		LoopNote note;
+		note.at_ is line;
+		note.note is (Words.Of: 'is done four times a time round');
+		fn.notes++ note;
+	[end]
+
+	[Extend: ref Block b; VReg dst; VReg src; bln signed: false;]
+		ref ExtendI one: new ExtendI;
+		one.dst is dst;
+		one.src is src;
+		one.signed is signed;
+		b.instrs++ one;
+	[end]
+
+	# the values the body makes for itself (made before any read in it, read nowhere else): each time round of the four has
+	# its own, so none is alive across the others
+	[Own: ref IrFunction fn; ref Block body;]
+		own.len is 0;
+		renamed.len is 0;
+		new Tally read;
+		call read.Start: fn;
+		call made_.Start: fn;
+		while each b in fn.blocks
+			if b is body continue;
+			while each i in b.instrs
+				ref Instr one: i;
+				call IrWalk.Reads: one;
+				call read.Add;
+			;;
+			call IrWalk.EndReads: b.finish;
+			call read.Add;
+		;;
+		while int v: 0; v < read.of.len; v++;
+			own++ false;
+			renamed++ VReg.NONE;
+		;;
+		while each i in body.instrs
+			ref Instr one: i;
+			call IrWalk.Reads: one;
+			call read.Add;
+			int d: (IrWalk.Def: one) as int;
+			if d is 0 continue;
+			made_.of:d++ 1;
+			if read.of:d is 0 and not fn.values:d.pinned
+				own:d is true;
+			;;
+		;;
+		while int v: 0; v < own.len; v++;
+			if made_.of:v is not 1
+				own:v is false;
+			;;
+		;;
+	[end]
+
+	[Takes: ref Instr i; : bln]
+		when i
+			is BinI b
+				return not (IrPeephole.Divides: b.op);
+			;;
+			is LineMark n
+				return true;
+			;;
+			is LoadIdxI n
+				return true;
+			;;
+			is StoreIdxI n
+				return true;
+			;;
+			is ExtendI n
+				return true;
+			;;
+			is CheckI n
+				return true;
+			;;
+			is ConstI n
+				return true;
+			;;
+			is CopyI n
+				return true;
+			;;
+			is UnI n
+				return true;
+			;;
+			is NarrowI n
+				return true;
+			;;
+			is SetCcI n
+				return true;
+			;;
+			is SelectI n
+				return true;
+			;;
+			is AddrI n
+				return true;
+			;;
+			is LeaI n
+				return true;
+			;;
+			is LoadI n
+				return true;
+			;;
+			is StoreI n
+				return true;
+			;;
+			is FConstI n
+				return true;
+			;;
+			is FBinI n
+				return true;
+			;;
+			is FNegI n
+				return true;
+			;;
+			is ToFloatI n
+				return true;
+			;;
+			is ToWholeI n
+				return true;
+			;;
+			is VecI n
+				return true;
+			;;
+			is VecMakeI n
+				return true;
+			;;
+			is VecGetI n
+				return true;
+			;;
+			is VecSetI n
+				return true;
+			;;
+			is VecReduceI n
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+}

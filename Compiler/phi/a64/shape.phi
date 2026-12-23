@@ -1,0 +1,327 @@
+# What ARM does with a method's form besides putting small methods in where they're called and the steps x64 has too
+# (Compiler/Phi.Compiler/CodeGen/A64/A64Generator.Inline.cs, and FoldIndexExtends): a short if and else made a choice
+# with no jump, an index made 64 bits by the read or write that uses it, and a method that returns at once one way given
+# values of its own on that way.
+use ir.ir;
+use ir.live;
+use ir.walk;
+
+# an if's or an else's instructions on values of its own, and what each variable it sets ends as
+struct.Side
+{
+	ref Instr code[];
+	VReg sets[];
+	VReg ends[];
+
+	[Now: VReg v; : VReg]
+		while int k: 0; k < sets.len; k++;
+			if sets:k is v return ends:k;
+		;;
+	[end: v]
+
+	[Sets: VReg v; : bln]
+		while each s in sets
+			if s is v return true;
+		;;
+	[end: false]
+
+	[Set: VReg v; VReg now: VReg.NONE;]
+		while int k: 0; k < sets.len; k++;
+			if sets:k is v
+				ends:k is now;
+				return;
+			;;
+		;;
+		sets++ v;
+		ends++ now;
+	[end]
+}
+
+phi.Shape:Library
+{
+	new Tally uses;
+	new Tally defs;
+
+	# how many ways each block has into it, by its place
+	int into_[];
+
+	[WaysIn: ref IrFunction fn;]
+		call fn.Number;
+		into_.len is 0;
+		while each b in fn.blocks
+			into_++ 0;
+		;;
+		new BlockList ways;
+		while each b in fn.blocks
+			call b.Successors: ways;
+			while each to in ways.list
+				into_:(to.place)++ 1;
+			;;
+		;;
+	[end]
+
+	# A short if and else made a choice with no jump (csel): if c then x is a; else x is b, each side up to three sums that
+	# can't fail, both worked out and one kept. A branch the CPU can't guess costs it a dozen instructions' time each wrong
+	# guess; a few more instructions always cost less. One variable chosen; nothing read from memory.
+	[Selects: ref IrFunction fn;]
+		new Liveness live;
+		call live.Of: fn;
+		call WaysIn: fn;
+		new BlockList all;
+		while each b in fn.blocks
+			all.list++ b;
+		;;
+		while each b in all.list
+			ref Block top: b;
+			ref Terminator last: top.finish;
+			if last is BranchT br call Choose: fn live top br;
+		;;
+	[end]
+
+	[Alone: ref IrFunction fn; ref Block b; ref Block top; : bln]
+	[end: into_:(b.place) is 1 and b is not top and b.place is not 0]
+
+	[Choose: ref IrFunction fn; Liveness live; ref Block top; BranchT br;]
+		if br.is_float or br.then is br.otherwise return;
+		# if and else that meet again (not an if alone: it's most often one the CPU guesses, and the choice made every time
+		# was slower)
+		ref Block then: br.then;
+		ref Block otherwise: br.otherwise;
+		ref Block join;
+		ref Block other;
+		ref Terminator ends_then: then.finish;
+		ref Terminator ends_else: otherwise.finish;
+		if ends_then is JumpT j
+			join is j.target;
+		;;
+		if ends_else is JumpT j
+			other is j.target;
+		;;
+		if join is empty or other is empty return;
+		if join is not other or not (Alone: fn then top) or not (Alone: fn otherwise top) return;
+		if join is then or join is otherwise or join is top return;
+		new Side yes;
+		new Side no;
+		if not (Worked: fn then yes) return;
+		if not (Worked: fn otherwise no) return;
+		VReg kept: VReg.NONE;
+		int many: 0;
+		while each v in yes.sets
+			if (live.In: join.place v)
+				kept is v;
+				many++;
+			;;
+		;;
+		while each v in no.sets
+			if (live.In: join.place v) and not (yes.Sets: v)
+				kept is v;
+				many++;
+			;;
+		;;
+		if many is not 1 return;
+		int k: kept as int;
+		if fn.values:k.is_float or fn.values:k.is_vec or fn.values:k.pinned return;
+		# (x + 1 as a side's last step is the choice's own: csinc)
+		ref SelectI choice: new SelectI;
+		choice.plus_false is (Finish: no kept addr choice.if_false);
+		if choice.plus_false is 0
+			choice.plus_true is (Finish: yes kept addr choice.if_true);
+		;;
+		else
+			choice.if_true is (Ir.Of: (yes.Now: kept));
+		;;
+		while each i in yes.code
+			top.instrs++ i;
+		;;
+		while each i in no.code
+			top.instrs++ i;
+		;;
+		choice.dst is kept;
+		choice.cond is br.cond;
+		choice.a is br.a;
+		choice.b is br.b;
+		choice.has_test_mask is br.has_test_mask;
+		choice.test_mask is br.test_mask;
+		top.instrs++ choice;
+		ref JumpT on: new JumpT;
+		on.target is join;
+		top.finish is on;
+		call Without: fn then;
+		call Without: fn otherwise;
+		# (join had two ways in, or top's and an arm's: one now)
+		into_:(join.place)-- 1;
+	[end]
+
+	# (the other blocks keep the places they had: what's kept by place is still so)
+	[Without: ref IrFunction fn; ref Block b;]
+		int left: 0;
+		while int k: 0; k < fn.blocks.len; k++;
+			ref Block one: fn.blocks:k;
+			if one is b continue;
+			fn.blocks:left is one;
+			left++;
+		;;
+		fn.blocks.len is left;
+	[end]
+
+	# What a side leaves the variable (its last step taken out when it's the choice's own); 1 when the choice adds 1.
+	[Finish: Side side; VReg kept; ptr<Opnd> value: 0; : int]
+		value:0 is (Ir.Of: kept);
+		if not (side.Sets: kept) return 0;
+		VReg stops: (side.Now: kept);
+		# (a copy as its last step: what's copied is the side's value)
+		while side.code.len > 0
+			ref Instr last: side.code:(side.code.len - 1);
+			bln copied: false;
+			if last is CopyI copy
+				if copy.dst is stops and not (Ir.IsImm: copy.src)
+					copied is true;
+					stops is (Ir.Reg: copy.src);
+				;;
+			;;
+			if not copied break;
+			side.code.len is side.code.len - 1;
+		;;
+		value:0 is (Ir.Of: stops);
+		if side.code.len is 0 return 0;
+		ref Instr last: side.code:(side.code.len - 1);
+		if last is BinI b
+			if b.dst is stops and b.op is BinOp.ADD and not (Ir.IsImm: b.a) and (Ir.IsImm: b.b) and (Ir.Imm: b.b) is 1
+				value:0 is b.a;
+				side.code.len is side.code.len - 1;
+				return 1;
+			;;
+		;;
+		# (x * 3 + 1 is one instruction of the form's, two of ARM's: its + 1 too)
+		elif last is LeaI times
+			if times.dst is stops and times.add is 1
+				times.add is 0;
+				return 1;
+			;;
+		;;
+	[end: 0]
+
+	# A side's instructions on values of its own, when they're few and can't fail.
+	[Worked: ref IrFunction fn; ref Block b; Side side; : bln]
+		int n: 0;
+		while each i in b.instrs
+			ref Instr one: i;
+			if one is LineMark mark continue;
+			n++;
+			if not (Sum: fn one) return false;
+		;;
+		if n > 3 return false;
+		while each i in b.instrs
+			ref Instr one: i;
+			if one is LineMark mark continue;
+			ref Instr copy;
+			call IrWalk.Copy: one copy;
+			call IrWalk.Reads: copy;
+			while each place in IrWalk.reads.list
+				place:0 is (side.Now: place:0 as VReg) as int;
+			;;
+			int d: (IrWalk.Def: one) as int;
+			VReg mine: (fn.NewValue: fn.values:d.wide fn.values:d.name);
+			ptr<int> makes: (IrWalk.Makes: copy);
+			makes:0 is mine as int;
+			side.code++ copy;
+			call side.Set: d as VReg mine;
+		;;
+	[end: true]
+
+	[Sum: ref IrFunction fn; ref Instr i; : bln]
+		int d: (IrWalk.Def: i) as int;
+		bln whole: not fn.values:d.is_float and not fn.values:d.is_vec;
+		when i
+			is BinI b
+				return whole and b.op < BinOp.DIV_S;
+			;;
+			is CopyI c
+				return whole;
+			;;
+			is ConstI c
+				return whole;
+			;;
+			is UnI u
+				return true;
+			;;
+			is ExtendI e
+				return true;
+			;;
+			is NarrowI n
+				return true;
+			;;
+			is LeaI l
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- indexes
+
+	# An index made 64 bits only for the read or write that uses it: ARM's own does it ([base, w1, uxtw #2]).
+	[FoldIndexExtends: ref IrFunction fn;]
+		call uses.Reads: fn;
+		call defs.Makes: fn;
+		while each one in fn.blocks
+			ref Block b: one;
+			while int k: 0; k < b.instrs.len; k++;
+				ref Instr i: b.instrs:k;
+				if i is ExtendI e
+					if fn.values:(e.dst as int).pinned or (uses.Get: e.dst) is not 1 or (defs.Get: e.dst) is not 1 continue;
+					if (FoldExtend: b k e)
+						call b.Remove: k;
+						k--;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	[FoldExtend: ref Block b; int k: 0; ExtendI e; : bln]
+		while int j: k + 1; j < b.instrs.len; j++;
+			ref Instr at_: b.instrs:j;
+			if at_ is LoadIdxI l
+				if (Ir.Reg: l.index) is e.dst and l.base is not e.dst and not l.has_index_signed and (l.scale is 1 or l.scale is (Size: l.kind))
+					l.index is (Ir.Of: e.src);
+					l.has_index_signed is true;
+					l.index_signed is e.signed;
+					return true;
+				;;
+			;;
+			elif at_ is StoreIdxI s
+				if (Ir.Reg: s.index) is e.dst and s.base is not e.dst and (Ir.Reg: s.src) is not e.dst and not s.has_index_signed and (s.scale is 1 or s.scale is (Size: s.kind))
+					s.index is (Ir.Of: e.src);
+					s.has_index_signed is true;
+					s.index_signed is e.signed;
+					return true;
+				;;
+			;;
+			# (its one use is somewhere else, or what it's made from changes first)
+			call IrWalk.Reads: at_;
+			if (IrWalk.reads.Has: e.dst) return false;
+			if (IrWalk.Def: at_) is e.src return false;
+		;;
+	[end: false]
+
+	[Size: MemKind kind; : int]
+		when kind
+			is MemKind.U8 MemKind.S8
+				return 1;
+			;;
+			is MemKind.U16 MemKind.S16 MemKind.F16
+				return 2;
+			;;
+			is MemKind.D32 MemKind.F32 MemKind.V32
+				return 4;
+			;;
+			is MemKind.Q64 MemKind.F64 MemKind.V64
+				return 8;
+			;;
+			else
+			;;
+		;;
+	[end: 16]
+}

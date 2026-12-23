@@ -1,0 +1,672 @@
+# Small tidyings of the form before registers are given out (Compiler/Phi.Compiler/CodeGen/Ir/IrPeephole.cs):
+# a value worked out into a temporary and copied straight into a variable (i is i + 1 is t = i + 1; i = t) is
+# worked out into the variable, and what's below. The optimiser's steps (optimiser.phi, same.phi) go between.
+use ir.ir;
+use ir.walk;
+use ir.live;
+use ir.options;
+use ir.optimiser;
+use words;
+
+phi.IrPeephole:Library
+{
+	new Tally reads;
+	new Tally made_;
+	u8 places[];                    # what each word is as a place: 1 a label as it is, 2 in the frame, 3 neither, 0 not asked
+
+	# fold_offsets: base + n's n into the load or store that reads it (32-bit code's, and ARM's, whose loads take an
+	# offset). optimise: IrOptimiser's steps too; reuse_loads: and its reads of memory used again; hoist_most: how
+	# many values a loop may have worked out before it.
+	[Run: ref IrFunction fn; bln x32: false; bln fold_offsets: false; bln optimise: false; bln reuse_loads: false; int hoist_most: 0;]
+		call IrOptimiser.Consts: fn;
+		call IrOptimiser.ConstDivisors: fn;
+		call ThreadJumps: fn;
+		if optimise call IrOptimiser.Run: fn reuse_loads hoist_most fold_offsets and not x32;
+		call Lea: fn;
+		call MaskedNarrows: fn;
+		if optimise and reuse_loads call StoresOnce: fn;
+		call RemoveDead: fn;
+		call ZeroWhatsReadFirst: fn;
+		call Fold: fn;
+		call TestBits: fn;
+		if x32 or fold_offsets call FoldOffsets: fn;
+	[end]
+
+	# ---------------------------------------------------------------- stores and narrowings
+
+	# A class's variable written again later in the block, with only arithmetic between (no call, lock, check, throw
+	# or division that could stop or let anything else run, and no read of it): the first write goes, as nothing could
+	# see it. Only in a program with no volatile anywhere, as IrOptimiser's reads used again.
+	[StoresOnce: ref IrFunction fn;]
+		while each one in fn.blocks
+			ref Block b: one;
+			while int k: b.instrs.len - 1; k >= 0; k--;
+				ref Instr first: b.instrs:k;
+				if first is StoreI store
+					if (IsLabel: store.place)
+						if (WrittenAgain: b k store)
+							call b.Remove: k;
+						;;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	[WrittenAgain: ref Block b; int k: 0; StoreI first; : bln]
+		while int j: k + 1; j < b.instrs.len; j++;
+			ref Instr i: b.instrs:j;
+			bln quiet: false;
+			when i
+				is StoreI again
+					if again.place is first.place and again.kind is first.kind return true;
+					quiet is again.place is not first.place and (Known: again.place);
+				;;
+				is LoadI l
+					quiet is l.place is not first.place and (Known: l.place);
+				;;
+				is BinI n
+					quiet is (not (Divides: n.op));
+				;;
+				is LineMark n
+					quiet is true;
+				;;
+				is ConstI n
+					quiet is true;
+				;;
+				is CopyI n
+					quiet is true;
+				;;
+				is UnI n
+					quiet is true;
+				;;
+				is ExtendI n
+					quiet is true;
+				;;
+				is NarrowI n
+					quiet is true;
+				;;
+				is SetCcI n
+					quiet is true;
+				;;
+				is SelectI n
+					quiet is true;
+				;;
+				is AddrI n
+					quiet is true;
+				;;
+				is LeaI n
+					quiet is true;
+				;;
+				is FConstI n
+					quiet is true;
+				;;
+				is FNegI n
+					quiet is true;
+				;;
+				else
+				;;
+			;;
+			if not quiet return false;
+		;;
+	[end: false]
+
+	[Divides: BinOp op; : bln]
+	[end: op is BinOp.DIV_S or op is BinOp.DIV_U or op is BinOp.REM_S or op is BinOp.REM_U]
+
+	# A class variable's label as it is (letters, digits, _ and .), not an address worked out and not in the frame.
+	[IsLabel: Word place; : bln]
+	[end: (PlaceKind: place) is 1]
+
+	[InFrame: Word place; : bln]
+	[end: (PlaceKind: place) is 2]
+
+	[Known: Word place; : bln]
+	[end: (PlaceKind: place) is not 3]
+
+	[PlaceKind: Word place; : int]
+		int n: place as int;
+		while places.len <= n
+			places++ 0;
+		;;
+		if places:n is not 0 return places:n;
+		int kind: 1;
+		ptr<u8> text: (Words.Text: place);
+		int size: (Words.Size: place);
+		if size >= 3 and text:0 is 'r' and text:1 is 'b' and text:2 is 'p'
+			kind is 2;
+		;;
+		elif size is 0
+			kind is 3;
+		;;
+		else
+			while int k: 0; k < size; k++;
+				u8 c: text:k;
+				bln letter: (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c is '_' or c is '.' or c >= 128;
+				if not letter
+					kind is 3;
+				;;
+			;;
+		;;
+		places:n is kind as u8;
+	[end: kind]
+
+	# A value narrowed to 8 or 16 bits just after a mask that leaves it there already (x & 0xFF, then made a u8) is
+	# copied, not narrowed: the same bits. Only when nothing between sets the value again.
+	[MaskedNarrows: ref IrFunction fn;]
+		while each one in fn.blocks
+			ref Block b: one;
+			while int k: 0; k < b.instrs.len; k++;
+				ref Instr i: b.instrs:k;
+				if i is NarrowI narrow
+					i64 most: -1;
+					when narrow.kind
+						is MemKind.U8
+							most is 0xFF;
+						;;
+						is MemKind.U16
+							most is 0xFFFF;
+						;;
+						is MemKind.S8
+							most is 0x7F;
+						;;
+						is MemKind.S16
+							most is 0x7FFF;
+						;;
+						else
+						;;
+					;;
+					if most < 0 or fn.values:(narrow.dst as int).wide is not fn.values:(narrow.src as int).wide continue;
+					int j: k - 1;
+					while j >= 0
+						ref Instr before: b.instrs:j;
+						if (IrWalk.Def: before) is narrow.src break;
+						j--;
+					;;
+					if j < 0 continue;
+					ref Instr mask: b.instrs:j;
+					if mask is BinI n
+						if n.op is BinOp.AND and (Ir.IsImm: n.b) and (Ir.Imm: n.b) >= 0 and (Ir.Imm: n.b) <= most
+							ref CopyI copy: new CopyI;
+							copy.dst is narrow.dst;
+							copy.src is (Ir.Of: narrow.src);
+							b.instrs:k is copy;
+						;;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	# base + n read once, as where a load or store with a number for its index is: n goes into the instruction's
+	# offset, and the add and its value go ([self + 36 + 4], not self + 36 kept somewhere first).
+	[FoldOffsets: ref IrFunction fn;]
+		call reads.Reads: fn;
+		while each one in fn.blocks
+			ref Block b: one;
+			while int k: 0; k < b.instrs.len; k++;
+				ref Instr i: b.instrs:k;
+				if i is BinI add
+					if (FoldOffset: fn b k add)
+						k--;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	[FoldOffset: ref IrFunction fn; ref Block b; int k: 0; BinI add; : bln]
+		if add.op is not BinOp.ADD or (Ir.IsImm: add.a) or not (Ir.IsImm: add.b) return false;
+		if (reads.Get: add.dst) is not 1 return false;
+		VReg base: (Ir.Reg: add.a);
+		i64 more: (Ir.Imm: add.b);
+		if fn.values:(add.dst as int).wide is not fn.values:(base as int).wide or more < -2147483648 or more > 2147483647 return false;
+		# the one that reads it, later in the block, with base not made again before it
+		while int j: k + 1; j < b.instrs.len; j++;
+			ref Instr i: b.instrs:j;
+			if i is LoadIdxI l
+				if (Ir.IsImm: l.index) and l.base is add.dst
+					i64 offset: (Ir.Imm: l.index) * l.scale + more;
+					if offset < -2147483648 or offset > 2147483647 return false;
+					l.base is base;
+					l.index is (Ir.Const: offset);
+					l.scale is 1;
+					l.has_index_signed is false;
+					call b.Remove: k;
+					return true;
+				;;
+			;;
+			elif i is StoreIdxI s
+				if (Ir.IsImm: s.index) and s.base is add.dst and (Ir.Reg: s.src) is not add.dst
+					i64 offset: (Ir.Imm: s.index) * s.scale + more;
+					if offset < -2147483648 or offset > 2147483647 return false;
+					s.base is base;
+					s.index is (Ir.Const: offset);
+					s.scale is 1;
+					s.has_index_signed is false;
+					call b.Remove: k;
+					return true;
+				;;
+			;;
+			call IrWalk.Reads: i;
+			if (IrWalk.reads.Has: add.dst) return false;
+			if (IrWalk.Def: i) is base return false;
+		;;
+	[end: false]
+
+	# x * 3, 5 or 9, and with a number added after (n * 3 + 1): one lea, which takes a cycle where a multiply takes
+	# three. The multiply's value has to be read only by the add.
+	[Lea: ref IrFunction fn;]
+		call reads.Reads: fn;
+		while each one in fn.blocks
+			ref Block b: one;
+			while int k: 0; k < b.instrs.len; k++;
+				ref Instr i: b.instrs:k;
+				if i is BinI mul
+					if mul.op is not BinOp.MUL or not (Ir.IsImm: mul.b) or (Ir.IsImm: mul.a) continue;
+					i64 by: (Ir.Imm: mul.b);
+					if by is not 3 and by is not 5 and by is not 9 continue;
+					VReg a: (Ir.Reg: mul.a);
+					if fn.values:(a as int).is_float continue;
+					ref LeaI lea: new LeaI;
+					lea.dst is mul.dst;
+					lea.a is a;
+					lea.factor is by as int;
+					if k + 1 < b.instrs.len
+						ref Instr next: b.instrs:(k + 1);
+						if next is BinI add
+							if (AddsTo: fn mul add)
+								i64 c: (Ir.Imm: add.b);
+								if add.op is BinOp.SUB
+									c is 0 - c;
+								;;
+								if c >= -2147483648 and c <= 2147483647
+									lea.dst is add.dst;
+									lea.add is c;
+									call b.Remove: k + 1;
+								;;
+							;;
+						;;
+					;;
+					b.instrs:k is lea;
+				;;
+			;;
+		;;
+	[end]
+
+	[AddsTo: ref IrFunction fn; BinI mul; BinI add; : bln]
+		if add.op is not BinOp.ADD and add.op is not BinOp.SUB return false;
+		if not (Ir.IsImm: add.b) or (Ir.Reg: add.a) is not mul.dst return false;
+	[end: (reads.Get: mul.dst) is 1 and fn.values:(add.dst as int).wide is fn.values:(mul.dst as int).wide]
+
+	# if (n & 1) is 0: the and, whose value nothing else reads, and the comparison with 0 are one test of the bits
+	# (test n, 1), when the mask fits an instruction.
+	[TestBits: ref IrFunction fn;]
+		call reads.Reads: fn;
+		while each one in fn.blocks
+			ref Block b: one;
+			if b.instrs.len is 0 or b.finish is empty continue;
+			ref Terminator last: b.finish;
+			if last is BranchT br
+				if br.is_float or br.has_test_mask or not (Ir.IsImm: br.b) or (Ir.Imm: br.b) is not 0 continue;
+				if br.cond is not Cond.EQ and br.cond is not Cond.NE continue;
+				ref Instr mask: b.instrs:(b.instrs.len - 1);
+				if mask is BinI n
+					if n.op is not BinOp.AND or not (Ir.IsImm: n.b) or (Ir.IsImm: n.a) or n.dst is not br.a continue;
+					i64 bits: (Ir.Imm: n.b);
+					if (reads.Get: n.dst) is not 1 or bits < -2147483648 or bits > 2147483647 continue;
+					br.a is (Ir.Reg: n.a);
+					br.has_test_mask is true;
+					br.test_mask is bits;
+					call b.Remove: b.instrs.len - 1;
+				;;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- blocks
+
+	# A block with nothing in it but a jump is gone: what jumped to it jumps where it does. (Loops and ifs leave a
+	# few, where one block only leads on to the next.)
+	[ThreadJumps: ref IrFunction fn;]
+		while each one in fn.blocks
+			if one.finish is empty continue;
+			ref Terminator last: one.finish;
+			when last
+				is JumpT j
+					call Final: j.target j.target;
+				;;
+				is BranchT br
+					call Final: br.then br.then;
+					call Final: br.otherwise br.otherwise;
+				;;
+				is SwitchT sw
+					while int k: 0; k < sw.case_targets.len; k++;
+						ref Block to: sw.case_targets:k;
+						call Final: to to;
+						sw.case_targets:k is to;
+					;;
+					call Final: sw.default sw.default;
+				;;
+				is TryT t
+					# (caught starts with CaughtI, so it's never passed over: CatchI's address for it stays right)
+					call Final: t.body t.body;
+				;;
+				else
+				;;
+			;;
+		;;
+		# the first block stays: it's where the method starts
+		ref Block none;
+		call Unreached: fn none;
+	[end]
+
+	# where a jump to b ends up
+	[Final: ref Block b; ref Block found;]
+		ref Block now: b;
+		IrWalk.stamp++;
+		while now.instrs.len is 0 and now.finish exists
+			ref Terminator last: now.finish;
+			ref Block to;
+			if last is JumpT j
+				to is j.target;
+			;;
+			if to is empty or now.mark is IrWalk.stamp break;
+			now.mark is IrWalk.stamp;
+			now is to;
+		;;
+		found is now;
+	[end]
+
+	# the blocks nothing comes to go (also: one more that's come to from outside, if it's given)
+	[Unreached: ref IrFunction fn; ref Block also;]
+		new BlockList work;
+		new BlockList ways;
+		work.list++ fn.blocks:0;
+		if also exists
+			work.list++ also;
+		;;
+		call Reached: fn work ways;
+	[end]
+
+	# (work: what's come to, to start with)
+	[Reached: ref IrFunction fn; BlockList work; BlockList ways;]
+		IrWalk.stamp++;
+		while work.list.len > 0
+			ref Block b: work.list:(work.list.len - 1);
+			work.list.len is work.list.len - 1;
+			if b.mark is IrWalk.stamp continue;
+			b.mark is IrWalk.stamp;
+			call b.Successors: ways;
+			while each n in ways.list
+				work.list++ n;
+			;;
+		;;
+		int kept: 0;
+		while int k: 0; k < fn.blocks.len; k++;
+			ref Block b: fn.blocks:k;
+			if b.mark is IrWalk.stamp
+				fn.blocks:kept is b;
+				kept++;
+			;;
+		;;
+		fn.blocks.len is kept;
+	[end]
+
+	# ---------------------------------------------------------------- what nothing reads
+
+	# What works out a value nothing reads goes, when working it out does nothing else: not a division (which stops
+	# on 0), a call, a store, a check, or a read through a pointer.
+	[RemoveDead: ref IrFunction fn;]
+		new Liveness live;
+		u64 alive[];
+		bln removed: true;
+		while removed
+			removed is false;
+			call live.Of: fn;
+			alive.len is 0;
+			while int w: 0; w < live.words; w++;
+				alive++ 0 as u64;
+			;;
+			while each one in fn.blocks
+				ref Block b: one;
+				while int w: 0; w < live.words; w++;
+					alive:w is live.go:(b.place * live.words + w);
+				;;
+				call IrWalk.EndReads: b.finish;
+				call Live: alive;
+				int left: b.instrs.len;     # what's kept is moved up to here, last to first
+				while int k: b.instrs.len - 1; k >= 0; k--;
+					ref Instr i: b.instrs:k;
+					int def: (IrWalk.Def: i) as int;
+					if def > 0
+						u64 bit: (1 as u64) << (def & 63);
+						bln needed: alive:(def / 64) & bit is not 0;
+						# (a pinned value is read through its address too: what's put in it stays)
+						if not needed and not fn.values:def.pinned
+							if (Pure: i)
+								removed is true;
+								continue;
+							;;
+						;;
+						alive:(def / 64) is alive:(def / 64) & ~bit;
+					;;
+					call IrWalk.Reads: i;
+					call Live: alive;
+					left--;
+					b.instrs:left is i;
+				;;
+				if left > 0
+					while int k: left; k < b.instrs.len; k++;
+						b.instrs:(k - left) is b.instrs:k;
+					;;
+					b.instrs.len is b.instrs.len - left;
+				;;
+			;;
+		;;
+	[end]
+
+	# what IrWalk.reads names is alive
+	[Live: u64 alive[];]
+		while each place in IrWalk.reads.list
+			int v: place:0;
+			alive:(v / 64) is alive:(v / 64) | (1 as u64) << (v & 63);
+		;;
+	[end]
+
+	[Pure: ref Instr i; : bln]
+		when i
+			is BinI n
+				return not (Divides: n.op);
+			;;
+			is TextI t
+				return t.op is TextOp.LITERAL or t.op is TextOp.OR_EMPTY or t.op is TextOp.LENGTH or t.op is TextOp.EQUAL or t.op is TextOp.ORDER;
+			;;
+			is ConstI n
+				return true;
+			;;
+			is CopyI n
+				return true;
+			;;
+			is UnI n
+				return true;
+			;;
+			is ExtendI n
+				return true;
+			;;
+			is NarrowI n
+				return true;
+			;;
+			is SetCcI n
+				return true;
+			;;
+			is LoadI n
+				return true;
+			;;
+			is AddrI n
+				return true;
+			;;
+			is LeaI n
+				return true;
+			;;
+			is FConstI n
+				return true;
+			;;
+			is FBinI n
+				return true;
+			;;
+			is FNegI n
+				return true;
+			;;
+			is ToFloatI n
+				return true;
+			;;
+			is ToWholeI n
+				return true;
+			;;
+			is VecI n
+				return true;
+			;;
+			is VecMakeI n
+				return true;
+			;;
+			is VecGetI n
+				return true;
+			;;
+			is VecSetI n
+				return true;
+			;;
+			is VecReduceI n
+				return true;
+			;;
+			is RoundF32I n
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# A variable that could be read before anything sets it starts at 0, as every variable does: it's live where the
+	# method starts, so it's given 0 there (and nothing else is).
+	[ZeroWhatsReadFirst: ref IrFunction fn;]
+		new Liveness live;
+		call live.Of: fn;
+		VReg first[];
+		while int v: 1; v < fn.values.len; v++;
+			VReg one: v as VReg;
+			if (live.In: 0 one)
+				# (in order of their numbers in the C#: ValueInfo.id)
+				first++ one;
+				int k: first.len - 1;
+				while k > 0
+					if fn.values:(first:(k - 1) as int).id <= fn.values:v.id break;
+					first:k is first:(k - 1);
+					k--;
+				;;
+				first:k is one;
+			;;
+		;;
+		ref Block entry: fn.blocks:0;
+		while each v in first
+			ref ConstI zero: new ConstI;
+			zero.dst is v;
+			call entry.Insert: 0 zero;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- copies
+
+	[Fold: ref IrFunction fn;]
+		call reads.Reads: fn;
+		call made_.Makes: fn;
+		while each one in fn.blocks
+			ref Block b: one;
+			while int k: 0; k + 1 < b.instrs.len; k++;
+				ref Instr next: b.instrs:(k + 1);
+				if next is CopyI copy
+					if (Ir.IsImm: copy.src) continue;
+					VReg temp: (Ir.Reg: copy.src);
+					if (reads.Get: temp) is not 1 or (made_.Get: temp) is not 1 continue;
+					if not (Alike: fn copy.dst temp) continue;
+					ref Instr i: b.instrs:k;
+					if not (Retarget: i temp copy.dst) continue;
+					call b.Remove: k + 1;
+				;;
+			;;
+		;;
+	[end]
+
+	# two values of one width and kind
+	[Alike: ref IrFunction fn; VReg a; VReg b; : bln]
+		int x: a as int;
+		int y: b as int;
+	[end: fn.values:x.wide is fn.values:y.wide and fn.values:x.is_float is fn.values:y.is_float and fn.values:x.is_vec is fn.values:y.is_vec]
+
+	# i makes dst in place of temp; false when it doesn't make temp, or is of a kind that's left as it is
+	[Retarget: ref Instr i; VReg temp; VReg dst; : bln]
+		ptr<int> place: (IrWalk.Makes: i);
+		if place is 0 return false;
+		if place:0 is not temp as int return false;
+		bln can: false;
+		when i
+			is LoadIdxI n
+				n.has_index_signed is false;
+				can is true;
+			;;
+			is BinI n
+				can is true;
+			;;
+			is UnI n
+				can is true;
+			;;
+			is ExtendI n
+				can is true;
+			;;
+			is NarrowI n
+				can is true;
+			;;
+			is SetCcI n
+				can is true;
+			;;
+			is LoadI n
+				can is true;
+			;;
+			is ConstI n
+				can is true;
+			;;
+			is FBinI n
+				can is true;
+			;;
+			is FNegI n
+				can is true;
+			;;
+			is ToFloatI n
+				can is true;
+			;;
+			is ToWholeI n
+				can is true;
+			;;
+			is FConstI n
+				can is true;
+			;;
+			is LeaI n
+				can is true;
+			;;
+			is VecI n
+				can is true;
+			;;
+			is VecGetI n
+				can is true;
+			;;
+			is VecReduceI n
+				can is true;
+			;;
+			else
+			;;
+		;;
+		if can
+			place:0 is dst as int;
+		;;
+	[end: can]
+}

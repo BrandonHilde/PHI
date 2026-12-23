@@ -1,0 +1,689 @@
+# What each instruction reads and makes (RegisterAllocator's Uses and Def in the C#), and a copy of one.
+#
+# A value (VReg) and an operand (Opnd) are both numbers, above 0 when they name a value, so a place in an
+# instruction that names one is a ptr<int> to it: a pass that reads what an instruction reads goes through the
+# places, and one that puts another value in writes to them. (The C# does that by reflection.)
+use ir.ir;
+
+# the places in an instruction that name values, in the C#'s order
+struct.Slots
+{
+	ptr<int> list[];
+
+	[V: ptr<VReg> place: 0;]
+		if place:0 is not VReg.NONE
+			list++ place as ptr<int>;
+		;;
+	[end]
+
+	[O: ptr<Opnd> place: 0;]
+		if not (Ir.IsImm: place:0)
+			list++ place as ptr<int>;
+		;;
+	[end]
+
+	[H: ref HeldStores held;]
+		if held is empty return;
+		while int k: 0; k < held.stores.len; k++;
+			ref StoreI one: held.stores:k;
+			call O: addr one.src;
+		;;
+	[end]
+
+	[Has: VReg v; : bln]
+		while each place in list
+			if place:0 is v as int return true;
+		;;
+	[end: false]
+
+	# every one that names v names other after
+	[Swap: VReg v; VReg other;]
+		while each place in list
+			if place:0 is v as int
+				place:0 is other as int;
+			;;
+		;;
+	[end]
+}
+
+# a number for each value: how often it's made, say
+struct.Tally
+{
+	int of[];
+
+	[Start: ref IrFunction fn;]
+		of.len is 0;
+		of++ 0;                                     # (none's: a method may have no values at all)
+		while int k: 1; k < fn.values.len; k++;
+			of++ 0;
+		;;
+	[end]
+
+	[Get: VReg v; : int]
+		if v as int >= of.len return 0;             # (one made since)
+	[end: of:(v as int)]
+
+	# how often each is made, and how often it's read
+	[Makes: ref IrFunction fn;]
+		call Start: fn;
+		while each one in fn.blocks
+			while each i in one.instrs
+				ref Instr its: i;
+				ptr<int> place: (IrWalk.Makes: its);
+				if place is not 0
+					of:(place:0)++ 1;
+				;;
+			;;
+		;;
+	[end]
+
+	[Reads: ref IrFunction fn;]
+		call Start: fn;
+		while each one in fn.blocks
+			while each i in one.instrs
+				ref Instr its: i;
+				call IrWalk.Reads: its;
+				call Add;
+			;;
+			call IrWalk.EndReads: one.finish;
+			call Add;
+		;;
+	[end]
+
+	[Add]
+		while each place in IrWalk.reads.list
+			of:(place:0)++ 1;
+		;;
+	[end]
+}
+
+phi.IrWalk:Library
+{
+	new Slots reads;                # Reads' and EndReads', until the next
+	int stamp;                      # what a block's mark is when the pass now going over them has seen it
+
+	# the place of the value an instruction makes, or 0
+	[Makes: ref Instr i; : ptr<int>]
+		when i
+			is BinI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is LoadIdxI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is ExtendI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is CopyI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is LoadI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is ConstI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is CallI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is AddrI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is UnI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is NarrowI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is SetCcI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is SelectI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is LeaI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is LockI n
+				return (addr n.saved) as ptr<int>;
+			;;
+			is FConstI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is FBinI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is FNegI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is ToFloatI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is ToWholeI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is RoundF32I n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is VecI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is VecMakeI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is VecGetI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is VecSetI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is VecReduceI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is TextI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is SysCallI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is NumberTextI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is AddrOfI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is X87I n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is CompareBytesI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is RawCallI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is HasTextI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is InterfaceMethodI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is ResultTextI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is TextReserveI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is TextIntI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is ObjCallI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			is AtomicI n
+				return (addr n.dst) as ptr<int>;
+			;;
+			else
+			;;
+		;;
+	[end: 0]
+
+	# the value an instruction makes, or none
+	[Def: ref Instr i; : VReg]
+		ptr<int> place: (Makes: i);
+		if place is 0 return VReg.NONE;
+	[end: place:0 as VReg]
+
+	# the places of the values it reads, in IrWalk.reads
+	[Reads: ref Instr i;]
+		reads.list.len is 0;
+		when i
+			is BinI n
+				call reads.O: addr n.a;
+				call reads.O: addr n.b;
+			;;
+			is LoadIdxI n
+				call reads.V: addr n.base;
+				call reads.O: addr n.index;
+			;;
+			is ExtendI n
+				call reads.V: addr n.src;
+			;;
+			is CopyI n
+				call reads.O: addr n.src;
+			;;
+			is StoreIdxI n
+				call reads.V: addr n.base;
+				call reads.O: addr n.index;
+				call reads.O: addr n.src;
+			;;
+			is CheckI n
+				call reads.V: addr n.index;
+				call reads.V: addr n.limit_value;
+				call reads.H: n.held;
+			;;
+			is CallI n
+				while int k: 0; k < n.args.len; k++;
+					call reads.O: addr n.args:k;
+				;;
+				call reads.V: addr n.target;
+				call reads.V: addr n.struct_into;
+			;;
+			is UnI n
+				call reads.V: addr n.a;
+			;;
+			is NarrowI n
+				call reads.V: addr n.src;
+			;;
+			is SetCcI n
+				call reads.V: addr n.a;
+				call reads.O: addr n.b;
+			;;
+			is SelectI n
+				call reads.V: addr n.a;
+				call reads.O: addr n.b;
+				call reads.O: addr n.if_true;
+				call reads.O: addr n.if_false;
+			;;
+			is StoreI n
+				call reads.O: addr n.src;
+			;;
+			is SignCheckI n
+				call reads.V: addr n.value;
+				call reads.H: n.held;
+			;;
+			is FBinI n
+				call reads.V: addr n.a;
+				call reads.V: addr n.b;
+			;;
+			is FNegI n
+				call reads.V: addr n.a;
+			;;
+			is LeaI n
+				call reads.V: addr n.a;
+			;;
+			is UnlockI n
+				call reads.V: addr n.saved;
+				call reads.V: addr n.at_;
+			;;
+			is LockI n
+				call reads.V: addr n.at_;
+			;;
+			is ObjCallI n
+				call reads.V: addr n.arg;
+				call reads.V: addr n.second;
+			;;
+			is ToFloatI n
+				call reads.V: addr n.src;
+			;;
+			is ToWholeI n
+				call reads.V: addr n.src;
+			;;
+			is RoundF32I n
+				call reads.V: addr n.src;
+			;;
+			is VecI n
+				call reads.V: addr n.a;
+				call reads.V: addr n.b;
+				call reads.V: addr n.c;
+				call reads.O: addr n.count;
+			;;
+			is VecMakeI n
+				while int k: 0; k < n.lanes.len; k++;
+					call reads.O: addr n.lanes:k;
+				;;
+			;;
+			is VecGetI n
+				call reads.V: addr n.a;
+				call reads.O: addr n.index;
+			;;
+			is VecSetI n
+				call reads.V: addr n.a;
+				call reads.O: addr n.index;
+				call reads.O: addr n.value;
+			;;
+			is VecReduceI n
+				call reads.V: addr n.a;
+				call reads.V: addr n.b;
+			;;
+			is PrintI n
+				call reads.O: addr n.value;
+			;;
+			is AtomicI n
+				call reads.V: addr n.address;
+				call reads.O: addr n.value;
+				call reads.O: addr n.expected;
+			;;
+			is SysCallI n
+				while int k: 0; k < n.args.len; k++;
+					call reads.O: addr n.args:k;
+				;;
+			;;
+			is GrowStoreI n
+				call reads.V: addr n.slot;
+				call reads.O: addr n.value;
+			;;
+			is TextReserveI n
+				call reads.V: addr n.slot;
+				call reads.V: addr n.more;
+				call reads.H: n.held;
+			;;
+			is TextBytesI n
+				call reads.V: addr n.at_;
+				call reads.V: addr n.src;
+			;;
+			is TextIntI n
+				call reads.V: addr n.at_;
+				call reads.O: addr n.value;
+			;;
+			is TextEndI n
+				call reads.V: addr n.at_;
+				call reads.V: addr n.slot;
+			;;
+			is NumberTextI n
+				call reads.O: addr n.value;
+			;;
+			is AddrOfI n
+				call reads.V: addr n.of;
+			;;
+			is X87I n
+				call reads.V: addr n.a;
+				call reads.V: addr n.b;
+			;;
+			is ArrayRoutineI n
+				call reads.V: addr n.view;
+				call reads.V: addr n.made;
+			;;
+			is StopI n
+				call reads.H: n.held;
+			;;
+			is HasTextI n
+				call reads.V: addr n.text;
+				call reads.O: addr n.value;
+			;;
+			is InterfaceMethodI n
+				call reads.V: addr n.receiver;
+			;;
+			is ExitI n
+				call reads.O: addr n.code;
+				call reads.H: n.held;
+			;;
+			is FreeTextI n
+				call reads.V: addr n.value;
+			;;
+			is CompareBytesI n
+				call reads.V: addr n.a;
+				call reads.V: addr n.b;
+				call reads.V: addr n.count;
+			;;
+			is CopyBytesI n
+				call reads.V: addr n.dst;
+				call reads.V: addr n.src;
+				call reads.V: addr n.count;
+			;;
+			is ResultTextI n
+				call reads.V: addr n.value;
+				call reads.H: n.held;
+			;;
+			is FixedStoreI n
+				call reads.V: addr n.dst;
+				call reads.O: addr n.value;
+				call reads.H: n.held;
+			;;
+			is ThrowI n
+				call reads.V: addr n.text;
+				call reads.H: n.held;
+			;;
+			is ArrayGrowI n
+				call reads.V: addr n.view;
+				call reads.V: addr n.count;
+			;;
+			is TextI n
+				call reads.V: addr n.a;
+				call reads.V: addr n.b;
+				call reads.H: n.held;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# those a block's end reads
+	[EndReads: ref Terminator t;]
+		reads.list.len is 0;
+		if t is empty return;
+		when t
+			is BranchT n
+				call reads.V: addr n.a;
+				call reads.O: addr n.b;
+			;;
+			is RetT n
+				if n.has_value call reads.O: addr n.value;
+			;;
+			is SwitchT n
+				call reads.V: addr n.value;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# An instruction that calls something, which may change what a call changes.
+	[IsCall: ref Instr i; : bln]
+		when i
+			is TextI t
+				return t.op is not TextOp.LITERAL and t.op is not TextOp.OR_EMPTY;
+			;;
+			is CallI n
+				return true;
+			;;
+			is ObjCallI n
+				return true;
+			;;
+			is PrintI n
+				return true;
+			;;
+			is RoutineI n
+				return true;
+			;;
+			is CatchI n
+				return true;
+			;;
+			is ArrayGrowI n
+				return true;
+			;;
+			is SysCallI n
+				return true;
+			;;
+			is GrowStoreI n
+				return true;
+			;;
+			is TextReserveI n
+				return true;
+			;;
+			is TextIntI n
+				return true;
+			;;
+			is NumberTextI n
+				return true;
+			;;
+			is FreeTextI n
+				return true;
+			;;
+			is FixedStoreI n
+				return true;
+			;;
+			is ResultTextI n
+				return true;
+			;;
+			is CopyBytesI n
+				return true;
+			;;
+			is HasTextI n
+				return true;
+			;;
+			is CompareBytesI n
+				return true;
+			;;
+			is ArrayRoutineI n
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- copies
+
+	[Fill<Item>: Item made_; Item from;]
+		made_ is from;
+	[end]
+
+	[Held: ref HeldStores from; ref HeldStores made_;]
+		made_ is new HeldStores;
+		if from is empty return;
+		while each s in from.stores
+			ref StoreI one: new StoreI;
+			call Fill<StoreI>: one s;
+			made_.stores++ one;
+		;;
+	[end]
+
+	# a copy of an instruction, with lists of its own; none for a kind no pass copies
+	[Copy: ref Instr i; ref Instr made_;]
+		when i
+			is LineMark n
+				ref LineMark one: new LineMark;
+				call Fill<LineMark>: one n;
+				made_ is one;
+			;;
+			is ConstI n
+				ref ConstI one: new ConstI;
+				call Fill<ConstI>: one n;
+				made_ is one;
+			;;
+			is CopyI n
+				ref CopyI one: new CopyI;
+				call Fill<CopyI>: one n;
+				made_ is one;
+			;;
+			is UnI n
+				ref UnI one: new UnI;
+				call Fill<UnI>: one n;
+				made_ is one;
+			;;
+			is ExtendI n
+				ref ExtendI one: new ExtendI;
+				call Fill<ExtendI>: one n;
+				made_ is one;
+			;;
+			is NarrowI n
+				ref NarrowI one: new NarrowI;
+				call Fill<NarrowI>: one n;
+				made_ is one;
+			;;
+			is SetCcI n
+				ref SetCcI one: new SetCcI;
+				call Fill<SetCcI>: one n;
+				made_ is one;
+			;;
+			is SelectI n
+				ref SelectI one: new SelectI;
+				call Fill<SelectI>: one n;
+				made_ is one;
+			;;
+			is AddrI n
+				ref AddrI one: new AddrI;
+				call Fill<AddrI>: one n;
+				made_ is one;
+			;;
+			is LeaI n
+				ref LeaI one: new LeaI;
+				call Fill<LeaI>: one n;
+				made_ is one;
+			;;
+			is LoadI n
+				ref LoadI one: new LoadI;
+				call Fill<LoadI>: one n;
+				made_ is one;
+			;;
+			is StoreI n
+				ref StoreI one: new StoreI;
+				call Fill<StoreI>: one n;
+				made_ is one;
+			;;
+			is LoadIdxI n
+				ref LoadIdxI one: new LoadIdxI;
+				call Fill<LoadIdxI>: one n;
+				made_ is one;
+			;;
+			is StoreIdxI n
+				ref StoreIdxI one: new StoreIdxI;
+				call Fill<StoreIdxI>: one n;
+				made_ is one;
+			;;
+			is CheckI n
+				ref CheckI one: new CheckI;
+				call Fill<CheckI>: one n;
+				call Held: n.held one.held;
+				made_ is one;
+			;;
+			is BinI n
+				ref BinI one: new BinI;
+				call Fill<BinI>: one n;
+				made_ is one;
+			;;
+			is FConstI n
+				ref FConstI one: new FConstI;
+				call Fill<FConstI>: one n;
+				made_ is one;
+			;;
+			is FBinI n
+				ref FBinI one: new FBinI;
+				call Fill<FBinI>: one n;
+				made_ is one;
+			;;
+			is FNegI n
+				ref FNegI one: new FNegI;
+				call Fill<FNegI>: one n;
+				made_ is one;
+			;;
+			is ToFloatI n
+				ref ToFloatI one: new ToFloatI;
+				call Fill<ToFloatI>: one n;
+				made_ is one;
+			;;
+			is ToWholeI n
+				ref ToWholeI one: new ToWholeI;
+				call Fill<ToWholeI>: one n;
+				made_ is one;
+			;;
+			is VecI n
+				ref VecI one: new VecI;
+				call Fill<VecI>: one n;
+				made_ is one;
+			;;
+			is VecMakeI n
+				ref VecMakeI one: new VecMakeI;
+				call Fill<VecMakeI>: one n;
+				made_ is one;
+			;;
+			is VecGetI n
+				ref VecGetI one: new VecGetI;
+				call Fill<VecGetI>: one n;
+				made_ is one;
+			;;
+			is VecSetI n
+				ref VecSetI one: new VecSetI;
+				call Fill<VecSetI>: one n;
+				made_ is one;
+			;;
+			is VecReduceI n
+				ref VecReduceI one: new VecReduceI;
+				call Fill<VecReduceI>: one n;
+				made_ is one;
+			;;
+			else
+			;;
+		;;
+	[end]
+}

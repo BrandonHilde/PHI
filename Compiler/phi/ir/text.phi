@@ -413,7 +413,7 @@ phi.FormText:Library
 		ref VariableSymbol v;
 		bln keeps: false;
 		if (Form.IsVariable: target v)
-			keeps is Form.facts:(Form.FactsOf: v).length is not Word.NONE;
+			keeps is (Form.facts:(Form.FactsOf: v).length is not Word.NONE);
 		;;
 		while each part in given.list
 			if part is TextExpr joined

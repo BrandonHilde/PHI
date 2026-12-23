@@ -1,0 +1,92 @@
+# Which values each block needs from before it (live in) and passes on (live out)
+# (Compiler/Phi.Compiler/CodeGen/Ir/Liveness.cs).
+use ir.ir;
+use ir.walk;
+
+struct.Liveness
+{
+	int words;                      # each block's row: a bit for each value
+	u64 come[];                     # live in
+	u64 go[];                       # live out
+
+	[Of: ref IrFunction fn;]
+		call fn.Number;
+		words is fn.values.len / 64 + 1;
+		come.len is 0;
+		go.len is 0;
+		u64 made_[];
+		int size: words * fn.blocks.len;
+		while int i: 0; i < size; i++;
+			come++ 0 as u64;
+			go++ 0 as u64;
+			made_++ 0 as u64;
+		;;
+		int next[];                 # each block's successors: where they start in to, and one more for the end
+		int to[];
+		new BlockList ways;
+		while each one in fn.blocks
+			ref Block b: one;
+			int row: b.place * words;
+			while each i in b.instrs
+				ref Instr its: i;
+				call IrWalk.Reads: its;
+				call Read: row made_;
+				VReg def: (IrWalk.Def: its);
+				if def is not VReg.NONE
+					int v: def as int;
+					made_:(row + v / 64) is made_:(row + v / 64) | (1 as u64) << (v & 63);
+				;;
+			;;
+			call IrWalk.EndReads: b.finish;
+			call Read: row made_;
+			next++ to.len;
+			call b.Successors: ways;
+			while each w in ways.list
+				to++ w.place;
+			;;
+		;;
+		next++ to.len;
+		bln changed: true;
+		while changed
+			changed is false;
+			while int k: fn.blocks.len - 1; k >= 0; k--;
+				int row: k * words;
+				while int e: next:k; e < next:(k + 1); e++;
+					int other: to:e * words;
+					while int w: 0; w < words; w++;
+						go:(row + w) is go:(row + w) | come:(other + w);
+					;;
+				;;
+				while int w: 0; w < words; w++;
+					u64 more: come:(row + w) | (go:(row + w) & ~made_:(row + w));
+					if more is not come:(row + w)
+						come:(row + w) is more;
+						changed is true;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	# what's read before the block makes it is needed from before it
+	[Read: int row: 0; u64 made_[];]
+		while each place in IrWalk.reads.list
+			int v: place:0;
+			u64 bit: (1 as u64) << (v & 63);
+			if made_:(row + v / 64) & bit is 0
+				come:(row + v / 64) is come:(row + v / 64) | bit;
+			;;
+		;;
+	[end]
+
+	# is v live as block b starts (by its place, as fn.Number gave it), or as it ends?
+	[In: int b: 0; VReg v; : bln]
+		int n: v as int;
+		if n / 64 >= words return false;            # (one made since)
+	[end: come:(b * words + n / 64) & (1 as u64) << (n & 63) is not 0]
+
+	[Out: int b: 0; VReg v; : bln]
+		int n: v as int;
+		if n / 64 >= words return false;
+	[end: go:(b * words + n / 64) & (1 as u64) << (n & 63) is not 0]
+}

@@ -1,0 +1,906 @@
+# An index check left out where the form shows it can't fail (Compiler/Phi.Compiler/CodeGen/Ir/IrRanges.cs), after small
+# methods are put in where they're called: every value an index can have is worked out, and a check whose index is
+# always inside its limit goes. This sees a variable given an index worked out a line before, a method's parameter once
+# the method is put in, and a test the code makes itself (if x >= 0 and x < CELLS). Only a check that can't fail goes: a
+# program does what it did, its errors and their lines with it.
+#
+# Each whole number's values are kept as a least and a greatest, as the number reads signed at its width. Arithmetic
+# that could wrap gives the whole width. Two kinds of value:
+#  - one a branch tests against (a loop's counter, a variable an if guards): what it can be is kept for each place in the
+#    method, narrowed along each way out of a test of it, and widened where ways meet;
+#  - any other: everything any of its instructions can give it, wherever it's read. Not one read before it's set (alive as
+#    the method starts), which could be anything.
+# A variable whose address is taken is never known. Worked out by going over the blocks until nothing changes; where ways
+# meet again and a bound has grown, it goes straight to the nearest bound a test of that variable has given, or to the
+# width's own. A method it doesn't settle for in PASSES goes is left as it was.
+use ir.ir;
+use ir.walk;
+use ir.live;
+use ir.options;
+
+# the least and the greatest a number can be; nothing at all when lo is above hi
+struct.Bounds
+{
+	i64 lo;
+	i64 hi;
+
+	[None: : bln]
+	[end: lo > hi]
+
+	[Set: i64 low: 0; i64 high: 0;]
+		lo is low;
+		hi is high;
+	[end]
+
+	[Nothing]
+		call Set: 1 0;
+	[end]
+
+	# everything a width holds
+	[All: bln wide: false;]
+		lo is -2147483648;
+		hi is 2147483647;
+		if wide
+			lo is (1 as u64 << 63) as i64;
+			hi is 0x7FFFFFFFFFFFFFFF;
+		;;
+	[end]
+
+	[Or: Bounds o;]
+		if o.lo > o.hi return;
+		if lo > hi
+			lo is o.lo;
+			hi is o.hi;
+			return;
+		;;
+		if o.lo < lo
+			lo is o.lo;
+		;;
+		if o.hi > hi
+			hi is o.hi;
+		;;
+	[end]
+
+	[And: Bounds o;]
+		if lo > hi or o.lo > o.hi
+			call Nothing;
+			return;
+		;;
+		if o.lo > lo
+			lo is o.lo;
+		;;
+		if o.hi < hi
+			hi is o.hi;
+		;;
+	[end]
+
+	[Within: Bounds o; : bln]
+		if lo > hi return true;
+	[end: o.lo <= o.hi and lo >= o.lo and hi <= o.hi]
+}
+
+# the bounds a test of a variable has given
+struct.Marks
+{
+	i64 list[];
+
+	[Add: i64 n: 0;]
+		while each m in list
+			if m is n return;
+		;;
+		list++ n;
+	[end]
+}
+
+phi.IrRanges:Library
+{
+	const int PASSES: 24;
+
+	# More than this many (blocks times tested variables) is left alone: the places kept would be too many.
+	const i64 MOST_PLACES: 4000000;
+
+	# how often a bound grows as far as it does, before it goes to the width's own
+	const int PLAINLY: 6;
+
+	ref IrFunction fn;
+	int tested[];                   # by value: a variable a branch tests, its place in a block's state and 1; else 0
+	VReg variables[];               # and those
+	Bounds anywhere[];               # by value, the others': everything their instructions have given them so far,
+	int grew[];                     # and how often that grew
+	bln unknown[];                  # by value: read before it's set, or reached through an address: never known
+	new Marks marks[];              # each tested variable's bounds a test has given: where a bound that grows goes to
+
+	# each block's state as it starts (when it's been reached), how often each variable's bounds have grown there
+	bln reached[];
+	Bounds starts[];
+	int grown[];
+
+	# each way from one block to another, by the block it's from: what goes along it
+	int first[];                    # a block's first way, and one more at the end
+	int goes_to[];
+	bln open_[];
+	Bounds along[];
+	int come_first[];               # and by the block it's to: its first in come, and one more at the end
+	int come[];
+	bln caught[];
+	Bounds now[];
+	bln changed;
+
+	# How many checks went.
+	[Run: ref IrFunction of; : int]
+		if not (IrOptions.On: 'ranges') return 0;
+		bln any: false;
+		while each b in of.blocks
+			while each i in b.instrs
+				if i is CheckI c
+					any is true;
+				;;
+				# (an assembly block may write a variable of the method's where it is in the frame, which the form doesn't show)
+				elif i is RawCallI r
+					return 0;
+				;;
+			;;
+		;;
+		if not any return 0;
+		fn is of;
+	[end: (Settle)]
+
+	[Whole: VReg v; : bln]
+		int n: v as int;
+	[end: not fn.values:n.is_float and not fn.values:n.is_vec]
+
+	[Settle: : int]
+		new Liveness live;
+		call live.Of: fn;               # (and numbers the blocks)
+		int count: fn.values.len;
+		tested.len is 0;
+		anywhere.len is 0;
+		grew.len is 0;
+		unknown.len is 0;
+		variables.len is 0;
+		marks.len is 0;
+		while int v: 0; v < count; v++;
+			tested++ 0;
+			Bounds none;
+			call none.Nothing;
+			anywhere++ none;
+			grew++ 0;
+			unknown++ (v > 0 and (live.In: 0 v as VReg));
+		;;
+		reached.len is 0;
+		first.len is 0;
+		goes_to.len is 0;
+		caught.len is 0;
+		while int k: 0; k < fn.blocks.len; k++;
+			reached++ false;
+			caught++ false;
+		;;
+		new BlockList ways;
+		while int k: 0; k < fn.blocks.len; k++;
+			ref Block b: fn.blocks:k;
+			first++ goes_to.len;
+			call b.Successors: ways;
+			while each to in ways.list
+				# (two ways to one block are one)
+				bln had: false;
+				while int e: first:k; e < goes_to.len; e++;
+					if goes_to:e is to.place
+						had is true;
+					;;
+				;;
+				if not had
+					goes_to++ to.place;
+				;;
+			;;
+			while each i in b.instrs
+				if i is CatchI c
+					caught:(c.caught.place) is true;
+				;;
+			;;
+			if b.finish is empty continue;
+			ref Terminator last: b.finish;
+			when last
+				is TryT t
+					caught:(t.caught.place) is true;
+				;;
+				is BranchT br
+					int a: br.a as int;
+					if not br.is_float and not br.has_test_mask and (Whole: br.a) and not fn.values:a.pinned and tested:a is 0
+						variables++ br.a;
+						tested:a is variables.len;
+						marks++;
+					;;
+				;;
+				else
+				;;
+			;;
+		;;
+		first++ goes_to.len;
+		int many: variables.len;
+		if (many as i64) * fn.blocks.len > MOST_PLACES return 0;
+
+		# the ways into each block
+		come.len is 0;
+		come_first.len is 0;
+		int at_[];
+		while int k: 0; k <= fn.blocks.len; k++;
+			at_++ 0;
+		;;
+		while each to in goes_to
+			at_:to++ 1;
+		;;
+		int sum: 0;
+		while int k: 0; k < fn.blocks.len; k++;
+			come_first++ sum;
+			sum++ at_:k;
+			at_:k is come_first:k;
+		;;
+		come_first++ sum;
+		open_.len is 0;
+		while each to in goes_to
+			come++ 0;
+			open_++ false;
+		;;
+		while int e: 0; e < goes_to.len; e++;
+			int to: goes_to:e;
+			come:(at_:to) is e;
+			at_:to++ 1;
+		;;
+		Bounds zero;
+		starts.len is 0;
+		grown.len is 0;
+		while int k: 0; k < fn.blocks.len * many; k++;
+			starts++ zero;
+			grown++ 0;
+		;;
+		along.len is 0;
+		while int k: 0; k < goes_to.len * many; k++;
+			along++ zero;
+		;;
+		now.len is 0;
+		while int k: 0; k < many; k++;
+			now++ zero;
+		;;
+
+		int passes: 0;
+		while true
+			if passes is PASSES return 0;
+			changed is false;
+			while int k: 0; k < fn.blocks.len; k++;
+				call Visit: k false;
+			;;
+			if not changed break;
+			passes++;
+		;;
+		# settled: the same again, and each check whose index is always inside its limit goes
+		int gone: 0;
+		while int k: 0; k < fn.blocks.len; k++;
+			gone++ (Visit: k true);
+		;;
+	[end: gone]
+
+	# One block: its state from the ways into it, its instructions, and what goes along each way out. Leaving: the checks
+	# that can't fail go, and it gives how many.
+	[Visit: int at_: 0; bln leaving: false; : int]
+		ref Block b: fn.blocks:at_;
+		int many: variables.len;
+		int row: at_ * many;
+		if leaving
+			if not reached:at_ or not (Comes: at_) return 0;
+			while int k: 0; k < many; k++;
+				now:k is starts:(row + k);
+			;;
+		;;
+		elif not (Arrive: at_)
+			return 0;
+		;;
+		int gone: 0;
+		int left: 0;
+		while int k: 0; k < b.instrs.len; k++;
+			ref Instr i: b.instrs:k;
+			if leaving
+				bln goes: false;
+				if i is CheckI check
+					Bounds index;
+					call Of: check.index index;
+					goes is not (index.None) and index.lo >= 0 and index.hi < (Limit: check);
+				;;
+				if goes
+					gone++;
+					continue;
+				;;
+				b.instrs:left is i;
+				left++;
+			;;
+			VReg d: (IrWalk.Def: i);
+			if d is VReg.NONE continue;
+			if not (Whole: d) continue;
+			int v: d as int;
+			Bounds gives;
+			Bounds all;
+			call all.All: fn.values:v.wide;
+			call Gives: i fn.values:v.wide all gives;
+			call gives.And: all;
+			if tested:v > 0
+				now:(tested:v - 1) is gives;
+			;;
+			elif not (gives.None) and not fn.values:v.pinned and not unknown:v
+				Bounds has_: anywhere:v;
+				call has_.Or: gives;
+				if has_.lo is anywhere:v.lo and has_.hi is anywhere:v.hi continue;
+				# (a value that keeps growing, one made from itself round a loop: the whole width)
+				if anywhere:v.lo <= anywhere:v.hi
+					grew:v++ 1;
+					if grew:v > PLAINLY
+						has_ is all;
+					;;
+				;;
+				anywhere:v is has_;
+				changed is true;
+			;;
+		;;
+		if leaving
+			b.instrs.len is left;
+			return gone;
+		;;
+		call Leave: at_ b;
+	[end: 0]
+
+	# does anything come to the block?
+	[Comes: int at_: 0; : bln]
+		if at_ is 0 or caught:at_ return true;
+		while int e: come_first:at_; e < come_first:(at_ + 1); e++;
+			if open_:(come:e) return true;
+		;;
+	[end: false]
+
+	# the block's state as it starts, from the ways into it; false when nothing comes to it yet
+	[Arrive: int at_: 0; : bln]
+		int many: variables.len;
+		int row: at_ * many;
+		if at_ is 0 or caught:at_
+			# (a throw comes to a catch's block from anywhere in what it guards: nothing is known there)
+			while int k: 0; k < many; k++;
+				call now:k.All: fn.values:(variables:k as int).wide;
+			;;
+		;;
+		else
+			bln any: false;
+			while int e: come_first:at_; e < come_first:(at_ + 1); e++;
+				int way: come:e;
+				if not open_:way continue;
+				while int k: 0; k < many; k++;
+					if any
+						call now:k.Or: along:(way * many + k);
+					;;
+					else
+						now:k is along:(way * many + k);
+					;;
+				;;
+				any is true;
+			;;
+			if not any return false;
+		;;
+		if reached:at_
+			# where a bound has grown since last time, it goes to the nearest a test has given
+			while int k: 0; k < many; k++;
+				Bounds w: starts:(row + k);
+				Bounds n: now:k;
+				call n.Or: w;
+				if n.lo is w.lo and n.hi is w.hi
+					now:k is n;
+					continue;
+				;;
+				changed is true;
+				# (to a bound a test has given, when there's one that far: a counter under i < 100000 goes to 99999 at once;
+				# with none yet, as far as it grew, a few times, and then to the width's own)
+				grown:(row + k)++ 1;
+				bln plainly: grown:(row + k) <= PLAINLY;
+				Bounds all;
+				call all.All: fn.values:(variables:k as int).wide;
+				i64 lo: n.lo;
+				i64 hi: n.hi;
+				if lo < w.lo
+					bln under_: false;
+					i64 best: 0;
+					while each m in marks:k.list
+						if m <= lo and (not under_ or m > best)
+							best is m;
+							under_ is true;
+						;;
+					;;
+					if under_
+						lo is best;
+					;;
+					elif not plainly
+						lo is all.lo;
+					;;
+				;;
+				if hi > w.hi
+					bln over_: false;
+					i64 best: 0;
+					while each m in marks:k.list
+						if m >= hi and (not over_ or m < best)
+							best is m;
+							over_ is true;
+						;;
+					;;
+					if over_
+						hi is best;
+					;;
+					elif not plainly
+						hi is all.hi;
+					;;
+				;;
+				if lo < all.lo
+					lo is all.lo;
+				;;
+				if hi > all.hi
+					hi is all.hi;
+				;;
+				call now:k.Set: lo hi;
+				call now:k.Or: w;
+			;;
+		;;
+		else
+			changed is true;
+			reached:at_ is true;
+		;;
+		while int k: 0; k < many; k++;
+			starts:(row + k) is now:k;
+		;;
+	[end: true]
+
+	# what goes along each way out of a block
+	[Leave: int at_: 0; ref Block b;]
+		int many: variables.len;
+		int about: -1;                  # the variable its end tests
+		Bounds other;
+		Bounds had;
+		Cond cond: Cond.EQ;
+		bln wide: false;
+		int then_: -1;
+		if b.finish exists
+			ref Terminator last: b.finish;
+			if last is BranchT br
+				if not br.is_float and not br.has_test_mask and br.then is not br.otherwise and tested:(br.a as int) > 0
+					about is tested:(br.a as int) - 1;
+					cond is br.cond;
+					wide is fn.values:(br.a as int).wide;
+					then_ is br.then.place;
+					if (Ir.IsImm: br.b)
+						call Number: (Ir.Imm: br.b) wide cond >= Cond.LT_U other;
+					;;
+					else
+						call Of: (Ir.Reg: br.b) other;
+					;;
+				;;
+			;;
+		;;
+		while int e: first:at_; e < first:(at_ + 1); e++;
+			int row: e * many;
+			while int k: 0; k < many; k++;
+				along:(row + k) is now:k;
+			;;
+			if about >= 0
+				Bounds all;
+				call all.All: wide;
+				Bounds leaves: all;
+				if not (now:about.None) and not (other.None) call Leaves: cond other (goes_to:e is then_) all leaves;
+				# (a bound the test gives is where this variable's bounds go when they grow: see Arrive)
+				if not (leaves.None) and leaves.lo is not all.lo call marks:about.Add: leaves.lo;
+				if not (leaves.None) and leaves.hi is not all.hi call marks:about.Add: leaves.hi;
+				call along:(row + about).And: leaves;
+			;;
+			# (a way nothing can take: as if it weren't there)
+			open_:e is true;
+			while int k: 0; k < many; k++;
+				if along:(row + k).lo > along:(row + k).hi
+					open_:e is false;
+				;;
+			;;
+		;;
+	[end]
+
+	# A number written in an instruction, as its width reads it (a comparison without signs reads it without).
+	[Number: i64 n: 0; bln wide: false; bln unsigned: false; Bounds found;]
+		if wide
+			call found.Set: n n;
+			if unsigned and n < 0 call found.Nothing;
+			return;
+		;;
+		i64 read: n & 0xFFFFFFFF;
+		if not unsigned
+			read is (n << 32) >> 32;
+		;;
+		call found.Set: read read;
+	[end]
+
+	# What v can be here.
+	[Of: VReg v; Bounds found;]
+		int n: v as int;
+		if not (Whole: v)
+			call found.Nothing;
+		;;
+		elif tested:n > 0
+			found is now:(tested:n - 1);
+		;;
+		elif fn.values:n.pinned or unknown:n
+			call found.All: fn.values:n.wide;
+		;;
+		else
+			# (not made yet, in the order the blocks are gone over: nothing, until the next time round)
+			found is anywhere:n;
+		;;
+	[end]
+
+	[OfOperand: Opnd o; bln wide: false; Bounds found;]
+		if (Ir.IsImm: o)
+			call Number: (Ir.Imm: o) wide false found;
+			return;
+		;;
+		call Of: (Ir.Reg: o) found;
+	[end]
+
+	# The least a check's limit can be: its number, or what its value always is at least (ARM's limits step gives a big
+	# number to a value once, which its checks read; a length that's read from memory could be anything, so none of its
+	# checks go).
+	[Limit: CheckI check; : i64]
+		if check.limit_value is VReg.NONE return check.limit;
+		Bounds limit;
+		call Of: check.limit_value limit;
+		if not (limit.None) and limit.lo >= 0 return limit.lo;
+	[end: (1 as u64 << 63) as i64]
+
+	# What a test of a variable against b leaves it, on the way it goes when the test holds (or doesn't): the variable is
+	# within this there.
+	[Leaves: Cond cond; Bounds b; bln holds: false; Bounds all; Bounds found;]
+		found is all;
+		# (without signs: only where the other side can't be negative, and then a test that holds means the variable isn't
+		# negative either; one that doesn't hold says nothing, since a negative variable is a big one)
+		if cond >= Cond.LT_U
+			if b.lo < 0 or b.hi > all.hi return;
+			if (cond is Cond.LT_U and holds) or (cond is Cond.GE_U and not holds)
+				call found.Set: 0 b.hi - 1;
+				if b.hi is 0 call found.Nothing;
+			;;
+			elif (cond is Cond.LE_U and holds) or (cond is Cond.GT_U and not holds)
+				call found.Set: 0 b.hi;
+			;;
+			return;
+		;;
+		Cond asked: cond;
+		if not holds
+			when cond
+				is Cond.LT_S
+					asked is Cond.GE_S;
+				;;
+				is Cond.LE_S
+					asked is Cond.GT_S;
+				;;
+				is Cond.GT_S
+					asked is Cond.LE_S;
+				;;
+				is Cond.GE_S
+					asked is Cond.LT_S;
+				;;
+				is Cond.EQ
+					asked is Cond.NE;
+				;;
+				else
+					asked is Cond.EQ;
+				;;
+			;;
+		;;
+		when asked
+			is Cond.LT_S
+				if b.hi is all.lo
+					call found.Nothing;
+				;;
+				else
+					found.hi is b.hi - 1;
+				;;
+			;;
+			is Cond.LE_S
+				found.hi is b.hi;
+			;;
+			is Cond.GT_S
+				if b.lo is all.hi
+					call found.Nothing;
+				;;
+				else
+					found.lo is b.lo + 1;
+				;;
+			;;
+			is Cond.GE_S
+				found.lo is b.lo;
+			;;
+			is Cond.EQ
+				found is b;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- arithmetic
+
+	bln fits;                       # what was just worked out is an i64's (AddOf, TimesOf)
+
+	[AddOf: i64 a: 0; i64 b: 0; : i64]
+		i64 sum: a + b;
+		if (a >= 0) is (b >= 0) and (sum >= 0) is not (a >= 0)
+			fits is false;
+		;;
+	[end: sum]
+
+	[LessOf: i64 a: 0; i64 b: 0; : i64]
+		i64 rest: a - b;
+		if (a >= 0) is not (b >= 0) and (rest >= 0) is not (a >= 0)
+			fits is false;
+		;;
+	[end: rest]
+
+	[TimesOf: i64 a: 0; i64 b: 0; : i64]
+		if a is 0 or b is 0 return 0;
+		i64 product: a * b;
+		if a is -1
+			if b < 0 and product < 0
+				fits is false;
+			;;
+		;;
+		elif b is -1
+			if a < 0 and product < 0
+				fits is false;
+			;;
+		;;
+		elif product / b is not a
+			fits is false;
+		;;
+	[end: product]
+
+	# lo to hi, when that was all worked out and is within the width; or everything
+	[Fits: i64 lo: 0; i64 hi: 0; Bounds all; Bounds found;]
+		found is all;
+		if fits and lo >= all.lo and hi <= all.hi call found.Set: lo hi;
+	[end]
+
+	# Everything an instruction can give its value, from what its operands can be here.
+	[Gives: ref Instr i; bln wide: false; Bounds all; Bounds found;]
+		found is all;
+		fits is true;
+		Bounds a;
+		when i
+			is BinI b
+				call Worked: b wide all found;
+			;;
+			is ConstI c
+				call Number: c.value wide false found;
+			;;
+			is CopyI c
+				if (Ir.IsImm: c.src)
+					call Number: (Ir.Imm: c.src) wide false found;
+				;;
+				elif fn.values:((Ir.Reg: c.src) as int).wide is wide and (Whole: (Ir.Reg: c.src))
+					call Of: (Ir.Reg: c.src) found;
+				;;
+			;;
+			is ExtendI e
+				call Of: e.src a;
+				if (a.None)
+					found is a;
+				;;
+				elif not fn.values:(e.src as int).wide and wide
+					if e.signed or a.lo >= 0
+						found is a;
+					;;
+					else
+						call found.Set: 0 0xFFFFFFFF;
+					;;
+				;;
+			;;
+			is NarrowI n
+				call Of: n.src a;
+				if (a.None)
+					found is a;
+					return;
+				;;
+				Bounds kept: all;
+				call Kept: n.kind kept;
+				if n.kind is MemKind.D32 call kept.All: false;
+				# (a value that fits already is itself; one that doesn't is cut to anything the kind holds)
+				if (a.Within: kept)
+					found is a;
+				;;
+				else
+					found is kept;
+					call found.And: all;
+				;;
+			;;
+			is SetCcI s
+				call found.Set: 0 1;
+			;;
+			is LoadI l
+				call Kept: l.kind found;
+			;;
+			is LoadIdxI l
+				call Kept: l.kind found;
+			;;
+			is LeaI l
+				call Of: l.a a;
+				if (a.None)
+					found is a;
+				;;
+				elif fn.values:(l.a as int).wide is wide
+					i64 low: (AddOf: (TimesOf: a.lo l.factor) l.add);
+					i64 high: (AddOf: (TimesOf: a.hi l.factor) l.add);
+					call Fits: low high all found;
+				;;
+			;;
+			is UnI u
+				if u.op is UnOp.NEG
+					call Of: u.a a;
+					if (a.None)
+						found is a;
+					;;
+					elif fn.values:(u.a as int).wide is wide
+						i64 low: (LessOf: 0 a.hi);
+						i64 high: (LessOf: 0 a.lo);
+						call Fits: low high all found;
+					;;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	[Worked: BinI b; bln wide: false; Bounds all; Bounds found;]
+		bln shift: b.op is BinOp.SHL or b.op is BinOp.SHR or b.op is BinOp.SAR;
+		if not (Ir.IsImm: b.a)
+			if fn.values:((Ir.Reg: b.a) as int).wide is not wide return;
+		;;
+		if not (Ir.IsImm: b.b) and not shift
+			if fn.values:((Ir.Reg: b.b) as int).wide is not wide return;
+		;;
+		Bounds x;
+		Bounds y;
+		call OfOperand: b.a wide x;
+		call OfOperand: b.b wide y;
+		if (x.None) or (y.None)
+			call found.Nothing;
+			return;
+		;;
+		int bits: 32;
+		if wide
+			bits is 64;
+		;;
+		int by: 0;
+		if shift
+			if not (Ir.IsImm: b.b) return;
+			by is ((Ir.Imm: b.b) & (bits - 1)) as int;
+		;;
+		when b.op
+			is BinOp.ADD
+				i64 low: (AddOf: x.lo y.lo);
+				i64 high: (AddOf: x.hi y.hi);
+				call Fits: low high all found;
+			;;
+			is BinOp.SUB
+				i64 low: (LessOf: x.lo y.hi);
+				i64 high: (LessOf: x.hi y.lo);
+				call Fits: low high all found;
+			;;
+			is BinOp.MUL
+				i64 ends[4];
+				ends:0 is (TimesOf: x.lo y.lo);
+				ends:1 is (TimesOf: x.lo y.hi);
+				ends:2 is (TimesOf: x.hi y.lo);
+				ends:3 is (TimesOf: x.hi y.hi);
+				i64 low: ends:0;
+				i64 high: ends:0;
+				while each e in ends
+					if e < low
+						low is e;
+					;;
+					if e > high
+						high is e;
+					;;
+				;;
+				call Fits: low high all found;
+			;;
+			is BinOp.AND
+				# (bits of both: no more than either, where that one can't be negative)
+				if x.lo >= 0 and y.lo >= 0
+					call found.Set: 0 (Least: x.hi y.hi);
+				;;
+				elif y.lo >= 0
+					call found.Set: 0 y.hi;
+				;;
+				elif x.lo >= 0
+					call found.Set: 0 x.hi;
+				;;
+			;;
+			is BinOp.OR BinOp.XOR
+				if x.lo < 0 or y.lo < 0 return;
+				# (no bit above the highest either has)
+				i64 top: (Most: x.hi y.hi);
+				int high: 0;
+				while top is not 0
+					top is top >> 1;
+					high++;
+				;;
+				if high < bits - 1 call found.Set: 0 (1 as i64 << high) - 1;
+			;;
+			is BinOp.SHL
+				i64 low: x.lo << by;
+				i64 high: x.hi << by;
+				if low >> by is not x.lo or high >> by is not x.hi
+					fits is false;
+				;;
+				call Fits: low high all found;
+			;;
+			is BinOp.SHR
+				if x.lo >= 0
+					call found.Set: x.lo >> by x.hi >> by;
+				;;
+				# (a negative one is a big one, read without its sign: anything the bits left can hold)
+				elif by > 0
+					call found.Set: 0 (~(0 as u64) >> (64 - bits + by)) as i64;
+				;;
+			;;
+			is BinOp.SAR
+				call found.Set: x.lo >> by x.hi >> by;
+			;;
+			is BinOp.DIV_S
+				# (toward 0, by 1 or more: no further from 0 than it was, and its least and greatest by the least divisor)
+				if y.lo > 0 call found.Set: (Least: x.lo / y.lo x.lo / y.hi) (Most: x.hi / y.lo x.hi / y.hi);
+			;;
+			is BinOp.DIV_U
+				if y.lo > 0 and x.lo >= 0 call found.Set: x.lo / y.hi x.hi / y.lo;
+			;;
+			is BinOp.REM_S
+				if y.lo > 0
+					call found.Set: 0 - (y.hi - 1) y.hi - 1;
+					if x.lo >= 0 call found.Set: 0 (Least: x.hi y.hi - 1);
+				;;
+			;;
+			is BinOp.REM_U
+				if y.lo > 0
+					call found.Set: 0 y.hi - 1;
+					if x.lo >= 0 call found.Set: 0 (Least: x.hi y.hi - 1);
+				;;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	[Least: i64 a: 0; i64 b: 0; : i64]
+		if b < a return b;
+	[end: a]
+
+	[Most: i64 a: 0; i64 b: 0; : i64]
+		if b > a return b;
+	[end: a]
+
+	# What a read of memory gives: a byte or two bytes are what they hold, the rest the whole width (as it is).
+	[Kept: MemKind kind; Bounds found;]
+		when kind
+			is MemKind.U8
+				call found.Set: 0 255;
+			;;
+			is MemKind.S8
+				call found.Set: -128 127;
+			;;
+			is MemKind.U16
+				call found.Set: 0 65535;
+			;;
+			is MemKind.S16
+				call found.Set: -32768 32767;
+			;;
+			else
+			;;
+		;;
+	[end]
+}
