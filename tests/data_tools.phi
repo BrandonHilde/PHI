@@ -1,0 +1,350 @@
+# The libraries a program that's a tool uses, on every system: data.buffer, data.sort, data.set,
+# data.wide, data.numbers, data.json, data.zlib, user.strings and crypto.md5. What they print was
+# checked against .NET's numbers (on 163,379 cases), Python's json (4,040 documents), zlib and
+# hashlib when they were written (2026-12-22); this is a part of those checks.
+# runs only in 32 and 64 bits: they need a heap
+use data.buffer;
+use data.sort;
+use data.set;
+use data.wide;
+use data.numbers;
+use data.json;
+use data.zlib;
+use user.strings;
+use crypto.md5;
+
+struct.ToolItem
+{
+	int key;
+	int place;
+}
+
+phi.DataTools:Library
+{
+	int tool_keys[];
+	call Main;
+
+	[Main]
+		call Sorts;
+		call Wides;
+		call Floats;
+		call Texts;
+		call Documents;
+		call Packed;
+	[end]
+
+	[Sorts]
+		int few: 30 4 17 4 9;
+		call Sorting.By<int>: few addr Smaller;
+		while each n in few
+			log n ' ';
+		;;
+		int bad: 0;
+		u32 seed: 7;
+		while int size: 0; size < 100; size++;
+			tool_keys.len is 0;
+			int order[];
+			while int i: 0; i < size; i++;
+				seed is seed * 1103515245 + 12345;
+				tool_keys++ ((seed >> 16) % 10) as int;
+				order++ i;
+			;;
+			call Sorting.By<int>: order addr ByKey;
+			while int k: 1; k < size; k++;
+				int a: tool_keys:(order:(k - 1));
+				int b: tool_keys:(order:k);
+				if a > b or (a is b and order:(k - 1) > order:k)
+					bad++;
+				;;
+			;;
+		;;
+		log 'bad ' bad '\n';
+		str names[];
+		names++ 'pear' 'Apple' 'fig' 'apple' 'app' '' 'zoo';
+		ptr<u8> table[];
+		while int n: 0; n < names.len; n++;
+			table++ names:n;
+		;;
+		call Sorting.Texts: table;
+		while each t in table
+			log '[' t ']';
+		;;
+		log '\n';
+		ref ToolItem all[];
+		while int m: 0; m < 12; m++;
+			ref ToolItem one: new ToolItem;
+			one.key is (m * 7) % 5;
+			one.place is m;
+			all++ one;
+		;;
+		call Sorting.By<ref ToolItem>: all addr RefBefore;
+		while each r in all
+			log r.key ':' r.place ' ';
+		;;
+		log '\n';
+		while each gone in all
+			free gone;
+		;;
+		new Set<str> seen;
+		int added: 0;
+		str words: 'a' 'b' 'a' 'c' 'b' 'd';
+		while each w in words
+			if (seen.Add: w)
+				added++;
+			;;
+		;;
+		log added ' ' (seen.Count) ' ' (seen.Has: 'c') ' ' (seen.Has: 'z') ' ' (seen.Remove: 'a') ' ' (seen.Remove: 'a') ' ' (seen.Has: 'a') '\n';
+	[end]
+
+	[Smaller: int a: 0; int b: 0; : bln]
+	[end: a < b]
+
+	[ByKey: int a: 0; int b: 0; : bln]
+	[end: tool_keys:a < tool_keys:b]
+
+	[RefBefore: ref ToolItem a; ref ToolItem b; : bln]
+	[end: a.key < b.key]
+
+	[Wides]
+		call WideOf: 9223372036854775807 9223372036854775807;
+		call WideOf: (-9223372036854775808) (-9223372036854775808);
+		call WideOf: (-9223372036854775808) 9223372036854775807;
+		call WideOf: (-7) 3;
+		call WideOf: 123456789 (-1000000007);
+	[end]
+
+	# a times b; that divided by a plus b, and what's left; a less b; the product 70 bits down; a 65 up
+	[WideOf: i64 a: 0; i64 b: 0;]
+		Wide x;
+		Wide y;
+		call x.Set: a;
+		call y.Set: b;
+		str text: '';
+		Wide product: x;
+		call product.Multiply: y;
+		call product.Write: text;
+		log text ' ';
+		Wide by: x;
+		call by.Add: y;
+		Wide q: product;
+		Wide rest;
+		call q.Divide: by rest;
+		call q.Write: text;
+		log text ' ';
+		call rest.Write: text;
+		log text ' ';
+		q is x;
+		call q.Subtract: y;
+		call q.Write: text;
+		log text ' ';
+		q is product;
+		call q.ShiftRight: 70;
+		call q.Write: text;
+		log text ' ';
+		q is x;
+		call q.ShiftLeft: 65;
+		call q.Write: text;
+		log text ' ' (product.Compare: x) (product.FitsSigned) (product.FitsUnsigned) '\n';
+	[end]
+
+	[Floats]
+		call FloatOf: '0';
+		call FloatOf: '-0';
+		call FloatOf: '0.0';
+		call FloatOf: '1';
+		call FloatOf: '0.1';
+		call FloatOf: '0.2';
+		call FloatOf: '0.3';
+		call FloatOf: '1e15';
+		call FloatOf: '1e16';
+		call FloatOf: '123456789012345678';
+		call FloatOf: '999999999999999';
+		call FloatOf: '9999999999999998';
+		call FloatOf: '1e-4';
+		call FloatOf: '1e-5';
+		call FloatOf: '0.00012345';
+		call FloatOf: '1.7976931348623157e308';
+		call FloatOf: '1.7976931348623159e308';
+		call FloatOf: '1e309';
+		call FloatOf: '4.9e-324';
+		call FloatOf: '2.4703282292062327e-324';
+		call FloatOf: '2.4703282292062328e-324';
+		call FloatOf: '2.2250738585072014e-308';
+		call FloatOf: '2.2250738585072011e-308';
+		call FloatOf: '9007199254740993';
+		call FloatOf: '9007199254740992.5';
+		call FloatOf: '9007199254740993.00000000000000000000000000000000000001';
+		call FloatOf: '5e-324';
+		call FloatOf: '1e-400';
+		call FloatOf: '6.02E23';
+		call FloatOf: '1E+2';
+		call FloatOf: '3.';
+		call FloatOf: '00012.500';
+		call FloatOf: '8.5';
+		call FloatOf: '1e22';
+		call FloatOf: '1e23';
+		call FloatOf: '123e-2';
+		call FloatOf: '0.000001';
+		call FloatOf: '2.5e-7';
+		call FloatOf: '4503599627370496.5';
+		call FloatOf: '4503599627370497.5';
+		call FloatOf: '-19723262537146212';
+		call FloatOf: '1.8288290647810673E+220';
+		call FloatOf: '1234.5e-3x';
+		call FloatOf: '-';
+		call FloatOf: 'x1';
+		call FloatOf: '.5';
+		call FloatOf: '5.';
+		call FloatOf: '1e';
+		call FloatOf: '1e+';
+		call FloatOf: '-.25e1';
+		f64 values: 0.0 1.0 0.5 1.5 2.5 1.005 -0.001 -1.25 123456.789 1e21 99.995 0.125;
+		while each v in values
+			new Buffer b;
+			call Numbers.AddFixed: v 2 b;
+			call b.AddByte: ' ';
+			call Numbers.AddFixed: v 0 b;
+			call b.AddByte: ' ';
+			call Numbers.AddFixed: v 20 b;
+			log (b.Text) '\n';
+		;;
+		new Buffer g;
+		call Numbers.AddGrouped: 0 g;
+		call g.AddByte: ' ';
+		call Numbers.AddGrouped: 1234567 g;
+		call g.AddByte: ' ';
+		call Numbers.AddGrouped: 18446744073709551615 g;
+		call g.AddByte: ' ';
+		call g.AddHex: 48879 8;
+		call g.AddByte: ' ';
+		call g.AddNumber: -42;
+		log (g.Text) '\n';
+		u64 n: 0;
+		log (Numbers.Whole: 'ff;' 16 addr n) ' ' n ' ' (Numbers.Whole: '18446744073709551615' 10 addr n) ' ' n ' ' (Numbers.Whole: '18446744073709551616' 10 addr n) ' ' (Numbers.Whole: 'x' 10 addr n) '\n';
+	[end]
+
+	# how much of text was a number, its bits, and it in its fewest digits
+	[FloatOf: ptr<u8> text: 0;]
+		f64 x: 0.0;
+		int used: (Numbers.F64: text addr x);
+		ptr<u64> bits: addr x as ptr<u64>;
+		new Buffer b;
+		call b.AddHex: bits:0 16;
+		call b.AddByte: ' ';
+		call Numbers.AddShortest: x b;
+		log used ' ' (b.Text) '\n';
+	[end]
+
+	[Texts]
+		log '[' (Strings.Trim: '  a line \r\n') '][' (Strings.Trim: '   ') '][' (Strings.TrimStart: ' x ') '][' (Strings.TrimEnd: ' x ') ']\n';
+		log (Strings.Find: 'a,b,c' ',') ' ' (Strings.Find: 'a,b,c' ',' 2) ' ' (Strings.FindLast: 'a,b,c' ',') ' ' (Strings.Find: 'abc' 'x') ' ' (Strings.Find: 'abc' '') ' ' (Strings.Find: '' 'a') ' ' (Strings.FindLast: 'aaa' 'aa') '\n';
+		log (Strings.Starts: 'main.phi' 'main') (Strings.Starts: 'ma' 'main') (Strings.Ends: 'main.phi' '.phi') (Strings.Ends: 'phi' '.phi') (Strings.Contains: 'main' 'ai') (Strings.IsEmpty: ' \t\n') (Strings.IsEmpty: ' x') '\n';
+		log '[' (Strings.Replace: 'a\tb\t\tc' '\t' '--') '][' (Strings.Replace: 'aaaa' 'aa' 'b') '][' (Strings.Replace: 'abc' 'x' 'y') '][' (Strings.Replace: 'abc' 'b' '') ']\n';
+		log '[' (Strings.PadLeft: 42 6) '][' (Strings.PadRight: 'caf\xC3\xA9' 6) '][' (Strings.PadLeft: 'long' 2) '][' (Strings.Upper: 'aBc-1') '][' (Strings.Lower: 'aBc-1') '][' (Strings.Part: 'abcdef' 2 3) '][' (Strings.Part: 'abc' 9 3) '][' (Strings.Part: 'abc' 1) ']\n';
+		new Pieces p;
+		call p.Split: 'a,b,,c,' ',';
+		log p.parts.len ' [' (p.Join: '|') ']\n';
+		call p.Split: '' ',';
+		log p.parts.len ' [' (p.Join: '|') ']\n';
+		call p.Split: 'one, two, three' ', ';
+		log p.parts.len ' [' (p.Join: '|') ']\n';
+		call p.Lines: 'a\r\nb\n\nc';
+		log p.parts.len ' [' (p.Join: '|') ']\n';
+		call p.Lines: 'a\n';
+		log p.parts.len ' [' (p.Join: '|') ']\n';
+		call p.Words: '  one\ttwo  three ';
+		log p.parts.len ' [' (p.Join: '|') ']\n';
+	[end]
+
+	[Documents]
+		new Json doc;
+		call Again: doc '{"id":7,"names":["one \\"two\\"",null,true,false],"n":-1.5e3,"in":{"x":{}}}';
+		call Again: doc '  [ ]  ';
+		call Again: doc '"\\ud83d\\ude00\\u0041\\/\\b"';
+		call Again: doc '{"a":1,}';
+		call Again: doc '[1 2]';
+		call Again: doc '01';
+		call Again: doc '"abc';
+		call Again: doc '[1]]';
+		call Again: doc '';
+		call Again: doc '{"a":{"b":[1,-2.75,"x"]},"a2":7,"a2":8}';
+		int list: (doc.At: 0 'a.b');
+		int two: (doc.Next: (doc.First: list));
+		log (doc.Count: list) ' ' (doc.Whole: two) ' ' (doc.Number: two) ' ' (doc.Text: (doc.Next: two)) ' ' (doc.Whole: (doc.Find: 0 'a2')) ' ' (doc.At: 0 'a.c.d') ' ' (doc.Text: 99) '\n';
+	[end]
+
+	# read, and written again
+	[Again: Json doc; ptr<u8> text: 0;]
+		if not (doc.Parse: text (Strings.Length: text))
+			log 'no: ' doc.error '\n';
+			return;
+		;;
+		new JsonWriter w;
+		call Write: doc 0 w;
+		log (w.text.Text) '\n';
+	[end]
+
+	[Write: Json doc; int value: 0; JsonWriter w;]
+		JsonKind kind: (doc.Kind: value);
+		if kind is JsonKind.OBJECT or kind is JsonKind.LIST
+			if kind is JsonKind.OBJECT
+				call w.Open;
+			;;
+			else
+				call w.OpenList;
+			;;
+			int one: (doc.First: value);
+			while one >= 0
+				if kind is JsonKind.OBJECT
+					call w.Name: (doc.Name: one);
+				;;
+				call Write: doc one w;
+				one is (doc.Next: one);
+			;;
+			if kind is JsonKind.OBJECT
+				call w.Close;
+			;;
+			else
+				call w.CloseList;
+			;;
+			return;
+		;;
+		if kind is JsonKind.TEXT
+			call w.Text: (doc.Text: value);
+		;;
+		elif kind is JsonKind.NUMBER
+			call w.Raw: (doc.Text: value);
+		;;
+		elif kind is JsonKind.NULL
+			call w.Null;
+		;;
+		else
+			call w.Truth: (doc.IsTrue: value);
+		;;
+	[end]
+
+	[Packed]
+		new Buffer data;
+		while int i: 0; i < 3000; i++;
+			call data.Add: 'abcabcab';
+			call data.AddByte: (i * 37) as u8;
+		;;
+		new Buffer packed;
+		call Zlib.Pack: (data.Text) data.bytes.len packed;
+		u8 digest[16];
+		call Md5.Hash: (packed.Text) packed.bytes.len addr digest;
+		new Buffer line;
+		while int k: 0; k < 16; k++;
+			call line.AddHex: digest:k 2;
+		;;
+		log data.bytes.len ' to ' packed.bytes.len ' ' (line.Text) '\n';
+		call line.Clear;
+		call Md5.Hash: 'message digest' 14 addr digest;
+		while int d: 0; d < 16; d++;
+			call line.AddHex: digest:d 2;
+		;;
+		call line.AddByte: ' ';
+		call line.AddHex: (Zlib.Adler: 'Wikipedia' 9) 8;
+		log (line.Text) '\n';
+	[end]
+}

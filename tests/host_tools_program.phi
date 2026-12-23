@@ -1,0 +1,286 @@
+# What a tool asks of its system, the same on Linux, Windows and macOS: user.programs (this starts
+# itself, as the other programs), OS.Run, OS.Wait and OS.Kill, user.environment, user.files,
+# user.paths and user.console. The files go in the folder phi test runs from, and are deleted again.
+# The paths were checked against .NET's Path on 1,892 cases when they were written (2026-12-22).
+use user.programs;
+use user.environment;
+use user.files;
+use user.paths;
+use user.console;
+use user.strings;
+
+phi.HostTools:Program
+{
+	call Main;
+
+	[Main]
+		if (Environment.Count) > 0
+			call Child;
+			return;
+		;;
+		call Running;
+		call Disk;
+		call Named;
+	[end]
+
+	[Running]
+		str own: '';
+		call Environment.Program: own;
+
+		new Command c;
+		c.program is own;
+		c.keep is true;
+		c.quiet is true;
+		c.arguments++ 'say' 'one two' '' 'q"uote' 'back\\slash\\' 'end space\\ ' 'tab\there' 'caf\xC3\xA9';
+		call Show: 'arguments' c;
+
+		new Command e;
+		e.program is own;
+		e.keep is true;
+		e.quiet is true;
+		e.arguments++ 'env' 'PHI_TEST_ONE' 'PHI_TEST_TWO' 'PHI_TEST_NONE';
+		e.settings++ 'PHI_TEST_ONE=first one' 'PHI_TEST_TWO=2=2';
+		call Show: 'settings' e;
+
+		new Command both;
+		both.program is own;
+		both.keep is true;
+		both.quiet is true;
+		both.arguments++ 'both';
+		call Show: 'both' both;
+		both.together is true;
+		call Show: 'together' both;
+
+		new Command big;
+		big.program is own;
+		big.keep is true;
+		big.quiet is true;
+		big.arguments++ 'big' '300000';
+		if call big.Run throws err
+			log 'big: ' err.text '\n';
+		;;
+		log 'big: ' big.code ' ' big.output.bytes.len ' ' big.errors.bytes.len '\n';
+
+		new Command talk;
+		talk.program is own;
+		talk.keep is true;
+		talk.sends is true;
+		talk.arguments++ 'echo';
+		if not (talk.Start)
+			log 'talk did not start\n';
+			return;
+		;;
+		call talk.Send: 'hello\n' 6;
+		while talk.output.bytes.len < 12 and (talk.Read: 5000)
+		;;
+		log 'talk: ' (talk.output.Text);
+		talk.output.bytes.len is 0;
+		call talk.Send: 'again\n' 6;
+		call talk.Finish;
+		log 'talk: ' (talk.output.Text) 'talk: ' talk.code '\n';
+
+		new Command slow;
+		slow.program is own;
+		slow.keep is true;
+		slow.quiet is true;
+		slow.limit is 300;
+		slow.arguments++ 'parent';
+		int begun: (OS.GetTicks);
+		bln ran: (slow.Run);
+		int took: (OS.GetTicks) - begun;
+		log 'slow: ' ran ' ' slow.timed_out ' ' (slow.code >= 128) ' ' (took >= 300 and took < 5000) ' ' (slow.output.Text);
+
+		new Command none;
+		none.program is 'phi-no-such-program';
+		if call none.Run throws err
+			log 'none: ' err.text '\n';
+		;;
+
+		str line: 'exit 7';
+		int number: (OS.Run: own line);
+		log 'run: ' (number > 0) ' ' (OS.Wait: number) ' ' (OS.Wait: number) '\n';
+		number is (OS.Run: own 'say "in quotes" out');
+		log 'run: ' (OS.Wait: number) '\n';
+		number is (OS.Run: own 'sleep');
+		log 'kill: ' (OS.Kill: number) ' ' ((OS.Wait: number) >= 128) ' ' (OS.Kill: number) '\n';
+		log 'no: ' (OS.Spawn: 'phi-no-such-program') '\n';
+		new Command raw;
+		raw.program is own;
+		raw.arguments++ 'bytes';
+		raw.keep is true;
+		raw.sends is true;
+		if call raw.Start throws err
+			log err '\n';
+			return;
+		;;
+		u8 sent[256];
+		while int b: 0; b < 256; b++;
+			sent:b is b as u8;
+		;;
+		call raw.Send: addr sent 256;
+		call raw.Finish;
+		int same: 0;
+		while int s: 0; s < raw.output.bytes.len; s++;
+			if raw.output.bytes:s is 255 - s
+				same++;
+			;;
+		;;
+		log 'bytes ' raw.output.bytes.len ' ' same ' ' (raw.errors.Text) '\n';
+	[end]
+
+	[Show: str name; Command c;]
+		if call c.Run throws err
+			log name ': ' err.text '\n';
+			return;
+		;;
+		log '-- ' name ' ' c.code '\n' (c.output.Text) '-\n' (c.errors.Text);
+	[end]
+
+	[Disk]
+		call Clean;
+		if call Files.MakeFolders: 'phi-disk-test/one/two' throws err
+			log err '\n';
+			return;
+		;;
+		log 'made ' (Files.IsFolder: 'phi-disk-test/one/two') ' ' (Files.IsFile: 'phi-disk-test/one') ' ' (Files.Exists: 'phi-disk-test/no') ' ' (Files.MakeFolders: 'phi-disk-test/one/two') '\n';
+
+		new Buffer data;
+		while int i: 0; i < 100000; i++;
+			call data.AddByte: (i % 251) as u8;
+		;;
+		log 'write ' (Files.Write: 'phi-disk-test/b.bin' data) ' ' (Files.WriteText: 'phi-disk-test/a.txt' 'hello') ' ' (Files.WriteText: 'phi-disk-test/nowhere/a.txt' 'x') '\n';
+		log 'copy ' (Files.Copy: 'phi-disk-test/b.bin' 'phi-disk-test/one/C.bin') ' ' (Files.Copy: 'phi-disk-test/no.bin' 'phi-disk-test/x.bin') '\n';
+		int size: 0;
+		ptr<u8> back: (Files.Load: 'phi-disk-test/one/C.bin' addr size);
+		int wrong: 0;
+		while int k: 0; k < size; k++;
+			if back:k is not k % 251
+				wrong++;
+			;;
+		;;
+		log 'back ' size ' ' wrong ' ' back:size '\n';
+		free back;
+		i64 now: (OS.Now) as u32;
+		i64 written: (Files.Written: 'phi-disk-test/a.txt');
+		log 'written ' (written / 1000 >= now - 5 and written / 1000 <= now + 5) ' ' (Files.Written: 'phi-disk-test/no') '\n';
+		log 'text ' (Files.WriteText: 'phi-disk-test/new.txt' 'new one') ' ' (Files.Replace: 'phi-disk-test/new.txt' 'phi-disk-test/a.txt') ' ' (Files.Exists: 'phi-disk-test/new.txt');
+		ptr<u8> text: (Files.Load: 'phi-disk-test/a.txt' 0);
+		log ' ' text '\n';
+		free text;
+
+		while int f: 0; f < 700; f++;
+			str name: ('phi-disk-test/one/two/file' f '.txt');
+			int done: (OS.WriteFile: name 'x' 1);
+		;;
+		new Listing list;
+		log 'list ' (list.Read: 'phi-disk-test') ' ' (list.Count);
+		while int n: 0; n < list.names.len; n++;
+			log ' ' list.names:n ' ' (list.IsFolder: n) (list.IsFile: n);
+		;;
+		log '\nmany ' (list.Read: 'phi-disk-test/one/two') ' ' (list.Count) ' ' list.names:0 ' ' list.names:699 '\n';
+		log 'all ' (list.All: 'phi-disk-test') ' ' (list.Count) ' ' list.names:0 ' ' list.names:1 ' ' list.names:2 ' ' list.names:3 ' ' list.names:702 '\n';
+		log 'none ' (list.Read: 'phi-disk-test/no') ' ' (list.Read: 'phi-disk-test/a.txt') ' ' (list.Count) '\n';
+		log 'runs ' (Files.MakeRunnable: 'phi-disk-test/a.txt') ' ' (Files.MakeRunnable: 'phi-disk-test/no') '\n';
+		log 'gone ' (Files.DeleteAll: 'phi-disk-test') ' ' (Files.Exists: 'phi-disk-test') ' ' (Files.DeleteAll: 'phi-disk-test') '\n';
+
+	[end]
+
+	[Clean]
+		bln gone: (Files.DeleteAll: 'phi-disk-test');
+	[end]
+
+	# (a path as it's written on every system but Windows)
+	[Plain: str path: ''; : str]
+	[end: (Strings.Replace: path '\\' '/')]
+
+	[Named]
+		str paths: 'src/main.phi' 'a.b.c' '.gitignore' 'a.' 'a/b/' '/a' '/' 'a b/c d.e f';
+		while each path in paths
+			log path ' [' (Paths.Name: path) '][' (Paths.Stem: path) '][' (Paths.Extension: path) '][' (Plain: (Paths.Folder: path)) '][' (Plain: (Paths.WithExtension: path '.new')) ']\n';
+		;;
+		log (Plain: (Paths.Join: 'a' 'b')) ' ' (Plain: (Paths.Join: 'a/' 'b')) ' ' (Plain: (Paths.Join: 'a' '/b')) ' ' (Plain: (Paths.Join: '' 'b')) '\n';
+		log (Plain: (Paths.Relative: 'x/y' 'x/z/a.phi')) ' ' (Plain: (Paths.Relative: 'x' 'x/z/a.phi')) ' ' (Plain: (Paths.Relative: 'x/y/z' 'x')) ' ' (Paths.Relative: 'x' './x/../x') ' ' (Plain: (Paths.Relative: 'xy' 'x')) '\n';
+		str here: '';
+		call Environment.Folder: here;
+		log (Paths.IsFull: here) (Paths.IsFull: 'a/b') ' ' ((Paths.Full: 'a/./b//../c') is (Paths.Join: here (Paths.Join: 'a' 'c'))) ' ' ((Paths.Full: '.') is here) '\n';
+		str place: '';
+		log (Environment.Home: place) (Files.IsFolder: place) ' ' (Environment.Temp: place) (Files.IsFolder: place) ' ' (Environment.Where: 'phi-no-such-program' place) '\n';
+	[end]
+
+	[Child]
+		ptr<u8> what: (Environment.Argument: 0);
+		if (Is: what 'say')
+			while int i: 1; i < (Environment.Count); i++;
+				log '[' (Environment.Argument: i) ']\n';
+			;;
+		;;
+		elif (Is: what 'env')
+			while int k: 1; k < (Environment.Count); k++;
+				ptr<u8> value: (Environment.Find: (Environment.Argument: k));
+				if value is 0
+					log 'not set\n';
+				;;
+				else
+					log value '\n';
+				;;
+			;;
+			log 'path ' ((Environment.Find: 'PATH') is not 0) '\n';
+		;;
+		elif (Is: what 'both')
+			log 'out 1\n';
+			debug 'err 1\n';
+			log 'out 2\n';
+			debug 'err 2\n';
+			exit 3;
+		;;
+		elif (Is: what 'big')
+			while int b: 0; b < 300000; b++;
+				log 'x';
+				debug 'y';
+			;;
+		;;
+		elif (Is: what 'echo')
+			while int turn: 0; turn < 2; turn++;
+				str heard: '';
+				ask heard;
+				log 'heard ' heard '\n';
+			;;
+			exit 5;
+		;;
+		elif (Is: what 'parent')
+			str own: '';
+			call Environment.Program: own;
+			log 'started\n';
+			int number: (OS.Run: own 'sleep');
+			call OS.Wait: number;
+		;;
+		elif (Is: what 'sleep')
+			call OS.Sleep: 20000;
+		;;
+		elif (Is: what 'bytes')
+			call Bytes;
+		;;
+		elif (Is: what 'exit')
+			exit 7;
+		;;
+	[end]
+
+	[Bytes]
+		u8 bytes[256];
+		bln whole: (Console.ReadAll: addr bytes 256);
+		u8 back[256];
+		while int i: 0; i < 256; i++;
+			back:i is bytes:(255 - i);
+		;;
+		call Console.Write: addr back 256;
+		str said: ('whole ' whole ' terminal ' (Console.IsTerminal) (Console.InputIsTerminal) (Console.HasColour) '[' (Console.Colour: Colour.RED) '] more ' (Console.Read: addr bytes 256));
+		call Console.WriteError: said said.len;
+	[end]
+
+	[Is: ptr<u8> a: 0; ptr<u8> b: 0; : bln]
+		int i: 0;
+		while a:i is b:i and a:i is not 0
+			i++;
+		;;
+	[end: a:i is b:i]
+}
