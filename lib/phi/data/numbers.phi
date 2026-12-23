@@ -1,0 +1,591 @@
+# Numbers as text, and text as numbers, exactly: an f64 is the one nearest to what's written, and is
+# written in the fewest digits that read back as the same f64, as .NET does both. Worked out in whole
+# numbers, so the answer is the same to the bit on every system (32-bit kernels and programs).
+#
+#   use data.numbers;
+#   f64 x: 0.0;
+#   int used: (Numbers.F64: '6.02e23 atoms' addr x);    # 7: how much of it was the number; 0 for none
+#   u64 n: 0;
+#   int read: (Numbers.Whole: 'ff;' 16 addr n);         # 2, and n is 255
+#   new Buffer line;
+#   call Numbers.AddShortest: 0.1 line;                 # 0.1
+#   call Numbers.AddFixed: 2.0 / 3.0 3 line;            # 0.667
+#   call Numbers.AddGrouped: 1234567 line;              # 1,234,567
+
+use data.buffer;
+
+# A whole number of any size up to 5,000 bits, without a sign: what the exact way needs
+struct.NumberBits
+{
+	u32 limbs[160];             # 32 bits each, the lowest first
+	int count;                  # how many there are, the top one not 0
+
+	[Set: u64 n: 0;]
+		limbs:0 is n as u32;
+		limbs:1 is (n >> 32) as u32;
+		count is 2;
+		call Trim;
+	[end]
+
+	[Trim]
+		while count > 0 and limbs:(count - 1) is 0
+			count--;
+		;;
+	[end]
+
+	[Take: NumberBits other;]
+		count is other.count;
+		while int i: 0; i < count; i++;
+			limbs:i is other.limbs:i;
+		;;
+	[end]
+
+	# times by, and more added
+	[MultiplyAdd: u32 by: 1; u32 more: 0;]
+		u64 carry: more;
+		while int i: 0; i < count; i++;
+			carry++ (limbs:i as u64) * by;
+			limbs:i is carry as u32;
+			carry is carry >> 32;
+		;;
+		if carry is not 0
+			limbs:count is carry as u32;
+			count++;
+		;;
+	[end]
+
+	[MultiplyByTens: int tens: 0;]
+		while tens >= 9
+			call MultiplyAdd: 1000000000 0;
+			tens-- 9;
+		;;
+		while tens > 0
+			call MultiplyAdd: 10 0;
+			tens--;
+		;;
+	[end]
+
+	[ShiftLeft: int bits: 0;]
+		if bits <= 0 or count is 0 return;
+		int whole: bits / 32;
+		int part: bits % 32;
+		int i: count;
+		limbs:(count + whole) is 0;
+		while i > 0
+			i--;
+			u32 limb: limbs:i;
+			if part is not 0
+				limbs:(i + whole + 1) is limbs:(i + whole + 1) | (limb >> (32 - part));
+			;;
+			limbs:(i + whole) is limb << part;
+		;;
+		while int k: 0; k < whole; k++;
+			limbs:k is 0;
+		;;
+		count is count + whole + 1;
+		call Trim;
+	[end]
+
+	[Halve]
+		while int i: 0; i < count; i++;
+			u32 above_: 0;
+			if i + 1 < count
+				above_ is limbs:(i + 1);
+			;;
+			limbs:i is (limbs:i >> 1) | (above_ << 31);
+		;;
+		call Trim;
+	[end]
+
+	# how many bits it takes
+	[Bits: : int]
+		if count is 0 return 0;
+		int bits: (count - 1) * 32;
+		u32 top: limbs:(count - 1);
+		while top is not 0
+			bits++;
+			top is top >> 1;
+		;;
+	[end: bits]
+
+	[Compare: NumberBits other; : int]
+		if count is not other.count return count - other.count;
+		int i: count;
+		while i > 0
+			i--;
+			if limbs:i < other.limbs:i return -1;
+			if limbs:i > other.limbs:i return 1;
+		;;
+	[end: 0]
+
+	[Add: NumberBits other;]
+		u64 carry: 0;
+		int i: 0;
+		while i < other.count or i < count
+			if i < count
+				carry++ limbs:i;
+			;;
+			if i < other.count
+				carry++ other.limbs:i;
+			;;
+			limbs:i is carry as u32;
+			carry is carry >> 32;
+			i++;
+		;;
+		if carry is not 0
+			limbs:i is carry as u32;
+			i++;
+		;;
+		count is i;
+	[end]
+
+	# other, which is no more than it, taken away
+	[Subtract: NumberBits other;]
+		u64 borrow: 0;
+		while int i: 0; i < count; i++;
+			u64 taken: borrow;
+			if i < other.count
+				taken++ other.limbs:i;
+			;;
+			u64 here: limbs:i;
+			borrow is 0;
+			if here < taken
+				here++ 0x100000000;
+				borrow is 1;
+			;;
+			limbs:i is (here - taken) as u32;
+		;;
+		call Trim;
+	[end]
+
+	# divided by a small number; what's left
+	[DivideBy: u32 by: 1; : u32]
+		u64 rest: 0;
+		int i: count;
+		while i > 0
+			i--;
+			rest is (rest << 32) | limbs:i;
+			limbs:i is (rest / by) as u32;
+			rest is rest % by;
+		;;
+		call Trim;
+	[end: rest as u32]
+}
+
+phi.Numbers:Library
+{
+	# the digits at text, in a base from 2 to 36, as a number: how many there were, 0 for none, and
+	# -1 for more than a u64 holds
+	[Whole: ptr<u8> text: 0; u32 base: 10; ptr<u64> value: 0; : int]
+		u64 n: 0;
+		int i: 0;
+		u64 most: 0xFFFFFFFFFFFFFFFF;
+		bln over: false;
+		while true
+			u32 digit: (Digit: text:i);
+			if digit >= base break;
+			if n > (most - digit) / base
+				over is true;
+			;;
+			n is n * base + digit;
+			i++;
+		;;
+		if over return -1;
+		if i > 0
+			value:0 is n;
+		;;
+	[end: i]
+
+	# what a digit is worth (a to z after 9), or 99 for what isn't one
+	[Digit: u8 c: 0; : u32]
+		if c >= '0' and c <= '9' return c - '0';
+		if c >= 'a' and c <= 'z' return c - 'a' + 10;
+		if c >= 'A' and c <= 'Z' return c - 'A' + 10;
+	[end: 99]
+
+	# the number at text, [-]digits[.digits][e[-]digits], as the f64 nearest to it (of two as near, the
+	# even one): how many characters it took, or 0 for none. One too big for an f64 is infinity.
+	[F64: ptr<u8> text: 0; ptr<f64> value: 0; : int]
+		int i: 0;
+		bln minus: text:0 is '-';
+		if minus or text:0 is '+'
+			i++;
+		;;
+		NumberBits top;                   # what's written is top / under, once the tens are in
+		int tens: 0;
+		int kept: 0;
+		bln digits: false;
+		bln point: false;
+		bln rest: false;                  # digits past those kept, that aren't all 0
+		while true
+			u8 c: text:i;
+			if c is '.' and not point and (digits or (Digit: text:(i + 1)) < 10)
+				point is true;
+				i++;
+				continue;
+			;;
+			if c < '0' or c > '9' break;
+			digits is true;
+			if kept < 800
+				call top.MultiplyAdd: 10 c - '0';
+				if top.count > 0
+					kept++;
+				;;
+				if point
+					tens--;
+				;;
+			;;
+			else
+				if c is not '0'
+					rest is true;
+				;;
+				if not point
+					tens++;
+				;;
+			;;
+			i++;
+		;;
+		if not digits return 0;
+		if text:i is 'e' or text:i is 'E'
+			int k: i + 1;
+			bln less: text:k is '-';
+			if less or text:k is '+'
+				k++;
+			;;
+			if text:k >= '0' and text:k <= '9'
+				int power: 0;
+				while text:k >= '0' and text:k <= '9'
+					if power < 100000
+						power is power * 10 + (text:k - '0');
+					;;
+					k++;
+				;;
+				if less
+					power is 0 - power;
+				;;
+				tens++ power;
+				i is k;
+			;;
+		;;
+		u64 bits: 0;
+		if top.count > 0 and kept + tens > 310
+			bits is 0x7FF0000000000000;
+		;;
+		elif top.count > 0 and kept + tens > -345
+			if rest                       # (a last digit that says there's more, as nothing else could)
+				call top.MultiplyAdd: 10 1;
+				tens--;
+			;;
+			bits is (Nearest: top tens);
+		;;
+		if minus
+			bits is bits | 0x8000000000000000;
+		;;
+		ptr<u64> place: value as ptr<u64>;
+		place:0 is bits;
+	[end: i]
+
+	# the bits of the f64 nearest to top times 10 to the tens
+	[Nearest: NumberBits top; int tens: 0; : u64]
+		NumberBits under;
+		call under.Set: 1;
+		if tens >= 0
+			call top.MultiplyByTens: tens;
+		;;
+		else
+			call under.MultiplyByTens: 0 - tens;
+		;;
+		# scaled by two to the shift, for the whole part of top / under to have 55 or 56 bits
+		int shift: 55 - ((top.Bits) - (under.Bits));
+		if shift > 0
+			call top.ShiftLeft: shift;
+		;;
+		else
+			call under.ShiftLeft: 0 - shift;
+		;;
+		call under.ShiftLeft: 55;
+		u64 whole: 0;
+		while int i: 0; i < 56; i++;
+			whole is whole << 1;
+			if (top.Compare: under) >= 0
+				call top.Subtract: under;
+				whole is whole | 1;
+			;;
+			call under.Halve;
+		;;
+		int size: 55;
+		if (whole >> 55) is not 0
+			size is 56;
+		;;
+		int power: size - 1 - shift;      # the number is 1.something times two to this
+		if power > 1023 return 0x7FF0000000000000;
+		int kept: 53;
+		if power < -1022                  # (too small for all of its bits)
+			kept is 53 - (-1022 - power);
+			if kept < 0 return 0;
+		;;
+		int drop: size - kept;
+		u64 half: (1 as u64) << (drop - 1);
+		u64 low: whole & ((half << 1) - 1);
+		u64 mantissa: whole >> drop;
+		if low > half or (low is half and (top.count > 0 or (mantissa & 1) is 1))
+			mantissa++;
+		;;
+		if power < -1022 return mantissa;
+		if (mantissa >> 53) is not 0
+			mantissa is mantissa >> 1;
+			power++;
+			if power > 1023 return 0x7FF0000000000000;
+		;;
+	[end: (((power + 1023) as u64) << 52) | (mantissa & 0xFFFFFFFFFFFFF)]
+
+	# value in the fewest digits that read back as it, as .NET writes it: 0.1, 1E+17, 1.5E-07
+	[AddShortest: f64 value: 0.0; Buffer target;]
+		ptr<u64> place: addr value as ptr<u64>;
+		u64 bits: place:0;
+		int field: ((bits >> 52) & 0x7FF) as int;
+		u64 mantissa: bits & 0xFFFFFFFFFFFFF;
+		if field is 0x7FF and mantissa is not 0
+			call target.Add: 'NaN';
+			return;
+		;;
+		if (bits >> 63) is not 0
+			call target.AddByte: '-';
+		;;
+		if field is 0x7FF
+			call target.Add: 'Infinity';
+			return;
+		;;
+		if field is 0 and mantissa is 0
+			call target.AddByte: '0';
+			return;
+		;;
+		u8 digits[20];
+		int count: 0;
+		int point: (ShortestDigits: mantissa field addr digits addr count);
+		if point > 17 or point < -3
+			# 1.234E+20
+			call target.AddByte: digits:0;
+			if count > 1
+				call target.AddByte: '.';
+				call target.AddBytes: addr digits:1 count - 1;
+			;;
+			call target.AddByte: 'E';
+			int power: point - 1;
+			if power < 0
+				call target.AddByte: '-';
+				power is 0 - power;
+			;;
+			else
+				call target.AddByte: '+';
+			;;
+			if power < 10
+				call target.AddByte: '0';
+			;;
+			call target.AddNumber: power;
+			return;
+		;;
+		if point <= 0
+			call target.Add: '0.';
+			call target.AddRepeated: '0' 0 - point;
+			call target.AddBytes: addr digits count;
+			return;
+		;;
+		if count <= point
+			call target.AddBytes: addr digits count;
+			call target.AddRepeated: '0' point - count;
+			return;
+		;;
+		call target.AddBytes: addr digits point;
+		call target.AddByte: '.';
+		call target.AddBytes: addr digits:point count - point;
+	[end]
+
+	# the fewest digits that say which f64 it is, the nearest of those to it: where its point goes,
+	# from their start (Steele and White's way, as Burger and Dybvig have it)
+	[ShortestDigits: u64 mantissa: 0; int field: 0; ptr<u8> digits: 0; ptr<int> count: 0; : int]
+		int power: -1074;
+		bln edge: mantissa is 0;          # the f64 below it is nearer than the one above
+		u64 whole: mantissa;
+		if field is not 0
+			whole is mantissa | 0x10000000000000;
+			power is field - 1075;
+		;;
+		if field <= 1
+			edge is false;
+		;;
+		bln even: (whole & 1) is 0;       # (then halfway to its neighbours reads back as it)
+		# value is top / under; half the way to the f64 above is up / under, and below, down / under
+		NumberBits top;
+		NumberBits under;
+		NumberBits up;
+		NumberBits down;
+		call top.Set: whole;
+		call under.Set: 2;
+		call up.Set: 1;
+		call down.Set: 1;
+		call top.ShiftLeft: 1;
+		if edge
+			call top.ShiftLeft: 1;
+			call under.ShiftLeft: 1;
+			call up.ShiftLeft: 1;
+		;;
+		if power >= 0
+			call top.ShiftLeft: power;
+			call up.ShiftLeft: power;
+			call down.ShiftLeft: power;
+		;;
+		else
+			call under.ShiftLeft: 0 - power;
+		;;
+		# where the point goes: about, from its bits, then exactly
+		int point: (((top.Bits) - (under.Bits)) * 1233) / 4096;
+		if point >= 0
+			call under.MultiplyByTens: point;
+		;;
+		else
+			call top.MultiplyByTens: 0 - point;
+			call up.MultiplyByTens: 0 - point;
+			call down.MultiplyByTens: 0 - point;
+		;;
+		while (Reaches: top up under even)
+			call under.MultiplyAdd: 10 0;
+			point++;
+		;;
+		while true
+			call top.MultiplyAdd: 10 0;
+			call up.MultiplyAdd: 10 0;
+			call down.MultiplyAdd: 10 0;
+			if (Reaches: top up under even) break;
+			point--;
+		;;
+		int n: 0;
+		while true
+			u8 digit: '0';
+			while (top.Compare: under) >= 0
+				call top.Subtract: under;
+				digit++;
+			;;
+			int near: (top.Compare: down);
+			bln low: near < 0 or (even and near is 0);
+			bln high: (Reaches: top up under even);
+			if low or high
+				bln next: high;
+				if low and high
+					call top.ShiftLeft: 1;
+					int how: (top.Compare: under);
+					next is (how > 0 or (how is 0 and (digit & 1) is 1));    # (as near: the even one)
+				;;
+				if next
+					digit++;
+				;;
+				digits:n is digit;
+				n++;
+				break;
+			;;
+			digits:n is digit;
+			n++;
+			call top.MultiplyAdd: 10 0;
+			call up.MultiplyAdd: 10 0;
+			call down.MultiplyAdd: 10 0;
+		;;
+		count:0 is n;
+	[end: point]
+
+	# is top and up together as much as under? (more than it, unless even)
+	[Reaches: NumberBits top; NumberBits up; NumberBits under; bln even: false; : bln]
+		NumberBits both;
+		call both.Take: top;
+		call both.Add: up;
+		int how: (both.Compare: under);
+	[end: how > 0 or (even and how is 0)]
+
+	# value with that many digits after its point (up to 60), the last one rounded from its exact value
+	# (halfway goes to the even digit, as in .NET: 0.125 to two places is 0.12)
+	[AddFixed: f64 value: 0.0; int places: 2; Buffer target;]
+		ptr<u64> place: addr value as ptr<u64>;
+		u64 bits: place:0;
+		int field: ((bits >> 52) & 0x7FF) as int;
+		u64 mantissa: bits & 0xFFFFFFFFFFFFF;
+		if field is 0x7FF
+			call AddShortest: value target;
+			return;
+		;;
+		int power: -1074;
+		if field is not 0
+			mantissa is mantissa | 0x10000000000000;
+			power is field - 1075;
+		;;
+		NumberBits top;
+		call top.Set: mantissa;
+		call top.MultiplyByTens: places;
+		if power >= 0
+			call top.ShiftLeft: power;
+		;;
+		else
+			# half of what one is worth added, then the part below one dropped
+			NumberBits half;
+			call half.Set: 1;
+			call half.ShiftLeft: 0 - power - 1;
+			call top.Add: half;
+			int drop: 0 - power;
+			int limbs: drop / 32;
+			bln tie: limbs >= top.count or (top.limbs:limbs & (((1 as u32) << (drop % 32)) - 1)) is 0;
+			while int z: 0; z < limbs and z < top.count; z++;
+				if top.limbs:z is not 0
+					tie is false;
+				;;
+			;;
+			int i: limbs;
+			while i < top.count
+				top.limbs:(i - limbs) is top.limbs:i;
+				i++;
+			;;
+			top.count is top.count - limbs;
+			if top.count < 0
+				top.count is 0;
+			;;
+			while int k: drop % 32; k > 0; k--;
+				call top.Halve;
+			;;
+			if tie and top.count > 0
+				top.limbs:0 is top.limbs:0 & 0xFFFFFFFE;
+				call top.Trim;
+			;;
+		;;
+		u8 digits[400];
+		int from: 400;
+		while top.count > 0 or 400 - from <= places
+			from--;
+			digits:from is ('0' + (top.DivideBy: 10)) as u8;
+		;;
+		if (bits >> 63) is not 0
+			call target.AddByte: '-';
+		;;
+		int whole: 400 - from - places;
+		call target.AddBytes: addr digits:from whole;
+		if places > 0
+			call target.AddByte: '.';
+			call target.AddBytes: addr digits:(from + whole) places;
+		;;
+	[end]
+
+	# n with a comma between each three digits: 1,234,567
+	[AddGrouped: u64 n: 0; Buffer target;]
+		u8 digits[28];
+		int from: 28;
+		int count: 0;
+		u64 left: n;
+		while count is 0 or left is not 0
+			if count > 0 and count % 3 is 0
+				from--;
+				digits:from is ',';
+			;;
+			from--;
+			digits:from is ('0' + left % 10) as u8;
+			left is left / 10;
+			count++;
+		;;
+		call target.AddBytes: addr digits:from 28 - from;
+	[end]
+}

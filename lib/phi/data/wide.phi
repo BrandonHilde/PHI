@@ -1,0 +1,226 @@
+# Whole numbers of 128 bits, with a sign: for sums and products of 64-bit ones that mustn't wrap
+# (32-bit kernels and programs).
+#
+#   use data.wide;
+#   Wide a;
+#   Wide b;
+#   call a.Set: 9223372036854775807;
+#   call b.SetUnsigned: 18446744073709551615;
+#   call a.Multiply: b;                         # a is a times b now
+#   if (a.Compare: b) > 0 ...
+#   if (a.FitsSigned)
+#       i64 n: a.low as i64;
+#   ;;
+#
+# Each method changes the number it's called on. A result past 128 bits wraps, as any whole
+# number's does; Divide by 0 is the error any division by 0 is.
+
+struct.Wide
+{
+	u64 low;
+	i64 high;                   # below 0 for a number below 0, as in any signed number
+
+	[Set: i64 n: 0;]
+		low is n as u64;
+		high is 0;
+		if n < 0
+			high is -1;
+		;;
+	[end]
+
+	[SetUnsigned: u64 n: 0;]
+		low is n;
+		high is 0;
+	[end]
+
+	[Add: Wide b;]
+		u64 before: low;
+		low++ b.low;
+		high++ b.high;
+		if low < before
+			high++;
+		;;
+	[end]
+
+	[Subtract: Wide b;]
+		u64 before: low;
+		u64 taken: b.low;
+		high-- b.high;
+		if before < taken
+			high--;
+		;;
+		low is before - taken;
+	[end]
+
+	[Negate]
+		low is ~low + 1;
+		high is ~high;
+		if low is 0
+			high++;
+		;;
+	[end]
+
+	[IsNegative: : bln]
+	[end: high < 0]
+
+	[IsZero: : bln]
+	[end: high is 0 and low is 0]
+
+	# below 0 if it's less than b, 0 if they're the same, above 0 if it's more
+	[Compare: Wide b; : int]
+		if high < b.high return -1;
+		if high > b.high return 1;
+		if low < b.low return -1;
+		if low > b.low return 1;
+	[end: 0]
+
+	[Multiply: Wide b;]
+		# the low halves whole, by 32 bits at a time; what the high ones add is past it
+		u64 b_low: b.low;
+		u64 more: low * (b.high as u64) + (high as u64) * b_low;
+		u64 a0: low & 0xFFFFFFFF;
+		u64 a1: low >> 32;
+		u64 b0: b_low & 0xFFFFFFFF;
+		u64 b1: b_low >> 32;
+		u64 first: a0 * b0;
+		u64 middle: a1 * b0 + (first >> 32);
+		u64 other: a0 * b1 + (middle & 0xFFFFFFFF);
+		low is (other << 32) | (first & 0xFFFFFFFF);
+		high is (a1 * b1 + (middle >> 32) + (other >> 32) + more) as i64;
+	[end]
+
+	[ShiftLeft: int count: 0;]
+		if count <= 0 return;
+		if count >= 128
+			low is 0;
+			high is 0;
+			return;
+		;;
+		if count >= 64
+			high is (low << (count - 64)) as i64;
+			low is 0;
+			return;
+		;;
+		high is (((high as u64) << count) | (low >> (64 - count))) as i64;
+		low is low << count;
+	[end]
+
+	# (the sign comes in from the top, as >> has it for any signed number)
+	[ShiftRight: int count: 0;]
+		if count <= 0 return;
+		i64 sign: 0;
+		if high < 0
+			sign is -1;
+		;;
+		if count >= 128
+			low is sign as u64;
+			high is sign;
+			return;
+		;;
+		if count >= 64
+			low is high as u64;
+			high is sign;
+			count is count - 64;
+			if count is 0 return;
+			low is (low >> count) | ((sign as u64) << (64 - count));
+			return;
+		;;
+		low is (low >> count) | ((high as u64) << (64 - count));
+		high is (((high as u64) >> count) | ((sign as u64) << (64 - count))) as i64;
+	[end]
+
+	# divided by b, towards 0; what's left (with this number's sign) goes into rest
+	[Divide: Wide b; Wide rest;]
+		if (b.IsZero)
+			throw 'division by zero';
+		;;
+		bln minus: high < 0;
+		bln other_minus: b.high < 0;
+		if minus
+			call Negate;
+		;;
+		Wide by: b;
+		if other_minus
+			call by.Negate;
+		;;
+		Wide left;
+		call DivideUnsigned: by left;
+		if minus is not other_minus
+			call Negate;
+		;;
+		if minus
+			call left.Negate;
+		;;
+		rest is left;
+	[end]
+
+	# the same, with both (and what's left) taken as numbers from 0 to two to the 128
+	[DivideUnsigned: Wide by; Wide rest;]
+		Wide left;
+		u64 up: high as u64;
+		u64 down: low;
+		u64 to_up: 0;
+		u64 to_down: 0;
+		while int i: 0; i < 128; i++;
+			# the next bit into left, and by out of it if it goes
+			left.high is (((left.high as u64) << 1) | (left.low >> 63)) as i64;
+			left.low is (left.low << 1) | (up >> 63);
+			up is (up << 1) | (down >> 63);
+			down is down << 1;
+			to_up is (to_up << 1) | (to_down >> 63);
+			to_down is to_down << 1;
+			u64 l: left.high as u64;
+			u64 r: by.high as u64;
+			if l > r or (l is r and left.low >= by.low)
+				call left.Subtract: by;
+				to_down is to_down | 1;
+			;;
+		;;
+		low is to_down;
+		high is to_up as i64;
+		rest is left;
+	[end]
+
+	# can an i64 hold it? (then low as i64 is it)
+	[FitsSigned: : bln]
+		if high is 0 return low < 0x8000000000000000;
+	[end: high is -1 and low >= 0x8000000000000000]
+
+	# can a u64? (then low is it)
+	[FitsUnsigned: : bln]
+	[end: high is 0]
+
+	# in decimal, into target
+	[Write: str target;]
+		Wide n;
+		n.low is low;
+		n.high is high;
+		bln minus: high < 0;
+		if minus
+			call n.Negate;
+		;;
+		# by 10 to the 18, the most an i64 divides by at once
+		Wide by;
+		call by.Set: 1000000000000000000;
+		u8 digits[44];
+		int from: 43;
+		digits:from is 0;
+		while from is 43 or not (n.IsZero)
+			Wide rest;
+			call n.DivideUnsigned: by rest;
+			u64 part: rest.low;
+			int count: 0;
+			while part is not 0 or (count < 18 and not (n.IsZero)) or (from is 43 and count is 0)
+				from--;
+				digits:from is ('0' + part % 10) as u8;
+				part is part / 10;
+				count++;
+			;;
+		;;
+		if minus
+			from--;
+			digits:from is '-';
+		;;
+		target is addr digits:from;
+	[end]
+}
