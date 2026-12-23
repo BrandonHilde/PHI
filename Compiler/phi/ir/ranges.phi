@@ -118,13 +118,22 @@ phi.IrRanges:Library
 	# each way from one block to another, by the block it's from: what goes along it
 	int first[];                    # a block's first way, and one more at the end
 	int goes_to[];
+	int comes_from[];
 	bln open_[];
-	Bounds along[];
+	Bounds ends[];                  # each block's state as it ends, which goes along every way out of it, but for the
+	int about_[];                   # variable its end tests (or -1), which is within this on this way
+	Bounds within[];
 	int come_first[];               # and by the block it's to: its first in come, and one more at the end
 	int come[];
 	bln caught[];
 	Bounds now[];
 	bln changed;
+
+	# A block whose ways in and whose values are as they were when it was last gone over gives what it gave: it's left.
+	int clock;
+	int gone_over[];                # by block: when, and when what it ends with last changed
+	int ended[];
+	int made_at;                    # when anything in anywhere last changed
 
 	# How many checks went.
 	[Run: ref IrFunction of; : int]
@@ -168,11 +177,18 @@ phi.IrRanges:Library
 			unknown++ (v > 0 and (live.In: 0 v as VReg));
 		;;
 		reached.len is 0;
+		gone_over.len is 0;
+		ended.len is 0;
+		clock is 0;
+		made_at is 0;
+		comes_from.len is 0;
 		first.len is 0;
 		goes_to.len is 0;
 		caught.len is 0;
 		while int k: 0; k < fn.blocks.len; k++;
 			reached++ false;
+			gone_over++ 0;
+			ended++ 0;
 			caught++ false;
 		;;
 		new BlockList ways;
@@ -190,6 +206,7 @@ phi.IrRanges:Library
 				;;
 				if not had
 					goes_to++ to.place;
+					comes_from++ k;
 				;;
 			;;
 			while each i in b.instrs
@@ -237,25 +254,27 @@ phi.IrRanges:Library
 		;;
 		come_first++ sum;
 		open_.len is 0;
+		about_.len is 0;
+		within.len is 0;
+		Bounds zero;
 		while each to in goes_to
 			come++ 0;
 			open_++ false;
+			about_++ -1;
+			within++ zero;
 		;;
 		while int e: 0; e < goes_to.len; e++;
 			int to: goes_to:e;
 			come:(at_:to) is e;
 			at_:to++ 1;
 		;;
-		Bounds zero;
 		starts.len is 0;
+		ends.len is 0;
 		grown.len is 0;
 		while int k: 0; k < fn.blocks.len * many; k++;
 			starts++ zero;
+			ends++ zero;
 			grown++ 0;
-		;;
-		along.len is 0;
-		while int k: 0; k < goes_to.len * many; k++;
-			along++ zero;
 		;;
 		now.len is 0;
 		while int k: 0; k < many; k++;
@@ -287,12 +306,13 @@ phi.IrRanges:Library
 		int row: at_ * many;
 		if leaving
 			if not reached:at_ or not (Comes: at_) return 0;
-			while int k: 0; k < many; k++;
-				now:k is starts:(row + k);
-			;;
+			if many > 0 call Row: addr now:0 addr starts:row many;
 		;;
-		elif not (Arrive: at_)
-			return 0;
+		else
+			if (Same: at_) return 0;
+			clock++;
+			gone_over:at_ is clock;
+			if not (Arrive: at_) return 0;
 		;;
 		int gone: 0;
 		int left: 0;
@@ -337,6 +357,8 @@ phi.IrRanges:Library
 				;;
 				anywhere:v is has_;
 				changed is true;
+				clock++;
+				made_at is clock;
 			;;
 		;;
 		if leaving
@@ -345,6 +367,43 @@ phi.IrRanges:Library
 		;;
 		call Leave: at_ b;
 	[end: 0]
+
+	# has nothing that comes to the block, or that its instructions read, changed since it was gone over?
+	[Same: int at_: 0; : bln]
+		int when_: gone_over:at_;
+		if when_ is 0 or made_at > when_ return false;
+		while int e: come_first:at_; e < come_first:(at_ + 1); e++;
+			if ended:(comes_from:(come:e)) > when_ return false;
+		;;
+	[end: true]
+
+	# a row of bounds copied; true when it isn't what was there
+	[Row: ptr<Bounds> to: 0; ptr<Bounds> from: 0; int count: 0; : bln]
+		ptr<i64> t: to as ptr<i64>;
+		ptr<i64> f: from as ptr<i64>;
+		i64 other: 0;
+		while int k: 0; k < count * 2; k++;
+			i64 n: f:k;
+			other is other | (n ^ t:k);
+			t:k is n;
+		;;
+	[end: (other is not 0)]
+
+	# what goes along one more way, with what came along the others (none of a way's that's open is nothing at all)
+	[Join: ptr<Bounds> to: 0; ptr<Bounds> from: 0; int count: 0;]
+		ptr<i64> t: to as ptr<i64>;
+		ptr<i64> f: from as ptr<i64>;
+		while int k: 0; k < count * 2; k++ 2;
+			i64 lo: f:k;
+			i64 hi: f:(k + 1);
+			if lo < t:k
+				t:k is lo;
+			;;
+			if hi > t:(k + 1)
+				t:(k + 1) is hi;
+			;;
+		;;
+	[end]
 
 	# does anything come to the block?
 	[Comes: int at_: 0; : bln]
@@ -369,12 +428,22 @@ phi.IrRanges:Library
 			while int e: come_first:at_; e < come_first:(at_ + 1); e++;
 				int way: come:e;
 				if not open_:way continue;
-				while int k: 0; k < many; k++;
+				if many > 0
+					int from: comes_from:way * many;
+					int about: about_:way;
+					Bounds was;
+					if about >= 0
+						was is ends:(from + about);
+						call ends:(from + about).And: within:way;
+					;;
 					if any
-						call now:k.Or: along:(way * many + k);
+						call Join: addr now:0 addr ends:from many;
 					;;
 					else
-						now:k is along:(way * many + k);
+						call Row: addr now:0 addr ends:from many;
+					;;
+					if about >= 0
+						ends:(from + about) is was;
 					;;
 				;;
 				any is true;
@@ -384,6 +453,11 @@ phi.IrRanges:Library
 		if reached:at_
 			# where a bound has grown since last time, it goes to the nearest a test has given
 			while int k: 0; k < many; k++;
+				if now:k.lo <= now:k.hi and now:k.lo >= starts:(row + k).lo and now:k.hi <= starts:(row + k).hi
+					now:k.lo is starts:(row + k).lo;
+					now:k.hi is starts:(row + k).hi;
+					continue;
+				;;
 				Bounds w: starts:(row + k);
 				Bounds n: now:k;
 				call n.Or: w;
@@ -446,9 +520,7 @@ phi.IrRanges:Library
 			changed is true;
 			reached:at_ is true;
 		;;
-		while int k: 0; k < many; k++;
-			starts:(row + k) is now:k;
-		;;
+		if many > 0 call Row: addr starts:row addr now:0 many;
 	[end: true]
 
 	# what goes along each way out of a block
@@ -477,11 +549,18 @@ phi.IrRanges:Library
 				;;
 			;;
 		;;
-		while int e: first:at_; e < first:(at_ + 1); e++;
-			int row: e * many;
+		bln differs: false;
+		bln none: false;
+		if many > 0
+			differs is (Row: addr ends:(at_ * many) addr now:0 many);
 			while int k: 0; k < many; k++;
-				along:(row + k) is now:k;
+				if now:k.lo > now:k.hi
+					none is true;
+				;;
 			;;
+		;;
+		while int e: first:at_; e < first:(at_ + 1); e++;
+			bln opens: not none;
 			if about >= 0
 				Bounds all;
 				call all.All: wide;
@@ -490,15 +569,26 @@ phi.IrRanges:Library
 				# (a bound the test gives is where this variable's bounds go when they grow: see Arrive)
 				if not (leaves.None) and leaves.lo is not all.lo call marks:about.Add: leaves.lo;
 				if not (leaves.None) and leaves.hi is not all.hi call marks:about.Add: leaves.hi;
-				call along:(row + about).And: leaves;
-			;;
-			# (a way nothing can take: as if it weren't there)
-			open_:e is true;
-			while int k: 0; k < many; k++;
-				if along:(row + k).lo > along:(row + k).hi
-					open_:e is false;
+				if about_:e is not about or within:e.lo is not leaves.lo or within:e.hi is not leaves.hi
+					differs is true;
+					about_:e is about;
+					within:e is leaves;
+				;;
+				Bounds left: now:about;
+				call left.And: leaves;
+				if (left.None)
+					opens is false;
 				;;
 			;;
+			# (a way nothing can take: as if it weren't there)
+			if open_:e is not opens
+				differs is true;
+				open_:e is opens;
+			;;
+		;;
+		if differs
+			clock++;
+			ended:at_ is clock;
 		;;
 	[end]
 
