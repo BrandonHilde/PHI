@@ -173,6 +173,9 @@ namespace Phi.Compiler.Syntax
             for (int count = 1; count <= before; count++)
             {
                 TypeRef? type = TypeOf(parts, count, place, from);
+                // (Holder.said.count: Holder alone is a class, and its variable is the first two parts. Until
+                // 2026-12-22 such a name was left whole, and .count was the ref's own, not its object's)
+                if (type == null && count == 1) continue;
                 if (type == null) return -1;
                 if (Parser.IsRefName(type.Name)) return count - 1;
             }

@@ -311,6 +311,8 @@ struct.RefPaths
 		while int count: 1; count <= before; count++;
 			ref TypeRef type: empty;
 			call TypeOf: count from type;
+			# (Holder.said.count: Holder alone is a class, and its variable is the first two parts)
+			if type is empty and count is 1 continue;
 			if type is empty return -1;
 			if (Referred: type.name) is not Word.NONE return count - 1;
 		;;

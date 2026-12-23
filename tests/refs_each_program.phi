@@ -57,6 +57,16 @@ phi.RefEach:Program
 		log 'found ' m '\n';
 	;;
 
+	# through another class's ref (until 1.5 its count was the ref's own, not the object's, and any other
+	# field an unknown name)
+	Kept.pot is new Pot;
+	Kept.pot.count is 4;
+	Kept.pot.seeds++ 7 8;
+	Kept.pot.next is new Pot;
+	Kept.pot.next.count is Kept.pot.count + 1;
+	ref Pot pot: Kept.pot;
+	log pot.count ' ' pot.next.count ' ' Kept.pot.seeds.len ' ' Kept.pot.seeds:1 '\n';
+
 	# through what a method declared later gives (until 1.5: unknown method 'Library.Same')
 	while each m in (Library.Same: shelf).marks
 		log m ' ';
@@ -120,6 +130,18 @@ phi.RefEach:Program
 	# (a ref given to a method that takes a pointer is its object's address)
 	[Address: ptr<Shelf> s; : ptr<Shelf>]
 	[end: s]
+}
+
+struct.Pot
+{
+	int count;
+	int seeds[];
+	ref Pot next;
+}
+
+phi.Kept:Library
+{
+	ref Pot pot;
 }
 
 phi.Library:Library
