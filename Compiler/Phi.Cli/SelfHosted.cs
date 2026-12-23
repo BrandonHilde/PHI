@@ -63,11 +63,28 @@ namespace Phi.Cli
                 string others = debug ? Path.Combine(folder, Builder.WorkFolderName, "program.s") : other.ExecutablePath!;
                 byte[] a = File.ReadAllBytes(made), b = File.ReadAllBytes(others);
                 int same = a.AsSpan().CommonPrefixLength(b);
-                if (same != a.Length || same != b.Length)
+                // (codesign leaves what the linker had after an app's signature, where that was longer)
+                if ((same != a.Length || same != b.Length) && !(app && a.Length == b.Length && same >= SignatureEnd(a)))
                     differs = $"the first byte of {made} that differs is {same}, of {a.Length} here and {b.Length} there";
             }
             if (differs != null) built.Errors.Add($"the phi written in PHI doesn't do the same for {phiFile}: {differs}");
             else if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+
+        /// <summary>Where a macOS program's signature ends, which isn't always where its file does.</summary>
+        static int SignatureEnd(byte[] program)
+        {
+            int at = 32;
+            for (uint i = BitConverter.ToUInt32(program, 16); i > 0; i--)
+            {
+                if (BitConverter.ToUInt32(program, at) == 0x1D)                      // LC_CODE_SIGNATURE
+                {
+                    int start = BitConverter.ToInt32(program, at + 8);
+                    return start + System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(program.AsSpan(start + 4));
+                }
+                at += BitConverter.ToInt32(program, at + 4);
+            }
+            return program.Length;
         }
 
         /// <summary>A library's version for macOS, into made; or what stopped it, with made null.</summary>

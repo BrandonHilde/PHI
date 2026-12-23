@@ -1,11 +1,128 @@
 # What a signed Mac app says of the files in it (Contents/_CodeSignature/CodeResources): each one's hash, and the rules for
-# which are counted. phi's apps have none but the program and what says what the app is, which the signature itself has the
-# hashes of; so it's the rules alone, the ones Apple's codesign writes.
+# which are counted. The signature itself has the hashes of the program and of what says what the app is, so it's the
+# libraries in Frameworks, each known by its own signature, and then the rules, the ones Apple's codesign writes.
+use crypto.sha256;
 use data.buffer;
+
+# a library in the app
+struct.SealedLibrary
+{
+	new str name;
+	int from;                       # the part of its file that's in the app
+	int long_;
+	u8 hash[20];                    # its signature's (its cdhash, as codesign calls it),
+	new str asks;                   # and what's asked of the file there: to have that one
+}
 
 phi.MacSeal:Library
 {
-	[Rules: Buffer to;]
+	const u32 ARM: 0x0100000C;
+
+	# numbers in a signature, and at the start of a file for several processors, are written highest byte first
+	[Big: ptr<u8> at_: 0; : u32]
+	[end: at_:0 as u32 << 24 | (at_:1 as u32 << 16) | (at_:2 as u32 << 8) | at_:3]
+
+	# A library as it goes in an app: the part of its file that's for this Mac's processor, from from on and long_ bytes long
+	# (phi's programs are ARM's, so an Intel one's is of no use, and a linker doesn't sign it), and what that's known by.
+	# false: there's none, or it isn't signed (and wouldn't be loaded)
+	[Library: ptr<u8> bytes: 0; int size: 0; SealedLibrary to; : bln]
+		if size < 32 return false;
+		to.from is 0;
+		to.long_ is size;
+		if (Big: bytes) is 0xCAFEBABE
+			int count: (Big: bytes + 4) as int;
+			if count < 1 or count > 16 or 8 + count * 20 > size return false;
+			to.long_ is 0;
+			while int i: 0; i < count; i++;
+				ptr<u8> one: bytes + 8 + i * 20;
+				if (Big: one) is not ARM continue;
+				u32 from: (Big: one + 8);
+				u32 long_: (Big: one + 12);
+				if from > size as u32 or long_ > size as u32 - from return false;
+				to.from is from as int;
+				to.long_ is long_ as int;
+				break;
+			;;
+		;;
+		u8 hash[32];
+		if not (Hash: bytes + to.from to.long_ addr hash) return false;
+		new Buffer hex;
+		while int i: 0; i < 20; i++;
+			to.hash:i is hash:i;
+			call hex.AddHex: hash:i 2;
+		;;
+		to.asks is ('cdhash H"' (hex.Text) '"');
+	[end: true]
+
+	# the SHA-256 of what a library for ARM is signed with
+	[Hash: ptr<u8> bytes: 0; int size: 0; ptr<u8> to: 0; : bln]
+		if size < 32 return false;
+		ptr<u32> words: bytes as ptr<u32>;
+		if words:0 is not 0xFEEDFACF or words:1 is not ARM return false;
+		int count: words:4 as int;
+		int p: 32;
+		while int c: 0; c < count; c++;
+			if p > size - 16 return false;
+			words is (bytes + p) as ptr<u32>;
+			int its: words:1 as int;
+			if its < 8 or its > size - p return false;
+			if words:0 is 0x1D return (Signed: bytes size words:2 words:3 to);
+			p is p + its;
+		;;
+	[end: false]
+
+	# a signature is a list of parts, of which one, or one of its others, says it all with SHA-256
+	[Signed: ptr<u8> bytes: 0; int size: 0; u32 from: 0; u32 long_: 0; ptr<u8> to: 0; : bln]
+		if from > size as u32 or long_ > size as u32 - from or long_ < 12 return false;
+		ptr<u8> list: bytes + from;
+		if (Big: list) is not 0xFADE0CC0 return false;
+		u32 count: (Big: list + 8);
+		if count > (long_ - 12) / 8 return false;
+		while u32 i: 0; i < count; i++;
+			u32 kind: (Big: list + 12 + i * 8);
+			u32 at_: (Big: list + 16 + i * 8);
+			if (kind is not 0 and (kind < 0x1000 or kind > 0x1004)) or at_ > long_ - 44 continue;
+			ptr<u8> part: list + at_;
+			u32 its: (Big: part + 4);
+			if (Big: part) is not 0xFADE0C02 or its < 44 or its > long_ - at_ or part:37 is not 2 continue;
+			call Sha256.Hash: part its to;
+			return true;
+		;;
+	[end: false]
+
+	# 20 bytes in base 64
+	[Written: ptr<u8> hash: 0; : str]
+		str letters: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+		new Buffer to;
+		while int i: 0; i < 20; i++ 3;
+			u32 three: hash:i as u32 << 16;
+			if i + 1 < 20
+				three is three | (hash:(i + 1) as u32 << 8);
+			;;
+			if i + 2 < 20
+				three is three | hash:(i + 2);
+			;;
+			while int k: 0; k < 4; k++;
+				if i * 8 + k * 6 >= 160
+					call to.AddByte: '=';
+					continue;
+				;;
+				call to.AddByte: letters:((three >> (18 - k * 6)) & 63) as u8;
+			;;
+		;;
+	[end: ('' (to.Text))]
+
+	# is a library's name before another's, letter by letter?
+	[Before: SealedLibrary a; SealedLibrary b; : bln]
+		ptr<u8> x: a.name;
+		ptr<u8> y: b.name;
+		while x:0 is y:0 and x:0 is not 0
+			x is x + 1;
+			y is y + 1;
+		;;
+	[end: x:0 < y:0]
+
+	[Rules: Buffer to; new SealedLibrary libraries[];]
 		call to.Add: '<?xml version="1.0" encoding="UTF-8"?>\n';
 		call to.Add: '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n';
 		call to.Add: '<plist version="1.0">\n';
@@ -13,7 +130,24 @@ phi.MacSeal:Library
 		call to.Add: '\t<key>files</key>\n';
 		call to.Add: '\t<dict/>\n';
 		call to.Add: '\t<key>files2</key>\n';
-		call to.Add: '\t<dict/>\n';
+		if libraries.len is 0
+			call to.Add: '\t<dict/>\n';
+		;;
+		else
+			call to.Add: '\t<dict>\n';
+			while int i: 0; i < libraries.len; i++;
+				call to.Add: ('\t\t<key>Frameworks/' libraries:i.name '</key>\n');
+				call to.Add: '\t\t<dict>\n';
+				call to.Add: '\t\t\t<key>cdhash</key>\n';
+				call to.Add: '\t\t\t<data>\n';
+				call to.Add: ('\t\t\t' (Written: addr libraries:i.hash:0) '\n');
+				call to.Add: '\t\t\t</data>\n';
+				call to.Add: '\t\t\t<key>requirement</key>\n';
+				call to.Add: ('\t\t\t<string>' libraries:i.asks '</string>\n');
+				call to.Add: '\t\t</dict>\n';
+			;;
+			call to.Add: '\t</dict>\n';
+		;;
 		call to.Add: '\t<key>rules</key>\n';
 		call to.Add: '\t<dict>\n';
 		call to.Add: '\t\t<key>^Resources/</key>\n';

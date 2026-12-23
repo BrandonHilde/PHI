@@ -3712,8 +3712,9 @@ What else a macOS program has:
 | `use 'libSystem.B.dylib' as LibC;` and outside declarations | any of the system's libraries and frameworks, called as C calls them: `...` for a function that takes any number of arguments, and `Name = 'symbol':` to give one C function several PHI names |
 | a compiled library (`--library`) | built on a Mac, a `.philib` holds macOS code beside the other systems' |
 
-`--app` makes `NAME.app` (its `Info.plist`, the program in `Contents/MacOS`, and an id
-`org.phi.NAME`), signed for this Mac; giving it to someone else needs your own Developer ID
+`--app` makes `NAME.app` (its `Info.plist`, the program in `Contents/MacOS`, an id
+`org.phi.NAME`, and in `Contents/Frameworks` the ARM part of each library that's put beside the
+program, such as a vendor one, so the app can be moved by itself), signed for this Mac; giving it to someone else needs your own Developer ID
 signature and Apple's notarising, which PHI doesn't do. A program that isn't an app runs
 from a terminal as any command does.
 

@@ -337,7 +337,7 @@ A macOS program is the one that is linked: Apple requires its programs to be sig
 reach the system through its libraries, so the builder hands `program.s` to clang
 (`PHI_CLANG`, or `/usr/bin/clang` from Xcode's Command Line Tools), which assembles it,
 links it and signs it. `--app` then makes `NAME.app` round it (an `Info.plist`, the program
-in `Contents/MacOS`, signed again as a bundle), and `--debug` a `NAME.dSYM` for lldb.
+in `Contents/MacOS`, the libraries beside it in `Contents/Frameworks`, signed again as a bundle), and `--debug` a `NAME.dSYM` for lldb.
 
 ### Compiled libraries
 

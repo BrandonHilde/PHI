@@ -18,6 +18,9 @@ namespace Phi.Cli
         /// <summary>For a program built for another system: the executable (NAME on Linux, NAME.exe on Windows).</summary>
         public string? ExecutablePath { get; set; }
 
+        /// <summary>The outside libraries' files that were put beside the program.</summary>
+        public List<string> Libraries { get; } = new();
+
         /// <summary>A macOS program built with --app: its NAME.app.</summary>
         public string? AppPath { get; set; }
 
@@ -450,8 +453,9 @@ namespace Phi.Cli
         /// phi build --target macos --app: the program as a Mac app, NAME.app, which the Finder
         /// opens with a double click and the Dock shows: NAME.app/Contents/MacOS/NAME (the
         /// program), Info.plist (what macOS asks of an app: its name, its identifier,
-        /// org.phi.NAME, the program to start), and Resources/; signed as a whole (ad hoc, as the
-        /// linker signs the program alone). result.ExecutablePath is the program inside it.
+        /// org.phi.NAME, the program to start), Resources/, and Frameworks/ with the libraries that
+        /// were put beside the program; signed as a whole (ad hoc, as the linker signs the program
+        /// alone). result.ExecutablePath is the program inside it.
         /// </summary>
         static bool MakeApp(string name, string outDir, BuildResult result)
         {
@@ -497,6 +501,16 @@ namespace Phi.Cli
 
                 """);
             File.WriteAllText(Path.Combine(contents, "PkgInfo"), "APPL????");
+            // (the libraries that were put beside the program are looked for in here too: an app is
+            // moved, and given to somebody, as one thing)
+            foreach (string library in result.Libraries)
+            {
+                Directory.CreateDirectory(Path.Combine(contents, "Frameworks"));
+                string within = Path.Combine(contents, "Frameworks", Path.GetFileName(library));
+                // (its part for ARM, as phi's programs are: a linker doesn't sign an Intel one's, and codesign wants all of it signed)
+                if (Toolchain.Run("/usr/bin/lipo", new[] { library, "-thin", "arm64", "-output", within }).ExitCode != 0)
+                    File.Copy(library, within, overwrite: true);
+            }
             var (code, output) = Toolchain.Run("/usr/bin/plutil", new[] { "-lint", Path.Combine(contents, "Info.plist") });
             if (code != 0)
             {
@@ -558,8 +572,8 @@ namespace Phi.Cli
                     continue;
                 }
                 string beside = Path.Combine(outDir, name);
-                if (Path.GetFullPath(found) == Path.GetFullPath(beside)) continue;
-                try { File.Copy(found, beside, overwrite: true); }
+                if (Path.GetFullPath(found) == Path.GetFullPath(beside)) { result.Libraries.Add(beside); continue; }
+                try { File.Copy(found, beside, overwrite: true); result.Libraries.Add(beside); }
                 catch (IOException e) { result.Warnings.Add($"couldn't put {name} beside the program: {e.Message}"); }
             }
         }

@@ -32,6 +32,7 @@ struct.Built
 	str errors[];
 	new str executable;             # the program, and with --app the app it's in
 	new str app;
+	str libraries[];                # the outside libraries' files that were put beside it
 	new str image;                  # a disk image,
 	i64 written;                    # and where the last of what's written in it ends: the rest of a big one is sparse
 	new str program;                # a program for PHI OS (.bin)
@@ -538,10 +539,15 @@ phi.Building:Library
 				continue;
 			;;
 			str beside: (Paths.Join: out_ name);
-			if (Strings.Same: (Paths.Full: found) (Paths.Full: beside)) continue;
+			if (Strings.Same: (Paths.Full: found) (Paths.Full: beside))
+				built.libraries++ beside;
+				continue;
+			;;
 			if call Files.Copy: found beside throws err
 				built.warnings++ ('couldn\'t put ' name ' beside the program: ' err.text);
+				continue;
 			;;
+			built.libraries++ beside;
 		;;
 	[end]
 
@@ -549,27 +555,53 @@ phi.Building:Library
 
 	# The program as a Mac app, NAME.app, which the Finder opens with a double click and the Dock shows:
 	# NAME.app/Contents/MacOS/NAME (the program), Info.plist (what macOS asks of an app: its name, its identifier,
-	# org.phi.NAME, the program to start), and Resources/; signed as a whole (ad hoc, as the linker signs the program alone).
+	# org.phi.NAME, the program to start), Resources/, and Frameworks/ with the libraries that were put beside the program;
+	# signed as a whole (ad hoc, as the linker signs the program alone).
 	[App: ptr<u8> name: ''; ptr<u8> out_: ''; Built built;]
 		str bundle: (Paths.Full: (Paths.Join: out_ (name '.app')));
 		if not (Fill: bundle name built.executable)
 			call Say.Fail: ('can\'t write ' bundle);
 		;;
 		str contents: (Paths.Join: bundle 'Contents');
-		if not (SignApp: contents name) call Say.Fail: ('can\'t sign ' bundle);
+		# (they're looked for in the app too: it's moved, and given to somebody, as one thing)
+		new SealedLibrary libraries[];
+		while each library in built.libraries
+			str folder: (Paths.Join: contents 'Frameworks');
+			new SealedLibrary one;
+			one.name is (Paths.Name: library);
+			int size: 0;
+			ptr<u8> bytes: (Files.Load: library addr size);
+			if bytes is 0 call Say.Fail: ('can\'t read ' library);
+			if not (MacSeal.Library: bytes size one) call Say.Fail: ('can\'t sign ' bundle ': ' library ' isn\'t a signed library for a Mac (codesign --sign - signs one)');
+			new Buffer part;
+			call part.AddBytes: bytes + one.from one.long_;
+			free bytes;
+			if not (Files.MakeFolders: folder) or not (Files.Write: (Paths.Join: folder one.name) part) call Say.Fail: ('can\'t write ' (Paths.Join: folder one.name));
+			# (in the order of their names)
+			libraries++ one;
+			int k: libraries.len - 1;
+			while k > 0 and (MacSeal.Before: libraries:k libraries:(k - 1))
+				new SealedLibrary other;
+				other takes libraries:k;
+				libraries:k takes libraries:(k - 1);
+				libraries:(k - 1) takes other;
+				k--;
+			;;
+		;;
+		if not (SignApp: contents name libraries) call Say.Fail: ('can\'t sign ' bundle);
 		built.executable is (Paths.Join: contents ('MacOS/' name));
 		built.app is bundle;
 	[end]
 
 	# The app's signature: nobody's (ad hoc), as the linker's of the program alone. It's in the program's file, with the hashes of
 	# Info.plist and CodeResources.
-	[SignApp: ptr<u8> contents: ''; ptr<u8> name: ''; : bln]
+	[SignApp: ptr<u8> contents: ''; ptr<u8> name: ''; new SealedLibrary libraries[]; : bln]
 		str program: (Paths.Join: contents ('MacOS/' name));
 		new Buffer about;
 		new Buffer seal;
 		new Buffer signed;
 		if not (Files.Read: (Paths.Join: contents 'Info.plist') about) return false;
-		call MacSeal.Rules: seal;
+		call MacSeal.Rules: seal libraries;
 		int size: 0;
 		ptr<u8> bytes: (Files.Load: program addr size);
 		if bytes is 0 return false;

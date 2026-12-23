@@ -1,7 +1,8 @@
 # runs phi: this asks the phi whose tests these are what it makes of the cases in phi_itself/. What it says of a program
 # (messages.cases, by phi check), what it makes of one (builds.cases, by phi build), how it lays out a file (layout.cases, by
 # phi fmt), what it answers an editor (server.cases, conversations with phi lsp), which programs its fuzzers make for a
-# seed (phi fuzz), where it says a program's time went (phi profile, on Linux), and the disks it makes of a kernel's folder.
+# seed (phi fuzz), where it says a program's time went (phi profile, on Linux), the disks it makes of a kernel's folder, and
+# the apps it makes of a program and its libraries (phi build --app, on a Mac).
 #
 # takes up to 180 seconds: the C# phi takes a fifth of a second to start, and there are 700 cases
 use data.buffer;
@@ -205,6 +206,7 @@ phi.PhiItself:Program
 		call Fuzzers;
 		call Profiles;
 		call Disks;
+		call Apps;
 		if not (Files.DeleteAll: folder)
 			log 'can\'t delete ' folder '\n';
 		;;
@@ -871,6 +873,68 @@ phi.PhiItself:Program
 			;;
 		;;
 		call Told: 'profiles' 2;
+	[end]
+
+	# ---------------------------------------------------------------- Mac apps
+
+	# a program run in a folder: what it says, with its exit code if that isn't 0
+	[Say: str where; str words[]; : str]
+		new Command c;
+		c.program is words:0;
+		while int i: 1; i < words.len; i++;
+			c.arguments++ words:i;
+		;;
+		c.folder is where;
+		c.keep is true;
+		c.together is true;
+		c.quiet is true;
+		if call c.Run throws err return ('can\'t start ' words:0 ': ' err.text);
+		# (not in macOS's own words: phi test takes those for a library this test itself hasn't got, and sets the test aside)
+		str said: (Strings.Replace: (c.output.Text) 'Library not loaded' 'it has not got the library');
+		if c.code is not 0
+			said++ '(and it ended with ' c.code ')';
+		;;
+	[end: said]
+
+	# An app of a program that has two libraries with it, one of them for both of a Mac's processors: what's in the app, that
+	# it's signed as macOS asks, and that it starts once it's somewhere else and the libraries beside it are gone. Only a Mac
+	# makes one that's started here.
+	[Apps]
+		if not (Files.IsFolder: '/System/Library/CoreServices')
+			call Told: 'apps' 4;
+			return;
+		;;
+		str where: (Paths.Join: folder 'app');
+		call Write: (Paths.Join: where 'twice.c') 'int twice(int n) { return n * 2; }\n';
+		call Write: (Paths.Join: where 'again.c') 'int again(int n) { return n + 1; }\n';
+		str source: 'use \'libtwice.dylib\' as Twice;\nuse \'libagain.dylib\' as Again;\nTwice.Of = \'twice\': int n: int;\nAgain.Of = \'again\': int n: int;\n';
+		source++ 'phi.Both:Program\n{\n\tlog (Twice.Of: 20) + (Again.Of: 1) \'\\n\';\n\texit 0;\n}\n';
+		call Write: (Paths.Join: where 'both.phi') source;
+		str clang: '/usr/bin/clang' '-dynamiclib' '-arch' 'arm64' '-o' 'libtwice.dylib' '-install_name' '@rpath/libtwice.dylib' 'twice.c';
+		str made_: (Say: where clang);
+		str two: '/usr/bin/clang' '-dynamiclib' '-arch' 'x86_64' '-arch' 'arm64' '-o' 'libagain.dylib' '-install_name' '@rpath/libagain.dylib' 'again.c';
+		made_++ (Say: where two);
+		if made_.len > 0 call Wrong: 'apps: the libraries' '' made_;
+		str build: (phi_) 'build' 'both.phi' '--target' 'macos' '--app' '-o' 'out';
+		str said: (Say: where build);
+		if not (Strings.Contains: said 'built the Mac app') call Wrong: 'apps: the build' 'built the Mac app' said;
+		str move: '/bin/mv' 'out/both.app' 'moved.app';
+		said is (Say: where move);
+		str away: '/bin/rm' '-r' 'out' 'libtwice.dylib' 'libagain.dylib';
+		said++ (Say: where away);
+		str list: '/usr/bin/find' 'moved.app/Contents/Frameworks' '-type' 'f' '-name' 'lib*.dylib' '-size' '+1k';
+		said++ (Say: where list);
+		if not (Strings.Contains: said 'Frameworks/libtwice.dylib') or not (Strings.Contains: said 'Frameworks/libagain.dylib')
+			call Wrong: 'apps: what is in it' 'both libraries, in Frameworks' said;
+		;;
+		str sign: '/usr/bin/codesign' '--verify' '--deep' '--strict' 'moved.app';
+		said is (Say: where sign);
+		if said.len > 0 call Wrong: 'apps: its signature' '' said;
+		str start[];
+		start++ (Paths.Join: where 'moved.app/Contents/MacOS/both');
+		said is (Say: where start);
+		if not (Strings.Same: said '42\n') call Wrong: 'apps: started' '42' said;
+		call Told: 'apps' 4;
 	[end]
 
 	# ---------------------------------------------------------------- the disks it makes
