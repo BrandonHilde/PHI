@@ -52,6 +52,7 @@ LibC.getenv: ptr<u8> name: ptr<u8>;
 LibC.nanosleep: ptr<i64> wanted ptr<i64> left;
 LibC.clock_gettime: int clock ptr<i64> now;
 LibC.time: ptr<u64> seconds: i64;
+LibC.localtime_r: ptr<i64> seconds ptr<u8> into_: ptr<u8>;
 LibC.sched_yield;
 LibC.getpid;
 LibC.mmap: ptr<u8> place u64 size int protection int flags int fd i64 offset: ptr<u8>;

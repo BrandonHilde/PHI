@@ -5,11 +5,12 @@
 #   u32 a: (Hash.Of: 1042);          # of a number, a chr, a bln or an enum
 #   u32 b: (Hash.Of: name);          # of text: a str, or a ptr<u8> to text that ends in a zero
 #   u32 c: (Hash.Of: big);           # of an i64 or a u64
+#   u32 d: (Hash.Of: node);          # of a ref: of which object it is, not of what's in it
 #
 # Hash.Of takes whichever of those its value is: the compiler picks OfNumber, OfText or
 # OfWide by the value's type, so code written for any type (a struct that takes types) can
 # say Hash.Of: key. Text hashes by what it says, not where it is, so two strs with the same
-# text have the same hash, as `is` says they're equal.
+# text have the same hash, as `is` says they're equal. (A ref's hash is in lang/ref.phi.)
 
 phi.Hash:Library
 {

@@ -1,0 +1,49 @@
+# How far local time is from UTC, on Linux, which leaves it to each program: the time zone is the
+# one TZ names, or the file /etc/localtime is. (As the C library and .NET do.) For user.dates.
+
+use data.zones;
+use data.buffer;
+use host.programs;
+use user.files;
+
+phi.HostZone:Linux
+{
+	lock once;
+	bln known: false;
+	new ZoneFile zone;
+
+	# seconds local time is ahead of UTC at a moment (seconds since 1970, in UTC); below 0: behind
+	[Offset: i64 seconds: 0; : int]
+		locked once
+			if not known
+				call Find;
+				known is true;
+			;;
+		;;
+	[end: (zone.Offset: seconds)]
+
+	[Find]
+		ptr<u8> name: (HostRun.Setting: 'TZ');
+		if name is 0
+			call Load: '/etc/localtime';
+			return;
+		;;
+		if name:0 is ':'
+			name is name + 1;
+		;;
+		if name:0 is 0 return;            # (set to nothing: UTC)
+		if name:0 is '/'
+			call Load: name;
+			return;
+		;;
+		str path: ('/usr/share/zoneinfo/' name);
+		if (Load: path) return;
+		call zone.Rule: name;             # (TZ can be the rule itself: EST5EDT,M3.2.0,M11.1.0)
+	[end]
+
+	# a zone's file, if it's there; otherwise it stays UTC
+	[Load: ptr<u8> path: 0; : bln]
+		new Buffer bytes;
+		if not (Files.Read: path bytes) return false;
+	[end: (zone.Read: (bytes.Text) bytes.bytes.len)]
+}

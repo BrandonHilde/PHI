@@ -1,16 +1,20 @@
 # The libraries a program that's a tool uses, on every system: data.buffer, data.sort, data.set,
-# data.wide, data.numbers, data.json, data.zlib, user.strings and crypto.md5. What they print was
+# data.map with refs as its keys, data.wide, data.numbers, data.json, data.zlib, user.strings,
+# user.letters, data.zones and crypto.md5. What they print was
 # checked against .NET's numbers (on 163,379 cases), Python's json (4,040 documents), zlib and
 # hashlib when they were written (2026-12-22); this is a part of those checks.
 # runs only in 32 and 64 bits: they need a heap
 use data.buffer;
 use data.sort;
 use data.set;
+use data.map;
 use data.wide;
 use data.numbers;
 use data.json;
 use data.zlib;
+use data.zones;
 use user.strings;
+use user.letters;
 use crypto.md5;
 
 struct.ToolItem
@@ -19,18 +23,33 @@ struct.ToolItem
 	int place;
 }
 
+interface.ToolNode
+{
+	[Weight: : int]
+}
+struct.ToolLeaf has ToolNode
+{
+	int value;
+	[Weight]
+	[end: value]
+}
+
 phi.DataTools:Library
 {
+	ToolItem always;
 	int tool_keys[];
 	call Main;
 
 	[Main]
 		call Sorts;
+		call Keyed;
+		call Scripts;
 		call Wides;
 		call Floats;
 		call Texts;
 		call Documents;
 		call Packed;
+		call Zones;
 	[end]
 
 	[Sorts]
@@ -94,6 +113,53 @@ phi.DataTools:Library
 			;;
 		;;
 		log added ' ' (seen.Count) ' ' (seen.Has: 'c') ' ' (seen.Has: 'z') ' ' (seen.Remove: 'a') ' ' (seen.Remove: 'a') ' ' (seen.Has: 'a') '\n';
+	[end]
+
+	# maps and sets whose keys are refs: which object it is, whatever's in it
+	[Keyed]
+		new Map<ref ToolItem int> places;
+		ref ToolItem all[];
+		while int i: 0; i < 300; i++;
+			ref ToolItem one: new ToolItem;
+			all++ one;
+			call places.Set: one i;
+		;;
+		ref ToolItem fixed: always as ref;
+		call places.Set: fixed 1000;
+		int wrong: 0;
+		while int k: 0; k < 300; k++;
+			if (places.Get: all:k -1) is not k
+				wrong++;
+			;;
+		;;
+		ref ToolItem twin: always as ref;
+		log (places.Count) ' ' wrong ' ' (places.Get: twin -1) ' ' ((Hash.Of: fixed) is (Hash.Of: twin)) ' ';
+		ref ToolItem gone: all:7;
+		ref ToolItem same: gone;
+		free gone;
+		log (places.Has: same) (places.Remove: same) (places.Has: same) ' ' (places.Count) '\n';
+		new Set<ref ToolNode> seen;
+		ref ToolLeaf leaf: new ToolLeaf;
+		leaf.value is 5;
+		ref ToolLeaf other: new ToolLeaf;
+		other.value is 5;
+		log (seen.Add: leaf) (seen.Add: other) (seen.Add: leaf) ' ' (seen.Count) '\n';
+		free leaf;
+		free other;
+		while each left in all
+			if left exists
+				free left;
+			;;
+		;;
+	[end]
+
+	# letters, digits and spaces in some scripts
+	[Scripts]
+		int codes: 'A' 'z' '5' ' ' '_' 0xE9 0xD7 0x3A9 0x416 0x5D0 0x663 0x5B57 0x3000 0x301 0x1F600 0x1D54F 0x2028 0x10FFFF 0;
+		while each c in codes
+			log (Letters.IsLetter: c) (Letters.IsDigit: c) (Letters.IsSpace: c) ' ';
+		;;
+		log '\n';
 	[end]
 
 	[Smaller: int a: 0; int b: 0; : bln]
@@ -346,5 +412,21 @@ phi.DataTools:Library
 		call line.AddByte: ' ';
 		call line.AddHex: (Zlib.Adler: 'Wikipedia' 9) 8;
 		log (line.Text) '\n';
+	[end]
+
+	# time zones by their rules, a second before and after summer starts and ends in 2030
+	[Zones]
+		call ZoneOf: 'CET-1CEST,M3.5.0,M10.5.0/3' 1901149199 1901149200 1919293199 1919293200;
+		call ZoneOf: 'EST5EDT,M3.2.0,M11.1.0' 1899356399 1899356400 1919915999 1919916000;
+		call ZoneOf: 'ACST-9:30ACDT,M10.1.0,M4.1.0/3' 1901723399 1901723400 1917448199 1917448200;
+		call ZoneOf: '<-02>2<-01>,M3.5.0/-1,M10.5.0/0' 1901149199 1901149200 1919293199 1919293200;
+		call ZoneOf: '<+0545>-5:45' 1893456000 0 0 0;
+		new ZoneFile bad;
+		log (bad.Rule: 'EST5EDT,M3.2') (bad.Rule: '') (bad.Rule: 'X') (bad.Read: 'TZif' 4) ' ' (bad.Offset: 5) '\n';
+	[end]
+
+	[ZoneOf: ptr<u8> rule: 0; i64 a: 0; i64 b: 0; i64 c: 0; i64 d: 0;]
+		new ZoneFile zone;
+		log (zone.Rule: rule) ' ' (zone.Offset: a) ' ' (zone.Offset: b) ' ' (zone.Offset: c) ' ' (zone.Offset: d) '\n';
 	[end]
 }

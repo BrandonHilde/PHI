@@ -5986,13 +5986,19 @@ namespace Phi.Compiler.Semantics
                 }
                 PhiType kind = arguments[0].Type;
                 if (kind.IsError) return null;
+                // (a ref's is of which object it refers to: its own method, in lang/ref.phi)
+                if (IsRefCell(kind) && FindCallee("Hash.OfNumber", scope) != null && FindStructMethod(kind.Struct!, "Hash", scope) is MethodSymbol ofRef)
+                {
+                    structMethod = ofRef;
+                    arguments[0] = SelfArgument(arguments[0], scope);
+                }
                 string? method = kind.IsString || kind.IsTextPointer ? "Hash.OfText"
                     : kind.IsWide ? "Hash.OfWide"
-                    : kind.IsNumeric && !kind.IsPointer && !kind.IsFloat ? "Hash.OfNumber"
+                    : kind.IsNumeric && !kind.IsPointer && !kind.IsFloat || IsRefCell(kind) ? "Hash.OfNumber"
                     : null;
                 if (method == null)
                 {
-                    Error(arguments[0].Span, $"Hash.Of has no hash for {A(kind)}: it takes a number, a chr, an enum, an i64 or u64, or text");
+                    Error(arguments[0].Span, $"Hash.Of has no hash for {A(kind)}: it takes a number, a chr, an enum, an i64 or u64, text, or a ref");
                     return null;
                 }
                 if (FindCallee(method, scope) == null)
@@ -6000,7 +6006,7 @@ namespace Phi.Compiler.Semantics
                     Error(calleeSpan, "Hash.Of is in data.hash; add use data.hash;");
                     return null;
                 }
-                calleeName = method;
+                if (structMethod == null) calleeName = method;
                 hashed = true;
             }
 

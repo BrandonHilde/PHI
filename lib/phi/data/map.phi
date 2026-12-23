@@ -3,7 +3,7 @@
 # Map<Key Value> is for any kind of key and value (32-bit kernels and programs):
 #
 #   use data.map;
-#   new Map<str int> counts;                    # a key is a number, a chr, an enum, an i64 or text
+#   new Map<str int> counts;                    # a key is a number, a chr, an enum, an i64, text or a ref
 #   call counts.Set: 'the' 1;                   # adds the key, or changes its value
 #   call counts.Set: 'the' (counts.Get: 'the' 0) + 1;
 #   int n: (counts.Get: 'phi' 0);               # 0, the second argument, if the key isn't there
@@ -22,6 +22,9 @@
 #   if i >= 0
 #       players.values:i.score++ 10;            # the one the map holds
 #   ;;
+#
+#   new Map<ref Player int> seats;              # a ref as the key: which object it is, whatever
+#   call seats.Set: ann 3;                      # is in it (one that's freed stays a key until it's removed)
 #
 # The keys and the values are two arrays, side by side: keys:i goes with values:i (and
 # hashes:i is that key's hash, worked out once when it was added). places

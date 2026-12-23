@@ -1748,7 +1748,8 @@ both.first is 310;
   use it was for: `(in Stack<Spot>, which line 12 of game.phi uses)`. So what's wrong in a
   method nobody uses isn't found until someone does, beyond its syntax.
 - **`data.map`'s `Map<Key Value>` is one**, with `data.hash`'s `Hash.Of: key` to find a
-  key's place whatever kind of key it is (see [the library's data modules](#memory-32-bit-kernels)).
+  key's place whatever kind of key it is: a number, an enum, text, or (since 1.5) a `ref`, which
+  is by which object it refers to and not by what's in it (see [the library's data modules](#memory-32-bit-kernels)).
 - **`data.list`'s `List<Item>` is another:** an array that grows, with the methods a
   program would otherwise write for it. The type is said once, where the list is made, so
   a call names none: `new List<int> scores;`, then `(scores.Largest)`, `call scores.Sort;`.
@@ -3657,6 +3658,7 @@ Windows and macOS. Each file starts with how it's used.
 | `user.environment` | class `Environment`: `Count` →, `Argument: i` →, `Find: name` → (a setting, or 0), `Folder: str`, `SetFolder: path` →, `Program: str` (its own file), `Where: name str` → (a program, as a shell finds it), `Home: str`, `Temp: str` |
 | `user.files` | class `Files`: `Exists`, `IsFile`, `IsFolder`, `Written` (milliseconds since 1970), `Load: path size` → (all of a file), `Read: path buffer` →, `Write: path buffer` →, `WriteText`, `Copy: from to` →, `Replace: from to` → (in one step), `MakeRunnable`, `MakeFolders`, `DeleteAll` (a folder and all that's in it). Struct `Listing`: `Read: path` → and `All: path` → give `names`, in the order of their bytes on every system, with no limit to how many |
 | `user.paths` | class `Paths`: `Join: a b` →, `Name` →, `Stem` →, `Extension` →, `WithExtension: path extension` →, `Folder` →, `Full` →, `Relative: folder path` →, `IsFull` →. The answers are .NET's |
+| `user.dates` | struct `Date`: `Set: seconds` (UTC) and `SetLocal: seconds` (this computer's time zone) give `year`, `month`, `day`, `hour`, `minute`, `second`, `weekday`, `day_of_year` and `Text` → (2026-12-22 20:15:07); `Seconds` →. Class `Dates`: `Offset: seconds` →, how far local time is ahead of UTC then |
 | `user.console` | class `Console`: standard input and output as bytes (`Read`, `ReadAll`, `Write`, `WriteError`), `IsTerminal` →, `Width` →, and `Colour: Colour.RED` →, which is nothing where the output can't show it |
 
 ```phi
@@ -4520,6 +4522,8 @@ DLLs and `.so` files, and C calling PHI, are [C compatibility](../Plan.md#later)
 | `data.numbers` | class `Numbers`: text to the nearest `f64` (`F64: text value` →), an `f64` in the fewest digits that read back as it (`AddShortest: value buffer`), with so many decimals (`AddFixed`), whole numbers in any base (`Whole: text base value` →), `AddGrouped` (1,234,567). The same to the bit on every system, and as .NET gives them |
 | `data.json` | structs `Json` (`Parse: text length` →, `Find: value name` →, `At: value 'a.b.c'` →, `First`, `Next`, `Text`, `Whole`, `Number`, `IsTrue`) and `JsonWriter` |
 | `data.zlib` | class `Zlib`: `Pack: data size buffer` (zlib data, as a PNG's pixels are), `Adler` → |
+| `data.zones` | struct `ZoneFile`: a time zone's file, or its rule alone (`Rule: 'CET-1CEST,M3.5.0,M10.5.0/3'` →), and how far it is from UTC at any moment (`Offset: seconds` →) |
+| `user.letters` | class `Letters`: whether a character (its number, from `Utf8.At`) is a letter, a digit or a space, in any script: `IsLetter`, `IsDigit`, `IsLetterOrDigit`, `IsSpace` |
 | `user.strings` | class `Strings`: `Trim` →, `Find: text what from` →, `FindLast` →, `Contains` →, `Starts` →, `Ends` →, `Replace: text from to` →, `Part: text start count` →, `Lower` →, `Upper` →, `PadLeft` →, `PadRight` →; struct `Pieces`: `Split: text by`, `Lines: text`, `Words: text`, `Join: between` →. Text of any length (`user.text` is for buffers, and where there's no heap) |
 | `data.crc32` | class `Crc32` (32-bit kernels and programs): `Of: data length` →, `Add: crc data length` → (carries on from an earlier CRC) |
 | `lang.stack` | `StackSize` (an enum: `SMALL`, `NORMAL`, `LARGE`, `HUGE`) | how big a thread's stack is (`Threads.Start: work value StackSize.LARGE`), and the names `phi build --stack` takes |

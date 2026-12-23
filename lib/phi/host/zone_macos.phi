@@ -1,0 +1,15 @@
+# How far local time is from UTC, on macOS: its C library knows the time zone, with every change
+# of its summer time. For user.dates.
+
+use host.macos;
+
+phi.HostZone:MacOS
+{
+	# seconds local time is ahead of UTC at a moment (seconds since 1970, in UTC); below 0: behind
+	[Offset: i64 seconds: 0; : int]
+		u8 fields[64];                    # a struct tm: nine ints, and how far at byte 40
+		i64 moment: seconds;
+		if (LibC.localtime_r: addr moment addr fields) is 0 return 0;
+		ptr<i64> ahead: (addr fields:40) as ptr<i64>;
+	[end: ahead:0 as int]
+}

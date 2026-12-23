@@ -1,0 +1,302 @@
+# A time zone's file (TZif, as /usr/share/zoneinfo has on Linux and a Mac): how far local time is
+# from UTC at any moment, summer time and all. user.dates uses this where the system doesn't say
+# itself, which is Linux.
+#
+#   use data.zones;
+#   new ZoneFile zone;
+#   if (zone.Read: bytes size)
+#       int ahead: (zone.Offset: seconds);        # 7200 for UTC+2; seconds is since 1970, in UTC
+#   ;;
+#   call zone.Rule: 'CET-1CEST,M3.5.0,M10.5.0/3';   # or from the rule alone, as TZ can have it
+#
+# A file lists every change there has been, and ends with the rule for the years after them.
+
+enum.ZoneDay
+{
+	OF_WEEK: 0                  # M3.5.0: the last (5) Sunday (0) of March
+	NO_LEAP: 1                  # J60: 1 March, in every year
+	COUNTED: 2                  # 59: the 60th day of the year
+}
+
+struct.ZoneFile
+{
+	i64 changes[];              # when each change came, in order
+	int after[];                # and how far from UTC it has been since
+	int before;                 # how far before the first
+	bln has_rule;
+	int standard;               # the rule: how far in winter,
+	int summer;                 # and in summer
+	bln has_summer;
+	int starts[5];              # when summer starts: what kind of day (a ZoneDay), month, week,
+	int ends[5];                # day and the second of that day; and when it ends
+	ptr<u8> rest;               # (while a rule is read)
+
+	# a whole file; false if it isn't one
+	[Read: ptr<u8> data: 0; int size: 0; : bln]
+		changes.len is 0;
+		after.len is 0;
+		before is 0;
+		has_rule is false;
+		if size < 44 or not (Starts: data) return false;
+		int wide: 4;
+		int from: 0;
+		if data:4 >= '2'                 # the same again, in 64 bits: that's the one to read
+			from is 44 + (Body: data 4);
+			wide is 8;
+			if size < from + 44 or not (Starts: data + from) return false;
+		;;
+		ptr<u8> head: data + from;
+		int body: (Body: head wide);
+		if body < 0 or body > size - from - 44 return false;
+		int count: (Big: head + 32);
+		int kinds: (Big: head + 36);
+		if kinds <= 0 return false;
+		ptr<u8> times: head + 44;
+		ptr<u8> which: times + count * wide;
+		ptr<u8> table: which + count;
+		while int i: 0; i < count; i++;
+			i64 when_: (Big: times + i * wide);
+			if wide is 8
+				when_ is (when_ << 32) | ((Big: times + i * 8 + 4) as u32) as i64;
+			;;
+			int kind: which:i;
+			if kind >= kinds return false;
+			changes++ when_;
+			after++ (Big: table + kind * 6);
+		;;
+		# before any change it's the first kind that isn't summer time, or the first
+		int first: 0;
+		while int k: 0; k < kinds; k++;
+			if table:(k * 6 + 4) is 0
+				first is k;
+				break;
+			;;
+		;;
+		before is (Big: table + first * 6);
+		int end_: from + 44 + body;
+		if wide is 8 and end_ < size and data:end_ is '\n'
+			str text: '';
+			end_++;
+			while end_ < size and data:end_ is not '\n' and data:end_ is not 0
+				text++ (data:end_ as chr);
+				end_++;
+			;;
+			if text.len > 0
+				call Rule: text;
+			;;
+		;;
+	[end: true]
+
+	[Starts: ptr<u8> data: 0; : bln]
+	[end: data:0 is 'T' and data:1 is 'Z' and data:2 is 'i' and data:3 is 'f']
+
+	# how long what's after a header is, or -1
+	[Body: ptr<u8> head: 0; int wide: 4; : int]
+		int sizes: 0 0 0 0 0 0;
+		while int i: 0; i < 6; i++;
+			sizes:i is (Big: head + 20 + i * 4);
+			if sizes:i < 0 or sizes:i > 1000000 return -1;
+		;;
+	[end: sizes:0 + sizes:1 + sizes:2 * (wide + 4) + sizes:3 * wide + sizes:3 + sizes:4 * 6 + sizes:5]
+
+	[Big: ptr<u8> p: 0; : int]
+		u32 n: ((p:0 as u32) << 24) | ((p:1 as u32) << 16) | ((p:2 as u32) << 8) | p:3 as u32;
+	[end: n as int]
+
+	# how many seconds local time is ahead of UTC then (below 0: behind)
+	[Offset: i64 seconds: 0; : int]
+		int count: changes.len;
+		if count is 0 or seconds >= changes:(count - 1)
+			if has_rule return (ByRule: seconds);
+			if count is 0 return before;
+			return after:(count - 1);
+		;;
+		if seconds < changes:0 return before;
+		int low: 0;
+		int high: count - 1;
+		while high - low > 1
+			int middle: (low + high) / 2;
+			if changes:middle <= seconds
+				low is middle;
+			;;
+			else
+				high is middle;
+			;;
+		;;
+	[end: after:low]
+
+	# a rule: a name, how far it is behind UTC, and summer's name, how far, start and end; false if it isn't one
+	[Rule: ptr<u8> text: 0; : bln]
+		has_rule is false;
+		has_summer is false;
+		rest is text;
+		if not (Name) return false;
+		if rest:0 is 0 or rest:0 is ',' return false;
+		standard is -(Span);
+		if rest:0 is not 0
+			if not (Name) return false;
+			summer is standard + 3600;
+			if rest:0 is not ',' and rest:0 is not 0
+				summer is -(Span);
+			;;
+			if rest:0 is not ',' return false;
+			rest is rest + 1;
+			if not (Day: addr starts:0) return false;
+			if rest:0 is not ',' return false;
+			rest is rest + 1;
+			if not (Day: addr ends:0) return false;
+			has_summer is true;
+		;;
+		has_rule is (rest:0 is 0);
+	[end: has_rule]
+
+	# past a name: letters, or anything between < and >
+	[Name: : bln]
+		ptr<u8> from: rest;
+		if rest:0 is '<'
+			while rest:0 is not '>'
+				if rest:0 is 0 return false;
+				rest is rest + 1;
+			;;
+			rest is rest + 1;
+			return true;
+		;;
+		while (rest:0 | 0x20) >= 'a' and (rest:0 | 0x20) <= 'z'
+			rest is rest + 1;
+		;;
+	[end: rest is not from]
+
+	# hours, and minutes and seconds after a ':', as seconds
+	[Span: : int]
+		int sign: 1;
+		if rest:0 is '-'
+			sign is -1;
+		;;
+		if rest:0 is '-' or rest:0 is '+'
+			rest is rest + 1;
+		;;
+		int total: (Number) * 3600;
+		if rest:0 is ':'
+			rest is rest + 1;
+			total is total + (Number) * 60;
+			if rest:0 is ':'
+				rest is rest + 1;
+				total is total + (Number);
+			;;
+		;;
+	[end: total * sign]
+
+	[Number: : int]
+		int n: 0;
+		while rest:0 >= '0' and rest:0 <= '9' and n < 100000
+			n is n * 10 + rest:0 - '0';
+			rest is rest + 1;
+		;;
+	[end: n]
+
+	[Day: ptr<int> day: 0; : bln]
+		day:0 is ZoneDay.COUNTED as int;
+		day:1 is 0;
+		day:2 is 0;
+		if rest:0 is 'M'
+			day:0 is ZoneDay.OF_WEEK as int;
+			rest is rest + 1;
+			day:1 is (Number);
+			if rest:0 is not '.' return false;
+			rest is rest + 1;
+			day:2 is (Number);
+			if rest:0 is not '.' return false;
+			rest is rest + 1;
+			day:3 is (Number);
+			if day:1 < 1 or day:1 > 12 or day:2 < 1 or day:2 > 5 or day:3 > 6 return false;
+		;;
+		else
+			if rest:0 is 'J'
+				day:0 is ZoneDay.NO_LEAP as int;
+				rest is rest + 1;
+			;;
+			day:3 is (Number);
+		;;
+		day:4 is 7200;
+		if rest:0 is '/'
+			rest is rest + 1;
+			day:4 is (Span);
+		;;
+	[end: true]
+
+	[ByRule: i64 seconds: 0; : int]
+		if not has_summer return standard;
+		int year: (YearOf: seconds + standard);
+		# (start's hour is by winter's clock, and end's by summer's)
+		i64 start: (Moment: year addr starts:0) - standard;
+		i64 end_: (Moment: year addr ends:0) - summer;
+		bln in_summer: false;
+		if start < end_
+			in_summer is (seconds >= start and seconds < end_);
+		;;
+		else
+			in_summer is (seconds >= start or seconds < end_);
+		;;
+		if in_summer return summer;
+	[end: standard]
+
+	# when that day of a year comes, its hour with it, as if local time were UTC
+	[Moment: int year: 1970; ptr<int> day: 0; : i64]
+		i64 first: (DaysTo: year 1 1);
+		i64 days: first + day:3;
+		if (day:0 as ZoneDay) is ZoneDay.OF_WEEK
+			i64 month: (DaysTo: year day:1 1);
+			int weekday: ((month + 4) % 7) as int;      # (1 January 1970 was a Thursday)
+			if weekday < 0
+				weekday is weekday + 7;
+			;;
+			days is month + (day:3 - weekday + 7) % 7 + (day:2 - 1) * 7;
+			i64 next: month + 31;
+			if day:1 < 12
+				next is (DaysTo: year day:1 + 1 1);
+			;;
+			if days >= next                             # (a fifth one there isn't: the fourth's the last)
+				days is days - 7;
+			;;
+		;;
+		elif (day:0 as ZoneDay) is ZoneDay.NO_LEAP
+			days is days - 1;
+			if day:3 >= 60 and (IsLeap: year)
+				days is days + 1;
+			;;
+		;;
+	[end: days * 86400 + day:4]
+
+	[IsLeap: int year: 1970; : bln]
+	[end: year % 4 is 0 and (year % 100 is not 0 or year % 400 is 0)]
+
+	# days from 1 January 1970 to a date, by the calendar we have now, however long ago
+	[DaysTo: int year: 1970; int month: 1; int day: 1; : i64]
+		i64 y: year;
+		if month <= 2                                   # (a year that starts in March ends with the leap day)
+			y is y - 1;
+		;;
+		i64 era: (Down: y 400);
+		i64 of_era: y - era * 400;
+		i64 of_year: (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+	[end: era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468]
+
+	[YearOf: i64 seconds: 0; : int]
+		i64 days: (Down: seconds 86400);
+		int year: (1970 + (Down: days * 400 146097)) as int;
+		while (DaysTo: year 1 1) > days
+			year--;
+		;;
+		while (DaysTo: year + 1 1 1) <= days
+			year++;
+		;;
+	[end: year]
+
+	# a / b, down to the whole number below it, for one below 0 too
+	[Down: i64 a: 0; i64 b: 1; : i64]
+		i64 whole: a / b;
+		if whole * b > a
+			whole is whole - 1;
+		;;
+	[end: whole]
+}

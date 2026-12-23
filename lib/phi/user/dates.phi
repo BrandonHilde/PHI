@@ -1,0 +1,96 @@
+# The date and the time of day, in UTC or as the clock on the wall has it (Linux, Windows and macOS
+# programs).
+#
+#   use user.dates;
+#   new Date now;
+#   call now.SetLocal: OS.Now;                    # seconds since 1970, in UTC; call now.Set: for UTC
+#   log now.year '-' now.month '-' now.day ' ' now.hour ':' now.minute '\n';
+#   log (now.Text) '\n';                          # 2026-12-22 20:15:07
+#   i64 seconds: (now.Seconds);                   # back again, for one set by Set
+#   int ahead: (Dates.Offset: OS.Now) / 60;       # the minutes local time is ahead of UTC now
+#
+# The calendar is the one we have now, for every year. Files.Written is in milliseconds: / 1000.
+
+use data.zones;
+use data.buffer;
+use host.zone_linux;
+use host.zone_macos;
+use host.zone_windows;
+
+struct.Date
+{
+	int year;                     # (all 0 until it's set)
+	int month;                    # 1 to 12
+	int day;                      # 1 to 31
+	int hour;
+	int minute;
+	int second;
+	int weekday;                  # 0 is Sunday
+	int day_of_year;              # 0 is 1 January
+
+	# the date and time at a moment (seconds since the start of 1970, in UTC), in UTC
+	[Set: i64 seconds: 0;]
+		new ZoneFile calendar;
+		i64 days: (calendar.Down: seconds 86400);
+		int rest: (seconds - days * 86400) as int;
+		hour is rest / 3600;
+		minute is rest / 60 % 60;
+		second is rest % 60;
+		weekday is ((days + 4) % 7) as int;
+		if weekday < 0
+			weekday is weekday + 7;
+		;;
+		year is (calendar.YearOf: seconds);
+		day_of_year is (days - (calendar.DaysTo: year 1 1)) as int;
+		month is 1;
+		while month < 12 and (calendar.DaysTo: year month + 1 1) <= days
+			month++;
+		;;
+		day is (days - (calendar.DaysTo: year month 1)) as int + 1;
+	[end]
+
+	# the same, in this computer's time zone
+	[SetLocal: i64 seconds: 0;]
+		call Set: seconds + (Dates.Offset: seconds);
+	[end]
+
+	# the moment this date and time is in UTC
+	[Seconds: : i64]
+		new ZoneFile calendar;
+	[end: (calendar.DaysTo: year month day) * 86400 + hour * 3600 + minute * 60 + second]
+
+	# 2026-12-22 20:15:07
+	[Text: : str]
+		new Buffer text;
+		call Padded: text year 4;
+		call text.AddByte: '-';
+		call Padded: text month 2;
+		call text.AddByte: '-';
+		call Padded: text day 2;
+		call text.AddByte: ' ';
+		call Padded: text hour 2;
+		call text.AddByte: ':';
+		call Padded: text minute 2;
+		call text.AddByte: ':';
+		call Padded: text second 2;
+		str whole: (text.Text);
+	[end: whole]
+
+	[Padded: Buffer text; int n: 0; int width: 2;]
+		int power: 10;
+		while int i: 1; i < width; i++;
+			if n < power
+				call text.AddByte: '0';
+			;;
+			power is power * 10;
+		;;
+		call text.AddNumber: n;
+	[end]
+}
+
+phi.Dates:Program
+{
+	# how many seconds local time is ahead of UTC at a moment; below 0, behind
+	[Offset: i64 seconds: 0; : int]
+	[end: (HostZone.Offset: seconds)]
+}

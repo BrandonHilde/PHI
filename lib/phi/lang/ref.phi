@@ -75,6 +75,16 @@ struct.Ref<Referred>
 		free object;
 	[end: 0]
 
+	# Hash.Of: r  a number for which object it refers to, for a Map or a Set whose keys are refs: the
+	# heap's count, which is no other object's, or where it is for one that's always there. Two refs
+	# that are equal (is) have the same one
+	[Hash: : u32]
+		if count is 0
+			ptr<u8> place: spot as ptr<u8>;
+			return ((place as u64) >> 3) as u32;
+		;;
+	[end: count]
+
 	# refer to nothing
 	[Clear]
 		spot is 0;

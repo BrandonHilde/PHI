@@ -1,0 +1,27 @@
+# How far local time is from UTC, on Windows, by its own time zone and that year's rules for
+# summer time. For user.dates.
+
+use 'kernel32.dll' as Kernel32;
+
+phi.HostZone:Windows
+{
+	# seconds local time is ahead of UTC at a moment (seconds since 1970, in UTC); below 0: behind
+	[Offset: i64 seconds: 0; : int]
+		u32 moment[2];                    # tenths of a microsecond since 1601: the low half, then the high
+		u32 local[2];
+		u16 utc_fields[8];                # a SYSTEMTIME: year, month, weekday, day, hour, ...
+		u16 local_fields[8];
+		u64 since: ((seconds + 11644473600) as u64) * 10000000;
+		moment:0 is since as u32;
+		moment:1 is (since >> 32) as u32;
+		if (Kernel32.FileTimeToSystemTime: (addr moment:0) as ptr<u8> addr utc_fields) is 0 return 0;
+		if (Kernel32.SystemTimeToTzSpecificLocalTimeEx: 0 addr utc_fields addr local_fields) is 0 return 0;
+		if (Kernel32.SystemTimeToFileTime: addr local_fields addr local) is 0 return 0;
+		u64 there: ((local:1 as u64) << 32) | local:0;
+		i64 ahead: (there as i64 - since as i64) / 10000000;
+	[end: ahead as int]
+}
+
+Kernel32.FileTimeToSystemTime: ptr<u8> time  ptr<u16> stamp;
+Kernel32.SystemTimeToTzSpecificLocalTimeEx: ptr<u8> zone  ptr<u16> utc  ptr<u16> local;
+Kernel32.SystemTimeToFileTime: ptr<u16> fields  ptr<u32> time;

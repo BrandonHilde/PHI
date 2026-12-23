@@ -1,12 +1,13 @@
 # What a tool asks of its system, the same on Linux, Windows and macOS: user.programs (this starts
 # itself, as the other programs), OS.Run, OS.Wait and OS.Kill, user.environment, user.files,
-# user.paths and user.console. The files go in the folder phi test runs from, and are deleted again.
+# user.paths, user.dates and user.console. The files go in the folder phi test runs from, and are deleted again.
 # The paths were checked against .NET's Path on 1,892 cases when they were written (2026-12-22).
 use user.programs;
 use user.environment;
 use user.files;
 use user.paths;
 use user.console;
+use user.dates;
 use user.strings;
 
 phi.HostTools:Program
@@ -21,6 +22,7 @@ phi.HostTools:Program
 		call Running;
 		call Disk;
 		call Named;
+		call Dated;
 	[end]
 
 	[Running]
@@ -192,6 +194,19 @@ phi.HostTools:Program
 	# (a path as it's written on every system but Windows)
 	[Plain: str path: ''; : str]
 	[end: (Strings.Replace: path '\\' '/')]
+
+	# dates in UTC, and this computer's own zone as far as any computer's can be checked
+	[Dated]
+		new Date d;
+		i64 moments: -2208988800 -1 0 951782400 1766434507 4107542399;
+		while each m in moments
+			call d.Set: m;
+			log (d.Text) ' ' d.weekday ' ' d.day_of_year ' ' ((d.Seconds) is m) '\n';
+		;;
+		int ahead: (Dates.Offset: 1766434507);
+		call d.SetLocal: 1766434507;
+		log (ahead > -46800 and ahead < 54000 and ahead % 900 is 0) ((d.Seconds) - ahead is 1766434507) '\n';
+	[end]
 
 	[Named]
 		str paths: 'src/main.phi' 'a.b.c' '.gitignore' 'a.' 'a/b/' '/a' '/' 'a b/c d.e f';
