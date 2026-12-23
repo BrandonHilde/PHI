@@ -185,9 +185,14 @@ After **a** it's plain what the rest will be like. If it went badly, that's the 
 | **c** | 2026-12-23 | each method's intermediate form after each step over it (23,700 methods), and then the whole assembly, byte for byte: 303 of 303 macOS programs, 960 of 974 of PHI's own files and 1,560 of 1,709 of the other projects' (the rest use compiled libraries), 300 of 300 programs made at random, and 76 of 76 with `--debug` | the port's own source, 2.1 million lines of assembly: 6.1 s and 711 MB, 4.6 times faster than the C# (28.0 s and 1,320 MB) |
 | **d** | 2026-12-23 | the finished programs: the macOS suite with every program built by both, 261 of 269 the same and passing (the 8 others use compiled libraries); `phi check` of 936 files and 2,758 broken ones, `phi fmt` of files as they are and with their layout spoiled, and 150 command lines with all they write, make and exit with. **It builds itself:** three builds, one from the next, are the same file, and so is one made by a `phi` with the optimiser off | building itself: 19.9 s and 754 MB, of which 13.5 s is clang's; the C# takes 38.3 s and 793 MB |
 
-Left from **a** to **d** for step **e**: compiled libraries (`.philib`), which PHI's own source doesn't use. The programs
-that use one (14 of the 936, 149 of the other projects') aren't compared yet. So is what only the x86 code's part finds wrong
-in a 64-bit Linux or Windows program: `phi check` of one says that it can't say.
+**Compiled libraries (`.philib`), of step e, for macOS: 2026-12-23.** The port uses them and builds them (`phi build x.phi --library
+--target macos`). The same byte for byte: the tests' 10 libraries, and the code library's 10 (weblib's 21.8 MB in 17.4 s, 2.6
+times faster than the C#; medialib's 10.3 MB in 10.0 s, 3 times). The same assembly: 107 of the code library's tests and 41
+files of PHI Media, PHI OS and the test projects, each with the libraries compiled beside it. The macOS suite with every
+program and library built by both: 269 of 269. Wrong, old and stale libraries, and 240 damaged at random, are answered in the same words.
+
+Left from **a** to **d** for step **e**: what only the x86 code's part finds wrong in a 64-bit Linux or Windows program:
+`phi check` of one says that it can't say. And a library's parts for the x86 systems, which are read past.
 
 **To build it and use it** (on a Mac, in the repository's folder):
 
@@ -226,7 +231,11 @@ programs made at random that bind, `--broken 8000 --seed 5` for broken files, `-
 - `phi fmt` of a file with both ends of line in it moved the lines of an asm block, and left others where they were; and it
   went through a folder in the disk's order, not by name;
 - beside an error of syntax, a mistake in what a struct that takes types was given was said once for each line of the struct,
-  and not where it was used.
+  and not where it was used;
+- a compiled library's interface left out an outside function's own name (`= 'symbol'`) and its `...`, so a program that
+  called it from another file didn't link, or passed the rest wrongly;
+- `phi` ended with a .NET exception at a damaged library with a size below zero in it;
+- a zero byte in a file that isn't text went into the error message as itself.
 
 At each gate, time and memory are no more than the C#'s on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and
 260 MB to read and check PHI Media, on the M1 Mac; both to be measured again at the freeze).

@@ -183,6 +183,48 @@ Linux64 Everything: 328 bytes, aligned to 8
         }
 
         [Fact]
+        public void ADamagedLibrarySaysSo()
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"phi_damaged_{Guid.NewGuid():N}.philib");
+            try
+            {
+                var library = new CompiledLibrary { Name = "lib" };
+                var target = new CompiledTarget();
+                target.Sections.Add(new LibrarySection(new byte[] { 1, 2, 3 }, 16));
+                library.Targets["macos"] = target;
+                library.Write(path);
+                byte[] bytes = File.ReadAllBytes(path);
+                Assert.Equal(3, CompiledLibrary.Load(path).Targets["macos"].Sections[0].Bytes.Length);
+
+                // a section's size that's below 0, or more than there is
+                int at = bytes.AsSpan().IndexOf(new byte[] { 16, 0, 0, 0, 3, 0, 0, 0, 1, 2, 3 }) + 4;
+                foreach (int size in new[] { -1, 4000, int.MaxValue })
+                {
+                    BitConverter.GetBytes(size).CopyTo(bytes, at);
+                    File.WriteAllBytes(path, bytes);
+                    Assert.Contains("is damaged", Assert.Throws<LibraryFileException>(() => CompiledLibrary.Load(path)).Message);
+                }
+            }
+            finally { File.Delete(path); }
+        }
+
+        [Fact]
+        public void AnInterfaceHasAnOutsideFunctionsOwnNameAndItsVariablePart()
+        {
+            // (without them a program that called one through the library asked the linker for the
+            // name PHI has for it, and passed printf's values as if they were like the others)
+            var file = new SourceFile("lib.phi", "use 'libSystem.dylib' as Sys;\n" +
+                                                 "Sys.Print = 'snprintf': ptr<u8> to u64 room ptr<u8> how ... int a ptr<u8> b: int;\n" +
+                                                 "Sys.labs: i64 n: i64;\n" +
+                                                 "phi.One:Library\n{\n\t[Size: i64 n: 0; : i64]\n\t[end: (Sys.labs: n)]\n}\n");
+            CompileResult built = PhiCompiler.CompileLibrary(file, LibraryPlatform.All.First(p => p.Key == "macos"), "lib");
+            Assert.True(built.Success, string.Join("\n", built.Diagnostics));
+            string text = built.Units.Single().Library!.Target.Interface.Single().Text;
+            Assert.Contains("Sys.Print = 'snprintf': ptr<u8> to u64 room ptr<u8> how ... int a ptr<u8> b: int;", text);
+            Assert.Contains("Sys.labs: i64 n: i64;", text);
+        }
+
+        [Fact]
         public void ALibrarysMarkIsItsInterface()
         {
             // (what a library built beside another records of it, to be refused with a different one:

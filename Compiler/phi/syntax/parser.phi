@@ -269,13 +269,15 @@ struct.Parser
 		;;
 	[end: shown]
 
-	# the file's text from start up to stop
+	# the file's text from start up to stop, as a message shows it (a zero in it as \0)
 	[Slice: int start: 0; int stop: 0; : str]
 		new Buffer part;
 		while int i: start; i < stop; i++;
-			if file.text:i is not 0
-				call part.AddByte: file.text:i;
+			if file.text:i is 0
+				call part.Add: '\\0';
+				continue;
 			;;
+			call part.AddByte: file.text:i;
 		;;
 		str whole: (part.Text);
 	[end: whole]

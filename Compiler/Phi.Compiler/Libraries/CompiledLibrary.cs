@@ -227,7 +227,10 @@ namespace Phi.Compiler.Libraries
                     for (int n = 0; n < sections; n++)
                     {
                         int align = r.ReadInt32();
-                        t.Sections.Add(new LibrarySection(r.ReadBytes(r.ReadInt32()), align));
+                        int size = r.ReadInt32();
+                        // (ReadBytes gives fewer when there are fewer, and can't take a size below 0)
+                        if (size < 0 || size > r.BaseStream.Length - r.BaseStream.Position) throw new EndOfStreamException();
+                        t.Sections.Add(new LibrarySection(r.ReadBytes(size), align));
                     }
                     int relocations = r.ReadInt32();
                     for (int n = 0; n < relocations; n++)

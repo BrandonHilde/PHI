@@ -65,6 +65,16 @@ struct.InterfaceWriter
 		call text.Add: (Words.Text: word);
 	[end]
 
+	[Quoted: Word word: Word.NONE;]
+		ptr<u8> its: (Words.Text: word);
+		call text.AddByte: '\'';
+		while int k: 0; its:k is not 0; k++;
+			if its:k is '\\' or its:k is '\'' call text.AddByte: '\\';
+			call text.AddByte: its:k;
+		;;
+		call text.AddByte: '\'';
+	[end]
+
 	[Slice: ref SourceFile file; int start: 0; int stop: 0;]
 		call text.AddBytes: file.text + start stop - start;
 	[end]
@@ -80,13 +90,24 @@ struct.InterfaceWriter
 			call T: ('use ' (Words.Text: u.path) ';\n');
 		;;
 		while each l in program.libraries
-			if l.file is file call T: ('use \'' (Words.Text: l.path) '\' as ' (Words.Text: l.name) ';\n');
+			if l.file is not file continue;
+			call T: 'use ';
+			call Quoted: l.path;
+			call T: (' as ' (Words.Text: l.name) ';\n');
 		;;
 		while each f in program.outside_functions
 			if f.file is not file continue;
-			call T: ((Words.Text: f.library) '.' (Words.Text: f.name) ':');
-			while each p in f.parameters
-				call T: (' ' (Words.Text: (parser.Written: p.type)) ' ' (Words.Text: p.name));
+			# (with its own name in its library, and where C's variable part starts: a program that calls it links to that
+			# name, and passes that part C's way)
+			call T: ((Words.Text: f.library) '.' (Words.Text: f.name));
+			if f.has_symbol
+				call T: ' = ';
+				call Quoted: f.symbol;
+			;;
+			call T: ':';
+			while int i: 0; i <= f.parameters.len; i++;
+				if f.variadic_from is i call T: ' ...';
+				if i < f.parameters.len call T: (' ' (Words.Text: (parser.Written: f.parameters:i.type)) ' ' (Words.Text: f.parameters:i.name));
 			;;
 			if f.result exists call T: (': ' (Words.Text: (parser.Written: f.result)));
 			call T: ';\n';

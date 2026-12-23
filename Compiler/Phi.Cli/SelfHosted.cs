@@ -1,7 +1,9 @@
+using Phi.Compiler.Libraries;
+
 namespace Phi.Cli
 {
     /// <summary>
-    /// A macOS program built by the phi that's written in PHI (Compiler/phi), for PHI_COMPILER=phi and both:
+    /// A macOS program or library built by the phi that's written in PHI (Compiler/phi), for PHI_COMPILER=phi and both:
     /// so that phi test and the rest try that compiler as they try this one (SelfHostPlan.md, step d).
     /// </summary>
     public static class SelfHosted
@@ -64,6 +66,41 @@ namespace Phi.Cli
             }
             if (differs != null) built.Errors.Add($"the phi written in PHI doesn't do the same for {phiFile}: {differs}");
             else if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+
+        /// <summary>A library's version for macOS, into made; or what stopped it, with made null.</summary>
+        public static List<string> Library(string phiFile, string work, List<string> warnings, out CompiledTarget? made)
+        {
+            string folder = Path.Combine(work, "self");
+            var (code, output) = Toolchain.Run(Toolchain.SelfHosted, new[] { "build", phiFile, "--library", "--target", "macos", "-o", folder });
+            var errors = new List<string>();
+            foreach (string line in output.Split('\n'))
+            {
+                if (line.Length == 0 || code == 0 && line.StartsWith("built the ")) continue;
+                bool warning = line.StartsWith("warning: ") || line.Contains(": warning:");
+                List<string> list = warning ? warnings : errors;
+                string said = Without(warning ? "warning: " : "error: ", line);
+                if (!list.Contains(said)) list.Add(said);
+            }
+            made = null;
+            if (code == 0 && errors.Count == 0)
+                made = CompiledLibrary.Load(Path.Combine(folder, Path.GetFileNameWithoutExtension(phiFile) + CompiledLibrary.Extension)).Targets["macos"];
+            else if (errors.Count == 0) errors.Add($"the phi written in PHI ended with {code}, and said nothing");
+            return errors;
+        }
+
+        /// <summary>Where the library the phi written in PHI makes differs from this one's version for macOS, or null.</summary>
+        public static string? LibraryDiffers(string name, CompiledTarget target, string phiFile, string work)
+        {
+            List<string> errors = Library(phiFile, work, new List<string>(), out CompiledTarget? made);
+            if (made == null) return $"it builds here, and there: {errors[0]}";
+            var here = new CompiledLibrary { Name = name };
+            here.Targets["macos"] = target;
+            string mine = Path.Combine(work, "here" + CompiledLibrary.Extension);
+            here.Write(mine);
+            byte[] a = File.ReadAllBytes(mine), b = File.ReadAllBytes(Path.Combine(work, "self", name + CompiledLibrary.Extension));
+            int same = a.AsSpan().CommonPrefixLength(b);
+            return same == a.Length && same == b.Length ? null : $"the first byte that differs is {same}, of {a.Length} here and {b.Length} there";
         }
 
         static string? Different(string what, List<string> here, List<string> there)

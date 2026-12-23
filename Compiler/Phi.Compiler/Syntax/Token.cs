@@ -53,8 +53,11 @@ namespace Phi.Compiler.Syntax
         {
             TokenKind.EndOfFile => "end of file",
             // (as it's written, quotes and all: Value is its bytes, and may have a line break in it)
-            TokenKind.String => Text,
-            _ => $"'{Text}'",
+            TokenKind.String => Shown,
+            _ => $"'{Shown}'",
         };
+
+        /// <summary>Its text in a message: a zero in it (a file that isn't text) as \0, not as itself.</summary>
+        string Shown => Text.Replace("\0", "\\0");
     }
 }

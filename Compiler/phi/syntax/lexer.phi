@@ -294,7 +294,10 @@ struct.Lexer
 				new Buffer words;
 				call words.Add: 'unexpected character \'';
 				# (a zero would end the message there)
-				if source:start is not 0
+				if source:start is 0
+					call words.Add: '\\0';
+				;;
+				else
 					call words.AddBytes: source + start pos - start;
 				;;
 				call words.Add: '\'';

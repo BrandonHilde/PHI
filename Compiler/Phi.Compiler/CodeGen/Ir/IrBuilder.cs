@@ -1029,7 +1029,7 @@ namespace Phi.Compiler.CodeGen.Ir
                             // (the value first, then where it goes: the field's pointer is read after it)
                             Opnd value = Value(a.Value, field.Type);
                             var (fb, fo, ft) = Field(field);
-                            Emit(new StoreIdxI { Base = fb, Index = Opnd.Const(fo), Scale = 1, Src = Small(value, Is64(ft)), Kind = KindOf(ft) });
+                            Emit(new StoreIdxI { Base = fb!, Index = Opnd.Const(fo), Scale = 1, Src = Small(value, Is64(ft)), Kind = KindOf(ft) });
                             return;
                         }
                         case NameExpr { Symbol: FieldPathSymbol gf } when GlobalStruct(gf.Root) is string label && Supported(gf.Type) && !gf.Type.IsObject:

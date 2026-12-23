@@ -35,11 +35,17 @@ namespace Phi.Compiler.Libraries
                 if (from == file && !ownKeys.Contains(PhiCompiler.FileKey(target.Path))) sb.AppendLine($"use {use.Path};");
 
             foreach (LibraryUseDecl library in program.Libraries.Where(l => l.File == file))
-                sb.AppendLine($"use '{library.Path}' as {library.Name};");
+                sb.AppendLine($"use {Quoted(library.Path)} as {library.Name};");
             foreach (OutsideFunctionDecl f in program.OutsideFunctions.Where(f => f.File == file))
             {
-                sb.Append($"{f.Library}.{f.Name}:");
-                foreach (SysCallParameter p in f.Parameters) sb.Append($" {p.Type} {p.Name}");
+                // (with its own name in its library, and where C's variable part starts: a program
+                // that calls it links to that name, and passes that part C's way)
+                sb.Append($"{f.Library}.{f.Name}{(f.Symbol != null ? " = " + Quoted(f.Symbol) : "")}:");
+                for (int i = 0; i <= f.Parameters.Count; i++)
+                {
+                    if (f.VariadicFrom == i) sb.Append(" ...");
+                    if (i < f.Parameters.Count) sb.Append($" {f.Parameters[i].Type} {f.Parameters[i].Name}");
+                }
                 if (f.Result != null) sb.Append($": {f.Result}");
                 sb.AppendLine(";");
             }
@@ -218,6 +224,8 @@ namespace Phi.Compiler.Libraries
             string text = value.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
             return text.Contains('.') || text.Contains('E') ? text : text + ".0";
         }
+
+        static string Quoted(string text) => "'" + text.Replace("\\", "\\\\").Replace("'", "\\'") + "'";
 
         static string Text(SourceFile file, Span span) => file.Text.Substring(span.Start, span.Length);
     }

@@ -186,7 +186,7 @@ namespace Phi.Compiler.Syntax
                 default:
                     // (a character past FFFF is two of a C# string's: one mistake, and shown whole)
                     if (char.IsHighSurrogate(c) && char.IsLowSurrogate(Peek())) pos++;
-                    diagnostics.Error(file, Span.FromBounds(start, pos), $"unexpected character '{text[start..pos]}'");
+                    diagnostics.Error(file, Span.FromBounds(start, pos), $"unexpected character '{(c == '\0' ? "\\0" : text[start..pos])}'");
                     kind = TokenKind.Bad;
                     break;
             }

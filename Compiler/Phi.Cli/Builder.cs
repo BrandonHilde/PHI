@@ -192,6 +192,19 @@ namespace Phi.Cli
                 var source = SourceFile.Load(phiFile);
                 foreach (LibraryPlatform platform in LibraryPlatform.All.Where(p => only == null || p.Host == only))
                 {
+                    if (platform.Host.IsMacOS() && Toolchain.Compiler == WhichCompiler.Phi)
+                    {
+                        List<string> said = SelfHosted.Library(phiFile, work, result.Warnings, out CompiledTarget? made);
+                        if (made != null)
+                        {
+                            library.Targets[platform.Key] = made;
+                            result.Built.Add(platform.Description);
+                            continue;
+                        }
+                        firstErrors ??= said;
+                        result.Skipped.Add((platform.Description, said[0]));
+                        continue;
+                    }
                     var file = new SourceFile(Path.GetRelativePath(Environment.CurrentDirectory, phiFile), source.Text);
                     CompileResult compiled = PhiCompiler.CompileLibrary(file, platform, name);
                     foreach (Diagnostic w in compiled.Diagnostics.Where(d => d.Severity != Severity.Error))
@@ -227,6 +240,11 @@ namespace Phi.Cli
                                 CompiledTarget target = armUnit.Library!.Target;
                                 target.Path = result.LibraryPath;
                                 target.Sections.Add(new LibrarySection(File.ReadAllBytes(armObj), 16));
+                                if (Toolchain.Compiler == WhichCompiler.Both && SelfHosted.LibraryDiffers(name, target, phiFile, work) is string differs)
+                                {
+                                    result.Errors.Add($"the phi written in PHI doesn't do the same for the library {phiFile}: {differs}");
+                                    return result;
+                                }
                                 library.Targets[platform.Key] = target;
                                 result.Built.Add(platform.Description);
                                 continue;
