@@ -52,7 +52,8 @@ namespace Phi.Compiler.Syntax
         public override string ToString() => Kind switch
         {
             TokenKind.EndOfFile => "end of file",
-            TokenKind.String => $"'{Value}'",
+            // (as it's written, quotes and all: Value is its bytes, and may have a line break in it)
+            TokenKind.String => Text,
             _ => $"'{Text}'",
         };
     }

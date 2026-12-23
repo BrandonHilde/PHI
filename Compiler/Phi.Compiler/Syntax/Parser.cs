@@ -442,9 +442,14 @@ namespace Phi.Compiler.Syntax
         LibraryUseDecl ParseLibraryFiles(Token start, string? phiLibrary, Span phiSpan)
         {
             var paths = new List<string>();
+            Token? first = null;
             while (true)
             {
-                if (At(TokenKind.String)) paths.Add((string)Advance().Value!);
+                if (At(TokenKind.String))
+                {
+                    first ??= Current;
+                    paths.Add((string)Advance().Value!);
+                }
                 else if (phiLibrary == null && At(TokenKind.Identifier) && !AtWord("as") && paths.Count > 0) phiLibrary = ParseQualifiedName(out phiSpan);
                 else if (At(TokenKind.Identifier) && !AtWord("as") && paths.Count > 0)
                     throw Error(Current.Span, $"a use names one PHI library, and this one names {phiLibrary} already");
@@ -452,9 +457,8 @@ namespace Phi.Compiler.Syntax
             }
             if (paths.Count == 0)
                 throw Error(Current.Span, $"use {phiLibrary} with a C library's files names them in quotes, like use {phiLibrary} 'x.dll' 'libx.dylib' 'libx.so' as X;");
-            string first = paths[0];
             if (!AcceptWord("as"))
-                throw Error(Current.Span, $"expected 'as' and a name for the library, like use '{first}' as Kernel32;");
+                throw Error(Current.Span, $"expected 'as' and a name for the library, like use {first} as Kernel32;");
             Token name = ExpectIdentifier("a name for the library, like Kernel32");
             CheckNotKeyword(name, "library");
             if (!char.IsUpper(name.Text[0]))

@@ -205,6 +205,12 @@ namespace Phi.Compiler.Tests
             Assert.Contains(diagnostics.Items, d => d.Message.Contains("\\x needs two hex digits"));
         }
 
+        [Theory]
+        [InlineData("'café'")]
+        [InlineData(@"'two\nlines'")]
+        [InlineData(@"'it\'s'")]
+        public void AStringInAMessageIsAsItsWritten(string text) => Assert.Equal(text, Lex(text)[0].ToString());
+
         [Fact]
         public void ByteOrderMarkIsIgnored()
         {
