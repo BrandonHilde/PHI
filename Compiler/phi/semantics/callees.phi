@@ -44,6 +44,17 @@ struct.ShownTypes
 struct.MethodList
 {
 	ref MethodSymbol list[];
+
+	[Has: ref MethodSymbol one; : bln]
+		while each m in list
+			if m is one return true;
+		;;
+	[end: false]
+}
+
+struct.MethodDecls
+{
+	ref MethodDecl list[];
 }
 
 struct.WordList

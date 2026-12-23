@@ -5,6 +5,7 @@ use syntax.tree;
 use syntax.dump;
 use semantics.types;
 use semantics.symbols;
+use semantics.builtins;
 use semantics.state;
 use semantics.systems;
 use semantics.declare;
@@ -27,6 +28,129 @@ phi.BoundDump:Library
 
 	[Line: Dump target;]
 		call target.out_.AddByte: '\n';
+	[end]
+
+	# what the generator is given beside the tree
+	[Units: Dump target;]
+		call target.out_.Add: 'program';
+		call Bit: target Binder.volatiles 'volatiles';
+		call Line: target;
+		while int u: 0; u < 4; u++;
+			if not Binder.has_units:u continue;
+			call UnitOf: target Binder.units:u;
+		;;
+	[end]
+
+	[UnitOf: Dump target; ref BoundUnit u;]
+		call target.out_.Add: 'unit';
+		call Number: target u.kind as int;
+		while each c in u.classes
+			call Add: target (Words.Text: c.name);
+		;;
+		call Line: target;
+		while each m in u.methods
+			call target.out_.Add: 'method';
+			call Add: target (Words.Text: m.name);
+			call Add: target (Words.Text: m.label);
+			call Add: target (Types.Show: m.return_type);
+			call Number: target m.result_capacity;
+			call Bit: target m.is_hook 'hook';
+			call Bit: target m.is_interrupt_handler 'isr';
+			call Bit: target m.used_outside_methods 'used';
+			call Bit: target m.return_type_assumed 'assumed';
+			call Add: target 'by';
+			while each b in m.used_by
+				call Add: target (Words.Text: b.name);
+			;;
+			call Add: target 'returns';
+			call Number: target m.return_values.len;
+			call Line: target;
+			while each v in m.parameters
+				call Variable: target v;
+			;;
+			while each v in m.locals
+				call Variable: target v;
+			;;
+		;;
+		while each v in u.variables
+			call Variable: target v;
+		;;
+		while each r in u.raw_blocks
+			call Add: target 'block';
+			call Add: target (Words.Text: r.language);
+			call Add: target (Words.Text: r.name);
+			call Line: target;
+		;;
+		while int i: 0; i < u.used_builtins.len; i++;
+			if not u.used_builtins:i continue;
+			call Add: target 'builtin';
+			call Add: target (Words.Text: Builtins.all:i.name);
+			call Line: target;
+		;;
+		while each f in u.outside_functions
+			call Add: target 'outside';
+			call Add: target (Words.Text: f.library);
+			call Add: target (Words.Text: f.name);
+			while each t in f.parameter_types
+				call Add: target (Types.Show: t);
+			;;
+			call Add: target ':';
+			call Add: target (Types.Show: f.result_type);
+			call Line: target;
+		;;
+		while each m in u.foreign_entries
+			call Add: target 'entry';
+			call Add: target (Words.Text: m.name);
+			while each s in u.foreign_system
+				if s is m
+					call Add: target 'system';
+				;;
+			;;
+			while each s in u.foreign_c
+				if s is m
+					call Add: target 'c';
+				;;
+			;;
+			call Line: target;
+		;;
+		target.bound is true;
+		while int i: 0; i < u.class_names.words.len; i++;
+			call Add: target 'name';
+			call Add: target (Words.Text: u.class_names.words:i);
+			call target.Sy: u.class_names.symbols:i;
+			call Line: target;
+		;;
+	[end]
+
+	[Variable: Dump target; ref VariableSymbol v;]
+		call Add: target (Words.Text: v.name);
+		call Add: target (Words.Text: v.label);
+		call Add: target (Types.Show: v.type);
+		call Number: target v.capacity;
+		call Number: target v.ownership as int;
+		call Bit: target v.is_parameter 'parameter';
+		call Bit: target v.is_local 'local';
+		call Bit: target v.grows 'grows';
+		call Bit: target v.text_ref 'text';
+		call Bit: target v.written 'written';
+		call Bit: target v.growing_elements 'elements';
+		call Bit: target v.growing_array 'array';
+		call Bit: target v.needs_init_code 'init';
+		if v.is_static
+			call Add: target 'static';
+			while each value in v.static_values
+				if value.is_text
+					call target.S: value.text;
+					continue;
+				;;
+				call target.out_.AddByte: ' ';
+				if value.is_float
+					call target.out_.AddByte: 'd';
+				;;
+				call target.out_.AddNumber: value.number;
+			;;
+		;;
+		call Line: target;
 	[end]
 
 	[Names: Dump target;]

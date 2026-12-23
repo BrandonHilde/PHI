@@ -5,6 +5,7 @@ use words;
 use source;
 use program;
 use syntax.tree;
+use syntax.nodes;
 use semantics.types;
 use semantics.symbols;
 use semantics.state;
@@ -19,6 +20,10 @@ use semantics.refs;
 use semantics.tests;
 use semantics.convert;
 use semantics.declare;
+use semantics.statements;
+use semantics.expressions;
+use semantics.results;
+use semantics.checks;
 
 phi.Binding:Library
 {
@@ -45,6 +50,8 @@ phi.Binding:Library
 		call Tests.Start;
 		call Converting.Start;
 		call Declaring.Start;
+		call Statements.Start;
+		call Checks.Start;
 
 		# Kernel classes make a 32-bit kernel, Program classes a user program (and a system's own classes,
 		# :Linux or :Windows, are a program's); otherwise it's a 16-bit program. What's for another system
@@ -62,5 +69,101 @@ phi.Binding:Library
 		call Structs.DeclareStructs: program;
 		call Structs.FindTypeBranches: program;
 		protected_mode is not user_program and (HasBase: program Word.KERNEL);
+	[end]
+
+	# Everything: once the names are declared (Declaring.Program), each class's own code and its methods', and
+	# then what needs the whole program known.
+	[Bodies: ref ProgramNode program;]
+		new MethodList of_templates;
+		while each scope in Binder.scopes
+			ref ClassDecl c: scope.class_;
+			ref ClassDecl no_class;
+			ref MethodSymbol no_method;
+			Binder.file is c.file;
+			Lookup.block_class is c;
+			call Lookup.OpenBlock;
+			# (a compiled library's variables run their code in the library)
+			if not c.file.is_compiled
+				call Statements.Body: c.body scope true;
+			;;
+			call Lookup.CloseBlock;
+			Lookup.block_class is no_class;
+
+			new MethodDecls these;
+			while each m in c.methods
+				these.list++ m;
+			;;
+			while each m in these.list
+				if m.symbol is empty continue;
+				int said: Binder.said.items.len;
+				call MethodBody: m;
+				Lookup.block_method is no_method;
+				# a method of a struct made from a template: what's wrong in it waits to see whether anything uses
+				# it (Checks.UnusedOfTemplates)
+				Binder.file is c.file;
+				if c.file.real exists or (Checks.OnObject: m)
+					of_templates.list++ m.symbol;
+				;;
+				call Declaring.HoldErrors: c m said;
+			;;
+		;;
+		call Checks.Program: program of_templates;
+	[end]
+
+	[MethodBody: ref MethodDecl m;]
+		ref Scope scope: m.scope;
+		Binder.file is (Declaring.FileOf: m);
+		while each p in m.parameters
+			ref VarDecl one: p;
+			call Statements.Variable: one scope false;
+			if p.symbol is empty continue;
+			# the caller's own text can grow, on the heap
+			if p.symbol.text_ref
+				call Statements.HeapFor: p.name_start p.name_stop scope ('str parameter \'' (Words.Text: p.name) '\' (the caller\'s str can grow)');
+			;;
+			call DefaultsOwn: p;
+		;;
+		Lookup.block_method is m.symbol;
+		call Lookup.OpenBlock;
+		call Statements.Body: m.body scope false;
+		ptr<PhiType> result: (Results.Of: m.symbol);
+		call Checks.LocalMemoryKept: m;
+		call Lookup.CloseBlock;
+	[end]
+
+	# a default is worked out by the caller, which can't see this method's variables
+	[DefaultsOwn: ref VarDecl p;]
+		if p.values.list.len is 0 return;
+		new Nodes all;
+		while each v in p.values.list
+			call all.Expression: v;
+		;;
+		while (all.Next)
+			if all.expression is empty continue;
+			if all.expression is NameExpr n
+				if n.symbol is empty continue;
+				bln own: false;
+				when n.symbol
+					is VariableSymbol v
+						own is v.is_local;
+					;;
+					is FieldPathSymbol f
+						own is f.root.is_local;
+					;;
+					is SelfFieldSymbol s
+						own is true;
+					;;
+					is PathSymbol path
+						own is path.root.is_local;
+					;;
+					else
+					;;
+				;;
+				if own
+					call Wrong: n.head.start n.head.stop ('a parameter\'s default can\'t use the method\'s own variables or parameters (\'' (Words.Text: n.name) '\')');
+					return;
+				;;
+			;;
+		;;
 	[end]
 }

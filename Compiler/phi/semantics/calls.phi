@@ -411,7 +411,8 @@ phi.Calls:Library
 		if own is empty and name is hash_of
 			ref Callee written;
 			if not (Callees.Find: hash_of scope written)
-				if not (Hashed: c arguments scope own name) return false;
+				name is (Hashed: c arguments scope own);
+				if name is Word.NONE return false;
 				hashed is true;
 			;;
 		;;
@@ -532,14 +533,15 @@ phi.Calls:Library
 		call arguments.InsertFirst: first;
 	[end: true]
 
-	# which of data.hash's methods hashes what it's given: that name, or a ref's own Hash
-	[Hashed: CallParts c; Exprs arguments; ref Scope scope; ref MethodSymbol own; Word name; : bln]
+	# which of data.hash's methods hashes what it's given: that name, or a ref's own Hash (own); NONE after an
+	# error
+	[Hashed: CallParts c; Exprs arguments; ref Scope scope; ref MethodSymbol own; : Word]
 		if arguments.list.len is not 1
 			call Wrong: c.callee_start c.callee_stop ('Hash.Of takes one value, and was given ' arguments.list.len '; for one text built from parts, put them in parentheses: (Hash.Of: (first second))');
-			return false;
+			return Word.NONE;
 		;;
 		ptr<PhiType> kind: (Binder.TypeOf: arguments.list:0);
-		if (kind.IsError) return false;
+		if (kind.IsError) return Word.NONE;
 		bln of_ref: (Converting.IsRefCell: kind);
 		ref Callee there;
 		# (a ref's is of which object it refers to: its own method, in lang/ref.phi)
@@ -562,16 +564,13 @@ phi.Calls:Library
 		;;
 		else
 			call WrongIn: arguments.list:0 ('Hash.Of has no hash for ' (Binder.An: kind) ': it takes a number, a chr, an enum, an i64 or u64, text, or a ref');
-			return false;
+			return Word.NONE;
 		;;
 		if not (Callees.Find: its scope there)
 			call Wrong: c.callee_start c.callee_stop 'Hash.Of is in data.hash; add use data.hash;';
-			return false;
+			return Word.NONE;
 		;;
-		if own is empty
-			name is its;
-		;;
-	[end: true]
+	[end: its]
 
 	# ---------------------------------------------------------------- through an address
 

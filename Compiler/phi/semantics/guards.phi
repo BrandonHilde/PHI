@@ -1,0 +1,340 @@
+# if call Load: path throws err: the call a guard makes, and the answers that say a method failed
+# (ThrowsExpr, GuardAnswer and AnswerConverted in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use user.strings;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.builtins;
+use semantics.state;
+use semantics.making;
+use semantics.wording;
+use semantics.ranges;
+use semantics.expressions;
+use semantics.calls;
+use semantics.callees;
+use semantics.results;
+use semantics.statements;
+
+phi.Guards:Library
+{
+	const int ANSWER: 11;           # the ErrorKind of the throw a guard makes of a failing answer
+	const int MOST_LABELS: 32;
+
+	[Bind: ref ThrowsExpr t; ref Scope scope;]
+		t.head.type is Types.bln_;
+		if (Binder.Is16: scope)
+			call Wrong: t.head.start t.head.stop 'catching errors needs 32-bit code (a Kernel or a Program)';
+		;;
+		# the callee first, without the call's target: a method that says which answers mean it failed gets its
+		# answer looked at inside the guard
+		ref CallStmt guarded: t.guarded;
+		ref Expr target: guarded.result_target;
+		ref Expr none;
+		guarded.result_target is none;
+		call Calls.Statement: guarded scope;
+		ref VariableSymbol answer;
+		if t.answer exists
+			answer is t.answer.symbol;
+		;;
+		ref FailTest fails;
+		if (Results.FailsOf: guarded.resolved fails) and answer exists
+			call Answered: t target fails answer scope;
+			return;
+		;;
+		if target is empty return;
+		guarded.result_target is target;
+		call Expressions.Bind: target scope;
+		call Calls.Answer: guarded guarded.resolved;
+		# a whole number going into another type: the answer first, then into the target as any value goes (after
+		# the call, inside the guard)
+		if answer is empty return;
+		ptr<PhiType> result: (AnswerType: guarded);
+		if result is 0 return;
+		if not (Converts: target result) return;
+		answer.type is result;
+		int start: guarded.head.start;
+		int stop: guarded.head.stop;
+		ref Expr kept;
+		call Making.Name: answer.name start stop kept;
+		call Expressions.Bind: kept scope;
+		guarded.result_target is kept;
+		ref Expr value;
+		call Making.Name: answer.name start stop value;
+		ref Stmt into_;
+		call Making.Assign: target AssignOp.SET value start stop into_;
+		call Statements.One: into_ scope false;
+		t.after.list++ into_;
+	[end]
+
+	# if call got is Read: path throws err, where Read says which answers mean it failed. The call's answer goes
+	# to the guard's own variable (of the answer's type, so nothing of it is lost in a narrower target), and
+	# after it, still inside the guard:
+	#
+	#     got is answer;                          (if the call names a target)
+	#     if answer below 0
+	#         throw 'Fat.Read answered ' answer;  (an error of kind ANSWER)
+	#     ;;
+	#
+	# which the guard catches as any error: so its else is for a call that worked.
+	[Answered: ref ThrowsExpr t; ref Expr target; ref FailTest fails; ref VariableSymbol answer; ref Scope scope;]
+		ref CallStmt c: t.guarded;
+		int start: c.head.start;
+		int stop: c.head.stop;
+		ptr<PhiType> result: (Results.AnswerOf: c.resolved);
+		answer.type is result;
+		ref Expr place;
+		call Making.Name: answer.name start stop place;
+		call Expressions.Bind: place scope;
+		c.result_target is place;
+		call Calls.Answer: c c.resolved;
+		if target exists
+			ref Expr value;
+			call Making.Name: answer.name start stop value;
+			ref Stmt into_;
+			call Making.Assign: target AssignOp.SET value start stop into_;
+			t.after.list++ into_;
+		;;
+
+		i64 k: fails.constant;
+		ref IfStmt failed: new IfStmt;
+		call Test: fails.op answer.name result k start stop failed;
+		str name: (CalleeName: c);
+
+		# An answer with a label is said by its label: where the answers are an enum's (the method returns one,
+		# or says which fail with one's value), each of its values that means it failed gets its own text,
+		# Disk.Write answered Written.NO_ROOM, since what a bare -3 means is exactly what the enum was written
+		# to say.
+		ref EnumSymbol labels;
+		if (result.IsEnum)
+			labels is result.enum_;
+		;;
+		elif fails.value exists
+			ptr<PhiType> its: (Binder.TypeOf: fails.value);
+			if (its.IsEnum)
+				labels is its.enum_;
+			;;
+		;;
+		if labels exists
+			if labels.members.len <= MOST_LABELS
+				while int i: 0; i < labels.members.len; i++;
+					i64 number: labels.members:i.value;
+					bln again: false;
+					while int before: 0; before < i; before++;
+						if labels.members:before.value is number
+							again is true;
+						;;
+					;;
+					if again or not (Holds: fails.op number k) continue;
+					ref IfStmt one: new IfStmt;
+					call Test: BinaryOp.EQUAL answer.name result number start stop one;
+					ref ThrowStmt named;
+					call Thrown: (name ' answered ' (Words.Text: labels.name) '.' (Words.Text: labels.members:i.name)) start stop named;
+					one.then.list++ named;
+					failed.then.list++ one;
+				;;
+			;;
+		;;
+
+		ref ThrowStmt thrown;
+		if fails.op is BinaryOp.EQUAL or (result.IsPointer)
+			# (the one answer it can be: true or false as the method says it, a number as it is)
+			str said: k;
+			if fails.value exists
+				if fails.value is BoolExpr b
+					said is (Words.Text: fails.words);
+				;;
+			;;
+			call Thrown: (name ' answered ' said) start stop thrown;
+		;;
+		else
+			call Thrown: (name ' answered ') start stop thrown;
+			ref Expr number;
+			call Number: answer.name result start stop number;
+			thrown.values.list++ number;
+		;;
+		failed.then.list++ thrown;
+		t.after.list++ failed;
+		while int i: 0; i < t.after.list.len; i++;
+			ref Stmt now: t.after.list:i;
+			call Statements.One: now scope false;
+			t.after.list:i is now;
+		;;
+	[end]
+
+	# the answer as a number (an enum is only compared with its own values: its number is what's tested)
+	[Number: Word name: Word.NONE; ptr<PhiType> result: 0; int start: 0; int stop: 0; ref Expr made_;]
+		call Making.Name: name start stop made_;
+		if not (result.IsEnum) and not (result.IsChar) return;
+		ref TypeRef whole;
+		call Making.Type: Word.INT start stop whole;
+		call Making.Cast: made_ whole;
+	[end]
+
+	# if answer op k
+	[Test: BinaryOp op; Word name: Word.NONE; ptr<PhiType> result: 0; i64 k: 0; int start: 0; int stop: 0; ref IfStmt test;]
+		ref Expr left;
+		call Number: name result start stop left;
+		ref Expr right;
+		call Making.Signed: k start stop right;
+		call Making.Two: op left right start stop test.condition;
+		test.head.start is start;
+		test.head.stop is stop;
+	[end]
+
+	[Thrown: ptr<u8> text: 0; int start: 0; int stop: 0; ref ThrowStmt made_;]
+		made_ is new ThrowStmt;
+		made_.kind is ANSWER;
+		made_.head.start is start;
+		made_.head.stop is stop;
+		ref Expr said;
+		call Making.Text: (Words.Of: text) start stop said;
+		made_.values.list++ said;
+	[end]
+
+	[Holds: BinaryOp op; i64 number: 0; i64 k: 0; : bln]
+		when op
+			is BinaryOp.EQUAL
+				return (number is k);
+			;;
+			is BinaryOp.NOT_EQUAL
+				return (number is not k);
+			;;
+			is BinaryOp.LESS
+				return (number < k);
+			;;
+			is BinaryOp.LESS_EQUAL
+				return (number <= k);
+			;;
+			is BinaryOp.GREATER
+				return (number > k);
+			;;
+			else
+			;;
+		;;
+	[end: number >= k]
+
+	# ---------------------------------------------------------------- how it's said
+
+	# A callee's name as an error says it: Fat.ReadFile, OS.WriteFile. (A call the system answers is known by
+	# the name it's called by, OS.ReadFile, whichever of the system's own modules does it here.)
+	[CalleeName: ref CallStmt c; : str]
+		int place: (Builtins.Find: c.callee);
+		if place >= 0 return ((Words.Text: Builtins.all:place.name) '');
+		if c.resolved exists
+			when c.resolved
+				is MethodSymbol m
+					return ((Words.Text: m.decl.owner.name) '.' (Words.Text: m.decl.name));
+				;;
+				is BuiltinCallee b
+					return ((Words.Text: b.name) '');
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: ((Words.Text: c.callee) '')]
+
+	# The answers that say a method failed, in a sentence: an answer below 0, an answer of false (as it reads
+	# aloud: "an answer of 0 or less", not "an answer atmost 0").
+	[FailingAnswer: ref FailTest fails; : str]
+		str words: (Strings.Trim: (Words.Text: fails.words));
+		if fails.op is BinaryOp.EQUAL return ('an answer of ' words);
+		int space: 0;
+		while space < words.len and words:space is not ' '
+			space++;
+		;;
+		if space is 0 or space >= words.len return ('an answer ' words);
+		str value: (Strings.Trim: addr words + space + 1);
+		bln one: true;
+		while int i: 0; i < value.len; i++;
+			if value:i is ' '
+				one is false;
+			;;
+		;;
+		if one and fails.op is BinaryOp.LESS_EQUAL return ('an answer of ' value ' or less');
+		if one and fails.op is BinaryOp.GREATER_EQUAL return ('an answer of ' value ' or more');
+	[end: ('an answer ' words)]
+
+	# ---------------------------------------------------------------- an answer of another type
+
+	# the type of what a call answers, for the callees that answer a number; 0 for another
+	[AnswerType: ref CallStmt c; : ptr<PhiType>]
+		if c.resolved is empty return 0;
+		when c.resolved
+			is MethodSymbol method_
+				if method_.decl.result is empty and method_.decl.declared_result is empty return 0;
+				ref MethodSymbol m: method_ as ref;
+				return (Results.Of: m);
+			;;
+			is PointerCall p
+				return p.signature.result;
+			;;
+			is BuiltinCallee b
+				if Builtins.all:(b.place).gives is BuiltinGives.NOTHING return 0;
+				return (Results.OfBuiltin: b);
+			;;
+			is RawBlockDecl raw
+				return Types.int_;
+			;;
+			is SysCallDecl s
+				return s.result_type;
+			;;
+			is OutsideFunctionDecl f
+				return f.result_type;
+			;;
+			else
+			;;
+		;;
+	[end: 0]
+
+	# a whole number answered into a whole-number target that doesn't hold every value of its type
+	[Converts: ref Expr target; ptr<PhiType> result: 0; : bln]
+		ptr<PhiType> type: (Binder.TypeOf: target);
+		if (type.IsError) or type is result return false;
+		if not (Ranges.WholeNumber: type) or not (Ranges.WholeNumber: result) return false;
+		Range given;
+		Range holds;
+		call Ranges.WholeRange: result given;
+		call Ranges.WholeRange: type holds;
+	[end: not (given.Within: holds)]
+
+	# call x is Name: args; where the answer is a whole number of a type x doesn't hold all of: it goes in as
+	# x is (Name: args); would (refused when building if x is narrower, checked as it runs if only the sign
+	# could change it). A method's or a built-in's call becomes that assignment; another callee's (an asm
+	# block, a sys call, C's) only has the narrower one refused.
+	[AnswerConverted: ref CallStmt c; ref Stmt now; : bln]
+		if c.result_target is empty return false;
+		ptr<PhiType> result: (AnswerType: c);
+		if result is 0 return false;
+		ref Expr target: c.result_target;
+		if not (Converts: target result) return false;
+		ref CallExpr value: new CallExpr;
+		value.callee is c.callee;
+		value.callee_start is c.callee_start;
+		value.callee_stop is c.callee_stop;
+		value.callee_target is c.callee_target;
+		value.resolved is c.resolved;
+		value.head.type is result;
+		value.head.start is c.head.start;
+		value.head.stop is c.head.stop;
+		while each a in c.arguments.list
+			value.arguments.list++ a;
+		;;
+		ref Expr converted: value;
+		call Ranges.ConvertChecked: converted (Binder.TypeOf: target) ('\'' (Wording.Describe: target) '\'');
+		bln own: false;
+		when c.resolved
+			is MethodSymbol m
+				own is true;
+			;;
+			is BuiltinCallee b
+				own is true;
+			;;
+			else
+			;;
+		;;
+		if not own return false;
+		call Making.Assign: target AssignOp.SET converted c.head.start c.head.stop now;
+	[end: true]
+}

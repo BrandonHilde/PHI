@@ -34,10 +34,12 @@ enum.Ownership
 	BORROWED                    # a struct parameter: the caller's object, for the length of the call
 }
 
-# A value known when the program is built, which goes in its data: a number, or a text.
+# A value known when the program is built, which goes in its data: a number (one with a point as an f64's
+# bits), or a text.
 struct.StaticValue
 {
 	i64 number;
+	bln is_float;
 	bln is_text;
 	Word text;
 }
@@ -281,6 +283,7 @@ struct.MethodSymbol has Callee
 	# For one that returns a str: the bytes its result can take, with the zero. The caller gives it a
 	# buffer this big to copy the result into.
 	int result_capacity;
+	bln measuring;                  # it's being worked out (one that returns its own result gets a default)
 	ptr<PhiType> return_type;
 
 	# Its [end: value] has been bound, so return_type is known. A call can be bound before the method it
@@ -291,6 +294,11 @@ struct.MethodSymbol has Callee
 	bln is_hook;
 	bln is_interrupt_handler;
 	bln is_outside;                 # its code is elsewhere: in a compiled library, or one the final build compiles
+	bln in_question;                # what Checks knows of it: one of those that may be left out,
+	bln is_used;                    # used by one that isn't, or by one that's used,
+	bln is_left;                    # left out,
+	bln is_held;                    # only ever called with a lock held,
+	int body_place;                 # and its code's place in Checks.bodies and 1
 	ref Diagnostic wrong[];         # for one of a struct made from a template: what's wrong in it, said only if anything uses it
 
 	[CalleeName: : Word]

@@ -11,6 +11,7 @@
 #   treedump FILE.phi fold    each expression's value, if it's known when it's built, for types given in turn
 use words;
 use program;
+use runtime;
 use semantics.builtins;
 use source;
 use syntax.tree;
@@ -57,6 +58,8 @@ phi.TreeDump:Program
 		;;
 		library is (Paths.Join: source 'lib/phi');
 		vendor is (Paths.Join: source 'vendor');
+		str runtime: (Paths.Join: source 'lib');
+		Runtime.folder is (Words.Of: runtime);
 	[end]
 
 	[Main]
@@ -222,6 +225,7 @@ phi.TreeDump:Program
 	[Tree: ptr<u8> path: 0; Dump tree;]
 		call tree.out_.Clear;
 		tree.depth is 0;
+		tree.bound is false;
 		ref SourceFile file: new SourceFile;
 		if not (file.Load: path)
 			throw 'can\'t read ' path;
@@ -248,6 +252,17 @@ phi.TreeDump:Program
 				if (Declaring.Program: program Binding.user_program Binding.protected_mode)
 					call BoundDump.Names: tree;
 				;;
+			;;
+			elif (Strings.Same: stage 'all')
+				if (Declaring.Program: program Binding.user_program Binding.protected_mode)
+					call Binding.Bodies: program;
+				;;
+				if (bag.HasErrors)
+					call tree.Said: bag;            # (what's said is all there is to compare)
+					return;
+				;;
+				tree.bound is true;
+				call BoundDump.Units: tree;
 			;;
 			call BoundDump.Structs: tree;
 		;;

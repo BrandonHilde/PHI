@@ -1,0 +1,221 @@
+# A struct C gives back by value is written into a variable (call place is Lib.F: ...;). Where a statement
+# uses such a call as a value ((Ray.Fade: red 0.5) given to another function, a field of what one gives, a
+# variable declared from one) the call is made first, into a variable of the binder's own, which the statement
+# then names (StructCallsFirst in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.systems;
+use semantics.lookup;
+use semantics.making;
+use semantics.statements;
+
+phi.OutsideFirst:Library
+{
+	# the calls of a statement that go first, put before it
+	[Before: Stmts body; int i: 0; ref Scope scope;]
+		new Stmts first;
+		ref Stmt now: body.list:i;
+		when now
+			is CallStmt c
+				call LiftAll: c.arguments scope first;
+			;;
+			is VarDecl v
+				ref OutsideFunctionDecl f;
+				bln whole: false;
+				if v.values.list.len is 1 and v.then is empty
+					if (Gives: v.values.list:0 f)
+						whole is (v.type.name is f.result.name);
+					;;
+				;;
+				if not whole
+					call LiftAll: v.values scope first;
+				;;
+				else
+					# Color half: (Ray.Fade: red 0.5);  is the variable, then the call into it
+					ref Expr target;
+					call Making.Name: v.name v.name_start v.name_stop target;
+					call Into: target v.values.list:0 scope first v.then;
+					v.values.list.len is 0;
+				;;
+			;;
+			is AssignStmt a
+				ref OutsideFunctionDecl f;
+				bln whole: false;
+				if a.op is AssignOp.SET and not a.has_values
+					whole is (Gives: a.value f);
+				;;
+				if whole
+					ref Stmt made_;
+					call Into: a.target a.value scope first made_;
+					body.list:i is made_;
+				;;
+				else
+					call Lift: a.value scope first;
+					call LiftAll: a.values scope first;
+				;;
+			;;
+			is LogStmt l
+				call LiftAll: l.values scope first;
+			;;
+			is ReturnStmt r
+				if r.value exists
+					call Lift: r.value scope first;
+				;;
+			;;
+			is IfStmt test
+				call Lift: test.condition scope first;
+			;;
+			else
+			;;
+		;;
+		int at_: i;
+		while each s in first.list
+			call body.Insert: at_ s;
+			at_++;
+		;;
+	[end]
+
+	# a call of an outside function that gives a struct by value
+	[Gives: ref Expr e; ref OutsideFunctionDecl f; : bln]
+		if e is CallExpr c
+			if c.callee_target exists return false;
+			return (IsOne: c.callee f);
+		;;
+	[end: false]
+
+	[IsOne: Word name: Word.NONE; ref OutsideFunctionDecl f; : bln]
+		int at_: (Systems.functions.Get: name);
+		if at_ is 0 return false;
+		f is Binder.syntax_.outside_functions:(at_ - 1);
+		if f.result is empty return false;
+		if f.struct_result is not 0 return true;            # (once it's lowered)
+		if f.result_type is 0 return false;
+	[end: (f.result_type.IsStruct)]
+
+	# call place is Lib.F: ...;
+	[Into: ref Expr target; ref Expr e; ref Scope scope; Stmts first; ref Stmt made_;]
+		if e is CallExpr c
+			call LiftAll: c.arguments scope first;
+			ref CallStmt one: new CallStmt;
+			one.result_target is target;
+			one.callee is c.callee;
+			one.callee_start is c.callee_start;
+			one.callee_stop is c.callee_stop;
+			one.head.start is c.head.start;
+			one.head.stop is c.head.stop;
+			while each a in c.arguments.list
+				one.arguments.list++ a;
+			;;
+			made_ is one;
+		;;
+	[end]
+
+	[LiftAll: Exprs values; ref Scope scope; Stmts first;]
+		while int i: 0; i < values.list.len; i++;
+			call Lift: values.list:i scope first;
+		;;
+	[end]
+
+	# A value with the calls in it made first. One that may not be worked out at all (the right of and / or) is
+	# left as it is.
+	[Lift: ref Expr e; ref Scope scope; Stmts first;]
+		if e is empty return;
+		ref OutsideFunctionDecl f;
+		when e
+			is ThrowsExpr t
+			;;
+			is BinaryExpr b
+				if b.op is BinaryOp.AND or b.op is BinaryOp.OR return;
+				call Lift: b.left scope first;
+				call Lift: b.right scope first;
+			;;
+			is NameExpr n
+				# ((Ray.Vector2Zero) is the call, of a function that takes nothing)
+				if (Systems.functions.Get: n.name) is 0 return;
+				f is Binder.syntax_.outside_functions:((Systems.functions.Get: n.name) - 1);
+				ref Symbol symbol;
+				if f.parameters.len > 0 or (Lookup.Find: n.name scope symbol) return;
+				ref CallExpr made_: new CallExpr;
+				made_.callee is n.name;
+				made_.callee_start is n.head.start;
+				made_.callee_stop is n.head.stop;
+				made_.head.start is n.head.start;
+				made_.head.stop is n.head.stop;
+				e is made_;
+				call Lift: e scope first;
+			;;
+			is CallExpr c
+				call LiftAll: c.arguments scope first;
+				if c.callee_target exists
+					call Lift: c.callee_target scope first;
+				;;
+				if not (Gives: e f) return;
+				int start: c.head.start;
+				int stop: c.head.stop;
+				str before: ('given#' (Binder.file.Units: start) '#');
+				Word name: (Statements.NextName: before);
+				ref VarDecl decl;
+				call Making.Variable: f.result.name name start stop decl;
+				call Statements.Hidden: decl scope;
+				first.list++ decl;
+				ref Expr place;
+				call Making.Name: name start stop place;
+				ref Stmt call_;
+				call Into: place e scope first call_;
+				first.list++ call_;
+				ref Expr instead;
+				call Making.Name: name start stop instead;
+				e is instead;
+			;;
+			is IndexExpr i
+				call Lift: i.target scope first;
+				call Lift: i.index scope first;
+			;;
+			is MemberExpr m
+				call Lift: m.target scope first;
+			;;
+			is AddrExpr a
+				call Lift: a.operand scope first;
+			;;
+			is CastExpr c
+				call Lift: c.operand scope first;
+			;;
+			is PointerViewExpr v
+				call Lift: v.pointer scope first;
+				call Lift: v.count scope first;
+			;;
+			is SizeofExpr s
+				call Lift: s.operand scope first;
+			;;
+			is NewExpr n
+				call Lift: n.count scope first;
+			;;
+			is InExpr i
+				call Lift: i.port scope first;
+			;;
+			is AtomicExpr a
+				call Lift: a.target scope first;
+				call Lift: a.value scope first;
+				call Lift: a.expected scope first;
+			;;
+			is TextExpr t
+				call LiftAll: t.parts scope first;
+			;;
+			is HasExpr h
+				call Lift: h.collection scope first;
+				call Lift: h.value scope first;
+			;;
+			is IsTypeExpr t
+				call Lift: t.value scope first;
+			;;
+			is UnaryExpr u
+				call Lift: u.operand scope first;
+			;;
+			else
+			;;
+		;;
+	[end]
+}

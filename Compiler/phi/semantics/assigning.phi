@@ -1,0 +1,1207 @@
+# What goes into a variable, a field or an element: x is 5; x++ 2; s is a b c; list++ x; b is a; with
+# objects and whole arrays (BindAssign and what it calls in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use source;
+use user.strings;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.folding;
+use semantics.structs;
+use semantics.making;
+use semantics.wording;
+use semantics.places;
+use semantics.convert;
+use semantics.ranges;
+use semantics.arithmetic;
+use semantics.declare;
+use semantics.expressions;
+use semantics.members;
+use semantics.refs;
+use semantics.vecs;
+use semantics.tests;
+use semantics.statements;
+
+phi.Assigning:Library
+{
+	# the largest power a 64-bit or floating point number is raised to with ^^ (it's written out as that many
+	# multiplications)
+	const int MOST_POWER: 64;
+
+	[OpText: AssignOp op; : ptr<u8>]
+		when op
+			is AssignOp.ADD
+				return '++';
+			;;
+			is AssignOp.SUBTRACT
+				return '--';
+			;;
+			is AssignOp.MULTIPLY
+				return '**';
+			;;
+			is AssignOp.DIVIDE
+				return '//';
+			;;
+			is AssignOp.MODULO
+				return '%%';
+			;;
+			else
+			;;
+		;;
+	[end: '^^']
+
+	# the values on the right, however they were read
+	[ValuesOf: ref AssignStmt a; Exprs values;]
+		if not a.has_values
+			values.list++ a.value;
+			return;
+		;;
+		while each v in a.values.list
+			values.list++ v;
+		;;
+	[end]
+
+	# x is 5;  x++ 2;  and the rest: `now` is the statement it stands for
+	[Bind: ref AssignStmt a; ref Scope scope; ref Stmt now;]
+		call Expressions.Bind: a.target scope;
+		if not (Converting.IsEmpty: a.value)
+			call Refs.NoteSet: a.target;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: a.target);
+		bln sets: a.op is AssignOp.SET;
+
+		# parent is root as ref;  parent is empty;
+		bln of_ref: (Converting.IsRefCell: type);
+		if of_ref and sets and not a.bare
+			if (Refs.Assign: a scope now) return;
+		;;
+		if not of_ref and not (type.IsError)
+			bln refers: false;
+			if a.value is CastExpr c
+				refers is (c.target_type.name is Word.REF);
+			;;
+			if refers
+				str name: (Wording.Describe: a.target);
+				str why: ('a reference goes in a ref (ref Node name;), and \'' name '\' is ' (Binder.An: type));
+				if (type.HasFields)
+					ptr<u8> kept: 'a struct kept in place';
+					if (type.IsObject)
+						kept is 'an object of its own';
+					;;
+					why is '\'' name '\' is ' kept ', so it can\'t refer to another: a reference goes in a ref (ref ' (Types.Show: type) ' name;). To copy, leave \'as ref\' out';
+				;;
+				call WrongIn: a.value why;
+				return;
+			;;
+		;;
+
+		bln array: (type.IsArray);
+		if array and sets and not a.bare
+			call WholeArray: a scope now;
+			return;
+		;;
+		if type.filled or (IsGrowingArray: a.target)
+			call Append: a scope now;
+			return;
+		;;
+		ref Expr counted;
+		if (CountedArray: a.target counted)
+			call SetLength: a counted scope now;
+			return;
+		;;
+		bln to_text: (type.IsString);
+		bln several: a.has_values and a.values.list.len > 1;
+		if (type.IsVec) and several and sets
+			# v is 1.0 2.0 3.0 4.0;  a lane each
+			bln wrong_: false;
+			while int i: 0; i < a.values.list.len; i++;
+				call Expressions.Bind: a.values.list:i scope;
+				ptr<PhiType> lane: (Binder.TypeOf: a.values.list:i);
+				if (lane.IsError)
+					wrong_ is true;
+				;;
+			;;
+			if wrong_ return;
+			ref Expr made_;
+			call Vecs.Make: type a.values a.head.start a.head.stop ('\'' (Wording.Describe: a.target) '\'') made_;
+			a.value is made_;
+			a.has_values is false;
+			a.values.list.len is 0;
+			return;
+		;;
+		if several and (to_text or not a.value_is_whole) or to_text and a.op is AssignOp.ADD
+			call Build: a scope now;
+			return;
+		;;
+
+		Expressions.allow_object is (type.HasFields);
+		call Expressions.Bind: a.value scope;
+		if to_text
+			call Tests.ErrorMessage: a.value scope;         # text is err; is its message
+		;;
+		ptr<PhiType> given: (Binder.TypeOf: a.value);
+		if (type.IsError) or (given.IsError) return;
+
+		# objects (and whole structs) are copied, never shared
+		bln place: (Members.IsAssignable: a.target);
+		if (type.HasFields) and place
+			if not sets
+				call OnlyNumbers: a type;
+				return;
+			;;
+			ref ObjectAssignStmt copied;
+			if (Object: a.target a.value a.head.start a.head.stop scope copied)
+				now is copied;
+			;;
+			return;
+		;;
+		if not place
+			call WrongIn: a.target 'only variables, fields and array elements can be assigned';
+			return;
+		;;
+		if array
+			str name: (Wording.Describe: a.target);
+			if a.op is AssignOp.ADD
+				call WrongIn: a.target ('\'' name '\' always has ' type.length ' elements, so ++ can\'t add to it: declare it ' name '[atmost ' type.length '] to fill it as it goes, or ' name '[] to let it grow');
+				return;
+			;;
+			call WrongIn: a.target ('can\'t assign a whole array; set one element at a time, like ' name ':0 is 5;');
+			return;
+		;;
+		bln wide: (type.IsWide) or (type.IsFloat);
+		if a.op is AssignOp.POWER and wide
+			call Power: a type scope now;
+			return;
+		;;
+
+		ref Expr value: a.value;
+		if not sets
+			if not (type.IsNumeric) and not wide
+				call OnlyNumbers: a type;
+				return;
+			;;
+			if not (Compound: a type value scope) return;
+		;;
+		# a float or 64-bit number is written out as text the way s is '' v; does
+		elif to_text and ((given.IsFloat) or (given.IsWide))
+			ref StringBuildStmt build: new StringBuildStmt;
+			build.target is a.target;
+			build.head.start is a.head.start;
+			build.head.stop is a.head.stop;
+			build.parts.list++ value;
+			now is build;
+			return;
+		;;
+		else
+			if to_text
+				call LiteralFits: value a.target;
+			;;
+			str what: ('\'' (Wording.Describe: a.target) '\'');
+			call NotKept: value type what;
+			call Ranges.ConvertChecked: value type what;
+		;;
+		call Making.Assign: a.target AssignOp.SET value a.head.start a.head.stop now;
+	[end]
+
+	[OnlyNumbers: ref AssignStmt a; ptr<PhiType> type: 0;]
+		call Wrong: a.head.start a.head.stop ((OpText: a.op) ' only works on numbers, and \'' (Wording.Describe: a.target) '\' is a ' (Types.Show: type));
+	[end]
+
+	# ---------------------------------------------------------------- x++ 2 and its like
+
+	# x++ v: the sum that goes into x, in value's place; false when there's none
+	[Compound: ref AssignStmt a; ptr<PhiType> type: 0; ref Expr value; ref Scope scope; : bln]
+		ptr<PhiType> given: (Binder.TypeOf: value);
+		bln wide: (type.IsWide) or (type.IsFloat);
+		# (a 64-bit value added to a smaller variable: what doesn't fit is the variable's to say)
+		if wide
+			call Converting.Convert: value type 'the right side';
+		;;
+		elif (given.IsWide) and not (type.IsPointer)
+			call Converting.Convert: value type ('\'' (Wording.Describe: a.target) '\'');
+		;;
+		else
+			call Converting.Convert: value Types.int_ 'the right side';
+		;;
+		given is (Binder.TypeOf: value);
+		ref BinaryExpr combined: new BinaryExpr;
+		when a.op
+			is AssignOp.ADD
+				combined.op is BinaryOp.ADD;
+			;;
+			is AssignOp.SUBTRACT
+				combined.op is BinaryOp.SUBTRACT;
+			;;
+			is AssignOp.MULTIPLY
+				combined.op is BinaryOp.MULTIPLY;
+			;;
+			is AssignOp.DIVIDE
+				combined.op is BinaryOp.DIVIDE;
+			;;
+			is AssignOp.POWER
+				combined.op is BinaryOp.POWER;
+			;;
+			else
+				combined.op is BinaryOp.MODULO;
+			;;
+		;;
+		combined.left is a.target;
+		combined.right is value;
+		combined.head.start is a.head.start;
+		combined.head.stop is a.head.stop;
+		if (type.IsFloat)
+			combined.head.type is (Arithmetic.FloatType: type given);
+		;;
+		else
+			combined.head.type is (Arithmetic.ArithmeticType: type given);
+		;;
+		value is combined;
+		if wide or a.op is AssignOp.POWER return true;
+		if (Ranges.WholeNumber: type) and (Ranges.WholeNumber: given)
+			call Mixed: combined a type value scope;
+		;;
+	[end: true]
+
+	# x++ v (and --, **, //, %%) of a signed number and an unsigned one, by the rule x is x + v follows (C#'s,
+	# with what the compiler can see): as before where the signed one can't be below 0; worked out as the
+	# signed type where the unsigned one is below its top, and put back with a check; otherwise as an i64,
+	# which goes back into x only when it's seen to fit, and is an error when it isn't (as C# refuses
+	# uint x; x += i; for an int i).
+	[Mixed: ref BinaryExpr combined; ref AssignStmt a; ptr<PhiType> type: 0; ref Expr value; ref Scope scope;]
+		ref Expr left: combined.left;
+		ref Expr right: combined.right;
+		ptr<PhiType> wider: (Arithmetic.MixedSigns: combined 32 scope);
+		str name: (Wording.Describe: a.target);
+		if wider is 0
+			if left is combined.left and right is combined.right return;
+			# (the unsigned side made signed: the sum is signed, and back in x it's checked)
+			combined.head.type is (Arithmetic.ArithmeticType: (Binder.TypeOf: combined.left) (Binder.TypeOf: combined.right));
+			if combined.head.type is not type
+				call Ranges.ConvertChecked: value type ('\'' name '\'');
+			;;
+			return;
+		;;
+		call Ranges.Recast: combined.left wider;
+		call Ranges.Recast: combined.right wider;
+		combined.head.type is wider;
+		Range can;
+		Range holds;
+		call Ranges.Of: value can;
+		call Ranges.WholeRange: type holds;
+		if (can.Within: holds)
+			call Ranges.Recast: value type;
+			return;
+		;;
+		ptr<u8> its: (Binder.An: type);
+		ptr<u8> op: (OpText: a.op);
+		ptr<u8> plain: '%';
+		when a.op
+			is AssignOp.ADD
+				plain is '+';
+			;;
+			is AssignOp.SUBTRACT
+				plain is '-';
+			;;
+			is AssignOp.MULTIPLY
+				plain is '*';
+			;;
+			is AssignOp.DIVIDE
+				plain is '/';
+			;;
+			else
+			;;
+		;;
+		str never: 'below 0';
+		if (type.IsSigned)
+			never is 'past ' (Ranges.Show: holds.high);
+		;;
+		str fix: ('if it\'s never ' never ', have it in ' its ' (putting it in one is checked as it runs); `' (Wording.WrittenAs: right (Types.Show: type))
+			'` keeps its low bits, as 1.1 did; or keep \'' name '\' in an i64');
+		str added: (Wording.Written: right);
+		call Wrong: a.head.start a.head.stop ('\'' name '\' is ' its ' and ' added ' is ' (Binder.An: (Binder.TypeOf: right)) ': `' name op ' ' added '` works them out together as an i64, as `'
+			name ' is ' name ' ' plain ' ' (Wording.WrittenPart: right) '` does, and that may not go back into ' its '; ' fix);
+	[end]
+
+	# x^^ 3 for a 64-bit or a floating point number: x multiplied by itself that many times, written out, so
+	# the power is a number known when the program is built (a whole number of up to 32 bits takes any power:
+	# the generator has a loop for it).
+	[Power: ref AssignStmt a; ptr<PhiType> type: 0; ref Scope scope; ref Stmt now;]
+		call Expressions.Bind: a.value scope;
+		ptr<PhiType> given: (Binder.TypeOf: a.value);
+		if (given.IsError) return;
+		i64 power: 0;
+		bln known: (Folding.Evaluate: a.value addr power);
+		if not known or power < -MOST_POWER or power > MOST_POWER
+			call WrongIn: a.value ('\'' (Wording.Describe: a.target) '\' is ' (Binder.An: type) ', whose power is a whole number written here, from -' MOST_POWER ' to ' MOST_POWER
+				' (x^^ 3); for one worked out as the program runs, multiply in a loop');
+			return;
+		;;
+		# to the power 0 is 1; below 0 it's 1 over that many (and 0 in whole numbers, as an int's is)
+		ref Expr powered;
+		if power > 0
+			call Times: a type power as int powered;
+		;;
+		elif power is 0
+			call One: a.value type 1 powered;
+		;;
+		elif (type.IsFloat)
+			ref Expr one;
+			call One: a.value type 1 one;
+			ref Expr product;
+			call Times: a type 0 - (power as int) product;
+			call Making.Two: BinaryOp.DIVIDE one product a.head.start a.head.stop powered;
+			ptr<ExprHead> head: (powered.Head);
+			head.type is type;
+		;;
+		else
+			call One: a.value type 0 powered;
+		;;
+		call Making.Assign: a.target AssignOp.SET powered a.head.start a.head.stop now;
+	[end]
+
+	[One: ref Expr at_; ptr<PhiType> type: 0; int n: 0; ref Expr made_;]
+		ptr<ExprHead> where: (at_.Head);
+		call Making.Number: n where.start where.stop made_;
+		ptr<ExprHead> head: (made_.Head);
+		head.type is Types.int_;
+		call Converting.Convert: made_ type 'the power';
+	[end]
+
+	[Times: ref AssignStmt a; ptr<PhiType> type: 0; int count: 0; ref Expr product;]
+		product is a.target;
+		while int i: 1; i < count; i++;
+			ref Expr more;
+			call Making.Two: BinaryOp.MULTIPLY product a.target a.head.start a.head.stop more;
+			ptr<ExprHead> head: (more.Head);
+			head.type is type;
+			product is more;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what's kept
+
+	# A str method's result is a temporary in the caller's frame, gone after the statement that called it: a
+	# pointer that keeps it would point at whatever is written there next.
+	[NotKept: ref Expr value; ptr<PhiType> target: 0; ptr<u8> what: 0;]
+		ptr<PhiType> type: (Binder.TypeOf: value);
+		if not (target.IsPointer) or not (type.IsString) return;
+		ref CallExpr c;
+		if not (Members.CallIn: value c) return;
+		ptr<u8> name: (Words.Text: c.callee);
+		if c.resolved exists
+			if c.resolved is MethodSymbol m
+				name is (Words.Text: m.decl.name);
+			;;
+		;;
+		call WrongIn: value (name ' returns a str, which only lasts until the end of this statement, so ' what ' can\'t keep a pointer to it; store it in a str, or have ' name ' return a ptr<u8>');
+	[end]
+
+	# text that doesn't fit is an error when it runs; for a literal, it's known now
+	[LiteralFits: ref Expr value; ref Expr target;]
+		Word text: Word.NONE;
+		bln literal: false;
+		if value is StringExpr s
+			literal is true;
+			text is s.value;
+		;;
+		if not literal return;
+		ptr<PhiType> type: (Binder.TypeOf: target);
+		int holds: -1;
+		if (type.IsInlineText)
+			holds is type.room - 1;
+		;;
+		elif target is NameExpr n
+			if n.symbol exists
+				if n.symbol is VariableSymbol v
+					if not v.grows and not v.text_ref and v.capacity > 0
+						holds is v.capacity - 1;
+					;;
+				;;
+			;;
+		;;
+		int size: (Words.Size: text);
+		if holds < 0 or size <= holds return;
+		# (a character past ASCII is more than one byte, and room is in bytes)
+		ptr<u8> bytes: (Words.Text: text);
+		ptr<u8> counted: 'characters';
+		while int i: 0; i < size; i++;
+			if bytes:i > 127
+				counted is 'bytes';
+				break;
+			;;
+		;;
+		call WrongIn: value ('this text is ' size ' ' counted ', and \'' (Wording.Describe: target) '\' holds ' holds '; give it more room, or use Cut.Into (use user.cut) if losing the rest is meant');
+	[end]
+
+	# ---------------------------------------------------------------- objects
+
+	# x is value, where x is an object or a struct: the values are copied (never the address), a call's new
+	# object is handed over, and empty frees an owned object. False when it can't be.
+	[Object: ref Expr target; ref Expr value; int start: 0; int stop: 0; ref Scope scope; ref ObjectAssignStmt made_; : bln]
+		ptr<PhiType> to: (Binder.TypeOf: target);
+		ptr<PhiType> given: (Binder.TypeOf: value);
+		ref StructSymbol of: to.struct_;
+		bln owned: (Converting.IsOwnedPlace: target);
+		str name: (Wording.Describe: target);
+		ptr<u8> its: (Words.Text: of.name);
+		ObjectAssignKind kind: ObjectAssignKind.COPY;
+		if (Converting.IsObjectCall: value)
+			kind is ObjectAssignKind.MOVE;
+		;;
+		bln points: false;
+		if (given.IsPointer)
+			points is (given.pointee.struct_ is of);
+		;;
+		bln same: false;
+		if (given.HasFields)
+			same is (given.struct_ is of);
+		;;
+
+		if (Converting.IsEmpty: value)
+			if not owned
+				call WrongIn: value ('only a new variable or new field can be emptied, and \'' name '\' isn\'t one');
+				return false;
+			;;
+			kind is ObjectAssignKind.CLEAR;
+		;;
+		elif points
+			call WrongIn: value ('this is a pointer; to copy what it points at, write ' (Wording.Describe: value) ':0');
+			return false;
+		;;
+		elif of.is_interface and not owned
+			call WrongIn: target ('\'' name '\' borrows its ' its ', which can\'t be replaced; only a new variable, field or element gets another');
+			return false;
+		;;
+		elif of.is_interface and not same
+			# a struct's object, into an interface it has
+			str why: (Converting.InterfaceError: value of);
+			if why.len > 0
+				call WrongIn: value why;
+				return false;
+			;;
+		;;
+		else
+			bln fits: (given.HasFields);
+			if fits
+				fits is (Converting.RefFits: given.struct_ of);
+			;;
+			if not fits
+				call NotThat: target value of name;
+				return false;
+			;;
+		;;
+
+		if kind is ObjectAssignKind.COPY and not (Converting.IsPlace: value)
+			call WrongIn: value ('can\'t copy a ' its ' from this; use a variable, field or element');
+			return false;
+		;;
+		if (Binder.Is16: scope)
+			call Wrong: start stop 'copying a whole struct needs 32-bit code (a Kernel or a Program); set its fields one at a time';
+			return false;
+		;;
+		# whatever may allocate or free needs the heap
+		bln heap: owned or kind is not ObjectAssignKind.COPY;
+		if not heap
+			heap is (of.OwnsObjects);
+		;;
+		if heap
+			if not (Members.NeedsHeap: start stop scope ('copying a ' its)) return false;
+		;;
+		made_ is new ObjectAssignStmt;
+		made_.target is target;
+		made_.value is value;
+		made_.kind is kind;
+		made_.of is of;
+		made_.target_owned is owned;
+		made_.head.start is start;
+		made_.head.stop is stop;
+	[end: true]
+
+	# what's given isn't of the struct the place holds
+	[NotThat: ref Expr target; ref Expr value; ref StructSymbol of; ptr<u8> name: 0;]
+		ptr<PhiType> given: (Binder.TypeOf: value);
+		ptr<u8> its: (Types.RefWritten: of.name);
+		# (a ref given what a call made: a new object that nothing would own)
+		ref StructSymbol to;
+		if (Types.IsRefName: of.name) and (given.IsObject) and (Converting.RefersTo: (Binder.TypeOf: target) to)
+			if to is given.struct_ and (Places.HasCall: value false)
+				ptr<u8> made_: (Words.Text: given.struct_.name);
+				str written: (Wording.SourceText: value);
+				bln in_parens: false;
+				if value is NameExpr n
+					in_parens is n.in_parens;
+				;;
+				if in_parens
+					written is '(' (Wording.SourceText: value) ')';
+				;;
+				call WrongIn: value ('\'' name '\' is a ' its ', which refers to a ' made_ ' something else owns, and this call gives a new one that nothing would: store it first (new ' made_ ' kept: '
+					written ';) and refer to that (' name ' is kept as ref;)');
+				return;
+			;;
+		;;
+		call WrongIn: value ('\'' name '\' is a ' its ', so it can only be given another ' its ', not a ' (Types.Show: given));
+	[end]
+
+	# dest takes source;  both must be places that own their object
+	[Takes: ref TakesStmt t; ref Scope scope;]
+		call Expressions.Bind: t.target scope;
+		call Expressions.Bind: t.source scope;
+		ptr<PhiType> to: (Binder.TypeOf: t.target);
+		ptr<PhiType> from: (Binder.TypeOf: t.source);
+		if (to.IsError) or (from.IsError) return;
+		if not (Owns: t.target) return;
+		if not (Owns: t.source) return;
+		if to.struct_ is not from.struct_
+			bln has_: to.struct_.is_interface;
+			if has_
+				has_ is (Structs.HasInterface: from.struct_ to.struct_);
+			;;
+			if not has_
+				call WrongIn: t.source ('\'' (Wording.Describe: t.target) '\' holds a ' (Types.Show: to) ', but \'' (Wording.Describe: t.source) '\' is a ' (Types.Show: from));
+				return;
+			;;
+		;;
+
+		# a.next takes a would make a own itself; nodes:a.left takes nodes:b would when a is b, which is found
+		# when it runs
+		new Steps inner;
+		new Steps outer;
+		if (Places.Of: t.target inner) and (Places.Of: t.source outer)
+			if inner.list.len > outer.list.len
+				Likeness same: (Places.SameStart: inner outer);
+				if same is Likeness.ALIKE
+					call Wrong: t.head.start t.head.stop ('\'' (Places.Text: t.target) '\' is inside \'' (Places.Text: t.source) '\', so it can\'t take it (it would own itself)');
+					return;
+				;;
+				if same is Likeness.PERHAPS and not (Places.HasCall: t.target false) and not (Places.HasCall: t.source false)
+					ref Expr part: t.target;
+					call Outer: part outer.list.len;
+					t.inside is part;
+				;;
+			;;
+		;;
+		t.of is to.struct_;
+		ref MethodSymbol releaser;
+		bln there: (Members.Heap: 'Heap.Free' t.head.start t.head.stop scope 'takes' releaser);
+	[end]
+
+	# the part of a place that's so many steps long
+	[Outer: ref Expr part; int steps: 0;]
+		while true
+			new Steps its;
+			if not (Places.Of: part its) return;
+			if its.list.len <= steps return;
+			ref Expr next;
+			when part
+				is IndexExpr i
+					next is i.target;
+				;;
+				is MemberExpr m
+					next is m.target;
+				;;
+				else
+					return;
+				;;
+			;;
+			part is next;
+		;;
+	[end]
+
+	# whether a side of takes owns its object; false after saying what it is
+	[Owns: ref Expr side; : bln]
+		if (Converting.IsOwnedPlace: side) return true;
+		ptr<PhiType> type: (Binder.TypeOf: side);
+		ptr<u8> its: (Types.Show: type);
+		str why: ('a ' its ', not an object');
+		if (type.IsStruct)
+			why is 'a ' its ' stored in place, not a new object';
+		;;
+		elif (type.IsObject)
+			why is 'not a variable or field that owns its object';
+		;;
+		if side is NameExpr n
+			if n.symbol exists
+				if n.symbol is VariableSymbol v
+					if v.ownership is Ownership.BORROWED
+						why is 'a parameter, which borrows its object';
+					;;
+					elif v.ownership is Ownership.AT_
+						why is 'a view of memory at an address';
+					;;
+				;;
+			;;
+		;;
+		call WrongIn: side ('takes works between new variables and new fields; \'' (Wording.Describe: side) '\' is ' why);
+	[end: false]
+
+	# ---------------------------------------------------------------- arrays
+
+	# a variable that's an array without a size, or a struct's array field without one: it grows
+	[IsGrowingArray: ref Expr e; : bln]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				when n.symbol
+					is VariableSymbol v
+						return v.growing_array;
+					;;
+					is FieldPathSymbol f
+						return type.open;
+					;;
+					is PathSymbol p
+						return type.open;
+					;;
+					is SelfFieldSymbol s
+						return type.open;
+					;;
+					else
+					;;
+				;;
+			;;
+			is MemberExpr m
+				return (type.open and m.call_ is empty);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# the [atmost N] array, or the one that grows, whose count this .len reads
+	[CountedArray: ref Expr e; ref Expr found; : bln]
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				if n.symbol is LengthSymbol l
+					if l.filled exists
+						found is l.filled;
+						return true;
+					;;
+					if l.max return false;
+					if l.view exists
+						found is l.view;
+						return true;
+					;;
+					if l.open_ is empty return false;
+					if not l.open_.growing_array return false;
+					ref NameExpr made_: new NameExpr;
+					made_.name is l.open_.name;
+					made_.head.start is n.head.start;
+					made_.head.stop is n.head.stop;
+					made_.head.type is l.open_.type;
+					made_.symbol is l.open_;
+					found is made_;
+					return true;
+				;;
+			;;
+			is MemberExpr m
+				if not m.filled_length return false;
+				found is m.target;
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# b is a; with both arrays: the same kind of element, and room for it: a fixed array takes one of the same
+	# length, an atmost one any that can't hold more than it can.
+	[WholeArray: ref AssignStmt a; ref Scope scope; ref Stmt now;]
+		str name: (Wording.Describe: a.target);
+		if a.has_values and a.values.list.len > 1
+			call WrongIn: a.values.list:1 ('\'' name '\' takes a whole array, or one element at a time (' name ':0 is ...)');
+			return;
+		;;
+		call Expressions.Bind: a.value scope;
+		ptr<PhiType> to: (Binder.TypeOf: a.target);
+		ptr<PhiType> from: (Binder.TypeOf: a.value);
+		if (to.IsError) or (from.IsError) return;
+		if not (Members.IsAssignable: a.target)
+			call WrongIn: a.target 'only variables, fields and array elements can be assigned';
+			return;
+		;;
+		if not (ArrayFits: a) return;
+		if (to.IsObjectArray)
+			bln there: (Members.NeedsHeap: a.head.start a.head.stop scope 'copying objects');
+		;;
+		ref ArrayAssignStmt copied: new ArrayAssignStmt;
+		copied.target is a.target;
+		copied.source is a.value;
+		copied.head.start is a.head.start;
+		copied.head.stop is a.head.stop;
+		# one inside the other, or the same one (as far as can be told here): tree.kids:0.kids is tree.kids
+		new Steps first;
+		new Steps second;
+		if (Places.Of: a.target first) and (Places.Of: a.value second)
+			copied.overlaps is ((Places.SameStart: first second) is not Likeness.APART);
+		;;
+		now is copied;
+	[end]
+
+	# whether the left can hold the right: the same kind of element, and lengths that fit
+	[ArrayFits: ref AssignStmt a; : bln]
+		ptr<PhiType> to: (Binder.TypeOf: a.target);
+		ptr<PhiType> from: (Binder.TypeOf: a.value);
+		str name: (Wording.Describe: a.target);
+		str given: (Wording.Describe: a.value);
+		if not (from.IsArray)
+			call WrongIn: a.value ('\'' name '\' is an array, so it takes another whole array, and this is ' (Binder.An: from) '; for one element, write ' name ':0 is ...');
+			return false;
+		;;
+		ptr<PhiType> one: (Types.Element: to);
+		ptr<PhiType> two: (Types.Element: from);
+		if one is not two
+			call Wrong: a.head.start a.head.stop ('\'' name '\' holds ' (Binder.An: one) ' and \'' given '\' ' (Binder.An: two) '; they have to hold the same kind');
+			return false;
+		;;
+		if to.open or from.open return true;
+		if not to.filled and (from.filled or to.length is not from.length)
+			str why: ('\'' name '\' has ' to.length ' elements and \'' given '\' ' from.length '; a whole array is copied into one of the same length (or an atmost one with room)');
+			if from.filled
+				why is '\'' name '\' always has ' to.length ' elements, and \'' given '\' has as many as were added; make it [atmost ' to.length '] to take that';
+			;;
+			call Wrong: a.head.start a.head.stop why;
+			return false;
+		;;
+		if to.filled and from.length > to.length
+			call Wrong: a.head.start a.head.stop ('\'' given '\' can hold ' from.length ', more than \'' name '\' has room for (' to.length ')');
+			return false;
+		;;
+	[end: true]
+
+	# list.len is n; keeps the first n elements (it can only shrink)
+	[SetLength: ref AssignStmt a; ref Expr array; ref Scope scope; ref Stmt now;]
+		call Expressions.Bind: a.value scope;
+		ptr<PhiType> given: (Binder.TypeOf: a.value);
+		if (given.IsError) return;
+		if a.op is not AssignOp.SET and a.op is not AssignOp.SUBTRACT
+			call Wrong: a.head.start a.head.stop ('\'' (Wording.Describe: a.target) '\' can only be made smaller, with is or --; add elements with ' (Wording.Describe: array) '++ value;');
+			return;
+		;;
+		ref Expr value: a.value;
+		call Converting.Convert: value Types.int_ 'the new length';
+		if a.op is AssignOp.SUBTRACT
+			ref Expr less;
+			call Making.Two: BinaryOp.SUBTRACT a.target value a.head.start a.head.stop less;
+			ptr<ExprHead> head: (less.Head);
+			head.type is Types.int_;
+			value is less;
+		;;
+		ref SetLengthStmt shorter: new SetLengthStmt;
+		shorter.array is array;
+		shorter.value is value;
+		shorter.head.start is a.head.start;
+		shorter.head.stop is a.head.stop;
+		now is shorter;
+	[end]
+
+	# list++ a b; adds each value at the end; list++; adds one element of zeros
+	[Append: ref AssignStmt a; ref Scope scope; ref Stmt now;]
+		str name: (Wording.Describe: a.target);
+		if a.op is not AssignOp.ADD
+			call Wrong: a.head.start a.head.stop ('\'' name '\' is filled as it goes: add to its end with ' name '++ value; set one that\'s in it with ' name ':i is value;');
+			return;
+		;;
+		new Exprs values;
+		call ValuesOf: a values;
+		if not a.bare
+			if (AppendArrays: a values scope now) return;
+		;;
+		ref AppendStmt added: new AppendStmt;
+		added.target is a.target;
+		added.head.start is a.head.start;
+		added.head.stop is a.head.stop;
+		ptr<PhiType> type: (Binder.TypeOf: a.target);
+		if (type.IsObjectArray) or (IsGrowingArray: a.target)
+			call Statements.HeapFor: a.head.start a.head.stop scope ('adding to \'' name '\'');
+		;;
+		now is added;
+		if a.bare return;
+
+		ptr<PhiType> element: (Types.Element: type);
+		if (element.IsObject)
+			while int i: 0; i < values.list.len; i++;
+				call AppendObject: values.list:i element name added scope;
+			;;
+			return;
+		;;
+		if (element.IsStruct)
+			# list++ a b; adds copies of a and b, byte for byte
+			while int i: 0; i < values.list.len; i++;
+				call Expressions.Bind: values.list:i scope;
+				ptr<PhiType> given: (Binder.TypeOf: values.list:i);
+				if (given.IsError) continue;
+				bln fits: (given.HasFields) and (Converting.IsPlace: values.list:i);
+				if fits
+					fits is (Converting.RefFits: given.struct_ element.struct_);
+				;;
+				if fits
+					added.values.list++ values.list:i;
+					continue;
+				;;
+				ptr<u8> its: (Words.Text: element.struct_.name);
+				call WrongIn: values.list:i ('\'' name '\' holds ' its 's, so it takes a copy of another ' its ' (a variable, field or element), not ' (Binder.An: given));
+			;;
+			return;
+		;;
+		if (element.IsString)
+			# names++ 'Ann' 'Bob'; adds each as text (numbers written out)
+			while int i: 0; i < values.list.len; i++;
+				call Expressions.Bind: values.list:i scope;
+				ptr<PhiType> given: (Binder.TypeOf: values.list:i);
+				if (given.IsError) continue;
+				call Converting.KeepTextPointer: values.list:i;
+				given is (Binder.TypeOf: values.list:i);
+				if (given.IsNumeric) or (given.IsString) or (given.IsTextPointer)
+					added.values.list++ values.list:i;
+					continue;
+				;;
+				call WrongIn: values.list:i ('\'' name '\' holds text, so it takes text or a number, not ' (Binder.An: given));
+			;;
+			return;
+		;;
+		if not (element.IsNumeric) and not (element.IsMethod) and not (element.IsWide) and not (element.IsFloat)
+			call WrongIn: a.value ('a ' (Types.Show: element) ' is added with ' name '++; on its own (an element of zeros), then set its fields through ' name ':(' name '.len - 1)');
+			now is a;
+			return;
+		;;
+		while int i: 0; i < values.list.len; i++;
+			call Expressions.Bind: values.list:i scope;
+			ptr<PhiType> given: (Binder.TypeOf: values.list:i);
+			if (given.IsError) continue;
+			call Ranges.ConvertChecked: values.list:i element ('an element of \'' name '\'');
+			added.values.list++ values.list:i;
+		;;
+	[end]
+
+	# list++ a b; adds copies of a and b; list++ (Make: 1); takes the call's new object
+	[AppendObject: ref Expr value; ptr<PhiType> element: 0; ptr<u8> name: 0; ref AppendStmt added; ref Scope scope;]
+		Expressions.allow_object is true;
+		call Expressions.Bind: value scope;
+		ptr<PhiType> given: (Binder.TypeOf: value);
+		if (given.IsError) return;
+		ref StructSymbol of: element.struct_;
+		ptr<u8> its: (Words.Text: of.name);
+		bln same: false;
+		if (given.HasFields)
+			same is (given.struct_ is of);
+		;;
+		if of.is_interface and not same
+			str why: (Converting.InterfaceError: value of);
+			if why.len > 0
+				call WrongIn: value why;
+				return;
+			;;
+		;;
+		elif not same
+			call WrongIn: value ('\'' name '\' holds ' its ' objects, so it takes another ' its ' (a copy of a variable, field or element, or a call\'s new one), not ' (Binder.An: given));
+			return;
+		;;
+		if not (Converting.IsPlace: value) and not (Converting.IsObjectCall: value)
+			call WrongIn: value ('\'' name '\' takes a copy of a ' its ' from a variable, field or element, or a call\'s new one');
+			return;
+		;;
+		added.values.list++ value;
+	[end]
+
+	# list++ other; adds every element of another array (or of itself), as list++ would add each one, in the
+	# order the values are written: list++ 1 other 2; adds 1, other's elements, then 2. How many each array
+	# has is read before anything is added, as what ++ adds always is, so list++ list; doubles it. Written as
+	# the statements it stands for, which every compiler then builds as it builds those: in a block of its
+	# own, each array's count kept first, then a loop for each. False when no value is a whole array.
+	[AppendArrays: ref AssignStmt a; Exprs values; ref Scope scope; ref Stmt now; : bln]
+		# (only a variable, field or element can be a whole array: anything else is one element)
+		Word counts[];                                  # for each value: the variable its count is kept in, or NONE
+		int arrays: 0;
+		int start: a.head.start;
+		int stop: a.head.stop;
+		str at_: (Binder.file.Units: start);
+		while int i: 0; i < values.list.len; i++;
+			counts++ Word.NONE;
+			if not (Converting.IsPlace: values.list:i) or (Converting.IsCall: values.list:i) continue;
+			call Expressions.Bind: values.list:i scope;
+			ptr<PhiType> given: (Binder.TypeOf: values.list:i);
+			if not (given.IsArray) continue;
+			# (# is in no name a program can write)
+			str kept: ('count#' at_ '#' arrays);
+			counts:i is (Words.Of: kept);
+			arrays++;
+		;;
+		if arrays is 0 return false;
+
+		ptr<PhiType> to: (Binder.TypeOf: a.target);
+		ptr<PhiType> element: (Types.Element: to);
+		while int i: 0; i < values.list.len; i++;
+			if counts:i is Word.NONE continue;
+			ptr<PhiType> other: (Types.Element: (Binder.TypeOf: values.list:i));
+			bln same: other is element or (other.IsString) and (element.IsString);
+			if (other.IsStruct) and (element.IsStruct) or (other.HasFields) and (element.IsObject)
+				same is (other.struct_ is element.struct_);
+			;;
+			if not same
+				call WrongIn: values.list:i ('\'' (Wording.Describe: a.target) '\' holds ' (Binder.An: element) ' and \'' (Wording.Describe: values.list:i) '\' ' (Binder.An: other)
+					'; an array added whole has to hold the same kind');
+				return true;
+			;;
+		;;
+
+		ref IfStmt block: new IfStmt;
+		call Making.Truth: true start stop block.condition;
+		block.head.start is start;
+		block.head.stop is stop;
+		while int i: 0; i < values.list.len; i++;
+			if counts:i is Word.NONE continue;
+			ref VarDecl kept;
+			call Making.Variable: Word.U32 counts:i start stop kept;
+			ref MemberExpr length;
+			call Making.Member: values.list:i Word.LEN length;
+			length.member_start is start;
+			length.member_stop is stop;
+			length.head.start is start;
+			length.head.stop is stop;
+			kept.values.list++ length;
+			block.then.list++ kept;
+		;;
+		new Exprs single;
+		while int i: 0; i < values.list.len; i++;
+			if counts:i is Word.NONE
+				single.list++ values.list:i;
+				continue;
+			;;
+			call AddSingles: a single block;
+			ref Expr count;
+			call Making.Name: counts:i start stop count;
+			if (CopiesBytes: a.target values.list:i)
+				# its elements are their bytes: one copy, after making room once
+				ref AppendArrayStmt bytes: new AppendArrayStmt;
+				bytes.target is a.target;
+				bytes.source is values.list:i;
+				bytes.count is count;
+				bytes.head.start is start;
+				bytes.head.stop is stop;
+				block.then.list++ bytes;
+				continue;
+			;;
+			ref WhileStmt loop;
+			call EachOf: a values.list:i counts:i at_ loop;
+			block.then.list++ loop;
+		;;
+		call AddSingles: a single block;
+
+		while int i: 0; i < block.then.list.len; i++;
+			ref VarDecl hidden;
+			ref Stmt one: block.then.list:i;
+			when one
+				is VarDecl v
+					hidden is v as ref;
+				;;
+				is WhileStmt w
+					hidden is w.init;
+				;;
+				else
+				;;
+			;;
+			if hidden exists
+				call Statements.Hidden: hidden scope;
+			;;
+		;;
+		now is block;
+		call Statements.One: now scope Statements.at_class_level;
+	[end: true]
+
+	# the values between two arrays, added as they'd be on their own
+	[AddSingles: ref AssignStmt a; Exprs single; ref IfStmt block;]
+		int count: single.list.len;
+		if count is 0 return;
+		ref AssignStmt one: new AssignStmt;
+		one.target is a.target;
+		one.op is AssignOp.ADD;
+		one.value is single.list:0;
+		one.value_is_whole is (count is 1);
+		one.head.start is a.head.start;
+		one.head.stop is a.head.stop;
+		if count > 1
+			one.has_values is true;
+			while each s in single.list
+				one.values.list++ s;
+			;;
+		;;
+		block.then.list++ one;
+		single.list.len is 0;
+	[end]
+
+	# while u32 k: 0; k < count; k++;  target++ source:k;  ;;
+	[EachOf: ref AssignStmt a; ref Expr source; Word count: Word.NONE; ptr<u8> at_: 0; ref WhileStmt loop;]
+		int start: a.head.start;
+		int stop: a.head.stop;
+		str counter: ('each#' at_ '#' (Words.Text: count));
+		Word k: (Words.Of: counter);
+		loop is new WhileStmt;
+		loop.head.start is start;
+		loop.head.stop is stop;
+		call Making.Variable: Word.U32 k start stop loop.init;
+		ref Expr zero;
+		call Making.Number: 0 start stop zero;
+		loop.init.values.list++ zero;
+		ref Expr left;
+		ref Expr right;
+		call Making.Name: k start stop left;
+		call Making.Name: count start stop right;
+		call Making.Two: BinaryOp.LESS left right start stop loop.condition;
+		ref AssignStmt step: new AssignStmt;
+		call Making.Name: k start stop step.target;
+		step.op is AssignOp.ADD;
+		call Making.Number: 1 start stop step.value;
+		step.bare is true;
+		step.head.start is start;
+		step.head.stop is stop;
+		loop.step is step;
+		ref Expr index;
+		call Making.Name: k start stop index;
+		ref Expr element;
+		call Making.Element: source index start stop element;
+		ref Stmt add;
+		call Making.Assign: a.target AssignOp.ADD element start stop add;
+		loop.body.list++ add;
+	[end]
+
+	# Whether list++ other; can copy other's elements as their bytes: numbers, pointers, method values and
+	# structs (which ++ copies byte for byte anyway), into an array that grows or an atmost one. Objects and
+	# text are added one at a time, each a copy of its own.
+	[CopiesBytes: ref Expr target; ref Expr source; : bln]
+		ptr<PhiType> to: (Binder.TypeOf: target);
+		ptr<PhiType> element: (Types.Element: to);
+		if not (element.IsNumeric) and not (element.IsWide) and not (element.IsFloat) and not (element.IsMethod) and not (element.IsStruct) return false;
+		if (Types.Element: (Binder.TypeOf: source)) is not element or (to.IsTextTable) return false;
+	[end: (IsGrowingArray: target) or to.filled and not to.open]
+
+	# ---------------------------------------------------------------- text
+
+	# s is a b c; or s++ a b; with s a str: each value written in as text, one after another
+	[Build: ref AssignStmt a; ref Scope scope; ref Stmt now;]
+		bln adds: a.op is AssignOp.ADD;
+		ref StringBuildStmt build: new StringBuildStmt;
+		call ValuesOf: a build.parts;
+		while int i: 0; i < build.parts.list.len; i++;
+			call Expressions.Bind: build.parts.list:i scope;
+			call Tests.ErrorMessage: build.parts.list:i scope;
+			call Converting.KeepTextPointer: build.parts.list:i;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: a.target);
+		if (type.IsError) return;
+		int count: build.parts.list.len;
+		str name: (Wording.Describe: a.target);
+		if not (type.IsString) or not (Members.IsAssignable: a.target)
+			int start: a.head.start;
+			int stop: a.head.stop;
+			if count > 1
+				ptr<ExprHead> second: (build.parts.list:1.Head);
+				start is second.start;
+				stop is second.stop;
+			;;
+			call Wrong: start stop ('\'' name '\' (' (Types.Show: type) ') takes one value; only a str can be built from several');
+			return;
+		;;
+		if a.bare
+			call Wrong: a.head.start a.head.stop ('\'' name '\' is a str: write what to add to its end, like ' name '++ \' more\';');
+			return;
+		;;
+		if not adds and count is 1
+			call LiteralFits: build.parts.list:0 a.target;
+		;;
+
+		build.target is a.target;
+		build.append is adds;
+		build.head.start is a.head.start;
+		build.head.stop is a.head.stop;
+		int kept: 0;
+		while int i: 0; i < count; i++;
+			ptr<PhiType> given: (Binder.TypeOf: build.parts.list:i);
+			if (given.IsError) continue;
+			call CheckPart: build.parts.list:i given;
+			build.parts.list:kept is build.parts.list:i;
+			kept++;
+		;;
+		build.parts.list.len is kept;
+		call ReadAsItWas: build;
+		now is build;
+	[end]
+
+	[CheckPart: ref Expr part; ptr<PhiType> given: 0;]
+		if (Tests.IsNamedBytes: part)
+			call WrongIn: part ('can\'t write a u8 array into a str; for the text in it (up to a zero byte), write addr ' (Wording.Describe: part));
+			return;
+		;;
+		if (given.IsNumeric) or (given.IsWide) or (given.IsFloat) or (given.IsString) return;
+		call WrongIn: part ('can\'t write a ' (Types.Show: given) ' into a str; write one element or field at a time');
+	[end]
+
+	# A str's values are read as they were before the statement: s++ s; doubles s, and s is 'x' s; puts an x in
+	# front. Values are written into the str one after another, so one that reads the str after the first has
+	# been written would read the new text. When a value names the str (or what it's in, or part of it), all
+	# of them are built into a text of their own first, as ('x' s) is, and that is stored. When only indexes
+	# that aren't numbers could make it the str (texts:i++ texts:j), that's decided as it runs.
+	#
+	# The first value is read before anything is written, so it only counts when it's added straight to the
+	# str's end (s++ s; reads s while it grows). A method called for a later value counts as naming the str
+	# when it could read it.
+	[ReadAsItWas: ref StringBuildStmt build;]
+		int count: build.parts.list.len;
+		if count is 0 or count is 1 and not build.append return;
+		new Steps target;
+		if not (Places.Of: build.target target) return;
+		bln aside: false;
+		new Exprs perhaps;
+
+		# a method called for a later value can read the str too, by a class variable or the caller's own name
+		# for it, unless the str is this method's own variable
+		bln reachable: true;
+		ref VariableSymbol root;
+		if (Places.Root: build.target root)
+			reachable is not root.is_local or root.is_parameter;
+		;;
+		while int i: 0; i < count; i++;
+			if i is 0
+				new Steps first;
+				if not build.append continue;
+				if not (Places.Of: build.parts.list:0 first) continue;
+			;;
+			if reachable
+				if (Places.HasCall: build.parts.list:i false)
+					aside is true;
+				;;
+			;;
+			new Exprs named;
+			call Places.In: build.parts.list:i named;
+			while each place in named.list
+				new Steps steps;
+				if not (Places.Of: place steps) continue;
+				Likeness same: (Places.SameStart: steps target);
+				if same is Likeness.APART continue;
+				if same is Likeness.PERHAPS and steps.list.len is target.list.len
+					if not (Places.HasCall: place false) and not (Places.HasCall: build.target false)
+						perhaps.list++ place;
+						continue;
+					;;
+				;;
+				aside is true;
+			;;
+		;;
+		if not aside
+			while each p in perhaps.list
+				build.aside_when.list++ p;
+			;;
+			return;
+		;;
+		ref TextExpr text: new TextExpr;
+		text.head.start is build.head.start;
+		text.head.stop is build.head.stop;
+		text.head.type is Types.str_;
+		while each p in build.parts.list
+			text.parts.list++ p;
+		;;
+		build.parts.list.len is 0;
+		build.parts.list++ text;
+	[end]
+}

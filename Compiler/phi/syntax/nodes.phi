@@ -139,7 +139,12 @@ struct.Nodes
 				call Add: e.code;
 			;;
 			is ThrowStmt t
-				call AddAll: t.values;
+				if t.text exists
+					call Add: t.text;
+				;;
+				else
+					call AddAll: t.values;
+				;;
 			;;
 			is OutStmt o
 				call Add: o.port;
@@ -197,6 +202,32 @@ struct.Nodes
 			;;
 			is ReturnStmt r
 				call Add: r.value;
+			;;
+			# (what the binder made)
+			is ObjectAssignStmt o
+				call Add: o.target;
+				call Add: o.value;
+			;;
+			is StringBuildStmt b
+				call Add: b.target;
+				call AddAll: b.parts;
+			;;
+			is AppendStmt a
+				call Add: a.target;
+				call AddAll: a.values;
+			;;
+			is SetLengthStmt l
+				call Add: l.array;
+				call Add: l.value;
+			;;
+			is ArrayAssignStmt a
+				call Add: a.target;
+				call Add: a.source;
+			;;
+			is AppendArrayStmt a
+				call Add: a.target;
+				call Add: a.source;
+				call Add: a.count;
 			;;
 			is BreakStmt b
 			;;
@@ -263,6 +294,14 @@ struct.Nodes
 			is ThrowsExpr t
 				ref Stmt guarded: t.guarded;
 				call AddStatement: guarded;
+				# (and what the binder put after it for a method whose answer can say it failed)
+				call AddBody: t.after;
+			;;
+			is CheckedNumberExpr c
+				call Add: c.operand;
+			;;
+			is VecExpr v
+				call AddAll: v.lanes;
 			;;
 			else
 			;;

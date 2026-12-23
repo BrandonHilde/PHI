@@ -56,6 +56,7 @@ phi.Systems:Library
 	new ByWord sys_calls;           # by name: the place in the program's list, and 1; and so on
 	new ByWord libraries;
 	new ByWord functions;           # Library.Function
+	bln has_outside_structs;        # one of them takes or gives a struct by value
 	new ByWord raw_blocks;
 	new ByWord x64_blocks;
 	new ByWord arm_blocks;
@@ -67,6 +68,7 @@ phi.Systems:Library
 		call sys_calls.Clear;
 		call libraries.Clear;
 		call functions.Clear;
+		has_outside_structs is false;
 		call raw_blocks.Clear;
 		call x64_blocks.Clear;
 		call arm_blocks.Clear;
@@ -458,6 +460,9 @@ phi.Systems:Library
 			if (f.result_type.IsStruct)
 				f.has_structs is true;
 			;;
+		;;
+		if f.has_structs
+			has_outside_structs is true;
 		;;
 		while int i: 0; i < f.parameters.len; i++;
 			if (f.declared_types:i.IsStruct) continue;

@@ -1,0 +1,1517 @@
+# Statements, one after another: what each means once its names and types are known, some written as others
+# (BindStatements, BindStatement and BindVarDecl in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use source;
+use user.strings;
+use syntax.tree;
+use syntax.nodes;
+use semantics.types;
+use semantics.symbols;
+use semantics.builtins;
+use semantics.state;
+use semantics.folding;
+use semantics.lookup;
+use semantics.making;
+use semantics.wording;
+use semantics.convert;
+use semantics.ranges;
+use semantics.expressions;
+use semantics.members;
+use semantics.refs;
+use semantics.vecs;
+use semantics.tests;
+use semantics.calls;
+use semantics.results;
+use semantics.guards;
+use semantics.declare;
+use semantics.assigning;
+use semantics.outside;
+
+phi.Statements:Library
+{
+	int loop_depth: 0;
+	int made_count: 0;              # the binder's own variables, so that each has a name of its own
+	bln at_class_level;             # whether the statement being bound is in a class's own code (for one the binder writes in its place)
+	Word chr_name: Word.CHR;
+
+	[Start]
+		loop_depth is 0;
+		made_count is 0;
+		at_class_level is false;
+	[end]
+
+	[Body: Stmts body; ref Scope scope; bln class_level: false;]
+		while int i: 0; i < body.list.len; i++;
+			if Systems.has_outside_structs
+				call OutsideFirst.Before: body i scope;     # (each bound in its turn, then the statement)
+			;;
+			call RefsFirst: body i scope;
+			ref Stmt now: body.list:i;
+			call One: now scope class_level;
+			body.list:i is now;
+			ref Stmt then;
+			if now is VarDecl v
+				if v.then exists
+					ref Stmt none;
+					then is v.then;
+					v.then is none;
+				;;
+			;;
+			if then exists
+				call body.Insert: i + 1 then;               # bound on the next round
+			;;
+		;;
+	[end]
+
+	# what a statement with refs in it needs done just before it, put there
+	[RefsFirst: Stmts body; int i: 0; ref Scope scope;]
+		ref Stmt now: body.list:i;
+		new Stmts first;
+		# free r;  with r a ref: the ref's own Free, and an error here if it says it couldn't
+		if now is FreeStmt f
+			ref FreeStmt one: f as ref;
+			if (Refs.Free: one scope first)
+				call body.Remove: i;
+			;;
+		;;
+		# call Adopt: child as ref root as ref;  a ref made for each, just before the call
+		elif now is CallStmt c
+			call Refs.ArgumentsFirst: c scope first;
+		;;
+		int at_: i;
+		while each s in first.list
+			call body.Insert: at_ s;
+			at_++;
+		;;
+		# if n is Number k, when n: n a ref to an interface: where its object is, asked once, just before
+		ref Stmt found;
+		ref Stmt here: body.list:i;
+		if (Refs.Tested: here scope found)
+			call body.Insert: i found;                      # (bound now, and the test on the next round)
+		;;
+	[end]
+
+	[Block: Stmts body; ref Scope scope;]
+		call Lookup.OpenBlock;
+		call Body: body scope false;
+		call Lookup.CloseBlock;
+	[end]
+
+	# A variable the binder writes while it binds (a name with # in it, which no program can write): declared,
+	# and given its place as Declaring.Labels gives a written one, which ran before any body was bound.
+	[Hidden: ref VarDecl decl; ref Scope scope;]
+		call Declaring.Name: scope decl false;
+		if decl.symbol is empty return;
+		ref VariableSymbol v: decl.symbol;
+		if scope.method_ exists
+			v.label is (Declaring.LabelOf: scope.method_.label decl.name);
+			v.is_local is true;
+			scope.method_.locals++ v;
+			return;
+		;;
+		v.label is (Declaring.LabelOf: (Naming.Label: scope.class_.name) decl.name);
+	[end]
+
+	# another of the binder's own, by its number: ref#held#3
+	[NextName: ptr<u8> before: 0; : Word]
+		str name: (before made_count);
+		made_count++;
+	[end: (Words.Of: name)]
+
+	# what grows or is made needs both the heap's Alloc and its Free
+	[HeapFor: int start: 0; int stop: 0; ref Scope scope; ptr<u8> what: 0;]
+		ref MethodSymbol m;
+		bln there: (Members.Heap: 'Heap.Alloc' start stop scope what m);
+		there is (Members.Heap: 'Heap.Free' start stop scope what m);
+	[end]
+
+	# One statement; `now` is left as the one it stands for.
+	[One: ref Stmt now; ref Scope scope; bln class_level: false;]
+		at_class_level is class_level;
+		ref Stmt s: now;
+		when s
+			is VarDecl v
+				ref VarDecl decl: v as ref;
+				# ref Node walk: list as ref;  ref Node also: walk;  the declaration, then the value set
+				if not v.is_new and v.values.list.len is 1 and v.buffer_size is empty and v.then is empty
+					if (Types.IsRefName: v.type.name)
+						call ThenSet: decl;
+					;;
+				;;
+				call Variable: decl scope class_level;
+				call Lookup.ShowInBlock: decl;
+			;;
+			is ConstDecl c
+				# (handled when names were declared)
+			;;
+			is AssignStmt a
+				ref AssignStmt one: a as ref;
+				call Assigning.Bind: one scope now;
+			;;
+			is CallStmt c
+				ref CallStmt one: c as ref;
+				call Call_: one scope now;
+			;;
+			is IfStmt i
+				call Tests.Condition: i.condition scope;
+				call Block: i.then scope;
+				if i.has_else
+					call Block: i.otherwise scope;
+				;;
+			;;
+			is ReturnStmt r
+				ref ReturnStmt one: r as ref;
+				call Return: one scope;
+			;;
+			is WhileStmt w
+				ref WhileStmt one: w as ref;
+				call While: one scope;
+			;;
+			is WhileEachStmt e
+				ref WhileEachStmt one: e as ref;
+				call Each: one scope now;
+			;;
+			is WhenStmt w
+				ref WhenStmt one: w as ref;
+				call When: one scope;
+			;;
+			is BreakStmt b
+				call InLoop: b.head.start b.head.stop 'break';
+			;;
+			is ContinueStmt c
+				call InLoop: c.head.start c.head.stop 'continue';
+			;;
+			is LogStmt l
+				while int i: 0; i < l.values.list.len; i++;
+					call Log: l.values.list:i scope;
+				;;
+			;;
+			is AskStmt a
+				call Ask: a scope;
+			;;
+			is ExitStmt e
+				if e.code is empty return;
+				call Expressions.Bind: e.code scope;
+				ptr<PhiType> type: (Binder.TypeOf: e.code);
+				if not (type.IsError) and not (type.IsNumeric)
+					call WrongIn: e.code ('exit code must be a number, not a ' (Types.Show: type));
+				;;
+			;;
+			is OutStmt o
+				if scope.unit is UnitKind.PROGRAM
+					call Wrong: o.head.start o.head.stop 'user programs can\'t use ports; only the kernel can talk to hardware';
+				;;
+				call Expressions.Bind: o.port scope;
+				call Expressions.Bind: o.value scope;
+				call Converting.Convert: o.port Types.u16_ 'the port';
+				call Converting.Convert: o.value Types.u32_ 'the value';
+			;;
+			is FreeStmt f
+				call Free: f scope;
+			;;
+			is TakesStmt t
+				ref TakesStmt one: t as ref;
+				call Assigning.Takes: one scope;
+			;;
+			is UnsafeStmt u
+				Binder.unsafe_depth++;
+				call Body: u.body scope false;
+				Binder.unsafe_depth--;
+			;;
+			is LockedStmt l
+				call Locked: l scope;
+			;;
+			is AtomicStmt a
+				call Tests.Atomic: a.target a.value a.expected (a.op is AtomicOp.ADD or a.op is AtomicOp.SUBTRACT) a.head.start a.head.stop scope;
+			;;
+			is ThrowStmt t
+				call Throw: t scope;
+			;;
+			is AppendArrayStmt a
+				# (made by Assigning.AppendArrays, its arrays bound already: its count is its own variable)
+				call Expressions.Bind: a.count scope;
+			;;
+			else
+				throw 'a statement the binder doesn\'t know';
+			;;
+		;;
+	[end]
+
+	# type name: value;  as type name;  then name is value;
+	[ThenSet: ref VarDecl decl;]
+		ref Expr target;
+		call Making.Name: decl.name decl.name_start decl.name_stop target;
+		call Making.Assign: target AssignOp.SET decl.values.list:0 decl.head.start decl.head.stop decl.then;
+		decl.values.list.len is 0;
+	[end]
+
+	[InLoop: int start: 0; int stop: 0; ptr<u8> name: 0;]
+		if loop_depth > 0 return;
+		call Wrong: start stop (name ' can only be used inside a while loop');
+	[end]
+
+	[Log: ref Expr value; ref Scope scope;]
+		call Expressions.Bind: value scope;
+		call Tests.ErrorMessage: value scope;
+		call Converting.KeepTextPointer: value;
+		if (Tests.IsNamedBytes: value)
+			call WrongIn: value ('can\'t print a u8 array; to print the text in it (up to a zero byte), write addr ' (Wording.Describe: value));
+			return;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: value);
+		if (type.IsError) or (type.IsNumeric) or (type.IsWide) or (type.IsFloat) or (type.IsString) or (type.IsVec) return;
+		call WrongIn: value ('can\'t print a ' (Types.Show: type) '; print one element or field at a time');
+	[end]
+
+	[Ask: AskStmt a; ref Scope scope;]
+		# (who.name, who a ref: a name isn't found through one, and this one can't be written another way)
+		ref Expr target: a.target;
+		Word name: a.target.name;
+		bln through: false;
+		int dot: (Lookup.FirstDot: name);
+		if dot > 0
+			ref Symbol symbol;
+			if not (Lookup.Find: name scope symbol)
+				if (Lookup.Find: (Words.OfBytes: (Words.Text: name) dot) scope symbol)
+					if symbol is VariableSymbol head
+						through is (Converting.IsRefCell: head.type);
+					;;
+				;;
+			;;
+		;;
+		if not through
+			call Expressions.Bind: target scope;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: target);
+		bln variable: false;
+		bln callers: false;
+		if a.target.symbol exists
+			if a.target.symbol is VariableSymbol v
+				variable is true;
+				callers is v.text_ref;
+			;;
+		;;
+		bln right: (type.IsString) and variable;
+		if through or not (type.IsError) and not right
+			call WrongIn: target 'ask needs a str variable to store the answer in, like: str name:[40]; ask name;';
+			return;
+		;;
+		if callers
+			call WrongIn: target ('ask into a str of this method\'s own, then copy it: str answer: [80]; ask answer; ' (Words.Text: name) ' is answer;');
+		;;
+	[end]
+
+	[Free: FreeStmt f; ref Scope scope;]
+		call Expressions.Bind: f.pointer scope;
+		ptr<ExprHead> head: (f.pointer.Head);
+		ptr<PhiType> type: (Binder.TypeOf: f.pointer);
+		str name: (Wording.Describe: f.pointer);
+		# (a ref by its name went to the ref's own Free before this: see Refs.Free)
+		if (Converting.IsRefCell: type)
+			ref StructSymbol to;
+			if not head.said_store_first and (Converting.RefersTo: type to)
+				call WrongIn: f.pointer ('free takes a ref by its name: store this one first (ref ' (Words.Text: to.name) ' found: ...;) and free that');
+			;;
+		;;
+		elif (type.IsObject)
+			call WrongIn: f.pointer ('PHI frees ' name ' itself when it goes away; to empty a new field now, write ' name ' is empty;');
+		;;
+		elif not (type.IsError) and not (type.IsNumeric)
+			call WrongIn: f.pointer ('free needs a pointer from new, not a ' (Types.Show: type));
+		;;
+		elif (type.IsPointer)
+			if (type.pointee.IsStruct)
+				ref StructSymbol s: type.pointee.struct_;
+				if s.is_interface or (s.Typed)
+					f.of is s;
+				;;
+				elif (s.OwnsObjects)
+					f.of is s;                              # its objects go with it
+				;;
+			;;
+		;;
+		bln there: (Members.Heap: 'Heap.Free' f.head.start f.head.stop scope 'free' f.releaser);
+	[end]
+
+	[Locked: LockedStmt l; ref Scope scope;]
+		call Expressions.Bind: l.guard scope;
+		ptr<PhiType> type: (Binder.TypeOf: l.guard);
+		if not (type.IsError)
+			if (Binder.Is16: scope)
+				call Wrong: l.head.start l.head.stop 'locked needs 32-bit code (a Kernel or a Program): 16-bit code has one core';
+			;;
+			elif not (type.IsLock) or not (Members.IsAssignable: l.guard)
+				call WrongIn: l.guard ('locked needs a lock, and \'' (Wording.Describe: l.guard) '\' is a ' (Types.Show: type) '; declare one like lock guard;');
+			;;
+		;;
+		call Body: l.body scope false;
+	[end]
+
+	[Throw: ThrowStmt t; ref Scope scope;]
+		if (Binder.Is16: scope)
+			call Wrong: t.head.start t.head.stop 'throw needs 32-bit code (a Kernel or a Program)';
+		;;
+		bln literal: false;
+		if t.values.list.len is 1
+			ref Expr only: t.values.list:0;
+			if only is StringExpr s
+				literal is true;
+			;;
+		;;
+		if literal
+			t.text is t.values.list:0;
+		;;
+		else
+			# several values (or one that isn't a literal) are one text, as ('a' b) is
+			ref TextExpr text: new TextExpr;
+			ptr<ExprHead> first: (t.values.list:0.Head);
+			ptr<ExprHead> last: (t.values.list:(t.values.list.len - 1).Head);
+			text.head.start is first.start;
+			text.head.stop is last.stop;
+			while each v in t.values.list
+				text.parts.list++ v;
+			;;
+			t.text is text;
+		;;
+		call Expressions.Bind: t.text scope;
+	[end]
+
+	[Call_: ref CallStmt c; ref Scope scope; ref Stmt now;]
+		call Calls.Statement: c scope;
+		# a whole number answered into a target of another type goes in as any value does
+		if (Guards.AnswerConverted: c now) return;
+		# an answer that could say it failed, and nothing to hear it
+		if c.result_target exists return;
+		ref FailTest dropped;
+		if not (Results.FailsOf: c.resolved dropped) return;
+		call Binder.said.Warning: Binder.file c.callee_start c.callee_stop ((Guards.CalleeName: c) ' can fail (' (Guards.FailingAnswer: dropped)
+			' says it did), and its answer is dropped here; guard it (if call ' (Words.Text: c.callee) ' ... throws err), or keep its answer and test it');
+	[end]
+
+	[Return: ref ReturnStmt r; ref Scope scope;]
+		if r.value exists
+			Expressions.allow_object is true;
+			call Expressions.Bind: r.value scope;
+			Expressions.allow_object is false;
+		;;
+		ref MethodSymbol m: scope.method_;
+		if m is empty
+			call Wrong: r.head.start r.head.stop 'return can only be used inside a method';
+			return;
+		;;
+		ptr<u8> name: (Words.Text: m.decl.name);
+		if m.decl.result is empty and m.decl.declared_result is empty
+			if r.value exists
+				call WrongIn: r.value (name ' doesn\'t return a value (it ends with [end]), so return can\'t take one');
+			;;
+			return;
+		;;
+		if r.value is empty
+			call Wrong: r.head.start r.head.stop (name ' returns a value (it ends with [end: value]), so return needs one: return value;');
+			return;
+		;;
+		ptr<PhiType> result: (Results.Of: m);
+		ptr<PhiType> type: (Binder.TypeOf: r.value);
+		if (type.IsError) or (result.IsError) return;
+		m.return_values++ r.value;
+		call Results.Fit: m r.value;
+	[end]
+
+	# ---------------------------------------------------------------- loops
+
+	[While: ref WhileStmt loop; ref Scope scope;]
+		call Lookup.OpenBlock;                      # the counter is in sight only in the loop
+		if loop.init exists
+			call Variable: loop.init scope false;
+			call Lookup.ShowInBlock: loop.init;
+		;;
+		call Tests.Condition: loop.condition scope;
+		if loop.step exists
+			ref Stmt step: loop.step;
+			call One: step scope false;
+			loop.step is step;
+		;;
+		loop_depth++;
+		int counters: Ranges.counters.len;
+		int measured: Ranges.below_lengths.len;
+		CounterRange counted;
+		if (Counted: loop counted)
+			Ranges.counters++ counted;
+			ref VariableSymbol text;
+			if (counted.range.NeverNegative)
+				if (Measured: loop counted.counter text)
+					BelowLength below_;
+					below_.counter is counted.counter;
+					below_.of is text;
+					Ranges.below_lengths++ below_;
+				;;
+			;;
+		;;
+		call Block: loop.body scope;
+		Ranges.below_lengths.len is measured;
+		Ranges.counters.len is counters;
+		loop_depth--;
+		call Lookup.CloseBlock;
+	[end]
+
+	[VariableOf: ref Expr e; ref VariableSymbol found; : bln]
+		if e is NameExpr n
+			if n.symbol is empty return false;
+			if n.symbol is VariableSymbol v
+				found is v as ref;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# A loop that counts up from a start to a limit, by a number written in place (while u32 i: 1; i <= 3; i++;
+	# while int i: 0; i < count; i++;), with nothing in its body that sets the counter or takes its address:
+	# in the body, the counter is between the least the start can be and the most the limit can be (0 up to
+	# an int's greatest, for count).
+	[Counted: ref WhileStmt loop; CounterRange counted; : bln]
+		if loop.init is empty or loop.step is empty return false;
+		ref VariableSymbol i: loop.init.symbol;
+		if i is empty return false;
+		if not (Ranges.WholeNumber: i.type) or i.decl.is_volatile return false;
+		Range start;
+		if loop.init.values.list.len is 0
+			call start.Set: 0 0;
+		;;
+		else
+			call Ranges.Of: loop.init.values.list:0 start;
+		;;
+		ref BinaryExpr test;
+		if loop.condition is BinaryExpr b
+			test is b as ref;
+		;;
+		if test is empty return false;
+		if test.op is not BinaryOp.LESS and test.op is not BinaryOp.LESS_EQUAL return false;
+		ref VariableSymbol v;
+		if not (VariableOf: test.left v) return false;
+		if v is not i return false;
+		if not (Ranges.WholeNumber: (Binder.TypeOf: test.right)) return false;
+		Range limit;
+		call Ranges.Of: test.right limit;
+
+		# (i++ and i++ 2 are bound as i is i + 1, i is i + 2)
+		ref AssignStmt step;
+		if loop.step is AssignStmt a
+			step is a as ref;
+		;;
+		if step is empty return false;
+		if not (VariableOf: step.target v) return false;
+		if v is not i return false;
+		Wide by;
+		bln known: false;
+		if step.op is AssignOp.ADD
+			known is (Ranges.Known: step.value by);
+		;;
+		elif step.op is AssignOp.SET
+			if step.value is BinaryExpr add
+				if add.op is BinaryOp.ADD
+					if (VariableOf: add.left v)
+						if v is i
+							known is (Ranges.Known: add.right by);
+						;;
+					;;
+				;;
+			;;
+		;;
+		if not known return false;
+		if (by.IsNegative) or (by.IsZero) return false;
+		Wide high;
+		high is limit.high;
+		if test.op is BinaryOp.LESS
+			Wide one;
+			call one.Set: 1;
+			call high.Subtract: one;
+		;;
+		# (going up by more than one could pass the limit and wrap, past the type's greatest)
+		Range whole;
+		call Ranges.WholeRange: i.type whole;
+		Wide past;
+		past is high;
+		call past.Add: by;
+		if (past.Compare: whole.high) > 0 return false;
+		if (Sets: loop.body i.name) return false;
+		counted.counter is i;
+		counted.range.low is start.low;
+		counted.range.high is high;
+	[end: true]
+
+	[Names: ref Expr e; Word name: Word.NONE; : bln]
+		if e is empty return false;
+		if e is NameExpr n
+			return (n.name is name);
+		;;
+	[end: false]
+
+	# whether something in a body that isn't bound yet (so by name) sets a variable, or takes its address
+	[Sets: Stmts body; Word name: Word.NONE; : bln]
+		new Nodes all;
+		call all.Body: body;
+		while (all.Next)
+			if all.expression exists
+				if all.expression is AddrExpr a
+					if (Names: a.operand name) return true;
+				;;
+				continue;
+			;;
+			when all.statement
+				is AssignStmt a
+					if (Names: a.target name) return true;
+				;;
+				is CallStmt c
+					if (Names: c.result_target name) return true;
+				;;
+				is AskStmt a
+					if a.target.name is name return true;
+				;;
+				is StringBuildStmt b
+					if (Names: b.target name) return true;
+				;;
+				is AtomicStmt a
+					if (Names: a.target name) return true;
+				;;
+				is VarDecl d
+					if d.name is name return true;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+
+	# The str a counted loop's counter (0 or more) stays below the length of, in its body:
+	# while int k: 0; k < line.len; k++; with line a str of the method's own that the body only reads and writes
+	# characters of and asks the length of. Its room, never less than its length, is then the same all through
+	# the body (only giving it a text, adding to it, passing it on or taking its address could change it), and
+	# k is below its length each time the test is made, so line:k is inside its room: no check
+	# (IndexExpr.proved).
+	[Measured: ref WhileStmt loop; ref VariableSymbol i; ref VariableSymbol text; : bln]
+		ref BinaryExpr test;
+		if loop.condition is BinaryExpr b
+			test is b as ref;
+		;;
+		if test is empty return false;
+		ref VariableSymbol v;
+		if test.op is not BinaryOp.LESS or not (VariableOf: test.left v) return false;
+		if v is not i return false;
+		# (line.len: a str's length, bound as a name of its own or as a member)
+		ref VariableSymbol of;
+		when test.right
+			is NameExpr n
+				if n.symbol is empty return false;
+				if n.symbol is LengthSymbol l
+					if not l.max
+						of is l.text_of;
+					;;
+				;;
+			;;
+			is MemberExpr m
+				if m.text_length
+					bln named: (VariableOf: m.target of);
+				;;
+			;;
+			else
+			;;
+		;;
+		if of is empty return false;
+		if not of.is_local or of.is_parameter or not (of.type.IsString) or of.decl is empty return false;
+		if of.decl.is_volatile return false;
+		# (the body isn't bound yet: by name, every use of it a character or its length)
+		int uses: 0;
+		int allowed: 0;
+		new Nodes all;
+		call all.Body: loop.body;
+		while (all.Next)
+			if all.statement exists
+				if all.statement is VarDecl d
+					if d.name is of.name return false;
+				;;
+				continue;
+			;;
+			when all.expression
+				is NameExpr n
+					if n.name is of.name
+						uses++;
+					;;
+				;;
+				is IndexExpr x
+					if (Names: x.target of.name)
+						allowed++;
+					;;
+				;;
+				is MemberExpr m
+					if m.member is Word.LEN and (Names: m.target of.name)
+						allowed++;
+					;;
+				;;
+				else
+				;;
+			;;
+		;;
+		if uses is not allowed return false;
+		text is of;
+	[end: true]
+
+	[Each: ref WhileEachStmt e; ref Scope scope; ref Stmt now;]
+		if not e.finds
+			call Lookup.OpenBlock;                  # the element is in sight only in the loop
+		;;
+		call Variable: e.index scope false;
+		call Lookup.ShowInBlock: e.index;
+		call Variable: e.element scope false;
+		call Lookup.ShowInBlock: e.element;
+		if e.element.each_of exists
+			e.array is e.element.each_of;
+		;;
+		ref VariableSymbol element: e.element.symbol;
+		ref VariableSymbol index: e.index.symbol;
+		bln good: element exists and index exists;
+		if good
+			good is not (element.type.IsError);
+		;;
+		if good
+			ptr<PhiType> through: (Binder.TypeOf: e.array);
+			bln written: false;
+			if (through.IsVec)
+				call VecLoop: e scope now;
+				written is true;
+			;;
+			elif e.element.each_of_text is not Word.NONE
+				call TextLoop: e scope now;
+				written is true;
+			;;
+			if written
+				call Lookup.CloseBlock;
+				return;
+			;;
+			ptr<ExprHead> at_: (e.array.Head);
+			ref NameExpr place: new NameExpr;
+			place.name is index.name;
+			place.head.start is at_.start;
+			place.head.stop is at_.stop;
+			place.head.type is index.type;
+			place.symbol is index;
+			ref Expr by: place;
+			ref Expr current;
+			call Making.Element: e.array by at_.start at_.stop current;
+			call Expressions.Bind: current scope;
+			e.current is current;
+			if not (element.type.IsObject)          # (objects and structs are the element itself)
+				ref NameExpr target: new NameExpr;
+				target.name is element.name;
+				target.head.start is e.element.name_start;
+				target.head.stop is e.element.name_stop;
+				target.head.type is element.type;
+				target.symbol is element;
+				ref Expr place_: target;
+				ref Stmt fetch;
+				call Making.Assign: place_ AssignOp.SET current e.head.start e.head.stop fetch;
+				call One: fetch scope false;
+				e.fetch is fetch;
+			;;
+		;;
+		loop_depth++;
+		call Block: e.body scope;
+		loop_depth--;
+		if not e.finds
+			call Lookup.CloseBlock;
+		;;
+	[end]
+
+	# a loop's own two variables and the loop, in a block of its own, with the index started
+	[LoopBlock: ref WhileEachStmt e; ref WhileStmt loop; ref Scope scope; ref Stmt now;]
+		ptr<ExprHead> at_: (e.array.Head);
+		int start: at_.start;
+		int stop: at_.stop;
+		while each s in e.body.list
+			loop.body.list++ s;
+		;;
+		ref IfStmt block: new IfStmt;
+		block.head.start is e.head.start;
+		block.head.stop is e.head.stop;
+		call Making.Truth: true start stop block.condition;
+		call Tests.Condition: block.condition scope;
+		block.then.list++ e.index;
+		block.then.list++ e.element;
+		ref Expr index;
+		call Making.Name: e.index.symbol.name start stop index;
+		ref Expr zero;
+		call Making.Number: 0 start stop zero;
+		ref Stmt set_;
+		call Making.Assign: index AssignOp.SET zero start stop set_;
+		call One: set_ scope false;
+		block.then.list++ set_;
+		ref Stmt whole: loop;
+		call One: whole scope false;
+		block.then.list++ whole;
+		now is block;
+	[end]
+
+	# while each x in v: a vec's lanes, made the loop it means:
+	#
+	#     while i < v.len; i++;       (i is the loop's own index, from 0)
+	#         x is v:i;
+	#         ...
+	#     ;;
+	[VecLoop: ref WhileEachStmt e; ref Scope scope; ref Stmt now;]
+		ptr<ExprHead> at_: (e.array.Head);
+		int start: at_.start;
+		int stop: at_.stop;
+		Word index: e.index.symbol.name;
+		ptr<PhiType> vec_: (Binder.TypeOf: e.array);
+		ref WhileStmt loop: new WhileStmt;
+		loop.head.start is e.head.start;
+		loop.head.stop is e.head.stop;
+		ref Expr i;
+		ref Expr lanes;
+		call Making.Name: index start stop i;
+		call Making.Number: (vec_.Lanes) start stop lanes;
+		call Making.Two: BinaryOp.LESS i lanes start stop loop.condition;
+		ref Expr stepped;
+		ref Expr one;
+		call Making.Name: index start stop stepped;
+		call Making.Number: 1 start stop one;
+		call Making.Assign: stepped AssignOp.ADD one start stop loop.step;
+		ref Expr x;
+		call Making.Name: e.element.symbol.name e.element.name_start e.element.name_stop x;
+		ref Expr by;
+		call Making.Name: index start stop by;
+		ref Expr lane;
+		call Making.Element: e.array by start stop lane;
+		ref Stmt fetch;
+		call Making.Assign: x AssignOp.SET lane start stop fetch;
+		loop.body.list++ fetch;
+		call LoopBlock: e loop scope now;
+	[end]
+
+	# while each c in text: a character at a time, made the loop it means (i is the loop's own index, from 0).
+	# As int, the character's number, put together from its bytes; as str, the character itself:
+	#
+	#     while (text:i as int) is not 0                while (text:i as int) is not 0
+	#         c is text:i as int;                           c is '';
+	#         i++;                                          c++ text:i as chr;
+	#         if c >= 0xC0                                  i++;
+	#             if c >= 0xF0                              if text:(i - 1) as int >= 0xC0
+	#                 c is c & 7;                               while text:i & 0xC0 is 0x80 and c.len < 4
+	#             ;;                                                c++ text:i as chr;
+	#             elif c >= 0xE0                                    i++;
+	#                 c is c & 15;                              ;;
+	#             ;;                                        ;;
+	#             else                                      ...
+	#                 c is c & 31;                      ;;
+	#             ;;
+	#             while text:i & 0xC0 is 0x80
+	#                 c is c << 6 | text:i & 0x3F;
+	#                 i++;
+	#             ;;
+	#         ;;
+	#         ...
+	#     ;;
+	#
+	# Bytes that aren't a character come one at a time, and nothing reads past the zero at the text's end (a
+	# zero is no byte that follows another).
+	[TextLoop: ref WhileEachStmt e; ref Scope scope; ref Stmt now;]
+		LoopWriter w;
+		ptr<ExprHead> at_: (e.array.Head);
+		w.start is at_.start;
+		w.stop is at_.stop;
+		w.text is e.array;
+		w.index is e.index.symbol.name;
+		w.element is e.element.symbol.name;
+		w.element_start is e.element.name_start;
+		w.element_stop is e.element.name_stop;
+		Word given: e.element.each_of_text;
+		ref WhileStmt loop: new WhileStmt;
+		loop.head.start is e.head.start;
+		loop.head.stop is e.head.stop;
+		ref Expr byte;
+		call w.Byte: byte;
+		call w.With: byte BinaryOp.NOT_EQUAL 0 loop.condition;
+
+		if given is Word.INT
+			call w.SetByte: loop.body Word.INT;
+			call w.Next: loop.body;
+			ref IfStmt two: new IfStmt;
+			call w.AtLeast: 0xE0 two;
+			call w.Keep: two.then 15;
+			two.has_else is true;
+			call w.Keep: two.otherwise 31;
+			ref IfStmt three: new IfStmt;
+			call w.AtLeast: 0xF0 three;
+			call w.Keep: three.then 7;
+			three.has_else is true;
+			three.otherwise.list++ two;
+			ref WhileStmt rest: new WhileStmt;
+			call w.Follows: rest.condition;
+			rest.head.start is w.start;
+			rest.head.stop is w.stop;
+			# c is c << 6 | text:i & 0x3F;
+			ref Expr c;
+			call w.Element: c;
+			ref Expr shifted;
+			call w.With: c BinaryOp.SHIFT_LEFT 6 shifted;
+			ref Expr next;
+			call w.Byte: next;
+			ref Expr low;
+			call w.With: next BinaryOp.BIT_AND 0x3F low;
+			ref Expr both;
+			call Making.Two: BinaryOp.BIT_OR shifted low w.start w.stop both;
+			call w.Set: rest.body AssignOp.SET both;
+			call w.Next: rest.body;
+			ref IfStmt more: new IfStmt;
+			call w.AtLeast: 0xC0 more;
+			more.then.list++ three;
+			more.then.list++ rest;
+			loop.body.list++ more;
+		;;
+		elif given is Word.U8 or given is Word.CHR
+			call w.SetByte: loop.body given;
+			call w.Next: loop.body;
+		;;
+		else
+			ref Expr nothing;
+			call Making.Text: Word.NONE w.start w.stop nothing;
+			call w.Set: loop.body AssignOp.SET nothing;
+			call w.AddByte: loop.body;
+			call w.Next: loop.body;
+			ref WhileStmt rest: new WhileStmt;
+			rest.head.start is w.start;
+			rest.head.stop is w.stop;
+			ref Expr follows;
+			call w.Follows: follows;
+			ref Expr c;
+			call w.Element: c;
+			ref MemberExpr length;
+			call Making.Member: c Word.LEN length;
+			length.member_start is w.start;
+			length.member_stop is w.stop;
+			length.head.start is w.start;
+			length.head.stop is w.stop;
+			ref Expr measured: length;
+			ref Expr room;
+			call w.With: measured BinaryOp.LESS 4 room;
+			call Making.Two: BinaryOp.AND follows room w.start w.stop rest.condition;
+			call w.AddByte: rest.body;
+			call w.Next: rest.body;
+			ref IfStmt more: new IfStmt;
+			more.head.start is w.start;
+			more.head.stop is w.stop;
+			ref Expr i;
+			call w.Index: i;
+			ref Expr before;
+			call w.With: i BinaryOp.SUBTRACT 1 before;
+			ref Expr last;
+			call w.ByteAt: before Word.INT last;
+			call w.With: last BinaryOp.GREATER_EQUAL 0xC0 more.condition;
+			more.then.list++ rest;
+			loop.body.list++ more;
+		;;
+		call LoopBlock: e loop scope now;
+	[end]
+
+	# ---------------------------------------------------------------- when
+
+	# when x / is a b / else: x is a number, an enum or text, and each value has to be the same kind. A value
+	# written twice is an error, and an enum's value left out with no else a warning (the when does nothing
+	# for it).
+	[When: ref WhenStmt w; ref Scope scope;]
+		while each b in w.branches
+			if b.type_name is not Word.NONE
+				call TypeWhen: w scope;
+				return;
+			;;
+		;;
+		call Expressions.Bind: w.subject scope;
+		ptr<PhiType> type: (Binder.TypeOf: w.subject);
+		bln text: (type.IsString) or (type.IsTextPointer);
+		if not (type.IsError) and not text and not (type.IsNumeric) and not (type.IsWide) and not (type.IsFloat)
+			call WrongIn: w.subject ('when needs a number, an enum or text, and this is ' (Binder.An: type));
+		;;
+		new WhenValues seen;
+		while each b in w.branches
+			while int i: 0; i < b.values.list.len; i++;
+				call Expressions.Bind: b.values.list:i scope;
+				ptr<PhiType> given: (Binder.TypeOf: b.values.list:i);
+				if (type.IsError) or (given.IsError) continue;
+				if text
+					call WhenText: b.values.list:i given seen;
+				;;
+				else
+					call WhenNumber: b.values.list:i type given seen;
+				;;
+			;;
+			call Block: b.body scope;
+		;;
+		if w.has_else
+			call Block: w.otherwise scope;
+			return;
+		;;
+		if not (type.IsEnum) return;
+		str missing: '';
+		int count: 0;
+		while each m in type.enum_.members
+			if (seen.Number: m.value) >= 0 continue;
+			if count > 0
+				missing++ ', ';
+			;;
+			missing++ (Types.Show: type) '.' (Words.Text: m.name);
+			count++;
+		;;
+		if count is 0 return;
+		ptr<u8> them: 'them';
+		if count is 1
+			them is 'it';
+		;;
+		call Binder.said.Warning: Binder.file w.head.start w.head.stop ('this when does nothing for ' missing '; add ' them ', or an else');
+	[end]
+
+	[LineOf: ref Expr e; : int]
+		ptr<ExprHead> head: (e.Head);
+	[end: (Binder.file.Line: head.start)]
+
+	[WhenText: ref Expr value; ptr<PhiType> given: 0; WhenValues seen;]
+		if not (given.IsString) and not (given.IsTextPointer)
+			call WrongIn: value ('this when is on text, so each value is text too, and this is a ' (Types.Show: given));
+			return;
+		;;
+		if value is StringExpr s
+			int at_: (seen.Text: s.value);
+			if at_ >= 0
+				call WrongIn: value ('\'' (Words.Text: s.value) '\' is already a value of this when (line ' (LineOf: seen.values:at_) ')');
+				return;
+			;;
+			seen.texts++ s.value;
+			seen.numbers++ 0;
+			seen.values++ value;
+		;;
+	[end]
+
+	[WhenNumber: ref Expr value; ptr<PhiType> type: 0; ptr<PhiType> given: 0; WhenValues seen;]
+		ptr<u8> its: (Types.Show: type);
+		bln enum_: (type.IsEnum);
+		bln other: (given.IsEnum);
+		if enum_ is not other or enum_ and given is not type
+			str why: ('this when is on ' (Binder.An: type) ', and this is ' (Binder.An: given) '; write `as ' its '` if that\'s meant');
+			if enum_
+				why is 'this when is on ' (Binder.An: type) ', so each value is one of ' its '\'s (like ' its '.' (Words.Text: type.enum_.members:0.name) '), and this is ' (Binder.An: given);
+			;;
+			call WrongIn: value why;
+			return;
+		;;
+		ptr<PhiType> wanted: Types.int_;
+		if enum_ or (type.IsWide) or (type.IsFloat)
+			wanted is type;
+		;;
+		call Converting.Convert: value wanted 'each value of this when';
+		i64 known: 0;
+		if not (Folding.Evaluate: value addr known) return;
+		int at_: (seen.Number: known);
+		if at_ < 0
+			seen.texts++ Word.NONE;
+			seen.numbers++ known;
+			seen.values++ value;
+			return;
+		;;
+		str name: known;
+		if value is NameExpr n
+			name is (Words.Text: n.name);
+		;;
+		call WrongIn: value (name ' is already a value of this when (line ' (LineOf: seen.values:at_) ')');
+	[end]
+
+	# when shape  /  is Circle c ... ;;  /  is Rect r ... ;;  the struct an interface value holds
+	[TypeWhen: ref WhenStmt w; ref Scope scope;]
+		if not (Tests.WasBound: w.subject)
+			call Expressions.Bind: w.subject scope;
+		;;
+		ref StructSymbol seen[];
+		while each b in w.branches
+			if b.type_name is Word.NONE
+				call Wrong: b.start b.stop 'this when picks a branch by the struct it holds, so each is names one, like is Player p';
+				continue;
+			;;
+			ref StructSymbol of;
+			if (Tests.TypeTested: w.subject b.type_name b.type_start b.type_stop of)
+				b.of is of;
+				bln again: false;
+				while each s in seen
+					if s is of
+						again is true;
+					;;
+				;;
+				if again
+					call Wrong: b.type_start b.type_stop ((Words.Text: b.type_name) ' already has a branch in this when');
+				;;
+				else
+					seen++ of;
+				;;
+			;;
+			call Block: b.body scope;
+		;;
+		if w.has_else
+			call Block: w.otherwise scope;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- variables
+
+	# a value that's known when the program is built, and goes in its data
+	[Constant: ref Expr e; StaticValue value; : bln]
+		value.is_text is false;
+		value.is_float is false;
+		value.text is Word.NONE;
+		value.number is 0;
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		when e
+			is StringExpr s
+				if (type.IsString)
+					value.is_text is true;
+					value.text is s.value;
+					return true;
+				;;
+			;;
+			is DecimalExpr d
+				value.is_float is true;
+				value.number is d.bits as i64;
+				return true;
+			;;
+			is NameExpr n
+				if n.symbol exists
+					if n.symbol is FloatConstantSymbol k
+						ptr<i64> bits: (addr k.value) as ptr<i64>;
+						value.is_float is true;
+						value.number is bits:0;
+						return true;
+					;;
+				;;
+			;;
+			else
+			;;
+		;;
+		i64 number: 0;
+		if not (Folding.Evaluate: e addr number) return false;
+		value.number is number;
+	[end: true]
+
+	[Variable: ref VarDecl decl; ref Scope scope; bln class_level: false;]
+		ref VariableSymbol v: decl.symbol;
+		if v is empty return;                       # already reported (a duplicate name)
+		if (v.type.IsError) return;                 # already reported
+		ptr<u8> name: (Words.Text: decl.name);
+		if v.type.kind is TypeKind.LOCK and decl.values.list.len > 0
+			call Wrong: decl.head.start decl.head.stop ('a lock starts free: declare it without a value, like lock ' name ';');
+			return;
+		;;
+		if decl.is_new
+			call NewVariable: decl v scope;
+			return;
+		;;
+		if (v.type.IsVec)
+			call VecVariable: decl v scope class_level;
+			return;
+		;;
+
+		# Sound own: other;  the struct as it always starts, then own is other; (which Body puts after it, so
+		# it's bound and built as if it were written)
+		if (v.type.IsStruct) and decl.values.list.len is 1
+			call ThenSet: decl;
+		;;
+
+		ptr<PhiType> element: v.type;
+		if (v.type.IsArray)
+			element is (Types.Element: v.type);
+		;;
+		int count: decl.values.list.len;
+		if count > 0
+			str what: ('\'' name '\'');
+			bln text: (v.type.IsString);
+			while int i: 0; i < count; i++;
+				call Expressions.Bind: decl.values.list:i scope;
+				call Assigning.NotKept: decl.values.list:i element what;
+				# str s: f; writes a float or 64-bit number out as text, like s is f;
+				if text
+					ptr<PhiType> given: (Binder.TypeOf: decl.values.list:i);
+					if (given.IsFloat) or (given.IsWide) continue;
+				;;
+				call Ranges.ConvertChecked: decl.values.list:i element what;
+			;;
+			if v.type.kind is TypeKind.STR and (v.type.IsArray) and decl.buffer_size is empty and count > 1
+				call SeveralTexts: decl;
+			;;
+		;;
+
+		# text for a ptr<u8> is the address of the string, which only the generated code knows, and a float or
+		# 64-bit number in a str is written out as text by code, too
+		bln constant: true;
+		new StaticValue known[];
+		while int i: 0; i < count; i++;
+			ptr<PhiType> given: (Binder.TypeOf: decl.values.list:i);
+			bln into_text: (element.IsString);
+			if (given.IsString) and not into_text or into_text and ((given.IsFloat) or (given.IsWide))
+				constant is false;
+				break;
+			;;
+			known++;
+			if not (Constant: decl.values.list:i known:(known.len - 1))
+				constant is false;
+				break;
+			;;
+		;;
+		if constant
+			v.is_static is true;
+			v.static_values.len is 0;
+			while each k in known
+				v.static_values++ k;
+			;;
+		;;
+
+		# a method or loop variable is set every time its declaration runs (to zero if it has no value); a class
+		# variable with constant values is simply stored that way
+		if not class_level or v.is_parameter or not constant
+			v.needs_init_code is true;
+		;;
+		int start: decl.name_start;
+		int stop: decl.name_stop;
+		if v.growing_array
+			if count > 0
+				call WrongIn: decl.values.list:0 ('an array without a size starts empty; add to it with ' name '++ ...;');
+			;;
+			call HeapFor: start stop scope ('array \'' name '\' (it grows)');
+		;;
+		if v.growing_elements
+			call HeapFor: start stop scope ('str array \'' name '\' (its elements grow)');
+		;;
+		# a str that grows keeps its text on the heap; a class variable's constant starts in the program's data
+		# (so it's there before any class starts), and moves when it outgrows it
+		if v.grows
+			if not class_level or not constant
+				v.is_static is false;
+				v.static_values.len is 0;
+				v.needs_init_code is true;
+			;;
+			call HeapFor: start stop scope ('str \'' name '\' (no size, so it grows)');
+		;;
+	[end]
+
+	# str path: home '/DOCS'; reads like text being built, but several values make an array: one text is
+	# written in parentheses, and an array of anything but literals says so too
+	[SeveralTexts: ref VarDecl decl;]
+		int odd: -1;
+		str together: '';
+		while int i: 0; i < decl.values.list.len; i++;
+			bln clear: false;
+			bln literal: false;
+			ref Expr e: decl.values.list:i;
+			when e
+				is StringExpr s
+					clear is true;
+					literal is true;
+				;;
+				is TextExpr t
+					clear is true;
+				;;
+				is NameExpr n
+					clear is n.in_parens;
+				;;
+				is MemberExpr m
+					clear is m.in_parens;
+				;;
+				else
+				;;
+			;;
+			if not clear and odd < 0
+				odd is i;
+			;;
+			if i > 0
+				together++ ' ';
+			;;
+			together++ (AsWritten: e);
+		;;
+		if odd < 0 return;
+		# (the first that isn't a literal is the one shown, which may be an earlier one in parentheses)
+		while int i: 0; i < odd; i++;
+			bln literal: false;
+			ref Expr e: decl.values.list:i;
+			if e is StringExpr s
+				literal is true;
+			;;
+			if not literal
+				odd is i;
+			;;
+		;;
+		ptr<u8> name: (Words.Text: decl.name);
+		call Wrong: decl.name_start decl.name_stop ('several values make \'' name '\' a str array of ' decl.values.list.len '; for one text built from them, put them in parentheses: str ' name ': ('
+			together '); for an array, put each value that isn\'t a literal in its own: (' (AsWritten: decl.values.list:odd) ')');
+	[end]
+
+	# how a value was written, near enough for a message: a literal in quotes, a name as it is
+	[AsWritten: ref Expr e; : str]
+		when e
+			is StringExpr s
+				return ('\'' (Words.Text: s.value) '\'');
+			;;
+			is NumberExpr n
+				return (n.value '');
+			;;
+			is NameExpr n
+				return ((Words.Text: n.name) '');
+			;;
+			else
+			;;
+		;;
+	[end: '...']
+
+	[VecVariable: ref VarDecl decl; ref VariableSymbol v; ref Scope scope; bln class_level: false;]
+		bln wrong_: false;
+		while int i: 0; i < decl.values.list.len; i++;
+			call Expressions.Bind: decl.values.list:i scope;
+			ptr<PhiType> given: (Binder.TypeOf: decl.values.list:i);
+			if (given.IsError)
+				wrong_ is true;
+			;;
+		;;
+		if not class_level or v.is_parameter
+			v.needs_init_code is true;
+		;;
+		if decl.values.list.len is 0 or wrong_ return;
+		v.needs_init_code is true;                  # (a class's, given its lanes when its statement runs)
+		ref Expr made_;
+		call Vecs.Make: v.type decl.values decl.name_start decl.name_stop ('\'' (Words.Text: decl.name) '\'') made_;
+		decl.values.list.len is 0;
+		decl.values.list++ made_;
+	[end]
+
+	# new T x;  new T x: 1 2;  new T x: other;  new T x at 0xB8000;  The declaration runs every time it's
+	# reached: it allocates the object the first time, and after that empties and reuses it (so a loop
+	# doesn't allocate on every round).
+	[NewVariable: ref VarDecl decl; ref VariableSymbol v; ref Scope scope;]
+		v.needs_init_code is true;
+		if decl.narrows exists return;              # the object the if or when found
+		ref StructSymbol of: v.type.struct_;
+		ptr<u8> name: (Words.Text: decl.name);
+		ptr<u8> its: (Words.Text: of.name);
+		int start: decl.head.start;
+		int stop: decl.head.stop;
+		int count: decl.values.list.len;
+		if (v.type.IsObjectArray)
+			if count > 0
+				call WrongIn: decl.values.list:0 ('an array of objects starts with each one zeroed (or, with atmost or no size, none); set them after, like ' name ':0.field is ...;');
+			;;
+			call HeapFor: start stop scope 'new';
+			return;
+		;;
+		if decl.at_address exists
+			call Expressions.Bind: decl.at_address scope;
+			ptr<PhiType> given: (Binder.TypeOf: decl.at_address);
+			if (given.IsError) return;
+			if not (given.IsNumeric)
+				call WrongIn: decl.at_address ('at needs an address (a number or a pointer), not a ' (Types.Show: given));
+				return;
+			;;
+			call Converting.Convert: decl.at_address Types.u32_ 'the address';
+			return;
+		;;
+		if not (Members.NeedsHeap: start stop scope 'new') return;
+
+		# new Point b: a;  new Point p: (Make: 1 2);  new Node first: empty;  the whole object from one value
+		if count is 1
+			Expressions.allow_object is true;
+			call Expressions.Bind: decl.values.list:0 scope;
+			Expressions.allow_object is false;
+			ptr<PhiType> given: (Binder.TypeOf: decl.values.list:0);
+			if (given.IsError) return;
+			if (given.HasFields) or (Converting.IsEmpty: decl.values.list:0)
+				ref NameExpr whole: new NameExpr;
+				whole.name is decl.name;
+				whole.head.start is decl.name_start;
+				whole.head.stop is decl.name_stop;
+				whole.head.type is v.type;
+				whole.symbol is v;
+				ref Expr target: whole;
+				ref ObjectAssignStmt source;
+				if (Assigning.Object: target decl.values.list:0 start stop scope source)
+					decl.source is source;
+				;;
+				return;
+			;;
+		;;
+		else
+			while int i: 0; i < count; i++;
+				call Expressions.Bind: decl.values.list:i scope;
+			;;
+		;;
+
+		# new Point p: 1 2;  the fields in order; any left over start at zero
+		if count > of.fields.len
+			call WrongIn: decl.values.list:(of.fields.len) (its ' has ' (Wording.Plural: of.fields.len 'field') ', but ' count ' values were given');
+			return;
+		;;
+		while int i: 0; i < count; i++;
+			ref FieldSymbol field: of.fields:i;
+			ref Expr value: decl.values.list:i;
+			ptr<PhiType> given: (Binder.TypeOf: value);
+			if (given.IsError) continue;
+			str what: (its '.' (Words.Text: field.name));
+			if not (field.type.IsNumeric) and not (field.type.IsMethod)
+				call WrongIn: value (what ' is a ' (Types.Show: field.type) ', which can\'t be given in a list of values; set it after, like ' name '.' (Words.Text: field.name) ' is ...;');
+				continue;
+			;;
+			ptr<ExprHead> at_: (value.Head);
+			ref PathSymbol path: new PathSymbol;
+			path.name is decl.name;
+			path.root is v;
+			path.hops++ field.offset;
+			path.type is field.type;
+			ref NameExpr place: new NameExpr;
+			place.name is (Naming.Joined: decl.name field.name);
+			place.head.start is at_.start;
+			place.head.stop is at_.stop;
+			place.head.type is field.type;
+			place.symbol is path;
+			call Assigning.NotKept: value field.type what;
+			call Ranges.ConvertChecked: value field.type what;
+			ref Expr target: place;
+			ref Stmt set_;
+			call Making.Assign: target AssignOp.SET value place.head.start place.head.stop set_;
+			decl.field_values.list++ set_;
+		;;
+	[end]
+}
+
+# The values a when has had, each in one of these.
+struct.WhenValues
+{
+	Word texts[];
+	i64 numbers[];
+	ref Expr values[];
+
+	[Number: i64 wanted: 0; : int]
+		while int i: 0; i < numbers.len; i++;
+			if numbers:i is wanted return i;
+		;;
+	[end: -1]
+
+	[Text: Word wanted: Word.NONE; : int]
+		while int i: 0; i < texts.len; i++;
+			if texts:i is wanted return i;
+		;;
+	[end: -1]
+}
+
+# What a loop through text is written with: the text, the loop's index and its element, by name.
+struct.LoopWriter
+{
+	int start;
+	int stop;
+	ref Expr text;
+	Word index;
+	Word element;
+	int element_start;
+	int element_stop;
+
+	[Index: ref Expr made_;]
+		call Making.Name: index start stop made_;
+	[end]
+
+	[Element: ref Expr made_;]
+		call Making.Name: element element_start element_stop made_;
+	[end]
+
+	# left op number
+	[With: ref Expr left; BinaryOp op; int number: 0; ref Expr made_;]
+		ref Expr right;
+		call Making.Number: number start stop right;
+		call Making.Two: op left right start stop made_;
+	[end]
+
+	# text:place as type
+	[ByteAt: ref Expr place; Word type: Word.NONE; ref Expr made_;]
+		ref Expr one;
+		call Making.Element: text place start stop one;
+		ref TypeRef to;
+		call Making.Type: type start stop to;
+		call Making.Cast: one to;
+		made_ is one;
+	[end]
+
+	# text:i as int
+	[Byte: ref Expr made_;]
+		ref Expr i;
+		call Index: i;
+		call ByteAt: i Word.INT made_;
+	[end]
+
+	# text:i & 0xC0 is 0x80: a byte that goes on with a character
+	[Follows: ref Expr made_;]
+		ref Expr byte;
+		call Byte: byte;
+		ref Expr top;
+		call With: byte BinaryOp.BIT_AND 0xC0 top;
+		call With: top BinaryOp.EQUAL 0x80 made_;
+	[end]
+
+	# c is value;  or c++ value;
+	[Set: Stmts body; AssignOp op; ref Expr value;]
+		ref Expr c;
+		call Element: c;
+		ref Stmt one;
+		call Making.Assign: c op value start stop one;
+		body.list++ one;
+	[end]
+
+	# c is text:i as type;
+	[SetByte: Stmts body; Word type: Word.NONE;]
+		ref Expr i;
+		call Index: i;
+		ref Expr byte;
+		call ByteAt: i Word.INT byte;
+		if type is not Word.INT
+			ref TypeRef to;
+			call Making.Type: type start stop to;
+			call Making.Cast: byte to;
+		;;
+		call Set: body AssignOp.SET byte;
+	[end]
+
+	# c++ text:i as chr;
+	[AddByte: Stmts body;]
+		ref Expr byte;
+		call Byte: byte;
+		ref TypeRef to;
+		call Making.Type: Word.CHR start stop to;
+		call Making.Cast: byte to;
+		call Set: body AssignOp.ADD byte;
+	[end]
+
+	# i++;
+	[Next: Stmts body;]
+		ref Expr i;
+		call Index: i;
+		ref Expr one;
+		call Making.Number: 1 start stop one;
+		ref Stmt step;
+		call Making.Assign: i AssignOp.ADD one start stop step;
+		body.list++ step;
+	[end]
+
+	# c is c & bits;
+	[Keep: Stmts body; int bits: 0;]
+		ref Expr c;
+		call Element: c;
+		ref Expr low;
+		call With: c BinaryOp.BIT_AND bits low;
+		call Set: body AssignOp.SET low;
+	[end]
+
+	# if c >= number
+	[AtLeast: int number: 0; ref IfStmt test;]
+		ref Expr c;
+		call Element: c;
+		call With: c BinaryOp.GREATER_EQUAL number test.condition;
+		test.head.start is start;
+		test.head.stop is stop;
+	[end]
+}

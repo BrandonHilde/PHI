@@ -8,6 +8,7 @@
 //   dump LIST SYSTEM        (macos, linux, linux64, windows, windows64, phios)
 //   dump LIST SYSTEM time
 //   dump FILE.phi SYSTEM STAGE, dump LIST SYSTEM STAGE    what the binder makes of it too, up to a stage (Bound.cs)
+//   dump LIST SYSTEM bound                                0 for each file that binds without an error, 1 for another
 //   dump builtins           the built-ins' table
 //   dump FILE.phi fold      each expression's value, if it's known when it's built, for types given in turn
 using System.Diagnostics;
@@ -53,7 +54,8 @@ string Tree(string path)
     {
         dump.o.Clear();
         new Bound(program, bag, whole!.Value, stage, dump.o);
-        dump.Program(program);
+        dump.bound = stage is "all" or "bound";
+        if (!dump.bound || !bag.HasErrors) dump.Program(program);
     }
     dump.Said(bag);
     return dump.o.ToString();
@@ -88,6 +90,11 @@ else
         string text;
         try { text = Tree(path); }
         catch (Exception e) { text = "crash " + e.GetType().Name; }
+        if (stage == "bound")       // (0 for one that binds: what compare.py --bent starts from)
+        {
+            Write($"{(text.StartsWith("program") ? 0 : 1)} {text.Length} {path}\n");
+            continue;
+        }
         ulong hash = 14695981039346656037;
         byte[] bytes = Encoding.UTF8.GetBytes(text);
         foreach (byte b in bytes) hash = (hash ^ b) * 1099511628211;

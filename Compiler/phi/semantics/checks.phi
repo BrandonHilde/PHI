@@ -1,0 +1,1240 @@
+# What's looked at once every method is bound: the methods left out, the interfaces, the room of str results,
+# and the errors that need the whole program known (the end of BindProgram, and what it calls, in
+# Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use source;
+use user.strings;
+use syntax.tree;
+use syntax.nodes;
+use semantics.types;
+use semantics.symbols;
+use semantics.builtins;
+use semantics.state;
+use semantics.folding;
+use semantics.structs;
+use semantics.wording;
+use semantics.places;
+use semantics.convert;
+use semantics.callees;
+use semantics.results;
+
+# A method's code, or a class's own (which no method is the caller in).
+struct.CheckedBody
+{
+	ref SourceFile file;
+	ref ClassDecl class_;
+	ref MethodSymbol method_;
+	int sites;                  # where its calls start in Checks.sites, and the next one's do
+	int sites_end;
+	ref LentTake lent_takes[];       # what its parameters take from each other
+}
+
+# A call of one of the program's methods: a statement, or a value.
+struct.CallSite
+{
+	ref MethodSymbol callee;
+	ref CallStmt statement;
+	ref CallExpr value;
+
+	[Count: : int]
+		if statement exists return statement.arguments.list.len;
+	[end: value.arguments.list.len]
+
+	[Argument: int i: 0; ref Expr found;]
+		if statement exists
+			found is statement.arguments.list:i;
+			return;
+		;;
+		found is value.arguments.list:i;
+	[end]
+
+	[Locked: : bln]
+		if statement exists return statement.head.guarded;
+	[end: value.head.guarded]
+}
+
+# One of a method's parameters taking from another: [Hang: Node under; Node from;] with under.left takes
+# from.left; is parameter 0 at .left taking parameter 1 at .left. The steps are those after the parameter's
+# name; an index that isn't a number is a step that matches nothing, since only what's certain is refused.
+struct.LentTake
+{
+	int into_;
+	Steps into_steps;
+	int from;
+	Steps from_steps;
+	ref TakesStmt statement;
+	ref MethodSymbol within;
+	int line;
+}
+
+# A method's own pointer, and which of its variables it points into.
+struct.PointsInto
+{
+	ref VariableSymbol pointer;
+	Word name;
+}
+
+# A method another thread runs, and what started it.
+struct.ThreadRun
+{
+	ref MethodSymbol method_;
+	ptr<u8> runner;
+}
+
+phi.Checks:Library
+{
+	const int DEFAULT_RESULT: 256;          # a method that returns its own result (directly or through others) gets a default
+	const int MOST_ROUNDS: 8;
+	const int MOST_STEPS: 12;
+
+	ref CheckedBody bodies[];               # each class's methods, then its own code
+	new CallSite sites[];
+	bln any_takes;                          # a method takes from one of its parameters into another
+	PointsInto points[];                    # of the method being looked at
+	ThreadRun runs[];
+
+	[Start]
+		bodies.len is 0;
+		sites.len is 0;
+		any_takes is false;
+		points.len is 0;
+		runs.len is 0;
+	[end]
+
+	# ---------------------------------------------------------------- methods left out
+
+	# whether a method made for a call's types (stack.Convert<f64>) is on an object: made in every struct with
+	# such a method, so the ones nothing calls are left out as an unused method of a struct that takes types is
+	[OnObject: ref MethodDecl m; : bln]
+	[end: m.own_file exists and m.owner.for_struct exists]
+
+	[LeaveOut: ref MethodSymbol m;]
+		ref BoundUnit unit: Binder.units:(m.unit as int);
+		int kept: 0;
+		while int i: 0; i < unit.methods.len; i++;
+			if unit.methods:i is m continue;
+			unit.methods:kept is unit.methods:i;
+			kept++;
+		;;
+		unit.methods.len is kept;
+		int at_: (Binder.methods.Find: m.unit m.name);
+		if at_ >= 0
+			Binder.methods.entries:at_.gone is true;
+		;;
+		ref ClassDecl owner: m.decl.owner;
+		kept is 0;
+		while int i: 0; i < owner.methods.len; i++;
+			if owner.methods:i is m.decl continue;
+			owner.methods:kept is owner.methods:i;
+			kept++;
+		;;
+		owner.methods.len is kept;
+		ref MethodSymbol none;
+		m.decl.symbol is none;
+	[end]
+
+	# Of these methods, those used from outside them, and those that use one another from there (is_used).
+	[FindUsed: MethodList of;]
+		while each m in of.list
+			m.in_question is true;
+			m.is_used is m.used_outside_methods;
+		;;
+		bln more: true;
+		while more
+			more is false;
+			while each m in of.list
+				if m.is_used continue;
+				while each by in m.used_by
+					if not by.in_question or by.is_used
+						m.is_used is true;
+						more is true;
+						break;
+					;;
+				;;
+			;;
+		;;
+		while each m in of.list
+			m.in_question is false;
+		;;
+	[end]
+
+	# A struct that takes types is written for any type, and not every method suits every one: Stack<Spot>'s
+	# Pop starts an Item variable with a value, which a struct can't. So a method of such a struct that
+	# nothing uses is left out of the program with whatever was wrong in it, and with it any other unused one
+	# that calls it. One that is used (from a class's own code, another struct's or class's method, through an
+	# interface, or by a method of the same struct that's used) has its errors said as any method's are.
+	[UnusedOfTemplates: MethodList of;]
+		if Binder.wrong_methods.len is 0 return;
+		call FindUsed: of;
+		# out go the unused ones with something wrong, then the unused ones that call those
+		new MethodList left;
+		while each m in Binder.wrong_methods
+			if m.is_used continue;
+			m.is_left is true;
+			left.list++ m;
+		;;
+		while int i: 0; i < left.list.len; i++;
+			ref MethodSymbol gone: left.list:i;
+			while each by in gone.used_by
+				if by.is_left or by.is_used or not (of.Has: by) continue;
+				by.is_left is true;
+				left.list++ by;
+			;;
+		;;
+		while each m in left.list
+			call LeaveOut: m;
+		;;
+		while each m in Binder.wrong_methods
+			if not m.is_used continue;
+			while each d in m.wrong
+				Binder.said.items++ d;
+			;;
+		;;
+	[end]
+
+	# lang.float, which a program gets whole when it calls any of it (Float.Log), keeps only what it uses: the
+	# methods called from outside it, and what they call. One Float.Log was all of fdlibm (42 KB more in a PHI
+	# OS program, 93 KB in a Mac's). A compiled library keeps it whole, as what uses the library may call any
+	# of it.
+	[UnusedOfFloats]
+		new MethodList floats;
+		while int u: 0; u < 4; u++;
+			if not Binder.has_units:u continue;
+			while each m in Binder.units:u.methods
+				if (IsFloatLibrary: m.decl.owner.file)
+					floats.list++ m;
+				;;
+			;;
+		;;
+		if floats.list.len is 0 return;
+		call FindUsed: floats;
+		while each m in floats.list
+			if not m.is_used
+				call LeaveOut: m;
+			;;
+		;;
+	[end]
+
+	[IsFloatLibrary: ref SourceFile file; : bln]
+		if file.is_compiled return false;
+	[end: (Strings.Ends: (Words.Text: file.path) 'lib/phi/lang/float.phi')]
+
+	# ---------------------------------------------------------------- interfaces
+
+	# The methods a struct's interfaces ask for: each one must be there, take what the interface says, and
+	# return what every other struct with that interface returns. Called once every method is declared, from
+	# the unit struct methods are in.
+	[Interfaces: ref Scope scope;]
+		while each iface in Binder.structs
+			if not iface.is_interface continue;
+			while int i: 0; i < iface.decl.methods.len; i++;
+				ref MethodSignature found;
+				bln known: (Results.InterfaceSignature: iface i scope found);
+			;;
+		;;
+		while each s in Binder.structs
+			if not (s.Typed) continue;
+			while each iface in s.interfaces
+				while int i: 0; i < iface.decl.methods.len; i++;
+					Binder.file is s.decl.file;
+					call HasMethod_: s iface i scope;
+				;;
+			;;
+		;;
+	[end]
+
+	# a method as an interface's header writes it
+	[Header: ref MethodDecl m; : str]
+		str result: '';
+		if m.declared_result exists
+			result is ' : ' (TypeText: m.declared_result);
+		;;
+		ptr<u8> name: (Words.Text: m.name);
+		if m.parameters.len is 0
+			if m.declared_result exists return (name ':' result);
+			return (name '');
+		;;
+		str text: (name ':');
+		while each p in m.parameters
+			text++ ' ' (TypeText: p.type) ' ' (Words.Text: p.name);
+			if p.values.list.len > 0
+				text++ ': \'\'';
+			;;
+			text++ ';';
+		;;
+	[end: (text result)]
+
+	[TypeText: ref TypeRef t; : str]
+		ptr<u8> name: (Words.Text: t.name);
+		if t.pointee exists return (name '<' (TypeText: t.pointee) '>');
+	[end: (name '')]
+
+	[Returns: ptr<PhiType> t: 0; : ptr<u8>]
+		if t.kind is TypeKind.VOID return 'nothing';
+	[end: (Binder.An: t)]
+
+	[HasMethod_: ref StructSymbol s; ref StructSymbol iface; int i: 0; ref Scope scope;]
+		ref MethodDecl wanted: iface.decl.methods:i;
+		ptr<u8> name: (Words.Text: s.name);
+		ptr<u8> its: (Words.Text: iface.name);
+		ref MethodSymbol m;
+		if not (Callees.StructMethod: s wanted.name scope m)
+			call Wrong: s.decl.start s.decl.stop (name ' has ' its ', so it needs a method [' (Header: wanted) ']');
+			return;
+		;;
+		if iface.signatures.len <= i return;
+		if iface.signatures:i is empty return;
+		ref MethodSignature expected: iface.signatures:i;
+		ptr<PhiType> type: (Results.SignatureType: m);
+		ref MethodSignature own: type.signature;
+		Binder.file is m.decl.owner.file;
+		if m.decl.own_file exists
+			Binder.file is m.decl.own_file;
+		;;
+		ptr<u8> method_: (Words.Text: m.decl.name);
+		bln same: own.parameters.len is expected.parameters.len;
+		if same
+			while int k: 1; k < own.parameters.len; k++;
+				if own.parameters:k is not expected.parameters:k or own.lent:k is not expected.lent:k
+					same is false;
+				;;
+			;;
+		;;
+		if not same
+			call Wrong: m.decl.start m.decl.stop (name '.' method_ ' has to take what ' its ' says: [' (Header: wanted) ']');
+			return;
+		;;
+		# (numbers, characters and pointers are told apart only where the interface says which)
+		ptr<PhiType> gives: own.result;
+		ptr<PhiType> asked: expected.result;
+		if (gives.IsNumeric)
+			gives is Types.int_;
+		;;
+		if (asked.IsNumeric)
+			asked is Types.int_;
+		;;
+		bln other: gives is not asked;
+		if not other and wanted.declared_result exists
+			ptr<PhiType> result: (Results.Of: m);
+			bln one: (result.IsPointer);
+			bln two: (expected.result.IsPointer);
+			other is (one is not two);
+		;;
+		if not other return;
+		str as_: '';
+		if wanted.declared_result is empty
+			as_ is ' (as ' (Words.Text: iface.members:0.name) '.' (Words.Text: wanted.name) ' does)';
+		;;
+		call Wrong: m.decl.start m.decl.stop (name '.' method_ ' returns ' (Returns: (Results.Of: m)) ', but ' its '\'s ' (Words.Text: wanted.name) ' returns ' (Returns: expected.result)
+			as_ ': every struct with ' its ' has to return the same');
+	[end]
+
+	# ---------------------------------------------------------------- the room of str results
+
+	# The room a str-returning method needs for its result: enough for the largest of the values it can return.
+	# The caller passes a buffer this big (see the code generator).
+	[ResultCapacities]
+		while int u: 0; u < 4; u++;
+			if not Binder.has_units:u continue;
+			while each m in Binder.units:u.methods
+				if m.return_type is 0 continue;
+				if (m.return_type.IsString)
+					ref MethodSymbol one: m;
+					int room: (ResultCapacity: one);
+				;;
+			;;
+		;;
+	[end]
+
+	[ResultCapacity: ref MethodSymbol m; : int]
+		if m.result_capacity > 0 return m.result_capacity;
+		if m.measuring return DEFAULT_RESULT;
+		m.measuring is true;
+		int most: 0;
+		while each v in m.return_values
+			int one: (Capacity: v);
+			if one > most
+				most is one;
+			;;
+		;;
+		if m.decl.result exists
+			int one: (Capacity: m.decl.result);
+			if one > most
+				most is one;
+			;;
+		;;
+		if m.return_values.len is 0 and m.decl.result is empty
+			most is 1;
+		;;
+		m.measuring is false;
+		m.result_capacity is most;
+	[end: most]
+
+	# the bytes (with the zero) a str-valued expression can need
+	[Capacity: ref Expr e; : int]
+		if e is StringExpr s
+			return (Words.Size: s.value) + 1;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsInlineText) return type.room;
+		when e
+			is NameExpr n
+				if n.symbol exists
+					if n.symbol is VariableSymbol v
+						if v.grows return DEFAULT_RESULT;
+						return v.capacity;
+					;;
+				;;
+				if n.call_ exists
+					if n.call_.resolved exists
+						if n.call_.resolved is MethodSymbol m
+							ref MethodSymbol one: m as ref;
+							return (ResultCapacity: one);
+						;;
+					;;
+				;;
+			;;
+			is IndexExpr i
+				if i.target is NameExpr n
+					if n.symbol exists
+						if n.symbol is VariableSymbol v
+							return v.capacity;
+						;;
+					;;
+				;;
+			;;
+			is CallExpr c
+				if c.resolved exists
+					if c.resolved is MethodSymbol m
+						ref MethodSymbol one: m as ref;
+						return (ResultCapacity: one);
+					;;
+				;;
+			;;
+			else
+			;;
+		;;
+		if (type.IsNumeric) return 12;              # a number written out as text
+	[end: DEFAULT_RESULT]
+
+	# ---------------------------------------------------------------- what's called, and from where
+
+	# Every body once: its calls of the program's own methods, the text parameters it writes into, what's done
+	# under a lock, and what its parameters take from each other.
+	[Collect]
+		while each s in Binder.scopes
+			while each m in s.class_.methods
+				if m.symbol is empty continue;
+				call CollectBody: s.class_ m.body m.symbol;
+			;;
+			ref MethodSymbol none;
+			call CollectBody: s.class_ s.class_.body none;
+		;;
+	[end]
+
+	[CollectBody: ref ClassDecl class_; Stmts body; ref MethodSymbol m;]
+		ref CheckedBody made_: new CheckedBody;
+		made_.file is class_.file;
+		made_.class_ is class_;
+		made_.method_ is m;
+		made_.sites is sites.len;
+		bodies++ made_;
+		if m exists
+			m.body_place is bodies.len;
+		;;
+		new Nodes all;
+		call all.Body: body;
+		while (all.Next)
+			if all.expression exists
+				if all.expression is CallExpr c
+					if c.resolved exists
+						if c.resolved is MethodSymbol callee
+							new CallSite one;
+							one.callee is callee as ref;
+							one.value is c as ref;
+							sites++ one;
+						;;
+					;;
+				;;
+				continue;
+			;;
+			when all.statement
+				is CallStmt c
+					if c.resolved exists
+						if c.resolved is MethodSymbol callee
+							new CallSite one;
+							one.callee is callee as ref;
+							one.statement is c as ref;
+							sites++ one;
+						;;
+					;;
+				;;
+				is AssignStmt a
+					call Written: a.target;
+				;;
+				is StringBuildStmt b
+					call Written: b.target;
+				;;
+				is AppendStmt a
+					call Written: a.target;
+				;;
+				is AskStmt a
+					if a.target.symbol exists
+						if a.target.symbol is VariableSymbol v
+							if v.text_ref
+								v.written is true;
+							;;
+						;;
+					;;
+				;;
+				is LockedStmt l
+					call UnderLock: l.body;
+				;;
+				is TakesStmt t
+					if m exists
+						ref TakesStmt one: t as ref;
+						call Takes: made_ one;
+					;;
+				;;
+				else
+				;;
+			;;
+		;;
+		made_.sites_end is sites.len;
+	[end]
+
+	[UnderLock: Stmts body;]
+		new Nodes all;
+		call all.Body: body;
+		while (all.Next)
+			if all.expression exists
+				ptr<ExprHead> head: (all.expression.Head);
+				head.guarded is true;
+			;;
+			else
+				ptr<StmtHead> head: (all.statement.Head);
+				head.guarded is true;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- text written into
+
+	# the str parameter that's the caller's own text a value is, or is a character of
+	[TextRef: ref Expr e; ref VariableSymbol found; : bln]
+		if e is empty return false;
+		ref Expr place: e;
+		if e is IndexExpr i
+			place is i.target;
+		;;
+		if place is NameExpr n
+			if n.symbol exists
+				if n.symbol is VariableSymbol v
+					if not v.text_ref return false;
+					found is v as ref;
+					return true;
+				;;
+			;;
+		;;
+	[end: false]
+
+	[Written: ref Expr target;]
+		ref VariableSymbol v;
+		if (TextRef: target v)
+			v.written is true;
+		;;
+	[end]
+
+	# A method that writes to a str parameter with no default (str into;) writes the caller's own text, so the
+	# caller has to give it a str, not a literal, a ptr<u8> or a number. A parameter counts as written when the
+	# method assigns or adds to it, sets a character of it, asks into it, or hands it to another method that
+	# writes it.
+	[TextArguments]
+		# a compiled library's method has no body to look in, so its header says
+		while each s in Binder.scopes
+			while each m in s.class_.methods
+				if m.symbol is empty continue;
+				while each name in m.writes
+					while each p in m.symbol.parameters
+						if p.name is name
+							p.written is true;
+						;;
+					;;
+				;;
+			;;
+		;;
+		bln changed: true;
+		while changed
+			changed is false;
+			while each site in sites
+				int count: (site.Count);
+				if site.callee.parameters.len < count
+					count is site.callee.parameters.len;
+				;;
+				while int i: 0; i < count; i++;
+					if not site.callee.parameters:i.written continue;
+					ref Expr given;
+					call site.Argument: i given;
+					ref VariableSymbol passed;
+					if not (TextRef: given passed) continue;
+					if passed.written continue;
+					passed.written is true;
+					changed is true;
+				;;
+			;;
+		;;
+		while each b in bodies
+			Binder.file is b.file;
+			while int k: b.sites; k < b.sites_end; k++;
+				ref MethodSymbol callee: sites:k.callee;
+				int count: (sites:k.Count);
+				if callee.parameters.len < count
+					count is callee.parameters.len;
+				;;
+				while int i: 0; i < count; i++;
+					if not callee.parameters:i.written continue;
+					ref Expr given;
+					call sites:k.Argument: i given;
+					if (IsWritableText: given) continue;
+					call WrongIn: given ((Words.Text: callee.decl.name) ' writes \'' (Words.Text: callee.parameters:i.name) '\', so it needs a str to write into (a str variable or field), not ' (WhatText: given));
+				;;
+			;;
+		;;
+	[end]
+
+	# what an argument is, for an error that says it can't be written into
+	[WhatText: ref Expr e; : str]
+		if (Converting.IsCall: e) return 'a method\'s result';
+		if e is StringExpr s
+			return 'a string literal';
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsPointer) return ('\'' (Wording.Describe: e) '\', a ' (Types.Show: type));
+		if not (type.IsString) return 'a number';
+	[end: ('\'' (Wording.Describe: e) '\'')]
+
+	# a str that can be written: a str variable, a str field, or an element of a str array
+	[IsWritableText: ref Expr e; : bln]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if not (type.IsString) return false;
+		bln kept: (type.IsInlineText) or (type.IsHeapText);
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				when n.symbol
+					is VariableSymbol v
+						return not (v.type.IsArray);
+					;;
+					is FieldPathSymbol f
+						return kept;
+					;;
+					is SelfFieldSymbol s
+						return kept;
+					;;
+					is PathSymbol p
+						return kept;
+					;;
+					else
+					;;
+				;;
+			;;
+			is MemberExpr m
+				return (m.call_ is empty and kept);
+			;;
+			is IndexExpr i
+				ptr<PhiType> of: (Binder.TypeOf: i.target);
+				return (of.IsArray);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- threads
+
+	[Runner: ref MethodSymbol m; : bln]
+		ptr<u8> name: (Words.Text: m.name);
+	[end: (Strings.Same: name 'Threads.Start') or (Strings.Same: name 'Cores.Run')]
+
+	[Runs: ref MethodSymbol m; ptr<u8> runner: 0;]
+		while each r in runs
+			if r.method_ is m return;
+		;;
+		ThreadRun one;
+		one.method_ is m;
+		one.runner is runner;
+		runs++ one;
+	[end]
+
+	# the methods a body gives to another thread
+	[Entries: ref CheckedBody b;]
+		while int k: b.sites; k < b.sites_end; k++;
+			if not (Runner: sites:k.callee) continue;
+			while int i: 0; i < (sites:k.Count); i++;
+				ref Expr given;
+				call sites:k.Argument: i given;
+				if given is AddrExpr a
+					if a.of_method exists
+						call Runs: a.of_method (Words.Text: sites:k.callee.name);
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	# Code another thread runs (a method given by address to Threads.Start or Cores.Run, and the methods it
+	# calls) shares the class variables with everything else: a write to one outside a locked block (or an
+	# atomic step) is warned about, since another thread may read or write it at the same moment. An element
+	# of an array isn't: that's how each thread keeps a result of its own (sums:part is sum;).
+	[ThreadWrites]
+		while each b in bodies
+			if b.method_ is empty
+				call Entries: b;
+			;;
+		;;
+		while int u: 0; u < 4; u++;
+			if not Binder.has_units:u continue;
+			while each m in Binder.units:u.methods
+				if m.body_place > 0
+					call Entries: bodies:(m.body_place - 1);
+				;;
+			;;
+		;;
+		if runs.len is 0 return;
+		# and every method that code calls
+		while int i: 0; i < runs.len; i++;
+			ref MethodSymbol m: runs:i.method_;
+			if m.body_place is 0 continue;
+			ref CheckedBody b: bodies:(m.body_place - 1);
+			while int k: b.sites; k < b.sites_end; k++;
+				if not (Runner: sites:k.callee)
+					call Runs: sites:k.callee runs:i.runner;
+				;;
+			;;
+		;;
+		call HoldingALock;
+		while each r in runs
+			if r.method_.is_held or r.method_.body_place is 0 continue;
+			call SharedWrites: r.method_ r.runner;
+		;;
+	[end]
+
+	[SharedWrites: ref MethodSymbol m; ptr<u8> runner: 0;]
+		Binder.file is m.decl.owner.file;
+		if m.decl.own_file exists
+			Binder.file is m.decl.own_file;
+		;;
+		new Nodes all;
+		call all.Body: m.decl.body;
+		while (all.Next)
+			if all.statement is empty continue;
+			ptr<StmtHead> head: (all.statement.Head);
+			if head.guarded continue;
+			ref Expr target;
+			when all.statement
+				is AssignStmt a
+					target is a.target;
+				;;
+				is StringBuildStmt b
+					target is b.target;
+				;;
+				is AppendStmt a
+					target is a.target;
+				;;
+				is ArrayAssignStmt a
+					target is a.target;
+				;;
+				is SetLengthStmt l
+					target is l.array;
+				;;
+				is ObjectAssignStmt o
+					target is o.target;
+				;;
+				else
+				;;
+			;;
+			if target is empty continue;
+			Word name: (ClassVariable: target);
+			if name is Word.NONE continue;
+			ptr<ExprHead> at_: (target.Head);
+			call Binder.said.Warning: Binder.file at_.start at_.stop (runner ' runs ' (Words.Text: m.decl.name) ' on another thread, which shares \'' (Words.Text: name)
+				'\' with the rest of the program: write it in a locked block, or with atomic');
+		;;
+	[end]
+
+	# The class variable a write changes (whole, or a field of it), or NONE: a method's own variable, through a
+	# pointer, or an element of an array.
+	[ClassVariable: ref Expr target; : Word]
+		when target
+			is NameExpr n
+				if n.symbol is empty return Word.NONE;
+				when n.symbol
+					is VariableSymbol v
+						if not v.is_local return v.name;
+					;;
+					is FieldPathSymbol f
+						if not f.root.is_local return f.root.name;
+					;;
+					else
+					;;
+				;;
+			;;
+			is MemberExpr m
+				return (ClassVariable: m.target);
+			;;
+			else
+			;;
+		;;
+	[end: Word.NONE]
+
+	# The methods that only ever run with a lock held: every call of one is inside a locked block, or in a method
+	# that's one of these itself. One whose address is taken may be called from anywhere, so it isn't; nor is
+	# one nothing calls. Worked out from all of them held, taking away each with a call that isn't, until none
+	# goes.
+	[HoldingALock]
+		while each b in bodies
+			while int k: b.sites; k < b.sites_end; k++;
+				sites:k.callee.is_held is true;
+			;;
+		;;
+		while each b in bodies
+			new Nodes all;
+			if b.method_ exists
+				call all.Body: b.method_.decl.body;
+			;;
+			else
+				call all.Body: b.class_.body;
+			;;
+			while (all.Next)
+				if all.expression is empty continue;
+				if all.expression is AddrExpr a
+					if a.of_method exists
+						a.of_method.is_held is false;
+					;;
+				;;
+			;;
+		;;
+		bln changed: true;
+		while changed
+			changed is false;
+			while each b in bodies
+				bln held: false;
+				if b.method_ exists
+					held is b.method_.is_held;
+				;;
+				if held continue;
+				while int k: b.sites; k < b.sites_end; k++;
+					if not sites:k.callee.is_held or (sites:k.Locked) continue;
+					sites:k.callee.is_held is false;
+					changed is true;
+				;;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- a method's own memory
+
+	[IsOwn: ref VariableSymbol v; : bln]
+	[end: v.is_local and not v.is_parameter]
+
+	# the name of the method's own variable that a value points into, or NONE
+	[PointsTo: ref Expr e; : Word]
+		if e is empty return Word.NONE;
+		when e
+			is NameExpr n
+				if n.symbol is empty return Word.NONE;
+				if n.symbol is VariableSymbol v
+					ref VariableSymbol one: v as ref;
+					while each p in points
+						if p.pointer is one return p.name;
+					;;
+					if (IsOwn: one) and (v.type.IsString) and not (v.type.IsArray) return v.name;
+				;;
+			;;
+			is IndexExpr i
+				if i.target is NameExpr n
+					if n.symbol exists
+						if n.symbol is VariableSymbol v
+							ref VariableSymbol one: v as ref;
+							if not (IsOwn: one) or not (v.type.IsArray) return Word.NONE;
+							ptr<PhiType> element: (Types.Element: v.type);
+							if (element.IsString) return v.name;
+						;;
+					;;
+				;;
+			;;
+			is AddrExpr a
+				if a.code_label is Word.NONE return (RootOf: a.operand);
+			;;
+			is BinaryExpr b
+				Word left: (PointsTo: b.left);
+				if left is not Word.NONE return left;
+				return (PointsTo: b.right);
+			;;
+			is CastExpr c
+				return (PointsTo: c.operand);
+			;;
+			else
+			;;
+		;;
+	[end: Word.NONE]
+
+	[RootOf: ref Expr e; : Word]
+		when e
+			is NameExpr n
+				if n.symbol is empty return Word.NONE;
+				when n.symbol
+					is VariableSymbol v
+						ref VariableSymbol one: v as ref;
+						if (IsOwn: one) return v.name;
+					;;
+					is FieldPathSymbol f
+						if (IsOwn: f.root) return f.root.name;
+					;;
+					else
+					;;
+				;;
+			;;
+			is IndexExpr i
+				return (RootOf: i.target);
+			;;
+			is MemberExpr m
+				ptr<PhiType> type: (Binder.TypeOf: m.target);
+				if not (type.IsPointer) return (RootOf: m.target);
+			;;
+			else
+			;;
+		;;
+	[end: Word.NONE]
+
+	[SetsPointer: ref VariableSymbol v; ref Expr value;]
+		if v is empty or value is empty return;
+		if not (IsOwn: v) or not (v.type.IsPointer) return;
+		Word name: (PointsTo: value);
+		if name is Word.NONE return;
+		while int i: 0; i < points.len; i++;
+			if points:i.pointer is v
+				points:i.name is name;
+				return;
+			;;
+		;;
+		PointsInto one;
+		one.pointer is v;
+		one.name is name;
+		points++ one;
+	[end]
+
+	# A method's own variables (and the text of its own strs) are let go when it ends, so a pointer into them
+	# that's handed back, or kept in a class variable, would point at whatever is put there next. Follows
+	# pointers the method sets from them, too: ptr<u8> name: names:n; [end: name]
+	[LocalMemoryKept: ref MethodDecl m;]
+		if m.symbol is empty return;
+		points.len is 0;
+		new Stmts sets;                             # what sets a variable, and what hands something back
+		new Nodes all;
+		call all.Body: m.body;
+		while (all.Next)
+			if all.statement is empty continue;
+			when all.statement
+				is VarDecl d
+					if d.symbol exists and d.values.list.len is 1
+						sets.list++ all.statement;
+					;;
+				;;
+				is AssignStmt a
+					sets.list++ all.statement;
+				;;
+				is ReturnStmt r
+					sets.list++ all.statement;
+				;;
+				else
+				;;
+			;;
+		;;
+		while int pass: 0; pass < 2; pass++;
+			while each s in sets.list
+				when s
+					is VarDecl d
+						call SetsPointer: d.symbol d.values.list:0;
+					;;
+					is AssignStmt a
+						if a.op is AssignOp.SET
+							ref VariableSymbol v;
+							if (Variable: a.target v)
+								call SetsPointer: v a.value;
+							;;
+						;;
+					;;
+					else
+					;;
+				;;
+			;;
+		;;
+		Binder.file is m.owner.file;
+		if m.own_file exists
+			Binder.file is m.own_file;
+		;;
+		while each s in sets.list
+			when s
+				is ReturnStmt r
+					call KeptPast: r.value m.symbol.return_type m.symbol 'handed back';
+				;;
+				is AssignStmt a
+					ref VariableSymbol v;
+					if (Variable: a.target v)
+						if not v.is_local
+							call KeptPast: a.value (Binder.TypeOf: a.target) m.symbol 'kept in a class variable';
+						;;
+					;;
+				;;
+				else
+				;;
+			;;
+		;;
+		call KeptPast: m.result m.symbol.return_type m.symbol 'handed back';
+	[end]
+
+	[Variable: ref Expr e; ref VariableSymbol found; : bln]
+		if e is NameExpr n
+			if n.symbol is empty return false;
+			if n.symbol is VariableSymbol v
+				found is v as ref;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# only a pointer keeps the place: a str result or target gets a copy of the text
+	[KeptPast: ref Expr value; ptr<PhiType> to: 0; ref MethodSymbol m; ptr<u8> how: 0;]
+		if value is empty or to is 0 return;
+		if not (to.IsPointer) return;
+		Word name: (PointsTo: value);
+		if name is Word.NONE return;
+		ptr<u8> its: (Words.Text: name);
+		call WrongIn: value ('this points into \'' its '\', which belongs to ' (Words.Text: m.decl.name) ' and is let go when it ends, so it can\'t be ' how '; declare \'' its
+			'\' in the class instead (outside the method), or return the text as a str');
+	[end]
+
+	# ---------------------------------------------------------------- arrays made from pointers
+
+	# An array made from a pointer has no place of its own to live, so it only goes to a method that takes an
+	# array.
+	[PointerViews: ref ProgramNode program;]
+		while each c in program.classes
+			Binder.file is c.file;
+			new Nodes all;
+			call all.Body: c.body;
+			call ViewsIn: all;
+			while each m in c.methods
+				new Nodes its;
+				call its.Body: m.body;
+				call ViewsIn: its;
+			;;
+			while each m in c.methods
+				if m.result is empty continue;
+				new Nodes its;
+				call its.Expression: m.result;
+				call ViewsIn: its;
+			;;
+		;;
+	[end]
+
+	[ViewsIn: Nodes all;]
+		while (all.Next)
+			if all.expression is empty continue;
+			if all.expression is PointerViewExpr v
+				if v.passed or v.head.type is 0 continue;
+				if (v.head.type.IsError) continue;
+				call Wrong: v.head.start v.head.stop 'an array made with `as` can only be passed to a method that takes an array (u8 bytes[])';
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- a parameter that takes from another
+
+	# steps after the first few, with an index that isn't a number one that's like no other
+	[CertainSteps: Steps from; int skip: 0; Steps to;]
+		while int i: skip; i < from.list.len; i++;
+			Step one;
+			one.name is from.list:i.name;
+			if from.list:i.index exists
+				i64 number: 0;
+				if (Folding.Evaluate: from.list:i.index addr number)
+					one.index is from.list:i.index;
+				;;
+				else
+					one.unlike is true;
+				;;
+			;;
+			elif from.list:i.unlike
+				one.unlike is true;
+			;;
+			to.list++ one;
+		;;
+	[end]
+
+	# a place that starts at one of the method's parameters: which (or -1), and the steps after it
+	[FromParameter: ref MethodSymbol m; ref Expr place; Steps steps; : int]
+		ref VariableSymbol root;
+		if not (Places.Root: place root) return -1;
+		if not root.is_parameter return -1;
+		new Steps all;
+		if not (Places.Of: place all) return -1;
+		int at_: -1;
+		while int i: 0; i < m.parameters.len; i++;
+			if m.parameters:i is root
+				at_ is i;
+				break;
+			;;
+		;;
+		if at_ >= 0
+			call CertainSteps: all 1 steps;
+		;;
+	[end: at_]
+
+	[Takes: ref CheckedBody b; ref TakesStmt t;]
+		ref LentTake one: new LentTake;
+		one.into_ is (FromParameter: b.method_ t.target one.into_steps);
+		if one.into_ < 0 return;
+		one.from is (FromParameter: b.method_ t.source one.from_steps);
+		if one.from < 0 or one.from is one.into_ return;
+		one.statement is t;
+		one.within is b.method_;
+		one.line is (b.file.Line: t.head.start);
+		b.lent_takes++ one;
+		any_takes is true;
+	[end]
+
+	# A struct's object lent to a method twice, as two of its parameters, where one has the other take from it:
+	# call Hang: x.left x; with [Hang: Node under; Node from;] under takes from; x.left would end up inside
+	# itself, owned by nothing and never freed. Inside Hang nothing says the two are related, so it's found
+	# here, at the call, where the two values are written: an error when what's taken certainly holds what
+	# takes it. A method that passes its parameters on to one that does this does it too. (Not found: a method
+	# in a compiled library, whose code isn't here, and values whose indexes aren't numbers.)
+	[LentTwice]
+		if not any_takes return;
+		# a method that passes two of its parameters on, to one that takes between them
+		int added: 1;
+		while int round: 0; added > 0 and round < MOST_ROUNDS; round++;
+			added is 0;
+			while each b in bodies
+				if b.method_ is empty continue;
+				while int k: b.sites; k < b.sites_end; k++;
+					ref MethodSymbol callee: sites:k.callee;
+					if callee is b.method_ or callee.body_place is 0 continue;
+					ref CheckedBody inside: bodies:(callee.body_place - 1);
+					int count: inside.lent_takes.len;
+					while int i: 0; i < count; i++;
+						if (PassedOn: b k inside.lent_takes:i)
+							added++;
+						;;
+					;;
+				;;
+			;;
+		;;
+		while each b in bodies
+			if b.method_ exists
+				call LentIn: b;
+			;;
+		;;
+		while each b in bodies
+			if b.method_ is empty
+				call LentIn: b;
+			;;
+		;;
+	[end]
+
+	[PassedOn: ref CheckedBody b; int site: 0; ref LentTake t; : bln]
+		int count: (sites:site.Count);
+		if t.into_ >= count or t.from >= count return false;
+		ref LentTake one: new LentTake;
+		ref Expr given;
+		call sites:site.Argument: t.into_ given;
+		one.into_ is (FromParameter: b.method_ given one.into_steps);
+		if one.into_ < 0 return false;
+		ref Expr other;
+		call sites:site.Argument: t.from other;
+		one.from is (FromParameter: b.method_ other one.from_steps);
+		if one.from < 0 or one.from is one.into_ return false;
+		call CertainSteps: t.into_steps 0 one.into_steps;
+		call CertainSteps: t.from_steps 0 one.from_steps;
+		if one.into_steps.list.len > MOST_STEPS return false;
+		while each o in b.lent_takes
+			if o.statement is t.statement and o.into_ is one.into_ and o.from is one.from return false;
+		;;
+		one.statement is t.statement;
+		one.within is t.within;
+		one.line is t.line;
+		b.lent_takes++ one;
+	[end: true]
+
+	[LentIn: ref CheckedBody b;]
+		Binder.file is b.file;
+		while int k: b.sites; k < b.sites_end; k++;
+			ref MethodSymbol callee: sites:k.callee;
+			if callee.body_place is 0 continue;
+			ref CheckedBody inside: bodies:(callee.body_place - 1);
+			int count: (sites:k.Count);
+			while each t in inside.lent_takes
+				if t.into_ >= count or t.from >= count continue;
+				ref Expr taker;
+				ref Expr taken;
+				call sites:k.Argument: t.into_ taker;
+				call sites:k.Argument: t.from taken;
+				new Steps into_;
+				new Steps from;
+				if not (Places.Of: taker into_) or not (Places.Of: taken from) continue;
+				call CertainSteps: t.into_steps 0 into_;
+				call CertainSteps: t.from_steps 0 from;
+				if into_.list.len <= from.list.len continue;
+				if (Places.SameStart: into_ from) is not Likeness.ALIKE continue;
+				call WrongIn: taker ('\'' (Places.Text: taker) (Places.StepsText: t.into_steps 0) '\' is inside \'' (Places.Text: taken) (Places.StepsText: t.from_steps 0) '\', and '
+					(Words.Text: t.within.decl.name) ' has it take that (line ' t.line '): it would own itself');
+				break;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- all of them
+
+	[Program: ref ProgramNode program; MethodList of_templates;]
+		call UnusedOfTemplates: of_templates;
+		if not Binder.for_library
+			call UnusedOfFloats;
+		;;
+		if Binder.has_units:(Binder.main_unit as int)
+			ref Scope from: new Scope;
+			from.unit is Binder.main_unit;
+			call Interfaces: from;
+		;;
+		call ResultCapacities;
+		call Members.ResultIndexes;
+		call Collect;
+		call TextArguments;
+		call ThreadWrites;
+		call Refs.CheckWidened;
+		call PointerViews: program;
+		call LentTwice;
+
+		while each s in Binder.scopes
+			ref BoundUnit unit: Binder.units:(s.unit as int);
+			while int i: 0; i < s.names.words.len; i++;
+				if not (unit.class_names.Has: s.names.words:i)
+					call unit.class_names.Set: s.names.words:i s.names.symbols:i;
+				;;
+			;;
+		;;
+
+		if Binder.has_units:(UnitKind.BOOT as int) and not Binder.has_units:(UnitKind.OS as int)
+			ref BoundUnit boot: Binder.units:(UnitKind.BOOT as int);
+			int jump: (Builtins.Find: (Words.Of: 'Bootloader.JumpToSectorTwo'));
+			if jump >= 0 and jump < boot.used_builtins.len
+				if boot.used_builtins:jump
+					ref ClassDecl first: boot.classes:0;
+					Binder.file is first.file;
+					call Wrong: first.base_start first.base_stop 'Bootloader.JumpToSectorTwo needs a class that inherits OS to jump to';
+				;;
+			;;
+		;;
+	[end]
+}

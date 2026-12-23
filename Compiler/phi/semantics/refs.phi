@@ -14,6 +14,9 @@ use semantics.making;
 use semantics.wording;
 use semantics.convert;
 use semantics.expressions;
+use semantics.places;
+use semantics.tests;
+use semantics.statements;
 
 # A ref parameter handed on to another method's.
 struct.RefHandedOn
@@ -32,11 +35,20 @@ struct.RefWidened
 	int parameter;
 }
 
+# How a ref to something is made: not at all, to an object of the heap's, or to what's always there.
+enum.RefSource
+{
+	NONE
+	OBJECT
+	FIXED
+}
+
 phi.Refs:Library
 {
 	Word live: (Words.Of: 'Live');
 	Word held: (Words.Of: 'Held');
 	Word trusted: (Words.Of: 'Trusted');
+	Word free_name: (Words.Of: 'Free');
 
 	# a method that's lent a ref can set it (found is of.parent;), and one that takes a ref to an interface can
 	# put any struct's object in it: a ref to one struct is lent to it only when it doesn't
@@ -106,6 +118,483 @@ phi.Refs:Library
 			call Through: e scope false;
 		;;
 	[end]
+
+	# ---------------------------------------------------------------- a ref's own statements
+
+	# call r.To: addr x;  call r.Clear;  one of the ref's own methods, as a statement
+	[Call_: ref Expr cell; ptr<u8> method_: 0; ref Expr argument; int start: 0; int stop: 0; ref Scope scope; ref Stmt now;]
+		Word name: (Words.Of: method_);
+		ref MemberExpr target;
+		call Making.Member: cell name target;
+		target.member_start is start;
+		target.member_stop is stop;
+		target.head.start is start;
+		target.head.stop is stop;
+		target.of_ref is true;
+		ref CallStmt one: new CallStmt;
+		one.callee is name;
+		one.callee_start is start;
+		one.callee_stop is stop;
+		one.head.start is start;
+		one.head.stop is stop;
+		one.callee_target is target;
+		if argument exists
+			one.arguments.list++ argument;
+		;;
+		now is one;
+		call Statements.One: now scope false;
+	[end]
+
+	# e as ptr<name>
+	[AsPointer: ref Expr e; Word name: Word.NONE;]
+		ptr<ExprHead> head: (e.Head);
+		ref TypeRef to;
+		call Making.Pointer: name head.start head.stop to;
+		call Making.Cast: e to;
+	[end]
+
+	# r is x as ref;  r is empty;  as calls of the ref's methods. False for anything else: one ref copied into
+	# another is a struct's copy, and what can't go in a ref is said where any assignment's wrong value is.
+	[Assign: ref AssignStmt a; ref Scope scope; ref Stmt now; : bln]
+		ref Expr cell: a.target;
+		if a.has_values and a.values.list.len > 1 return false;
+		int start: a.head.start;
+		int stop: a.head.stop;
+		ref Expr none;
+		if (Converting.IsEmpty: a.value)
+			call Call_: cell 'Clear' none start stop scope now;
+			return true;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: cell);
+		ref StructSymbol wanted;
+		if not (Converting.RefersTo: type wanted) return false;
+		str name: (Wording.Describe: cell);
+		ptr<u8> its: (Types.Show: type);
+		ptr<u8> to: (Words.Text: wanted.name);
+		ref Expr value: a.value;
+
+		# r is new Node;  an object made for the ref: nobody's, there until it's freed through a ref (free r;)
+		bln fresh: false;
+		bln array: false;
+		bln cast: false;
+		when value
+			is NewExpr n
+				fresh is true;
+				array is n.count exists;
+			;;
+			is CastExpr c
+				cast is (c.target_type.name is Word.REF);
+			;;
+			else
+			;;
+		;;
+		if fresh
+			call Expressions.Bind: value scope;
+			ptr<PhiType> given: (Binder.TypeOf: value);
+			if (given.IsError) return true;
+			if array
+				call WrongIn: value ('\'' name '\' is a ' its ', which refers to one ' to ', and this makes an array of them: a ptr<' to '> holds an array from new');
+				return true;
+			;;
+			bln fits: false;
+			ptr<PhiType> one: given;
+			if (given.IsPointer)
+				one is given.pointee;
+				if (one.IsStruct)
+					fits is (Structs.IsOrHas: one.struct_ wanted);
+				;;
+			;;
+			if not fits
+				call WrongIn: value ('\'' name '\' is a ' its ', and this makes ' (Binder.An: one) ': new ' to ' makes what it refers to');
+				return true;
+			;;
+			if one.struct_ is not wanted
+				call AsPointer: value wanted.name;
+			;;
+			call Call_: cell 'Made' value start stop scope now;
+			return true;
+		;;
+		if not cast
+			# parent is root;  would copy an object, and a ref holds none: 'as ref' says it refers (a call that
+			# gives a ref back is stored here, as one that gives any struct is: it's left for the assignment to
+			# bind, once)
+			if (Places.HasCall: value false) return false;
+			Expressions.allow_object is true;
+			call Expressions.Bind: value scope;
+			Expressions.allow_object is false;
+			a.value is value;
+			# (a method called with nothing, (Make), is known to be a call only now: the assignment says what's
+			# wrong with its new object)
+			if (Places.HasCall: value true) return false;
+			ptr<PhiType> given: (Binder.TypeOf: value);
+			if (given.IsError) or (Converting.IsRefCell: given) or not (given.HasFields) return false;
+			if not (Structs.IsOrHas: given.struct_ wanted) return false;
+			call WrongIn: value ('\'' name '\' is a ' its ': write \'' (Wording.SourceText: value) ' as ref\' for it to refer to that ' (Words.Text: given.struct_.name)
+				' (is alone copies an object, and a ref holds none)');
+			return true;
+		;;
+
+		ref Expr of;
+		if value is CastExpr made_
+			call Expressions.Bind: made_.operand scope;
+			of is made_.operand;
+		;;
+		ptr<PhiType> given: (Binder.TypeOf: of);
+		if (given.IsError) return true;
+		str what: (Wording.Describe: of);
+		if (Converting.IsRefCell: given)
+			call WrongIn: value ('\'' what '\' is a ref already: leave \'as ref\' out, and one ref is copied into the other');
+			return true;
+		;;
+		ref StructSymbol fields;
+		if (given.HasFields)
+			fields is given.struct_;
+		;;
+		elif (given.IsPointer)
+			if (given.pointee.HasFields)
+				fields is given.pointee.struct_;
+			;;
+		;;
+		if (given.IsArray) or not (Structs.IsOrHas: fields wanted)
+			call WrongIn: of ('\'' name '\' is a ' its ', which refers to a ' to ', and this is ' (Binder.An: given));
+			return true;
+		;;
+		if (given.IsPointer)
+			call WrongIn: of ('a ref is made from an object or a class\'s variable, and \'' what '\' is a pointer: PHI can\'t tell whether what it points at is still there. An object can be made for a ref from the start ('
+				its ' ' (LastPart: name) ': new ' to ';), and freed through it');
+			return true;
+		;;
+
+		# what it's a reference to: an object the heap handed out (the heap's count goes with it), or what's
+		# always there, a class's variable kept in place (no count)
+		str why: '';
+		RefSource how: (Source: of scope why);
+		if how is RefSource.NONE
+			call WrongIn: of why;
+			return true;
+		;;
+		if how is RefSource.FIXED and wanted.is_interface
+			call WrongIn: of ('\'' name '\' is a ' its ', which refers to an object that says which struct it is, and \'' what '\' is kept in place: make it an object (new '
+				(Types.Show: given) ' ' (LastPart: what) ';)');
+			return true;
+		;;
+		call Making.Addr: of;
+		if fields is not wanted
+			call AsPointer: of wanted.name;
+		;;
+		ptr<u8> set_by: 'To';
+		if how is RefSource.FIXED
+			set_by is 'ToFixed';
+		;;
+		call Call_: cell set_by of start stop scope now;
+	[end: true]
+
+	# a.b.c: c
+	[LastPart: ptr<u8> name: 0; : str]
+		int from: 0;
+		while int i: 0; name:i is not 0; i++;
+			if name:i is '.'
+				from is i + 1;
+			;;
+		;;
+	[end: (name + from '')]
+
+	# How a ref to this is made, and why for what one can't be made of.
+	[Source: ref Expr of; ref Scope scope; str why; : RefSource]
+		ptr<PhiType> type: (Binder.TypeOf: of);
+		ref VariableSymbol root;
+		bln whole: false;                           # a variable, by its name
+		bln inside: false;                          # or a struct inside one
+		if of is NameExpr n
+			if n.symbol exists
+				when n.symbol
+					is VariableSymbol v
+						root is v as ref;
+						whole is true;
+					;;
+					is FieldPathSymbol f
+						root is f.root;
+						inside is true;
+					;;
+					is PathSymbol p
+						root is p.root;
+					;;
+					is SelfFieldSymbol s
+						root is s.self_;
+					;;
+					else
+					;;
+				;;
+			;;
+		;;
+		str name: (Wording.Describe: of);
+		ptr<u8> its: (Types.Show: type);
+
+		# an object: a new variable, a new field, an element of an array of objects
+		if (type.IsObject)
+			if not whole return RefSource.OBJECT;
+			# (a struct parameter is an object by its type, but it's lent: the method can't know whether it's
+			# the heap's, a method's own, or part of something else)
+			if root.is_parameter
+				ptr<u8> method_: '';
+				if scope.method_ exists
+					method_ is (Words.Text: scope.method_.decl.name);
+				;;
+				why is '\'' name '\' is lent to this method for the call, and a ref may outlive that: take a ref parameter instead ([' method_ ': ' its ' ' name ';] with ref before the type), and the caller gives it one';
+				return RefSource.NONE;
+			;;
+			if root.decl exists
+				if root.decl.at_address exists return RefSource.FIXED;      # memory that's always there
+			;;
+			return RefSource.OBJECT;
+		;;
+
+		# a struct kept in place
+		if (type.IsStruct)
+			if root exists and (whole or inside)
+				# a class's variable, or a struct inside one: there as long as the program
+				if not root.is_local and not root.is_parameter return RefSource.FIXED;
+			;;
+			if of is IndexExpr i
+				if i.target is NameExpr n
+					if n.symbol exists
+						if n.symbol is VariableSymbol v
+							# an element of a class's array of structs
+							if not v.is_local and not v.is_parameter return RefSource.FIXED;
+						;;
+					;;
+				;;
+			;;
+			bln own: false;
+			if root exists
+				own is root.is_local;
+			;;
+			if own
+				why is '\'' name '\' is this method\'s own, and is gone when the method ends: a ref refers to an object (new ' its ' ...) or to a class\'s variable';
+			;;
+			else
+				why is '\'' name '\' is part of something else, and a ref refers to a whole object (a new ' its ') or to a class\'s variable';
+			;;
+			return RefSource.NONE;
+		;;
+		why is 'a ref refers to an object or a class\'s variable, and this is ' (Binder.An: type);
+	[end: RefSource.NONE]
+
+	# call Adopt: child as ref root as ref;  For each argument written `x as ref`, a ref of the binder's own set
+	# to it just before the call, which the call is then given: the statements that go first. Only a call
+	# that's a statement: one inside a condition or a value may run many times for the statement's once, and
+	# its ref would be the one made before the first.
+	[ArgumentsFirst: CallStmt c; ref Scope scope; Stmts first;]
+		while int k: 0; k < c.arguments.list.len; k++;
+			ref Expr value: c.arguments.list:k;
+			ref Expr operand;
+			if value is CastExpr made_
+				if made_.target_type.name is Word.REF
+					call Expressions.Bind: made_.operand scope;
+					operand is made_.operand;
+				;;
+			;;
+			if operand is empty continue;
+			ptr<PhiType> given: (Binder.TypeOf: operand);
+			if (given.IsError) or (Converting.IsRefCell: given) continue;
+			ref StructSymbol of;
+			if (given.HasFields)
+				of is given.struct_;
+			;;
+			elif (given.IsPointer)
+				if (given.pointee.HasFields)
+					of is given.pointee.struct_;
+				;;
+			;;
+			if of is empty continue;
+			str kind: ('Ref<' (Words.Text: of.name) '>');
+			Word type: (Words.Of: kind);
+			if (Binder.struct_places.Get: type) is 0 continue;      # (what's wrong with it is said where the argument is bound)
+			ptr<ExprHead> at_: (value.Head);
+			int start: at_.start;
+			int stop: at_.stop;
+			str before: ('ref#' (Binder.file.Units: start) '#');
+			Word name: (Statements.NextName: before);
+			ref VarDecl decl;
+			call Making.Variable: type name start stop decl;
+			call Statements.Hidden: decl scope;
+			first.list++ decl;
+			ref Expr target;
+			call Making.Name: name start stop target;
+			ref Stmt set_;
+			call Making.Assign: target AssignOp.SET value start stop set_;
+			first.list++ set_;
+			ref Expr instead;
+			call Making.Name: name start stop instead;
+			c.arguments.list:k is instead;
+		;;
+	[end]
+
+	# if n is Number k  or  when n  where n is a ref to an interface: a pointer of the binder's own to the object
+	# n refers to, asked of the heap once however many structs it's tried against, which the test and the names
+	# it gives then use. The statement that goes first; false for a test of anything else.
+	[Tested: ref Stmt now; ref Scope scope; ref Stmt found; : bln]
+		ref Expr subject;
+		when now
+			is IfStmt i
+				if i.condition is IsTypeExpr test
+					subject is test.value;
+				;;
+			;;
+			is WhenStmt w
+				while each b in w.branches
+					if b.type_name is not Word.NONE
+						subject is w.subject;
+						break;
+					;;
+				;;
+			;;
+			else
+			;;
+		;;
+		if subject is empty return false;
+		bln place: false;
+		when subject
+			is NameExpr n
+				place is true;
+			;;
+			is IndexExpr i
+				place is true;
+			;;
+			is MemberExpr m
+				place is true;
+			;;
+			else
+			;;
+		;;
+		if not place return false;
+		if (Places.HasCall: subject false) return false;
+		call Expressions.Bind: subject scope;
+		bln asks: not (Places.HasCall: subject true);
+		ref StructSymbol iface;
+		if asks
+			asks is (Converting.RefersTo: (Binder.TypeOf: subject) iface);
+		;;
+		if asks
+			asks is iface.is_interface;
+		;;
+		if not asks
+			call SetSubject: now subject;
+			Tests.bound_subjects++ subject;             # (bound once: twice would say what's wrong in it twice)
+			return false;
+		;;
+		ptr<ExprHead> at_: (subject.Head);
+		int start: at_.start;
+		int stop: at_.stop;
+		Word name: (Statements.NextName: 'ref#held#');
+		ref VarDecl kept;
+		call Making.Variable: Word.PTR name start stop kept;
+		call Making.Pointer: iface.name start stop kept.type;
+		ref MemberExpr where;
+		Word by: held;
+		if Binder.unsafe_depth > 0
+			by is trusted;
+		;;
+		call Making.Member: subject by where;
+		where.in_parens is true;
+		where.of_ref is true;
+		kept.values.list++ where;
+		call Statements.Hidden: kept scope;
+		ref Expr asked;                                 # (one, bound with the test: the names it gives start from it too)
+		call Making.Name: name start stop asked;
+		call SetSubject: now asked;
+		when now
+			is IfStmt i
+				call Narrow: i.then asked;
+			;;
+			is WhenStmt w
+				while each b in w.branches
+					call Narrow: b.body asked;
+				;;
+			;;
+			else
+			;;
+		;;
+		found is kept;
+	[end: true]
+
+	[SetSubject: ref Stmt now; ref Expr subject;]
+		when now
+			is IfStmt i
+				if i.condition is IsTypeExpr test
+					test.value is subject;
+				;;
+			;;
+			is WhenStmt w
+				w.subject is subject;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# (a test's name is declared first in what it leads to)
+	[Narrow: Stmts body; ref Expr asked;]
+		if body.list.len is 0 return;
+		ref Stmt first: body.list:0;
+		if first is VarDecl d
+			if d.narrows exists
+				d.narrows is asked;
+			;;
+		;;
+	[end]
+
+	# free r;  where r is a ref: what's asked of the ref ((r.Free): it frees its object if that's one made for a
+	# ref, `ref Node r: new Node;`, and still there), and an error at this line for each way it can't be: freed
+	# already, an owner's to free, or a class's own variable. False when what's freed isn't a ref.
+	[Free: ref FreeStmt f; ref Scope scope; Stmts first; : bln]
+		# (a call isn't bound twice: free of a call's ref says to store it first, where free is bound)
+		if (Places.HasCall: f.pointer false) return false;
+		call Expressions.Bind: f.pointer scope;
+		if not (Converting.IsRefCell: (Binder.TypeOf: f.pointer)) return false;
+		int start: f.head.start;
+		int stop: f.head.stop;
+		str what: (Wording.Describe: f.pointer);
+		Word name: (Statements.NextName: 'ref#free#');
+		ref VarDecl asked;
+		call Making.Variable: Word.INT name start stop asked;
+		ref MemberExpr answer;
+		call Making.Member: f.pointer free_name answer;
+		answer.member_start is start;
+		answer.member_stop is stop;
+		answer.head.start is start;
+		answer.head.stop is stop;
+		answer.in_parens is true;
+		answer.of_ref is true;
+		asked.values.list++ answer;
+		call Statements.Hidden: asked scope;
+		first.list++ asked;
+		call Refused: name 1 ('the object \'' what '\' referred to has been freed already') start stop first;
+		call Refused: name 2 ('\'' what '\' refers to an object that has an owner, which frees it: only an object made for a ref (ref T r: new T;) is freed through one') start stop first;
+		call Refused: name 3 ('\'' what '\' refers to a class\'s own variable, which is always there and can\'t be freed') start stop first;
+	[end: true]
+
+	# if name is answer  throw why;  ;;
+	[Refused: Word name: Word.NONE; int answer: 0; ptr<u8> why: 0; int start: 0; int stop: 0; Stmts first;]
+		ref IfStmt refused: new IfStmt;
+		refused.head.start is start;
+		refused.head.stop is stop;
+		ref Expr left;
+		ref Expr right;
+		call Making.Name: name start stop left;
+		call Making.Number: answer start stop right;
+		call Making.Two: BinaryOp.EQUAL left right start stop refused.condition;
+		ref ThrowStmt thrown: new ThrowStmt;
+		thrown.head.start is start;
+		thrown.head.stop is stop;
+		ref Expr said;
+		call Making.Text: (Words.Of: why) start stop said;
+		thrown.values.list++ said;
+		refused.then.list++ thrown;
+		first.list++ refused;
+	[end]
+
+	# ---------------------------------------------------------------- refs lent
 
 	[NoteSet: ref Expr target;]
 		if target is empty return;

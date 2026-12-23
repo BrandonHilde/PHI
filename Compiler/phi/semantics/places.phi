@@ -1,0 +1,325 @@
+# Places: what leads to a variable, a field or an element, and whether two of them are one (Steps, SameStart
+# and their like in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use user.strings;
+use syntax.tree;
+use syntax.nodes;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.folding;
+use semantics.wording;
+
+# One step on the way to a place: a name, or an index.
+struct.Step
+{
+	Word name;
+	ref Expr index;
+	bln unlike;                 # one that matches no other: an index of a parameter's that isn't a number
+}
+
+# A place as the names and indexes that lead to it, in order: tree.kids:i.value is tree, kids, the index i,
+# value.
+struct.Steps
+{
+	Step list[];
+}
+
+# Whether two places are one: no, yes, or only known when it runs (their indexes aren't numbers).
+enum.Likeness
+{
+	APART
+	PERHAPS
+	ALIKE
+}
+
+phi.Places:Library
+{
+	# false for what isn't a variable, field or element
+	[Of: ref Expr e; Steps steps; : bln]
+		when e
+			is NameExpr n
+				if n.call_ exists return false;
+				call Names: n.name steps;
+				return true;
+			;;
+			is IndexExpr i
+				if not (Of: i.target steps) return false;
+				Step one;
+				one.index is i.index;
+				steps.list++ one;
+				return true;
+			;;
+			is MemberExpr m
+				if m.call_ exists return false;
+				if not (Of: m.target steps) return false;
+				Step one;
+				one.name is m.member;
+				steps.list++ one;
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a.b.c: a step for each
+	[Names: Word name: Word.NONE; Steps steps;]
+		ptr<u8> text: (Words.Text: name);
+		int from: 0;
+		int size: (Words.Size: name);
+		while int i: 0; i <= size; i++;
+			if i < size and text:i is not '.' continue;
+			Step one;
+			one.name is (Words.OfBytes: text + from i - from);
+			steps.list++ one;
+			from is i + 1;
+		;;
+	[end]
+
+	# Whether two places start the same way, as far as the shorter one goes: the same names, and indexes that
+	# are the same number (yes), different numbers (no), written the same way (yes), or anything else
+	# (maybe). A place that starts as another does is inside it.
+	[SameStart: Steps a; Steps b; : Likeness]
+		Likeness all: Likeness.ALIKE;
+		while int i: 0; i < a.list.len and i < b.list.len; i++;
+			if a.list:i.unlike or b.list:i.unlike return Likeness.APART;
+			bln first: a.list:i.index exists;
+			bln second: b.list:i.index exists;
+			if first is not second return Likeness.APART;
+			if not first
+				if a.list:i.name is not b.list:i.name return Likeness.APART;
+				continue;
+			;;
+			i64 p: 0;
+			i64 q: 0;
+			bln known: (Folding.Evaluate: a.list:i.index addr p);
+			if known
+				known is (Folding.Evaluate: b.list:i.index addr q);
+			;;
+			if known
+				if p is not q return Likeness.APART;
+				continue;
+			;;
+			if not (SameWritten: a.list:i.index b.list:i.index)
+				all is Likeness.PERHAPS;
+			;;
+		;;
+	[end: all]
+
+	# two values written the same way, of variables, numbers and arithmetic: the same value, within one
+	# statement
+	[SameWritten: ref Expr a; ref Expr b; : bln]
+		when a
+			is NameExpr x
+				if b is NameExpr y
+					return (x.name is y.name and x.call_ is empty and y.call_ is empty);
+				;;
+			;;
+			is NumberExpr x
+				if b is NumberExpr y
+					return (x.value is y.value);
+				;;
+			;;
+			is IndexExpr x
+				if b is IndexExpr y
+					if not (SameWritten: x.target y.target) return false;
+					return (SameWritten: x.index y.index);
+				;;
+			;;
+			is MemberExpr x
+				if b is MemberExpr y
+					if x.member is not y.member or x.call_ exists or y.call_ exists return false;
+					return (SameWritten: x.target y.target);
+				;;
+			;;
+			is UnaryExpr x
+				if b is UnaryExpr y
+					if x.op is not y.op return false;
+					return (SameWritten: x.operand y.operand);
+				;;
+			;;
+			is BinaryExpr x
+				if b is BinaryExpr y
+					if x.op is not y.op return false;
+					if not (SameWritten: x.left y.left) return false;
+					return (SameWritten: x.right y.right);
+				;;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a place as it's written, indexes and all: list:i.kids:0.name
+	[Text: ref Expr e; : str]
+		when e
+			is IndexExpr i
+				str index: (Wording.Trimmed: i.index);
+				bln plain: false;
+				when i.index
+					is NameExpr n
+						plain is true;
+					;;
+					is NumberExpr n
+						plain is true;
+					;;
+					else
+					;;
+				;;
+				if not plain and index:0 is not '('
+					index is '(' (Wording.Trimmed: i.index);
+				;;
+				int open_: 0;
+				while int k: 0; k < index.len; k++;
+					if index:k is '('
+						open_++;
+					;;
+					elif index:k is ')'
+						open_--;
+					;;
+				;;
+				if open_ > 0
+					index++ ')';
+				;;
+				return ((Text: i.target) ':' index);
+			;;
+			is MemberExpr m
+				return ((Text: m.target) '.' (Words.Text: m.member));
+			;;
+			else
+			;;
+		;;
+	[end: (Wording.Describe: e)]
+
+	# steps as they'd be written after a name: .left:0.name
+	[StepsText: Steps steps; int from: 0; : str]
+		str text: '';
+		while int i: from; i < steps.list.len; i++;
+			if steps.list:i.unlike
+				text++ ':?';
+				continue;
+			;;
+			if steps.list:i.index is empty
+				text++ '.' (Words.Text: steps.list:i.name);
+				continue;
+			;;
+			i64 number: 0;
+			if (Folding.Evaluate: steps.list:i.index addr number)
+				text++ ':' number;
+			;;
+			else
+				text++ ':?';
+			;;
+		;;
+	[end: text]
+
+	# the variable a place starts from: nodes for nodes:i.left.name
+	[Root: ref Expr e; ref VariableSymbol found; : bln]
+		when e
+			is IndexExpr i
+				return (Root: i.target found);
+			;;
+			is MemberExpr m
+				return (Root: m.target found);
+			;;
+			is NameExpr n
+				if n.symbol is empty return false;
+				when n.symbol
+					is VariableSymbol v
+						found is v as ref;
+						return true;
+					;;
+					is FieldPathSymbol f
+						found is f.root;
+						return true;
+					;;
+					is PathSymbol p
+						found is p.root;
+						return true;
+					;;
+					else
+					;;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# the variables, fields and elements a value names, each whole: list:i.name, and i, but not list or list:i
+	[In: ref Expr e; Exprs places;]
+		new Exprs all;
+		new Exprs within;
+		new Nodes nodes;
+		call nodes.Expression: e;
+		while (nodes.Next)
+			if nodes.expression is empty continue;
+			all.list++ nodes.expression;
+			when nodes.expression
+				is IndexExpr i
+					within.list++ i.target;
+				;;
+				is MemberExpr m
+					within.list++ m.target;
+				;;
+				else
+				;;
+			;;
+		;;
+		while each one in all.list
+			bln inside: false;
+			while each w in within.list
+				if w is one
+					inside is true;
+					break;
+				;;
+			;;
+			if inside continue;
+			new Steps steps;
+			if (Of: one steps)
+				places.list++ one;
+			;;
+		;;
+	[end]
+
+	# Whether a value calls something. (written: without the binder's own calls, once it's bound: the (r.Live)
+	# on the way through a ref, walk.inner.held, asks where an object is, and can be asked again.)
+	[HasCall: ref Expr e; bln written: false; : bln]
+		# (most are a name or a number: no need to walk those)
+		when e
+			is NumberExpr n
+				return false;
+			;;
+			is StringExpr s
+				return false;
+			;;
+			is NameExpr n
+				return (n.call_ exists);
+			;;
+			else
+			;;
+		;;
+		new Nodes nodes;
+		call nodes.Expression: e;
+		while (nodes.Next)
+			if nodes.expression is empty continue;
+			when nodes.expression
+				is CallExpr c
+					return true;
+				;;
+				is NewExpr n
+					return true;
+				;;
+				is NameExpr n
+					if n.call_ exists return true;
+				;;
+				is MemberExpr m
+					if m.call_ exists and not (written and m.of_ref) return true;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+}

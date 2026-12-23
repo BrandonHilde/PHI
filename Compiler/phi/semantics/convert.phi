@@ -465,6 +465,7 @@ phi.Converting:Library
 		;;
 		if (target.IsString)
 			call KeepTextPointer: e;                    # text + n is the rest of the text, as it is in s++ text + n
+			type is (Binder.TypeOf: e);
 			if (type.IsString) or (type.IsNumeric) return;      # numbers are written out as text
 			call WrongIn: e (what ' needs a str, but this is a ' its);
 			return;

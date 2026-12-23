@@ -6,11 +6,13 @@
                                         deleted, doubled, swapped, replaced or cut off
         --mixed COUNT [--seed N]        the same, but with a name, type or number changed for another here
                                         and there: programs that read well and mean something else
+        --bent COUNT [--seed N]         programs that bind (on the first system) with one thing in them changed for
+                                        its like, or odd statements of their own names put in
         --declared COUNT [--seed N]     programs of random structs, enums, interfaces, other names, outside
                                         functions and system calls, right and wrong
         --sums COUNT [--seed N]         programs of constants and sizes that are random expressions over every type
         --bound STAGE                   what the binder makes of the programs too, up to a stage (with --as):
-                                        structs, or all (tools/port/dump/Bound.cs)
+                                        structs, names or all (tools/port/dump/Bound.cs)
         --time                          how long each compiler takes to read them all
         --port-only                     don't build the C# side again
 
@@ -156,6 +158,70 @@ def mixed(files, count, seed):
     return made
 
 
+WHOLE = re.compile(rb"#[^\n]*|'(?:\\.|[^'\\\n])*'|[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*|[0-9][0-9A-Fa-fxX_.]*|;;|\+\+|--|\*\*|//|%%|\^\^|<<|>>|[<>]=|\s+|.", re.S)
+SIGNS = [b"+", b"-", b"*", b"/", b"%", b"&", b"|", b"^", b"<<", b">>", b"<", b">", b"<=", b">=", b"is", b"and", b"or"]
+SETS = [b"is", b"++", b"--", b"**", b"//", b"%%", b"^^"]
+LITERALS = [b"0", b"1", b"-1", b"7", b"300", b"70000", b"3000000000", b"5000000000", b"1.5", b"'a'", b"'text'", b"''", b"true", b"empty"]
+# (statements made of the file's own names: A, B and C are any of them, T a type, V a literal, N a new name)
+ODD = [x.encode() for x in ("A takes B;|free A;|A is B as ref;|A is empty;|A++ B C;|A++ V;|A++;|A--;|A is B C;|A is V V;|A is (B C);|log A B;|log (A V);|return A;|return;|return V;|A.len is 1;|A.len-- 1;|"
+       "A:0 is B;|A:B is C;|A:0++ B;|A is B;|A is B;|A is B;|A-- B;|A** B;|A^^ 3;|A^^ B;|A// B;|A%% V;|call A: B;|call A: B C;|call A;|call A is B: C;|call A is B;|call A: B as ref;|call A: B as ref C as ref;|"
+       "ask A;|throw A;|throw 'no ' A;|exit A;|break;|continue;|out A B;|int N: A;|str N: A;|str N: A B;|str N: (A B);|T N: A;|T N: A B;|T N[3]: A;|T N[];\nN++ A B;|new T N;|new T N: A;|new T N: A B;|ref T N: A;|"
+       "ref T N: A as ref;|ref T N: new T;|ref T N;\nN is A;\nfree N;|T N[atmost 4];\nN++ A;|int N[2][2];\nN:0:1 is A;|const T N: A;|vec<f32> N: A;|vec<int> N: 1 2 3 4;\nN is N + A;|lock N;\nlocked N\n\tA is B;\n;;|"
+       "atomic A++ 1;|atomic A is B;|atomic A is B when C;|if A\n\tlog B;\n;;|if A is B N\n\tlog N;\n;;|if A has B\n\tlog C;\n;;|if A has N when N > B\n\tlog N;\n;;|if A exists\n\tlog B;\n;;|"
+       "if call A: B throws N\n\tlog N;\n;;|if call A throws N\n\tlog N;\n;;\nelse\n\tlog B;\n;;|if call A is B: C throws N\n\tlog N;\n;;|while each N in A\n\tlog N;\n;;|while each N in A\n\tN is B;\n;;|"
+       "while each N in A as int\n\tlog N;\n;;|while int N: 0; N < A; N++;\n\tlog B:N;\n;;|while int N: 0; N < A.len; N++;\n\tlog A:N;\n;;|while u32 N: B; N <= A; N++ 2;\n\tC is N;\n;;|"
+       "when A\n\tis B C\n\t\tlog 'one';\n\t;;\n\tis V\n\t\tlog 'two';\n\t;;\n;;|when A\n\tis V\n\t\tlog 'one';\n\t;;\n\tis V\n\t\tlog 'two';\n\t;;\n\telse\n\t\tlog B;\n\t;;\n;;|"
+       "when A\n\tis T N\n\t\tlog N;\n\t;;\n\telse\n\t;;\n;;|unsafe\n\tA is B;\n;;|ptr<u8> N: A;|ptr<u8> N: addr A;\nreturn N;|A is addr B;|A is B.len;|A is B as T;|A is (B: C);|A is B + C;|A is B * V;").split("|")]
+
+
+def bent(files, count, seed, system):
+    """Programs that bind, each with a name, type, number, sign or line changed for one of its like, or with
+    odd statements of its own names put in: most still read well, so it's the binder that's asked about them."""
+    r = random.Random(seed)
+    files = [f for f in files if 200 < os.path.getsize(f) < 30000]
+    whole, _ = run(CSHARP, files, [system, "bound"], "csharp")
+    files = [f for f in files if whole.get(f, "").startswith("0")]
+    work = os.path.join(WORK, f"bent{seed}")
+    if os.path.isdir(work):
+        shutil.rmtree(work)     # (one of an earlier run; links in it are taken away, not what they're to)
+    reserved = set(re.findall(rb'"(\w+)"', re.search(rb"ReservedWords[^;]*;", open(os.path.join(ROOT, "Compiler/Phi.Compiler/Syntax/Parser.cs"), "rb").read()).group(0)))
+    made = []
+    for i in range(count):
+        source = r.choice(files)
+        t = WHOLE.findall(open(source, "rb").read())
+        names = [k for k, x in enumerate(t) if NAME.match(x) and x not in reserved and x not in KEPT]
+        types = [k for k, x in enumerate(t) if x in TYPES]
+        numbers = [k for k, x in enumerate(t) if x[:1].isdigit() or x[:1] == b"'"]
+        signs = [k for k, x in enumerate(t) if x in SIGNS and t[k - 1:k] == [b" "]]
+        used = [t[k] for k in names] or [b"x"]
+        structs = [t[k + 2] for k in range(len(t) - 2) if t[k] == b"new" and t[k + 2] not in reserved] + re.findall(rb"struct\.(\w+)", b"".join(t)) or [b"int"]
+        for step in range(r.choice([1, 1, 1, 2, 3])):
+            way = r.randrange(10)
+            if way < 3 and names: t[r.choice(names)] = r.choice(used)
+            elif way == 3 and types: t[r.choice(types)] = r.choice(TYPES)
+            elif way == 4 and numbers: t[r.choice(numbers)] = r.choice(LITERALS)
+            elif way == 5 and signs:
+                k = r.choice(signs)
+                t[k] = r.choice(SIGNS)
+            else:       # an odd statement after a line that ends one
+                ends = [k for k, x in enumerate(t) if x == b";" and t[k + 1:k + 2] and t[k + 1].startswith(b"\n\t")]
+                if not ends:
+                    continue
+                k = r.choice(ends)
+                fresh = b"odd%d" % step
+                line = re.sub(rb"\b[ABCTVN]\b", lambda m: fresh if m.group(0) == b"N" else r.choice(LITERALS) if m.group(0) == b"V"
+                              else r.choice(structs + TYPES if r.random() < .6 else structs) if m.group(0) == b"T" else r.choice(used), r.choice(ODD))
+                t[k] = b";\n\t\t" + line.replace(b"\n", b"\n\t\t")
+        inside = os.path.relpath(os.path.dirname(source), ROOT)
+        folder = os.path.join(work, inside if not inside.startswith("..") else "elsewhere" + os.path.dirname(source))
+        mirror(os.path.dirname(source), folder)
+        path = os.path.join(folder, f"bent_{i}.phi")
+        with open(path, "wb") as f:
+            f.write(b"".join(t))
+        made.append(path)
+    return made
+
+
 def declared(count, seed):
     r = random.Random(seed)
     folder = os.path.join(WORK, f"declared{seed}")
@@ -291,6 +357,7 @@ def main():
     given.add_argument("--as", dest="systems", default="")
     given.add_argument("--broken", type=int, default=0)
     given.add_argument("--mixed", type=int, default=0)
+    given.add_argument("--bent", type=int, default=0)
     given.add_argument("--declared", type=int, default=0)
     given.add_argument("--sums", type=int, default=0)
     given.add_argument("--bound", default="")
@@ -306,6 +373,8 @@ def main():
         files = declared(args.declared, args.seed)
     if args.sums:
         files = sums(args.sums, args.seed)
+    if args.bent:
+        files = bent(files, args.bent, args.seed, args.systems.split(",")[0] or SYSTEM)
     if args.mixed:
         files = mixed(files, args.mixed, args.seed)
     if subprocess.run([CSHARP, "builtins"], capture_output=True).stdout != subprocess.run([PORT, "builtins"], capture_output=True).stdout:

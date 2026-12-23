@@ -3,12 +3,17 @@ use words;
 use source;
 use syntax.tree;
 use data.buffer;
+use semantics.types;
+use semantics.symbols;
+use semantics.builtins;
+use semantics.state;
 
 struct.Dump
 {
 	Buffer out_;
 	int depth;
 	ref SourceFile file;        # whose places are being written
+	bln bound;                  # and what the binder made of it
 
 	[A: ptr<u8> text: 0;]
 		call out_.Add: text;
@@ -84,6 +89,137 @@ struct.Dump
 		depth++;
 		call out_.Add: name;
 		call P: start stop;
+	[end]
+
+	[Ty: ptr<PhiType> type: 0;]
+		call out_.AddByte: ' ';
+		if type is 0
+			type is Types.error;
+		;;
+		call out_.Add: (Types.Show: type);
+	[end]
+
+	[Label: ref VariableSymbol v;]
+		if v is empty
+			call out_.Add: ' -';
+			return;
+		;;
+		call W: v.label;
+	[end]
+
+	# what a name was found to stand for
+	[Sy: ref Symbol s;]
+		if s is empty
+			call out_.Add: ' -';
+			return;
+		;;
+		when s
+			is VariableSymbol v
+				call A: ' var';
+				call W: v.label;
+			;;
+			is ConstantSymbol c
+				call A: ' const';
+				call Ty: c.type;
+				call I: c.value;
+			;;
+			is FloatConstantSymbol f
+				call A: ' const';
+				call Ty: f.type;
+				ptr<u64> bits: (addr f.value) as ptr<u64>;
+				call H: bits:0;
+			;;
+			is LengthSymbol l
+				call A: ' len';
+				call Label: l.open_;
+				call B: l.max;
+				if l.has_count
+					call I: l.count;
+				;;
+				else
+					call A: ' -';
+				;;
+				call Label: l.text_of;
+				ref Expr part: l.filled;
+				call E: part;
+				part is l.text;
+				call E: part;
+				call Label: l.text_ref;
+				part is l.view;
+				call E: part;
+			;;
+			is FieldPathSymbol f
+				call A: ' field';
+				call Label: f.root;
+				call I: f.offset;
+				call Ty: f.type;
+			;;
+			is SelfFieldSymbol f
+				call A: ' self';
+				call Label: f.self_;
+				call I: f.offset;
+				call Ty: f.type;
+			;;
+			is PathSymbol p
+				call A: ' path';
+				call Label: p.root;
+				call I: p.base_offset;
+				while each h in p.hops
+					call I: h;
+				;;
+				call Ty: p.type;
+			;;
+			else
+				call A: ' ?';
+			;;
+		;;
+	[end]
+
+	# and what a call calls
+	[Ca: ref Callee c;]
+		if c is empty
+			call out_.Add: ' -';
+			return;
+		;;
+		when c
+			is MethodSymbol m
+				call A: ' method';
+				call W: m.name;
+			;;
+			is BuiltinCallee b
+				call A: ' builtin';
+				call W: Builtins.all:(b.place).name;
+			;;
+			is RawBlockDecl r
+				call A: ' block';
+				call W: r.language;
+				call W: r.name;
+			;;
+			is SysCallDecl s
+				call A: ' sys';
+				call W: s.name;
+			;;
+			is OutsideFunctionDecl f
+				call A: ' outside';
+				call W: f.library;
+				call W: f.name;
+			;;
+			is PointerCall p
+				call A: ' pointer';
+				call Ty: (Types.MethodOf: p.signature);
+				ref Expr target: p.target;
+				call E: target;
+			;;
+			is VecMethod v
+				call A: ' vec';
+				call W: v.name;
+				call Ty: v.vec_;
+				call Ty: v.result;
+			;;
+			else
+				call A: ' ?';
+			;;
+		;;
 	[end]
 
 	[T: ref TypeRef type;]
@@ -466,6 +602,15 @@ struct.Dump
 		call Open: 'WhenBranch' n.start n.stop;
 		call LE: n.values;
 		call LS: n.body;
+		if bound
+			call W: n.type_name;
+			if n.of is empty
+				call A: ' -';
+			;;
+			else
+				call W: n.of.name;
+			;;
+		;;
 		depth--;
 	[end]
 
@@ -507,6 +652,26 @@ struct.Dump
 				else
 					call A: ' -';
 				;;
+				if bound
+					call W: n.each_of_text;
+					call LS: n.field_values;
+					ref Stmt source_: empty;
+					if n.source is not empty
+						source_ is n.source;
+					;;
+					call St: source_;
+					ref Stmt then_: empty;
+					if n.then is not empty
+						then_ is n.then;
+					;;
+					call St: then_;
+					if n.symbol is empty
+						call A: ' -';
+					;;
+					else
+						call W: n.symbol.label;
+					;;
+				;;
 				depth--;
 			;;
 			is ConstDecl n
@@ -540,6 +705,11 @@ struct.Dump
 			is ThrowStmt n
 				call Open: 'ThrowStmt' n.head.start n.head.stop;
 				call LE: n.values;
+				if bound
+					call I: n.kind;
+					ref Expr text_: n.text;
+					call E: text_;
+				;;
 				depth--;
 			;;
 			is OutStmt n
@@ -555,6 +725,20 @@ struct.Dump
 				call Open: 'FreeStmt' n.head.start n.head.stop;
 				ref Expr pointer_: n.pointer;
 				call E: pointer_;
+				if bound
+					if n.releaser is empty
+						call A: ' -';
+					;;
+					else
+						call W: n.releaser.name;
+					;;
+					if n.of is empty
+						call A: ' -';
+					;;
+					else
+						call W: n.of.name;
+					;;
+				;;
 				depth--;
 			;;
 			is UnsafeStmt n
@@ -589,6 +773,10 @@ struct.Dump
 				ref Expr callee_target_: n.callee_target;
 				call E: callee_target_;
 				call LE: n.arguments;
+				if bound
+					ref Callee resolved_: n.resolved;
+					call Ca: resolved_;
+				;;
 				depth--;
 			;;
 			is BreakStmt n
@@ -651,6 +839,15 @@ struct.Dump
 				call E: array_;
 				call LS: n.body;
 				call B: n.finds;
+				if bound
+					ref Expr current_: n.current;
+					call E: current_;
+					ref Stmt fetch_: empty;
+					if n.fetch is not empty
+						fetch_ is n.fetch;
+					;;
+					call St: fetch_;
+				;;
 				depth--;
 			;;
 			is TakesStmt n
@@ -659,6 +856,16 @@ struct.Dump
 				call E: target_;
 				ref Expr source_: n.source;
 				call E: source_;
+				if bound
+					if n.of is empty
+						call A: ' -';
+					;;
+					else
+						call W: n.of.name;
+					;;
+					ref Expr inside_: n.inside;
+					call E: inside_;
+				;;
 				depth--;
 			;;
 			is AssignStmt n
@@ -695,6 +902,65 @@ struct.Dump
 				;;
 				depth--;
 			;;
+			is ObjectAssignStmt n
+				call Open: 'ObjectAssignStmt' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				ref Expr value_: n.value;
+				call E: value_;
+				call I: n.kind as int;
+				if n.of is empty
+					call A: ' -';
+				;;
+				else
+					call W: n.of.name;
+				;;
+				call B: n.target_owned;
+				depth--;
+			;;
+			is StringBuildStmt n
+				call Open: 'StringBuildStmt' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				call LE: n.parts;
+				call B: n.append;
+				call LE: n.aside_when;
+				depth--;
+			;;
+			is AppendStmt n
+				call Open: 'AppendStmt' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				call LE: n.values;
+				depth--;
+			;;
+			is AppendArrayStmt n
+				call Open: 'AppendArrayStmt' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				ref Expr source_: n.source;
+				call E: source_;
+				ref Expr count_: n.count;
+				call E: count_;
+				depth--;
+			;;
+			is ArrayAssignStmt n
+				call Open: 'ArrayAssignStmt' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				ref Expr source_: n.source;
+				call E: source_;
+				call B: n.overlaps;
+				depth--;
+			;;
+			is SetLengthStmt n
+				call Open: 'SetLengthStmt' n.head.start n.head.stop;
+				ref Expr array_: n.array;
+				call E: array_;
+				ref Expr value_: n.value;
+				call E: value_;
+				depth--;
+			;;
 		;;
 	[end]
 
@@ -706,71 +972,167 @@ struct.Dump
 		when any
 			is NumberExpr n
 				call Open: 'NumberExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				call I: n.value;
 				call B: n.unsigned64;
 				depth--;
 			;;
 			is DecimalExpr n
 				call Open: 'DecimalExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				call H: n.bits;
 				depth--;
 			;;
 			is StringExpr n
 				call Open: 'StringExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				call S: n.value;
 				depth--;
 			;;
 			is BoolExpr n
 				call Open: 'BoolExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				call B: n.value;
 				depth--;
 			;;
 			is EmptyExpr n
 				call Open: 'EmptyExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				depth--;
 			;;
 			is NameExpr n
 				call Open: 'NameExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				call W: n.name;
 				call B: n.in_parens;
+				if bound
+					ref Symbol symbol_: n.symbol;
+					call Sy: symbol_;
+					if n.call_ is empty
+						call A: ' -';
+					;;
+					else
+						call Ty: n.call_.head.type;
+						ref Callee call__: n.call_.resolved;
+						call Ca: call__;
+						call LE: n.call_.arguments;
+					;;
+				;;
 				depth--;
 			;;
 			is CallExpr n
 				call Open: 'CallExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				call W: n.callee;
 				call P: n.callee_start n.callee_stop;
 				ref Expr callee_target_: n.callee_target;
 				call E: callee_target_;
 				call LE: n.arguments;
+				if bound
+					ref Callee resolved_: n.resolved;
+					call Ca: resolved_;
+				;;
 				depth--;
 			;;
 			is IndexExpr n
 				call Open: 'IndexExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref Expr target_: n.target;
 				call E: target_;
 				ref Expr index_: n.index;
 				call E: index_;
 				call B: n.in_parens;
+				if bound
+					if n.checked
+						call I: n.check_limit;
+					;;
+					else
+						call A: ' -';
+					;;
+					call B: n.proved;
+				;;
 				depth--;
 			;;
 			is MemberExpr n
 				call Open: 'MemberExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref Expr target_: n.target;
 				call E: target_;
 				call W: n.member;
 				call P: n.member_start n.member_stop;
 				call B: n.in_parens;
+				if bound
+					if n.field is empty
+						call A: ' -';
+					;;
+					else
+						call W: n.field.name;
+					;;
+					call B: n.of_ref;
+					if n.call_ is empty
+						call A: ' -';
+					;;
+					else
+						call Ty: n.call_.head.type;
+						ref Callee call__: n.call_.resolved;
+						call Ca: call__;
+						call LE: n.call_.arguments;
+					;;
+					if n.has_count
+						call I: n.count;
+					;;
+					else
+						call A: ' -';
+					;;
+					call B: n.filled_length;
+					call B: n.text_length;
+				;;
 				depth--;
 			;;
 			is AddrExpr n
 				call Open: 'AddrExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref Expr operand_: n.operand;
 				call E: operand_;
 				call B: n.foreign_call;
+				if bound
+					call W: n.code_label;
+					call B: n.borrows;
+					if n.of_method is empty
+						call A: ' -';
+					;;
+					else
+						call W: n.of_method.name;
+					;;
+					call B: n.of_object;
+				;;
 				depth--;
 			;;
 			is CastExpr n
 				call Open: 'CastExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref Expr operand_: n.operand;
 				call E: operand_;
 				ref TypeRef target_type_: n.target_type;
@@ -779,33 +1141,67 @@ struct.Dump
 			;;
 			is PointerViewExpr n
 				call Open: 'PointerViewExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref Expr pointer_: n.pointer;
 				call E: pointer_;
 				ref TypeRef element_type_: n.element_type;
 				call T: element_type_;
 				ref Expr count_: n.count;
 				call E: count_;
+				if bound
+					call B: n.passed;
+				;;
 				depth--;
 			;;
 			is SizeofExpr n
 				call Open: 'SizeofExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref TypeRef type_name_: n.type_name;
 				call T: type_name_;
 				ref Expr operand_: n.operand;
 				call E: operand_;
 				call B: n.lanes;
+				if bound
+					call I: n.value;
+				;;
 				depth--;
 			;;
 			is NewExpr n
 				call Open: 'NewExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref TypeRef element_type_: n.element_type;
 				call T: element_type_;
 				ref Expr count_: n.count;
 				call E: count_;
+				if bound
+					ref Expr bytes_: n.bytes;
+					call E: bytes_;
+					if n.allocator is empty
+						call A: ' -';
+					;;
+					else
+						call W: n.allocator.name;
+					;;
+					if n.typed is empty
+						call A: ' -';
+					;;
+					else
+						call W: n.typed.name;
+					;;
+				;;
 				depth--;
 			;;
 			is InExpr n
 				call Open: 'InExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				call I: n.size;
 				ref Expr port_: n.port;
 				call E: port_;
@@ -813,6 +1209,9 @@ struct.Dump
 			;;
 			is AtomicExpr n
 				call Open: 'AtomicExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref Expr target_: n.target;
 				call E: target_;
 				ref Expr value_: n.value;
@@ -823,11 +1222,17 @@ struct.Dump
 			;;
 			is TextExpr n
 				call Open: 'TextExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				call LE: n.parts;
 				depth--;
 			;;
 			is ThrowsExpr n
 				call Open: 'ThrowsExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref Stmt guarded_: empty;
 				if n.guarded is not empty
 					guarded_ is n.guarded;
@@ -840,10 +1245,16 @@ struct.Dump
 					answer_ is n.answer;
 				;;
 				call St: answer_;
+				if bound
+					call LS: n.after;
+				;;
 				depth--;
 			;;
 			is HasWhenExpr n
 				call Open: 'HasWhenExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref Expr collection_: n.collection;
 				call E: collection_;
 				call W: n.name;
@@ -854,14 +1265,23 @@ struct.Dump
 			;;
 			is HasExpr n
 				call Open: 'HasExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref Expr collection_: n.collection;
 				call E: collection_;
 				ref Expr value_: n.value;
 				call E: value_;
+				if bound
+					call I: n.kind as int;
+				;;
 				depth--;
 			;;
 			is IsTypeExpr n
 				call Open: 'IsTypeExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				ref Expr value_: n.value;
 				call E: value_;
 				call W: n.type_name;
@@ -869,10 +1289,21 @@ struct.Dump
 				call W: n.name;
 				call P: n.name_start n.name_stop;
 				call B: n.declares;
+				if bound
+					if n.of is empty
+						call A: ' -';
+					;;
+					else
+						call W: n.of.name;
+					;;
+				;;
 				depth--;
 			;;
 			is UnaryExpr n
 				call Open: 'UnaryExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				call I: n.op as int;
 				ref Expr operand_: n.operand;
 				call E: operand_;
@@ -880,12 +1311,58 @@ struct.Dump
 			;;
 			is BinaryExpr n
 				call Open: 'BinaryExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
 				call I: n.op as int;
 				ref Expr left_: n.left;
 				call E: left_;
 				ref Expr right_: n.right;
 				call E: right_;
 				call B: n.exists_test;
+				if bound
+					if n.object_compare is empty
+						call A: ' -';
+					;;
+					else
+						call W: n.object_compare.name;
+					;;
+					call B: n.array_compare;
+				;;
+				depth--;
+			;;
+			is VecExpr n
+				call Open: 'VecExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
+				call LE: n.lanes;
+				depth--;
+			;;
+			is CheckedNumberExpr n
+				call Open: 'CheckedNumberExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
+				ref Expr operand_: n.operand;
+				call E: operand_;
+				call S: n.what;
+				depth--;
+			;;
+			is InterfaceMethodExpr n
+				call Open: 'InterfaceMethodExpr' n.head.start n.head.stop;
+				if bound
+					call Ty: n.head.type;
+				;;
+				ref Expr receiver_: n.receiver;
+				call E: receiver_;
+				if n.of is empty
+					call A: ' -';
+				;;
+				else
+					call W: n.of.name;
+				;;
+				call I: n.index;
 				depth--;
 			;;
 		;;

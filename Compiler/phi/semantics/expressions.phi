@@ -13,6 +13,7 @@ use semantics.refs;
 use semantics.members;
 use semantics.calls;
 use semantics.tests;
+use semantics.guards;
 
 phi.Expressions:Library
 {
@@ -21,10 +22,6 @@ phi.Expressions:Library
 	const i64 LEAST_INT: -2147483648;
 
 	bln allow_object;               # what's bound next goes somewhere that takes a call's new object over
-
-	[Unwritten: ptr<u8> what: 0;]
-		throw 'binding ' what ' isn\'t written yet';
-	[end]
 
 	# What an expression is. A call's new object has to go somewhere that takes it over, or nothing would free
 	# it (said once for a call, however many times what it's part of is looked at).
@@ -167,8 +164,12 @@ phi.Expressions:Library
 				# said there, and is nothing here)
 				head.type is Types.error;
 			;;
+			is ThrowsExpr t
+				ref ThrowsExpr one: t as ref;
+				call Guards.Bind: one scope;
+			;;
 			else
-				call Unwritten: 'this kind of expression';
+				throw 'an expression the binder doesn\'t know';
 			;;
 		;;
 	[end]

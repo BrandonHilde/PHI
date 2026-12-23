@@ -37,20 +37,73 @@ sealed class Bound
         else
         {
             if (stage == "names") Set("declared", (Action)(() => throw new Declared()));
-            try { Call("BindProgram", program); }
+            try
+            {
+                var bound = (BoundProgram)Call("BindProgram", program)!;
+                if (bag.HasErrors) return;      // (what's said is all there is to compare)
+                Units(bound);
+            }
             catch (Declared) { Names(); }
         }
         Structs();
+    }
+
+    /// <summary>What the generator is given beside the tree.</summary>
+    void Units(BoundProgram bound)
+    {
+        var names = new Dump { o = o, bound = true };
+        o.Append($"program{Bit(bound.Volatiles, "volatiles")}\n");
+        foreach (BoundUnit u in bound.Units)
+        {
+            o.Append($"unit {(int)u.Kind}{string.Concat(u.Classes.Select(c => " " + c.Name))}\n");
+            foreach (MethodSymbol m in u.Methods)
+            {
+                o.Append($"method {m.Name} {m.Label} {m.ReturnType} {m.ResultCapacity}{Bit(m.IsHook, "hook")}{Bit(m.IsInterruptHandler, "isr")}{Bit(m.UsedOutsideMethods, "used")}{Bit(m.ReturnTypeAssumed, "assumed")}"
+                    + $" by{string.Concat(m.UsedBy.Select(b => " " + b.Name))} returns {m.ReturnValues.Count}\n");
+                foreach (VariableSymbol v in m.Parameters) Variable(v);
+                foreach (VariableSymbol v in m.Locals) Variable(v);
+            }
+            foreach (VariableSymbol v in u.Variables) Variable(v);
+            foreach (RawBlockDecl r in u.RawBlocks) o.Append($" block {r.Language} {r.Name}\n");
+            foreach (BuiltinFunction b in Builtins.Functions) if (u.UsedBuiltins.Contains(b)) o.Append($" builtin {b.Name}\n");
+            foreach (OutsideFunctionDecl f in u.OutsideFunctions)
+                o.Append($" outside {f.Library} {f.Name}{string.Concat(f.ParameterTypes.Select(t => " " + t))} : {f.ResultType}\n");
+            foreach (MethodSymbol m in u.ForeignEntries) o.Append($" entry {m.Name}{Bit(u.ForeignSystem.Contains(m), "system")}{Bit(u.ForeignC.Contains(m), "c")}\n");
+            foreach (var (name, symbol) in u.ClassNames)
+            {
+                o.Append($" name {name}");
+                names.Sy(symbol);
+                o.Append('\n');
+            }
+        }
+    }
+
+    void Variable(VariableSymbol v)
+    {
+        o.Append($" {v.Name} {v.Label} {v.Type} {v.Capacity} {(int)v.Ownership}{Bit(v.IsParameter, "parameter")}{Bit(v.IsLocal, "local")}{Bit(v.Grows, "grows")}{Bit(v.TextRef, "text")}"
+            + $"{Bit(v.Written, "written")}{Bit(v.GrowingElements, "elements")}{Bit(v.GrowingArray, "array")}{Bit(v.NeedsInitCode, "init")}");
+        if (v.StaticValues != null)
+        {
+            o.Append(" static");
+            foreach (object value in v.StaticValues)
+                o.Append(value switch
+                {
+                    string s => " '" + string.Concat(s.Select(c => c >= ' ' && c < 127 ? c.ToString() : "%" + ((int)c).ToString("x2"))) + "'",
+                    double d => " d" + BitConverter.DoubleToInt64Bits(d),
+                    _ => " " + value,
+                });
+        }
+        o.Append('\n');
     }
 
     sealed class Declared : Exception { }
 
     object Get(string field) => typeof(Binder).GetField(field, Any)!.GetValue(binder)!;
     void Set(string field, object value) => typeof(Binder).GetField(field, Any)!.SetValue(binder, value);
-    void Call(string method, params object?[] args)
+    object? Call(string method, params object?[] args)
     {
-        try { typeof(Binder).GetMethod(method, Any)!.Invoke(binder, args); }
-        catch (TargetInvocationException e) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException!).Throw(); }
+        try { return typeof(Binder).GetMethod(method, Any)!.Invoke(binder, args); }
+        catch (TargetInvocationException e) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException!).Throw(); return null; }
     }
 
     static object Of(object from, string name) =>

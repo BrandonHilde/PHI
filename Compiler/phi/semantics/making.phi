@@ -118,11 +118,23 @@ phi.Making:Library
 		e is one;
 	[end]
 
+	# type name;  a variable of the binder's own
+	[Variable: Word type: Word.NONE; Word name: Word.NONE; int start: 0; int stop: 0; ref VarDecl made_;]
+		made_ is new VarDecl;
+		call Type: type start stop made_.type;
+		made_.name is name;
+		made_.name_start is start;
+		made_.name_stop is stop;
+		made_.head.start is start;
+		made_.head.stop is stop;
+	[end]
+
 	[Assign: ref Expr target; AssignOp op; ref Expr value; int start: 0; int stop: 0; ref Stmt made_;]
 		ref AssignStmt one: new AssignStmt;
 		one.target is target;
 		one.op is op;
 		one.value is value;
+		one.value_is_whole is true;
 		one.head.start is start;
 		one.head.stop is stop;
 		made_ is one;
