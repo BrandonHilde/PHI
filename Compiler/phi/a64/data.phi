@@ -274,8 +274,8 @@ phi.ArmData:Library
 	# its file (top 12 bits) and line (20 bits); the last one, of line 0, is where the code ends. The offsets are
 	# differences of labels in one section, which the assembler works out, and the labels are its own (L...): an 8-byte
 	# address a line would be the loader's to fix up, and a global symbol each. A program's phi_lines lists its table and
-	# each compiled library's.
-	[Lines]
+	# each compiled library's. (table, base and stop: a library's own names.)
+	[Lines: ref BoundUnit unit; ptr<u8> table: 'Lphi_own_lines'; ptr<u8> base: 'phi_image_base'; ptr<u8> stop: 'Lphi_line_end';]
 		int files[];                    # the texts their names are, as they come
 		int place_of[];                 # and by a text's place, its file's and 1
 		while int k: 0; k < A64.texts.len; k++;
@@ -288,25 +288,36 @@ phi.ArmData:Library
 			place_of:text is files.len;
 		;;
 		# (phi_line_end's mark is of no file: a name of its own in the C#'s list, after the others)
-		if files.len + 1 > 4095
-			throw 'code from ' (files.len + 1) ' files in one program or library (its line table holds 4095)';
+		bln last: false;
+		if A64.marks.len > 0
+			last is A64.marks:(A64.marks.len - 1).text < 0;
+		;;
+		int count: files.len;
+		if last
+			count++;
+		;;
+		if count > 4095
+			throw 'code from ' count ' files in one program or library (its line table holds 4095)';
 		;;
 		call A64.Line: '\t.section __DATA,__const';
 		call A64.Line: '\t.p2align 3';
-		call A64.Line: 'Lphi_own_lines:';
-		call A64.Line: '\t.quad phi_image_base, LLphi_own_lines_files';
+		call A64.Line: (table ':');
+		call A64.Line: ('\t.quad ' base ', L' table '_files');
 		call A64.Line: ('\t.long ' (A64.marks.len + 1) ', 0');
+		str minus: (' - ' base ', ');
 		while int k: 0; k < A64.marks.len; k++;
 			MarkedLine one: A64.marks:k;
 			if one.text < 0
-				call A64.T: '\t.long phi_line_end - phi_image_base, ';
+				call A64.T: '\t.long phi_line_end';
+				call A64.T: minus;
 				call A64.N: files.len << 20;
 				call A64.Stop;
 				continue;
 			;;
-			call A64.T: '\t.long Lphi_line_';
+			call A64.T: '\t.long ';
+			call A64.T: A64.line_label;
 			call A64.N: k;
-			call A64.T: ' - phi_image_base, ';
+			call A64.T: minus;
 			int line: one.line;
 			if line > 0xFFFFF
 				line is 0xFFFFF;
@@ -314,16 +325,26 @@ phi.ArmData:Library
 			call A64.N: ((place_of:(one.text) - 1) << 20) | line;
 			call A64.Stop;
 		;;
-		call A64.Line: '\t.long Lphi_line_end - phi_image_base, 0';
-		call A64.Line: 'LLphi_own_lines_files:';
+		call A64.Line: ('\t.long ' stop ' - ' base ', 0');
+		call A64.Line: ('L' table '_files:');
 		while each text in files
 			call A64.T: '\t.quad phi_text_';
 			call A64.N: text;
 			call A64.Stop;
 		;;
-		call A64.Line: '\t.quad 0';
+		if last call A64.Line: '\t.quad 0';
+		if Binder.for_library return;
+		int tables: 1;
+		while each c in unit.compiled_libraries
+			if c.lines.len > 0
+				tables++;
+			;;
+		;;
 		call A64.Line: 'phi_lines:';
-		call A64.Line: '\t.quad 1';
-		call A64.Line: '\t.quad Lphi_own_lines';
+		call A64.Line: ('\t.quad ' tables);
+		call A64.Line: ('\t.quad ' table);
+		while each c in unit.compiled_libraries
+			if c.lines.len > 0 call A64.Line: ('\t.quad ' (c.Prefix) '_lines');
+		;;
 	[end]
 }

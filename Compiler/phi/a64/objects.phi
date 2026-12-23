@@ -116,6 +116,8 @@ phi.Objects:Library
 		if (table_places.Get: label) is 0
 			type_tables++ s;
 			call table_places.Set: label type_tables.len;
+			# (a library's code uses the program's: there's one of each in a program)
+			if Binder.for_library return label;
 			Word made_: (Named: 'free' s);
 			made_ is (Named: 'clone' s);
 			made_ is (Named: 'equal' s);
@@ -254,7 +256,7 @@ phi.Objects:Library
 
 	# each struct's type table, in the program's data (addresses: the loader moves them with it)
 	[WriteTables]
-		if type_tables.len is 0 return;
+		if type_tables.len is 0 or Binder.for_library return;
 		call A64.Line: '\t.section __DATA,__const';
 		call A64.Line: '\t.p2align 3';
 		while each s in type_tables

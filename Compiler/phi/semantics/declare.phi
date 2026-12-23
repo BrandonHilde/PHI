@@ -241,6 +241,9 @@ phi.Declaring:Library
 			call AddUnit: UnitKind.KERNEL;
 		;;
 		else
+			if program.compiled_libraries.len > 0
+				call MainError: ((Words.Text: program.compiled_libraries:0.name) ' is a compiled library, which is for 32-bit code and up: a Kernel or a Program');
+			;;
 			int boots: 0;
 			while each c in program.classes
 				if c.base is not Word.BOOTLOADER continue;
@@ -272,12 +275,39 @@ phi.Declaring:Library
 			Binder.file is c.file;
 			call PlaceClass: c user_program protected_mode;
 		;;
+		if program.compiled_libraries.len > 0 call SameNames;
 		while each c in program.classes
 			if c.for_struct is empty continue;
 			if not Binder.has_units:(main as int) continue;     # no code at all to use them from
 			call AddClass: c main;
 		;;
 	[end: true]
+
+	# a compiled library's classes are its own: its code uses their names as they are
+	[SameNames]
+		new ByWord counts;
+		while each s in Binder.scopes
+			call counts.Set: s.class_.name (counts.Get: s.class_.name) + 1;
+		;;
+		while int i: 0; i < Binder.scopes.len; i++;
+			Word name: Binder.scopes:i.class_.name;
+			if (counts.Get: name) < 2 continue;
+			call counts.Set: name 0;
+			ref ClassDecl compiled;
+			while each s in Binder.scopes
+				if s.class_.name is name and s.class_.file.is_compiled and compiled is empty
+					compiled is s.class_;
+				;;
+			;;
+			if compiled is empty continue;
+			while each s in Binder.scopes
+				ref ClassDecl other: s.class_;
+				if other.name is not name or other.file is compiled.file continue;
+				Binder.file is other.file;
+				call Binder.Wrong: other.base_start other.base_stop ('the library ' (Words.Text: compiled.file.compiled.name) ' already has a class named ' (Words.Text: name) ', so this one needs another name');
+			;;
+		;;
+	[end]
 
 	[PlaceClass: ref ClassDecl c; bln user_program: false; bln protected_mode: false;]
 		ptr<u8> name: (Words.Text: c.name);
@@ -936,6 +966,11 @@ phi.Declaring:Library
 		symbol.is_hook is hook;
 		symbol.is_interrupt_handler is m.is_interrupt_handler;
 		symbol.is_outside is (Binder.IsOutside: class_scope.class_.file);
+		# (one made from a compiled library's that takes types is this program's to compile; a library built with it leaves it
+		# to the program too)
+		if m.own_file exists and class_scope.class_.file.is_compiled
+			symbol.is_outside is Binder.for_library;
+		;;
 		symbol.return_type is Types.void_;
 		if hook
 			symbol.name is name;

@@ -1197,11 +1197,74 @@ phi.Checks:Library
 
 	# ---------------------------------------------------------------- all of them
 
+	# what the code of the compiled libraries needs from the rest of the program, which only their lists say
+	[CompiledLibraries: ref ProgramNode program;]
+		ref BoundUnit unit: Binder.units:(Binder.main_unit as int);
+		while each c in program.compiled_libraries
+			unit.compiled_libraries++ c;
+			while each name in c.raw_blocks
+				ref RawBlockDecl raw;
+				call Systems.BlockNamed: name raw;
+				if raw is empty continue;
+				bln had: false;
+				while each b in unit.raw_blocks
+					if b is raw
+						had is true;
+					;;
+				;;
+				if not had
+					unit.raw_blocks++ raw;
+				;;
+			;;
+			while each name in c.outside_functions
+				int place: (Systems.functions.Get: name);
+				if place is 0 continue;
+				ref OutsideFunctionDecl f: program.outside_functions:(place - 1);
+				bln had: false;
+				while each other in unit.outside_functions
+					if other is f
+						had is true;
+					;;
+				;;
+				if not had
+					unit.outside_functions++ f;
+				;;
+			;;
+			while each name in c.type_tables
+				ref StructSymbol s;
+				if (Binder.StructNamed: name s)
+					if not (HasStruct: unit.library_type_tables s)
+						unit.library_type_tables++ s;
+					;;
+				;;
+			;;
+			while each name in c.interface_slots
+				ref StructSymbol s;
+				if (Binder.StructNamed: name s)
+					if not (HasStruct: unit.library_interface_slots s)
+						unit.library_interface_slots++ s;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	[HasStruct: ref StructSymbol list[]; ref StructSymbol s; : bln]
+		while each one in list
+			if one is s return true;
+		;;
+	[end: false]
+
 	[Program: ref ProgramNode program; MethodList of_templates;]
 		call UnusedOfTemplates: of_templates;
-		if not Binder.for_library
-			call UnusedOfFloats;
+		# (a compiled library's calls into lang.float aren't seen here: with one that used it, all of it stays)
+		bln floats: not Binder.for_library;
+		while each c in program.compiled_libraries
+			if (c.HasModule: 'lang.float')
+				floats is false;
+			;;
 		;;
+		if floats call UnusedOfFloats;
 		if Binder.has_units:(Binder.main_unit as int)
 			ref Scope from: new Scope;
 			from.unit is Binder.main_unit;
@@ -1209,6 +1272,7 @@ phi.Checks:Library
 		;;
 		call ResultCapacities;
 		call Members.ResultIndexes;
+		if Binder.has_units:(Binder.main_unit as int) call CompiledLibraries: program;
 		call Collect;
 		call TextArguments;
 		call ThreadWrites;

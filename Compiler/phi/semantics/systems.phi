@@ -306,6 +306,26 @@ phi.Systems:Library
 		;;
 	[end]
 
+	# the block a compiled library names (asm.Name, x64.Name or arm.Name), or none
+	[BlockNamed: Word whole: Word.NONE; ref RawBlockDecl found;]
+		found is empty;
+		ptr<u8> text: (Words.Text: whole);
+		if (Words.Size: whole) < 4 return;
+		Word name: (Words.Of: text + 4);
+		int place: 0;
+		if (Strings.Starts: text 'x64.')
+			place is (x64_blocks.Get: name);
+		;;
+		elif (Strings.Starts: text 'arm.')
+			place is (arm_blocks.Get: name);
+		;;
+		else
+			place is (raw_blocks.Get: name);
+		;;
+		if place is 0 return;
+		found is Binder.syntax_.raw_blocks:(place - 1);
+	[end]
+
 	[TypeText: ref TypeRef t; : str]
 		if t.pointee is empty return ((Words.Text: t.name) '');
 	[end: ((Words.Text: t.name) '<' (TypeText: t.pointee) '>')]

@@ -213,12 +213,25 @@ phi.Phi:Program
 		if library and runs
 			call Usage.Refuse: 'a library doesn\'t run by itself: build it (phi build NAME.phi --library), and use it from a program';
 		;;
-		if library or host is not Host.MACOS
+		if library and host is Host.MACOS
+			if not has_out
+				out_ is (Paths.Folder: file);
+			;;
+			new Built its;
+			call Building.Library: file out_ its;
+			call its.Show;
+			if not (its.Good)
+				exit 1;
+			;;
+			log 'built the library ' (Building.Short: its.executable) ' for macOS (Apple Silicon)\n';
+			return;
+		;;
+		if host is not Host.MACOS
 			if not (Files.IsFile: file)
 				call Say.Error: ('File not found: ' file);
 				exit 1;
 			;;
-			call Say.Fail: 'this phi, the one written in PHI, builds macOS programs so far (--target macos)';
+			call Say.Fail: 'this phi, the one written in PHI, builds macOS programs and libraries so far (--target macos)';
 		;;
 
 		if not has_out

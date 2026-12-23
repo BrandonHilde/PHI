@@ -57,7 +57,10 @@ phi.Binding:Library
 		# :Linux or :Windows, are a program's); otherwise it's a 16-bit program. What's for another system
 		# is left out first.
 		user_program is (HasBase: program Word.PROGRAM);
-		if not user_program
+		if Binder.for_library
+			user_program is not Binder.for_kernels;
+		;;
+		elif not user_program
 			while each c in program.classes
 				if (Hosts.IsSystem: c.base)
 					user_program is true;
@@ -65,10 +68,18 @@ phi.Binding:Library
 			;;
 		;;
 		call Systems.Keep: program user_program;
+		if Binder.for_library
+			while each c in program.classes
+				if c.base is not Word.PROGRAM or not c.file.is_own continue;
+				Binder.file is c.file;
+				ptr<u8> name: (Words.Text: c.name);
+				call Binder.Wrong: c.base_start c.base_stop ('class ' name ' is a program, but this is a library, which has no start of its own: its classes inherit Library (phi.' name ':Library)');
+			;;
+		;;
 		call Structs.DeclareEnums: program;
 		call Structs.DeclareStructs: program;
 		call Structs.FindTypeBranches: program;
-		protected_mode is not user_program and (HasBase: program Word.KERNEL);
+		protected_mode is not user_program and (Binder.for_library or (HasBase: program Word.KERNEL));
 	[end]
 
 	# Everything: once the names are declared (Declaring.Program), each class's own code and its methods', and

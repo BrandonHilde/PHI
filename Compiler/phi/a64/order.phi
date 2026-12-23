@@ -34,8 +34,8 @@ phi.ArmOrder:Library
 	const int W: 64;
 
 	# The program may have another thread: it starts one (OS.ThreadCreate, which user.threads calls, in its code or an
-	# assembly block's), or C may call it back, maybe from a thread of C's own. (And a compiled library always, as it can't
-	# know what program it goes into.)
+	# assembly block's or a compiled library's), or C may call it back, maybe from a thread of C's own; and a compiled
+	# library always, as it can't know what program it goes into.
 	bln ordered;
 
 	# The class variables (their labels) a method writes, or whose address goes anywhere but into a read of them: what may
@@ -60,7 +60,12 @@ phi.ArmOrder:Library
 	[end]
 
 	[Threads: ref BoundUnit unit; : bln]
-		if unit.foreign_c.len > 0 or unit.foreign_entries.len > 0 return true;
+		if Binder.for_library or unit.foreign_c.len > 0 or unit.foreign_entries.len > 0 return true;
+		while each c in unit.compiled_libraries
+			while each symbol in c.runtime_symbols
+				if (Strings.Same: (Words.Text: symbol) 'OS_ThreadCreate') return true;
+			;;
+		;;
 		while each r in unit.raw_blocks
 			Word text: (Words.OfBytes: r.file.text + r.text_start r.text_stop - r.text_start);
 			if (Strings.Contains: (Words.Text: text) 'ThreadCreate') or (Strings.Contains: (Words.Text: text) 'pthread_create') return true;

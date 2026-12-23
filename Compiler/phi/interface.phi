@@ -1,0 +1,381 @@
+# What a program sees of a library: for each of its source files, the same declarations with no code
+# (Compiler/Phi.Compiler/Libraries/InterfaceWriter.cs). It's PHI, read back by the same parser (methods end at their header,
+# which also says what they return), so a struct is laid out, a method called and a default worked out as they would be from
+# the source.
+#
+#   [Area: int scale; : int]                   what it returns, after a second ':'
+#   [Name: : str room 64]                      the room a caller gives a str result
+#   [Fill: str target; : void writes target]   the str parameters it writes into
+use words;
+use library;
+use program;
+use source;
+use syntax.tree;
+use syntax.parser;
+use semantics.symbols;
+use semantics.types;
+use data.buffer;
+use data.numbers;
+use user.paths;
+use user.strings;
+
+# a type in a parameter's text, and what's written in its place
+struct.TypePlace
+{
+	int start;
+	int stop;
+	Word type;
+}
+
+struct.TypePlaces
+{
+	TypePlace list[];
+}
+
+struct.InterfaceWriter
+{
+	ref ProgramNode program;
+	Parser parser;              # (only for how a type is written)
+	Buffer text;
+
+	# each of a library's own files, by its path from the library's main one (the last), as two folders can each have a
+	# parser.phi
+	[Write: ref ProgramNode of; Loader loader; ref CompiledTarget target;]
+		program is of;
+		ref SourceFile main: loader.main;
+		str home: (Paths.Folder: (Paths.Full: (Words.Text: main.path)));
+		while each f in loader.loaded
+			if not f.is_own continue;
+			ref SourceFile file: f;
+			call text.Clear;
+			call File: file loader;
+			InterfaceFile one;
+			str name: (Paths.Relative: home (Paths.Full: (Words.Text: file.path)));
+			one.name is (Words.Of: (Strings.Replace: name '\\' '/'));
+			one.text is (Words.OfBytes: (text.Text) text.bytes.len);
+			target.files++ one;
+		;;
+	[end]
+
+	[T: ptr<u8> words: '';]
+		call text.Add: words;
+	[end]
+
+	[W: Word word: Word.NONE;]
+		call text.Add: (Words.Text: word);
+	[end]
+
+	[Slice: ref SourceFile file; int start: 0; int stop: 0;]
+		call text.AddBytes: file.text + start stop - start;
+	[end]
+
+	[File: ref SourceFile file; Loader loader;]
+		while each u in program.uses
+			if u.from is not file continue;
+			# (a file used twice is read twice, so it's the same file by its key, not as an object)
+			int place: (loader.seen.Get: (loader.Key: u.target));
+			if place > 0
+				if loader.files:(place - 1).file.is_own continue;
+			;;
+			call T: ('use ' (Words.Text: u.path) ';\n');
+		;;
+		while each l in program.libraries
+			if l.file is file call T: ('use \'' (Words.Text: l.path) '\' as ' (Words.Text: l.name) ';\n');
+		;;
+		while each f in program.outside_functions
+			if f.file is not file continue;
+			call T: ((Words.Text: f.library) '.' (Words.Text: f.name) ':');
+			while each p in f.parameters
+				call T: (' ' (Words.Text: (parser.Written: p.type)) ' ' (Words.Text: p.name));
+			;;
+			if f.result exists call T: (': ' (Words.Text: (parser.Written: f.result)));
+			call T: ';\n';
+		;;
+		while each e in program.enums
+			if e.file is not file or e.symbol is empty continue;
+			call T: ('enum.' (Words.Text: e.name) '\n{\n');
+			while each m in e.symbol.members
+				call T: ('\t' (Words.Text: m.name) ': ' m.value '\n');
+			;;
+			call T: '}\n';
+		;;
+		while each s in program.structs
+			if s.file is not file continue;
+			ref StructDecl one: s;
+			if s.is_interface
+				call Interface: one;
+			;;
+			else
+				call Struct: one;
+			;;
+		;;
+		# A struct that takes types is written whole, with its methods' code: the structs made from it are the code of
+		# whatever program uses them, as they'd be from its source.
+		while each t in program.templates
+			if t.file is not file continue;
+			call Slice: file t.text_start t.text_stop;
+			call T: '\n';
+		;;
+		# And with the library's main file, every struct the library had made from a template, its own or the standard
+		# library's: named here, a program makes them too, which is where the library's calls to their methods go.
+		if file is loader.main call Made: file;
+
+		while each c in program.classes
+			if c.file is not file or c.for_struct exists continue;
+			call T: ('phi.' (Words.Text: c.name) ':' (Words.Text: c.base) '\n{\n');
+			while each s in c.body.list
+				when s
+					is ConstDecl k
+						if k.has_known_value call T: ('\tconst ' (Words.Text: (parser.Written: k.type)) ' ' (Words.Text: k.name) ': ' k.known_value ';\n');
+						if k.has_known_value or not k.has_known_float continue;
+						call T: ('\tconst ' (Words.Text: (parser.Written: k.type)) ' ' (Words.Text: k.name) ': ');
+						call Float: k.known_float;
+						call T: ';\n';
+					;;
+					is VarDecl v
+						if v.symbol is empty or not v.has_text continue;
+						call T: '\t';
+						call Slice: file v.text_start v.text_stop;
+						call T: '\n';
+					;;
+					else
+					;;
+				;;
+			;;
+			ref ClassDecl class_: c;
+			call Methods: file class_ 0;
+			call T: '}\n';
+		;;
+	[end]
+
+	# a class's or a struct's methods, by their headers; and those that take types whole, with their code, as a struct that
+	# takes types is
+	[Methods: ref SourceFile file; ref ClassDecl c; int skip: 0;]
+		while each m in c.methods
+			if m.symbol is empty continue;
+			call T: '\t';
+			ref MethodDecl one: m;
+			call Header: file one skip;
+			call T: '\n';
+		;;
+		while each t in program.method_templates
+			if t.owner is not c or not t.has_text continue;
+			call T: '\t';
+			call Slice: t.file t.text_start t.text_stop;
+			call T: '\n';
+		;;
+	[end]
+
+	[Made: ref SourceFile file;]
+		Word made_[];
+		new ByWord met;
+		while each s in program.structs
+			if not (Strings.Contains: (Words.Text: s.name) '<') continue;
+			if (met.Get: s.name) is not 0 continue;
+			call met.Set: s.name 1;
+			made_++ s.name;
+		;;
+		if made_.len is 0 return;
+		call T: ('struct.MadeFor' (Words.Text: (Libraries.LabelName: (Paths.Stem: (Words.Text: file.path)))) '\n{\n');
+		while int i: 0; i < made_.len; i++;
+			call T: ('\tptr<' (Words.Text: made_:i) '> made' i ';\n');
+		;;
+		call T: '}\n';
+	[end]
+
+	[Interface: ref StructDecl s;]
+		call T: ('interface.' (Words.Text: s.name) '\n{\n');
+		while int i: 0; i < s.methods.len; i++;
+			ref MethodDecl m: s.methods:i;
+			call T: ('\t[' (Words.Text: m.name) ': ');
+			while int k: 0; k < m.parameters.len; k++;
+				if k > 0 call T: ' ';
+				ref VarDecl p: m.parameters:k;
+				call Parameter: s.file p;
+			;;
+			call T: ' ';
+			if i < s.symbol.signatures.len
+				if s.symbol.signatures:i exists
+					ptr<PhiType> result: s.symbol.signatures:i.result;
+					if result is not 0
+						if result.kind is not TypeKind.VOID call T: (': ' (Types.Show: result));
+					;;
+				;;
+			;;
+			call T: ']\n';
+		;;
+		call T: '}\n';
+	[end]
+
+	[Struct: ref StructDecl s;]
+		call T: ('struct.' (Words.Text: s.name));
+		if s.is_foreign call T: ' foreign';
+		if s.has_interfaces.len > 0 call T: ' has';
+		while each h in s.has_interfaces
+			call T: ' ';
+			call W: h.name;
+		;;
+		call T: '\n{\n';
+		while each f in s.fields
+			call T: '\t';
+			call Slice: s.file f.text_start f.text_stop;
+			call T: '\n';
+		;;
+		while each c in program.classes
+			if c.for_struct is not s continue;
+			ref ClassDecl methods: c;
+			call Methods: s.file methods 1;             # (the parser gives each its self again)
+			break;
+		;;
+		call T: '}\n';
+	[end]
+
+	[Header: ref SourceFile file; ref MethodDecl m; int skip: 0;]
+		ref MethodSymbol symbol: m.symbol;
+		call T: '[';
+		if m.is_interrupt_handler call T: 'isr ';
+		call W: m.name;
+		bln returns: symbol.return_type.kind is not TypeKind.VOID;
+		Word written[];
+		while int k: skip; k < symbol.parameters.len; k++;
+			if symbol.parameters:k.written
+				written++ symbol.parameters:k.name;
+			;;
+		;;
+		if m.parameters.len > skip or returns or written.len > 0
+			call T: ':';
+			while int k: skip; k < m.parameters.len; k++;
+				call T: ' ';
+				ref VarDecl p: m.parameters:k;
+				if m.own_file exists
+					call MadeParameter: file p;
+				;;
+				else
+					call Parameter: file p;
+				;;
+			;;
+			call T: ' : ';
+			if returns
+				call T: (Types.Show: symbol.return_type);
+			;;
+			else
+				call T: 'void';
+			;;
+			if (symbol.return_type.IsString) call T: (' room ' symbol.result_capacity);
+			# (the answers that say it failed, with the value as the number it came to)
+			if m.fails exists
+				if m.fails.known call Fails: m.fails;
+			;;
+			if written.len > 0 call T: ' writes';
+			while each name in written
+				call T: ' ';
+				call W: name;
+			;;
+		;;
+		call T: ']';
+	[end]
+
+	[Fails: ref FailTest fails;]
+		call T: ' throws ';
+		when fails.op
+			is BinaryOp.NOT_EQUAL
+				call T: 'is not ';
+			;;
+			is BinaryOp.LESS
+				call T: 'below ';
+			;;
+			is BinaryOp.LESS_EQUAL
+				call T: 'atmost ';
+			;;
+			is BinaryOp.GREATER
+				call T: 'above ';
+			;;
+			is BinaryOp.GREATER_EQUAL
+				call T: 'atleast ';
+			;;
+			else
+			;;
+		;;
+		if fails.value exists
+			if fails.value is BoolExpr said
+				if said.value
+					call T: 'true';
+				;;
+				else
+					call T: 'false';
+				;;
+				return;
+			;;
+		;;
+		call text.AddNumber: fails.constant;
+	[end]
+
+	[Parameter: ref SourceFile file; ref VarDecl p;]
+		call Slice: file p.text_start p.text_stop;
+		call Semicolon;
+	[end]
+
+	[Semicolon]
+		int size: text.bytes.len;
+		if text.bytes:(size - 1) is not ';' call T: ';';
+	[end]
+
+	# A parameter of a method made from one that takes types ([Biggest<int>: Item items[];] is written for Item): its text
+	# with the type it was made for in each such name's place.
+	[MadeParameter: ref SourceFile file; ref VarDecl p;]
+		new TypePlaces places;
+		call PlacesIn: p.type places;
+		int from: p.text_start;
+		while true
+			# (the first after what's written already)
+			int next: -1;
+			while int k: 0; k < places.list.len; k++;
+				if places.list:k.start < from continue;
+				if next < 0
+					next is k;
+				;;
+				elif places.list:k.start < places.list:next.start
+					next is k;
+				;;
+			;;
+			if next < 0 break;
+			call Slice: file from places.list:next.start;
+			call W: places.list:next.type;
+			from is places.list:next.stop;
+		;;
+		call Slice: file from p.text_stop;
+		call Semicolon;
+	[end]
+
+	[PlacesIn: ref TypeRef t; TypePlaces places;]
+		if t is empty return;
+		TypePlace one;
+		one.start is t.start;
+		one.stop is t.stop;
+		if t.from_parameter
+			one.type is (parser.Written: t);
+			places.list++ one;
+			return;
+		;;
+		if (Strings.Contains: (Words.Text: t.name) '<')
+			one.type is t.name;                     # a struct that takes types, with them
+			places.list++ one;
+			return;
+		;;
+		call PlacesIn: t.pointee places;
+		while each p in t.parameters
+			call PlacesIn: p places;
+		;;
+		call PlacesIn: t.result places;
+	[end]
+
+	# a number with a point as PHI reads it back to the same value: 0.5, 3.0, 1E-05
+	[Float: f64 value: 0.0;]
+		int from: text.bytes.len;
+		call Numbers.AddShortest: value text;
+		while int k: from; k < text.bytes.len; k++;
+			if text.bytes:k is '.' or text.bytes:k is 'E' return;
+		;;
+		call T: '.0';
+	[end]
+}

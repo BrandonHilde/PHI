@@ -1,6 +1,7 @@
 # A program: its file, every file that uses, and what the language puts beside them (ParseWithUses in
 # Compiler/Phi.Compiler/PhiCompiler.cs).
 use words;
+use library;
 use source;
 use standard;
 use semantics.builtins;
@@ -187,6 +188,14 @@ struct.LoadedFile
 	ref UseDecl used;
 }
 
+# a compiled library that's been opened, or why it can't be used
+struct.OpenedLibrary
+{
+	Word path;
+	ref SourceFile file;
+	Word trouble;
+}
+
 struct.Loader
 {
 	ref DiagnosticBag bag;
@@ -198,6 +207,15 @@ struct.Loader
 	Parser parser;
 	ByWord seen;                # a file's place in files, and 1, by its key
 	LoadedFile files[];
+
+	# Compiled libraries: which of their versions this takes (LibrarySystems, and 1), known once the main file has been
+	# read, or from the start when a library is what's being built.
+	int system;
+	bln for_library;
+	ref SourceFile loaded[];    # every file, after those it uses, as its classes are
+	OpenedLibrary opened[];     # each .philib is read once,
+	ByWord marks;               # and what each module is worked out once (Marks): a Word's number, by the module's key
+	new str trouble;            # why the library Find came to can't be used
 
 	# The file and all it uses, those first, so their classes run before its own; then a struct for
 	# each use of one that takes types, and names that cross a ref cut there.
@@ -260,6 +278,10 @@ struct.Loader
 			if c.name is Word.FLOAT
 				has_float is true;
 			;;
+		;;
+		if for_library
+			kernel is system - 1 is LibrarySystems.KERNEL;
+			user is not kernel;
 		;;
 		# one that calls a Float method that isn't a built-in (Float.Log) gets lang.float
 		if (kernel or user) and not has_float and uses.floats
@@ -371,16 +393,18 @@ struct.Loader
 	# a module of the standard library, that the language adds itself; false if it's there already
 	[LoadModule: ptr<u8> dotted: 0; ref ProgramNode program; : bln]
 		ref SourceFile file: empty;
-		call Find: dotted main false file;
+		call Find: dotted main false false file;
 		if file is empty return false;
 		if not (IsNew: file) return false;
 		call Load: file program;
 	[end: true]
 
-	# The file a use names: beside the file it's in, beside the main one, beside the kernel, in the
-	# standard library, in the vendor folder; left empty when it's nowhere.
-	[Find: ptr<u8> dotted: 0; ref SourceFile from; bln kernel: true; ref SourceFile found;]
+	# The file a use names: beside the file it's in, beside the main one, beside the kernel, in the standard library, in the
+	# vendor folder; left empty when it's nowhere. With libraries, a compiled one too, which comes after a source file of its
+	# name at each place (one that can't be used says why in trouble).
+	[Find: ptr<u8> dotted: 0; ref SourceFile from; bln kernel: true; bln libraries: true; ref SourceFile found;]
 		found is empty;
+		trouble is '';
 		str relative: '';
 		while int i: 0; dotted:i is not 0; i++;
 			if dotted:i is '.'
@@ -392,12 +416,16 @@ struct.Loader
 		;;
 		relative++ '.phi';
 
-		if (FoundBeside: (Words.Text: from.path) relative found) return;
+		if from.is_compiled
+			# (a file of a compiled library is seen as inside it: the libraries it uses are next to it)
+			if (FoundBeside: (Words.Text: from.compiled.path) relative libraries found) return;
+		;;
+		if (FoundBeside: (Words.Text: from.path) relative libraries found) return;
 		if from is not main
-			if (FoundBeside: (Words.Text: main.path) relative found) return;
+			if (FoundBeside: (Words.Text: main.path) relative libraries found) return;
 		;;
 		if kernel and kernel_file is not Word.NONE
-			if (FoundBeside: (Words.Text: kernel_file) relative found) return;
+			if (FoundBeside: (Words.Text: kernel_file) relative libraries found) return;
 		;;
 		else
 			# (a file inside a rootfs folder: beside the kernel that folder is for)
@@ -405,7 +433,7 @@ struct.Loader
 			while (Paths.Length: upper) > (Paths.Root: upper)
 				str name: (Paths.Name: upper);
 				if (Strings.Same: name 'rootfs') or (Strings.Ends: name '.rootfs')
-					if (FoundBeside: upper relative found) return;
+					if (FoundBeside: upper relative libraries found) return;
 					break;
 				;;
 				upper is (Paths.Folder: upper);
@@ -436,20 +464,150 @@ struct.Loader
 		;;
 	[end]
 
-	[FoundBeside: ptr<u8> near: 0; ptr<u8> relative: 0; ref SourceFile found; : bln]
+	# (true too for a compiled library that can't be used, with nothing found)
+	[FoundBeside: ptr<u8> near: 0; ptr<u8> relative: 0; bln libraries: false; ref SourceFile found; : bln]
 		if (Strings.Starts: near 'lib/phi/') return false;
 		str path: (Paths.Join: (Paths.Folder: near) relative);
-		if not (Files.IsFile: path) return false;
+		if not (Files.IsFile: path)
+			if not libraries return false;
+			str library: (Paths.WithExtension: path '.philib');
+			if not (Files.IsFile: library) return false;
+			call Open: library found;
+			return true;
+		;;
 		ref SourceFile file: new SourceFile;
 		if not (file.Load: path) return false;
 		found is file;
 	[end: true]
+
+	# A compiled library's main file, as declarations: its version for this system.
+	[Open: ptr<u8> path: ''; ref SourceFile found;]
+		Word key: (Words.Of: path);
+		while each had in opened
+			if had.path is not key continue;
+			found is had.file;
+			trouble is (Words.Text: had.trouble);
+			return;
+		;;
+		OpenedLibrary one;
+		one.path is key;
+		ref CompiledTarget target;
+		call Libraries.Load: path system - 1 target trouble;
+		if target exists
+			ref SourceFile file: new SourceFile;
+			call file.Hold: path target.files:(target.files.len - 1).text;
+			file.is_compiled is true;
+			file.compiled is target;
+			one.file is file;
+			found is file;
+		;;
+		one.trouble is (Words.Of: trouble);
+		opened++ one;
+	[end]
+
+	# what a module of the standard library is now
+	[MarkOf: ref SourceFile module; : Word]
+		Word key: (Key: module);
+		int had: (marks.Get: key);
+		if had is not 0 return had as Word;
+		ref DiagnosticBag unsaid: new DiagnosticBag;
+		if not module.lexed
+			call parser.lexer.Lex: module unsaid;
+		;;
+		Word mark: (Marks.OfModule: module);
+		call marks.Set: key mark as int;
+	[end: mark]
+
+	# whether a compiled library was built with what's here now; if not, why is said at its use
+	[IsStale: ref SourceFile library; ref SourceFile file; ref UseDecl used; : bln]
+		ref CompiledTarget compiled: library.compiled;
+		str name: (Paths.Name: (Words.Text: library.path));
+		int count: compiled.modules.len;
+		if compiled.module_marks.len < count
+			count is compiled.module_marks.len;
+		;;
+		while int i: 0; i < count; i++;
+			ptr<u8> module: (Words.Text: compiled.modules:i);
+			if (Strings.Starts: module Marks.PREFIX) continue;
+			ref SourceFile its;
+			call Find: module main false false its;
+			if its is empty continue;
+			if (MarkOf: its) is compiled.module_marks:i continue;
+			call bag.Error: file used.start used.stop (name ' was built with another ' module ' (a module of the standard library, which has changed since): ' Libraries.BUILD_AGAIN);
+			return true;
+		;;
+		# The first compiled library it was built beside that isn't the one beside it now: it's been built again, with
+		# another interface.
+		while int i: 0; i < count; i++;
+			ptr<u8> module: (Words.Text: compiled.modules:i);
+			if not (Strings.Starts: module Marks.PREFIX) continue;
+			ptr<u8> beside: module + 7;
+			ref SourceFile its;
+			call Find: beside library false true its;
+			if its is empty continue;
+			if not its.is_compiled continue;
+			if (Marks.OfLibrary: its.compiled) is compiled.module_marks:i continue;
+			call bag.Error: file used.start used.stop (name ' was built beside another ' beside '.philib than this one (it has been built again since, and differs): build it again from its source, beside this one (phi build NAME.phi --library)');
+			return true;
+		;;
+	[end: false]
+
+	# a compiled library: the modules its code uses, then each of its own files' interface
+	[LoadCompiled: ref SourceFile library; ref ProgramNode program;]
+		ref CompiledTarget compiled: library.compiled;
+		program.compiled_libraries++ compiled;
+		while each m in compiled.modules
+			bln there: (LoadModule: (Words.Text: m) program);
+		;;
+		while int i: 0; i < compiled.files.len - 1; i++;
+			ref SourceFile part: new SourceFile;
+			call part.Hold: (Paths.Join: (Words.Text: compiled.path) (Words.Text: compiled.files:i.name)) compiled.files:i.text;
+			part.is_compiled is true;
+			part.compiled is compiled;
+			if (IsNew: part)
+				call Load: part program;
+			;;
+		;;
+		call Load: library program;
+		# what it had made from methods that take types and left to the program
+		while each made_ in compiled.made_methods
+			new Pieces parts;
+			call parts.Split: (Words.Text: made_) '\t';
+			if parts.parts.len < 3 continue;
+			ref MethodTemplateUse used: new MethodTemplateUse;
+			used.file is library;
+			used.class_name is (Words.Of: parts.parts:0);
+			used.in_class is used.class_name;
+			used.exact is true;
+			used.template is (Words.Of: parts.parts:1);
+			call parser.ReadTypes: (Words.Of: parts.parts:2) program used;
+			str whole: (parts.parts:1 '<');
+			while int i: 0; i < used.arguments.len; i++;
+				if i > 0
+					whole++ ' ';
+				;;
+				whole++ (Words.Text: (parser.Written: used.arguments:i));
+			;;
+			whole++ '>';
+			used.full_name is (Words.Of: whole);
+			program.method_template_uses++ used;
+		;;
+	[end]
 
 	# a file's classes and all, after those of the files it uses
 	[Load: ref SourceFile file; ref ProgramNode program;]
 		ref ProgramNode node: new ProgramNode;
 		node.file is file;
 		call parser.Read: file bag node;
+		if system is 0
+			bln kernels: false;
+			while each c in node.classes
+				if c.base is Word.KERNEL and kernel_file is Word.NONE
+					kernels is true;
+				;;
+			;;
+			system is (LibrarySystems.For: host kernels) + 1;
+		;;
 
 		# a C library's PHI library, on a system it stands in for (PHI OS): used as the file that names
 		# it uses it. Elsewhere it isn't read at all, so it may use what only PHI OS has.
@@ -466,12 +624,18 @@ struct.Loader
 
 		while each used in node.uses
 			ref SourceFile target: empty;
-			call Find: (Words.Text: used.path) file true target;
+			call Find: (Words.Text: used.path) file true true target;
 			if target is empty
-				call SayNotFound: file used;
+				if trouble.len > 0
+					call bag.Error: file used.start used.stop trouble;
+				;;
+				else
+					call SayNotFound: file used;
+				;;
 				continue;
 			;;
 			used.target is target;
+			used.from is file;
 			while each library in node.libraries
 				if library.phi_use is used
 					library.phi_file is target;
@@ -481,9 +645,15 @@ struct.Loader
 			if (IsNew: target)
 				files:(files.len - 1).used_from is file;
 				files:(files.len - 1).used is used;
+				if target.is_compiled
+					if (IsStale: target file used) continue;
+					call LoadCompiled: target program;
+					continue;
+				;;
 				call Load: target program;
 			;;
 		;;
+		loaded++ file;
 		call Append: node program;
 	[end]
 
@@ -568,6 +738,9 @@ struct.Loader
 		;;
 		while each x in from.uses
 			program.uses++ x;
+		;;
+		while each x in from.compiled_libraries
+			program.compiled_libraries++ x;
 		;;
 		if from.templates_gave_up
 			program.templates_gave_up is true;

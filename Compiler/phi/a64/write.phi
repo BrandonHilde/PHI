@@ -70,6 +70,7 @@ phi.A64:Library
 	Word texts[];                   # the texts written in the program, in the order they were met
 	new ByWord text_places;         # and each one's place and 1
 	MarkedLine marks[];
+	ptr<u8> line_label: '';         # what each line's label starts with, Lphi_line_ or a library's own: the assembler's own labels (no symbol each), which phi_lines counts from the object's code
 	Barrier barriers[];
 	new ByWord symbols;             # each label as the assembler takes it
 	Placed placed[];
@@ -84,6 +85,7 @@ phi.A64:Library
 
 	# everything as it is before a program's code
 	[Start]
+		line_label is (Words.Text: (Words.Of: 'Lphi_line_'));
 		if names.len is 0
 			str kinds: 'xvwdshqb';
 			while int k: 0; k < 256; k++;
@@ -455,7 +457,8 @@ phi.A64:Library
 
 		MarkedLine one;
 		one.line is line + 1;
-		call Library_: 'line_' marks.len;
+		call T: line_label;
+		call N: marks.len;
 		call Line: ':';
 		one.text is (TextPlace: (FileName: whole.path));
 		marks++ one;
@@ -493,13 +496,6 @@ phi.A64:Library
 				call code.AddByte: text:k;
 			;;
 		;;
-	[end]
-
-	# Lphi_line_7, the assembler's own: no symbol each, and phi_lines counts from the object's own code
-	[Library_: ptr<u8> what: ''; int n: 0;]
-		call T: 'Lphi_';
-		call T: what;
-		call N: n;
 	[end]
 
 	# a line without the spaces round it, as .NET's Trim takes them off

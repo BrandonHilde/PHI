@@ -3,6 +3,7 @@
 # The contract between methods: a method's arguments are at [sp] when it's called (the last lowest, 8 bytes each), what
 # it gives is in x0 (d0 for a float, q0 for a vec); it keeps x19 to x27; x28 is the thread's block, x29 the frame's.
 use words;
+use library;
 use source;
 use runtime;
 use syntax.tree;
@@ -63,17 +64,12 @@ phi.ArmBuild:Library
 		call bag.Error: file start stop (name ' uses ' why ', which macOS programs can\'t do yet');
 	[end]
 
-	# The program's assembly into out_, or false: what's wrong is said.
-	[Program: ref ProgramNode of; ref BoundUnit its; ref DiagnosticBag said; bln debugs: false; Buffer out_; : bln]
+	# everything as it is before a program's code, or a library's
+	[Start: ref ProgramNode of; ref BoundUnit its; ref DiagnosticBag said; bln debugs: false;]
 		program is of;
 		unit is its;
 		bag is said;
 		failed is false;
-		while each b in unit.raw_blocks
-			if b.language is Word.ARM continue;
-			call NotYet: b.file b.start b.stop Word.NONE ('an x86 assembly block (' (Words.Text: b.language) '.' (Words.Text: b.name) '; ARM\'s is arm.' (Words.Text: b.name) ')');
-			return false;
-		;;
 		call Give;
 		call A64.Start;
 		A64.debug_info is debugs;
@@ -83,16 +79,42 @@ phi.ArmBuild:Library
 		call Arm.Start: unit;
 		call ArmOrder.Start: unit;
 		ArmMore.catches is Form.catches;
+	[end]
 
-		# each class's own statements, a method of their own, called in order from _main
-		Word starts[];
+	# an x86 assembly block, which ARM code can't have: false, and it's said
+	[OnlyArm: : bln]
+		while each b in unit.raw_blocks
+			if b.language is Word.ARM or b.file.is_compiled or (Binder.IsOutside: b.file) continue;
+			call NotYet: b.file b.start b.stop Word.NONE ('an x86 assembly block (' (Words.Text: b.language) '.' (Words.Text: b.name) '; ARM\'s is arm.' (Words.Text: b.name) ')');
+			return false;
+		;;
+	[end: true]
+
+	# Each class's own statements, a method of their own, whose labels go in starts in the order they're to run; and every
+	# method. (A compiled library's classes run together, in the order they're in in it.)
+	[Methods: WordRow starts;]
+		ref CompiledTarget started[];
 		while each c in unit.classes
+			if Binder.for_library and not c.file.is_own continue;       # (the program's to start)
+			if c.file.is_compiled
+				bln had: false;
+				while each s in started
+					if s is c.file.compiled
+						had is true;
+					;;
+				;;
+				if had continue;
+				started++ c.file.compiled;
+				starts.list++ (Words.Of: (c.file.compiled.StartLabel));
+				continue;
+			;;
 			ref ClassDecl class_: c;
 			ref MethodSymbol m;
+			Arm.starts is starts.list.len;
 			if not (Arm.OwnStatements: class_ m) continue;
 			A64.file is c.file;
 			if (Method: m ('class ' (Words.Text: c.name) '\'s own statements (' (Paths.Name: (Words.Text: c.file.path)) ')'))
-				starts++ m.label;
+				starts.list++ m.label;
 			;;
 		;;
 		while each one in unit.methods
@@ -101,6 +123,14 @@ phi.ArmBuild:Library
 			A64.file is (Declaring.FileOf: m.decl);
 			bln made_: (Method: m ((Words.Text: m.name) ' (' (Paths.Name: (Words.Text: A64.file.path)) ')'));
 		;;
+	[end]
+
+	# The program's assembly into out_, or false: what's wrong is said.
+	[Program: ref ProgramNode of; ref BoundUnit its; ref DiagnosticBag said; bln debugs: false; Buffer out_; : bln]
+		call Start: of its said debugs;
+		if not (OnlyArm) return false;
+		new WordRow starts;
+		call Methods: starts;
 		while each one in unit.foreign_entries
 			ref MethodSymbol m: one;
 			if not m.is_outside call ForeignEntry: m;
@@ -117,6 +147,15 @@ phi.ArmBuild:Library
 		last.line is 0;
 		last.text is NO_FILE;
 		A64.marks++ last;
+		# what the compiled libraries' code uses, which nothing here would ask for
+		while each c in unit.compiled_libraries
+			while each symbol in c.runtime_symbols
+				call A64.NeedWord: symbol;
+			;;
+		;;
+		while each s in unit.library_type_tables
+			Word label: (Objects.TypeTable: s);
+		;;
 		call Objects.Write;
 		call HeapEntries;
 		if failed return false;
@@ -131,10 +170,10 @@ phi.ArmBuild:Library
 		call A64.Line: '; ---- data';
 		call Objects.WriteTables;
 		call ArmVecs.WriteConstants;
-		call ArmData.Lines;
+		call ArmData.Lines: unit;
 		call ArmData.Variables: unit;
 		int data_ends: A64.code.bytes.len;
-		call Header: starts used;
+		call Header: starts.list used;
 		int header_ends: A64.code.bytes.len;
 
 		call out_.Clear;
@@ -151,7 +190,183 @@ phi.ArmBuild:Library
 		call out_.AddByte: '\n';
 		call out_.AddBytes: text + code_ends data_ends - code_ends;
 		if debugs call DebugUnit: out_;
+		if unit.compiled_libraries.len > 0 call AllGlobal: out_;
 	[end: true]
+
+	# The compiled libraries' objects are linked with this one: what they leave to the program (its methods and variables,
+	# the runtime's, type tables) is its to give, so every label here is global (theirs are, but for what they give, their
+	# own).
+	[AllGlobal: Buffer out_;]
+		new WordRow labels;
+		call LabelsIn: out_ labels;
+		new Buffer all;
+		while each label in labels.list
+			ptr<u8> name: (Words.Text: label);
+			if name:0 is 'L' or (Strings.Same: name '_main') continue;
+			if all.bytes.len > 0
+				call all.AddByte: '\n';
+			;;
+			call all.Add: '\t.globl ';
+			call all.Add: name;
+		;;
+		call all.AddByte: '\n';
+		call all.AddAll: out_.bytes;
+		call out_.Clear;
+		call out_.AddAll: all.bytes;
+	[end]
+
+	# the labels a text of assembly has (each at the start of a line), once each, in order
+	[LabelsIn: Buffer text; WordRow labels;]
+		new ByWord met;
+		int size: text.bytes.len;
+		ptr<u8> bytes: (text.Text);
+		int k: 0;
+		while k < size
+			int stop: k;
+			while stop < size and (InLabel: bytes:stop)
+				stop++;
+			;;
+			if stop > k and stop < size and bytes:stop is ':' and (bytes:k < '0' or bytes:k > '9') and bytes:k is not '.'
+				Word label: (Words.OfBytes: bytes + k stop - k);
+				if (met.Get: label) is 0
+					call met.Set: label 1;
+					labels.list++ label;
+				;;
+			;;
+			while stop < size and bytes:stop is not '\n'
+				stop++;
+			;;
+			k is stop + 1;
+		;;
+	[end]
+
+	[InLabel: u8 c: 0; : bln]
+	[end: (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c is '_' or c is '$' or c is '.']
+
+	# ---------------------------------------------------------------- a compiled library
+
+	# A compiled library for macOS programs (phi build --library): its own files' code as an object file of Apple's, which
+	# the .philib keeps whole and the linker puts in each program that uses it
+	# (Compiler/Phi.Compiler/CodeGen/A64/A64Generator.Library.cs). What it gives a program is global: its classes' start
+	# (phi_lib_NAME_start: their statements, in order), its methods, its variables, and where each of its lines' code starts.
+	# What it leaves to the program (the modules it uses, the runtime's routines, the type tables of its structs) is the
+	# program's. Everything else (its texts, its structs' routines) is its own, so two libraries' never clash.
+	[Library: ref ProgramNode of; ref BoundUnit its; ref DiagnosticBag said; ptr<u8> name: ''; ref CompiledTarget target; Buffer out_; : bln]
+		call Start: of its said false;
+		str prefix: (target.Prefix);
+		Arm.class_label is (Words.Text: (Words.Of: (prefix '_class_')));
+		A64.line_label is (Words.Text: (Words.Of: ('L' prefix '_line_')));
+		while each one in unit.foreign_entries
+			if one.is_outside continue;
+			ref SourceFile where: (Declaring.FileOf: one.decl);
+			call NotYet: where one.decl.start one.decl.stop Word.NONE 'addr foreign (a method other code calls)';
+			return false;
+		;;
+		if not (OnlyArm) return false;
+		new WordRow starts;
+		call Methods: starts;
+		while each b in unit.raw_blocks
+			ref RawBlockDecl block_: b;
+			if not (Binder.IsOutside: b.file) call RawBlock: block_;
+		;;
+		if failed return false;
+		call A64.Line: ('L' prefix '_line_end:');
+		call Objects.Write;
+		if failed return false;
+		int code_ends: A64.code.bytes.len;
+		str table: (prefix '_lines');
+		call A64.Line: '; ---- data';
+		call ArmVecs.WriteConstants;
+		call ArmData.Lines: unit table (target.StartLabel) ('L' prefix '_line_end');
+		call ArmData.Variables: unit;
+		call Lists: target;
+
+		# what it gives the program
+		new WordRow given;
+		given.list++ (Words.Of: (target.StartLabel)) (Words.Of: table);
+		while each m in unit.methods
+			if not m.is_outside
+				given.list++ (Words.Of: (A64.Symbol: m.label));
+			;;
+		;;
+		new ByWord seen;
+		while each v in unit.variables
+			if v.is_outside or v.is_local or (v.type.IsError) continue;
+			Word label: (Words.Of: (A64.Symbol: v.label));
+			if (seen.Get: label) is not 0 continue;
+			call seen.Set: label 1;
+			given.list++ label;
+		;;
+		new WordRow labels;
+		call LabelsIn: A64.code labels;
+		new ByWord defined;
+		call defined.Set: given.list:0 1;
+		while each label in labels.list
+			call defined.Set: label 1;
+		;;
+
+		call out_.Clear;
+		call out_.Add: ('; The library ' name ' for macOS programs (Apple Silicon), generated by phi from ' (Paths.Name: (Words.Text: program.file.path)) '\n');
+		while each label in given.list
+			if (defined.Get: label) is 0 continue;
+			call out_.Add: '\t.globl ';
+			call out_.Add: (Words.Text: label);
+			call out_.AddByte: '\n';
+		;;
+		call out_.Add: '\t.section __TEXT,__text,regular,pure_instructions\n\t.p2align 2\n';
+		call out_.Add: (target.StartLabel);
+		call out_.Add: ':\n\tstp x29, x30, [sp, #-16]!\n\tmov x29, sp\n';
+		while each start in starts.list
+			call out_.Add: '\tbl ';
+			call out_.Add: (Words.Text: start);
+			call out_.AddByte: '\n';
+		;;
+		call out_.Add: '\tldp x29, x30, [sp], #16\n\tret\n';
+		ptr<u8> text: (A64.code.Text);
+		call out_.AddBytes: text code_ends;
+		call out_.AddByte: '\n';
+		call out_.AddBytes: text + code_ends A64.code.bytes.len - code_ends;
+	[end: true]
+
+	# what a library's object file won't say
+	[Lists: ref CompiledTarget target;]
+		new WordRow needed;
+		call Sorted: needed;
+		target.runtime_symbols is needed.list;
+		while each b in unit.raw_blocks
+			if (Binder.IsOutside: b.file)
+				target.raw_blocks++ (Words.Of: ((Words.Text: b.language) '.' (Words.Text: b.name)));
+			;;
+		;;
+		while each f in unit.outside_functions
+			target.outside_functions++ (Words.Of: ((Words.Text: f.library) '.' (Words.Text: f.name)));
+		;;
+		while each s in Objects.type_tables
+			target.type_tables++ s.name;
+		;;
+		new ByWord seen;
+		while each m in unit.methods
+			if not m.is_outside or m.decl.own_file is empty continue;
+			ptr<u8> name: (Words.Text: m.decl.name);
+			int size: (Words.Size: m.decl.name);
+			if size is 0 continue;
+			if name:(size - 1) is not '>' continue;
+			int at_: (Strings.Find: name '<');
+			Word made_: (Words.Of: ((Words.Text: m.decl.owner.name) '\t' (Strings.Part: name 0 at_) '\t' (Strings.Part: name at_ + 1 size - at_ - 2)));
+			if (seen.Get: made_) is not 0 continue;
+			call seen.Set: made_ 1;
+			target.made_methods++ made_;
+		;;
+		target.uses_objects is (A64.is_needed.Get: (Words.Of: 'phi_object_line')) is not 0;
+		while int k: 0; k < A64.marks.len; k++;
+			LibraryLine line;
+			line.section is 0;
+			line.offset is k;
+			line.line is A64.marks:k.line;
+			line.file is A64.texts:(A64.marks:k.text);
+			target.lines++ line;
+		;;
+	[end]
 
 	# the code, without the barriers after reads of class variables nothing writes (a64/order.phi)
 	[Code: Buffer out_; int size: 0;]
@@ -228,33 +443,37 @@ phi.ArmBuild:Library
 		Word target: (Words.Of: 'arm64_macos');
 		ref RuntimeTarget its;
 		call Runtime.Load: target its;
-		# (as their names sort, a byte at a time; the program's own Heap is what the runtime calls phi_heap_alloc and
-		# phi_heap_free: HeapEntries)
-		Word sorted[];
-		while each symbol in A64.needed
-			if (Strings.Same: (Words.Text: symbol) 'phi_heap_alloc') or (Strings.Same: (Words.Text: symbol) 'phi_heap_free') continue;
-			sorted++ symbol;
-		;;
-		while int k: 1; k < sorted.len; k++;
-			Word one: sorted:k;
-			int j: k - 1;
-			while j >= 0
-				if not (Before: (Words.Text: one) (Words.Text: sorted:j)) break;
-				sorted:(j + 1) is sorted:j;
-				j--;
-			;;
-			sorted:(j + 1) is one;
-		;;
-		while each symbol in sorted
+		new WordRow needed;
+		call Sorted: needed;
+		while each symbol in needed.list
 			if (its.provided.Get: symbol) is 0
 				call NotYet: program.file 0 0 Word.NONE ('the library\'s ' (Words.Text: symbol));
 				return false;
 			;;
 		;;
-		while each symbol in sorted
+		while each symbol in needed.list
 			call Visit: its symbol used;
 		;;
 	[end: true]
+
+	# The routines the code needs, as their names sort, a byte at a time. (The program's own Heap is what the runtime calls
+	# phi_heap_alloc and phi_heap_free: HeapEntries.)
+	[Sorted: WordRow into_;]
+		while each symbol in A64.needed
+			if (Strings.Same: (Words.Text: symbol) 'phi_heap_alloc') or (Strings.Same: (Words.Text: symbol) 'phi_heap_free') continue;
+			into_.list++ symbol;
+		;;
+		while int k: 1; k < into_.list.len; k++;
+			Word one: into_.list:k;
+			int j: k - 1;
+			while j >= 0
+				if not (Before: (Words.Text: one) (Words.Text: into_.list:j)) break;
+				into_.list:(j + 1) is into_.list:j;
+				j--;
+			;;
+			into_.list:(j + 1) is one;
+		;;
+	[end]
 
 	# whether a sorts before b, a byte at a time
 	[Before: ptr<u8> a: ''; ptr<u8> b: ''; : bln]

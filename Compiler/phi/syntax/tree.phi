@@ -123,6 +123,7 @@ struct.ProgramNode
 	ref TemplateUse template_uses[]; # every place one is named with its types (Stack<int>)
 	ref MethodTemplate method_templates[]; # methods that take types: each is made into a method for every set it's called with
 	ref MethodTemplateUse method_template_uses[]; # every call of one, with its types (Lists.Largest<int>: scores)
+	ref CompiledTarget compiled_libraries[];
 	bln templates_gave_up;           # Templates.Expand stopped at its most, so nothing should try to bind it
 }
 
@@ -132,7 +133,8 @@ struct.UseDecl
 	int start;
 	int stop;
 	Word path;
-	ref SourceFile target;           # the file it loaded, once it's found
+	ref SourceFile target;           # the file it loaded, once it's found,
+	ref SourceFile from;             # and the one it's in
 }
 
 # phi.Name:Base { members }

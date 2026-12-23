@@ -1013,6 +1013,25 @@ struct.Parser
 		owner.methods++ made;
 	[end]
 
+	# Types as written with spaces between (f64 Stack<int>), which a call is given; the structs that take types among
+	# them are noted in the program.
+	[ReadTypes: Word text: Word.NONE; ref ProgramNode program; ref MethodTemplateUse call_;]
+		ref DiagnosticBag unsaid: new DiagnosticBag;
+		ref SourceFile types: new SourceFile;
+		call types.Hold: 'types' text;
+		call Open: types unsaid;
+		reading is program;
+		while not (At: TokenKind.END)
+			ref TypeRef type;
+			if call type is ParseType throws err
+				call Caught: err;
+				break;
+			;;
+			call_.arguments++ type;
+		;;
+		call Close;
+	[end]
+
 	# The struct a template is for one use, the same way, under the use's whole name (Stack<int>). (One
 	# that can't be read to its end isn't made.)
 	[Instantiate: ref StructTemplate template; ref TypeRef arguments[]; Word full_name: Word.NONE; ref ProgramNode program; ref SourceFile copy;]

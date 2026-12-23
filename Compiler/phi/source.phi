@@ -1,6 +1,7 @@
 # The files a program is written in, and what's said about them.
 use memory.mem;
 use words;
+use library;
 use syntax.token;
 use data.buffer;
 use user.files;
@@ -15,7 +16,9 @@ struct.SourceFile
 	ptr<u8> text;               # with a zero after it
 	int size;
 	Word system;                # the system its classes are for (:Linux), or NONE: set by the binder (Systems.Keep)
-	bln is_compiled;            # a compiled library's: declarations with no code, from a .philib
+	bln is_compiled;            # a compiled library's: declarations with no code, from a .philib,
+	ref CompiledTarget compiled;    # and that library
+	bln is_own;                 # of the library being built (LoadedFile's, not a copy's): its code goes in it
 	bln ascii;                  # every character is one byte (and one unit)
 	int line_starts[];
 	int line_units[];           # the units before each line; none when it's all ASCII
@@ -74,6 +77,15 @@ struct.SourceFile
 		;;
 	[end]
 
+	# a text that isn't a file's: a compiled library's interface
+	[Hold: ptr<u8> name: 0; Word its: Word.NONE;]
+		int count: (Words.Size: its);
+		ptr<u8> bytes: new u8[count + 1];
+		call Mem.Copy: bytes (Words.Text: its) count as u32;
+		bytes:count is 0;
+		call Read: name bytes count;
+	[end]
+
 	# a copy to read again for one use of what's in it: the same text, whose lines and tokens it leaves
 	# to the real one
 	[CopyOf: ref SourceFile other; ptr<u8> about: 0;]
@@ -81,6 +93,7 @@ struct.SourceFile
 		text is other.text;
 		size is other.size;
 		is_compiled is other.is_compiled;
+		compiled is other.compiled;
 		ascii is other.ascii;
 		lexed is true;
 		real is other;

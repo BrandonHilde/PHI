@@ -117,6 +117,11 @@ struct.BoundUnit
 	ref MethodSymbol foreign_system[];
 	ref MethodSymbol foreign_c[];
 	Names class_names;          # class-level names, for {name} in asm blocks: variables and constants
+
+	# the compiled libraries in the program, and what their code needs from the rest of it, which only their lists say
+	ref CompiledTarget compiled_libraries[];
+	ref StructSymbol library_type_tables[];
+	ref StructSymbol library_interface_slots[];
 }
 
 struct.BoundProgram
@@ -290,7 +295,8 @@ phi.Binder:Library
 	ref MethodSymbol wrong_methods[];   # those of structs made from templates that have something wrong (MethodSymbol.wrong)
 
 	int unsafe_depth;
-	bln for_library;            # a library's being built, not a program
+	bln for_library;            # a library's being built, not a program,
+	bln for_kernels;            # and it's for 32-bit kernels, not programs
 
 	# everything as it is before a program is bound
 	[Start: ref ProgramNode program; ref DiagnosticBag bag; Host for_;]
@@ -352,10 +358,10 @@ phi.Binder:Library
 		found is structs:(place - 1);
 	[end: true]
 
-	# code that's elsewhere: a compiled library's, or one the final build compiles (none yet: the port reads
-	# no compiled libraries until step e)
+	# Code that's elsewhere: a compiled library's, and in a library's own build everything that isn't one of its files (the
+	# final build compiles it).
 	[IsOutside: ref SourceFile of; : bln]
-	[end: false]
+	[end: of.is_compiled or for_library and not of.is_own]
 
 	# 16-bit code: the boot sector's, or the OS classes'
 	[Is16: ref Scope scope; : bln]

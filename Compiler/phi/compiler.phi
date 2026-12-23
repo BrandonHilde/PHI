@@ -1,6 +1,8 @@
 # Source to code, start to finish (Compiler/Phi.Compiler/PhiCompiler.cs): the files a program uses, what they mean, then
 # its assembly; and which of the mistakes found on the way are said, and where.
 use words;
+use interface;
+use library;
 use source;
 use program;
 use standard;
@@ -79,7 +81,61 @@ struct.Compiled
 		;;
 	[end: not (bag.HasErrors)]
 
+	# A library for one system: its assembly, and what its .philib says of it but the machine code. Its own files are the one
+	# given and those it uses from beside it; the standard library's modules and other compiled libraries stay outside its
+	# code.
+	[Library: ref SourceFile file; int system: 0; ptr<u8> name: ''; ref CompiledTarget target; : bln]
+		ref DiagnosticBag bag: new DiagnosticBag;
+		said is bag;
+		loader.host is (LibrarySystems.HostOf: system);
+		loader.for_library is true;
+		loader.system is system + 1;
+		program is (loader.Program: file bag);
+		while each f in loader.loaded
+			f.is_own is not f.is_compiled and not (Strings.Starts: (Words.Text: f.path) 'lib/phi/');
+		;;
+		if not (bag.HasErrors) call Bind: bag;
+		if (bag.HasErrors)
+			call AtUses;
+			return false;
+		;;
+		ref CompiledTarget its: new CompiledTarget;
+		target is its;
+		its.system is system;
+		its.name is (Libraries.LabelName: name);
+		if not (Hosts.IsArm: loader.host) return false;
+		ref BoundUnit unit: Binder.units:(UnitKind.PROGRAM as int);
+		if not (ArmBuild.Library: program unit bag name its assembly) return false;
+
+		new InterfaceWriter writer;
+		call writer.Write: program loader its;
+		while each f in loader.loaded
+			ptr<u8> path: (Words.Text: f.path);
+			if not (Strings.Starts: path 'lib/phi/') continue;
+			its.modules++ (Words.Of: (Dotted: path));
+			its.module_marks++ (loader.MarkOf: f);
+		;;
+		# And the compiled libraries it was built beside: its code reads their structs' fields at the places they had then.
+		# (A phi that doesn't know the prefix finds no module of that name, and passes over it.)
+		ref CompiledTarget met[];
+		while each f in loader.loaded
+			if not f.is_compiled continue;
+			bln had: false;
+			while each m in met
+				if m is f.compiled
+					had is true;
+				;;
+			;;
+			if had continue;
+			met++ f.compiled;
+			its.modules++ (Words.Of: (Marks.PREFIX (Paths.Stem: (Words.Text: f.compiled.path))));
+			its.module_marks++ (Marks.OfLibrary: f.compiled);
+		;;
+	[end: not (bag.HasErrors)]
+
 	[Bind: ref DiagnosticBag bag;]
+		Binder.for_library is loader.for_library;
+		Binder.for_kernels is loader.for_library and loader.system - 1 is LibrarySystems.KERNEL;
 		call Binding.Structs: program bag loader.host;
 		if (Declaring.Program: program Binding.user_program Binding.protected_mode)
 			call Binding.Bodies: program;
@@ -137,13 +193,21 @@ struct.Compiled
 	# program gave it, isn't one of those: it's the program's use, and is said as it is.
 	[AtUses]
 		str where: 'a 16-bit program';
-		if (Binding.HasBase: program Word.PROGRAM)
+		bln programs: (Binding.HasBase: program Word.PROGRAM);
+		bln kernels: (Binding.HasBase: program Word.KERNEL);
+		# (a library is all Library classes, with no Program or Kernel to say what it's built for: what it's being built for
+		# says)
+		if loader.for_library
+			kernels is loader.system - 1 is LibrarySystems.KERNEL;
+			programs is not kernels;
+		;;
+		if programs
 			where is 'a PHI OS program';
 			if loader.host is not Host.PHI_OS
 				where is ('a ' (Hosts.Name: loader.host) ' program');
 			;;
 		;;
-		elif (Binding.HasBase: program Word.KERNEL)
+		elif kernels
 			where is 'a 32-bit kernel';
 		;;
 		ref DiagnosticBag result: new DiagnosticBag;

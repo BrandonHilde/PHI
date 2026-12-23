@@ -1,0 +1,432 @@
+# A .philib: a library compiled for one or more systems, which a program includes with `use` without the library's source.
+# The code goes inside the program, so nothing is loaded when it runs (Compiler/Phi.Compiler/Libraries/CompiledLibrary.cs,
+# which says what each part is for, and when the version its code is for goes up).
+use words;
+use program;
+use source;
+use syntax.token;
+use crypto.sha256;
+use data.buffer;
+use user.files;
+use user.paths;
+use user.strings;
+
+# one of a library's own source files, as declarations with no code (interface.phi)
+struct.InterfaceFile
+{
+	Word name;
+	Word text;
+}
+
+# Part of a library's code or data. For macOS there's one: the object file Apple's clang made, whole.
+struct.LibrarySection
+{
+	ptr<u8> bytes;
+	int size;
+	int align;
+}
+
+# where a source line's code starts, for an error's line
+struct.LibraryLine
+{
+	int section;
+	int offset;
+	int line;
+	Word file;
+}
+
+# What a library is for one system: its interface, its machine code, and what it needs.
+struct.CompiledTarget
+{
+	Word name;                      # as its labels start: phi_lib_NAME
+	Word path;                      # where the file is (not kept in it): a library it uses is looked for beside it
+	int system;                     # which of LibrarySystems it's for
+	InterfaceFile files[];
+	Word modules[];                 # the standard library's its code uses (the program compiles one copy of each), and as philib:NAME the compiled libraries it was built beside
+	Word module_marks[];            # for each, what it was when the library was built (Marks)
+	Word runtime_symbols[];
+	Word raw_blocks[];              # the standard library's assembly blocks its code uses, as asm.Name, x64.Name or arm.Name
+	Word outside_functions[];       # the outside functions its code calls, as Kernel32.CreateThread
+	Word type_tables[];             # the structs whose type tables its code uses: there's one of each in a program
+	Word interface_slots[];         # the interfaces whose slots its code uses
+	Word made_methods[];            # those made from ones that take types that it left to the program: the class or struct, the method's name and the types, with tabs between
+	bln uses_objects;
+	LibrarySection sections[];
+	LibraryLine lines[];
+	Word mark;                      # Marks.OfLibrary, once it's been worked out
+
+	[Prefix: : str]
+	[end: ('phi_lib_' (Words.Text: name))]
+
+	[StartLabel: : str]
+	[end: ('phi_lib_' (Words.Text: name) '_start')]
+
+	[HasModule: ptr<u8> wanted: ''; : bln]
+		while each m in modules
+			if (Strings.Same: (Words.Text: m) wanted) return true;
+		;;
+	[end: false]
+}
+
+# The systems a library can be built for: a program or a kernel on PHI OS, and programs elsewhere.
+phi.LibrarySystems:Library
+{
+	const int COUNT: 7;
+	const int KERNEL: 1;
+	str keys: 'program' 'kernel' 'linux' 'linux64' 'windows' 'windows64' 'macos';
+	str descriptions: 'PHI OS programs' 'PHI OS kernels' '32-bit Linux' '64-bit Linux' '32-bit Windows' '64-bit Windows' 'macOS (Apple Silicon)';
+
+	[HostOf: int system: 0; : Host]
+		when system
+			is 2
+				return Host.LINUX;
+			;;
+			is 3
+				return Host.LINUX64;
+			;;
+			is 4
+				return Host.WINDOWS;
+			;;
+			is 5
+				return Host.WINDOWS64;
+			;;
+			is 6
+				return Host.MACOS;
+			;;
+			else
+			;;
+		;;
+	[end: Host.PHI_OS]
+
+	[For: Host host; bln kernel: false; : int]
+		if host is Host.PHI_OS and kernel return KERNEL;
+		while int k: 0; k < COUNT; k++;
+			if (HostOf: k) is host return k;
+		;;
+	[end: 0]
+}
+
+# The file's bytes, read in order. Past their end everything is 0, and over says so.
+struct.LibraryBytes
+{
+	ptr<u8> bytes;
+	int size;
+	int place;
+	bln over;
+
+	[Byte: : int]
+		if place >= size
+			over is true;
+			return 0;
+		;;
+		int one: bytes:place;
+		place++;
+	[end: one]
+
+	[Number: : int]
+		u32 value: 0;
+		while int k: 0; k < 4; k++;
+			value is value | ((Byte) as u32 << (8 * k));
+		;;
+	[end: value as int]
+
+	# a text, after its length (seven bits a byte, the lowest first)
+	[Text: : Word]
+		int length: 0;
+		int shift: 0;
+		while true
+			int one: (Byte);
+			length is length | ((one & 0x7F) << shift);
+			shift is shift + 7;
+			if one < 0x80 break;
+			if shift >= 35
+				over is true;
+				return Word.NONE;
+			;;
+		;;
+		if length < 0 or length > size - place
+			over is true;
+			return Word.NONE;
+		;;
+		Word text: (Words.OfBytes: bytes + place length);
+		place is place + length;
+	[end: text]
+
+	[Skip: int count: 0;]
+		if count < 0 or count > size - place
+			over is true;
+			return;
+		;;
+		place is place + count;
+	[end]
+}
+
+struct.WordRow
+{
+	Word list[];
+}
+
+phi.Libraries:Library
+{
+	const int LISTS: 8;
+	str MAGIC: 'PHILIB\n';
+	str VERSION: '1.5';             # what its machine code takes for granted of the code around it
+	str BUILD_AGAIN: 'build it again from its source (phi build NAME.phi --library)';
+
+	# A library's labels start with its name, which may be any file's.
+	[LabelName: ptr<u8> name: ''; : Word]
+		str label: '';
+		while int k: 0; name:k is not 0; k++;
+			u8 c: name:k;
+			if (c >= '0' and c <= '9') or (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
+				label++ c as chr;
+				continue;
+			;;
+			# (one for each unit of UTF-16, as the C#'s)
+			while int units: (Reading.Units: c); units > 0; units--;
+				label++ '_';
+			;;
+		;;
+	[end: (Words.Of: label)]
+
+	# The version for one system of the library at a path, into found; or it's left empty and trouble says why it can't be
+	# used.
+	[Load: ptr<u8> path: ''; int system: 0; ref CompiledTarget found; str trouble;]
+		found is empty;
+		trouble is '';
+		str shown: (Paths.Name: path);
+		LibraryBytes from;
+		from.bytes is (Files.Load: path addr from.size);
+		if from.bytes is 0
+			trouble is ('can\'t read ' shown);
+			return;
+		;;
+		while int k: 0; k < 7; k++;
+			if (from.Byte) is not MAGIC:k as int
+				trouble is (shown ' isn\'t a compiled PHI library');
+				return;
+			;;
+		;;
+		Word version: (from.Text);
+		if not from.over and not (Strings.Same: (Words.Text: version) ('abi ' VERSION))
+			trouble is (shown ' was built by a version of phi whose libraries this one can\'t use: ' BUILD_AGAIN);
+			return;
+		;;
+		Word name: (LabelName: (Words.Text: (from.Text)));
+		int count: (from.Number);
+		str systems: '';
+		bln built_for[7];
+		while int i: 0; i < count and not from.over; i++;
+			ptr<u8> key: (Words.Text: (from.Text));
+			ref CompiledTarget one: new CompiledTarget;
+			one.name is name;
+			one.path is (Words.Of: path);
+			one.system is -1;
+			while int k: 0; k < LibrarySystems.COUNT; k++;
+				if (Strings.Same: key LibrarySystems.keys:k)
+					one.system is k;
+					built_for:k is true;
+				;;
+			;;
+			call Target: from one;
+			if one.system is system
+				found is one;
+			;;
+		;;
+		if from.over
+			found is empty;
+			trouble is (shown ' is damaged: ' BUILD_AGAIN);
+			return;
+		;;
+		if found is empty
+			while int k: 0; k < LibrarySystems.COUNT; k++;
+				if not built_for:k continue;
+				if systems.len > 0
+					systems++ ', ';
+				;;
+				systems++ LibrarySystems.descriptions:k;
+			;;
+			trouble is (shown ' wasn\'t built for ' LibrarySystems.descriptions:system ', only ' systems);
+			return;
+		;;
+		if found.files.len is 0
+			found is empty;
+			trouble is (shown ' is damaged: it has no interface');
+		;;
+	[end]
+
+	[Target: LibraryBytes from; ref CompiledTarget one;]
+		int count: (from.Number);
+		while int i: 0; i < count and not from.over; i++;
+			InterfaceFile file;
+			file.name is (from.Text);
+			file.text is (from.Text);
+			one.files++ file;
+		;;
+		new WordRow lists[];
+		while int k: 0; k < LISTS; k++;
+			lists++;
+			count is (from.Number);
+			while int i: 0; i < count and not from.over; i++;
+				lists:k.list++ (from.Text);
+			;;
+		;;
+		one.modules is lists:0.list;
+		one.module_marks is lists:1.list;
+		one.runtime_symbols is lists:2.list;
+		one.raw_blocks is lists:3.list;
+		one.outside_functions is lists:4.list;
+		one.type_tables is lists:5.list;
+		one.interface_slots is lists:6.list;
+		one.made_methods is lists:7.list;
+		one.uses_objects is (from.Byte) is not 0;
+		count is (from.Number);
+		while int i: 0; i < count and not from.over; i++;
+			LibrarySection section;
+			section.align is (from.Number);
+			section.size is (from.Number);
+			section.bytes is from.bytes + from.place;
+			call from.Skip: section.size;
+			one.sections++ section;
+		;;
+		# (x86's: addresses its code needs, and the labels it gives. An object file of Apple's has its own)
+		count is (from.Number);
+		while int i: 0; i < count and not from.over; i++;
+			call from.Skip: 13;
+			Word symbol: (from.Text);
+			call from.Skip: 12;
+		;;
+		count is (from.Number);
+		while int i: 0; i < count and not from.over; i++;
+			Word symbol: (from.Text);
+			call from.Skip: 8;
+		;;
+		count is (from.Number);
+		while int i: 0; i < count and not from.over; i++;
+			LibraryLine line;
+			line.section is (from.Number);
+			line.offset is (from.Number);
+			line.line is (from.Number);
+			line.file is (from.Text);
+			one.lines++ line;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- writing one
+
+	[PutNumber: Buffer out_; int n: 0;]
+		while int k: 0; k < 4; k++;
+			call out_.AddByte: ((n as u32) >> (8 * k)) as u8;
+		;;
+	[end]
+
+	[PutText: Buffer out_; Word text: Word.NONE;]
+		u32 length: (Words.Size: text) as u32;
+		while length >= 0x80
+			call out_.AddByte: (length | 0x80) as u8;
+			length is length >> 7;
+		;;
+		call out_.AddByte: length as u8;
+		call out_.AddBytes: (Words.Text: text) (Words.Size: text);
+	[end]
+
+	[PutList: Buffer out_; Word list[];]
+		call PutNumber: out_ list.len;
+		while each one in list
+			call PutText: out_ one;
+		;;
+	[end]
+
+	# a library's file, with a version for each system it was built for
+	[Write: ptr<u8> name: ''; ref CompiledTarget targets[]; Buffer out_;]
+		call out_.Add: MAGIC;
+		call PutText: out_ (Words.Of: ('abi ' VERSION));
+		call PutText: out_ (Words.Of: name);
+		call PutNumber: out_ targets.len;
+		while each t in targets
+			call PutText: out_ (Words.Of: LibrarySystems.keys:(t.system));
+			call PutNumber: out_ t.files.len;
+			while each f in t.files
+				call PutText: out_ f.name;
+				call PutText: out_ f.text;
+			;;
+			call PutList: out_ t.modules;
+			call PutList: out_ t.module_marks;
+			call PutList: out_ t.runtime_symbols;
+			call PutList: out_ t.raw_blocks;
+			call PutList: out_ t.outside_functions;
+			call PutList: out_ t.type_tables;
+			call PutList: out_ t.interface_slots;
+			call PutList: out_ t.made_methods;
+			u8 objects: 0;
+			if t.uses_objects
+				objects is 1;
+			;;
+			call out_.AddByte: objects;
+			call PutNumber: out_ t.sections.len;
+			while each s in t.sections
+				call PutNumber: out_ s.align;
+				call PutNumber: out_ s.size;
+				call out_.AddBytes: s.bytes s.size;
+			;;
+			# (no addresses to fill in and no labels: the object file has them)
+			call PutNumber: out_ 0;
+			call PutNumber: out_ 0;
+			call PutNumber: out_ t.lines.len;
+			while each l in t.lines
+				call PutNumber: out_ l.section;
+				call PutNumber: out_ l.offset;
+				call PutNumber: out_ l.line;
+				call PutText: out_ l.file;
+			;;
+		;;
+	[end]
+}
+
+# What a module or a library is, for telling whether it has changed since a library was built with it (ModuleMark and
+# LibraryMark in Compiler/Phi.Compiler/PhiCompiler.cs).
+phi.Marks:Library
+{
+	str PREFIX: 'philib:';          # how a compiled library it was built beside is named among a library's modules
+
+	# the first 8 bytes of a text's SHA-256
+	[Of: Buffer text; : Word]
+		u8 digest[32];
+		call Sha256.Hash: (text.Text) text.bytes.len as u32 addr digest;
+		str digits: '0123456789ABCDEF';
+		str mark: '';
+		while int k: 0; k < 8; k++;
+			mark++ digits:(digest:k >> 4) digits:(digest:k & 15);
+		;;
+	[end: (Words.Of: mark)]
+
+	# A module's words, numbers and signs in order, and which of them start a line: its comments and spacing aren't in it,
+	# so tidying a module leaves its libraries good.
+	[OfModule: ref SourceFile module; : Word]
+		new Buffer text;
+		while each token in module.tokens
+			if token.starts_line
+				call text.AddByte: '\n';
+			;;
+			else
+				call text.AddByte: ' ';
+			;;
+			call text.AddNumber: token.kind as int;
+			call text.AddByte: ':';
+			call text.AddBytes: module.text + token.start token.stop - token.start;
+		;;
+	[end: (Of: text)]
+
+	# A compiled library's interface for its system: its structs' fields, its classes' methods and fields, whose places
+	# the code of a library built beside it has in it.
+	[OfLibrary: ref CompiledTarget one; : Word]
+		if one.mark is Word.NONE
+			new Buffer text;
+			while each f in one.files
+				call text.AddBytes: (Words.Text: f.name) (Words.Size: f.name) + 1;
+				call text.AddBytes: (Words.Text: f.text) (Words.Size: f.text) + 1;
+			;;
+			one.mark is (Of: text);
+		;;
+	[end: one.mark]
+}

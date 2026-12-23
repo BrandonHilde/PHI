@@ -24,12 +24,14 @@ phi.Arm:Library
 {
 	ref BoundUnit unit;
 	bln volatiles;                          # the program has a volatile: every read of memory is made
+	ptr<u8> class_label: '';                # what the labels of classes' own statements start with
 	int starts;                             # how many classes' own statements have been made methods
 
 	# A program's unit, before its methods are made.
 	[Start: ref BoundUnit of;]
 		unit is of;
 		starts is 0;
+		class_label is (Words.Text: (Words.Of: 'phi_class_'));
 		volatiles is Binder.volatiles;
 		Form.on_arm is true;
 		Form.one_go is true;
@@ -53,6 +55,7 @@ phi.Arm:Library
 
 	# a program that catches errors (if call ... throws): what it means is the library's catch records
 	[Catches: : bln]
+		if Binder.for_library or unit.compiled_libraries.len > 0 return true;
 		new Nodes all;
 		while each c in unit.classes
 			call all.Body: c.body;
@@ -84,7 +87,7 @@ phi.Arm:Library
 		;;
 		m is new MethodSymbol;
 		m.name is (Words.Of: ((Words.Text: c.name) ' (its own statements)'));
-		m.label is (Words.Of: ('phi_class_' starts));
+		m.label is (Words.Of: (class_label starts));
 		m.decl is decl;
 		m.unit is unit.kind;
 		m.return_type is Types.void_;

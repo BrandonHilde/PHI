@@ -2,11 +2,13 @@
 use command.say;
 use command.tools;
 use compiler;
+use library;
 use program;
 use source;
 use standard;
 use syntax.tree;
 use words;
+use crypto.random;
 use data.buffer;
 use memory.mem;
 use user.environment;
@@ -168,6 +170,80 @@ phi.Building:Library
 		call source.Read: (Short: file) whole size;
 	[end: true throws false]
 
+	# phi build NAME.phi --library --target macos: NAME.philib in out_, with its version for macOS (the only system this phi
+	# builds one for so far). built.executable is where it is.
+	[Library: ptr<u8> file: ''; ptr<u8> out_: ''; Built built;]
+		if not (Files.IsFile: file)
+			built.errors++ ('File not found: ' file);
+			return;
+		;;
+		str name: (Paths.Stem: file);
+		built.executable is (Paths.Join: out_ (name '.philib'));
+		call Say.MakeFolder: out_;
+		ref SourceFile source: new SourceFile;
+		if call Load: source file '' throws err
+			call Say.Fail: ('can\'t read ' file ': ' err.text);
+		;;
+		ref Compiled one: new Compiled;
+		call Prepare: one Host.MACOS;
+		ref CompiledTarget target;
+		bln good: (one.Library: source (LibrarySystems.For: Host.MACOS) name target);
+		while each d in one.said.items
+			new Buffer text;
+			call d.Show: text;
+			if d.warning
+				built.warnings++ (text.Text);
+			;;
+			else
+				built.errors++ (text.Text);
+			;;
+		;;
+		if not good return;
+
+		# the object file Apple's clang makes, kept whole, for the linker
+		str clang: '';
+		if not (Tools.Clang: clang)
+			built.errors++ Tools.why;
+			return;
+		;;
+		str work: '';
+		if not (Environment.Temp: work)
+			work is out_;
+		;;
+		u64 number: 0;
+		call Random.Fill: (addr number) as ptr<u8> 8;
+		new Buffer own;
+		call own.Add: 'phi-library-';
+		call own.AddHex: number 16;
+		work is (Paths.Join: work (own.Text));
+		call Say.MakeFolder: work;
+		str assembly: (Paths.Join: work 'macos.s');
+		str object: (Paths.Join: work 'macos.o');
+		if call Files.Write: assembly one.assembly throws err
+			call Say.Fail: ('can\'t write ' assembly ': ' err.text);
+		;;
+		new Command assembler;
+		assembler.program is clang;
+		assembler.arguments++ '-arch' 'arm64' '-mmacosx-version-min=11.0' '-c' assembly '-o' object;
+		int code: (Tools.Run: assembler);
+		LibrarySection section;
+		section.align is 16;
+		section.bytes is (Files.Load: object addr section.size);
+		bln gone: (Files.DeleteAll: work);
+		if code is not 0 or section.bytes is 0
+			built.errors++ ('clang failed on ' name ' for ' LibrarySystems.descriptions:(target.system) ' (this is a bug in phi\'s ARM code, or in an arm. block):\n' Tools.output);
+			return;
+		;;
+		target.sections++ section;
+		ref CompiledTarget targets[];
+		targets++ target;
+		new Buffer bytes;
+		call Libraries.Write: name targets bytes;
+		if call Files.Write: built.executable bytes throws err
+			call Say.Fail: ('can\'t write ' built.executable ': ' err.text);
+		;;
+	[end]
+
 	# Where a program's assembly and what the assembler makes of it go: a folder obj in the one it's built into, so that
 	# folder itself holds the program and the libraries it needs beside it, and is what's given to someone else.
 	[Work: ptr<u8> out_: ''; : str]
@@ -207,7 +283,20 @@ phi.Building:Library
 		new Command linker;
 		str executable: (Paths.Full: built.executable);
 		linker.program is clang;
-		linker.arguments++ '-arch' 'arm64' '-mmacosx-version-min=11.0' object '-o' executable;
+		linker.arguments++ '-arch' 'arm64' '-mmacosx-version-min=11.0' object;
+		# (with the compiled libraries' object files, each written out beside it)
+		while each library in one.program.compiled_libraries
+			str its: (Paths.Join: (Paths.Folder: object) ((Words.Text: library.name) '.philib.o'));
+			new Buffer bytes;
+			if library.sections.len > 0
+				call bytes.AddBytes: library.sections:0.bytes library.sections:0.size;
+			;;
+			if call Files.Write: its bytes throws err
+				call Say.Fail: ('can\'t write ' its ': ' err.text);
+			;;
+			linker.arguments++ its;
+		;;
+		linker.arguments++ '-o' executable;
 		# A library that isn't the system's is looked for where they're put (beside the program, and Homebrew's), and found
 		# when the program runs beside it or in a bundle. (One that was put beside the program is that file, whatever its
 		# name says after lib: -lraylib would look for libraylib.dylib, and take another one found elsewhere.)
