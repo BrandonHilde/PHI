@@ -147,7 +147,7 @@ phi.Callees:Library
 	[end]
 
 	[VecMethod: ptr<u8> name: 0; int values: 0;]
-		call vec_methods.Set: (Words.Of: name) values + 1;
+		call vec_methods.Set: (Words.Of: name) (values + 1);
 	[end]
 
 	# their names in order, for saying what a vec has

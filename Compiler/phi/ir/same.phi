@@ -574,7 +574,7 @@ phi.IrSame:Library
 				key.x is (V: n.src);
 			;;
 			is SetCcI c
-				call What: 9 (c.cond as int) * 2 + c.is_float as int c.dst;
+				call What: 9 ((c.cond as int) * 2 + c.is_float as int) c.dst;
 				key.x is (V: c.a);
 				key.y is (O: c.b 2);
 			;;

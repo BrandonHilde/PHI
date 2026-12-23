@@ -71,7 +71,7 @@ phi.Places:Library
 		while int i: 0; i <= size; i++;
 			if i < size and text:i is not '.' continue;
 			Step one;
-			one.name is (Words.OfBytes: text + from i - from);
+			one.name is (Words.OfBytes: (text + from) (i - from));
 			steps.list++ one;
 			from is i + 1;
 		;;

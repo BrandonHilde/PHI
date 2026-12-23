@@ -330,12 +330,12 @@ phi.Registers:Library
 				call Touch: place:0 as VReg at_;
 				weight:(place:0) is weight:(place:0) + costs;
 			;;
-			call TouchRow: live.go live.words k at_ + 1;
+			call TouchRow: live.go live.words k (at_ + 1);
 			at_ is at_ + 2;
 		;;
 		while each v in order
 			crosses:v is (Between: calls start:v stop:v);
-			near:v is not spares or (Between: calls start:v - 2 stop:v + 2) or (Between: raw_calls start:v - 2 stop:v + 2);
+			near:v is not spares or (Between: calls (start:v - 2) (stop:v + 2)) or (Between: raw_calls (start:v - 2) (stop:v + 2));
 		;;
 
 		# (the method's homes are first, at the top of the frame)
@@ -394,7 +394,7 @@ phi.Registers:Library
 		slot_count is slots_first;
 		call sorted.Clear;
 		while each v in order
-			if weight:v >= 0 call sorted.Add: (start:v as i64 << 32) + fn.values:v.id v;
+			if weight:v >= 0 call sorted.Add: ((start:v as i64 << 32) + fn.values:v.id) v;
 		;;
 		call sorted.Sort;
 		while each v in sorted.items
@@ -634,7 +634,7 @@ phi.Registers:Library
 		int vecs: 0;
 		new Sorted in_frame;
 		while each v in order
-			if weight:v >= 0 and of:v is NONE and slots:v > 0 call in_frame.Add: (start:v as i64 << 32) + fn.values:v.id v;
+			if weight:v >= 0 and of:v is NONE and slots:v > 0 call in_frame.Add: ((start:v as i64 << 32) + fn.values:v.id) v;
 		;;
 		call in_frame.Sort;
 		while each v in in_frame.items

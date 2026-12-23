@@ -541,7 +541,7 @@ phi.IrRanges:Library
 					wide is fn.values:(br.a as int).wide;
 					then_ is br.then.place;
 					if (Ir.IsImm: br.b)
-						call Number: (Ir.Imm: br.b) wide cond >= Cond.LT_U other;
+						call Number: (Ir.Imm: br.b) wide (cond >= Cond.LT_U) other;
 					;;
 					else
 						call Of: (Ir.Reg: br.b) other;
@@ -651,7 +651,7 @@ phi.IrRanges:Library
 		if cond >= Cond.LT_U
 			if b.lo < 0 or b.hi > all.hi return;
 			if (cond is Cond.LT_U and holds) or (cond is Cond.GE_U and not holds)
-				call found.Set: 0 b.hi - 1;
+				call found.Set: 0 (b.hi - 1);
 				if b.hi is 0 call found.Nothing;
 			;;
 			elif (cond is Cond.LE_U and holds) or (cond is Cond.GT_U and not holds)
@@ -920,7 +920,7 @@ phi.IrRanges:Library
 					top is top >> 1;
 					high++;
 				;;
-				if high < bits - 1 call found.Set: 0 (1 as i64 << high) - 1;
+				if high < bits - 1 call found.Set: 0 ((1 as i64 << high) - 1);
 			;;
 			is BinOp.SHL
 				i64 low: x.lo << by;
@@ -932,7 +932,7 @@ phi.IrRanges:Library
 			;;
 			is BinOp.SHR
 				if x.lo >= 0
-					call found.Set: x.lo >> by x.hi >> by;
+					call found.Set: (x.lo >> by) (x.hi >> by);
 				;;
 				# (a negative one is a big one, read without its sign: anything the bits left can hold)
 				elif by > 0
@@ -940,25 +940,25 @@ phi.IrRanges:Library
 				;;
 			;;
 			is BinOp.SAR
-				call found.Set: x.lo >> by x.hi >> by;
+				call found.Set: (x.lo >> by) (x.hi >> by);
 			;;
 			is BinOp.DIV_S
 				# (toward 0, by 1 or more: no further from 0 than it was, and its least and greatest by the least divisor)
-				if y.lo > 0 call found.Set: (Least: x.lo / y.lo x.lo / y.hi) (Most: x.hi / y.lo x.hi / y.hi);
+				if y.lo > 0 call found.Set: (Least: (x.lo / y.lo) (x.lo / y.hi)) (Most: (x.hi / y.lo) (x.hi / y.hi));
 			;;
 			is BinOp.DIV_U
-				if y.lo > 0 and x.lo >= 0 call found.Set: x.lo / y.hi x.hi / y.lo;
+				if y.lo > 0 and x.lo >= 0 call found.Set: (x.lo / y.hi) (x.hi / y.lo);
 			;;
 			is BinOp.REM_S
 				if y.lo > 0
-					call found.Set: 0 - (y.hi - 1) y.hi - 1;
-					if x.lo >= 0 call found.Set: 0 (Least: x.hi y.hi - 1);
+					call found.Set: (0 - (y.hi - 1)) (y.hi - 1);
+					if x.lo >= 0 call found.Set: 0 (Least: x.hi (y.hi - 1));
 				;;
 			;;
 			is BinOp.REM_U
 				if y.lo > 0
-					call found.Set: 0 y.hi - 1;
-					if x.lo >= 0 call found.Set: 0 (Least: x.hi y.hi - 1);
+					call found.Set: 0 (y.hi - 1);
+					if x.lo >= 0 call found.Set: 0 (Least: x.hi (y.hi - 1));
 				;;
 			;;
 			else

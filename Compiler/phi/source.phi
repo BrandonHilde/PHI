@@ -185,17 +185,17 @@ phi.Reading:Library
 		;;
 		if i >= count
 			if from is 0 return false;
-			call target.AddBytes: bytes + from count - from;
+			call target.AddBytes: (bytes + from) (count - from);
 			return true;
 		;;
-		call target.AddBytes: bytes + from i - from;
+		call target.AddBytes: (bytes + from) (i - from);
 		while i < count
 			int good: 1;
 			if bytes:i >= 0x80
 				good is (Good: bytes i count);
 			;;
 			if good > 0
-				call target.AddBytes: bytes + i good;
+				call target.AddBytes: (bytes + i) good;
 				i is i + good;
 			;;
 			else
@@ -255,12 +255,12 @@ phi.Reading:Library
 				call target.Add: '\uFFFD';
 				return;
 			;;
-			u32 code: (Unit: bytes + i width big);
+			u32 code: (Unit: (bytes + i) width big);
 			i is i + width;
 			if width is 2 and code >= 0xD800 and code <= 0xDFFF
 				u32 second: 0;
 				if i + 2 <= count
-					second is (Unit: bytes + i 2 big);
+					second is (Unit: (bytes + i) 2 big);
 				;;
 				if code <= 0xDBFF and second >= 0xDC00 and second <= 0xDFFF
 					code is 0x10000 + ((code - 0xD800) << 10) + (second - 0xDC00);

@@ -21,7 +21,7 @@ phi.IrPeephole:Library
 		call IrOptimiser.Consts: fn;
 		call IrOptimiser.ConstDivisors: fn;
 		call ThreadJumps: fn;
-		if optimise call IrOptimiser.Run: fn reuse_loads hoist_most fold_offsets and not x32;
+		if optimise call IrOptimiser.Run: fn reuse_loads hoist_most (fold_offsets and not x32);
 		call Lea: fn;
 		call MaskedNarrows: fn;
 		if optimise and reuse_loads call StoresOnce: fn;

@@ -452,7 +452,7 @@ phi.A64:Library
 			to is whole.line_starts:(line + 1) - 1;
 		;;
 		call Trimmed: whole.text addr from addr to;
-		call code.AddBytes: whole.text + from to - from;
+		call code.AddBytes: (whole.text + from) (to - from);
 		call Stop;
 
 		MarkedLine one;
@@ -501,7 +501,7 @@ phi.A64:Library
 	# a line without the spaces round it, as .NET's Trim takes them off
 	[Trimmed: ptr<u8> text: 0; ptr<int> from: 0; ptr<int> to: 0;]
 		while from:0 < to:0
-			int size: (Space: text + from:0 to:0 - from:0);
+			int size: (Space: (text + from:0) (to:0 - from:0));
 			if size is 0 break;
 			from:0 is from:0 + size;
 		;;
@@ -514,7 +514,7 @@ phi.A64:Library
 			while back < 4 and to:0 - back > from and (text:(to:0 - back) & 0xC0) is 0x80
 				back++;
 			;;
-			if (Space: text + (to:0 - back) back) is not back break;
+			if (Space: (text + (to:0 - back)) back) is not back break;
 			to:0 is to:0 - back;
 		;;
 	[end]
@@ -627,7 +627,7 @@ phi.A64:Library
 			to--;
 		;;
 		if to - from >= 3 and text:from is 'r' and text:(from + 1) is 'b' and text:(from + 2) is 'p'
-			one.good is (Terms: text from + 3 to true addr one.offset);
+			one.good is (Terms: text (from + 3) to true addr one.offset);
 			one.frame is one.good;
 		;;
 		if not one.good and to > from
@@ -638,7 +638,7 @@ phi.A64:Library
 					if not (InLabel: text:k) and text:k is not '<' and text:k is not '>' break;
 					k++;
 				;;
-				one.label is (Words.OfBytes: text + from k - from);
+				one.label is (Words.OfBytes: (text + from) (k - from));
 				one.good is (Terms: text k to false addr one.offset);
 			;;
 		;;
@@ -777,7 +777,7 @@ phi.A64:Library
 		;;
 		# (a slot far down the frame has its address made first: in temp itself, as x16 may hold something already, an
 		# element's base while its index is read, say)
-		call Mem: 'ldr' into_ X + 29 0 - Registers.slots:(v as int) size (Sized: temp true);
+		call Mem: 'ldr' into_ (X + 29) (0 - Registers.slots:(v as int)) size (Sized: temp true);
 	[end: into_]
 
 	[Get: VReg v; int temp: 0; : int]
@@ -816,12 +816,12 @@ phi.A64:Library
 		if wide
 			size is 8;
 		;;
-		call Mem: 'str' (Sized: r wide) X + 29 0 - Registers.slots:(v as int) size;
+		call Mem: 'str' (Sized: r wide) (X + 29) (0 - Registers.slots:(v as int)) size;
 	[end]
 
 	# the result of a routine (in w0 or x0) into a value
 	[Result: VReg dst;]
-		int t: (Target: dst X + 9);
+		int t: (Target: dst (X + 9));
 		int from: (Sized: 0 Registers.fn.values:(dst as int).wide);
 		if t is not from call R2: 'mov' t from;
 		call Put: dst t;
@@ -831,7 +831,7 @@ phi.A64:Library
 	[FGet: VReg v; int temp: 127; : int]
 		int r: Registers.of:(v as int);
 		if r >= 0 return D + (r & 31);
-		call Mem: 'ldr' temp X + 29 0 - Registers.slots:(v as int) 8;
+		call Mem: 'ldr' temp (X + 29) (0 - Registers.slots:(v as int)) 8;
 	[end: temp]
 
 	[FTarget: VReg v; int temp: 127; : int]
@@ -841,7 +841,7 @@ phi.A64:Library
 
 	[FPut: VReg v; int d: 0;]
 		if Registers.of:(v as int) >= 0 return;
-		call Mem: 'str' d X + 29 0 - Registers.slots:(v as int) 8;
+		call Mem: 'str' d (X + 29) (0 - Registers.slots:(v as int)) 8;
 	[end]
 
 	# ---------------------------------------------------------------- numbers and addresses that fit
@@ -902,7 +902,7 @@ phi.A64:Library
 	# dst = src + n (64 bits, for addresses), however big n is
 	[AddImm: int dst: 0; int src: 0; i64 n: 0;]
 		if n < 0
-			call Step: 'sub' dst src 0 - n;
+			call Step: 'sub' dst src (0 - n);
 			return;
 		;;
 		call Step: 'add' dst src n;
@@ -910,7 +910,7 @@ phi.A64:Library
 
 	[SubImm: int dst: 0; int src: 0; i64 n: 0;]
 		if n < 0
-			call Step: 'add' dst src 0 - n;
+			call Step: 'add' dst src (0 - n);
 			return;
 		;;
 		call Step: 'sub' dst src n;
@@ -929,11 +929,11 @@ phi.A64:Library
 			call T: ', #';
 			call N: n >> 12;
 			call Line: ', lsl #12';
-			if (n & 0xFFF) is not 0 call R2I: op dst dst n & 0xFFF;
+			if (n & 0xFFF) is not 0 call R2I: op dst dst (n & 0xFFF);
 			return;
 		;;
-		call MovImm: X + 17 n true;
-		call R3: op dst src X + 17;
+		call MovImm: (X + 17) n true;
+		call R3: op dst src (X + 17);
 	[end]
 
 	# A load or store of size bytes at base + offset (op: ldr, ldrb, ldrsb, ldrh, ldrsh, str, strb, strh, with an x, w, s

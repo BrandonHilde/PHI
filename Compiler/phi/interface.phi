@@ -76,7 +76,7 @@ struct.InterfaceWriter
 	[end]
 
 	[Slice: ref SourceFile file; int start: 0; int stop: 0;]
-		call text.AddBytes: file.text + start stop - start;
+		call text.AddBytes: (file.text + start) (stop - start);
 	[end]
 
 	[File: ref SourceFile file; Loader loader;]

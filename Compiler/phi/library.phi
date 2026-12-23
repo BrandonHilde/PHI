@@ -148,7 +148,7 @@ struct.LibraryBytes
 			over is true;
 			return Word.NONE;
 		;;
-		Word text: (Words.OfBytes: bytes + place length);
+		Word text: (Words.OfBytes: (bytes + place) length);
 		place is place + length;
 	[end: text]
 
@@ -413,7 +413,7 @@ phi.Marks:Library
 			;;
 			call text.AddNumber: token.kind as int;
 			call text.AddByte: ':';
-			call text.AddBytes: module.text + token.start token.stop - token.start;
+			call text.AddBytes: (module.text + token.start) (token.stop - token.start);
 		;;
 	[end: (Of: text)]
 
@@ -423,8 +423,8 @@ phi.Marks:Library
 		if one.mark is Word.NONE
 			new Buffer text;
 			while each f in one.files
-				call text.AddBytes: (Words.Text: f.name) (Words.Size: f.name) + 1;
-				call text.AddBytes: (Words.Text: f.text) (Words.Size: f.text) + 1;
+				call text.AddBytes: (Words.Text: f.name) ((Words.Size: f.name) + 1);
+				call text.AddBytes: (Words.Text: f.text) ((Words.Size: f.text) + 1);
 			;;
 			one.mark is (Of: text);
 		;;

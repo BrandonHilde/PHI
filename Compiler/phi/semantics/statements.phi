@@ -58,7 +58,7 @@ phi.Statements:Library
 				;;
 			;;
 			if then exists
-				call body.Insert: i + 1 then;               # bound on the next round
+				call body.Insert: (i + 1) then;               # bound on the next round
 			;;
 		;;
 	[end]

@@ -137,7 +137,7 @@ phi.Embed:Program
 		while text:at_ is not 0 and text:at_ is not '<'
 			at_++;
 		;;
-		version is (Strings.Part: text from at_ - from);
+		version is (Strings.Part: text from (at_ - from));
 	[end]
 
 	# the first 7 digits of the commit the folder is at, as git says it; nothing where there's no git

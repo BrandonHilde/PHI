@@ -93,7 +93,7 @@ struct.Templates
 				call bag.Error: t.file t.name_start t.name_stop ('struct ' (Words.Text: t.name) ' is already defined');
 			;;
 			else
-				call struct_templates.Set: t.name i + 1;
+				call struct_templates.Set: t.name (i + 1);
 			;;
 		;;
 		while int i: 0; i < program.templates.len; i++;
@@ -462,7 +462,7 @@ struct.Templates
 				call interfaces.Set: s.name 1;
 			;;
 			elif (owned.Get: s.name) is 0
-				call owned.Set: s.name i + 1;
+				call owned.Set: s.name (i + 1);
 			;;
 		;;
 		new ByWord said;

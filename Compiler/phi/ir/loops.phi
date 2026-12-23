@@ -1270,7 +1270,7 @@ phi.FormLoops:Library
 			is BinaryExpr b
 				bln floats: (b.head.type.IsFloat);
 				if floats is is_float and not (b.head.type.IsPointer)
-					if not (LanesDo: b.op is_float 8 * (lane.ElementSize)) return (Why: ('it has ' (OpName: b.op) ' on ' (Types.Show: lane) 's, which lanes don\'t do the same'));
+					if not (LanesDo: b.op is_float (8 * (lane.ElementSize))) return (Why: ('it has ' (OpName: b.op) ' on ' (Types.Show: lane) 's, which lanes don\'t do the same'));
 					Word left: (OuterLanes: b.left loop v);
 					if left is not Word.NONE return left;
 					return (OuterLanes: b.right loop v);

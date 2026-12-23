@@ -550,9 +550,9 @@ phi.Form:Library
 			facts:(Track: v).frame is 8 * fn.homes;
 			if not (OwnObjectArray: v) continue;
 			# empty to start with; each element's object freed where the method ends
-			call Put.Zero: (FramePlace: v 0) (size + 7) / 8 * 8;
+			call Put.Zero: (FramePlace: v 0) ((size + 7) / 8 * 8);
 			while int k: 0; k < v.type.length; k++;
-				call AddOwned: (FramePlace: v word * k) (Types.Element: v.type).struct_;
+				call AddOwned: (FramePlace: v (word * k)) (Types.Element: v.type).struct_;
 			;;
 		;;
 		call Parameters;

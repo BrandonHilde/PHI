@@ -289,15 +289,15 @@ phi.Systems:Library
 			when raw.language
 				is Word.X64
 					fresh is ((x64_blocks.Get: raw.name) is 0);
-					if fresh call x64_blocks.Set: raw.name i + 1;
+					if fresh call x64_blocks.Set: raw.name (i + 1);
 				;;
 				is Word.ARM
 					fresh is ((arm_blocks.Get: raw.name) is 0);
-					if fresh call arm_blocks.Set: raw.name i + 1;
+					if fresh call arm_blocks.Set: raw.name (i + 1);
 				;;
 				else
 					fresh is ((raw_blocks.Get: raw.name) is 0);
-					if fresh call raw_blocks.Set: raw.name i + 1;
+					if fresh call raw_blocks.Set: raw.name (i + 1);
 				;;
 			;;
 			if not fresh
@@ -363,7 +363,7 @@ phi.Systems:Library
 				;;
 				continue;
 			;;
-			call sys_calls.Set: sys_.name i + 1;
+			call sys_calls.Set: sys_.name (i + 1);
 			if sys_.parameters.len > 6
 				call Binder.Wrong: sys_.start sys_.stop ('sys.' name ' takes ' sys_.parameters.len ' values, but a system call takes at most 6');
 			;;
@@ -387,7 +387,7 @@ phi.Systems:Library
 			;;
 			int place: (libraries.Get: l.name);
 			if place is 0
-				call libraries.Set: l.name i + 1;
+				call libraries.Set: l.name (i + 1);
 				continue;
 			;;
 			ref LibraryUseDecl named: program.libraries:(place - 1);
@@ -454,7 +454,7 @@ phi.Systems:Library
 				;;
 				continue;
 			;;
-			call functions.Set: full i + 1;
+			call functions.Set: full (i + 1);
 			f.library_path is program.libraries:(library - 1).path;
 			call FunctionTypes: f full;
 		;;
@@ -517,7 +517,7 @@ phi.Systems:Library
 	[Leaves: ptr<PhiType> t: 0; int at_: 0; LeafList leaves; : bln]
 		while each f in t.struct_.fields
 			if (f.type.IsStruct)
-				if not (Leaves: f.type at_ + f.offset leaves) return false;
+				if not (Leaves: f.type (at_ + f.offset) leaves) return false;
 				continue;
 			;;
 			if (f.type.IsArray) or (not (f.type.IsNumeric) and not (f.type.IsWide) and not (f.type.IsFloat)) return false;
@@ -638,7 +638,7 @@ phi.Systems:Library
 			if size > 16
 				while int at_: 0; at_ < size; at_++ 8;
 					one.offset is at_;
-					one.type is (WholeOf: (Least: 8 size - at_));
+					one.type is (WholeOf: (Least: 8 (size - at_)));
 					if one.type is 0 return ('a ' name ' of ' size ' bytes, which can\'t go by value yet (a multiple of 4 can)');
 					pieces.list++ one;
 					pieces.where++ 2;
@@ -687,7 +687,7 @@ phi.Systems:Library
 			if size > 16 return '';
 			while int at_: 0; at_ < size; at_++ 8;
 				one.offset is at_;
-				one.type is (WholeOf: (Least: 8 size - at_));
+				one.type is (WholeOf: (Least: 8 (size - at_)));
 				if one.type is 0 return ('a ' name ' of ' size ' bytes, which can\'t go by value yet (8, 12 and 16 can, and 1, 2 and 4)');
 				pieces.list++ one;
 			;;

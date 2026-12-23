@@ -1258,7 +1258,7 @@ struct.IrFunction
 
 	# a value as wide as an address: 64 bits in 64-bit code, 32 in 32-bit
 	[NewAddress: Word name: Word.NONE; : VReg]
-	[end: (Made: Types.address_size is 8 false false name)]
+	[end: (Made: (Types.address_size is 8) false false name)]
 
 	[Made: bln wide: false; bln is_float: false; bln is_vec: false; Word name: Word.NONE; : VReg]
 		if values.len is 0

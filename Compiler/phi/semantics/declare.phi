@@ -287,7 +287,7 @@ phi.Declaring:Library
 	[SameNames]
 		new ByWord counts;
 		while each s in Binder.scopes
-			call counts.Set: s.class_.name (counts.Get: s.class_.name) + 1;
+			call counts.Set: s.class_.name ((counts.Get: s.class_.name) + 1);
 		;;
 		while int i: 0; i < Binder.scopes.len; i++;
 			Word name: Binder.scopes:i.class_.name;

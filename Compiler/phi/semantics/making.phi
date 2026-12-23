@@ -30,7 +30,7 @@ phi.Making:Library
 		;;
 		ref UnaryExpr one: new UnaryExpr;
 		one.op is UnaryOp.NEGATE;
-		call Number: 0 - value start stop one.operand;
+		call Number: (0 - value) start stop one.operand;
 		one.head.start is start;
 		one.head.stop is stop;
 		made_ is one;

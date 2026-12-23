@@ -1259,7 +1259,7 @@ phi.FormValues:Library
 			else
 				d is (Put.Address);
 			;;
-			call Put.Extend: d (Ir.Reg: v) (from.IsSigned) and not (to.IsPointer);
+			call Put.Extend: d (Ir.Reg: v) ((from.IsSigned) and not (to.IsPointer));
 			return (Ir.Of: d);
 		;;
 		if from64

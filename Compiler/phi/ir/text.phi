@@ -210,7 +210,7 @@ phi.FormText:Library
 			int top: 8 * Form.fn.homes;
 			Word table: (Ir.Below: top);
 			Form.facts:(Form.Track: v).local_table is table;
-			call Put.Zero: table table_bytes + count * room;
+			call Put.Zero: table (table_bytes + count * room);
 			while int k: 0; k < count; k++;
 				Word slot: (Ir.Below: top - word * k);
 				VReg at_: (Put.AddressOf: (Ir.Below: top - table_bytes - room * k));
@@ -401,7 +401,7 @@ phi.FormText:Library
 		call Flattened: target given parts;
 		if (InOneGo: target parts append) return;
 		while int k: 0; k < parts.list.len; k++;
-			call PutText: target parts.list:k append or k > 0;
+			call PutText: target parts.list:k (append or k > 0);
 		;;
 	[end]
 
@@ -605,10 +605,10 @@ phi.FormText:Library
 		if append
 			had is (Put.Number);
 			call Put.Text: TextOp.LENGTH had place.at_ VReg.NONE;
-			call Put.Add: need had go.most + 1;
+			call Put.Add: need had (go.most + 1);
 		;;
 		else
-			call Put.Const: need go.most + 1;
+			call Put.Const: need (go.most + 1);
 		;;
 		if go.more is not VReg.NONE
 			VReg sum: (Put.Number);
@@ -636,7 +636,7 @@ phi.FormText:Library
 		call Put.Jump: done;
 		call Form.Enter: slow;
 		while int k: 0; k < parts.list.len; k++;
-			call PutAt: parts.list:k append or k > 0 place;
+			call PutAt: parts.list:k (append or k > 0) place;
 		;;
 		call Put.Jump: done;
 		call Form.Enter: done;
@@ -937,7 +937,7 @@ phi.FormText:Library
 			call Put.Store: text.length_home Opnd.ZERO MemKind.D32;
 			# into its own slot, which grows; its value is the text there ('' for none)
 			while int k: 0; k < text.parts.list.len; k++;
-				call PutInline: text.parts.list:k k > 0 text;
+				call PutInline: text.parts.list:k (k > 0) text;
 			;;
 			if text.parts.list.len is 0
 				ref GrowStoreI stored: new GrowStoreI;
@@ -958,7 +958,7 @@ phi.FormText:Library
 			FixedAt there;
 			there.at_ is (Put.AddressOf: place);
 			there.room is 256;
-			call PutAt: text.parts.list:k k > 0 there;
+			call PutAt: text.parts.list:k (k > 0) there;
 		;;
 		if text.parts.list.len is 0
 			call Put.Store: place Opnd.ZERO MemKind.U8;

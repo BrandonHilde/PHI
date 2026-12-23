@@ -61,7 +61,7 @@ struct.Lexer
 			pos++;
 		;;
 		if pos >= size
-			call Error: start - 1 start 'assembly block is missing its closing \'}\'';
+			call Error: (start - 1) start 'assembly block is missing its closing \'}\'';
 		;;
 		saw_newline is false;
 		call Make: TokenKind.RAW_BLOCK start;
@@ -129,7 +129,7 @@ struct.Lexer
 				scan++;
 			;;
 			if scan >= size
-				call Error: start start + 1 'block comment is never closed (expected a closing \'#\')';
+				call Error: start (start + 1) 'block comment is never closed (expected a closing \'#\')';
 				pos is size;
 				return;
 			;;
@@ -192,7 +192,7 @@ struct.Lexer
 					pos++;
 				;;
 			;;
-			call Make: TokenKind.IDENTIFIER start 0 (Words.OfHashed: source + start pos - start hash);
+			call Make: TokenKind.IDENTIFIER start 0 (Words.OfHashed: (source + start) (pos - start) hash);
 			return true;
 		;;
 		if c is 0 and pos >= size
@@ -207,7 +207,7 @@ struct.Lexer
 		if c is '\''
 			call ReadString;
 			if source:pos is '\''
-				call Error: pos pos + 1 'a string has just ended here, so this quote starts a second one; for a quote inside a string, write it once (\'can\'t\') or as \\\' (put a space between them for two strings)';
+				call Error: pos (pos + 1) 'a string has just ended here, so this quote starts a second one; for a quote inside a string, write it once (\'can\'t\') or as \\\' (put a space between them for two strings)';
 			;;
 			return true;
 		;;
@@ -298,7 +298,7 @@ struct.Lexer
 					call words.Add: '\\0';
 				;;
 				else
-					call words.AddBytes: source + start pos - start;
+					call words.AddBytes: (source + start) (pos - start);
 				;;
 				call words.Add: '\'';
 				call Error: start pos (words.Text);
@@ -320,7 +320,7 @@ struct.Lexer
 			while (IsHex: source:pos) or source:pos is '_'
 				pos++;
 			;;
-			call MakeInteger: start start + 2 pos 16;
+			call MakeInteger: start (start + 2) pos 16;
 			return;
 		;;
 		call SkipDigits;
@@ -432,11 +432,11 @@ struct.Lexer
 					pos++;
 					c is source:pos;
 				;;
-				call text.AddBytes: source + place pos - place;
+				call text.AddBytes: (source + place) (pos - place);
 				continue;
 			;;
 			if pos >= size
-				call Error: start start + 1 'string is never closed (expected \')';
+				call Error: start (start + 1) 'string is never closed (expected \')';
 				break;
 			;;
 			c is (CharAt: pos);
@@ -456,12 +456,12 @@ struct.Lexer
 				not_text is true;
 				continue;
 			;;
-			call text.AddBytes: source + place pos - place;
+			call text.AddBytes: (source + place) (pos - place);
 		;;
 		# a line break written into the string just before its end is more often a '\n' that an edit
 		# split across two lines than a string of many lines
 		if pos >= 2 and source:(pos - 1) is '\'' and source:(pos - 2) is '\n'
-			call bag.Warning: file start start + 1 'this string ends with a line break written into it; for a new line write \'\\n\' (if the break is meant, end the string on the same line as its text)';
+			call bag.Warning: file start (start + 1) 'this string ends with a line break written into it; for a new line write \'\\n\' (if the break is meant, end the string on the same line as its text)';
 		;;
 		Word read: Word.NONE;
 		if text.bytes.len > 0
@@ -497,7 +497,7 @@ struct.Lexer
 				# any byte by its two hex digits: '\xED' (φ in code page 437)
 				i64 byte: (HexAt: 2);
 				if byte < 0
-					call Error: pos - 2 pos '\\x needs two hex digits after it, like \'\\x41\'';
+					call Error: (pos - 2) pos '\\x needs two hex digits after it, like \'\\x41\'';
 					return;
 				;;
 				call text.AddByte: byte as u8;
@@ -512,9 +512,9 @@ struct.Lexer
 			else
 				new Buffer words;
 				call words.Add: 'unknown escape \'\\';
-				call words.AddBytes: source + place pos - place;
+				call words.AddBytes: (source + place) (pos - place);
 				call words.Add: '\'';
-				call Error: place - 1 pos (words.Text);
+				call Error: (place - 1) pos (words.Text);
 			;;
 		;;
 	[end]
@@ -524,10 +524,10 @@ struct.Lexer
 		i64 code: (HexAt: digits);
 		if code < 0
 			if digits is 4
-				call Error: pos - 2 pos '\\u needs four hex digits after it, like \'\\u00E9\'; a character past FFFF is \\U and eight, like \'\\U0001F600\'';
+				call Error: (pos - 2) pos '\\u needs four hex digits after it, like \'\\u00E9\'; a character past FFFF is \\U and eight, like \'\\U0001F600\'';
 			;;
 			else
-				call Error: pos - 2 pos '\\U needs eight hex digits after it, like \'\\U0001F600\'; \\u takes four, like \'\\u00E9\'';
+				call Error: (pos - 2) pos '\\U needs eight hex digits after it, like \'\\U0001F600\'; \\u takes four, like \'\\u00E9\'';
 			;;
 			return;
 		;;
@@ -545,7 +545,7 @@ struct.Lexer
 				;;
 			;;
 			call words.Add: ': they run from 0 to 10FFFF, without D800 to DFFF';
-			call Error: pos - 2 pos + digits (words.Text);
+			call Error: (pos - 2) (pos + digits) (words.Text);
 		;;
 		else
 			if code is 0

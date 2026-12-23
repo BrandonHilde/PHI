@@ -195,7 +195,7 @@ phi.Lookup:Library
 			if i < size
 				if text:i is not '.' continue;
 			;;
-			parts.list++ (Words.OfBytes: text + from i - from);
+			parts.list++ (Words.OfBytes: (text + from) (i - from));
 			parts.before++ i;
 			from is i + 1;
 		;;
@@ -296,7 +296,7 @@ phi.Lookup:Library
 
 			# (a struct's own field named len or max comes first)
 			if not has_field and i is parts.list.len - 1 and (m is Word.LEN or m is Word.MAX)
-				return (Length: root name type offset hops m is Word.MAX found);
+				return (Length: root name type offset hops (m is Word.MAX) found);
 			;;
 
 			# an object, or a pointer to a struct (p.x is p:0.x), holds the address its fields are at

@@ -179,7 +179,7 @@ phi.ArmBuild:Library
 
 		call out_.Clear;
 		ptr<u8> text: (A64.code.Text);
-		call out_.AddBytes: text + data_ends header_ends - data_ends;
+		call out_.AddBytes: (text + data_ends) (header_ends - data_ends);
 		call Code: out_ code_ends;
 		call out_.Add: 'Lphi_line_end:\n';
 		while each f in used.list
@@ -189,7 +189,7 @@ phi.ArmBuild:Library
 			call LibraryText: out_ f.text;
 		;;
 		call out_.AddByte: '\n';
-		call out_.AddBytes: text + code_ends data_ends - code_ends;
+		call out_.AddBytes: (text + code_ends) (data_ends - code_ends);
 		if debugs call DebugUnit: out_;
 		if unit.compiled_libraries.len > 0 call AllGlobal: out_;
 	[end: true]
@@ -228,7 +228,7 @@ phi.ArmBuild:Library
 				stop++;
 			;;
 			if stop > k and stop < size and bytes:stop is ':' and (bytes:k < '0' or bytes:k > '9') and bytes:k is not '.'
-				Word label: (Words.OfBytes: bytes + k stop - k);
+				Word label: (Words.OfBytes: (bytes + k) (stop - k));
 				if (met.Get: label) is 0
 					call met.Set: label 1;
 					labels.list++ label;
@@ -327,7 +327,7 @@ phi.ArmBuild:Library
 		ptr<u8> text: (A64.code.Text);
 		call out_.AddBytes: text code_ends;
 		call out_.AddByte: '\n';
-		call out_.AddBytes: text + code_ends A64.code.bytes.len - code_ends;
+		call out_.AddBytes: (text + code_ends) (A64.code.bytes.len - code_ends);
 	[end: true]
 
 	# what a library's object file won't say
@@ -354,7 +354,7 @@ phi.ArmBuild:Library
 			if size is 0 continue;
 			if name:(size - 1) is not '>' continue;
 			int at_: (Strings.Find: name '<');
-			Word made_: (Words.Of: ((Words.Text: m.decl.owner.name) '\t' (Strings.Part: name 0 at_) '\t' (Strings.Part: name at_ + 1 size - at_ - 2)));
+			Word made_: (Words.Of: ((Words.Text: m.decl.owner.name) '\t' (Strings.Part: name 0 at_) '\t' (Strings.Part: name (at_ + 1) (size - at_ - 2))));
 			if (seen.Get: made_) is not 0 continue;
 			call seen.Set: made_ 1;
 			target.made_methods++ made_;
@@ -378,11 +378,11 @@ phi.ArmBuild:Library
 			call ArmOrder.NoteReached: unit;
 			while each b in A64.barriers
 				if not (ArmOrder.Dropped: b) continue;
-				call out_.AddBytes: text + from b.from - from;
+				call out_.AddBytes: (text + from) (b.from - from);
 				from is b.to;
 			;;
 		;;
-		call out_.AddBytes: text + from size - from;
+		call out_.AddBytes: (text + from) (size - from);
 	[end]
 
 	# a runtime file's text: its lines' ends as this program's, and one at its end
@@ -711,11 +711,11 @@ phi.ArmBuild:Library
 			int from: k + 1;
 			int to: close;
 			call A64.Trimmed: text addr from addr to;
-			Word name: (Words.OfBytes: text + from to - from);
+			Word name: (Words.OfBytes: (text + from) (to - from));
 			if not (AsmName: name)
 				failed is true;
 				str quoted: ('{' (Words.Text: name) '}');
-				call bag.Error: raw.file k close + 1 ('arm.' (Words.Text: raw.name) ' uses ' quoted ', but there is no class variable or constant named \'' (Words.Text: name) '\'');
+				call bag.Error: raw.file k (close + 1) ('arm.' (Words.Text: raw.name) ' uses ' quoted ', but there is no class variable or constant named \'' (Words.Text: name) '\'');
 			;;
 			k is close + 1;
 		;;

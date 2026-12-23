@@ -152,7 +152,7 @@ phi.IrInline:Library
 			while fn.blocks:at_ is not b
 				at_++;
 			;;
-			call Insert: fn at_ + 1 body rest;
+			call Insert: fn (at_ + 1) body rest;
 			while each tested in body.type_tables
 				fn.type_tables++ tested;
 			;;

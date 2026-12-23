@@ -719,7 +719,7 @@ phi.Calls:Library
 			hidden is 1;
 		;;
 		if given > count
-			call WrongIn: arguments.list:count (full ' takes ' (Wording.Plural: count - hidden 'argument') ' but was given ' (given - hidden));
+			call WrongIn: arguments.list:count (full ' takes ' (Wording.Plural: (count - hidden) 'argument') ' but was given ' (given - hidden));
 		;;
 
 		# (a built-in answered by its system's own PHI method, as OS.ThreadStart is on macOS, takes what the
@@ -840,7 +840,7 @@ phi.Calls:Library
 			if space is not ' ' and (space < 9 or space > 13) continue;
 			str before: (Wording.SourceText: arguments.list:(i - 1));
 			str number: (Wording.SourceText: arguments.list:i);
-			call Converting.Warn: arguments.list:i ('\'' before ' ' number '\' is two arguments, ' before ' and ' number '; to subtract, write ' before ' - ' (Wording.Part: head.start + 1 head.stop)
+			call Converting.Warn: arguments.list:i ('\'' before ' ' number '\' is two arguments, ' before ' and ' number '; to subtract, write ' before ' - ' (Wording.Part: (head.start + 1) head.stop)
 				', or write (' number ') if two are meant');
 		;;
 	[end]

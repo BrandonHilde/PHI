@@ -97,7 +97,7 @@ phi.Folding:Library
 		i64 y: 0;
 		if not (Evaluate: b.left addr x) return false;
 		if not (Evaluate: b.right addr y) return false;
-		if (left.IsWide) or (right.IsWide) return (Wide: b.op x y left.kind is TypeKind.U64 or right.kind is TypeKind.U64 value);
+		if (left.IsWide) or (right.IsWide) return (Wide: b.op x y (left.kind is TypeKind.U64 or right.kind is TypeKind.U64) value);
 
 		bln unsigned: (left.IsUnsigned32) or (right.IsUnsigned32);
 		x is (Wrap: x);

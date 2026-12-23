@@ -349,7 +349,7 @@ phi.Assigning:Library
 			ref Expr one;
 			call One: a.value type 1 one;
 			ref Expr product;
-			call Times: a type 0 - (power as int) product;
+			call Times: a type (0 - (power as int)) product;
 			call Making.Two: BinaryOp.DIVIDE one product a.head.start a.head.stop powered;
 			ptr<ExprHead> head: (powered.Head);
 			head.type is type;

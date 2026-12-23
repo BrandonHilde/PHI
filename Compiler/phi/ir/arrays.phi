@@ -387,7 +387,7 @@ phi.FormArrays:Library
 			call StoreCount: (ViewOf: target) Form.view_count count;
 		;;
 		elif t.filled and not t.open
-			call Put.Check: wide t.length + 1 at_;
+			call Put.Check: wide (t.length + 1) at_;
 			if objects
 				call FreeFrom: target count;
 			;;
@@ -470,8 +470,8 @@ phi.FormArrays:Library
 			;;
 			while int k: 0; k < 3; k++;
 				VReg part: (Put.Number);
-				call Put.Load: part (Form.Within: made_ 4 * k) MemKind.D32;
-				call Put.StoreOffset: (ViewOf: target) 4 * k (Ir.Of: part) MemKind.D32;
+				call Put.Load: part (Form.Within: made_ (4 * k)) MemKind.D32;
+				call Put.StoreOffset: (ViewOf: target) (4 * k) (Ir.Of: part) MemKind.D32;
 			;;
 			return;
 		;;
@@ -498,7 +498,7 @@ phi.FormArrays:Library
 		VReg wide: (Wide: count);
 		# (only a check: nothing is copied if they don't fit)
 		if not grows and t.filled
-			call Put.Check: wide t.length + 1 at_;
+			call Put.Check: wide (t.length + 1) at_;
 		;;
 		elif not grows
 			call AsManyAs: t.length wide at_;
@@ -586,7 +586,7 @@ phi.FormArrays:Library
 			call StoreCount: (ViewOf: target) Form.view_count count;
 		;;
 		elif t.filled
-			call Put.Check: wide t.length + 1 at_;
+			call Put.Check: wide (t.length + 1) at_;
 			call StoreCount: (FormPlaces.AddressOf: target) (t.CountOffset) count;
 		;;
 		elif from.open
@@ -621,7 +621,7 @@ phi.FormArrays:Library
 			call GrowElement: slot (ViewOf: target) text;
 		;;
 		else
-			call TableStore: slot word * (table.Count) text;
+			call TableStore: slot (word * (table.Count)) text;
 		;;
 		call Next: k test;
 		call Form.Enter: after;
@@ -765,7 +765,7 @@ phi.FormArrays:Library
 			VReg at_: (Put.Address);
 			VReg full: (Put.Address);
 			call Put.Addr: at_ table;
-			call Put.Const: full length << 32 | length;
+			call Put.Const: full (length << 32 | length);
 			call FormCalls.Argument: call_ (Ir.Of: full) kind;
 			call FormCalls.Argument: call_ (Ir.Of: at_) kind;
 			return;
@@ -776,7 +776,7 @@ phi.FormArrays:Library
 		VReg size: (Put.Address);
 		VReg most: (Put.Address);
 		call Put.Extend: low count;
-		call Put.Const: size length << 32;
+		call Put.Const: size (length << 32);
 		call Put.Two: BinOp.OR most low size;
 		call FormCalls.Argument: call_ (Ir.Of: most) kind;
 		call FormCalls.Argument: call_ (Ir.Of: (FormPlaces.AddressOf: array)) kind;
@@ -954,7 +954,7 @@ phi.FormArrays:Library
 			call EmptyText: slot;
 			return;
 		;;
-		call TableStore: slot word * t.length part;
+		call TableStore: slot (word * t.length) part;
 	[end]
 
 	[AddOne: ref Expr array; ref Expr value; int at_: 0;]
@@ -1112,7 +1112,7 @@ phi.FormArrays:Library
 			VReg wide: (Put.Address);
 			call Put.Two: BinOp.ADD total had count;
 			call Put.Extend: wide total;
-			call Put.Check: wide of.length + 1 at_;
+			call Put.Check: wide (of.length + 1) at_;
 		;;
 		else
 			call Put.ObjectLine: at_;

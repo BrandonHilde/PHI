@@ -46,7 +46,7 @@ phi.IrOptions:Library
 				if only:k is not ',' continue;
 			;;
 			if k > start
-				if (Strings.Contains: name (Strings.Part: only start k - start)) return true;
+				if (Strings.Contains: name (Strings.Part: only start (k - start))) return true;
 			;;
 			start is k + 1;
 		;;

@@ -349,7 +349,7 @@ phi.Members:Library
 			return;
 		;;
 		if (t.IsInlineText) and most
-			call Count: m t.room - 1;
+			call Count: m (t.room - 1);
 			return;
 		;;
 		# list:0.name.len: an array field's length (and max) is known when built

@@ -401,7 +401,7 @@ phi.Lengths:Library
 				at_++;
 			;;
 			if at_ > first
-				call named.Set: (Words.OfBytes: its + first at_ - first) 1;
+				call named.Set: (Words.OfBytes: (its + first) (at_ - first)) 1;
 			;;
 		;;
 		while each v in unit.variables

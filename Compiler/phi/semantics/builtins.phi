@@ -362,7 +362,7 @@ phi.Builtins:Library
 					;;
 				;;
 				all:at_.label is (Words.Of: label);
-				call places.Set: all:at_.name at_ + 1;
+				call places.Set: all:at_.name (at_ + 1);
 				continue;
 			;;
 			if gives
@@ -415,7 +415,7 @@ phi.Builtins:Library
 			;;
 			elif (Strings.Starts: word 'also:')
 				all:at_.also is (Words.Of: rest);
-				call places.Set: all:at_.also at_ + 1;
+				call places.Set: all:at_.also (at_ + 1);
 			;;
 			elif (Strings.Starts: word 'fails:')
 				str words_: '';
@@ -460,7 +460,7 @@ phi.Builtins:Library
 		ptr<u8> text: (Words.Text: name);
 		if not (Strings.Starts: text 'Colors.') return -1;
 		while int i: 0; i < colors.len; i++;
-			if (Strings.Same: text + 7 colors:i) return i;
+			if (Strings.Same: (text + 7) colors:i) return i;
 		;;
 	[end: -1]
 

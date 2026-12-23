@@ -1143,7 +1143,7 @@ struct.Parser
 		;;
 		if dot < 0 return used.full_name;
 		new Buffer named;
-		call named.AddBytes: whole dot + 1;
+		call named.AddBytes: whole (dot + 1);
 		call named.Add: (routine.Text);
 	[end: (Words.Of: (named.Text))]
 
@@ -1763,7 +1763,7 @@ struct.Parser
 				;;
 			;;
 			else
-				call words.AddBytes: file.text + i size;
+				call words.AddBytes: (file.text + i) size;
 			;;
 			i is i + size;
 		;;
@@ -2181,7 +2181,7 @@ struct.Parser
 			made.callee_target is (ParsePostfix: true);
 			made.callee_stop is (made.callee_target.Head).stop;
 			made.callee_start is (made.callee_target.Head).start;
-			made.callee is (Words.OfBytes: file.text + made.callee_start made.callee_stop - made.callee_start);
+			made.callee is (Words.OfBytes: (file.text + made.callee_start) (made.callee_stop - made.callee_start));
 		;;
 		else
 			int stop: 0;
@@ -2312,7 +2312,7 @@ struct.Parser
 			made.callee_target is (ParsePostfix: true);
 			made.callee_start is (made.callee_target.Head).start;
 			made.callee_stop is (made.callee_target.Head).stop;
-			made.callee is (Words.OfBytes: file.text + made.callee_start made.callee_stop - made.callee_start);
+			made.callee is (Words.OfBytes: (file.text + made.callee_start) (made.callee_stop - made.callee_start));
 		;;
 		else
 			int stop: 0;
@@ -3150,7 +3150,7 @@ struct.Parser
 			if op is BinaryOp.SUBTRACT and (AtNegativeListValue) return;
 			call Advance;
 			ref Expr right: empty;
-			call ReadBinary: right strength + 1;
+			call ReadBinary: right (strength + 1);
 			left is (Binary: op left right);
 		;;
 	[end]
@@ -3212,7 +3212,7 @@ struct.Parser
 			stop is (Later: stop (operand.Head).stop);
 			if kind is TokenKind.MINUS
 				if operand is NumberExpr n
-					value is (Number: 0 - n.value start stop);
+					value is (Number: (0 - n.value) start stop);
 					return;
 				;;
 				if operand is DecimalExpr d
@@ -3552,7 +3552,7 @@ struct.Parser
 		int stop: tokens:t.stop;
 		if word is Word.TRUE or word is Word.FALSE
 			call Advance;
-			value is (Truth: word is Word.TRUE start stop);
+			value is (Truth: (word is Word.TRUE) start stop);
 			return;
 		;;
 		if word is Word.EMPTY

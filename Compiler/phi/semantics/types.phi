@@ -547,7 +547,7 @@ phi.Types:Library
 		if not (IsRefName: name) return text;
 		new Buffer written;
 		call written.Add: 'ref ';
-		call written.AddBytes: text + 4 (Words.Size: name) - 5;
+		call written.AddBytes: (text + 4) ((Words.Size: name) - 5);
 	[end: (Words.Text: (Words.Of: (written.Text)))]
 
 	[IsRefName: Word name: Word.NONE; : bln]

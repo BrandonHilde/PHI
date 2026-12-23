@@ -73,11 +73,11 @@ phi.ArmMore:Library
 				call A64.Mem: 'str' d SP at_ (Emit.FloatSize: kept);
 				continue;
 			;;
-			int r: (A64.GetOp: a X + 9 true);
+			int r: (A64.GetOp: a (X + 9) true);
 			call A64.Mem: 'str' r SP at_ 8;
 		;;
 		if c.target is not VReg.NONE
-			int target: (A64.GetAt: c.target X + 16 true);
+			int target: (A64.GetAt: c.target (X + 16) true);
 			call A64.Op: 'blr';
 			call A64.R: target;
 			call A64.Stop;
@@ -90,7 +90,7 @@ phi.ArmMore:Library
 		if c.result is CallResult.ST0
 			# an f64 comes back in d0
 			int f: (A64.FTarget: c.dst);
-			if f is not D + 0 call A64.R2: 'fmov' f D + 0;
+			if f is not D + 0 call A64.R2: 'fmov' f (D + 0);
 			call A64.FPut: c.dst f;
 			return;
 		;;
@@ -100,10 +100,10 @@ phi.ArmMore:Library
 		;;
 		# (a result in x0: w0 for 32 bits, a 64-bit number or a pointer whole)
 		bln wide: Emit.fn.values:(c.dst as int).wide;
-		int t: (A64.Target: c.dst X + 9);
-		int from: (A64.Sized: 0 wide and c.result is not CallResult.EAX);
+		int t: (A64.Target: c.dst (X + 9));
+		int from: (A64.Sized: 0 (wide and c.result is not CallResult.EAX));
 		if wide and c.result is CallResult.EAX
-			call A64.R2: 'mov' (A64.Sized: t false) W + 0;
+			call A64.R2: 'mov' (A64.Sized: t false) (W + 0);
 		;;
 		elif t is not from
 			call A64.R2: 'mov' t from;
@@ -120,11 +120,11 @@ phi.ArmMore:Library
 		;;
 		int r: X + 9;
 		if first is not VReg.NONE
-			r is (A64.GetAt: first X + 8 true);
+			r is (A64.GetAt: first (X + 8) true);
 		;;
 		call A64.Mem: 'str' r SP at_ 8;
 		if second is VReg.NONE return;
-		r is (A64.GetAt: second X + 8 true);
+		r is (A64.GetAt: second (X + 8) true);
 		call A64.Mem: 'str' r SP 0 8;
 	[end]
 
@@ -136,8 +136,8 @@ phi.ArmMore:Library
 
 	# x0 from a routine, into a value
 	[Given: VReg dst;]
-		int t: (A64.Target: dst X + 9);
-		if t is not X + 0 call A64.R2: 'mov' t X + 0;
+		int t: (A64.Target: dst (X + 9));
+		if t is not X + 0 call A64.R2: 'mov' t (X + 0);
 		call A64.Put: dst t;
 	[end]
 
@@ -150,7 +150,7 @@ phi.ArmMore:Library
 				# deep in the log's lock; then it's the innermost catch
 				call A64.Need: 'phi_throw';
 				call A64.Need: 'phi_log_held';
-				call A64.PlaceAddress: X + 9 c.record;
+				call A64.PlaceAddress: (X + 9) c.record;
 				call A64.E: 'ldr x8, [x28, #8]';
 				call A64.E: 'str x8, [x9]';
 				call A64.E: 'mov x8, sp';
@@ -158,22 +158,22 @@ phi.ArmMore:Library
 				call A64.E: 'str x29, [x9, #16]';
 				call A64.E: 'ldr x8, [x28, #16]';
 				call A64.E: 'str x8, [x9, #24]';
-				call A64.RJ: 'adr' X + 8 (Emit.LabelOf: c.caught);
+				call A64.RJ: 'adr' (X + 8) (Emit.LabelOf: c.caught);
 				call A64.E: 'str x8, [x9, #32]';
 				call A64.E: 'bl phi_log_held';
-				call A64.PlaceAddress: X + 9 c.record;
+				call A64.PlaceAddress: (X + 9) c.record;
 				call A64.E: 'str x0, [x9, #40]';
 				call A64.E: 'str x9, [x28, #8]';
 			;;
 			is UncatchI u
 				# the call came back: the catch around this one is the innermost again
-				call A64.PlaceAddress: X + 9 u.record;
+				call A64.PlaceAddress: (X + 9) u.record;
 				call A64.E: 'ldr x8, [x9]';
 				call A64.E: 'str x8, [x28, #8]';
 			;;
 			is ObjCallI o
 				# a struct's routine (a64/objects.phi): the object, or where it's kept, then the one copied from
-				if o.arg is VReg.NONE call A64.PlaceAddress: X + 9 o.home;
+				if o.arg is VReg.NONE call A64.PlaceAddress: (X + 9) o.home;
 				call Arguments: o.arg o.second;
 				call A64.To: 'bl' (Words.Text: (Objects.Routine: o.kind o.struct_));
 				if o.dst is not VReg.NONE call A64.Result: o.dst;
@@ -186,14 +186,14 @@ phi.ArmMore:Library
 				# the line an object is made on, for the message if the heap runs out
 				call A64.Need: 'phi_object_line';
 				call A64.E: 'adrp x16, phi_object_line@PAGE';
-				call A64.MovImm: X + 17 (Emit.LineOf: l.at_) false;
+				call A64.MovImm: (X + 17) (Emit.LineOf: l.at_) false;
 				call A64.E: 'str w17, [x16, phi_object_line@PAGEOFF]';
 			;;
 			is FreeTextI f
 				if f.value is VReg.NONE
 					i64 offset: 0;
 					int base: (A64.Place: f.place 16 addr offset);
-					call A64.Mem: 'ldr' X + 9 base offset 8;
+					call A64.Mem: 'ldr' (X + 9) base offset 8;
 				;;
 				call Arguments: f.value VReg.NONE;
 				call A64.Need: 'phi_heap_free';
@@ -238,16 +238,16 @@ phi.ArmMore:Library
 			;;
 			is TextEndI e
 				# its zero, and how long it is (plus 1) where the method keeps that
-				int at_: (A64.GetAt: e.at_ X + 16 true);
-				call A64.M: 'strb' W + 31 at_ 0;
+				int at_: (A64.GetAt: e.at_ (X + 16) true);
+				call A64.M: 'strb' (W + 31) at_ 0;
 				if e.slot is VReg.NONE return;
-				int slot: (A64.GetAt: e.slot X + 17 true);
-				call A64.M: 'ldr' X + 9 slot 0;
-				call A64.R3: 'sub' X + 9 at_ X + 9;
+				int slot: (A64.GetAt: e.slot (X + 17) true);
+				call A64.M: 'ldr' (X + 9) slot 0;
+				call A64.R3: 'sub' (X + 9) at_ (X + 9);
 				call A64.E: 'add w9, w9, #1';
 				i64 offset: 0;
 				int base: (A64.Place: e.length 16 addr offset);
-				call A64.Mem: 'str' W + 9 base offset 4;
+				call A64.Mem: 'str' (W + 9) base offset 4;
 			;;
 			is ResultTextI r
 				# into the caller's slot, which grows
@@ -258,37 +258,37 @@ phi.ArmMore:Library
 				call A64.E: 'mov x4, #0';
 				call A64.E: 'mov w5, #0';
 				call GrowStore;
-				call A64.RJ: 'cbnz' W + 0 (Emit.TextError: r.held);
-				int t: (A64.Target: r.dst X + 9);
+				call A64.RJ: 'cbnz' (W + 0) (Emit.TextError: r.held);
+				int t: (A64.Target: r.dst (X + 9));
 				call A64.E: 'ldr x9, [x29, #16]';
 				call A64.E: 'ldr x9, [x9]';
-				call A64.TextAddress: X + 16 Word.NONE;
+				call A64.TextAddress: (X + 16) Word.NONE;
 				call A64.E: 'cmp x9, #0';
-				call A64.R3C: 'csel' (A64.Sized: t true) X + 9 X + 16 'ne';
+				call A64.R3C: 'csel' (A64.Sized: t true) (X + 9) (X + 16) 'ne';
 				call A64.Put: r.dst t;
 			;;
 			is InterfaceMethodI m
 				# from the object's type table, the 8 bytes before it
-				int object: (A64.GetAt: m.receiver X + 9 true);
-				int t: (A64.Target: m.dst X + 9);
-				call A64.M: 'ldur' X + 16 object (-8);
-				call A64.Mem: 'ldr' (A64.Sized: t true) X + 16 Objects.TABLE_METHODS + 8 * (m.interface_.table_start + m.index) 8;
+				int object: (A64.GetAt: m.receiver (X + 9) true);
+				int t: (A64.Target: m.dst (X + 9));
+				call A64.M: 'ldur' (X + 16) object (-8);
+				call A64.Mem: 'ldr' (A64.Sized: t true) (X + 16) (Objects.TABLE_METHODS + 8 * (m.interface_.table_start + m.index)) 8;
 				call A64.Put: m.dst t;
 			;;
 			is UnwindI u
 				int record: Emit.fn.unwind_record;
 				if not u.on
 					# off it: the record before is the one a throw looks at again
-					call A64.Mem: 'ldr' X + 8 X + 29 0 - record 8;
+					call A64.Mem: 'ldr' (X + 8) (X + 29) (0 - record) 8;
 					call A64.E: 'str x8, [x28, #16]';
 					return;
 				;;
 				# onto the list a throw looks at: the record before, what frees this method's objects (called with x29 this
 				# frame), and this frame
-				call A64.SubImm: X + 9 X + 29 record;
+				call A64.SubImm: (X + 9) (X + 29) record;
 				call A64.E: 'ldr x8, [x28, #16]';
 				call A64.E: 'str x8, [x9]';
-				call A64.Address: X + 8 (UnwindName);
+				call A64.Address: (X + 8) (UnwindName);
 				call A64.E: 'str x8, [x9, #8]';
 				call A64.E: 'str x29, [x9, #16]';
 				call A64.E: 'str x9, [x28, #16]';
@@ -296,9 +296,9 @@ phi.ArmMore:Library
 			;;
 			is CaughtI c
 				# the thread's error, copied into err (nothing is in a register here)
-				call A64.PlaceAddress: X + 9 c.place;
+				call A64.PlaceAddress: (X + 9) c.place;
 				call A64.E: 'add x8, x28, #24';
-				call A64.RI: 'mov' X + 7 ERROR_BYTES;
+				call A64.RI: 'mov' (X + 7) ERROR_BYTES;
 				int copy: (A64.NewLabel: 'caught');
 				call A64.Here: copy;
 				call A64.E: 'ldrb w6, [x8], #1';
@@ -321,7 +321,7 @@ phi.ArmMore:Library
 			# an element of a str array without a most: its room is .max slots on
 			i64 offset: 0;
 			int base: (A64.Place: s.rooms 16 addr offset);
-			call A64.Mem: 'ldr' W + 9 base offset 4;
+			call A64.Mem: 'ldr' (W + 9) base offset 4;
 			call A64.E: 'add x1, x0, x9, lsl #3';
 		;;
 		else
@@ -329,7 +329,7 @@ phi.ArmMore:Library
 			if s.has_room_offset
 				room is s.room_offset;
 			;;
-			call A64.R2I: 'add' X + 1 X + 0 room;
+			call A64.R2I: 'add' (X + 1) (X + 0) room;
 		;;
 		int what: 0;
 		if s.source_is_string
@@ -352,7 +352,7 @@ phi.ArmMore:Library
 		call GrowStore;
 		if s.may_cut return;
 		ref HeldStores none;
-		call A64.RJ: 'cbnz' W + 0 (Emit.TextError: none);
+		call A64.RJ: 'cbnz' (W + 0) (Emit.TextError: none);
 	[end]
 
 	# phi_text_reserve (objects.s): the slot, its room's word, where its length is kept, the most the values take, whether
@@ -361,24 +361,24 @@ phi.ArmMore:Library
 		call A64.Need: 'phi_text_reserve';
 		call Objects.NeedHeap;
 		call A64.IntoV: 0 r.slot true;
-		call A64.R2I: 'add' X + 1 X + 0 r.room_offset;
+		call A64.R2I: 'add' (X + 1) (X + 0) r.room_offset;
 		call A64.PlaceAddress: 2 r.length;
 		call A64.MovImm: 3 r.most false;
-		if r.more is not VReg.NONE call A64.R3: 'add' W + 3 W + 3 (A64.GetAt: r.more X + 9 false);
+		if r.more is not VReg.NONE call A64.R3: 'add' (W + 3) (W + 3) (A64.GetAt: r.more (X + 9) false);
 		int after: 0;
 		if r.append
 			after is 1;
 		;;
 		call A64.MovImm: 4 after false;
 		call A64.E: 'bl phi_text_reserve';
-		call A64.RJ: 'cbz' X + 0 (Emit.TextError: r.held);
+		call A64.RJ: 'cbz' (X + 0) (Emit.TextError: r.held);
 		call Given: r.dst;
 	[end]
 
 	# the bytes as they are, 8, 4, 2 and 1 at a time (no more than 255: unscaled offsets)
 	[TextBytes: TextBytesI b;]
-		int to: (A64.GetAt: b.at_ X + 16 true);
-		int from: (A64.GetAt: b.src X + 17 true);
+		int to: (A64.GetAt: b.at_ (X + 16) true);
+		int from: (A64.GetAt: b.src (X + 17) true);
 		int offset: 0;
 		int size: 8;
 		while size > 0
@@ -440,19 +440,19 @@ phi.ArmMore:Library
 		call A64.Line: ':';
 		call A64.E: 'stp x30, xzr, [sp, #-32]!     ; ([sp + 24]: a count)';
 		while int k: 0; k < fn.owned.len; k++;
-			call ReadInto: X + 9 fn.owned:k.home 8;
+			call ReadInto: (X + 9) fn.owned:k.home 8;
 			call Lets: (Objects.Routine: (Words.Of: 'free') fn.owned:k.of);
 		;;
 		while each slot in fn.owned_texts
-			call ReadInto: X + 9 slot 8;
+			call ReadInto: (X + 9) slot 8;
 			call LetsText;
 		;;
 		while each one in fn.owned_table_texts
 			# an element that moved to the heap (one still in its own buffer stays)
 			int own: (A64.NewLabel: 'unwindown');
-			call ReadInto: W + 9 one.room 4;
-			call Top: W + 9 own;
-			call ReadInto: X + 9 one.slot 8;
+			call ReadInto: (W + 9) one.room 4;
+			call Top: (W + 9) own;
+			call ReadInto: (X + 9) one.slot 8;
 			call LetsText;
 			call A64.Here: own;
 		;;
@@ -482,7 +482,7 @@ phi.ArmMore:Library
 		call A64.E: 'str xzr, [sp, #24]';
 		call A64.Here: next;
 		call A64.E: 'ldr x11, [sp, #24]';
-		call A64.AddImm: X + 12 base offset;
+		call A64.AddImm: (X + 12) base offset;
 		if objects exists call A64.E: 'ldr w13, [x12, #12]';
 		if objects is empty call A64.E: 'ldr w13, [x12, #8]';
 		call A64.E: 'cmp x11, x13';
@@ -499,7 +499,7 @@ phi.ArmMore:Library
 			call A64.E: 'add x15, x14, x13, lsl #3';
 			call A64.E: 'add x15, x15, x11, lsl #3';
 			call A64.E: 'ldr w13, [x15]';
-			call Top: W + 13 kept;
+			call Top: (W + 13) kept;
 			call A64.E: 'ldr x9, [x14, x11, lsl #3]';
 			call LetsText;
 			call A64.Here: kept;
@@ -509,7 +509,7 @@ phi.ArmMore:Library
 		call A64.E: 'str x11, [sp, #24]';
 		call A64.J: 'b' next;
 		call A64.Here: done;
-		call A64.AddImm: X + 12 base offset;
+		call A64.AddImm: (X + 12) base offset;
 		call A64.E: 'ldr x9, [x12]';
 		call LetsText;
 	[end]
@@ -622,12 +622,12 @@ phi.ArmMore:Library
 	# C's by value for a struct too big for registers: bytes of it copied to sp + at, whose address C's function gets (what
 	# it does to its own doesn't reach the caller's). Uses x9, x16, x17 and v31; x16 is left the copy's address.
 	[CopyStruct: Opnd from; int bytes: 0; int at_: 0;]
-		call A64.Into: X + 9 from true;
-		call A64.AddImm: X + 17 SP at_;
+		call A64.Into: (X + 9) from true;
+		call A64.AddImm: (X + 17) SP at_;
 		int sixteens: bytes / 16;
 		if sixteens > 4
 			int next: (A64.NewLabel: 'copy');
-			call A64.RI: 'mov' X + 16 sixteens;
+			call A64.RI: 'mov' (X + 16) sixteens;
 			call A64.Here: next;
 			call A64.E: 'ldr q31, [x9], #16';
 			call A64.E: 'str q31, [x17], #16';
@@ -656,7 +656,7 @@ phi.ArmMore:Library
 			call A64.E: 'ldrb w16, [x9]';
 			call A64.E: 'strb w16, [x17]';
 		;;
-		call A64.AddImm: X + 16 SP at_;
+		call A64.AddImm: (X + 16) SP at_;
 	[end]
 
 	[OutsideCall: CallI c;]
@@ -667,14 +667,14 @@ phi.ArmMore:Library
 			int at_: -1 - places:k;
 			if copies:k >= 0
 				call CopyStruct: c.args:k c.arg_copies:k copies:k;
-				call A64.Mem: 'str' X + 16 SP at_ 8 X + 17;
+				call A64.Mem: 'str' (X + 16) SP at_ 8 (X + 17);
 				continue;
 			;;
 			if (IsFloatArg: c k)
-				int d: (A64.FGet: (Ir.Reg: c.args:k) D + 31);
+				int d: (A64.FGet: (Ir.Reg: c.args:k) (D + 31));
 				if (KindAt: c k) is MemKind.F32 and not (Variadic: c k)
-					call A64.R2: 'fcvt' S + 31 d;
-					call A64.Mem: 'str' S + 31 SP at_ 4;
+					call A64.R2: 'fcvt' (S + 31) d;
+					call A64.Mem: 'str' (S + 31) SP at_ 4;
 				;;
 				else
 					call A64.Mem: 'str' d SP at_ 8;         # (a variadic float is a double, as C promotes it)
@@ -682,7 +682,7 @@ phi.ArmMore:Library
 				continue;
 			;;
 			int size: (StackSize: c k);
-			int r: (A64.GetOp: c.args:k X + 9 size is 8);
+			int r: (A64.GetOp: c.args:k (X + 9) (size is 8));
 			str op: 'str';
 			if size is 1
 				op is 'strb';
@@ -700,16 +700,16 @@ phi.ArmMore:Library
 			if place < 0 continue;
 			if copies:k >= 0
 				call CopyStruct: c.args:k c.arg_copies:k copies:k;
-				call A64.R2: 'mov' X + place X + 16;
+				call A64.R2: 'mov' (X + place) (X + 16);
 				continue;
 			;;
 			if (IsFloatArg: c k)
-				int d: (A64.FGet: (Ir.Reg: c.args:k) D + 31);
+				int d: (A64.FGet: (Ir.Reg: c.args:k) (D + 31));
 				if (KindAt: c k) is MemKind.F32
-					call A64.R2: 'fcvt' S + place d;
+					call A64.R2: 'fcvt' (S + place) d;
 				;;
 				elif d is not D + place
-					call A64.R2: 'fmov' D + place d;
+					call A64.R2: 'fmov' (D + place) d;
 				;;
 				continue;
 			;;
@@ -718,10 +718,10 @@ phi.ArmMore:Library
 			if not wide and not (Ir.IsImm: c.args:k)
 				wide is Emit.fn.values:((Ir.Reg: c.args:k) as int).wide;
 			;;
-			call A64.Into: X + place c.args:k wide;
+			call A64.Into: (X + place) c.args:k wide;
 			# (a signed byte or half: C's callee reads it as its 32 bits)
-			if kind is MemKind.S8 call A64.R2: 'sxtb' W + place W + place;
-			if kind is MemKind.S16 call A64.R2: 'sxth' W + place W + place;
+			if kind is MemKind.S8 call A64.R2: 'sxtb' (W + place) (W + place);
+			if kind is MemKind.S16 call A64.R2: 'sxth' (W + place) (W + place);
 		;;
 		# a struct given back: where x8 says, or in registers, stored where it's to go (which is kept above the call's stack
 		# values meanwhile)
@@ -730,25 +730,25 @@ phi.ArmMore:Library
 			call A64.IntoV: 8 c.struct_into true;
 		;;
 		elif c.struct_kind is not 0
-			call A64.Mem: 'str' (A64.GetAt: c.struct_into X + 9 true) SP kept_at 8;
+			call A64.Mem: 'str' (A64.GetAt: c.struct_into (X + 9) true) SP kept_at 8;
 		;;
 		# (one of the runtime's own, called as C calls it: the program needs its file)
 		if (Runtime.Provides: (Words.Of: 'arm64_macos') c.label) call A64.NeedWord: c.label;
 		call A64.To: 'bl' (Words.Text: c.label);
 		if (Returned: c)
-			call A64.Mem: 'ldr' X + 9 SP kept_at 8;
+			call A64.Mem: 'ldr' (X + 9) SP kept_at 8;
 			if c.struct_kind is 1
 				int first: c.struct_size;
 				if first > 8
 					first is 8;
 				;;
 				call Piece: 0 first 0;
-				if c.struct_size > first call Piece: 1 c.struct_size - first 8;
+				if c.struct_size > first call Piece: 1 (c.struct_size - first) 8;
 			;;
 			else
 				while int k: 0; k < c.struct_size; k++;
-					if c.struct_kind is 2 call A64.MAt: 'str' S + k X + 9 4 * k;
-					if c.struct_kind is 3 call A64.MAt: 'str' D + k X + 9 8 * k;
+					if c.struct_kind is 2 call A64.MAt: 'str' (S + k) (X + 9) (4 * k);
+					if c.struct_kind is 3 call A64.MAt: 'str' (D + k) (X + 9) (8 * k);
 				;;
 			;;
 		;;
@@ -756,10 +756,10 @@ phi.ArmMore:Library
 		if c.result is CallResult.ST0
 			int f: (A64.FTarget: c.dst);
 			if c.result_kind is MemKind.F32
-				call A64.R2: 'fcvt' f S + 0;
+				call A64.R2: 'fcvt' f (S + 0);
 			;;
 			elif f is not D + 0
-				call A64.R2: 'fmov' f D + 0;
+				call A64.R2: 'fmov' f (D + 0);
 			;;
 			call A64.FPut: c.dst f;
 			return;
@@ -785,6 +785,6 @@ phi.ArmMore:Library
 		elif size is not 4
 			op is 'strb';
 		;;
-		call A64.M: op from X + 9 offset;
+		call A64.M: op from (X + 9) offset;
 	[end]
 }

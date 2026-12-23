@@ -323,7 +323,7 @@ phi.Binder:Library
 		while int i: 0; i < program.templates.len; i++;
 			ref StructTemplate one: program.templates:i;
 			if (templates.Get: one.name) is 0
-				call templates.Set: one.name i + 1;
+				call templates.Set: one.name (i + 1);
 			;;
 		;;
 		unsafe_depth is 0;

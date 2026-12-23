@@ -67,7 +67,7 @@ phi.ArmOrder:Library
 			;;
 		;;
 		while each r in unit.raw_blocks
-			Word text: (Words.OfBytes: r.file.text + r.text_start r.text_stop - r.text_start);
+			Word text: (Words.OfBytes: (r.file.text + r.text_start) (r.text_stop - r.text_start));
 			if (Strings.Contains: (Words.Text: text) 'ThreadCreate') or (Strings.Contains: (Words.Text: text) 'pthread_create') return true;
 		;;
 		new Nodes all;
@@ -326,7 +326,7 @@ phi.ArmOrder:Library
 		str bare: '';
 		int k: 0;
 		while text:k is not 0
-			if (Strings.Starts: text + k 'VALUE_')
+			if (Strings.Starts: (text + k) 'VALUE_')
 				k++ 6;
 				continue;
 			;;
@@ -345,8 +345,8 @@ phi.ArmOrder:Library
 	# the address of base + index * scale, as Access reads it: a register and an offset
 	[ElementAt: VReg base; Opnd index; int scale: 1; int size: 1; bln extends: false; bln signed: false; ptr<i64> offset: 0; : int]
 		if not extends return (Emit.Element: base index scale offset);
-		int b: (A64.GetAt: base X + 16 true);
-		int x: (A64.GetAt: (Ir.Reg: index) X + 17 false);
+		int b: (A64.GetAt: base (X + 16) true);
+		int x: (A64.GetAt: (Ir.Reg: index) (X + 17) false);
 		int by: 0;
 		if scale is not 1
 			by is (Emit.ShiftOf: size);
@@ -357,10 +357,10 @@ phi.ArmOrder:Library
 		;;
 		offset:0 is 0;
 		if by > 0
-			call A64.R3By: 'add' X + 16 b x how by;
+			call A64.R3By: 'add' (X + 16) b x how by;
 		;;
 		else
-			call A64.R3C: 'add' X + 16 b x how;
+			call A64.R3C: 'add' (X + 16) b x how;
 		;;
 	[end: X + 16]
 
@@ -375,7 +375,7 @@ phi.ArmOrder:Library
 			call A64.R2: 'fmov' s d;
 			return s;
 		;;
-	[end: (A64.GetOp: src X + 9 kind is MemKind.Q64)]
+	[end: (A64.GetOp: src (X + 9) (kind is MemKind.Q64))]
 
 	# and written at an address: an ordered write's offset is -256 to 255 (x16 made the address when it isn't)
 	[Store: int r: 0; MemKind kind; int base: 0; i64 offset: 0;]
@@ -391,8 +391,8 @@ phi.ArmOrder:Library
 			;;
 		;;
 		if offset < -256 or offset > 255
-			call A64.AddImm: X + 16 base offset;
-			call A64.M: op r X + 16 0;
+			call A64.AddImm: (X + 16) base offset;
+			call A64.M: op r (X + 16) 0;
 			return;
 		;;
 		call A64.M: op r base offset;

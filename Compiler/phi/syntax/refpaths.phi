@@ -75,7 +75,7 @@ struct.RefPaths
 		while int i: 0; i < program.structs.len; i++;
 			Word name: program.structs:i.name;
 			if (structs.Get: name) is 0
-				call structs.Set: name i + 1;
+				call structs.Set: name (i + 1);
 			;;
 		;;
 		while each c in program.classes
@@ -223,7 +223,7 @@ struct.RefPaths
 		int i: 0;
 		while true
 			if text:i is '.' or text:i is 0
-				parts++ (Words.OfBytes: text + from i - from);
+				parts++ (Words.OfBytes: (text + from) (i - from));
 				from is i + 1;
 				if text:i is 0 break;
 			;;
@@ -235,7 +235,7 @@ struct.RefPaths
 	[Referred: Word name: Word.NONE; : Word]
 		ptr<u8> text: (Words.Text: name);
 		if not (text:0 is 'R' and text:1 is 'e' and text:2 is 'f' and text:3 is '<') return Word.NONE;
-	[end: (Words.OfBytes: text + 4 (Words.Size: name) - 5)]
+	[end: (Words.OfBytes: (text + 4) ((Words.Size: name) - 5))]
 
 	# what the first count parts of a name are declared as; left empty when they can't be followed
 	[TypeOf: int count: 0; int from: 0; ref TypeRef type;]
@@ -374,7 +374,7 @@ struct.RefPaths
 	[Receiver: Word callee: Word.NONE; int start: 0; int stop: 0; ref Expr on;]
 		if on is not empty or not (HasDot: callee) return;
 		call SplitName: callee;
-		int at_: (FirstRef: parts.len - 2 start);
+		int at_: (FirstRef: (parts.len - 2) start);
 		if at_ >= 0
 			on is (Fields: at_ start stop false);
 		;;
@@ -501,7 +501,7 @@ struct.RefPaths
 			is NameExpr n
 				if not (HasDot: n.name) return;
 				call SplitName: n.name;
-				int at_: (FirstRef: parts.len - 1 n.head.start);
+				int at_: (FirstRef: (parts.len - 1) n.head.start);
 				if at_ < 0 return;
 				e is (Fields: at_ n.head.start n.head.stop n.in_parens);
 			;;

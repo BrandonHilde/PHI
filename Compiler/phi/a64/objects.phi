@@ -601,7 +601,7 @@ phi.Objects:Library
 			call Worked: BinOp.ADD room (Ir.Of: length) (Ir.Const: 1);
 			call Jump: after;
 			call Enter: after;
-			call Store: target slot.offset + 8 (Ir.Of: room) MemKind.D32;
+			call Store: target (slot.offset + 8) (Ir.Of: room) MemKind.D32;
 		;;
 	[end]
 

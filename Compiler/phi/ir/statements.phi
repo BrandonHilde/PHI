@@ -230,7 +230,7 @@ phi.FormStatements:Library
 			Word table: Form.facts:at_.local_table;
 			while int k: 0; k < v.type.length; k++;
 				VReg text: (Put.Address);
-				call Put.Load: text (Form.Within: table Form.word * k) Form.ptr_kind;
+				call Put.Load: text (Form.Within: table (Form.word * k)) Form.ptr_kind;
 				call Put.StoreIdx: text Opnd.ZERO 1 Opnd.ZERO MemKind.U8;
 			;;
 			return;
@@ -417,7 +417,7 @@ phi.FormStatements:Library
 					call Put.Store: length Opnd.ZERO MemKind.D32;
 					if (FormText.InOneGo: name joined.parts false) return;
 					while int k: 0; k < joined.parts.list.len; k++;
-						call FormText.PutText: name joined.parts.list:k k > 0;
+						call FormText.PutText: name joined.parts.list:k (k > 0);
 					;;
 					return;
 				;;
@@ -459,7 +459,7 @@ phi.FormStatements:Library
 			return;
 		;;
 		while int k: 0; k < v.type.length; k++;
-			VReg slot: (Put.AddressOf: (Part: v place framed Form.word * k));
+			VReg slot: (Put.AddressOf: (Part: v place framed (Form.word * k)));
 			call Put.Object: 'renew' (Types.Element: v.type).struct_ slot VReg.NONE VReg.NONE;
 		;;
 	[end]
@@ -492,7 +492,7 @@ phi.FormStatements:Library
 		;;
 		call Put.Zero: (Form.FramePlace: v 0) (Form.FrameBytes: v);
 		while int k: 0; k < given; k++;
-			call Put.Store: (Form.FramePlace: v k * (element.ElementSize)) its.list:k (Form.KindOf: element);
+			call Put.Store: (Form.FramePlace: v (k * (element.ElementSize))) its.list:k (Form.KindOf: element);
 		;;
 	[end]
 
@@ -542,7 +542,7 @@ phi.FormStatements:Library
 					if k < given
 						value is its.list:k;
 					;;
-					call Put.Store: (Part: v v.label false k * (element.ElementSize)) value (Form.KindOf: element);
+					call Put.Store: (Part: v v.label false (k * (element.ElementSize))) value (Form.KindOf: element);
 				;;
 				return true;
 			;;

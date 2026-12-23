@@ -105,7 +105,7 @@ phi.ArmVecs:Library
 	[In: VReg v; int temp: 63; : int]
 		int r: Registers.of:(v as int);
 		if r >= 0 return r;
-		call A64.Mem: 'ldr' Q + (temp & 31) X + 29 0 - Registers.slots:(v as int) 16;
+		call A64.Mem: 'ldr' (Q + (temp & 31)) (X + 29) (0 - Registers.slots:(v as int)) 16;
 	[end: temp]
 
 	[Target: VReg v; int temp: 63; : int]
@@ -115,7 +115,7 @@ phi.ArmVecs:Library
 
 	[Put: VReg v; int r: 0;]
 		if Registers.of:(v as int) >= 0 return;
-		call A64.Mem: 'str' Q + (r & 31) X + 29 0 - Registers.slots:(v as int) 16;
+		call A64.Mem: 'str' (Q + (r & 31)) (X + 29) (0 - Registers.slots:(v as int)) 16;
 	[end]
 
 	# t (a register) = v's value
@@ -126,20 +126,20 @@ phi.ArmVecs:Library
 
 	# a vec given to a call: its 16 bytes at sp + at (as x86 pushes one)
 	[Argument: Opnd a; int at_: 0;]
-		int r: (In: (Ir.Reg: a) V + 31);
-		call A64.Mem: 'str' Q + (r & 31) 256 at_ 16;
+		int r: (In: (Ir.Reg: a) (V + 31));
+		call A64.Mem: 'str' (Q + (r & 31)) 256 at_ 16;
 	[end]
 
 	# a vec given back, in q0
 	[Result: VReg dst;]
-		int t: (Target: dst V + 31);
-		if t is not V + 0 call A64.VMove: t V + 0;
+		int t: (Target: dst (V + 31));
+		if t is not V + 0 call A64.VMove: t (V + 0);
 		call Put: dst t;
 	[end]
 
 	[Return: VReg v;]
-		int s: (In: v V + 0);
-		if s is not V + 0 call A64.VMove: V + 0 s;
+		int s: (In: v (V + 0));
+		if s is not V + 0 call A64.VMove: (V + 0) s;
 	[end]
 
 	# ---------------------------------------------------------------- instructions
@@ -154,34 +154,34 @@ phi.ArmVecs:Library
 		fn is Emit.fn;
 		when i
 			is ConstI c
-				int t: (Target: c.dst V + 31);
+				int t: (Target: c.dst (V + 31));
 				call Zeros: t;
 				call Put: c.dst t;
 			;;
 			is CopyI c
-				int t: (Target: c.dst V + 31);
+				int t: (Target: c.dst (V + 31));
 				call Into: t (Ir.Reg: c.src);
 				call Put: c.dst t;
 			;;
 			is LoadI l
 				i64 offset: 0;
 				int base: (A64.Place: l.place 16 addr offset);
-				int t: (Target: l.dst V + 31);
-				call A64.Mem: 'ldr' Q + (t & 31) base offset 16;
+				int t: (Target: l.dst (V + 31));
+				call A64.Mem: 'ldr' (Q + (t & 31)) base offset 16;
 				# (a class's: what's after it waits for it)
 				if (ArmOrder.ClassPlace: l.place) call ArmOrder.ReadOrdered: (ArmOrder.ClassLabel: l.place);
 				call Put: l.dst t;
 			;;
 			is StoreI s
-				int r: (In: (Ir.Reg: s.src) V + 31);
+				int r: (In: (Ir.Reg: s.src) (V + 31));
 				i64 offset: 0;
 				int base: (A64.Place: s.place 16 addr offset);
 				if (ArmOrder.ClassPlace: s.place) call A64.E: 'dmb ish';
-				call A64.Mem: 'str' Q + (r & 31) base offset 16;
+				call A64.Mem: 'str' (Q + (r & 31)) base offset 16;
 			;;
 			is LoadIdxI l
 				# (ldr s or d: the rest of the register zeros)
-				int t: (Target: l.dst V + 31);
+				int t: (Target: l.dst (V + 31));
 				int reads: Q + (t & 31);
 				int size: 16;
 				if l.kind is MemKind.V32
@@ -197,9 +197,9 @@ phi.ArmVecs:Library
 				call Put: l.dst t;
 			;;
 			is StoreIdxI s
-				int r: (In: (Ir.Reg: s.src) V + 31);
+				int r: (In: (Ir.Reg: s.src) (V + 31));
 				if (ArmOrder.ClassBase: s.base) call A64.E: 'dmb ish';
-				call Emit.Access: 'str' Q + (r & 31) s.base s.index s.scale 16 s.has_index_signed s.index_signed;
+				call Emit.Access: 'str' (Q + (r & 31)) s.base s.index s.scale 16 s.has_index_signed s.index_signed;
 			;;
 			is VecMakeI m
 				call Make: m;
@@ -223,7 +223,7 @@ phi.ArmVecs:Library
 	[end: true]
 
 	[Make: VecMakeI m;]
-		int t: (Target: m.dst V + 31);
+		int t: (Target: m.dst (V + 31));
 		int bytes: (LaneBytes: m.lane);
 		bln zeros: m.lanes.len is 0;
 		if m.has_bytes
@@ -248,10 +248,10 @@ phi.ArmVecs:Library
 			# one value in every lane
 			Opnd one: m.lanes:0;
 			if (Float: m.lane)
-				int d: (A64.FGet: (Ir.Reg: one) D + 30);
+				int d: (A64.FGet: (Ir.Reg: one) (D + 30));
 				str kind: 'd';
 				if m.lane is TypeKind.F32
-					call A64.R2: 'fcvt' S + 30 d;
+					call A64.R2: 'fcvt' (S + 30) d;
 					d is S + 30;
 					kind is 's';
 				;;
@@ -262,7 +262,7 @@ phi.ArmVecs:Library
 				call A64.Stop;
 			;;
 			else
-				int r: (A64.GetOp: one X + 9 bytes is 8);
+				int r: (A64.GetOp: one (X + 9) (bytes is 8));
 				call A64.Op: 'dup';
 				call A64.VA: t (All: bytes);
 				call A64.Comma;
@@ -284,33 +284,33 @@ phi.ArmVecs:Library
 	[PutLane: int t: 0; int k: 0; Opnd value; TypeKind lane;]
 		int bytes: (LaneBytes: lane);
 		if lane is TypeKind.F64
-			call A64.LaneLane: t 'd' k (A64.FGet: (Ir.Reg: value) D + 30) 0;
+			call A64.LaneLane: t 'd' k (A64.FGet: (Ir.Reg: value) (D + 30)) 0;
 			return;
 		;;
 		if lane is TypeKind.F32
-			call A64.R2: 'fcvt' S + 30 (A64.FGet: (Ir.Reg: value) D + 30);
-			call A64.LaneLane: t 's' k V + 30 0;
+			call A64.R2: 'fcvt' (S + 30) (A64.FGet: (Ir.Reg: value) (D + 30));
+			call A64.LaneLane: t 's' k (V + 30) 0;
 			return;
 		;;
-		call A64.LaneFrom: t (One: bytes) k (A64.GetOp: value X + 9 bytes is 8);
+		call A64.LaneFrom: t (One: bytes) k (A64.GetOp: value (X + 9) (bytes is 8));
 	[end]
 
 	# A lane whose number is known only when it runs: the vec into the frame's scratch bytes (fn.scratch), and x16 = where
 	# the lane is in them.
 	[InScratch: int r: 0; Opnd index; int bytes: 0;]
-		call A64.PlaceAddress: X + 16 fn.scratch;
-		call A64.M: 'str' Q + (r & 31) X + 16 0;
-		int x: (A64.GetAt: (Ir.Reg: index) X + 17 true);
+		call A64.PlaceAddress: (X + 16) fn.scratch;
+		call A64.M: 'str' (Q + (r & 31)) (X + 16) 0;
+		int x: (A64.GetAt: (Ir.Reg: index) (X + 17) true);
 		if bytes is 1
-			call A64.R3: 'add' X + 16 X + 16 x;
+			call A64.R3: 'add' (X + 16) (X + 16) x;
 			return;
 		;;
-		call A64.R3By: 'add' X + 16 X + 16 x 'lsl' (Emit.ShiftOf: bytes);
+		call A64.R3By: 'add' (X + 16) (X + 16) x 'lsl' (Emit.ShiftOf: bytes);
 	[end]
 
 	[Get: VecGetI g;]
 		int bytes: (LaneBytes: g.lane);
-		int a: (In: g.a V + 31);
+		int a: (In: g.a (V + 31));
 		bln known: (Ir.IsImm: g.index);
 		int k: (Ir.Imm: g.index) as int;
 		if not known call InScratch: a g.index bytes;
@@ -318,18 +318,18 @@ phi.ArmVecs:Library
 			int f: (A64.FTarget: g.dst);
 			if g.lane is TypeKind.F64
 				if known call A64.LaneLane: f 'd' 0 a k;
-				if not known call A64.M: 'ldr' f X + 16 0;
+				if not known call A64.M: 'ldr' f (X + 16) 0;
 			;;
 			else
-				if known call A64.LaneLane: V + 30 's' 0 a k;
-				if not known call A64.M: 'ldr' S + 30 X + 16 0;
-				call A64.R2: 'fcvt' f S + 30;
+				if known call A64.LaneLane: (V + 30) 's' 0 a k;
+				if not known call A64.M: 'ldr' (S + 30) (X + 16) 0;
+				call A64.R2: 'fcvt' f (S + 30);
 			;;
 			call A64.FPut: g.dst f;
 			return;
 		;;
-		int t: (A64.Target: g.dst X + 9);
-		int sized: (A64.Sized: t bytes is 8);
+		int t: (A64.Target: g.dst (X + 9));
+		int sized: (A64.Sized: t (bytes is 8));
 		bln signed: (Signed: g.lane);
 		if not known
 			str op: 'ldr';
@@ -345,7 +345,7 @@ phi.ArmVecs:Library
 					op is 'ldrsh';
 				;;
 			;;
-			call A64.M: op sized X + 16 0;
+			call A64.M: op sized (X + 16) 0;
 		;;
 		# (a lane of up to 32 bits is kept as 32, its sign in them for a signed one)
 		elif bytes < 4 and signed
@@ -359,7 +359,7 @@ phi.ArmVecs:Library
 
 	[Set: VecSetI s;]
 		int bytes: (LaneBytes: s.lane);
-		int t: (Target: s.dst V + 29);
+		int t: (Target: s.dst (V + 29));
 		call Into: t s.a;
 		if (Ir.IsImm: s.index)
 			call PutLane: t (Ir.Imm: s.index) as int s.value s.lane;
@@ -368,14 +368,14 @@ phi.ArmVecs:Library
 		;;
 		call InScratch: t s.index bytes;
 		if s.lane is TypeKind.F64
-			call A64.M: 'str' (A64.FGet: (Ir.Reg: s.value) D + 30) X + 16 0;
+			call A64.M: 'str' (A64.FGet: (Ir.Reg: s.value) (D + 30)) (X + 16) 0;
 		;;
 		elif s.lane is TypeKind.F32
-			call A64.R2: 'fcvt' S + 30 (A64.FGet: (Ir.Reg: s.value) D + 30);
+			call A64.R2: 'fcvt' (S + 30) (A64.FGet: (Ir.Reg: s.value) (D + 30));
 			call A64.E: 'str s30, [x16]';
 		;;
 		else
-			int v: (A64.GetOp: s.value X + 9 bytes is 8);
+			int v: (A64.GetOp: s.value (X + 9) (bytes is 8));
 			str op: 'str';
 			if bytes is 1
 				op is 'strb';
@@ -383,41 +383,41 @@ phi.ArmVecs:Library
 			elif bytes is 2
 				op is 'strh';
 			;;
-			call A64.M: op v X + 16 0;
+			call A64.M: op v (X + 16) 0;
 		;;
-		call A64.PlaceAddress: X + 16 fn.scratch;
-		call A64.M: 'ldr' Q + (t & 31) X + 16 0;
+		call A64.PlaceAddress: (X + 16) fn.scratch;
+		call A64.M: 'ldr' (Q + (t & 31)) (X + 16) 0;
 		call Put: s.dst t;
 	[end]
 
 	[Reduce: VecReduceI r;]
 		int bytes: (LaneBytes: r.lane);
-		int a: (In: r.a V + 31);
+		int a: (In: r.a (V + 31));
 		when r.op
 			is VReduce.SAME
 				# floats compare as numbers (0 is -0; not a number is never the same); whole numbers by their bytes
-				int b: (In: r.b V + 30);
+				int b: (In: r.b (V + 30));
 				if (Float: r.lane)
-					call A64.V3: 'fcmeq' (All: bytes) V + 29 a b;
+					call A64.V3: 'fcmeq' (All: bytes) (V + 29) a b;
 				;;
 				else
-					call A64.V3: 'cmeq' '16b' V + 29 a b;
+					call A64.V3: 'cmeq' '16b' (V + 29) a b;
 				;;
 				call A64.E: 'uminv b29, v29.16b';
 				call A64.E: 'umov w9, v29.b[0]';
 				call A64.E: 'cmp w9, #0xFF';
-				int t: (A64.Target: r.dst X + 9);
+				int t: (A64.Target: r.dst (X + 9));
 				call A64.CSet: (A64.Sized: t false) 'eq';
 				call A64.Put: r.dst t;
 				return;
 			;;
 			is VReduce.ANY VReduce.ALL
 				# a mask's lanes are all ones or all zeros: the top bit of each says which
-				call A64.V2I: 'sshr' (All: bytes) V + 29 a 8 * bytes - 1;
+				call A64.V2I: 'sshr' (All: bytes) (V + 29) a (8 * bytes - 1);
 				if r.op is VReduce.ANY call A64.E: 'umaxv b29, v29.16b';
 				if r.op is VReduce.ALL call A64.E: 'uminv b29, v29.16b';
 				call A64.E: 'umov w9, v29.b[0]';
-				int t: (A64.Target: r.dst X + 9);
+				int t: (A64.Target: r.dst (X + 9));
 				call A64.E: 'cmp w9, #0';
 				call A64.CSet: (A64.Sized: t false) 'ne';
 				call A64.Put: r.dst t;
@@ -433,8 +433,8 @@ phi.ArmVecs:Library
 				if n is 0
 					into_ is 29;
 				;;
-				call A64.LaneLane: V + into_ (One: bytes) 0 a n;
-				if bytes is 4 call A64.R2: 'fcvt' D + into_ S + into_;
+				call A64.LaneLane: (V + into_) (One: bytes) 0 a n;
+				if bytes is 4 call A64.R2: 'fcvt' (D + into_) (S + into_);
 				if n is 0 continue;
 				if r.op is VReduce.SUM
 					call A64.E: 'fadd d29, d29, d30';
@@ -446,7 +446,7 @@ phi.ArmVecs:Library
 				if r.op is VReduce.LARGEST call A64.E: 'fcsel d29, d29, d30, gt';
 			;;
 			int f: (A64.FTarget: r.dst);
-			call A64.R2: 'fmov' f D + 29;
+			call A64.R2: 'fmov' f (D + 29);
 			call A64.FPut: r.dst f;
 			return;
 		;;
@@ -458,13 +458,13 @@ phi.ArmVecs:Library
 				into_ is 7;
 			;;
 			if bytes is 8
-				call A64.FromLane: 'umov' X + into_ a 'd' n;
+				call A64.FromLane: 'umov' (X + into_) a 'd' n;
 			;;
 			elif signed
-				call A64.FromLane: 'smov' X + into_ a (One: bytes) n;
+				call A64.FromLane: 'smov' (X + into_) a (One: bytes) n;
 			;;
 			else
-				call A64.FromLane: 'umov' W + into_ a (One: bytes) n;
+				call A64.FromLane: 'umov' (W + into_) a (One: bytes) n;
 			;;
 			if n is 0 continue;
 			if r.op is VReduce.SUM
@@ -482,7 +482,7 @@ phi.ArmVecs:Library
 			elif signed
 				cond is 'lt';
 			;;
-			call A64.R3C: 'csel' X + 7 X + 8 X + 7 cond;
+			call A64.R3C: 'csel' (X + 7) (X + 8) (X + 7) cond;
 		;;
 		if bytes is 1
 			if signed call A64.E: 'sxtb w7, w7';
@@ -495,8 +495,8 @@ phi.ArmVecs:Library
 		elif bytes is 4
 			call A64.E: 'mov w7, w7';
 		;;
-		int t: (A64.Target: r.dst X + 9);
-		int from: (A64.Sized: X + 7 fn.values:(r.dst as int).wide);
+		int t: (A64.Target: r.dst (X + 9));
+		int from: (A64.Sized: (X + 7) fn.values:(r.dst as int).wide);
 		if t is not from call A64.R2: 'mov' t from;
 		call A64.Put: r.dst t;
 	[end]
@@ -512,12 +512,12 @@ phi.ArmVecs:Library
 		bln is_float: (Float: k);
 		bln signed: (Signed: k);
 		ptr<u8> all: (All: bytes);
-		int a: (In: v.a V + 31);
+		int a: (In: v.a (V + 31));
 		int b: 0;
 		if v.b is not VReg.NONE
-			b is (In: v.b V + 30);
+			b is (In: v.b (V + 30));
 		;;
-		int t: (Target: v.dst V + 29);
+		int t: (Target: v.dst (V + 29));
 		when v.op
 			is VOp.ADD
 				call A64.V3: (Pick: is_float 'fadd' 'add') all t a b;
@@ -553,12 +553,12 @@ phi.ArmVecs:Library
 				else
 					# (no 64-bit multiply of lanes: each through x9 and x8)
 					while int n: 0; n < 2; n++;
-						call A64.FromLane: 'umov' X + 9 a 'd' n;
-						call A64.FromLane: 'umov' X + 8 b 'd' n;
+						call A64.FromLane: 'umov' (X + 9) a 'd' n;
+						call A64.FromLane: 'umov' (X + 8) b 'd' n;
 						call A64.E: 'mul x9, x9, x8';
-						call A64.LaneFrom: V + 28 'd' n X + 9;
+						call A64.LaneFrom: (V + 28) 'd' n (X + 9);
 					;;
-					call A64.VMove: t V + 28;
+					call A64.VMove: t (V + 28);
 				;;
 			;;
 			is VOp.NOT
@@ -577,7 +577,7 @@ phi.ArmVecs:Library
 				call Shift: v t a bytes signed;
 			;;
 			is VOp.MIN VOp.MAX
-				call MinMax: v.op is VOp.MIN t a b k bytes;
+				call MinMax: (v.op is VOp.MIN) t a b k bytes;
 			;;
 			is VOp.LESS VOp.GREATER VOp.EQUAL
 				str op: 'cmhi';
@@ -598,11 +598,11 @@ phi.ArmVecs:Library
 			;;
 			is VOp.PICK
 				# a the mask: b where it's set, c where it isn't
-				int c: (In: v.c V + 28);
-				call A64.VMove: V + 28 c;                   # (c may be what's overwritten next)
-				call A64.VMove: V + 29 a;
-				call A64.V3: 'bsl' '16b' V + 29 b V + 28;
-				if t is not V + 29 call A64.VMove: t V + 29;
+				int c: (In: v.c (V + 28));
+				call A64.VMove: (V + 28) c;                   # (c may be what's overwritten next)
+				call A64.VMove: (V + 29) a;
+				call A64.V3: 'bsl' '16b' (V + 29) b (V + 28);
+				if t is not V + 29 call A64.VMove: t (V + 29);
 			;;
 			is VOp.WIDEN
 				if k is TypeKind.F32 call A64.V2: 'fcvtl' '2d' t '2s' a;
@@ -621,10 +621,10 @@ phi.ArmVecs:Library
 				elif signed
 					op is 'sqxtn';
 				;;
-				call A64.V2: op (HalfOf: bytes / 2) V + 28 all a;
+				call A64.V2: op (HalfOf: bytes / 2) (V + 28) all a;
 				op++ '2';
-				call A64.V2: op (All: bytes / 2) V + 28 all b;
-				call A64.VMove: t V + 28;
+				call A64.V2: op (All: bytes / 2) (V + 28) all b;
+				call A64.VMove: t (V + 28);
 			;;
 			else
 				call Convert: v t a;
@@ -643,7 +643,7 @@ phi.ArmVecs:Library
 			i64 count: (Ir.Imm: v.count);
 			if count < 0 or count >= width
 				if right and signed
-					call A64.V2I: 'sshr' all t a width - 1;
+					call A64.V2I: 'sshr' all t a (width - 1);
 					return;
 				;;
 				call Zeros: t;
@@ -665,14 +665,14 @@ phi.ArmVecs:Library
 		;;
 		# the count, as 32 bits unsigned, no more than the width (width - 1 for a signed >>), then shifted by it, left, or
 		# right as a negative count
-		int c: (A64.GetAt: (Ir.Reg: v.count) X + 9 false);
+		int c: (A64.GetAt: (Ir.Reg: v.count) (X + 9) false);
 		int most: width;
 		if right and signed
 			most is width - 1;
 		;;
-		call A64.RI: 'mov' W + 8 most;
-		call A64.R2: 'cmp' c W + 8;
-		call A64.R3C: 'csel' W + 9 c W + 8 'lo';
+		call A64.RI: 'mov' (W + 8) most;
+		call A64.R2: 'cmp' c (W + 8);
+		call A64.R3C: 'csel' (W + 9) c (W + 8) 'lo';
 		if right call A64.E: 'neg w9, w9';
 		if bytes is 8
 			call A64.E: 'sxtw x9, w9';
@@ -681,7 +681,7 @@ phi.ArmVecs:Library
 		else
 			call A64.E: ('dup v28.' all ', w9');
 		;;
-		call A64.V3: (Pick: right and signed 'sshl' 'ushl') all t a V + 28;
+		call A64.V3: (Pick: (right and signed) 'sshl' 'ushl') all t a (V + 28);
 	[end]
 
 	[MinMax: bln min: false; int t: 0; int a: 0; int b: 0; TypeKind k; int bytes: 0;]
@@ -689,10 +689,10 @@ phi.ArmVecs:Library
 		bln signed: (Signed: k);
 		if (Float: k)
 			# minps: a < b ? a : b, maxps: a > b ? a : b (not a number: b)
-			if min call A64.V3: 'fcmgt' all V + 28 b a;
-			if not min call A64.V3: 'fcmgt' all V + 28 a b;
-			call A64.V3: 'bsl' '16b' V + 28 a b;
-			call A64.VMove: t V + 28;
+			if min call A64.V3: 'fcmgt' all (V + 28) b a;
+			if not min call A64.V3: 'fcmgt' all (V + 28) a b;
+			call A64.V3: 'bsl' '16b' (V + 28) a b;
+			call A64.VMove: t (V + 28);
 			return;
 		;;
 		if bytes < 8
@@ -710,10 +710,10 @@ phi.ArmVecs:Library
 			return;
 		;;
 		# (no 64-bit min or max: a mask of which is bigger, then each lane picked by it)
-		call A64.V3: (Pick: signed 'cmgt' 'cmhi') '2d' V + 28 a b;
-		if min call A64.V3: 'bsl' '16b' V + 28 b a;
-		if not min call A64.V3: 'bsl' '16b' V + 28 a b;
-		call A64.VMove: t V + 28;
+		call A64.V3: (Pick: signed 'cmgt' 'cmhi') '2d' (V + 28) a b;
+		if min call A64.V3: 'bsl' '16b' (V + 28) b a;
+		if not min call A64.V3: 'bsl' '16b' (V + 28) a b;
+		call A64.VMove: t (V + 28);
 	[end]
 
 	# v as vec<T> between floats and whole numbers: each lane's value, toward zero, as x86's instructions make it
@@ -740,14 +740,14 @@ phi.ArmVecs:Library
 		;;
 		if v.lane is TypeKind.F32 and v.to is TypeKind.I32
 			# cvttps2dq: one too big, or not a number, is the smallest i32
-			call A64.V2: 'fcvtzs' '4s' V + 28 '4s' a;
+			call A64.V2: 'fcvtzs' '4s' (V + 28) '4s' a;
 			call A64.E: 'mvni v30.4s, #0x80, lsl #24';
 			call A64.E: 'cmeq v30.4s, v28.4s, v30.4s';
 			call A64.E: 'sub v28.4s, v28.4s, v30.4s';
-			call A64.V3: 'fcmeq' '4s' V + 30 a a;
+			call A64.V3: 'fcmeq' '4s' (V + 30) a a;
 			call A64.E: 'movi v29.4s, #0x80, lsl #24';
 			call A64.E: 'bsl v30.16b, v28.16b, v29.16b';
-			call A64.VMove: t V + 30;
+			call A64.VMove: t (V + 30);
 			return;
 		;;
 		# f32 to u32 (cvttss2si's 64 bits, the low half kept), and f64 to i64 or u64 (cvttsd2si's): a lane at a time, as a
@@ -759,17 +759,17 @@ phi.ArmVecs:Library
 		;;
 		while int n: 0; n < lanes; n++;
 			if single
-				call A64.LaneLane: V + 30 's' 0 a n;
+				call A64.LaneLane: (V + 30) 's' 0 a n;
 				call A64.E: 'fcvt d30, s30';
 			;;
 			else
-				call A64.LaneLane: V + 30 'd' 0 a n;
+				call A64.LaneLane: (V + 30) 'd' 0 a n;
 			;;
 			call A64.E: 'fcvtzs x9, d30';
 			call Emit.Smallest: D + 30;
-			if single call A64.LaneFrom: V + 28 's' n W + 9;
-			if not single call A64.LaneFrom: V + 28 'd' n X + 9;
+			if single call A64.LaneFrom: (V + 28) 's' n (W + 9);
+			if not single call A64.LaneFrom: (V + 28) 'd' n (X + 9);
 		;;
-		call A64.VMove: t V + 28;
+		call A64.VMove: t (V + 28);
 	[end]
 }

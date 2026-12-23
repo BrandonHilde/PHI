@@ -90,7 +90,7 @@ phi.Runtime:Library
 		;;
 		while int i: 0; i < made_.files.len; i++;
 			while each label in made_.files:i.provides.list
-				call made_.provided.Set: label i + 1;
+				call made_.provided.Set: label (i + 1);
 			;;
 		;;
 	[end]
@@ -107,7 +107,7 @@ phi.Runtime:Library
 				at_++;
 			;;
 			if text:at_ is ':'
-				ptr<u8> kind: (Words.Text: (Words.OfBytes: text + from at_ - from));
+				ptr<u8> kind: (Words.Text: (Words.OfBytes: (text + from) (at_ - from)));
 				at_++;
 				if (Strings.Same: kind 'provides')
 					call Read: text addr at_ f.provides;
@@ -145,7 +145,7 @@ phi.Runtime:Library
 				i++;
 			;;
 			if i > from
-				labels.list++ (Words.OfBytes: text + from i - from);
+				labels.list++ (Words.OfBytes: (text + from) (i - from));
 			;;
 		;;
 		at_:0 is i;

@@ -150,7 +150,7 @@ phi.Emit:Library
 			while int j: 0; j < b.instrs.len; j++;
 				call Instruction: b.instrs:j;
 			;;
-			call Finish: b.finish k + 1;
+			call Finish: b.finish (k + 1);
 		;;
 		A64.no_frame is false;
 		unsaved is false;
@@ -262,7 +262,7 @@ phi.Emit:Library
 		if frame > 4096
 			# a big frame goes down a page at a time, touching each, so the guard page below the stack is what's reached when it
 			# runs out (as the x86 one's)
-			call A64.MovImm: X + 17 frame true;
+			call A64.MovImm: (X + 17) frame true;
 			int probe: (A64.NewLabel: 'probe');
 			call A64.E: 'mov x16, sp';
 			call A64.Here: probe;
@@ -271,7 +271,7 @@ phi.Emit:Library
 			call A64.E: 'sub x17, x17, #4096';
 			call A64.E: 'cmp x17, #4096';
 			call A64.BIf: 'hi' probe;
-			call A64.SubImm: SP X + 29 frame;
+			call A64.SubImm: SP (X + 29) frame;
 		;;
 		elif frame > 0
 			call A64.SubImm: SP SP frame;
@@ -283,7 +283,7 @@ phi.Emit:Library
 	# doesn't a pair's, and nothing else got faster (measured with phi compare).
 	[SaveKept: ptr<u8> op: '';]
 		while int k: 0; k < Registers.used.list.len; k++;
-			call A64.Mem: op Registers.used.list:k X + 29 -8 * (Registers.slot_count + 1 + k) 8;
+			call A64.Mem: op Registers.used.list:k (X + 29) (-8 * (Registers.slot_count + 1 + k)) 8;
 		;;
 	[end]
 
@@ -405,11 +405,11 @@ phi.Emit:Library
 				return;
 			;;
 			if n < 0 and n > -4096
-				call A64.RI: 'cmn' a 0 - n;
+				call A64.RI: 'cmn' a (0 - n);
 				return;
 			;;
 		;;
-		int with: (A64.GetOp: b X + 17 wide);
+		int with: (A64.GetOp: b (X + 17) wide);
 		call A64.R2: 'cmp' a with;
 	[end]
 
@@ -467,8 +467,8 @@ phi.Emit:Library
 			call Logical: 'tst' a (-1) mask wide;
 			return;
 		;;
-		call A64.MovImm: X + 17 mask wide;
-		call A64.R2: 'tst' a (A64.Sized: X + 17 wide);
+		call A64.MovImm: (X + 17) mask wide;
+		call A64.R2: 'tst' a (A64.Sized: (X + 17) wide);
 	[end]
 
 	# ---------------------------------------------------------------- errors
@@ -523,7 +523,7 @@ phi.Emit:Library
 			;;
 			else
 				call A64.E: 'mov w0, #3                  ; ErrorKind.DIVIDE';
-				call A64.RJ: 'adr' X + 1 one.here;
+				call A64.RJ: 'adr' (X + 1) one.here;
 				call A64.E: 'b phi_fault_entry';
 			;;
 		;;
@@ -618,11 +618,11 @@ phi.Emit:Library
 				;;
 				if fn.values:(c.dst as int).is_float
 					int f: (A64.FTarget: c.dst);
-					call A64.R2: 'fmov' f X + ZERO;
+					call A64.R2: 'fmov' f (X + ZERO);
 					call A64.FPut: c.dst f;
 					return;
 				;;
-				int t: (A64.Target: c.dst X + 9);
+				int t: (A64.Target: c.dst (X + 9));
 				call A64.MovImm: t c.value fn.values:(c.dst as int).wide;
 				call A64.Put: c.dst t;
 			;;
@@ -638,21 +638,21 @@ phi.Emit:Library
 					call A64.FPut: c.dst f;
 					return;
 				;;
-				int t: (A64.Target: c.dst X + 9);
-				int s: (A64.GetOp: c.src X + 9 fn.values:(c.dst as int).wide);
+				int t: (A64.Target: c.dst (X + 9));
+				int s: (A64.GetOp: c.src (X + 9) fn.values:(c.dst as int).wide);
 				if s is not t call A64.R2: 'mov' t s;
 				call A64.Put: c.dst t;
 			;;
 			is UnI u
-				int t: (A64.Target: u.dst X + 9);
-				int a: (A64.GetAt: u.a X + 9 fn.values:(u.dst as int).wide);
+				int t: (A64.Target: u.dst (X + 9));
+				int a: (A64.GetAt: u.a (X + 9) fn.values:(u.dst as int).wide);
 				if u.op is UnOp.NEG call A64.R2: 'neg' t a;
 				if u.op is UnOp.NOT call A64.R2: 'mvn' t a;
 				call A64.Put: u.dst t;
 			;;
 			is ExtendI e
-				int t: (A64.Target: e.dst X + 9);
-				int s: (A64.GetAt: e.src X + 9 false);
+				int t: (A64.Target: e.dst (X + 9));
+				int s: (A64.GetAt: e.src (X + 9) false);
 				if e.signed call A64.R2: 'sxtw' (A64.Sized: t true) s;
 				if not e.signed call A64.R2: 'mov' (A64.Sized: t false) s;
 				call A64.Put: e.dst t;
@@ -663,7 +663,7 @@ phi.Emit:Library
 					t is 9;
 				;;
 				t is (A64.Sized: t false);
-				int s: (A64.GetAt: n.src X + 9 false);
+				int s: (A64.GetAt: n.src (X + 9) false);
 				call A64.R2: (NarrowOp: n.kind) t s;
 				call A64.Put: n.dst t;
 			;;
@@ -674,13 +674,13 @@ phi.Emit:Library
 				call Select: s;
 			;;
 			is AddrI a
-				int t: (A64.Target: a.dst X + 9);
+				int t: (A64.Target: a.dst (X + 9));
 				call A64.PlaceAddress: (A64.Sized: t true) a.label;
 				call A64.Put: a.dst t;
 			;;
 			is AddrOfI a
-				int t: (A64.Target: a.dst X + 9);
-				call A64.SubImm: (A64.Sized: t true) X + 29 Registers.slots:(a.of as int);
+				int t: (A64.Target: a.dst (X + 9));
+				call A64.SubImm: (A64.Sized: t true) (X + 29) Registers.slots:(a.of as int);
 				call A64.Put: a.dst t;
 			;;
 			is LeaI l
@@ -691,9 +691,9 @@ phi.Emit:Library
 			;;
 			is CheckI c
 				# as the generator's EmitIndexCheck: unsigned, so a negative index fails too
-				int index: (A64.GetAt: c.index X + 9 true);
+				int index: (A64.GetAt: c.index (X + 9) true);
 				if c.limit_value is not VReg.NONE
-					call A64.R2: 'cmp' index (A64.GetAt: c.limit_value X + 17 true);
+					call A64.R2: 'cmp' index (A64.GetAt: c.limit_value (X + 17) true);
 				;;
 				else
 					call Compare: index (Ir.Const: c.limit) true;
@@ -703,12 +703,12 @@ phi.Emit:Library
 			is SignCheckI c
 				# the top bit set stops with its error (an i64's or a u64's: all 64 bits). (Not tbnz, which reaches 32 KB: the way
 				# out is after the method, which may be longer.)
-				call A64.RI: 'cmp' (A64.Get: c.value X + 9) 0;
+				call A64.RI: 'cmp' (A64.Get: c.value (X + 9)) 0;
 				call A64.BIf: 'lt' (Way: AfterKind.THROW c.held (LineOf: c.at_) c.text ERROR_CONVERT);
 			;;
 			is ZeroI z
-				call A64.PlaceAddress: X + 16 z.place;
-				call Zero: X + 16 z.size;
+				call A64.PlaceAddress: (X + 16) z.place;
+				call Zero: (X + 16) z.size;
 			;;
 			is CopyBytesI c
 				# (forward, a byte at a time when they overlap, as rep movsb copies)
@@ -753,15 +753,15 @@ phi.Emit:Library
 	[SetCc: SetCcI s;]
 		int t: 0;
 		if s.is_float
-			int a: (A64.FGet: s.a D + 30);
-			int b: (A64.FGet: (Ir.Reg: s.b) D + 31);
+			int a: (A64.FGet: s.a (D + 30));
+			int b: (A64.FGet: (Ir.Reg: s.b) (D + 31));
 			call A64.R2: 'fcmp' a b;
-			t is (A64.Target: s.dst X + 9);
+			t is (A64.Target: s.dst (X + 9));
 			call A64.CSet: (A64.Sized: t false) (FCondName: s.cond);
 		;;
 		else
-			call Compare: (A64.Get: s.a X + 9) s.b fn.values:(s.a as int).wide;
-			t is (A64.Target: s.dst X + 9);
+			call Compare: (A64.Get: s.a (X + 9)) s.b fn.values:(s.a as int).wide;
+			t is (A64.Target: s.dst (X + 9));
 			call A64.CSet: (A64.Sized: t false) (CondName: s.cond);
 		;;
 		call A64.Put: s.dst t;
@@ -770,7 +770,7 @@ phi.Emit:Library
 	# the test as a branch makes it, then one or the other with no jump (a number made in x16 or x17, and a value read from
 	# the frame, leave the flags as they are)
 	[Select: SelectI s;]
-		int a: (A64.Get: s.a X + 9);
+		int a: (A64.Get: s.a (X + 9));
 		bln tested_wide: fn.values:(s.a as int).wide;
 		if s.has_test_mask
 			call Test: a s.test_mask tested_wide;
@@ -779,9 +779,9 @@ phi.Emit:Library
 			call Compare: a s.b tested_wide;
 		;;
 		bln wide: fn.values:(s.dst as int).wide;
-		int yes: (A64.GetOp: s.if_true X + 16 wide);
-		int no: (A64.GetOp: s.if_false X + 17 wide);
-		int t: (A64.Target: s.dst X + 9);
+		int yes: (A64.GetOp: s.if_true (X + 16) wide);
+		int no: (A64.GetOp: s.if_false (X + 17) wide);
+		int t: (A64.Target: s.dst (X + 9));
 		# (csinc adds 1 to its second value: the first of them is the one kept when the condition holds)
 		if s.plus_false is 1
 			call A64.R3C: 'csinc' t yes no (CondName: s.cond);
@@ -797,8 +797,8 @@ phi.Emit:Library
 
 	[Lea: LeaI l;]
 		bln wide: fn.values:(l.dst as int).wide;
-		int t: (A64.Target: l.dst X + 9);
-		int a: (A64.GetAt: l.a X + 8 wide);
+		int t: (A64.Target: l.dst (X + 9));
+		int a: (A64.GetAt: l.a (X + 8) wide);
 		int shift: 3;
 		if l.factor is 3
 			shift is 1;
@@ -811,11 +811,11 @@ phi.Emit:Library
 			call A64.R2I: 'add' t t l.add;
 		;;
 		elif l.add < 0 and l.add > -4096
-			call A64.R2I: 'sub' t t 0 - l.add;
+			call A64.R2I: 'sub' t t (0 - l.add);
 		;;
 		elif l.add is not 0
-			call A64.MovImm: X + 17 l.add wide;
-			call A64.R3: 'add' t t (A64.Sized: X + 17 wide);
+			call A64.MovImm: (X + 17) l.add wide;
+			call A64.R3: 'add' t t (A64.Sized: (X + 17) wide);
 		;;
 		call A64.Put: l.dst t;
 	[end]
@@ -838,7 +838,7 @@ phi.Emit:Library
 			;;
 			return;
 		;;
-		loaded is (A64.Target: dst X + 9);
+		loaded is (A64.Target: dst (X + 9));
 		# (a signed byte or half into 64 bits: its sign fills the whole register)
 		bln wide: kind is MemKind.Q64 or (fn.values:(dst as int).wide and (kind is MemKind.S8 or kind is MemKind.S16));
 		loading is (A64.Sized: loaded wide);
@@ -885,7 +885,7 @@ phi.Emit:Library
 			r is (StoreFloat: s.src s.kind);
 		;;
 		else
-			r is (A64.GetOp: s.src X + 9 size is 8);
+			r is (A64.GetOp: s.src (X + 9) (size is 8));
 		;;
 		if (A64.Direct: s.place size)
 			call A64.DirectPage: s.place;
@@ -918,7 +918,7 @@ phi.Emit:Library
 			r is (StoreFloat: s.src s.kind);
 		;;
 		else
-			r is (A64.GetOp: s.src X + 8 size is 8);
+			r is (A64.GetOp: s.src (X + 8) (size is 8));
 		;;
 		call Access: (StoreOp: s.kind) r s.base s.index s.scale size s.has_index_signed s.index_signed;
 	[end]
@@ -945,15 +945,15 @@ phi.Emit:Library
 		;;
 		if extends
 			# (FoldIndexExtends leaves these only where the scale is 1 or the size)
-			int b: (A64.GetAt: base X + 16 true);
-			int x: (A64.GetAt: (Ir.Reg: index) X + 17 false);
+			int b: (A64.GetAt: base (X + 16) true);
+			int x: (A64.GetAt: (Ir.Reg: index) (X + 17) false);
 			if signed call A64.MBy: op reg b x 'sxtw' by;
 			if not signed call A64.MBy: op reg b x 'uxtw' by;
 			return;
 		;;
 		if not (Ir.IsImm: index) and (scale is 1 or scale is size)
-			int b: (A64.GetAt: base X + 16 true);
-			int x: (A64.GetAt: (Ir.Reg: index) X + 17 true);
+			int b: (A64.GetAt: base (X + 16) true);
+			int x: (A64.GetAt: (Ir.Reg: index) (X + 17) true);
 			if by is 0
 				call A64.MBy: op reg b x '' 0;
 				return;
@@ -968,32 +968,32 @@ phi.Emit:Library
 
 	# an element's place: the base's register and an offset (a known index), or x16 worked out
 	[Element: VReg base; Opnd index; int scale: 1; ptr<i64> offset: 0; : int]
-		int b: (A64.GetAt: base X + 16 true);
+		int b: (A64.GetAt: base (X + 16) true);
 		offset:0 is 0;
 		if (Ir.IsImm: index)
 			offset:0 is (Ir.Imm: index) * scale;
 			return b;
 		;;
-		int x: (A64.GetAt: (Ir.Reg: index) X + 17 true);
+		int x: (A64.GetAt: (Ir.Reg: index) (X + 17) true);
 		if (IsPower: scale)
 			if scale is 1
-				call A64.R3: 'add' X + 16 b x;
+				call A64.R3: 'add' (X + 16) b x;
 			;;
 			else
-				call A64.R3By: 'add' X + 16 b x 'lsl' (ShiftOf: scale);
+				call A64.R3By: 'add' (X + 16) b x 'lsl' (ShiftOf: scale);
 			;;
 		;;
 		else
-			call A64.MovImm: X + 16 scale true;
-			call A64.R4: 'madd' X + 16 x X + 16 b;
+			call A64.MovImm: (X + 16) scale true;
+			call A64.R4: 'madd' (X + 16) x (X + 16) b;
 		;;
 	[end: X + 16]
 
 	# an f64 to be written as an f64 (its d register), an f32 (rounded, in s31) or an f16 (in h31)
 	[StoreFloat: Opnd src; MemKind kind; : int]
-		int d: (A64.FGet: (Ir.Reg: src) D + 31);
+		int d: (A64.FGet: (Ir.Reg: src) (D + 31));
 		if kind is MemKind.F64 return d;
-		call A64.R2: 'fcvt' S + 31 d;
+		call A64.R2: 'fcvt' (S + 31) d;
 		if kind is not MemKind.F16 return S + 31;
 		call Half;
 	[end: H + 31]
@@ -1012,10 +1012,10 @@ phi.Emit:Library
 		if left >= 256
 			# 64 bytes a time, then what's left
 			int loop: (A64.NewLabel: 'zero');
-			call A64.MovImm: X + 17 left / 64 true;
+			call A64.MovImm: (X + 17) (left / 64) true;
 			call A64.Here: loop;
 			while int k: 0; k < 64; k++ 16;
-				call A64.R2M: 'stp' X + ZERO X + ZERO reg k k > 0;
+				call A64.R2M: 'stp' (X + ZERO) (X + ZERO) reg k (k > 0);
 			;;
 			call A64.R2I: 'add' reg reg 64;
 			call A64.E: 'subs x17, x17, #1';
@@ -1024,19 +1024,19 @@ phi.Emit:Library
 		;;
 		int k: 0;
 		while k + 16 <= left
-			call A64.R2M: 'stp' X + ZERO X + ZERO reg k true;
+			call A64.R2M: 'stp' (X + ZERO) (X + ZERO) reg k true;
 			k++ 16;
 		;;
 		while k + 8 <= left
-			call A64.MAt: 'str' X + ZERO reg k;
+			call A64.MAt: 'str' (X + ZERO) reg k;
 			k++ 8;
 		;;
 		while k + 4 <= left
-			call A64.MAt: 'str' W + ZERO reg k;
+			call A64.MAt: 'str' (W + ZERO) reg k;
 			k++ 4;
 		;;
 		while k < left
-			call A64.MAt: 'strb' W + ZERO reg k;
+			call A64.MAt: 'strb' (W + ZERO) reg k;
 			k++;
 		;;
 	[end]
@@ -1045,15 +1045,15 @@ phi.Emit:Library
 
 	[Binary: BinI b;]
 		bln wide: fn.values:(b.dst as int).wide;
-		int t: (A64.Target: b.dst X + 9);
+		int t: (A64.Target: b.dst (X + 9));
 		# (a number first is made in a register, 0 too: the zero register can't be an add's first operand)
 		int a: 0;
 		if (Ir.IsImm: b.a)
-			call A64.MovImm: X + 9 (Ir.Imm: b.a) wide;
-			a is (A64.Sized: X + 9 wide);
+			call A64.MovImm: (X + 9) (Ir.Imm: b.a) wide;
+			a is (A64.Sized: (X + 9) wide);
 		;;
 		else
-			a is (A64.GetAt: (Ir.Reg: b.a) X + 9 wide);
+			a is (A64.GetAt: (Ir.Reg: b.a) (X + 9) wide);
 		;;
 		call Worked: b t a wide;
 		call A64.Put: b.dst t;
@@ -1076,14 +1076,14 @@ phi.Emit:Library
 						call A64.R2I: 'add' t a n;
 					;;
 					else
-						call A64.R2I: 'sub' t a 0 - n;
+						call A64.R2I: 'sub' t a (0 - n);
 					;;
 					return;
 				;;
 			;;
 			is BinOp.SHL BinOp.SHR BinOp.SAR
 				if imm
-					call A64.R2I: (BinName: b.op) t a n & (bits - 1);
+					call A64.R2I: (BinName: b.op) t a (n & (bits - 1));
 					return;
 				;;
 			;;
@@ -1123,7 +1123,7 @@ phi.Emit:Library
 			else
 			;;
 		;;
-		int with: (A64.GetOp: b.b X + 8 wide);
+		int with: (A64.GetOp: b.b (X + 8) wide);
 		call A64.R3: (BinName: b.op) t a with;
 	[end]
 
@@ -1148,7 +1148,7 @@ phi.Emit:Library
 			call A64.J: 'b' (DivideError);
 			return;
 		;;
-		int d: (A64.GetOp: b.b X + 8 wide);
+		int d: (A64.GetOp: b.b (X + 8) wide);
 		if not imm call A64.RJ: 'cbz' d (DivideError);
 		if signed and (not imm or n is -1)
 			# (a - 1 overflows only for the smallest number)
@@ -1169,7 +1169,7 @@ phi.Emit:Library
 			call A64.R3: div t a d;
 			return;
 		;;
-		int q: (A64.Sized: X + 17 wide);
+		int q: (A64.Sized: (X + 17) wide);
 		call A64.R3: div q a d;
 		call A64.R4: 'msub' t q d a;
 	[end]
@@ -1207,54 +1207,54 @@ phi.Emit:Library
 				by++;
 			;;
 			if unsigned
-				if modulo call Logical: 'and' t a d - 1 false;
+				if modulo call Logical: 'and' t a (d - 1) false;
 				if not modulo call A64.R2I: 'lsr' t a by;
 				return;
 			;;
-			call A64.R2I: 'asr' W + 17 a 31;
-			call A64.R3By: 'add' W + 17 a W + 17 'lsr' 32 - by;
+			call A64.R2I: 'asr' (W + 17) a 31;
+			call A64.R3By: 'add' (W + 17) a (W + 17) 'lsr' (32 - by);
 			if modulo
-				call Logical: 'and' W + 17 W + 17 ~(d - 1) false;
-				call A64.R3: 'sub' t a W + 17;
+				call Logical: 'and' (W + 17) (W + 17) ~(d - 1) false;
+				call A64.R3: 'sub' t a (W + 17);
 				return;
 			;;
-			call A64.R2I: 'asr' t W + 17 by;
+			call A64.R2I: 'asr' t (W + 17) by;
 			return;
 		;;
 		if unsigned
 			call Division.ForUnsigned: d as u32;
-			call A64.MovImm: X + 8 Division.multiplier false;
-			call A64.R3: 'umull' X + 17 a W + 8;
+			call A64.MovImm: (X + 8) Division.multiplier false;
+			call A64.R3: 'umull' (X + 17) a (W + 8);
 			if not Division.adds
-				call A64.R2I: 'lsr' X + 17 X + 17 32 + Division.shift;
+				call A64.R2I: 'lsr' (X + 17) (X + 17) (32 + Division.shift);
 			;;
 			else
 				call A64.E: 'lsr x17, x17, #32';
-				call A64.R3: 'sub' W + 16 a W + 17;
+				call A64.R3: 'sub' (W + 16) a (W + 17);
 				call A64.E: 'add w17, w17, w16, lsr #1';
-				if Division.shift > 1 call A64.R2I: 'lsr' W + 17 W + 17 Division.shift - 1;
+				if Division.shift > 1 call A64.R2I: 'lsr' (W + 17) (W + 17) (Division.shift - 1);
 			;;
 		;;
 		else
 			call Division.ForSigned: d as int;
-			call A64.MovImm: X + 8 Division.multiplier false;
-			call A64.R3: 'smull' X + 17 a W + 8;
+			call A64.MovImm: (X + 8) Division.multiplier false;
+			call A64.R3: 'smull' (X + 17) a (W + 8);
 			if Division.adds
 				call A64.E: 'asr x17, x17, #32';
-				call A64.R3: 'add' W + 17 W + 17 a;
-				if Division.shift > 0 call A64.R2I: 'asr' W + 17 W + 17 Division.shift;
+				call A64.R3: 'add' (W + 17) (W + 17) a;
+				if Division.shift > 0 call A64.R2I: 'asr' (W + 17) (W + 17) Division.shift;
 			;;
 			else
-				call A64.R2I: 'asr' X + 17 X + 17 32 + Division.shift;
+				call A64.R2I: 'asr' (X + 17) (X + 17) (32 + Division.shift);
 			;;
 			call A64.E: 'add w17, w17, w17, lsr #31';
 		;;
 		if modulo
-			call A64.MovImm: X + 8 d false;
-			call A64.R4: 'msub' t W + 17 W + 8 a;
+			call A64.MovImm: (X + 8) d false;
+			call A64.R4: 'msub' t (W + 17) (W + 8) a;
 			return;
 		;;
-		call A64.R2: 'mov' t W + 17;
+		call A64.R2: 'mov' t (W + 17);
 	[end]
 
 	# ---------------------------------------------------------------- floats
@@ -1265,17 +1265,17 @@ phi.Emit:Library
 				int t: (A64.FTarget: c.dst);
 				ptr<i64> bits: (addr c.value) as ptr<i64>;
 				if bits:0 is 0
-					call A64.R2: 'fmov' t X + ZERO;
+					call A64.R2: 'fmov' t (X + ZERO);
 				;;
 				else
-					call A64.MovImm: X + 17 bits:0 true;
-					call A64.R2: 'fmov' t X + 17;
+					call A64.MovImm: (X + 17) bits:0 true;
+					call A64.R2: 'fmov' t (X + 17);
 				;;
 				call A64.FPut: c.dst t;
 			;;
 			is FBinI f
-				int a: (A64.FGet: f.a D + 30);
-				int b: (A64.FGet: f.b D + 31);
+				int a: (A64.FGet: f.a (D + 30));
+				int b: (A64.FGet: f.b (D + 31));
 				int t: (A64.FTarget: f.dst);
 				str op: 'fadd';
 				if f.op is FOp.SUB
@@ -1291,7 +1291,7 @@ phi.Emit:Library
 				call A64.FPut: f.dst t;
 			;;
 			is FNegI f
-				int a: (A64.FGet: f.a D + 30);
+				int a: (A64.FGet: f.a (D + 30));
 				int t: (A64.FTarget: f.dst);
 				call A64.R2: 'fneg' t a;
 				call A64.FPut: f.dst t;
@@ -1300,9 +1300,9 @@ phi.Emit:Library
 				call FloatMath: x;
 			;;
 			is RoundF32I r
-				int a: (A64.FGet: r.src D + 30);
+				int a: (A64.FGet: r.src (D + 30));
 				int t: (A64.FTarget: r.dst);
-				call A64.R2: 'fcvt' S + 31 a;
+				call A64.R2: 'fcvt' (S + 31) a;
 				int from: S + 31;
 				if r.half
 					call Half;
@@ -1313,7 +1313,7 @@ phi.Emit:Library
 			;;
 			is ToFloatI f
 				int t: (A64.FTarget: f.dst);
-				int s: (A64.Get: f.src X + 9);
+				int s: (A64.Get: f.src (X + 9));
 				if f.signed call A64.R2: 'scvtf' t s;
 				if not f.signed call A64.R2: 'ucvtf' t s;
 				call A64.FPut: f.dst t;
@@ -1321,11 +1321,11 @@ phi.Emit:Library
 			is ToWholeI w
 				# toward zero, all 64 bits of it; one too big, or not a number, is the smallest i64, as x86's cvttsd2si makes it
 				# (fcvtzs makes the nearest it can)
-				int a: (A64.FGet: w.src D + 30);
-				call A64.R2: 'fcvtzs' X + 9 a;
+				int a: (A64.FGet: w.src (D + 30));
+				call A64.R2: 'fcvtzs' (X + 9) a;
 				call Smallest: a;
-				int t: (A64.Target: w.dst X + 9);
-				int from: (A64.Sized: X + 9 fn.values:(w.dst as int).wide);
+				int t: (A64.Target: w.dst (X + 9));
+				int from: (A64.Sized: (X + 9) fn.values:(w.dst as int).wide);
 				if t is not from call A64.R2: 'mov' t from;
 				call A64.Put: w.dst t;
 			;;
@@ -1349,14 +1349,14 @@ phi.Emit:Library
 	# sin and cos are libm's, but a number too big for fsin and fcos (2^63 or more) is itself, as they leave it; and what's
 	# left of a over b with a's sign (fprem until it's done) is fmod's.
 	[FloatMath: X87I x;]
-		int a: (A64.FGet: x.a D + 30);
+		int a: (A64.FGet: x.a (D + 30));
 		int t: (A64.FTarget: x.dst);
 		if x.b is not VReg.NONE
-			int b: (A64.FGet: x.b D + 31);
-			call A64.R2: 'fmov' D + 0 a;
-			call A64.R2: 'fmov' D + 1 b;
+			int b: (A64.FGet: x.b (D + 31));
+			call A64.R2: 'fmov' (D + 0) a;
+			call A64.R2: 'fmov' (D + 1) b;
 			call A64.E: 'bl _fmod';
-			if t is not D + 0 call A64.R2: 'fmov' t D + 0;
+			if t is not D + 0 call A64.R2: 'fmov' t (D + 0);
 			call A64.FPut: x.dst t;
 			return;
 		;;
@@ -1379,7 +1379,7 @@ phi.Emit:Library
 		;;
 		else
 			int big: (A64.NewLabel: 'fbig');
-			call A64.R2: 'fmov' D + 0 a;
+			call A64.R2: 'fmov' (D + 0) a;
 			call A64.E: 'fabs d1, d0';
 			call A64.E: 'mov x17, #0x43E0000000000000   ; 2^63';
 			call A64.E: 'fmov d2, x17';
@@ -1388,7 +1388,7 @@ phi.Emit:Library
 			if (Strings.Same: instruction 'fsin') call A64.E: 'bl _sin';
 			if (Strings.Same: instruction 'fcos') call A64.E: 'bl _cos';
 			call A64.Here: big;
-			if t is not D + 0 call A64.R2: 'fmov' t D + 0;
+			if t is not D + 0 call A64.R2: 'fmov' t (D + 0);
 		;;
 		call A64.FPut: x.dst t;
 	[end]
@@ -1406,45 +1406,45 @@ phi.Emit:Library
 				int waits: (A64.NewLabel: 'lockwait');
 				int held: (A64.NewLabel: 'locked');
 				if l.at_ is not VReg.NONE
-					call A64.R2: 'mov' X + 16 (A64.GetAt: l.at_ X + 16 true);
+					call A64.R2: 'mov' (X + 16) (A64.GetAt: l.at_ (X + 16) true);
 				;;
 				else
-					call A64.Address: X + 16 l.label;
+					call A64.Address: (X + 16) l.label;
 				;;
 				call A64.E: 'mov w17, #1';
 				call A64.Need: 'phi_threads_many';
 				call A64.E: 'adrp x9, phi_threads_many@PAGE';
 				call A64.E: 'ldr w9, [x9, phi_threads_many@PAGEOFF]';
-				call A64.RJ: 'cbnz' W + 9 spin;
+				call A64.RJ: 'cbnz' (W + 9) spin;
 				call A64.E: 'ldr w9, [x16]';
-				call A64.RJ: 'cbnz' W + 9 spin;
+				call A64.RJ: 'cbnz' (W + 9) spin;
 				call A64.E: 'str w17, [x16]';
 				call A64.J: 'b' held;
 				call A64.Here: spin;
 				call A64.E: 'swpa w17, w9, [x16]';
-				call A64.RJ: 'cbz' W + 9 held;
+				call A64.RJ: 'cbz' (W + 9) held;
 				call A64.Here: waits;
 				call A64.E: 'yield';
 				call A64.E: 'ldr w9, [x16]';
-				call A64.RJ: 'cbnz' W + 9 waits;
+				call A64.RJ: 'cbnz' (W + 9) waits;
 				call A64.J: 'b' spin;
 				call A64.Here: held;
 				if ArmMore.catches
 					# what the lock guards may be half changed when something goes wrong in here, so nothing is caught until it's
 					# given back: it stops the program
-					int t: (A64.Target: l.saved X + 9);
-					call A64.M: 'ldr' (A64.Sized: t true) X + 28 8;
+					int t: (A64.Target: l.saved (X + 9));
+					call A64.M: 'ldr' (A64.Sized: t true) (X + 28) 8;
 					call A64.Put: l.saved t;
 					call A64.E: 'str xzr, [x28, #8]';
 				;;
 			;;
 			is UnlockI u
-				if ArmMore.catches call A64.M: 'str' (A64.GetAt: u.saved X + 9 true) X + 28 8;
+				if ArmMore.catches call A64.M: 'str' (A64.GetAt: u.saved (X + 9) true) (X + 28) 8;
 				if u.at_ is not VReg.NONE
-					call A64.R2: 'mov' X + 16 (A64.GetAt: u.at_ X + 16 true);
+					call A64.R2: 'mov' (X + 16) (A64.GetAt: u.at_ (X + 16) true);
 				;;
 				else
-					call A64.Address: X + 16 u.label;
+					call A64.Address: (X + 16) u.label;
 				;;
 				call A64.E: 'stlr wzr, [x16]';
 			;;
@@ -1467,29 +1467,29 @@ phi.Emit:Library
 			ending is 'h';
 		;;
 		bln wide: a.bytes is 8;
-		int address: (A64.GetAt: a.address X + 16 true);
-		int nine: (A64.Sized: X + 9 wide);
-		int seventeen: (A64.Sized: X + 17 wide);
+		int address: (A64.GetAt: a.address (X + 16) true);
+		int nine: (A64.Sized: (X + 9) wide);
+		int seventeen: (A64.Sized: (X + 17) wide);
 		if a.op is AtomicOp.COMPARE_SWAP
-			call A64.Into: X + 9 a.expected wide;
-			call A64.Into: X + 8 a.value wide;
+			call A64.Into: (X + 9) a.expected wide;
+			call A64.Into: (X + 8) a.value wide;
 			call A64.R2: 'mov' seventeen nine;
-			call A64.R2At: ('casal' ending) nine (A64.Sized: X + 8 wide) address;
+			call A64.R2At: ('casal' ending) nine (A64.Sized: (X + 8) wide) address;
 			if ending.len > 0
 				int mask: 0xFFFF;
 				if a.bytes is 1
 					mask is 0xFF;
 				;;
-				call A64.R2I: 'and' W + 17 W + 17 mask;
-				call A64.R2I: 'and' W + 9 W + 9 mask;
+				call A64.R2I: 'and' (W + 17) (W + 17) mask;
+				call A64.R2I: 'and' (W + 9) (W + 9) mask;
 			;;
 			call A64.R2: 'cmp' nine seventeen;
-			int t: (A64.Target: a.dst X + 9);
+			int t: (A64.Target: a.dst (X + 9));
 			call A64.CSet: (A64.Sized: t false) 'eq';
 			call A64.Put: a.dst t;
 			return;
 		;;
-		call A64.Into: X + 9 a.value wide;
+		call A64.Into: (X + 9) a.value wide;
 		if a.op is AtomicOp.ADD
 			call A64.R2At: ('ldaddal' ending) nine seventeen address;
 		;;
@@ -1545,7 +1545,7 @@ phi.Emit:Library
 				;;
 				call A64.Need: convert;
 				call A64.To: 'bl' convert;
-				if not f.may_cut call A64.RJ: 'cbnz' W + 3 (TextError: f.held);
+				if not f.may_cut call A64.RJ: 'cbnz' (W + 3) (TextError: f.held);
 			;;
 			is ResultTextI r
 				if r.grow
@@ -1558,9 +1558,9 @@ phi.Emit:Library
 				call A64.E: 'ldr x0, [x29, #16]';
 				call A64.MovImm: 2 r.room false;
 				call A64.E: 'bl phi_strcpy';
-				call A64.RJ: 'cbnz' W + 3 (TextError: r.held);
-				int t: (A64.Target: r.dst X + 9);
-				call A64.M: 'ldr' (A64.Sized: t true) X + 29 16;
+				call A64.RJ: 'cbnz' (W + 3) (TextError: r.held);
+				int t: (A64.Target: r.dst (X + 9));
+				call A64.M: 'ldr' (A64.Sized: t true) (X + 29) 16;
 				call A64.Put: r.dst t;
 			;;
 			is ExitI e
@@ -1633,15 +1633,15 @@ phi.Emit:Library
 
 	# an f64 in d0, for a routine
 	[FloatFirst: Opnd value;]
-		int d: (A64.FGet: (Ir.Reg: value) D + 0);
-		if d is not D + 0 call A64.R2: 'fmov' D + 0 d;
+		int d: (A64.FGet: (Ir.Reg: value) (D + 0));
+		if d is not D + 0 call A64.R2: 'fmov' (D + 0) d;
 	[end]
 
 	# a number written out as text into the scratch bytes (fn.scratch: 48 of them), as Print does it
 	[NumberText: NumberTextI n;]
 		when n.kind
 			is PrintKind.CHAR
-				call A64.Into: X + 9 n.value false;
+				call A64.Into: (X + 9) n.value false;
 				call A64.PlaceAddress: 0 fn.scratch;
 				call A64.E: 'strb w9, [x0]';
 				call A64.E: 'strb wzr, [x0, #1]';
@@ -1658,7 +1658,7 @@ phi.Emit:Library
 					convert is 'phi_int_to_str';
 				;;
 				call A64.Need: convert;
-				call A64.Into: 1 n.value n.kind is PrintKind.INT64 or n.kind is PrintKind.UINT64;
+				call A64.Into: 1 n.value (n.kind is PrintKind.INT64 or n.kind is PrintKind.UINT64);
 				call A64.PlaceAddress: 0 fn.scratch;
 				call A64.E: 'mov w2, #24';
 				call A64.To: 'bl' convert;
@@ -1671,7 +1671,7 @@ phi.Emit:Library
 				call A64.E: 'bl phi_float_to_str';
 			;;
 		;;
-		int t: (A64.Target: n.dst X + 9);
+		int t: (A64.Target: n.dst (X + 9));
 		call A64.PlaceAddress: (A64.Sized: t true) fn.scratch;
 		call A64.Put: n.dst t;
 	[end]
@@ -1679,17 +1679,17 @@ phi.Emit:Library
 	[Text: TextI t;]
 		when t.op
 			is TextOp.LITERAL
-				int r: (A64.Target: t.dst X + 9);
+				int r: (A64.Target: t.dst (X + 9));
 				call A64.TextAddress: (A64.Sized: r true) t.literal;
 				call A64.Put: t.dst r;
 			;;
 			is TextOp.OR_EMPTY
 				# a, or '' when a is 0
-				int r: (A64.Target: t.dst X + 9);
-				int a: (A64.GetAt: t.a X + 8 true);
-				call A64.TextAddress: X + 16 Word.NONE;
+				int r: (A64.Target: t.dst (X + 9));
+				int a: (A64.GetAt: t.a (X + 8) true);
+				call A64.TextAddress: (X + 16) Word.NONE;
 				call A64.RI: 'cmp' a 0;
-				call A64.R3C: 'csel' (A64.Sized: r true) a X + 16 'ne';
+				call A64.R3C: 'csel' (A64.Sized: r true) a (X + 16) 'ne';
 				call A64.Put: t.dst r;
 			;;
 			is TextOp.COPY
@@ -1698,7 +1698,7 @@ phi.Emit:Library
 				call A64.PlaceAddress: 0 t.place;
 				call A64.MovImm: 2 t.room false;
 				call A64.E: 'bl phi_strcpy';
-				call A64.RJ: 'cbnz' W + 3 (TextError: t.held);
+				call A64.RJ: 'cbnz' (W + 3) (TextError: t.held);
 			;;
 			is TextOp.LENGTH
 				call A64.Need: 'phi_strlen';
@@ -1749,7 +1749,7 @@ phi.Emit:Library
 						call ArmVecs.Return: (Ir.Reg: r.value);
 					;;
 					else
-						call A64.Into: 0 r.value r.wide or r.pointer;
+						call A64.Into: 0 r.value (r.wide or r.pointer);
 					;;
 				;;
 				call Epilogue;
@@ -1761,15 +1761,15 @@ phi.Emit:Library
 
 	[Branch: BranchT b; int next: 0;]
 		if b.is_float
-			int a: (A64.FGet: b.a D + 30);
-			int with: (A64.FGet: (Ir.Reg: b.b) D + 31);
+			int a: (A64.FGet: b.a (D + 30));
+			int with: (A64.FGet: (Ir.Reg: b.b) (D + 31));
 			call A64.R2: 'fcmp' a with;
 			# (not a number: each but != fails, so it goes to otherwise)
 			call A64.BIf: (FCondName: b.cond) (LabelOf: b.then);
 			if b.otherwise.place is not next call A64.J: 'b' (LabelOf: b.otherwise);
 			return;
 		;;
-		int a: (A64.Get: b.a X + 9);
+		int a: (A64.Get: b.a (X + 9));
 		bln wide: fn.values:(b.a as int).wide;
 		if not b.has_test_mask and b.b is Opnd.ZERO and b.cond <= Cond.NE and (IrOptions.On: 'tidy')
 			# (against 0: one instruction that tests and jumps, as far as b.cond reaches)
@@ -1805,7 +1805,7 @@ phi.Emit:Library
 	# (as x86's), indexed by the value less the smallest; otherwise a compare and jump for each case.
 	[Switch: SwitchT s; int next: 0;]
 		bln wide: fn.values:(s.value as int).wide;
-		int v: (A64.Get: s.value X + 9);
+		int v: (A64.Get: s.value (X + 9));
 		if s.case_values.len >= 4
 			i64 low: s.case_values:0;
 			i64 high: low;
@@ -1848,16 +1848,16 @@ phi.Emit:Library
 				table.targets:k is (LabelOf: s.default);
 			;;
 		;;
-		int i: (A64.Sized: X + 9 wide);
+		int i: (A64.Sized: (X + 9) wide);
 		if low > 0 and low < 4096
 			call A64.R2I: 'sub' i v low;
 		;;
 		elif low < 0 and low > -4096
-			call A64.R2I: 'add' i v 0 - low;
+			call A64.R2I: 'add' i v (0 - low);
 		;;
 		elif low is not 0
-			call A64.MovImm: X + 17 low wide;
-			call A64.R3: 'sub' i v (A64.Sized: X + 17 wide);
+			call A64.MovImm: (X + 17) low wide;
+			call A64.R3: 'sub' i v (A64.Sized: (X + 17) wide);
 		;;
 		elif i is not v
 			call A64.R2: 'mov' i v;
@@ -1865,7 +1865,7 @@ phi.Emit:Library
 		call Compare: i (Ir.Const: span - 1) wide;
 		call A64.BIf: 'hi' (LabelOf: s.default);
 		if not wide call A64.E: 'mov w9, w9';
-		call A64.RJ: 'adr' X + 16 table.label;
+		call A64.RJ: 'adr' (X + 16) table.label;
 		call A64.E: 'ldrsw x17, [x16, x9, lsl #2]';
 		call A64.E: 'add x16, x16, x17';
 		call A64.E: 'br x16';
