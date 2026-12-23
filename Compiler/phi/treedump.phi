@@ -6,6 +6,7 @@
 #   treedump LIST SYSTEM      a hash of the whole program each file is, with all it uses, on a system
 #   treedump FILE.phi SYSTEM  (macos, linux, linux64, windows, windows64, phios), or its text
 #   treedump builtins         the built-ins' table
+#   treedump FILE.phi fold    each expression's value, if it's known when it's built, for types given in turn
 use words;
 use program;
 use semantics.builtins;
@@ -15,6 +16,7 @@ use syntax.parser;
 use syntax.templates;
 use syntax.refpaths;
 use syntax.nodes;
+use semantics.folding;
 use syntax.dump;
 use user.console;
 use user.environment;
@@ -51,7 +53,7 @@ phi.TreeDump:Program
 	[end]
 
 	[Main]
-		if (Environment.Count) > 1 and not (Strings.Same: (Environment.Argument: 1) 'time')
+		if (Environment.Count) > 1 and not (Strings.Same: (Environment.Argument: 1) 'time') and not (Strings.Same: (Environment.Argument: 1) 'fold')
 			whole is true;
 			host is (HostNamed: (Environment.Argument: 1));
 			call FindFolders;
@@ -63,6 +65,10 @@ phi.TreeDump:Program
 		ptr<u8> path: (Environment.Argument: 0);
 		if (Strings.Same: path 'builtins')
 			call ShowBuiltins;
+			return;
+		;;
+		if (Environment.Count) > 1 and (Strings.Same: (Environment.Argument: 1) 'fold')
+			call Fold: path;
 			return;
 		;;
 		if (Strings.Ends: path '.phi')
@@ -105,6 +111,48 @@ phi.TreeDump:Program
 			call hashes.AddByte: '\n';
 		;;
 		call Console.Write: (hashes.Text) hashes.bytes.len;
+	[end]
+
+	# (both sides walk the same tree in the same order, so this checks Nodes as well as Folding)
+	[Fold: ptr<u8> path: 0;]
+		ref SourceFile file: new SourceFile;
+		if not (file.Load: path)
+			throw 'can\'t read ' path;
+		;;
+		ref DiagnosticBag bag: new DiagnosticBag;
+		ref ProgramNode program: new ProgramNode;
+		new Parser parser;
+		call parser.Read: file bag program;
+		ptr<PhiType> types[];
+		types++ Types.int_ Types.u32_ Types.i64_ Types.u64_ Types.int_ Types.u8_ Types.bln_;
+		int at_: 0;
+		new Nodes all;
+		call all.Program: program;
+		while (all.Next)
+			if all.expression is not empty
+				ptr<ExprHead> head: ((all.expression).Head);
+				head.type is types:(at_ % types.len);
+				at_++;
+			;;
+		;;
+		new Buffer said;
+		call all.Program: program;
+		while (all.Next)
+			if all.expression is empty continue;
+			ptr<ExprHead> head: ((all.expression).Head);
+			call said.AddNumber: head.start;
+			call said.AddByte: ' ';
+			i64 value: 0;
+			if (Folding.Evaluate: all.expression addr value)
+				str digits: value;
+				call said.Add: digits;
+			;;
+			else
+				call said.AddByte: '-';
+			;;
+			call said.AddByte: '\n';
+		;;
+		call Console.Write: (said.Text) said.bytes.len;
 	[end]
 
 	[ShowBuiltins]

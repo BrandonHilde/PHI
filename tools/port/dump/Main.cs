@@ -8,6 +8,7 @@
 //   dump LIST SYSTEM        (macos, linux, linux64, windows, windows64, phios)
 //   dump LIST SYSTEM time
 //   dump builtins           the built-ins' table
+//   dump FILE.phi fold      each expression's value, if it's known when it's built, for types given in turn
 using System.Diagnostics;
 using System.Reflection;
 using System.Text;
@@ -16,7 +17,8 @@ using Phi.Compiler.Semantics;
 using Phi.Compiler.Syntax;
 
 bool timed = args.Length > 1 && args[^1] == "time";
-Host? whole = args.Length > 1 && args[1] != "time" ? args[1] switch
+bool fold = args.Length > 1 && args[1] == "fold";
+Host? whole = args.Length > 1 && args[1] != "time" && !fold ? args[1] switch
 {
     "phios" => Host.PhiOS, "linux" => Host.Linux, "linux64" => Host.Linux64, "windows" => Host.Windows, "windows64" => Host.Windows64, _ => Host.MacOS,
 } : null;
@@ -53,6 +55,14 @@ if (args[0] == "builtins")
     foreach (BuiltinFunction b in Builtins.Functions)
         Write($"{b.Name} {b.Label} [{string.Join(" ", b.Aliases)}] ({string.Join(" ", b.Parameters.Select((p, i) => p + (b.TextParameters.Contains(i) ? "'" : b.BufferParameters.Contains(i) ? "&" : "")))}) " +
               $"{(b.Returns ? b.ResultType.ToString() : "-")} {b.FailsWhen} {b.OnHost} {(b.OnPhiOS ? "phios" : "")} {b.InKernel} {b.InKernelUse} {b.OnlyIn} {b.FloatInstruction} {b.FloatRounding}\n");
+else if (fold)
+{
+    ProgramNode program = Parser.Parse(SourceFile.Load(args[0]), new DiagnosticBag());
+    var types = new[] { PhiType.Int, PhiType.U32, PhiType.I64, PhiType.U64, PhiType.Int, PhiType.U8, PhiType.Bool };
+    int at = 0;
+    foreach (Expr e in SyntaxWalker.Nodes(program).OfType<Expr>()) e.Type = types[at++ % types.Length];
+    foreach (Expr e in SyntaxWalker.Nodes(program).OfType<Expr>()) Write($"{e.Span.Start} {(ConstantFolder.Evaluate(e) is long v ? v.ToString() : "-")}\n");
+}
 else if (args[0].EndsWith(".phi")) Write(Tree(args[0]));
 else if (timed)
 {

@@ -1,0 +1,314 @@
+# The value of an expression that's known when the program is built (ConstantFolder in
+# Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+
+phi.Folding:Library
+{
+	const int LEAST: -2147483648;
+
+	# whether it's known, with the value put at an address
+	[Evaluate: ref Expr e; ptr<i64> value: 0; : bln]
+		when e
+			is NumberExpr n
+				value:0 is n.value;
+				return true;
+			;;
+			is BoolExpr b
+				value:0 is 0;
+				if b.value
+					value:0 is 1;
+				;;
+				return true;
+			;;
+			is StringExpr s
+				if s.head.type is 0 return false;
+				if not (s.head.type.IsNumeric) return false;
+				int code: (Character: s.value);
+				value:0 is code;
+				return code >= 0;
+			;;
+			is NameExpr n
+				if n.symbol is empty return false;
+				ref Symbol symbol: n.symbol;
+				if symbol is ConstantSymbol k
+					value:0 is k.value;
+					return true;
+				;;
+				if symbol is LengthSymbol l
+					value:0 is l.count;
+					return l.has_count;
+				;;
+			;;
+			is MemberExpr m
+				value:0 is m.count;
+				return m.has_count;
+			;;
+			is SizeofExpr s
+				value:0 is s.value;
+				return true;
+			;;
+			is UnaryExpr u
+				if not (Evaluate: u.operand value) return false;
+				if u.op is UnaryOp.NOT
+					value:0 is (value:0 is 0) as i64;
+					return true;
+				;;
+				if u.op is UnaryOp.NEGATE
+					value:0 is 0 - value:0;
+				;;
+				else
+					value:0 is value:0 ^ -1;
+				;;
+				bln wide: u.head.type is not 0;
+				if wide
+					wide is (u.head.type.IsWide);
+				;;
+				if not wide
+					value:0 is (Wrap: value:0);
+				;;
+				return true;
+			;;
+			is BinaryExpr b
+				return (Binary: b value);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# 32-bit two's complement, like the CPU
+	[Wrap: i64 v: 0; : i64]
+	[end: v as int]
+
+	[Binary: BinaryExpr b; ptr<i64> value: 0; : bln]
+		ptr<PhiType> left: ((b.left).Head).type;
+		ptr<PhiType> right: ((b.right).Head).type;
+		if left is 0
+			left is Types.error;
+		;;
+		if right is 0
+			right is Types.error;
+		;;
+		if (left.IsString) return false;
+		i64 x: 0;
+		i64 y: 0;
+		if not (Evaluate: b.left addr x) return false;
+		if not (Evaluate: b.right addr y) return false;
+		if (left.IsWide) or (right.IsWide) return (Wide: b.op x y left.kind is TypeKind.U64 or right.kind is TypeKind.U64 value);
+
+		bln unsigned: (left.IsUnsigned32) or (right.IsUnsigned32);
+		x is (Wrap: x);
+		y is (Wrap: y);
+		i64 ux: x & 0xFFFFFFFF;     # the same bits as u32s
+		i64 uy: y & 0xFFFFFFFF;
+		int by: (y & 31) as int;
+		when b.op
+			is BinaryOp.ADD
+				value:0 is (Wrap: x + y);
+			;;
+			is BinaryOp.SUBTRACT
+				value:0 is (Wrap: x - y);
+			;;
+			is BinaryOp.MULTIPLY
+				value:0 is (Wrap: x * y);
+			;;
+			# (the least int by -1 has no answer in an int: the code stops there, as at a division by 0)
+			is BinaryOp.DIVIDE
+				if y is 0 or (not unsigned and y is -1 and x is LEAST) return false;
+				if unsigned
+					value:0 is (Wrap: ux / uy);
+				;;
+				else
+					value:0 is (Wrap: x / y);
+				;;
+			;;
+			is BinaryOp.MODULO
+				if y is 0 or (not unsigned and y is -1 and x is LEAST) return false;
+				if unsigned
+					value:0 is (Wrap: ux % uy);
+				;;
+				else
+					value:0 is (Wrap: x % y);
+				;;
+			;;
+			is BinaryOp.POWER
+				value:0 is (Power: x y);
+			;;
+			is BinaryOp.BIT_AND
+				value:0 is x & y;
+			;;
+			is BinaryOp.BIT_OR
+				value:0 is x | y;
+			;;
+			is BinaryOp.BIT_XOR
+				value:0 is x ^ y;
+			;;
+			is BinaryOp.SHIFT_LEFT
+				value:0 is (Wrap: x << by);
+			;;
+			is BinaryOp.SHIFT_RIGHT
+				if unsigned
+					value:0 is (Wrap: ux >> by);
+				;;
+				else
+					value:0 is x >> by;
+				;;
+			;;
+			is BinaryOp.AND
+				value:0 is (x is not 0 and y is not 0) as i64;
+			;;
+			is BinaryOp.OR
+				value:0 is (x is not 0 or y is not 0) as i64;
+			;;
+			else
+				if unsigned
+					return (Compared: b.op ux uy false value);
+				;;
+				return (Compared: b.op x y false value);
+			;;
+		;;
+	[end: true]
+
+	[Compared: BinaryOp op; i64 x: 0; i64 y: 0; bln unsigned: false; ptr<i64> value: 0; : bln]
+		bln less: x < y;
+		if unsigned
+			less is (x as u64) < (y as u64);
+		;;
+		bln holds: false;
+		when op
+			is BinaryOp.EQUAL
+				holds is (x is y);
+			;;
+			is BinaryOp.NOT_EQUAL
+				holds is (x is not y);
+			;;
+			is BinaryOp.LESS
+				holds is less;
+			;;
+			is BinaryOp.LESS_EQUAL
+				holds is less or x is y;
+			;;
+			is BinaryOp.GREATER
+				holds is not less and x is not y;
+			;;
+			is BinaryOp.GREATER_EQUAL
+				holds is not less;
+			;;
+			else
+				return false;
+			;;
+		;;
+		value:0 is holds as i64;
+	[end: true]
+
+	# x to the power y in 32 bits, as the code does it: a power below 0 is 0
+	[Power: i64 x: 0; i64 y: 0; : i64]
+		if y < 0 return 0;
+		i64 result: 1;
+		while y > 0
+			if (y & 1) is 1
+				result is (Wrap: result * x);
+			;;
+			x is (Wrap: x * x);
+			y is y >> 1;
+		;;
+	[end: result]
+
+	# the same in 64 bits: signed (i64) unless either side is a u64
+	[Wide: BinaryOp op; i64 x: 0; i64 y: 0; bln unsigned: false; ptr<i64> value: 0; : bln]
+		int by: (y & 63) as int;
+		when op
+			is BinaryOp.ADD
+				value:0 is x + y;
+			;;
+			is BinaryOp.SUBTRACT
+				value:0 is x - y;
+			;;
+			is BinaryOp.MULTIPLY
+				value:0 is x * y;
+			;;
+			is BinaryOp.DIVIDE
+				if y is 0 return false;
+				if unsigned
+					value:0 is ((x as u64) / (y as u64)) as i64;
+				;;
+				elif y is -1
+					value:0 is 0 - x;        # (the least one stays itself)
+				;;
+				else
+					value:0 is x / y;
+				;;
+			;;
+			is BinaryOp.MODULO
+				if y is 0 return false;
+				if unsigned
+					value:0 is ((x as u64) % (y as u64)) as i64;
+				;;
+				elif y is -1
+					value:0 is 0;
+				;;
+				else
+					value:0 is x % y;
+				;;
+			;;
+			is BinaryOp.BIT_AND
+				value:0 is x & y;
+			;;
+			is BinaryOp.BIT_OR
+				value:0 is x | y;
+			;;
+			is BinaryOp.BIT_XOR
+				value:0 is x ^ y;
+			;;
+			is BinaryOp.SHIFT_LEFT
+				value:0 is x << by;
+			;;
+			is BinaryOp.SHIFT_RIGHT
+				if unsigned
+					value:0 is ((x as u64) >> by) as i64;
+				;;
+				else
+					value:0 is x >> by;
+				;;
+			;;
+			else
+				return (Compared: op x y unsigned value);
+			;;
+		;;
+	[end: true]
+
+	# A literal as one character's number, where a number goes: a single byte's value ('a' is 97, '\xED'
+	# is 237), or the number of one character past ASCII ('é' is 233, though it's two bytes of text). -1
+	# when it's no characters, or more than one.
+	[Character: Word text: Word.NONE; : int]
+		ptr<u8> bytes: (Words.Text: text);
+		int count: (Words.Size: text);
+		if count is 1 return bytes:0;
+		if count < 2 or count > 4 return -1;
+		int first: bytes:0;
+		int size: 0;
+		int least: 0x10000;
+		if first >= 0xF0
+			size is 4;
+		;;
+		elif first >= 0xE0
+			size is 3;
+			least is 0x800;
+		;;
+		elif first >= 0xC0
+			size is 2;
+			least is 0x80;
+		;;
+		if size is not count return -1;
+		int code: first & (0xFF >> (size + 1));
+		while int i: 1; i < size; i++;
+			if (bytes:i & 0xC0) is not 0x80 return -1;
+			code is (code << 6) | (bytes:i & 0x3F);
+		;;
+		# (written the long way round, a surrogate, or past the last character: not one)
+		if code < least or code > 0x10FFFF or (code >= 0xD800 and code <= 0xDFFF) return -1;
+	[end: code]
+}
