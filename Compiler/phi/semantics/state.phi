@@ -49,6 +49,7 @@ struct.Names
 			symbols:at_ is symbol;
 			return;
 		;;
+		call Binder.ever_named.Set: word 1;
 		words++ word;
 		symbols++ symbol;
 		if words.len > 8
@@ -63,6 +64,7 @@ struct.Names
 
 	# the name in a place is another from now on
 	[Rename: int at_: 0; Word word: Word.NONE;]
+		call Binder.ever_named.Set: word 1;
 		words:at_ is word;
 		if slots.len > 0 call Place;
 	[end]
@@ -278,6 +280,7 @@ phi.Binder:Library
 	ref BoundUnit units[4];
 	UnitKind main_unit;         # the one structs' methods are in
 	ref Scope scopes[];         # each class's that has a unit, in order
+	new ByWord ever_named;      # every name that anything has been declared with, in any scope
 
 	new MethodTable methods;
 	bln declaring;                  # every class's names are being declared: some may still be to come

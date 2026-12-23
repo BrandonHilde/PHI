@@ -133,7 +133,10 @@ phi.IrRanges:Library
 	int clock;
 	int gone_over[];                # by block: when, and when what it ends with last changed
 	int ended[];
-	int made_at;                    # when anything in anywhere last changed
+	int made_at[];                  # by value: when what's in anywhere last changed
+	int reads[];                    # the values each block reads there, and by block, where its own start (and one more)
+	int reads_first[];
+	int read_by[];                  # by value: the last block they were found in, and 1
 
 	# How many checks went.
 	[Run: ref IrFunction of; : int]
@@ -166,6 +169,10 @@ phi.IrRanges:Library
 		anywhere.len is 0;
 		grew.len is 0;
 		unknown.len is 0;
+		made_at.len is 0;
+		read_by.len is 0;
+		reads.len is 0;
+		reads_first.len is 0;
 		variables.len is 0;
 		marks.len is 0;
 		while int v: 0; v < count; v++;
@@ -175,12 +182,13 @@ phi.IrRanges:Library
 			anywhere++ none;
 			grew++ 0;
 			unknown++ (v > 0 and (live.In: 0 v as VReg));
+			made_at++ 0;
+			read_by++ 0;
 		;;
 		reached.len is 0;
 		gone_over.len is 0;
 		ended.len is 0;
 		clock is 0;
-		made_at is 0;
 		comes_from.len is 0;
 		first.len is 0;
 		goes_to.len is 0;
@@ -280,6 +288,19 @@ phi.IrRanges:Library
 		while int k: 0; k < many; k++;
 			now++ zero;
 		;;
+		while int k: 0; k < fn.blocks.len; k++;
+			ref Block b: fn.blocks:k;
+			reads_first++ reads.len;
+			while each i in b.instrs
+				call IrWalk.Reads: i;
+				call Reads: k;
+			;;
+			if b.finish exists
+				call IrWalk.EndReads: b.finish;
+				call Reads: k;
+			;;
+		;;
+		reads_first++ reads.len;
 
 		int passes: 0;
 		while true
@@ -297,6 +318,16 @@ phi.IrRanges:Library
 			gone++ (Visit: k true);
 		;;
 	[end: gone]
+
+	# what's just been read, in a block, that's kept in anywhere
+	[Reads: int block_: 0;]
+		while each place in IrWalk.reads.list
+			int v: place:0;
+			if tested:v > 0 or read_by:v is block_ + 1 continue;
+			read_by:v is block_ + 1;
+			reads++ v;
+		;;
+	[end]
 
 	# One block: its state from the ways into it, its instructions, and what goes along each way out. Leaving: the checks
 	# that can't fail go, and it gives how many.
@@ -358,7 +389,7 @@ phi.IrRanges:Library
 				anywhere:v is has_;
 				changed is true;
 				clock++;
-				made_at is clock;
+				made_at:v is clock;
 			;;
 		;;
 		if leaving
@@ -371,9 +402,12 @@ phi.IrRanges:Library
 	# has nothing that comes to the block, or that its instructions read, changed since it was gone over?
 	[Same: int at_: 0; : bln]
 		int when_: gone_over:at_;
-		if when_ is 0 or made_at > when_ return false;
+		if when_ is 0 return false;
 		while int e: come_first:at_; e < come_first:(at_ + 1); e++;
 			if ended:(comes_from:(come:e)) > when_ return false;
+		;;
+		while int k: reads_first:at_; k < reads_first:(at_ + 1); k++;
+			if made_at:(reads:k) > when_ return false;
 		;;
 	[end: true]
 

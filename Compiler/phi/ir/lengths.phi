@@ -405,9 +405,27 @@ phi.Lengths:Library
 				call named.Set: (Words.OfBytes: (its + first) (at_ - first)) 1;
 			;;
 		;;
+		# (the text is searched for a label only when the label's first four letters are in it somewhere, and its last four)
+		u64 fours[64];
+		while int i: 0; i < 64; i++;
+			fours:i is 0;
+		;;
+		while int i: 0; i + 4 <= size; i++;
+			int four: (Four: (its + i));
+			fours:(four >> 6) is fours:(four >> 6) | (1 as u64) << (four & 63);
+		;;
 		while each v in unit.variables
 			bln names: (named.Get: v.name) is 1;
-			if not names and v.label is not Word.NONE
+			bln could: v.label is not Word.NONE;
+			if could
+				int long: (Words.Size: v.label);
+				if long >= 4
+					int four: (Four: (Words.Text: v.label));
+					int last: (Four: ((Words.Text: v.label) + long - 4));
+					could is (fours:(four >> 6) >> (four & 63)) & (fours:(last >> 6) >> (last & 63)) & 1 is 1;
+				;;
+			;;
+			if not names and could
 				names is (Strings.Contains: text (Words.Text: v.label));
 			;;
 			if names and shared
@@ -418,6 +436,14 @@ phi.Lengths:Library
 			;;
 		;;
 	[end]
+
+	# four letters as a number up to 4095, the same for the same four
+	[Four: ptr<u8> p: 0; : int]
+		u32 mixed: 0;
+		while int i: 0; i < 4; i++;
+			mixed is (mixed * 31 + p:i) as u32;
+		;;
+	[end: ((mixed ^ (mixed >> 12)) & 4095) as int]
 
 	[InName: u8 c: 0; : bln]
 	[end: c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c >= '0' and c <= '9' or c is '_']

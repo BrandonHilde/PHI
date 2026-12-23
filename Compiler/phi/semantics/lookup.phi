@@ -117,6 +117,7 @@ phi.Lookup:Library
 	# a name from another class in the same unit, if only one class has it: that class's place in
 	# Binder.scopes, or -1
 	[OtherClassWith: Word name: Word.NONE; ref Scope scope; : int]
+		if (Binder.ever_named.Get: name) is 0 return -1;
 		int only: -1;
 		while int i: 0; i < Binder.scopes.len; i++;
 			ref Scope other: Binder.scopes:i;

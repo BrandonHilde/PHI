@@ -67,6 +67,9 @@ struct.AsmLate
 	int segment;
 	bln default_rel;
 	AsmOperand operands[4];
+	bln steady;              # its length is the same in every pass after the first,
+	bln sized;               # and this is it
+	int size;
 }
 
 # a number in buf that waits for a label
@@ -1520,7 +1523,19 @@ phi.AsmX86:Library
 		while int i: 0; i < count; i++;
 			lates:l.operands:i is operands:i;
 		;;
+		lates:l.steady is false;
+		lates:l.sized is false;
 	[end: l]
+
+	# Its length depends on what's known of each number in it, and on the number when that's all that it is: a label's own
+	# never matters. So most have one that can't change after the first pass.
+	[Steady: int l: 0;]
+		while int i: 0; i < lates:l.count; i++;
+			if lates:l.operands:i.kind is REG continue;
+			if not (AsmValues.Steady: lates:l.operands:i.value) return false;
+		;;
+		lates:l.steady is true;
+	[end: true]
 
 	# the kept instruction back, with its numbers as the labels are now
 	[Again: int l: 0;]
@@ -1556,11 +1571,18 @@ phi.AsmX86:Library
 	[end: (Encode: f)]
 
 	[LateSize: int l: 0;]
+		if lates:l.sized return lates:l.size;
 		int was: mode;
-		bln worked: (Again: l);
+		int size: 0;
+		if (Again: l)
+			size is n;
+		;;
 		mode is was;
-		if not worked return 0;
-	[end: n]
+		if lates:l.steady and not AsmValues.first_pass
+			lates:l.sized is true;
+			lates:l.size is size;
+		;;
+	[end: size]
 
 	# its bytes, at `to` in the finished ones; off and before are its place, for its labels
 	[LateWrite: int l: 0; int off: 0; int before: 0; int to: 0;]

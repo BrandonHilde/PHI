@@ -75,6 +75,25 @@ struct.AsmFixup
 	u8 wraps;                # and it's in 16 or 32-bit code, whose addresses are 2 or 4 bytes: they go round
 }
 
+# A stretch of pieces next to each other, of one section, that a pass can go past without looking inside: see
+# AsmCode.Skips. A distance is a jump's, from its end to its target, when nothing has moved.
+struct.AsmStretch
+{
+	int first;               # its first piece
+	int base;                # where that was when the stretch was last passed (the sizes before it)
+	int shift;               # how far its pieces have moved since `after` was written for them
+	bln always;              # something in it isn't a jump to a label: it's looked at in every pass
+	bln stale;               # something in it, or that one of its jumps goes over, has another size
+	int least;               # the furthest it can move back, and on, with the short jumps to what's ahead of it
+	int most;                # staying short
+	int near;                # the shortest distance of its long jumps to what's ahead, and the longest
+	int far;                 # (of those that aren't very far)
+	int room;                # how much can change, anywhere, before a jump that goes very far could be short
+	i64 seen;                # AsmCode.turned when that was found
+	int from;                # the stretches that the others go over
+	int to;
+}
+
 phi.AsmCode:Library
 {
 	const int JUMP: 1;
@@ -98,6 +117,16 @@ phi.AsmCode:Library
 	int bias: 0;             # code.len + bias is the place in it
 	int last: -1;            # its last piece
 	int passes: 0;
+
+	AsmStretch stretches[];
+	int stretch_of[];        # each piece's
+	bln lazy: false;         # `after` is right only with its stretch's shift added: see At
+	i64 turned: 0;           # every change of a size there has been, added up
+	int over: 0;             # the most stretches on one side of it that a stretch's jumps go over
+
+	const int STRETCH: 64;   # the most pieces in one
+	const int VERY_FAR: 4096;
+	const int NEVER: 1000000000;
 
 	i64 origin: 0;           # org
 
@@ -261,6 +290,7 @@ phi.AsmCode:Library
 			sections:section.last is last;
 		;;
 		passes is 0;
+		call Stretch;
 		bln changed: true;
 		stalled is 0;
 		int prior: 0;
@@ -283,6 +313,7 @@ phi.AsmCode:Library
 		;;
 		AsmValues.first_pass is false;
 		AsmValues.in_layout is false;
+		call Rest;
 		while int s: 1; s < sections.len; s++;
 			sections:s.total is sections:s.size;
 			if sections:s.last >= 0
@@ -299,23 +330,196 @@ phi.AsmCode:Library
 		bln first: passes is 1;
 		bln grow_only: stalled >= TRIES;
 		changes is 0;
-		bln changed: false;
 		AsmValues.first_pass is first;
 		AsmValues.in_layout is true;
 		AsmValues.moved is false;
 		int equ: 0;
-		while int i: 0; i < pieces.len; i++;
+		while int s: 0; s < stretches.len; s++;
+			ptr<AsmStretch> t: addr stretches:s;
+			int i: t.first;
 			if equ < AsmValues.moving.len
 				equ is (AsmValues.Capture: equ i);
 			;;
-			ptr<AsmPiece> n: addr pieces:i;
-			int prior: 0;
-			if n.before >= 0
-				prior is after:(n.before);
+			int prior: (At: pieces:i.before);
+			int moved: prior - t.base;
+			t.base is prior;
+			if not first and not grow_only
+				if (Skips: t moved)
+					t.shift is t.shift + moved;
+					continue;
+				;;
 			;;
+			call Look: s moved first grow_only;
+		;;
+		equ is (AsmValues.Capture: equ pieces.len);
+		if AsmValues.moved
+			unsettled is AsmValues.moved_line;
+		;;
+	[end: changes > 0 or first or AsmValues.moved]
+
+	# ---------------------------------------------------------------- what a pass can go past
+
+	# A big program takes thousands of passes (in each, what has moved so far keeps the jumps after it long, so that only the
+	# next few are settled), and in most of them next to nothing changes. A jump's size is worked out from its distance. A
+	# label behind has moved as the jump has, so that only a change between them matters; one ahead hasn't yet, so its
+	# distance is less by what the stretch has moved. So a stretch with nothing changed in what its jumps go over is as it
+	# was unless it has moved by more than one of them can take.
+
+	# the pieces as stretches, before the first pass
+	[Stretch]
+		stretches.len is 0;
+		stretch_of.len is 0;
+		turned is 0;
+		over is 0;
+		int equ: 0;
+		bln alone: false;
+		while int i: 0; i < pieces.len; i++;
+			ptr<AsmPiece> n: addr pieces:i;
+			bln odd: (IsOdd: n);
+			bln starts: i is 0 or odd or alone;
+			# (an equ takes its value where its line is)
+			while equ < AsmValues.moving.len
+				if AsmValues.symbols:(AsmValues.moving:equ).order > i break;
+				starts is true;
+				equ++;
+			;;
+			if not starts
+				ptr<AsmStretch> now: addr stretches:(stretches.len - 1);
+				starts is i - now.first >= STRETCH or pieces:(now.first).section is not n.section;
+			;;
+			if starts
+				AsmStretch one;
+				one.first is i;
+				one.base is 0;
+				one.shift is 0;
+				one.always is odd;
+				one.stale is true;
+				one.from is stretches.len;
+				one.to is stretches.len;
+				stretches++ one;
+			;;
+			alone is odd;
+			stretch_of++ stretches.len - 1;
+		;;
+		lazy is true;
+	[end]
+
+	# Can its size change for anything but how far a label is? (Every pass looks at it then.)
+	[IsOdd: ptr<AsmPiece> n: 0; : bln]
+		if n.kind is LATE return not (AsmX86.Steady: n.extra);
+		if n.kind is not JUMP return true;
+		if n.long_only return false;
+		if n.extra is not 0 return true;
+		int kind: AsmValues.symbols:(n.plus).kind;
+	[end: kind is not AsmValues.LABEL and kind is not AsmValues.OUTSIDE]
+
+	# `after` is right by itself again
+	[Rest]
+		while int s: 0; s < stretches.len; s++;
+			call Shift: s;
+		;;
+		lazy is false;
+	[end]
+
+	[Shift: int s: 0;]
+		int by: stretches:s.shift;
+		if by is 0 return;
+		stretches:s.shift is 0;
+		int stop: (Stop: s);
+		while int i: stretches:s.first; i < stop; i++;
+			after:i is after:i + by;
+		;;
+	[end]
+
+	# the piece after its last
+	[Stop: int s: 0;]
+		if s + 1 < stretches.len return stretches:(s + 1).first;
+	[end: pieces.len]
+
+	# how far the pieces up to this one, a section's last before some place, move that place along, now
+	[At: int piece: 0;]
+		if piece < 0 return 0;
+		if not lazy return after:piece;
+	[end: after:piece + stretches:(stretch_of:piece).shift]
+
+	# would looking at each of its pieces change nothing, when it has moved this far in this pass?
+	[Skips: ptr<AsmStretch> t: 0; int moved: 0; : bln]
+		if t.always or t.stale return false;
+		if moved < t.least or moved > t.most return false;
+		if moved >= t.near - 127 and moved <= t.far + 128 return false;
+		int by: moved;
+		if by < 0
+			by is -by;
+		;;
+	[end: turned - t.seen + by < t.room]
+
+	# each of a stretch's pieces, and what would change them
+	[Look: int s: 0; int moved: 0; bln first: false; bln grow_only: false;]
+		call Shift: s;
+		ptr<AsmStretch> t: addr stretches:s;
+		t.stale is false;
+		t.least is -NEVER;
+		t.most is NEVER;
+		t.near is NEVER;
+		t.far is -NEVER;
+		t.room is NEVER;
+		int from: s;
+		int to: s;
+		i64 before: turned;
+		bln again: first or grow_only;
+		int stop: (Stop: s);
+		while int i: t.first; i < stop; i++;
+			ptr<AsmPiece> n: addr pieces:i;
+			int prior: (At: n.before);
 			int size: n.size;
 			if n.kind is JUMP
 				size is (JumpSize: n i prior first);
+				if near_by
+					# (its distance as it would be with everything where it was before this pass)
+					if ahead
+						distance is distance + moved;
+					;;
+					if distance > VERY_FAR or distance < -VERY_FAR
+						int room: distance;
+						if room < 0
+							room is -room;
+						;;
+						if room - 128 < t.room
+							t.room is room - 128;
+						;;
+						if size is 2
+							again is true;               # (what has moved made it look near)
+						;;
+					;;
+					else
+						int place: 0;
+						if AsmValues.symbols:(n.plus).before >= 0
+							place is stretch_of:(AsmValues.symbols:(n.plus).before);
+						;;
+						if place < from
+							from is place;
+						;;
+						if place > to
+							to is place;
+						;;
+						if ahead and size is 2
+							if distance - 127 > t.least
+								t.least is distance - 127;
+							;;
+							if distance + 128 < t.most
+								t.most is distance + 128;
+							;;
+						;;
+						elif ahead
+							if distance < t.near
+								t.near is distance;
+							;;
+							if distance > t.far
+								t.far is distance;
+							;;
+						;;
+					;;
+				;;
 			;;
 			elif n.kind is ALIGN
 				size is (-(n.off + prior)) & (n.extra - 1);
@@ -335,24 +539,61 @@ phi.AsmCode:Library
 				size is n.size;
 			;;
 			if size is not n.size
+				int by: size - n.size;
+				moved is moved + by;
+				if by < 0
+					by is -by;
+				;;
+				turned is turned + by;
 				n.size is size;
-				changed is true;
 				changes++;
 				unsettled is n.line;
 			;;
 			after:i is prior + size;
 		;;
-		equ is (AsmValues.Capture: equ pieces.len);
-		if AsmValues.moved
-			unsettled is AsmValues.moved_line;
+		t.seen is before;
+		t.from is from;
+		t.to is to;
+		if s - from > over
+			over is s - from;
 		;;
-	[end: changed or first or AsmValues.moved]
+		if to - s > over
+			over is to - s;
+		;;
+		if turned is not before call Stale: s;
+		if again
+			t.stale is true;
+		;;
+	[end]
+
+	# Something in this one has another size: every stretch with a jump that goes over it is looked at again, in this pass
+	# if it's further on.
+	[Stale: int s: 0;]
+		int stop: s + over + 1;
+		if stop > stretches.len
+			stop is stretches.len;
+		;;
+		int from: s - over;
+		if from < 0
+			from is 0;
+		;;
+		while int i: from; i < stop; i++;
+			if stretches:i.from <= s and stretches:i.to >= s
+				stretches:i.stale is true;
+			;;
+		;;
+	[end]
+
+	bln near_by: false;              # JumpSize's: the target is a label of its own section, it went by the distance,
+	bln ahead: false;                # it's further on,
+	int distance: 0;                 # and this is how far
 
 	[LongSize: ptr<AsmPiece> n: 0;]
 		if n.op is 0xEB return n.wide + 1;
 	[end: n.wide + 2]
 
 	[JumpSize: ptr<AsmPiece> n: 0; int i: 0; int prior: 0; bln first: false;]
+		near_by is false;
 		if n.long_only return (LongSize: n);
 		if n.extra is 0
 			ptr<AsmSymbol> s: addr AsmValues.symbols:(n.plus);
@@ -361,10 +602,12 @@ phi.AsmCode:Library
 				if first and s.order > i return 2;
 				int target: s.off + n.c;
 				if s.before >= 0
-					target is target + after:(s.before);
+					target is target + (At: s.before);
 				;;
-				int far: target - (n.off + prior + 2);
-				if far >= -128 and far <= 127 return 2;
+				near_by is true;
+				ahead is s.before >= i;
+				distance is target - (n.off + prior + 2);
+				if distance >= -128 and distance <= 127 return 2;
 				return (LongSize: n);
 			;;
 			if s.kind is AsmValues.OUTSIDE return (LongSize: n);
@@ -375,8 +618,8 @@ phi.AsmCode:Library
 		call AsmValues.Work: v;
 		if not AsmValues.known return 2;
 		if AsmValues.place is not n.section return (LongSize: n);
-		i64 distance: AsmValues.c - (n.off + prior + 2);
-		if distance >= -128 and distance <= 127 return 2;
+		i64 away: AsmValues.c - (n.off + prior + 2);
+		if away >= -128 and away <= 127 return 2;
 	[end: (LongSize: n)]
 
 	[Target: ptr<AsmPiece> n: 0; AsmValue v;]

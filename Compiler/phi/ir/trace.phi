@@ -124,7 +124,7 @@ phi.IrTrace:Library
 
 	# the name a number's value goes by in the form's text; none when it isn't to be shown
 	[NameOf: f64 value: 0.0; : Word]
-		if (Level) < 2 and not inlines_ return Word.NONE;
+		if (Level) < 2 and not inlines_ and not lives_ return Word.NONE;
 		str name: (F: value);
 	[end: (Words.Of: name)]
 

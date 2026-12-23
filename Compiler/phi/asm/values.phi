@@ -43,6 +43,7 @@ struct.AsmSymbol
 	int kept_place;          # and what the layout last made of it: see AsmValues.Capture
 	i64 kept_c;
 	bln captured;
+	bln moves;               # an equ whose value depends on labels
 	int number;              # in an object file: its symbol's number, and where its name is
 	int string;
 }
@@ -265,6 +266,7 @@ phi.AsmValues:Library
 		n.value is kept.len - 1;
 		if not (Known: v)
 			moving++ s;
+			n.moves is true;
 		;;
 		if n.taken_for_label
 			late_names++ n.hash as int;
@@ -626,6 +628,15 @@ phi.AsmValues:Library
 		known is (unknown is 0);
 	[end]
 
+	# After the first pass, is a value a label in every pass, or the same number in every one?
+	[Steady: AsmValue v;]
+		if v.tree is not 0 or v.minus is not 0 return false;
+		if v.plus is 0 return true;
+		ptr<AsmSymbol> n: addr symbols:(v.plus);
+		if n.kind is OUTSIDE return true;
+		if n.kind is EQU return not n.moves;
+	[end: (n.kind is LABEL or n.kind is SPOT or n.kind is START) and n.section is not 0]
+
 	int depth: 0;
 
 	# In the layout an equ is what it was when its line was last passed, as in NASM: for what comes
@@ -704,7 +715,7 @@ phi.AsmValues:Library
 			;;
 			c is n.off;
 			if n.before >= 0
-				c is c + AsmCode.after:(n.before);
+				c is c + (AsmCode.At: n.before);
 			;;
 			place is n.section;
 			if with_addresses
