@@ -1,0 +1,466 @@
+# Source to code, start to finish (Compiler/Phi.Compiler/PhiCompiler.cs): the files a program uses, what they mean, then
+# its assembly; and which of the mistakes found on the way are said, and where.
+use words;
+use source;
+use program;
+use standard;
+use syntax.tree;
+use semantics.binder;
+use semantics.declare;
+use semantics.state;
+use semantics.symbols;
+use a64.build;
+use data.buffer;
+use user.paths;
+use user.strings;
+
+struct.LostLine
+{
+	ref SourceFile file;
+	int line;
+}
+
+struct.Compiled
+{
+	ref DiagnosticBag said;         # its errors and warnings, as they're shown
+	ref ProgramNode program;
+	Loader loader;                  # the files in it, and where they're looked for
+	Buffer assembly;                # the program's, when it's wanted
+	str links[];                    # what the linker is told of the outside libraries it calls
+
+	# a file being checked as part of a program: a mistake in it is said where it is, even in the standard library
+	Word checked;
+
+	[HasErrors: : bln]
+	[end: (said.HasErrors)]
+
+	# A program from its first file. With wanted, its assembly; without, everything that would stop a build is still
+	# found. (loader says for what system, and where to look.)
+	[Compile: ref SourceFile file; bln wanted: true; bln debugs: false; : bln]
+		ref DiagnosticBag bag: new DiagnosticBag;
+		said is bag;
+		program is (loader.Program: file bag);
+		if (bag.HasErrors)
+			# A build shows the other mistakes too, so one build finds them all: what the rest of the program gets wrong,
+			# where that can't be the syntax errors' doing. (Not after templates gave up: there's no end to what they made.)
+			bln lost: program.templates_gave_up;
+			while each u in program.uses
+				if u.target is empty
+					lost is true;
+				;;
+			;;
+			while each d in bag.items
+				if (Strings.Starts: d.message 'can\'t find ')
+					lost is true;
+				;;
+			;;
+			if not lost
+				ref DiagnosticBag later: new DiagnosticBag;
+				# (half-written code can be what no finished program is: then nothing more is said)
+				if call Bind: later throws err
+					later.items.len is 0;
+				;;
+				new SyntaxErrors broken;
+				call broken.AddOthers: bag later;
+			;;
+			call AtUses;
+			return false;
+		;;
+		call Bind: bag;
+		if (bag.HasErrors)
+			call AtUses;
+			return false;
+		;;
+		if not Binder.has_units:(UnitKind.PROGRAM as int) or not (Hosts.IsArm: loader.host) return true;
+		ref BoundUnit unit: Binder.units:(UnitKind.PROGRAM as int);
+		if not (ArmBuild.Program: program unit bag debugs assembly) return false;
+		if wanted
+			call Links: unit;
+		;;
+	[end: not (bag.HasErrors)]
+
+	[Bind: ref DiagnosticBag bag;]
+		call Binding.Structs: program bag loader.host;
+		if (Declaring.Program: program Binding.user_program Binding.protected_mode)
+			call Binding.Bodies: program;
+		;;
+	[end]
+
+	# The linker's arguments for the outside libraries the program calls: a framework ('AppKit.framework', or its path) is
+	# -framework, a library ('libobjc.A.dylib') -l (the linker looks where the system's are, and Building adds where
+	# others are put), one named with its folder that file; libSystem is every program's already.
+	[Links: ref BoundUnit unit;]
+		new ByWord seen;
+		while each f in unit.outside_functions
+			if (seen.Get: f.library_path) is not 0 continue;
+			call seen.Set: f.library_path 1;
+			ptr<u8> path: (Words.Text: f.library_path);
+			str framework: (Framework: path);
+			str name: (Paths.Name: path);
+			if framework.len > 0
+				links++ '-framework' framework;
+			;;
+			elif (Strings.Contains: path '/') and not (Strings.Starts: path '/usr/lib/')
+				links++ path;                       # (a file somewhere said: that file)
+			;;
+			elif (Strings.Starts: name 'lib') and name:3 is not 0 and name:3 is not '.'
+				int stop: 3;
+				while name:stop is not 0 and name:stop is not '.'
+					stop++;
+				;;
+				str short_: (Strings.Part: name 3 stop - 3);
+				if not (Strings.Same: short_ 'System')
+					links++ ('-l' short_);
+				;;
+			;;
+			else
+				links++ path;
+			;;
+		;;
+	[end]
+
+	# AppKit, of /System/Library/Frameworks/AppKit.framework/AppKit; nothing if it isn't one
+	[Framework: ptr<u8> path: ''; : str]
+		new Pieces parts;
+		call parts.Split: path '/';
+		while each part in parts.parts
+			int at_: (Strings.FindLast: part '.framework');
+			if at_ > 0 return (Strings.Part: part 0 at_);
+		;;
+	[end: '']
+
+	# ---------------------------------------------------------------- where mistakes are said
+
+	# The standard library is tested, so an error inside it means a module was used where it can't work (a driver in a
+	# program, a kernel's module on Linux). Its errors become one at the program's `use` that brought the module in, with
+	# the first of them as the reason. An error in a struct or method the module has that takes types, for the types the
+	# program gave it, isn't one of those: it's the program's use, and is said as it is.
+	[AtUses]
+		str where: 'a 16-bit program';
+		if (Binding.HasBase: program Word.PROGRAM)
+			where is 'a PHI OS program';
+			if loader.host is not Host.PHI_OS
+				where is ('a ' (Hosts.Name: loader.host) ' program');
+			;;
+		;;
+		elif (Binding.HasBase: program Word.KERNEL)
+			where is 'a 32-bit kernel';
+		;;
+		ref DiagnosticBag result: new DiagnosticBag;
+		new Reported reported;
+		while each one in said.items
+			ref Diagnostic d: one;
+			if (AtUse: d where reported result) continue;
+			result.items++ d;
+		;;
+		said is result;
+	[end]
+
+	# whether d was said at a use (now, or before it): false when it stays as it is
+	[AtUse: ref Diagnostic d; ptr<u8> where: ''; Reported reported; ref DiagnosticBag result; : bln]
+		if d.warning or d.file is empty or d.for_a_use return false;
+		ptr<u8> path: (Words.Text: d.file.path);
+		if not (Strings.Starts: path 'lib/phi/') return false;
+		Word key: (loader.Key: d.file);
+		if key is checked and checked is not Word.NONE return false;
+		int place: (loader.seen.Get: key);
+		if place is 0 return false;
+		if loader.files:(place - 1).used is empty return false;
+
+		# up the uses to the one in the program's own files
+		str module: (Dotted: path);
+		while (Strings.Starts: (Words.Text: loader.files:(place - 1).used_from.path) 'lib/phi/')
+			int over: (loader.seen.Get: (loader.Key: loader.files:(place - 1).used_from));
+			if over is 0 break;
+			if loader.files:(over - 1).used is empty break;
+			place is over;
+		;;
+		ref SourceFile from: loader.files:(place - 1).used_from;
+		ref UseDecl used: loader.files:(place - 1).used;
+		if (Strings.Starts: (Words.Text: from.path) 'lib/phi/') return false;
+		while each had in reported.uses
+			if had is used return true;
+		;;
+		reported.uses++ used;
+
+		str what: (module ' doesn\'t work');
+		if not (Strings.Same: (Words.Text: used.path) module)
+			what is ((Words.Text: used.path) ' needs ' module ', which doesn\'t work');
+		;;
+		ref Diagnostic moved: new Diagnostic;
+		moved.file is from;
+		moved.start is used.start;
+		moved.stop is used.stop;
+		moved.message is (what ' in ' where ' (' path ':' (d.file.Line: d.start) ': ' d.message ')');
+		result.items++ moved;
+	[end: true]
+
+	# lib/phi/user/files.phi as a use names it
+	[Dotted: ptr<u8> path: ''; : str]
+		str name: (Strings.Part: path 8 (Strings.Length: path) - 12);
+	[end: (Strings.Replace: name '/' '.')]
+}
+
+struct.Reported
+{
+	ref UseDecl uses[];
+}
+
+# Of the errors found in what did parse, those worth showing beside the syntax errors: an error that a line the parser gave
+# up on could have caused is left out, since fixing that line would make it go away. That's one on such a line; one that
+# names something such a line names (the line may have declared it); and an "unknown" one whose name is written anywhere
+# else in its file (what declares it may be what was lost). A use that didn't parse leaves them all out, as a whole file's
+# names are missing then.
+struct.SyntaxErrors
+{
+	LostLine lines[];
+	ByWord names;                   # those the lost lines name
+	ref Diagnostic errors[];        # the later ones, and which of them follow from what was lost
+	bln follows[];
+	Word found[];                   # the names of the text last looked at (NamesOn, Quoted)
+
+	[AddOthers: ref DiagnosticBag bag; ref DiagnosticBag later;]
+		while each d in bag.items
+			if d.file is empty return;
+			int line: (d.file.Line: d.start);
+			# (what was lost may run on from the line before, or onto the next)
+			if not (IsPlain: d.file line) return;
+			while int near: line - 1; near <= line + 1; near++;
+				LostLine one;
+				one.file is d.file;
+				one.line is near;
+				lines++ one;
+				call NamesOn: (LineText: d.file near);
+				call LoseFound;
+			;;
+		;;
+
+		# An error that follows from what was lost can itself make others: the method it's in may give back another type
+		# now, and what its line declares may be another type. So what such an error's line names, and its method, are lost
+		# too, until nothing more is.
+		while each d in later.items
+			if d.warning or d.file is empty continue;
+			errors++ d;
+			follows++ false;
+		;;
+		bln more: true;
+		while more
+			more is false;
+			while int i: 0; i < errors.len; i++;
+				ref Diagnostic d: errors:i;
+				if follows:i continue;
+				if not (Follows: d) continue;
+				follows:i is true;
+				more is true;
+				int line: (d.file.Line: d.start);
+				call NamesOn: (LineText: d.file line);
+				call LoseFound;
+				call Quoted: d.message;
+				call LoseFound;
+				Word method_: (MethodAround: d.file line);
+				if method_ is not Word.NONE
+					call names.Set: method_ 1;
+				;;
+			;;
+		;;
+
+		int before: bag.items.len;
+		while int i: 0; i < errors.len; i++;
+			if follows:i continue;
+			ref Diagnostic d: errors:i;
+			bln had: false;
+			while int k: before; k < bag.items.len; k++;
+				ref Diagnostic other: bag.items:k;
+				if other.file is d.file and other.start is d.start and other.stop is d.stop and (Strings.Same: other.message d.message)
+					had is true;
+				;;
+			;;
+			if not had
+				bag.items++ d;
+			;;
+		;;
+	[end]
+
+	[LoseFound]
+		while each name in found
+			call names.Set: name 1;
+		;;
+	[end]
+
+	[AnyLost: : bln]
+		while each name in found
+			if (names.Get: name) is not 0 return true;
+		;;
+	[end: false]
+
+	[Follows: ref Diagnostic d; : bln]
+		int line: (d.file.Line: d.start);
+		while each lost in lines
+			if lost.file is d.file and lost.line is line return true;
+		;;
+		call Quoted: d.message;
+		if (AnyLost) return true;
+		# its own line names something lost, or (for an error about a whole method, at its heading) anything in the method does
+		str text: (LineText: d.file line);
+		call NamesOn: text;
+		if (AnyLost) return true;
+		if (Strings.Starts: (Strings.TrimStart: text) '[')
+			while int under: line + 1; true; under++;
+				str one: (LineText: d.file under);
+				if one.len is 0 break;
+				str trimmed: (Strings.TrimStart: one);
+				if (Strings.Starts: trimmed '}') break;
+				call NamesOn: one;
+				if (AnyLost) return true;
+				if (Strings.Starts: trimmed '[end') break;
+			;;
+		;;
+		if (Strings.Contains: d.message 'unknown ')
+			call Quoted: d.message;
+			while each name in found
+				if (WrittenElsewhere: d.file name d.start d.stop) return true;
+			;;
+		;;
+		# (a type that couldn't be worked out is something lost, too)
+	[end: (Strings.Contains: d.message ' ?') or (Strings.Contains: d.message 'a nothing')]
+
+	# True when a line is one statement inside a class or a method: not a heading, a block's start or end, or a declaration
+	# other code is laid out by (a use, a constant, anything in a struct, an enum or an interface). Losing such a line loses
+	# nothing else.
+	[IsPlain: ref SourceFile file; int line: 0; : bln]
+		str text: (Strings.Trim: (LineText: file line));
+		if text.len is 0 return false;
+		str structure: '[' '{' '}' ';;' 'phi.' 'struct.' 'enum.' 'interface.' 'asm.' 'x64.' 'sys.' 'use ' 'const ' 'if ' 'else' 'while ' 'when ' 'is ' 'unsafe' 'locked ' 'new ';
+		while each start in structure
+			if (Strings.Starts: text start) return false;
+		;;
+		# what it's in: the nearest heading above it at the start of a line
+		while int upper: line - 1; upper >= 1; upper--;
+			str heading: (LineText: file upper);
+			if (Strings.Starts: heading 'phi.') return true;
+			if (Strings.Starts: heading 'struct.') or (Strings.Starts: heading 'enum.') or (Strings.Starts: heading 'interface.') return false;
+			if (Strings.Starts: heading 'asm.') or (Strings.Starts: heading 'x64.') return false;
+		;;
+	[end: false]
+
+	# the name of the method a line is in ([Name: ...] above it, before any [end]), or NONE in a class's own code
+	[MethodAround: ref SourceFile file; int line: 0; : Word]
+		while int upper: line; upper >= 1; upper--;
+			str text: (Strings.Trim: (LineText: file upper));
+			if upper < line and (Strings.Starts: text '[end') return Word.NONE;
+			if (Strings.Starts: text 'phi.') or (Strings.Starts: text 'struct.') return Word.NONE;
+			if text:0 is '[' and not (Strings.Starts: text '[end')
+				int at_: 0;
+				int size: 0;
+				if (NextName: text addr at_ addr size) return (Words.OfBytes: (addr text:at_) size);
+			;;
+		;;
+	[end: Word.NONE]
+
+	[LineText: ref SourceFile file; int line: 0; : str]
+		if line < 1 or line > file.line_starts.len return '';
+		int from: file.line_starts:(line - 1);
+		int to: from;
+		while to < file.size and file.text:to is not '\n'
+			to++;
+		;;
+	[end: (Strings.Part: file.text + from 0 to - from)]
+
+	# the next name in a text from at_ on (letters, digits and _, from a letter on), and how long it is
+	[NextName: ptr<u8> text: ''; ptr<int> at_: 0; ptr<int> size: 0; : bln]
+		int i: at_:0;
+		while text:i is not 0 and not (IsLetter: text:i)
+			i++;
+		;;
+		at_:0 is i;
+		while (IsLetter: text:i) or (text:i >= '0' and text:i <= '9')
+			i++;
+		;;
+		size:0 is i - at_:0;
+	[end: i > at_:0]
+
+	[IsLetter: u8 c: 0; : bln]
+	[end: (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c is '_']
+
+	# the names written on a line: its words, but for the language's own and what's in quotes or a comment
+	[NamesOn: ptr<u8> line: '';]
+		found.len is 0;
+		int i: 0;
+		while line:i is not 0
+			if line:i is '#' return;
+			if line:i is '\''
+				int k: i + 1;
+				while line:k is not 0 and line:k is not '\''
+					if line:k is '\\'
+						k++;
+						if line:k is 0 break;
+					;;
+					k++;
+				;;
+				# (one that isn't closed is only a quote)
+				if line:k is '\''
+					i is k + 1;
+					continue;
+				;;
+			;;
+			if not (IsLetter: line:i)
+				i++;
+				continue;
+			;;
+			int from: i;
+			while (IsLetter: line:i) or (line:i >= '0' and line:i <= '9')
+				i++;
+			;;
+			Word word: (Words.OfBytes: line + from i - from);
+			if not (Words.IsReserved: word)
+				found++ word;
+			;;
+		;;
+	[end]
+
+	# the names a message has in quotes: 'count', and Player of 'Player.Move'
+	[Quoted: ptr<u8> message: '';]
+		found.len is 0;
+		int i: 0;
+		while message:i is not 0
+			if message:i is not '\'' or not (IsLetter: message:(i + 1))
+				i++;
+				continue;
+			;;
+			int from: i + 1;
+			int to: from;
+			while (IsLetter: message:to) or (message:to >= '0' and message:to <= '9')
+				to++;
+			;;
+			int stop: to;
+			if message:stop is '.' or message:stop is ':'
+				while message:stop is not 0 and message:stop is not '\''
+					stop++;
+				;;
+			;;
+			if message:stop is not '\''
+				i++;
+				continue;
+			;;
+			found++ (Words.OfBytes: message + from to - from);
+			i is stop + 1;
+		;;
+	[end]
+
+	[WrittenElsewhere: ref SourceFile file; Word name: Word.NONE; int start: 0; int stop: 0; : bln]
+		ptr<u8> what: (Words.Text: name);
+		int size: (Words.Size: name);
+		int at_: 0;
+		int length: 0;
+		while (NextName: file.text addr at_ addr length)
+			if length is size and (at_ < start or at_ >= stop)
+				int k: 0;
+				while k < size and file.text:(at_ + k) is what:k
+					k++;
+				;;
+				if k is size return true;
+			;;
+			at_ is at_ + length;
+		;;
+	[end: false]
+}

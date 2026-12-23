@@ -1,0 +1,189 @@
+# What phi says it does: all of it (phi --help), and one command's part (phi test --help).
+use command.say;
+use user.strings;
+
+phi.Usage:Library
+{
+	[Text: : str]
+		str text: '';
+		text++ 'usage:\n';
+		text++ '  phi check <file.phi> [--target <system>]\n';
+		text++ '                                       report errors without building\n';
+		text++ '  phi fmt <file.phi or folder> ... [--check]\n';
+		text++ '                                       lay out each file in place: indentation by tabs, no trailing\n';
+		text++ '                                       spaces, and parentheses around an expression in a call with\n';
+		text++ '                                       several arguments; --check changes nothing, and fails if\n';
+		text++ '                                       any file would change\n';
+		text++ '  phi build <file.phi> [-o <dir>] [--target <system>]\n';
+		text++ '                                       compile to a bootable disk image; with --target linux or\n';
+		text++ '                                       windows, a program (phi.Name:Program) becomes an ordinary\n';
+		text++ '                                       executable for that system instead (NAME, or NAME.exe);\n';
+		text++ '                                       linux64 and windows64 are 64-bit ones (an assembly block\n';
+		text++ '                                       needs an x64. version of itself there);\n';
+		text++ '                                       with --library, a library (phi.Name:Library): NAME.philib, next\n';
+		text++ '                                       to the file or in -o, for each system it builds for (or only\n';
+		text++ '                                       --target\'s), which another program includes with use NAME;\n';
+		text++ '                                       without this file or any of its source\n';
+		text++ '                                       --x86-64-v2: for CPUs with x86-64-v2 (since about 2009-2011),\n';
+		text++ '                                       whose vec code is shorter; an older one says so and stops\n';
+		text++ '                                       --app (with --target macos): a Mac app, NAME.app, that the\n';
+		text++ '                                   Finder opens with a double click (its id org.phi.NAME)\n';
+		text++ '                                   --stack small|normal|large|huge (or bytes): the main stack a\n';
+		text++ '                                       Windows program reserves (1 MB unless it says); Linux uses\n';
+		text++ '                                       the system\'s, and a thread\'s is Threads.Start\'s StackSize\n';
+		text++ '  phi run  <file.phi> [--debug] [--keep-disk] [--disk-mb <MB>] [--memory <MB>] [--cores <n>] [--target <system>] [-- <arguments>]\n';
+		text++ '                                       build, then boot it in QEMU (serial output prints here);\n';
+		text++ '                                       --target windows or windows64 with --debug (on build too)\n';
+		text++ '                                       writes a NAME.pdb, so a debugger steps through its PHI lines;\n';
+		text++ '                                       with --target, run the executable here (a Linux one under\n';
+		text++ '                                       WSL on Windows), with the arguments after --;\n';
+		text++ '                                       --keep-disk keeps the files a kernel saved for next time\n';
+		text++ '                                       (programs from the rootfs are updated on it; on build\n';
+		text++ '                                       too, which makes or updates that disk, NAME.kept.img,\n';
+		text++ '                                       for whoever starts QEMU themselves),\n';
+		text++ '                                       --disk-mb makes a kernel\'s disk bigger than 16 MB: FAT16 up to 2047,\n';
+		text++ '                                       FAT32 past it, up to 131071 (on build too; a kept disk keeps its own size),\n';
+		text++ '                                       --memory gives the machine more (or less) than 128 MB, up to 1024;\n';
+		text++ '                                       with NAME.machines next to it, it and the machines listed there\n';
+		text++ '                                       boot together on one network, each in a window;\n';
+		text++ '                                       --nic virtio gives the machine a virtio-net card (not an RTL8139),\n';
+		text++ '                                       --disk virtio or nvme a virtio-blk or NVMe disk (not an IDE one)\n';
+		text++ '  phi test  [dir|file.phi] [-f <name>] [--timeout <sec>] [--input <file>] [--contains <file>] [--keep-output]\n';
+		text++ '            [--memory <MB>] [--cores <n>] [--target <system>] [--no-retry] [--debug-builds] [--apart]\n';
+		text++ '                                       boot each test headless and compare its serial\n';
+		text++ '                                       output with NAME.expected (default dir: tests/);\n';
+		text++ '                                       tests that can also run as Linux and Windows programs do,\n';
+		text++ '                                       where this computer can run them; --target linux (or\n';
+		text++ '                                       windows) runs only those, without QEMU;\n';
+		text++ '                                       --input scripts the input instead of NAME.input,\n';
+		text++ '                                       --contains checks for the lines of a file instead of NAME.expected,\n';
+		text++ '                                       --keep-output saves NAME.actual even when it passes;\n';
+		text++ '                                       the tests of a folder that can share a program run as one for each\n';
+		text++ '                                       system first, and what passes there has passed; the rest (and\n';
+		text++ '                                       every test, with --apart) are each built and run alone;\n';
+		text++ '                                       a test that fails runs once more, and one that passes then is\n';
+		text++ '                                       listed at the end (--no-retry: no second run; --debug-builds:\n';
+		text++ '                                       Windows programs as --debug makes them, to see they do the same); one that runs\n';
+		text++ '                                       out of time says where each thread (or CPU) was\n';
+		text++ '  phi test  --bench [-f <name>] [--save-bench] [--tolerance <percent>]\n';
+		text++ '                                       run the benchmarks (tests/bench_NAME.phi) counting instructions,\n';
+		text++ '                                       and fail one whose counts are more than the tolerance\n';
+		text++ '                                       (default 2%) over the ones saved in NAME.bench;\n';
+		text++ '                                       --save-bench saves the new counts instead\n';
+		text++ '  phi compare [dir] [-f <name>] [--runs <n>] [--save <file.md>] [--check <file.md>] [--tolerance <percent>] [--varies] [-- <arguments>]\n';
+		text++ '                                       how fast PHI is beside C and C#: each benchmark in dir (default\n';
+		text++ '                                       bench/) is one program written as NAME.phi, NAME.c and NAME.cs;\n';
+		text++ '                                       each is built for this computer (PHI in 64 and 32 bits, C with\n';
+		text++ '                                       -O2 and -O0, C# as a Release build) and run --runs times\n';
+		text++ '                                       (default 5), and the best times are listed with PHI\'s over each\n';
+		text++ '                                       of the others\'; one that prints something else than PHI\'s fails;\n';
+		text++ '                                       --save writes the tables to a Markdown file; --check FILE fails\n';
+		text++ '                                       a benchmark whose time over gcc -O2\'s or C#\'s is more than\n';
+		text++ '                                       --tolerance percent (default 10) over the same ratio in FILE\n';
+		text++ '                                       (a file --save wrote, such as bench/RESULTS.md)\n';
+		text++ '  phi profile <file.phi> [--input <file>] [--seconds <n>] [--top <n>] [--memory <MB>]\n';
+		text++ '                                       boot it in QEMU, sampling where the CPU is, and list the PHI\n';
+		text++ '                                       lines and methods that took the most time; with a window\n';
+		text++ '                                       until you close it, or headless with --input (until the\n';
+		text++ '                                       script ends) or --seconds\n';
+		text++ '  phi profile <file.phi> --target linux|linux64 [--top <n>] [-- <arguments>]\n';
+		text++ '                                       build it as a Linux program that notes where it is for each\n';
+		text++ '                                       millisecond of CPU time it uses, run it here, and list the\n';
+		text++ '                                       lines and methods that took the most when it ends\n';
+		text++ '  phi load <file.phi> [--connections <n>] [--seconds <n>] [--port <n>] [--client <file.phi>] [--root <file.der> --host <name>] [--nic <card>] [--profile] [--target <system>]\n';
+		text++ '                                       boot a server with load-client kernels on one network, which\n';
+		text++ '                                       open n TCP connections to it (default 100, to port 4001), log\n';
+		text++ '                                       each in, and have each say a line a second for the run (default\n';
+		text++ '                                       30 s), checking every answer comes back in order (the mmo\n';
+		text++ '                                       sample\'s lobby); --client uses another load-client kernel (such\n';
+		text++ '                                       as samples/mmo/load_players.phi, n players in the mmo world);\n';
+		text++ '                                       a server that reports its tick fails if a tick was late;\n';
+		text++ '                                       --root and --host make each connection TLS, checking the server\'s\n';
+		text++ '                                       certificate is for that host and goes back to that root (DER);\n';
+		text++ '                                       --profile samples where the server\'s time goes;\n';
+		text++ '                                       --target linux (or windows) runs a server program (such as\n';
+		text++ '                                       samples/mmo/server.rootfs/world.phi) and the clients as\n';
+		text++ '                                       programs on this computer instead\n';
+		text++ '  phi fuzz code [--count <n>] [--seed <n>] [--target <system>] [-o <dir>] [--keep] [--one-way]\n';
+		text++ '                                       write random programs, each with what it must print worked\n';
+		text++ '                                       out as it\'s written, build them for the systems this computer\n';
+		text++ '                                       runs (or only --target\'s) and compare: a difference is a bug in\n';
+		text++ '                                       the code generator. 100 programs unless --count says; the same\n';
+		text++ '                                       --seed makes the same programs. One that comes out wrong is\n';
+		text++ '                                       kept in fuzz-failures (or -o\'s folder); --keep keeps them all.\n';
+		text++ '                                       Each is built two ways for a system, as PHI builds it and as\n';
+		text++ '                                       the plainest code (the generator alone on x86, the optimiser\'s\n';
+		text++ '                                       steps left out on ARM); --one-way builds it the first way only\n';
+		text++ '  phi fuzz numbers [--count <n>] [--seed <n>] [--target <system>] [-o <dir>] [--keep] [--one-way]\n';
+		text++ '                                       the same, with programs of 64-bit and floating point numbers:\n';
+		text++ '                                       i64s, u64s and f64s in variables, fields and arrays, math among\n';
+		text++ '                                       them and with ints and u32s, shifts, casts, comparisons and calls;\n';
+		text++ '                                       an f64 is compared by its 64 bits\n';
+		text++ '  phi fuzz objects [--count <n>] [--seed <n>] [--target <system>] [-o <dir>] [--keep] [--one-way] [--trace]\n';
+		text++ '                                       the same, with programs of what PHI allocates and frees itself:\n';
+		text++ '                                       objects, text and arrays that grow, structs that hold them and\n';
+		text++ '                                       structs that take types, copied, handed over, added to and from\n';
+		text++ '                                       themselves, lent to methods and given back. Each also runs on\n';
+		text++ '                                       the checking heap, where memory used after it\'s freed stops it,\n';
+		text++ '                                       and says whether any was left behind. --trace prints every\n';
+		text++ '                                       variable after every statement, to find the one that went wrong\n';
+		text++ '  phi fuzz parsers [--count <n>] [--seed <n>] [--target <system>] [-o <dir>] [--keep]\n';
+		text++ '                                       programs that give PHI\'s own parsers what others could send:\n';
+		text++ '                                       DNS answers, certificates, TLS 1.3 messages and records, and\n';
+		text++ '                                       HTTP replies, each a real one with lengths and bytes changed,\n';
+		text++ '                                       on the checking heap, where reading past what was given stops\n';
+		text++ '                                       it. Each prints which input it\'s on: the one it stopped at, or\n';
+		text++ '                                       never finished, is the one before the first line missing\n';
+		text++ '  phi serve <dir> [--https] [--port <n>]\n';
+		text++ '                                       serve a folder over HTTP (or HTTPS) on this computer;\n';
+		text++ '                                       a kernel in QEMU reaches it at 10.0.2.2\n';
+		text++ '  phi lsp                              the language server, for an editor: errors as you type, going\n';
+		text++ '                                       to a definition and completing names, over standard input and\n';
+		text++ '                                       output (PHI-VSCODE is the extension for VS Code)\n';
+		text++ '  phi vendor                           the C libraries that come with PHI (the vendor folder), each\n';
+		text++ '                                       used whole from one line: use vendor.raylib;\n';
+		text++ '  --assembler nasm|phi|both            with any command that builds: what assembles its x86 code. NASM\n';
+		text++ '                                       unless it says; phi is PHI Assembler (phiasm, beside phi or on\n';
+		text++ '                                       the PATH), which makes the same bytes; both runs the two and\n';
+		text++ '                                       fails if they differ. PHI_ASSEMBLER sets it without typing it\n';
+		text++ '  phi --version                        which PHI this is, and which compiled libraries it loads\n';
+	[end: text]
+
+	[Show]
+		log (Text);
+	[end]
+
+	# The entries for one command: each starts "  phi NAME" and runs to the next that starts so. false if there are none.
+	[Of: ptr<u8> command: ''; : bln]
+		str about: '';
+		bln inside: false;
+		new Pieces all;
+		call all.Lines: (Text);
+		while each line in all.parts
+			if line.len is 0 continue;
+			if (Strings.Starts: line '  phi ')
+				new Pieces words;
+				call words.Words: line;
+				inside is false;
+				if words.parts.len > 1
+					inside is (Strings.Same: words.parts:1 command);
+				;;
+			;;
+			elif not (Strings.Starts: line '   ')
+				inside is false;
+			;;
+			if inside
+				about++ '\n' line;
+			;;
+		;;
+		if about.len is 0 return false;
+		log 'usage:' about '\n';
+	[end: true]
+
+	# a command that can't be done as it was given: why, and how it's given
+	[Refuse: ptr<u8> why: '';]
+		call Say.Error: why;
+		call Say.ToErrors: (Text);
+		exit 1;
+	[end]
+}

@@ -1,0 +1,74 @@
+# The files that come with phi: the standard library (phi/user/files.phi ...) and the runtime's assembly
+# (arm64_macos/console.s ...), named as they are in the repository's folder lib. phi has them inside it, as
+# text in a module that's generated (inside.phi, which embed.phi writes); a program that works on them in the
+# repository says where that is in folder instead.
+use data.buffer;
+use words;
+use user.files;
+use user.paths;
+use user.strings;
+
+struct.StandardFile
+{
+	ptr<u8> name;
+	ptr<u8> text;               # with a zero after it
+	int size;
+}
+
+phi.Standard:Library
+{
+	Word folder;                # the repository's lib, or NONE for the files inside phi
+	StandardFile files[];
+	new ByWord places;              # each one's place in files, and 1, by its name
+
+	# one of the files inside phi, its text as it is in the program
+	[Add: ptr<u8> name: ''; ptr<u8> text: ''; int size: 0;]
+		StandardFile one;
+		one.name is name;
+		one.text is text;
+		one.size is size;
+		files++ one;
+		call places.Set: (Words.Of: name) files.len;
+	[end]
+
+	# Whether there's a file of this name. (They're matched exactly, and all of them are in small letters:
+	# read from a folder, macOS and Windows would find phi/user/Threads.phi too.)
+	[Has: ptr<u8> name: ''; : bln]
+		if folder is Word.NONE return (places.Get: (Words.Of: name)) is not 0;
+		while int i: 0; name:i is not 0; i++;
+			if name:i >= 'A' and name:i <= 'Z' return false;
+		;;
+	[end: (Files.IsFile: (Paths.Join: (Words.Text: folder) name))]
+
+	# its text, with a zero after it, or 0 if there's none
+	[Text: ptr<u8> name: ''; ptr<int> size: 0; : ptr<u8>]
+		if not (Has: name) return 0;
+		if folder is not Word.NONE return (Files.Load: (Paths.Join: (Words.Text: folder) name) size);
+		int place: (places.Get: (Words.Of: name));
+		size:0 is files:(place - 1).size;
+	[end: files:(place - 1).text]
+
+	# the names of the files right in one of its folders (arm64_macos), in order, a line each
+	[In: ptr<u8> within: ''; Buffer names;]
+		if folder is not Word.NONE
+			new Listing here;
+			if call here.Read: (Paths.Join: (Words.Text: folder) within) throws err
+				throw 'the compiler\'s own files can\'t be read: ' err.message;
+			;;
+			while int i: 0; i < here.names.len; i++;
+				if not (here.IsFile: i) continue;
+				call names.Add: here.names:i;
+				call names.AddByte: '\n';
+			;;
+			return;
+		;;
+		str start: (within '/');
+		while each f in files
+			if not (Strings.Starts: f.name start) continue;
+			ptr<u8> rest: f.name + start.len;
+			if (Strings.Contains: rest '/') continue;
+			call names.Add: rest;
+			call names.AddByte: '\n';
+		;;
+	[end]
+}

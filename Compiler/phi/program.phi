@@ -2,6 +2,7 @@
 # Compiler/Phi.Compiler/PhiCompiler.cs).
 use words;
 use source;
+use standard;
 use semantics.builtins;
 use syntax.tree;
 use syntax.parser;
@@ -64,6 +65,39 @@ phi.Hosts:Library
 			;;
 		;;
 	[end: 'PHI OS']
+
+	# the system a build's --target names, and its name there
+	[Named: ptr<u8> name: ''; ptr<Host> host: 0; : bln]
+		str lower: (Strings.Lower: name);
+		while int k: 0; k <= Host.MACOS as int; k++;
+			if (Strings.Same: lower (FlagName: k as Host))
+				host:0 is k as Host;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	[FlagName: Host host; : ptr<u8>]
+		when host
+			is Host.LINUX
+				return 'linux';
+			;;
+			is Host.WINDOWS
+				return 'windows';
+			;;
+			is Host.LINUX64
+				return 'linux64';
+			;;
+			is Host.WINDOWS64
+				return 'windows64';
+			;;
+			is Host.MACOS
+				return 'macos';
+			;;
+			else
+			;;
+		;;
+	[end: 'phios']
 
 	# a class's base that's a system's own (phi.Sockets:Windows), and whether it's this one's
 	[IsSystem: Word base; : bln]
@@ -140,7 +174,6 @@ struct.Loader
 	Host host;
 	bln whole_host;             # every part of the system's own modules, used or not
 	Word kernel_file;           # for a program in a kernel's rootfs: the kernel's file, whose folder a use looks in too
-	Word library_folder;        # where the standard library is (its files' names start lib/phi/)
 	Word vendor_folder;         # other people's libraries, or NONE
 	Parser parser;
 	ByWord seen;                # a file's place in files, and 1, by its key
@@ -313,8 +346,7 @@ struct.Loader
 
 	# whether the standard library has a file of this name (lib/phi/user/files.phi)
 	[IsStandard: ptr<u8> name: 0; : bln]
-		str path: (Paths.Join: (Words.Text: library_folder) (name + 8));
-	[end: (Files.IsFile: path)]
+	[end: (Standard.Has: name + 4)]
 
 	# a module of the standard library, that the language adds itself; false if it's there already
 	[LoadModule: ptr<u8> dotted: 0; ref ProgramNode program; : bln]
@@ -360,10 +392,11 @@ struct.Loader
 			;;
 		;;
 
-		str standard: (Paths.Join: (Words.Text: library_folder) relative);
+		int size: 0;
+		ptr<u8> standard: (Standard.Text: ('phi/' relative) addr size);
 		ref SourceFile file: new SourceFile;
-		if not (HasCapital: relative) and (file.Load: standard)
-			file.path is (Words.Of: ('lib/phi/' relative));
+		if standard is not 0
+			call file.Read: ('lib/phi/' relative) standard size;
 			found is file;
 			return;
 		;;
@@ -382,14 +415,6 @@ struct.Loader
 			;;
 		;;
 	[end]
-
-	# (The library's names are matched exactly, and all of them are in small letters. Until it's inside phi
-	# (step d) it's read from a folder, and macOS and Windows would find user/Threads.phi there too.)
-	[HasCapital: ptr<u8> name: 0; : bln]
-		while int i: 0; name:i is not 0; i++;
-			if name:i >= 'A' and name:i <= 'Z' return true;
-		;;
-	[end: false]
 
 	[FoundBeside: ptr<u8> near: 0; ptr<u8> relative: 0; ref SourceFile found; : bln]
 		if (Strings.Starts: near 'lib/phi/') return false;

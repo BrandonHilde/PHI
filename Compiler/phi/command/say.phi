@@ -1,0 +1,37 @@
+# What the command writes: what it did to its output, and what's wrong to its errors.
+use user.console;
+use user.strings;
+use source;
+use data.buffer;
+
+phi.Say:Library
+{
+	[ToErrors: ptr<u8> text: '';]
+		call Console.WriteError: text (Strings.Length: text);
+	[end]
+
+	[Error: ptr<u8> why: '';]
+		call ToErrors: ('error: ' why '\n');
+	[end]
+
+	[Warning: ptr<u8> why: '';]
+		call ToErrors: ('warning: ' why '\n');
+	[end]
+
+	# something that stops the command, and isn't how it was given: a file that can't be written, a tool that isn't here
+	[Fail: ptr<u8> why: '';]
+		call Error: why;
+		exit 2;
+	[end]
+
+	# what's said of a program: its warnings, or its errors
+	[All: ref DiagnosticBag said; bln warnings: false;]
+		new Buffer text;
+		while each d in said.items
+			if d.warning is not warnings continue;
+			call d.Show: text;
+			call text.AddByte: '\n';
+		;;
+		call Console.WriteError: (text.Text) text.bytes.len;
+	[end]
+}

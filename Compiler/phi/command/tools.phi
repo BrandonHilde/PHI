@@ -1,0 +1,72 @@
+# The other programs phi uses, and running them (Compiler/Phi.Cli/Toolchain.cs).
+use command.say;
+use command.usage;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+# what turns x86 assembly into machine code
+enum.Assembler
+{
+	NASM
+	PHI
+	BOTH
+}
+
+phi.Tools:Library
+{
+	Assembler assembler: Assembler.NASM;
+	str output: '';                 # what the last one run wrote, both its outputs, trimmed
+	str why: '';                    # why one couldn't be found or started
+
+	# --assembler's value, or PHI_ASSEMBLER's
+	[Choose: ptr<u8> name: ''; ptr<u8> from: '';]
+		str lower: (Strings.Lower: (Strings.Trim: name));
+		if (Strings.Same: lower 'nasm')
+			assembler is Assembler.NASM;
+		;;
+		elif (Strings.Same: lower 'phi')
+			assembler is Assembler.PHI;
+		;;
+		elif (Strings.Same: lower 'both')
+			assembler is Assembler.BOTH;
+		;;
+		else
+			call Usage.Refuse: (from ' takes the assembler: nasm, phi (PHI Assembler), or both (which checks that they make the same bytes)');
+		;;
+	[end]
+
+	# Apple's clang, which assembles a macOS program's ARM code and links it with libSystem (and signs it, as Apple Silicon
+	# needs). /usr/bin/clang first: it finds the SDK itself, where another clang on the PATH (Homebrew's LLVM) may not.
+	# false (and why) when there's none.
+	[Clang: str path; : bln]
+		ptr<u8> named: (Environment.Find: 'PHI_CLANG');
+		if named is not 0
+			if not (Strings.IsEmpty: named)
+				path is named;
+				return true;
+			;;
+		;;
+		str usual: '/usr/bin/clang' '/Library/Developer/CommandLineTools/usr/bin/clang';
+		while each one in usual
+			if (Files.IsFile: one)
+				path is one;
+				return true;
+			;;
+		;;
+		if (Environment.Where: 'clang' path) return true;
+		why is 'Could not find \'clang\'. Install it and add it to PATH, or set PHI_CLANG to its full path.';
+	[end: false]
+
+	# runs one to its end, what it writes going into output: its exit code, or -1 if it couldn't be started
+	[Run: Command tool; : int]
+		tool.keep is true;
+		if call tool.Run throws err
+			output is ('couldn\'t start ' tool.program ': ' err.text);
+			return -1;
+		;;
+		output is (Strings.Trim: ((tool.output.Text) (tool.errors.Text)));
+	[end: tool.code]
+}

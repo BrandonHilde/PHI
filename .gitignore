@@ -22,3 +22,6 @@ vendor/*/src/
 
 # release/pack.py's output
 dist/
+
+# what the PHI phi has inside it (Compiler/phi/embed.phi writes it from lib)
+Compiler/phi/inside.phi

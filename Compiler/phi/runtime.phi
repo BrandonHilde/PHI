@@ -6,9 +6,9 @@
 #   ; init: label ...           (called once when the program starts)
 #   ; inherit: target file ...  (use these files of another target's too)
 use words;
-use user.files;
+use standard;
+use data.buffer;
 use user.strings;
-use user.paths;
 
 struct.Labels
 {
@@ -35,7 +35,6 @@ struct.RuntimeTarget
 
 phi.Runtime:Library
 {
-	Word folder;                # the one the targets' are in
 	ref RuntimeTarget targets[];
 
 	# a target's files, read once
@@ -51,19 +50,18 @@ phi.Runtime:Library
 		targets++ made_;
 		found is made_;
 
-		str path: (Paths.Join: (Words.Text: folder) (Words.Text: name));
-		new Listing here;
-		if call here.Read: path throws err
-			throw 'the compiler\'s runtime for ' (Words.Text: name) ' can\'t be read: ' err.message;
-		;;
-		while int i: 0; i < here.names.len; i++;
+		new Buffer names;
+		call Standard.In: (Words.Text: name) names;
+		new Pieces here;
+		call here.Lines: (names.Text);
+		while each file in here.parts
+			if file.len is 0 continue;
 			ref RuntimeFile one: new RuntimeFile;
-			one.name is (Words.Of: here.names:i);
+			one.name is (Words.Of: file);
 			int size: 0;
-			str whole: (Paths.Join: path here.names:i);
-			one.text is (Files.Load: whole addr size);
+			one.text is (Standard.Text: ((Words.Text: name) '/' file) addr size);
 			if one.text is 0
-				throw 'the compiler\'s runtime can\'t be read: ' whole;
+				throw 'the compiler\'s runtime can\'t be read: ' (Words.Text: name) '/' file;
 			;;
 			call Header: one;
 			made_.files++ one;

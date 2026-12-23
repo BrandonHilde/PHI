@@ -11,9 +11,9 @@
 #   treedump FILE.phi fold    each expression's value, if it's known when it's built, for types given in turn
 use words;
 use program;
-use runtime;
 use semantics.builtins;
 use source;
+use standard;
 use syntax.tree;
 use syntax.parser;
 use syntax.templates;
@@ -43,8 +43,7 @@ phi.TreeDump:Program
 	str stage: '';              # how far to bind it, if at all
 	bln whole: false;           # the program with all it uses, not the file alone
 	Host host: Host.MACOS;
-	str library: '';            # where lib/phi is, and vendor
-	str vendor: '';
+	str vendor: '';             # where vendor is
 	call Main;
 
 	[HostNamed: ptr<u8> name: 0; : Host]
@@ -62,10 +61,8 @@ phi.TreeDump:Program
 			log 'PHI_SOURCE isn\'t set to the repository\'s folder\n';
 			exit 1;
 		;;
-		library is (Paths.Join: source 'lib/phi');
+		Standard.folder is (Words.Of: (Paths.Join: source 'lib'));
 		vendor is (Paths.Join: source 'vendor');
-		str runtime: (Paths.Join: source 'lib');
-		Runtime.folder is (Words.Of: runtime);
 	[end]
 
 	[Main]
@@ -241,7 +238,6 @@ phi.TreeDump:Program
 		if whole
 			new Loader loader;
 			loader.host is host;
-			loader.library_folder is (Words.Of: library);
 			loader.vendor_folder is (Words.Of: vendor);
 			program is (loader.Program: file bag);
 			program.uses.len is 0;          # (their places are in many files)
@@ -346,7 +342,6 @@ phi.TreeDump:Program
 			if whole
 				new Loader loader;
 				loader.host is host;
-				loader.library_folder is (Words.Of: library);
 				loader.vendor_folder is (Words.Of: vendor);
 				file.lexed is false;
 				program is (loader.Program: file bag);

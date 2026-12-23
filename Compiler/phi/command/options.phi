@@ -1,0 +1,103 @@
+# The words after a command's name: options taken out one by one, until what's left is what it works on.
+use command.usage;
+use program;
+use user.console;
+use user.environment;
+use user.strings;
+
+struct.Options
+{
+	str rest[];
+	str program_arguments[];        # what follows --: the program's own
+	bln has_target;                 # --target was given
+
+	# those after the command's name (the first word)
+	[Read]
+		bln own: true;
+		while int i: 1; i < (Environment.Count); i++;
+			ptr<u8> word: (Environment.Argument: i);
+			if (Strings.Same: word '--target')
+				has_target is true;
+			;;
+			if not own
+				program_arguments++ word;
+				continue;
+			;;
+			if (Strings.Same: word '--')
+				own is false;
+				continue;
+			;;
+			rest++ word;
+		;;
+	[end]
+
+	[Has: ptr<u8> name: ''; : bln]
+	[end: (Place: name) >= 0]
+
+	[Place: ptr<u8> name: ''; : int]
+		while int i: 0; i < rest.len; i++;
+			if (Strings.Same: rest:i name) return i;
+		;;
+	[end: -1]
+
+	[Drop: int place: 0;]
+		while int i: place; i + 1 < rest.len; i++;
+			rest:i is rest:(i + 1);
+		;;
+		rest.len is rest.len - 1;
+	[end]
+
+	# an option with a value: false if it isn't there
+	[Value: ptr<u8> name: ''; str value; : bln]
+		int place: (Place: name);
+		if place < 0 return false;
+		if place + 1 >= rest.len
+			call Usage.Refuse: (name ' needs a value');
+		;;
+		value is rest:(place + 1);
+		call Drop: place + 1;
+		call Drop: place;
+	[end: true]
+
+	# one without: whether it's there
+	[Flag: ptr<u8> name: ''; : bln]
+		int place: (Place: name);
+		if place < 0 return false;
+		call Drop: place;
+	[end: true]
+
+	# --target's system, or none (false) when it isn't given
+	[Target: ptr<Host> host: 0; : bln]
+		str name: '';
+		if not (Value: '--target' name) return false;
+		if not (Hosts.Named: name host)
+			call Usage.Refuse: '--target takes the system: phios, linux, windows, linux64, windows64, macos';
+		;;
+	[end: true]
+
+	# A whole number an option gives, from least to most; 0 when it isn't there, and why when it's something else.
+	[Number: ptr<u8> name: ''; int least: 0; int most: 0; ptr<u8> why: ''; : int]
+		str text: '';
+		if not (Value: name text) return 0;
+		i64 value: (Whole: text);
+		if value < least or value > most
+			call Usage.Refuse: why;
+		;;
+	[end: value as int]
+
+	# a text as a whole number, or -1 when it isn't one (or is below 0)
+	[Whole: ptr<u8> text: ''; : i64]
+		str trimmed: (Strings.Trim: text);
+		int i: 0;
+		if trimmed:0 is '+'
+			i is 1;
+		;;
+		if trimmed:i is 0 return -1;
+		i64 value: 0;
+		while trimmed:i is not 0
+			if trimmed:i < '0' or trimmed:i > '9' or value > 99999999999999 return -1;
+			value is value * 10 + (trimmed:i - '0');
+			i++;
+		;;
+	[end: value]
+}

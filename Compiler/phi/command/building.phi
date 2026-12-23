@@ -1,0 +1,392 @@
+# From a .phi file to a finished program (Compiler/Phi.Cli/Builder.cs).
+use command.say;
+use command.tools;
+use compiler;
+use program;
+use source;
+use standard;
+use syntax.tree;
+use words;
+use data.buffer;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+struct.Built
+{
+	str warnings[];
+	str errors[];
+	new str executable;             # the program, and with --app the app it's in
+	new str app;
+
+	[Good: : bln]
+	[end: errors.len is 0]
+
+	# what the compiler said, then what building did: warnings first
+	[Show]
+		while each one in warnings
+			if (Strings.Contains: one ': warning:')
+				call Say.ToErrors: (one '\n');
+			;;
+			else
+				call Say.Warning: one;
+			;;
+		;;
+		while each one in errors
+			if (Strings.Contains: one ': error:')
+				call Say.ToErrors: (one '\n');
+			;;
+			else
+				call Say.Error: one;
+			;;
+		;;
+	[end]
+}
+
+phi.Building:Library
+{
+	str vendor: '';                 # the vendor folder, once it's been looked for
+	bln vendor_known: false;
+	Word folder_here;               # the folder phi was started in
+
+	# a path as it's said to whoever started phi: from the folder they're in
+	[Short: ptr<u8> path: ''; : str]
+		str here: '';
+		if not (Environment.Folder: here)
+			here is '.';
+		;;
+	[end: (Paths.Relative: here path)]
+
+	# The vendor folder: other people's libraries (C ones) with what PHI needs to call each. It's the folder PHI_VENDOR
+	# names, or the first one named vendor beside phi or in a folder above it. Nothing when there's none.
+	[Vendor: : str]
+		if vendor_known return vendor;
+		vendor_known is true;
+		ptr<u8> named: (Environment.Find: 'PHI_VENDOR');
+		if named is not 0
+			if named:0 is not 0
+				if (Files.IsFolder: named)
+					vendor is (Paths.Full: named);
+				;;
+				return vendor;
+			;;
+		;;
+		str at_: '';
+		if not (Environment.Program: at_) return vendor;
+		while (Paths.Length: at_) > (Paths.Root: at_)
+			at_ is (Paths.Folder: at_);
+			str here: (Paths.Join: at_ 'vendor');
+			if (Files.IsFile: (Paths.Join: here 'README.md'))
+				vendor is here;
+				break;
+			;;
+		;;
+	[end: vendor]
+
+	# Where a file's build folder goes: next to it, or for a program in a kernel's rootfs folder, next to that folder (which
+	# becomes a disk, with only 8.3 names).
+	[Home: ptr<u8> file: ''; : str]
+		str home: (Paths.Folder: (Paths.Full: file));
+		str name: (Strings.Lower: (Paths.Name: home));
+		if (Strings.Same: name 'rootfs') or (Strings.Ends: name '.rootfs') return (Paths.Folder: home);
+	[end: home]
+
+	# where a compile looks for what a program uses
+	[Prepare: ref Compiled one; Host host;]
+		one.loader.host is host;
+		str folder: (Vendor);
+		one.loader.vendor_folder is (Words.Of: folder);
+	[end]
+
+	# A macOS program, in out_. With added, more PHI text after the file's own (the test runner's).
+	[Mac: ptr<u8> file: ''; ptr<u8> out_: ''; ptr<u8> added: ''; bln debugs: false; bln app: false; Built built;]
+		if not (Files.IsFile: file)
+			built.errors++ ('File not found: ' file);
+			return;
+		;;
+		if call Files.MakeFolders: out_ throws err
+			call Say.Fail: ('can\'t make the folder ' out_ ': ' err.text);
+		;;
+		str name: (Paths.Stem: file);
+		ref SourceFile source: new SourceFile;
+		if call Load: source file added throws err
+			call Say.Fail: ('can\'t read ' file ': ' err.text);
+		;;
+		ref Compiled one: new Compiled;
+		call Prepare: one Host.MACOS;
+		bln good: (one.Compile: source true debugs);
+		while each d in one.said.items
+			new Buffer text;
+			call d.Show: text;
+			if d.warning
+				built.warnings++ (text.Text);
+			;;
+			else
+				built.errors++ (text.Text);
+			;;
+		;;
+		if not good return;
+
+		call BringLibraries: one.program file out_ built;
+		built.executable is (Paths.Join: out_ name);
+		str work: (Work: out_);
+		if not (Assemble: one work built) return;
+		if debugs
+			if not (DebugSymbols: built) return;
+		;;
+		if app
+			call App: name out_ built;
+		;;
+	[end]
+
+	[Load: ref SourceFile source; ptr<u8> file: ''; ptr<u8> added: ''; : bln]
+		new Buffer text;
+		if not (Files.Read: file text) return false;
+		call text.Add: added;
+		int size: text.bytes.len;
+		ptr<u8> bytes: new u8[size + 1];
+		while int i: 0; i < size; i++;
+			bytes:i is text.bytes:i;
+		;;
+		bytes:size is 0;
+		call source.Read: (Short: file) bytes size;
+	[end: true throws false]
+
+	# Where a program's assembly and what the assembler makes of it go: a folder obj in the one it's built into, so that
+	# folder itself holds the program and the libraries it needs beside it, and is what's given to someone else.
+	[Work: ptr<u8> out_: ''; : str]
+		str work: (Paths.Join: out_ 'obj');
+		if call Files.MakeFolders: work throws err
+			call Say.Fail: ('can\'t make the folder ' work ': ' err.text);
+		;;
+		# (what a build before 1.2 left beside the program)
+		str old: 'program.asm' 'program.bin' 'program.lst' 'program.map' 'program.s' 'program.o';
+		while each one in old
+			str path: (Paths.Join: out_ one);
+			if (Files.IsFile: path)
+				call Files.Delete: path;
+			;;
+		;;
+	[end: work]
+
+	# Apple's clang assembles the program's ARM code, then links it with libSystem (and signs it). Two steps, so an
+	# assembler's complaint (phi's mistake) and a linker's (a function that isn't anywhere) are told apart.
+	[Assemble: ref Compiled one; ptr<u8> work: ''; Built built; : bln]
+		str source: (Paths.Full: (Paths.Join: work 'program.s'));
+		str object: (Paths.WithExtension: source '.o');
+		if call Files.Write: source one.assembly throws err
+			call Say.Fail: ('can\'t write ' source ': ' err.text);
+		;;
+		str clang: '';
+		if not (Tools.Clang: clang)
+			built.errors++ (Tools.why ' (Apple\'s Command Line Tools: xcode-select --install)');
+			return false;
+		;;
+		new Command assembler;
+		assembler.program is clang;
+		assembler.arguments++ '-arch' 'arm64' '-mmacosx-version-min=11.0' '-c' source '-o' object;
+		if (Tools.Run: assembler) is not 0
+			built.errors++ ('clang failed to assemble ' source ' (this is a bug in phi\'s ARM code, or in an arm. block):\n' Tools.output);
+			return false;
+		;;
+
+		new Command linker;
+		str executable: (Paths.Full: built.executable);
+		linker.program is clang;
+		linker.arguments++ '-arch' 'arm64' '-mmacosx-version-min=11.0' object '-o' executable;
+		# A library that isn't the system's is looked for where they're put (beside the program, and Homebrew's), and found
+		# when the program runs beside it or in a bundle. (One that was put beside the program is that file, whatever its
+		# name says after lib: -lraylib would look for libraylib.dylib, and take another one found elsewhere.)
+		str beside: (Paths.Folder: executable);
+		bln outside: false;
+		while each link in one.links
+			str said: link;
+			if (Strings.Starts: link '-l')
+				str here: (Beside: beside (Strings.Part: link 2));
+				if here.len > 0
+					said is here;
+				;;
+			;;
+			if (Strings.Starts: said '-l') or (Strings.Ends: said '.dylib')
+				outside is true;
+			;;
+			linker.arguments++ said;
+		;;
+		if outside
+			str folders: (beside) '/opt/homebrew/lib' '/usr/local/lib';
+			while each folder in folders
+				if (Files.IsFolder: folder)
+					linker.arguments++ ('-L' folder);
+				;;
+			;;
+			linker.arguments++ '-Wl,-rpath,@executable_path' '-Wl,-rpath,@executable_path/../Frameworks';
+		;;
+		if (Tools.Run: linker) is not 0
+			built.errors++ ('clang failed to link ' object ':\n' Tools.output);
+			return false;
+		;;
+	[end: true]
+
+	# the file of a library (raylib: libraylib.dylib, or libraylib.5.dylib) in a folder, the shortest name first; or nothing
+	[Beside: ptr<u8> folder: ''; ptr<u8> library: ''; : str]
+		str stem: ('lib' library);
+		str found: '';
+		new Listing all;
+		if call all.Read: folder throws err return '';
+		while each name in all.names
+			if not (Strings.Starts: name (stem '.')) or not (Strings.Ends: name '.dylib') continue;
+			if found.len is 0 or name.len < found.len
+				found is name;
+			;;
+		;;
+		if found.len is 0 return '';
+	[end: (Paths.Join: folder found)]
+
+	# The program's lines, for a debugger: the assembly's .loc lines went into its object file's DWARF, which dsymutil
+	# gathers into NAME.dSYM beside it (the linker leaves debug information in the object files), where lldb and atos find it.
+	[DebugSymbols: Built built; : bln]
+		new Command tool;
+		tool.program is '/usr/bin/dsymutil';
+		tool.arguments++ built.executable '-o' (built.executable '.dSYM');
+		if (Tools.Run: tool) is 0 return true;
+		built.errors++ ('dsymutil couldn\'t gather the program\'s debug information:\n' Tools.output);
+	[end: false]
+
+	# An outside library named without a folder (use 'SDL3.dll' 'libSDL3.dylib' as SDL;) whose file is with the source is put
+	# beside the program, where the program finds it when it runs (and its linker when it's built): from a folder named for the
+	# system beside the file that names it (macos/libSDL3.dylib), or beside that file itself, or the same by the program's file.
+	[BringLibraries: ref ProgramNode program; ptr<u8> file: ''; ptr<u8> out_: ''; Built built;]
+		while each library in program.libraries
+			ptr<u8> name: (Words.Text: library.path);
+			if name:0 is 0 or (Strings.Contains: name '/') or (Strings.Contains: name '\\') continue;
+			str package: (Paths.Folder: (Paths.Full: (Words.Text: library.file.path)));
+			str own: (Paths.Folder: (Paths.Full: file));
+			str places[];
+			places++ (Paths.Join: package 'macos') package (Paths.Join: own 'macos') own;
+			str found: '';
+			while each place in places
+				str path: (Paths.Join: place name);
+				if found.len is 0 and (Files.IsFile: path)
+					found is path;
+				;;
+			;;
+			if found.len is 0
+				# a vendor library that's built from its source has a file for every system: one that isn't there wasn't
+				# built here, and the program won't start without it
+				new Buffer about;
+				if (Files.Read: (Paths.Join: package 'package.json') about)
+					if (Strings.Contains: (about.Text) '"build"')
+						built.warnings++ (name ' isn\'t in the vendor folder (' (Paths.Join: package 'macos') '), so it isn\'t beside the program, which needs it to start: a release has it; from the source, vendor/fetch.py builds it where there\'s a compiler for that system');
+					;;
+				;;
+				continue;
+			;;
+			str beside: (Paths.Join: out_ name);
+			if (Strings.Same: (Paths.Full: found) (Paths.Full: beside)) continue;
+			if call Files.Copy: found beside throws err
+				built.warnings++ ('couldn\'t put ' name ' beside the program: ' err.text);
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- a Mac app
+
+	# The program as a Mac app, NAME.app, which the Finder opens with a double click and the Dock shows:
+	# NAME.app/Contents/MacOS/NAME (the program), Info.plist (what macOS asks of an app: its name, its identifier,
+	# org.phi.NAME, the program to start), and Resources/; signed as a whole (ad hoc, as the linker signs the program alone).
+	[App: ptr<u8> name: ''; ptr<u8> out_: ''; Built built;]
+		str bundle: (Paths.Full: (Paths.Join: out_ (name '.app')));
+		if not (Fill: bundle name built.executable)
+			call Say.Fail: ('can\'t write ' bundle);
+		;;
+		str contents: (Paths.Join: bundle 'Contents');
+		new Command lint;
+		lint.program is '/usr/bin/plutil';
+		lint.arguments++ '-lint' (Paths.Join: contents 'Info.plist');
+		if (Tools.Run: lint) is not 0
+			built.errors++ ('the app\'s Info.plist isn\'t right (a bug in phi):\n' Tools.output);
+			return;
+		;;
+		new Command sign;
+		sign.program is '/usr/bin/codesign';
+		sign.arguments++ '--force' '--sign' '-' bundle;
+		if (Tools.Run: sign) is not 0
+			built.errors++ ('codesign couldn\'t sign ' bundle ':\n' Tools.output);
+			return;
+		;;
+		built.executable is (Paths.Join: contents ('MacOS/' name));
+		built.app is bundle;
+	[end]
+
+	# the app's folder, with everything in it but its signature
+	[Fill: ptr<u8> bundle: ''; ptr<u8> name: ''; ptr<u8> program: ''; : bln]
+		if (Files.Exists: bundle)
+			if not (Files.DeleteAll: bundle) return false;
+		;;
+		str contents: (Paths.Join: bundle 'Contents');
+		if not (Files.MakeFolders: (Paths.Join: contents 'MacOS')) return false;
+		if not (Files.MakeFolders: (Paths.Join: contents 'Resources')) return false;
+		if not (Files.Copy: program (Paths.Join: contents ('MacOS/' name))) return false;
+		str identifier: 'org.phi.';
+		while int i: 0; name:i is not 0; i++;
+			u8 c: name:i;
+			# (one - for a character of several bytes)
+			if c >= 0x80 and c < 0xC0 continue;
+			if (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9')
+				identifier++ c as chr;
+			;;
+			else
+				identifier++ '-';
+			;;
+		;;
+		new Buffer plist;
+		call plist.Add: '<?xml version="1.0" encoding="UTF-8"?>\n';
+		call plist.Add: '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n';
+		call plist.Add: '<plist version="1.0">\n<dict>\n';
+		call Key: plist 'CFBundleDevelopmentRegion' 'en';
+		call Key: plist 'CFBundleExecutable' name;
+		call Key: plist 'CFBundleIdentifier' identifier;
+		call Key: plist 'CFBundleInfoDictionaryVersion' '6.0';
+		call Key: plist 'CFBundleName' name;
+		call Key: plist 'CFBundlePackageType' 'APPL';
+		call Key: plist 'CFBundleShortVersionString' '1.0';
+		call Key: plist 'CFBundleVersion' '1';
+		call Key: plist 'LSMinimumSystemVersion' '11.0';
+		call plist.Add: '\t<key>NSHighResolutionCapable</key>\n\t<true/>\n';
+		call Key: plist 'NSPrincipalClass' 'NSApplication';
+		call plist.Add: '</dict>\n</plist>\n';
+		if not (Files.Write: (Paths.Join: contents 'Info.plist') plist) return false;
+	[end: (Files.WriteText: (Paths.Join: contents 'PkgInfo') 'APPL????')]
+
+	[Key: Buffer plist; ptr<u8> key: ''; ptr<u8> value: '';]
+		call plist.Add: '\t<key>';
+		call plist.Add: key;
+		call plist.Add: '</key>\n\t<string>';
+		while int i: 0; value:i is not 0; i++;
+			u8 c: value:i;
+			when c
+				is '<'
+					call plist.Add: '&lt;';
+				;;
+				is '>'
+					call plist.Add: '&gt;';
+				;;
+				is '&'
+					call plist.Add: '&amp;';
+				;;
+				is '"'
+					call plist.Add: '&quot;';
+				;;
+				is '\''
+					call plist.Add: '&apos;';
+				;;
+				else
+					call plist.AddByte: c;
+				;;
+			;;
+		;;
+		call plist.Add: '</string>\n';
+	[end]
+}

@@ -1,0 +1,154 @@
+# Writes inside.phi: what phi has inside it, as text in a module. That's the standard library and the runtime's
+# assembly (every .phi, .asm and .s in the folder lib), and which phi it is.
+#
+#   phi run Compiler/phi/embed.phi --target macos            (in the repository's folder, or -- FOLDER)
+#
+# inside.phi isn't kept in the repository: it's made again whenever lib has changed, before phi is built.
+use data.buffer;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+phi.Embed:Program
+{
+	const int METHOD: 40;           # how many files one method of the module adds
+
+	new Buffer out_;
+	call Main;
+
+	[Main]
+		str folder: '.';
+		if (Environment.Count) > 0
+			folder is (Environment.Argument: 0);
+		;;
+		str lib: (Paths.Join: folder 'lib');
+		new Listing all;
+		if call all.All: lib throws err
+			call Fail: ('can\'t read ' lib ': ' err.message);
+		;;
+		call out_.Add: '# What phi has inside it. Made by embed.phi, from the repository\'s lib: it isn\'t changed here.\n';
+		call out_.Add: 'use standard;\n\nphi.Inside:Library\n{\n';
+		call out_.Add: '\t[Version: : ptr<u8>]\n\t[end: ';
+		str version: '';
+		call FindVersion: folder version;
+		call Quoted: version version.len;
+		call out_.Add: ']\n\n\t# the commit it was built from, or nothing\n\t[Commit: : ptr<u8>]\n\t[end: ';
+		str commit: '';
+		call FindCommit: folder commit;
+		call Quoted: commit commit.len;
+		call out_.Add: ']\n';
+
+		int files: 0;
+		int bytes: 0;
+		while int i: 0; i < all.names.len; i++;
+			ptr<u8> name: all.names:i;
+			if not (Strings.Ends: name '.phi') and not (Strings.Ends: name '.asm') and not (Strings.Ends: name '.s') continue;
+			int size: 0;
+			ptr<u8> text: (Files.Load: (Paths.Join: lib name) addr size);
+			if text is 0
+				call Fail: ('can\'t read ' name);
+			;;
+			if files % METHOD is 0
+				if files > 0
+					call out_.Add: '\t[end]\n';
+				;;
+				call out_.Add: '\n\t[Fill';
+				call out_.AddNumber: files / METHOD;
+				call out_.Add: ']\n';
+			;;
+			call out_.Add: '\t\tcall Standard.Add: ';
+			call Quoted: name (Paths.Length: name);
+			call out_.AddByte: ' ';
+			call Quoted: text size;
+			call out_.AddByte: ' ';
+			call out_.AddNumber: size;
+			call out_.Add: ';\n';
+			files++;
+			bytes is bytes + size;
+			free text;
+		;;
+		if files is 0
+			call Fail: ('there\'s nothing in ' lib);
+		;;
+		call out_.Add: '\t[end]\n\n\t# all of them, given to Standard\n\t[Fill]\n';
+		while int k: 0; k * METHOD < files; k++;
+			call out_.Add: '\t\tcall Fill';
+			call out_.AddNumber: k;
+			call out_.Add: ';\n';
+		;;
+		call out_.Add: '\t[end]\n}\n';
+		str target: (Paths.Join: folder 'Compiler/phi/inside.phi');
+		if call Files.Write: target out_ throws err
+			call Fail: ('can\'t write ' target ': ' err.message);
+		;;
+		log 'wrote ' target ': phi ' version ' (' commit '), ' files ' files of ' bytes ' bytes\n';
+	[end]
+
+	[Fail: ptr<u8> why: '';]
+		log 'error: ' why '\n';
+		exit 1;
+	[end]
+
+	# a text as PHI's source writes it
+	[Quoted: ptr<u8> text: ''; int length: 0;]
+		call out_.AddByte: '\'';
+		while int i: 0; i < length; i++;
+			u8 c: text:i;
+			if c is '\n'
+				call out_.Add: '\\n';
+			;;
+			elif c is '\t'
+				call out_.Add: '\\t';
+			;;
+			elif c is '\\' or c is '\''
+				call out_.AddByte: '\\';
+				call out_.AddByte: c;
+			;;
+			elif c < ' ' or c is 127
+				call out_.Add: '\\x';
+				if c < 16
+					call out_.AddByte: '0';
+				;;
+				call out_.AddHex: c 1;
+			;;
+			else
+				call out_.AddByte: c;
+			;;
+		;;
+		call out_.AddByte: '\'';
+	[end]
+
+	# the number in Compiler/Directory.Build.props
+	[FindVersion: ptr<u8> folder: ''; str version;]
+		new Buffer props;
+		str path: (Paths.Join: folder 'Compiler/Directory.Build.props');
+		if not (Files.Read: path props)
+			call Fail: ('can\'t read ' path);
+		;;
+		ptr<u8> text: (props.Text);
+		int at_: (Strings.Find: text '<Version>');
+		if at_ < 0
+			call Fail: ('there\'s no <Version> in ' path);
+		;;
+		at_ is at_ + 9;
+		int from: at_;
+		while text:at_ is not 0 and text:at_ is not '<'
+			at_++;
+		;;
+		version is (Strings.Part: text from at_ - from);
+	[end]
+
+	# the first 7 digits of the commit the folder is at, as git says it; nothing where there's no git
+	[FindCommit: ptr<u8> folder: ''; str commit;]
+		new Command git;
+		git.program is 'git';
+		git.arguments++ '-C' folder 'rev-parse' 'HEAD';
+		git.keep is true;
+		git.quiet is true;
+		if call git.Run throws err return;
+		if git.code is not 0 or git.output.bytes.len < 7 return;
+		commit is (Strings.Part: (git.output.Text) 0 7);
+	[end]
+}
