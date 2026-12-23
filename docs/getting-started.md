@@ -56,6 +56,19 @@ developing one, set the environment variable `NASMENV=-O1`: NASM reads it itself
 many times faster for a program a few percent larger. (`phi build` suggests it when NASM takes
 more than 30 seconds.) Leave it off for a kernel's boot code, which has to fit its sector.
 
+**An assembler written in PHI.** [PHI Assembler](https://github.com/BrandonHilde/PHI-Assembler)
+(`phiasm`) can take NASM's place, and makes the same bytes. Build it from its repository, put
+`phiasm` beside `phi` or on your `PATH` (or set `PHI_PHIASM` to its full path), and say so:
+
+```
+phi build hello.phi --assembler phi
+```
+
+`--assembler` goes with any command that builds (`run`, `test`, `fuzz` and so on), and setting
+the environment variable `PHI_ASSEMBLER=phi` does it without typing it each time.
+`--assembler both` runs the two and fails if a byte differs, which is a way to check
+`phiasm`. NASM is used unless you say.
+
 > PHI is developed and tested on Linux and on a Mac with Apple Silicon; on Windows it's
 > checked by hand, less often. The compiler is plain .NET and runs on all three; if
 > something doesn't work, please open an issue.
@@ -299,8 +312,8 @@ phi.Size:Program
 hello.phi:3:6: error: unknown name 'nmae'
 ```
 
-**`Could not find 'nasm'`** (or QEMU): the tool isn't on your `PATH`. Install it, or set
-`PHI_NASM` / `PHI_QEMU`.
+**`Could not find 'nasm'`** (or QEMU, or `phiasm`): the tool isn't on your `PATH`. Install it,
+or set `PHI_NASM` / `PHI_QEMU` / `PHI_PHIASM`.
 
 **The boot sector is too big**: a `Bootloader` class must fit in 512 bytes. Move code into
 an `OS` class, or write a 32-bit kernel (`phi.Name:Kernel`), which can be almost 1 MB.

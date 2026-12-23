@@ -3,8 +3,8 @@ using System.Diagnostics;
 namespace Phi.Cli
 {
     /// <summary>
-    /// Locates the external tools PHI depends on (nasm, qemu) and runs them.
-    /// Set PHI_NASM or PHI_QEMU to override the executable paths.
+    /// Locates the external tools PHI depends on (an assembler, qemu) and runs them.
+    /// Set PHI_NASM, PHI_PHIASM or PHI_QEMU to override the executable paths.
     /// </summary>
     public static class Toolchain
     {
@@ -22,6 +22,79 @@ namespace Phi.Cli
         };
 
         public static string Nasm => Find("PHI_NASM", "nasm", NasmFallbacks);
+
+        /// <summary>
+        /// PHI Assembler (github.com/BrandonHilde/PHI-Assembler), which takes NASM's options and makes
+        /// its bytes. The one beside phi comes first: it's the one that phi was released with.
+        /// </summary>
+        public static string Phiasm => Find("PHI_PHIASM", "phiasm", BesidePhi("phiasm"), preferFallbacks: true);
+
+        static string[] BesidePhi(string name)
+        {
+            string exe = OperatingSystem.IsWindows() ? name + ".exe" : name;
+            return new[] { Path.GetDirectoryName(Environment.ProcessPath), AppContext.BaseDirectory }
+                .Where(folder => !string.IsNullOrEmpty(folder)).Select(folder => Path.Combine(folder!, exe)).ToArray();
+        }
+
+        /// <summary>What turns x86 assembly into machine code: --assembler, or PHI_ASSEMBLER, or NASM.</summary>
+        public static Assembler Assembler { get; set; } = Assembler.Nasm;
+
+        /// <summary>The one a name says (nasm, phi or both), or an error that lists them.</summary>
+        public static Assembler ParseAssembler(string name, string from) => name.Trim().ToLowerInvariant() switch
+        {
+            "nasm" => Assembler.Nasm,
+            "phi" => Assembler.Phi,
+            "both" => Assembler.Both,
+            _ => throw new ArgumentException($"{from} takes the assembler: nasm, phi (PHI Assembler), or both (which checks that they make the same bytes)"),
+        };
+
+        /// <summary>What to say of phiasm's bytes beside NASM's: nothing (null) when they're the same.</summary>
+        public static string? Difference(byte[] nasms, byte[] phiasms)
+        {
+            int same = nasms.AsSpan().CommonPrefixLength(phiasms);
+            return same == nasms.Length && same == phiasms.Length ? null
+                : $"its bytes aren't NASM's: the first that differs is {same}, and NASM made {nasms.Length} where phiasm made {phiasms.Length}";
+        }
+
+        /// <summary>
+        /// Assembles one file with the assembler that's chosen, into <paramref name="made"/>. With both,
+        /// what NASM makes is used, and bytes of phiasm's that aren't the same are a failure.
+        /// </summary>
+        /// <param name="options">-f, and any -l and -d: what comes before the output and the input</param>
+        public static Assembled Assemble(string source, string made, IReadOnlyList<string> options, string? folder = null)
+        {
+            Assembled With(string tool, string exe, string output, IEnumerable<string> chosen)
+            {
+                var clock = Stopwatch.StartNew();
+                var (code, text) = Run(exe, chosen.Concat(new[] { "-o", output, source }), folder);
+                return new Assembled(tool, code == 0, text, clock.Elapsed);
+            }
+
+            if (Assembler == Assembler.Nasm) return With("nasm", Nasm, made, options);
+            if (Assembler == Assembler.Phi)
+            {
+                Assembled phi = With("phiasm", Phiasm, made, options);
+                return phi.Worked ? phi : phi with { Output = phi.Output + "\n(--assembler nasm builds with NASM instead)" };
+            }
+
+            string other = made + ".phiasm";
+            try
+            {
+                // (phiasm first: where there's a listing or a map, NASM's is the one left)
+                Assembled phi = With("phiasm", Phiasm, other, options);
+                Assembled nasm = With("nasm", Nasm, made, options);
+                if (!nasm.Worked) return nasm;
+                if (!phi.Worked) return phi with { Output = phi.Output + "\n(NASM assembles it)" };
+                return Difference(File.ReadAllBytes(made), File.ReadAllBytes(other)) is string difference
+                    ? new Assembled("phiasm", false, difference, phi.Took)
+                    : nasm;
+            }
+            finally
+            {
+                try { File.Delete(other); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+
         public static string Qemu => Find("PHI_QEMU", "qemu-system-i386", QemuFallbacks);
 
         /// <summary>
@@ -78,6 +151,12 @@ namespace Phi.Cli
             return (p.ExitCode, (stdout.Result + stderr.Result).Trim());
         }
     }
+
+    public enum Assembler { Nasm, Phi, Both }
+
+    /// <param name="Tool">the one that made it, or that failed, for a message</param>
+    /// <param name="Output">what it printed</param>
+    public sealed record Assembled(string Tool, bool Worked, string Output, TimeSpan Took);
 
     public class ToolNotFoundException : Exception
     {

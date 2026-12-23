@@ -50,6 +50,8 @@ goes through the new path whole, to [the ARM back end](#the-arm-back-end-codegen
 
 [PhiCompiler.cs](../Compiler/Phi.Compiler/PhiCompiler.cs) runs the stages; the `phi` command's
 [Builder.cs](../Compiler/Phi.Cli/Builder.cs) runs NASM (or clang) and assembles the image.
+(`Toolchain.Assemble` is where NASM is run, or `phiasm` in its place with `--assembler phi`:
+both take the same options and make the same bytes.)
 
 ### Lexer and parser (`Syntax/`)
 

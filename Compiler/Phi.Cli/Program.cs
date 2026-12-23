@@ -137,6 +137,10 @@ const string Usage = """
                                            output (PHI-VSCODE is the extension for VS Code)
       phi vendor                           the C libraries that come with PHI (the vendor folder), each
                                            used whole from one line: use vendor.raylib;
+      --assembler nasm|phi|both            with any command that builds: what assembles its x86 code. NASM
+                                           unless it says; phi is PHI Assembler (phiasm, beside phi or on
+                                           the PATH), which makes the same bytes; both runs the two and
+                                           fails if they differ. PHI_ASSEMBLER sets it without typing it
       phi --version                        which PHI this is, and which compiled libraries it loads
     """;
 
@@ -310,6 +314,12 @@ static int Execute(string[] args)
 
     try
     {
+        // for any command that builds something
+        if (Option("--assembler") is string assembler)
+            Toolchain.Assembler = Toolchain.ParseAssembler(assembler, "--assembler");
+        else if (Environment.GetEnvironmentVariable("PHI_ASSEMBLER") is { Length: > 0 } usual)
+            Toolchain.Assembler = Toolchain.ParseAssembler(usual, "PHI_ASSEMBLER");
+
         switch (command)
         {
             case "build":

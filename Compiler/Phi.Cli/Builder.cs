@@ -229,10 +229,10 @@ namespace Phi.Cli
                         string asm = Path.Combine(work, platform.Key + ".asm");
                         string obj = Path.Combine(work, platform.Key + ".o");
                         File.WriteAllText(asm, unit.Text);
-                        var (code, output) = Toolchain.Run(Toolchain.Nasm, new[] { "-f", platform.Host.Is64() ? "elf64" : "elf32", "-o", obj, asm }, null);
-                        if (code != 0)
+                        Assembled assembled = Toolchain.Assemble(asm, obj, new[] { "-f", platform.Host.Is64() ? "elf64" : "elf32" });
+                        if (!assembled.Worked)
                         {
-                            errors.Add($"nasm failed on {name} for {platform.Description} (this is a bug in phi, or in an asm. block):\n{output}");
+                            errors.Add($"{assembled.Tool} failed on {name} for {platform.Description} (this is a bug in phi, or in an asm. block):\n{assembled.Output}");
                         }
                         else
                         {
@@ -617,17 +617,16 @@ namespace Phi.Cli
             string mapLine = unit.Debug != null ? $"[map symbols {unit.Name}.map]\n" : "";
             File.WriteAllText(asmPath, mapLine + unit.Text);
 
-            var args = new List<string> { "-f", "bin", "-o", Path.GetFullPath(binPath) };
-            if (result.Listing) args.AddRange(new[] { "-l", Path.GetFullPath(Path.ChangeExtension(asmPath, ".lst")) });
-            args.AddRange(defines);
-            args.Add(Path.GetFullPath(asmPath));
+            var options = new List<string> { "-f", "bin" };
+            if (result.Listing) options.AddRange(new[] { "-l", Path.GetFullPath(Path.ChangeExtension(asmPath, ".lst")) });
+            options.AddRange(defines);
 
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            var (code, output) = Toolchain.Run(Toolchain.Nasm, args, unit.Debug != null ? Path.GetFullPath(outDir) : null);
+            Assembled assembled = Toolchain.Assemble(Path.GetFullPath(asmPath), Path.GetFullPath(binPath), options, unit.Debug != null ? Path.GetFullPath(outDir) : null);
+            string output = assembled.Output;
             // most of a big program's build is NASM making each jump as short as it can
-            if (clock.Elapsed.TotalSeconds >= SlowAssembly && Environment.GetEnvironmentVariable("NASMENV") == null)
-                result.Warnings.Add($"NASM took {clock.Elapsed.TotalSeconds:F0} s; while developing, set the environment variable NASMENV=-O1 for builds many times faster and a program a few percent larger");
-            if (code != 0)
+            if (assembled.Tool == "nasm" && assembled.Took.TotalSeconds >= SlowAssembly && Environment.GetEnvironmentVariable("NASMENV") == null)
+                result.Warnings.Add($"NASM took {assembled.Took.TotalSeconds:F0} s; while developing, set the environment variable NASMENV=-O1 for builds many times faster and a program a few percent larger");
+            if (!assembled.Worked)
             {
                 Match tooBig = Regex.Match(output, @"TIMES value (-\d+) is negative");
                 if (unit.Kind == UnitKind.Boot && tooBig.Success)
@@ -638,7 +637,7 @@ namespace Phi.Cli
                 }
                 else
                 {
-                    result.Errors.Add($"nasm failed on {asmPath} (this is a bug in phi, or in an asm. block):\n{output}");
+                    result.Errors.Add($"{assembled.Tool} failed on {asmPath} (this is a bug in phi, or in an asm. block):\n{output}");
                 }
                 return null;
             }
@@ -651,7 +650,7 @@ namespace Phi.Cli
             {
                 // (Windows' Defender took a 32-bit build's program.bin for a trojan, a guess of its
                 // machine learning's, and the build stopped with .NET's stack trace)
-                result.Errors.Add($"couldn't read {binPath}, which NASM made: {e.Message} " +
+                result.Errors.Add($"couldn't read {binPath}, which {assembled.Tool} made: {e.Message} " +
                                   "(an antivirus program may have taken it for something harmful)");
                 return null;
             }
