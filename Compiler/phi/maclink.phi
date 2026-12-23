@@ -1,0 +1,49 @@
+# PHI's Mac linker by itself, for comparing it with Apple's (tools/port/arm/links.py): maclink PROGRAM -lib=PATH ...
+# -from=NAME=N ... -rpath=PATH FILE.o ...
+use mac.link;
+use user.environment;
+use user.files;
+use user.paths;
+use user.strings;
+
+phi.MacLinker:Program
+{
+	call MacLink.Begin;
+	str files[];
+	while int i: 1; i < (Environment.Count); i++;
+		ptr<u8> said: (Environment.Argument: i);
+		if (Strings.Starts: said '-lib=')
+			int which: (MacLink.Library: said + 5);
+		;;
+		elif (Strings.Starts: said '-rpath=')
+			MacLink.paths++ (Strings.Part: said 7);
+		;;
+		elif (Strings.Starts: said '-from=')
+			int last: (Strings.FindLast: said '=');
+			int number: 0;
+			while int k: last + 1; said:k is not 0; k++;
+				number is number * 10 + said:k - '0';
+			;;
+			call MacLink.From: (Strings.Part: said 6 (last - 6)) number;
+		;;
+		else
+			files++ said;
+		;;
+	;;
+	int last: (MacLink.Library: '/usr/lib/libSystem.B.dylib' 0x054F2803);
+	while each file in files
+		int size: 0;
+		ptr<u8> bytes: (Files.Load: file addr size);
+		call MacLink.Object: bytes size file;
+	;;
+	ptr<u8> program: (Environment.Argument: 0);
+	if not (MacLink.Make: (Paths.Name: program))
+		log (MacLink.errors.Text);
+	;;
+	elif (OS.WriteFile: program MacLink.bytes MacLink.size) is not 1
+		log 'can\'t write ' program '\n';
+	;;
+	elif not (Files.MakeRunnable: program)
+		log 'can\'t make ' program ' one to run\n';
+	;;
+}

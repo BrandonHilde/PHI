@@ -145,6 +145,10 @@ phi.AsmObject:Library
 						call AsmLines.Error: 'only name@GOT, or name@GOT - ., is something the linker can fill in';
 						return;
 					;;
+					# (what's there already is nothing to the linker, but clang leaves it like this)
+					value is (Address: plus) - (Address: minus);
+					ptr<u32> word: bytes_ as ptr<u32>;
+					word:0 is (value as u32) & 0xBFFFFFFF;
 				;;
 				call Add: one.at_ plus 0 here power POINTER_TO_GOT;
 				return;
@@ -283,19 +287,6 @@ phi.AsmObject:Library
 		call texts.Settle;
 	[end]
 
-	# a before b, letter by letter
-	[Before: int a: 0; int b: 0; : bln]
-		ptr<u8> one: AsmNames.all:a.text;
-		ptr<u8> two: AsmNames.all:b.text;
-		int n: AsmNames.all:a.size;
-		if AsmNames.all:b.size < n
-			n is AsmNames.all:b.size;
-		;;
-		while int i: 0; i < n; i++;
-			if one:i is not two:i return one:i < two:i;
-		;;
-	[end: AsmNames.all:a.size < AsmNames.all:b.size]
-
 	[Sort: int list[];]
 		# (a heap: no more than n log n however they come)
 		int n: list.len;
@@ -315,11 +306,11 @@ phi.AsmObject:Library
 		while at_ * 2 + 1 < count
 			int child: at_ * 2 + 1;
 			if child + 1 < count
-				if (Before: list:child list:(child + 1))
+				if (AsmNames.Before: list:child list:(child + 1))
 					child++;
 				;;
 			;;
-			if not (Before: list:at_ list:child) return;
+			if not (AsmNames.Before: list:at_ list:child) return;
 			int one: list:at_;
 			list:at_ is list:child;
 			list:child is one;

@@ -1,0 +1,2062 @@
+# A Mac program out of object files: what Apple's linker does with them, and the same bytes, but for the program's UUID. (Its
+# signature is there too, the kind a linker gives: mac/sign.phi.)
+#
+# The object files' sections of one name are put one after another; every place in them that names something is filled in
+# with where that went; a function of an outside library is called by way of a stub, which has its address looked up the
+# first time (lazily, as programs for macOS 11 do); and what the system needs to know to start it goes at the end.
+use assemble.names;
+use data.buffer;
+use mac.sign;
+use memory.mem;
+use user.strings;
+
+# a section of an object file
+struct.LinkPart
+{
+	int input;
+	ptr<u8> name;                   # 16 bytes, and its segment's after them
+	u64 address;                    # in the object file
+	u64 size;
+	ptr<u8> bytes;                  # (0: it's only a size)
+	int align;
+	u32 flags;
+	ptr<u32> moves;                 # what's to be filled in: two numbers each
+	int many;
+	int section;                    # the program's it goes in, or -1
+	u64 to;                         # where it goes: its address in the program
+	int first_piece;                # texts: each is moved by itself (pieces), so the same one is there once
+	int pieces;
+}
+
+# a text of a section of them: where it was, and where it went
+struct.LinkPiece
+{
+	u32 from;
+	u32 to;
+}
+
+# a section of the program
+struct.LinkSection
+{
+	str segment: [16];
+	str name: [16];
+	int order;                      # which segment it's in, and where there
+	u32 flags;
+	int align;
+	u64 address;
+	u64 size;
+	u64 offset;
+	bln zero;
+	u32 first;                      # the first of its indirect names
+	u32 each_;                      # how long each stub is
+}
+
+struct.LinkSymbol
+{
+	int name;
+	int part;                       # or -1: it's nowhere here
+	u64 value;                      # where it is in the program
+	u32 kind;
+	u32 more;
+}
+
+# a name that object files share
+struct.LinkName
+{
+	int symbol;                     # where it's defined, or -1
+	bln wanted;                     # it's an outside library's
+	bln called;                     # through a stub
+	bln looked;                     # through the table of addresses (the GOT)
+	int stub;
+	int slot;
+	int library;                    # whose it is: 1 on
+	int number;                     # in the program's list of names
+}
+
+struct.LinkLibrary
+{
+	new str path;
+	u32 version;
+	u32 oldest;
+}
+
+# a place in the program with an outside name's address, looked up when it starts
+struct.LinkBinding
+{
+	int name;
+	u64 address;
+	i64 more;
+}
+
+struct.LinkKey
+{
+	u64 key;
+	int which;
+}
+
+phi.MacLink:Library
+{
+	const u64 BASE: 0x100000000;
+	const int PAGE: 0x4000;
+
+	LinkPart parts[];
+	LinkPiece pieces[];
+	LinkSection sections[];
+	LinkSymbol symbols[];
+	LinkName names[];
+	new LinkLibrary libraries[];
+	str paths[];                    # where libraries named @rpath are looked for
+	int inputs: 0;
+
+	int locals[];                   # symbols, in the order they go in the list
+	int given[];
+	int wanted[];                   # names
+	int called[];                   # names with a stub
+	int looked[];                   # names in the table of addresses
+	u64 rebased[];
+	LinkBinding bound[];
+
+	new Buffer errors;
+	int wrong: 0;
+	ptr<u8> bytes: 0;
+	int size: 0;
+
+	int text_: -1;                  # the sections that are made here
+	int stubs: -1;
+	int helper: -1;
+	int got: -1;
+	int lazy: -1;
+	int data: -1;
+	u64 private_: 0;                # the word the system's stub helper keeps its own in
+
+	[Begin]
+		call AsmNames.Start;
+		parts.len is 0;
+		pieces.len is 0;
+		sections.len is 0;
+		symbols.len is 0;
+		names.len is 0;
+		libraries.len is 0;
+		paths.len is 0;
+		inputs is 0;
+		wrong is 0;
+		call errors.Clear;
+		text_ is -1;
+		data is -1;
+	[end]
+
+	[Error: ptr<u8> what: '';]
+		wrong++;
+		if wrong > 20 return;
+		call errors.Add: what;
+		call errors.AddByte: '\n';
+	[end]
+
+	# an outside library, by the path the system finds it at (/usr/lib/libz.1.dylib), and its version: which it is, from 1
+	[Library: ptr<u8> path: ''; u32 version: 0x10000; u32 oldest: 0x10000; : int]
+		while int k: 0; k < libraries.len; k++;
+			if (Strings.Same: libraries:k.path path) return k + 1;
+		;;
+		new LinkLibrary one;
+		one.path is path;
+		one.version is version;
+		one.oldest is oldest;
+		libraries++ one;
+	[end: libraries.len]
+
+	# a name that's a library's
+	[From: ptr<u8> name: ''; int library: 1;]
+		int length: (Strings.Length: name);
+		ptr<u8> kept: new u8[length + 1];
+		call Mem.Copy: kept name length as u32;
+		int which: (NameOf: kept length);
+		names:which.library is library;
+	[end]
+
+	[NameOf: ptr<u8> text: 0; int length: 0; : int]
+		int which: (AsmNames.Of: text length);
+		while names.len <= which
+			LinkName one;
+			one.symbol is -1;
+			one.stub is -1;
+			one.slot is -1;
+			names++ one;
+		;;
+	[end: which]
+
+	[TextOf: int name: 0; : str]
+		str text: '';
+		while int i: 0; i < AsmNames.all:name.size; i++;
+			text++ AsmNames.all:name.text:i as chr;
+		;;
+	[end: text]
+
+	# ---------------------------------------------------------------- reading an object file
+
+	[Word: ptr<u8> at_: 0; : u32]
+		ptr<u32> words: at_ as ptr<u32>;
+	[end: words:0]
+
+	[Long: ptr<u8> at_: 0; : u64]
+		ptr<u64> words: at_ as ptr<u64>;
+	[end: words:0]
+
+	# An object file for ARM macOS, whose bytes stay where they are until the program's made. file is what an error calls it.
+	[Object: ptr<u8> from: 0; int length: 0; ptr<u8> file: '';]
+		if length < 32
+			call Error: (file ' isn\'t an object file');
+			return;
+		;;
+		if (Word: from) is not 0xFEEDFACF or (Word: from + 4) is not 0x0100000C or (Word: from + 12) is not 1
+			call Error: (file ' isn\'t an object file for macOS on ARM');
+			return;
+		;;
+		int commands: (Word: from + 16) as int;
+		int p: 32;
+		int first: parts.len;
+		first_symbols++ symbols.len;                 # (it may have none)
+		int list: 0;
+		while int c: 0; c < commands; c++;
+			if p + 8 > length break;
+			u32 kind: (Word: from + p);
+			int its: (Word: from + p + 4) as int;
+			if its < 8 or its > length - p break;
+			if kind is 0x19
+				if its < 72 break;
+				int count: (Word: from + p + 64) as int;
+				if count < 0 or count > (its - 72) / 80 break;
+				while int k: 0; k < count; k++;
+					call Part: from length (p + 72 + k * 80);
+				;;
+			;;
+			elif kind is 2 and its >= 24
+				list is p;
+			;;
+			p is p + its;
+		;;
+		if list > 0
+			call Symbols: from length list first file;
+		;;
+		inputs++;
+	[end]
+
+	[Part: ptr<u8> from: 0; int length: 0; int at_: 0;]
+		ptr<u8> its: from + at_;
+		LinkPart one;
+		one.input is inputs;
+		one.name is its;
+		one.address is (Long: its + 32);
+		one.size is (Long: its + 40);
+		int offset: (Word: its + 48) as int;
+		one.align is (Word: its + 52) as int;
+		int moves: (Word: its + 56) as int;
+		one.many is (Word: its + 60) as int;
+		one.flags is (Word: its + 64);
+		one.section is -1;
+		int kind: (one.flags & 0xFF) as int;
+		if one.align < 0 or one.align > 15 or one.size > 0x7FFFFFFF
+			call Error: 'an object file has a section no program can hold';
+			one.align is 0;
+			one.size is 0;
+		;;
+		if kind is not 1 and kind is not 12
+			if offset < 0 or one.size > length as u64 or offset as u64 + one.size > length as u64
+				call Error: 'an object file ends before its sections do';
+				one.size is 0;
+			;;
+			one.bytes is from + offset;
+		;;
+		if moves < 0 or one.many < 0 or moves as i64 + one.many as i64 * 8 > length as i64
+			call Error: 'an object file ends before its relocations do';
+			one.many is 0;
+		;;
+		one.moves is (from + moves) as ptr<u32>;
+		parts++ one;
+	[end]
+
+	# which symbol of the program an object file's number k is: symbols:(first_symbols:input + k)
+	int first_symbols[];
+
+	[Symbols: ptr<u8> from: 0; int length: 0; int at_: 0; int first: 0; ptr<u8> file: '';]
+		int offset: (Word: from + at_ + 8) as int;
+		int count: (Word: from + at_ + 12) as int;
+		int text: (Word: from + at_ + 16) as int;
+		int many: (Word: from + at_ + 20) as int;
+		if offset < 0 or count < 0 or text < 0 or many < 0 or offset as i64 + count as i64 * 16 > length as i64 or text as i64 + many as i64 > length as i64
+			call Error: (file ' ends before its names do');
+			return;
+		;;
+		while int k: 0; k < count; k++;
+			ptr<u8> its: from + offset + k * 16;
+			u32 kinds: (Word: its + 4);
+			u64 value: (Long: its + 8);
+			int start: (Word: its) as int;
+			if start < 0 or start >= many
+				start is 0;
+			;;
+			ptr<u8> name: from + text + start;
+			int size_: 0;
+			while start + size_ < many and name:size_ is not 0
+				size_++;
+			;;
+			LinkSymbol one;
+			one.kind is kinds & 0xFF;
+			one.more is kinds >> 16;
+			one.value is value;
+			one.part is -1;
+			int place: ((kinds >> 8) & 0xFF) as int;
+			if (one.kind & 14) is 14 and place > 0
+				one.part is first + place - 1;
+				if one.part >= parts.len
+					one.part is -1;
+				;;
+			;;
+			if (one.kind & 1) is not 0
+				one.name is (NameOf: name size_);
+				if (one.kind & 14) is not 0
+					int other_: names:(one.name).symbol;
+					if other_ >= 0 and (one.more & 0x80) is not 0
+						# (this one gives way: the first is used)
+						one.part is -1;
+					;;
+					elif other_ >= 0 and (symbols:other_.more & 0x80) is not 0
+						names:(one.name).symbol is symbols.len;
+					;;
+					elif other_ >= 0
+						str said: (TextOf: one.name);
+						call Error: ('\'' said '\' is in two of the program\'s parts (the second is ' file ')');
+					;;
+					else
+						names:(one.name).symbol is symbols.len;
+					;;
+				;;
+				else
+					names:(one.name).wanted is true;
+				;;
+			;;
+			else
+				# (no other file can say it, so it's not looked up: AsmNames only keeps where its text is)
+				one.name is (AsmNames.Alone: name size_);
+				while names.len <= one.name
+					LinkName other;
+					other.symbol is -1;
+					names++ other;
+				;;
+			;;
+			symbols++ one;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- the program
+
+	# The program, whose file is to be called identity. False: errors says why.
+	[Make: ptr<u8> identity: ''; : bln]
+		if wrong > 0 return false;
+		call Wants;
+		if wrong > 0 return false;
+		call Gather;
+		call Places;
+		if wrong > 0 return false;
+		call Fill;
+		if wrong > 0 return false;
+		call Lists;
+		call Write: identity;
+	[end: wrong is 0]
+
+	# what's wanted that no object file has: whose it is, and how it's reached
+	[Wants]
+		called.len is 0;
+		looked.len is 0;
+		wanted.len is 0;
+		int main_: (NameOf: '_main' 5);
+		if names:main_.symbol < 0
+			call Error: 'the program has no _main to start at';
+			return;
+		;;
+		# (the ones the linker itself gives: where a section starts and ends, and the program)
+		while int n: 0; n < names.len; n++;
+			if names:n.symbol >= 0 or not names:n.wanted continue;
+			if not (IsMade: (TextOf: n)) continue;
+			LinkSymbol own;
+			own.name is n;
+			own.part is -4;
+			own.kind is 1;
+			names:n.symbol is symbols.len;
+			symbols++ own;
+		;;
+		while int s: 0; s < parts.len; s++;
+			if (IsLeft: s) continue;
+			int first: first_symbols:(parts:s.input);
+			ptr<u32> moves: parts:s.moves;
+			while int k: 0; k < parts:s.many; k++;
+				u32 rest: moves:(k * 2 + 1);
+				if (rest & 0x8000000) is 0 continue;
+				u32 kind: rest >> 28;
+				if kind is not 2 and kind is not 5 and kind is not 6 and kind is not 7 continue;
+				int symbol: first + (rest & 0xFFFFFF) as int;
+				if symbol >= symbols.len continue;
+				if (symbols:symbol.kind & 1) is 0 continue;
+				int name: symbols:symbol.name;
+				if names:name.symbol >= 0
+					if kind is 7
+						names:name.looked is true;
+					;;
+					continue;
+				;;
+				if kind is 2
+					names:name.called is true;
+				;;
+				else
+					names:name.looked is true;
+				;;
+			;;
+		;;
+		bln any: false;
+		while int n: 0; n < names.len; n++;
+			if names:n.symbol >= 0
+				names:n.wanted is false;
+			;;
+			if names:n.called
+				any is true;
+			;;
+		;;
+		if any
+			int binder: (NameOf: 'dyld_stub_binder' 16);
+			names:binder.wanted is true;
+			names:binder.looked is true;
+			names:binder.library is libraries.len;
+		;;
+		LinkKey keys[];
+		while int n: 0; n < names.len; n++;
+			if names:n.wanted or names:n.looked
+				if names:n.library is 0
+					# (libSystem's: it's the last)
+					names:n.library is libraries.len;
+				;;
+				wanted++ n;
+			;;
+		;;
+		call ByName: wanted;
+		while each n in wanted
+			if names:n.looked and names:n.symbol >= 0
+				names:n.slot is looked.len;
+				looked++ n;
+			;;
+		;;
+		while each n in wanted
+			if names:n.symbol >= 0 continue;
+			if names:n.called
+				names:n.stub is called.len;
+				called++ n;
+			;;
+			if names:n.looked
+				names:n.slot is looked.len;
+				looked++ n;
+			;;
+		;;
+	[end]
+
+	[IsMade: ptr<u8> name: ''; : bln]
+		if (Strings.Starts: name 'section$start$') or (Strings.Starts: name 'section$end$') return true;
+		if (Strings.Starts: name 'segment$start$') or (Strings.Starts: name 'segment$end$') return true;
+	[end: (Strings.Same: name '__mh_execute_header') or (Strings.Same: name '___dso_handle')]
+
+	# where one of those is
+	[Made: ptr<u8> name: ''; : u64]
+		if name:0 is '_' return BASE;
+		new Pieces said;
+		call said.Split: name '$';
+		bln ends: (Strings.Same: said.parts:1 'end');
+		bln segment: (Strings.Same: said.parts:0 'segment');
+		u64 found: 0;
+		while each k in laid
+			if not (Is16: sections:k.segment said.parts:2) continue;
+			if not segment
+				if said.parts.len < 4 break;
+				if not (Is16: sections:k.name said.parts:3) continue;
+				if ends return sections:k.address + sections:k.size;
+				return sections:k.address;
+			;;
+			if not ends return (SegmentStart: k);
+			found is (SegmentStop: k);
+		;;
+		if found is 0
+			call Error: ('\'' name '\' is of a section the program hasn\'t got');
+		;;
+	[end: found]
+
+	# whether a part of an object file stays out of the program (what's for a debugger)
+	[IsLeft: int s: 0; : bln]
+		if (parts:s.flags & 0x02000000) is not 0 return true;
+		ptr<u8> segment: parts:s.name + 16;
+	[end: (Is16: segment '__DWARF') or (Is16: segment '__LD')]
+
+	# whether a name of 16 bytes at most, ended by a zero only if it's shorter, is this one
+	[Is16: ptr<u8> name: 0; ptr<u8> text: ''; : bln]
+		while int i: 0; i < 16; i++;
+			if name:i is not text:i return false;
+			if name:i is 0 return true;
+		;;
+	[end: true]
+
+	# ---------------------------------------------------------------- its sections
+
+	[Section: ptr<u8> segment: ''; ptr<u8> name: ''; int order: 0; u32 flags: 0; int align: 0; : int]
+		while int k: 0; k < sections.len; k++;
+			if (Is16: sections:k.name name) and (Is16: sections:k.segment segment)
+				if align > sections:k.align
+					sections:k.align is align;
+				;;
+				sections:k.flags is sections:k.flags | (flags & 0xFFFFFF00);
+				return k;
+			;;
+		;;
+		LinkSection one;
+		while int i: 0; i < 16; i++;
+			if segment:i is 0 break;
+			one.segment++ segment:i as chr;
+		;;
+		while int i: 0; i < 16; i++;
+			if name:i is 0 break;
+			one.name++ name:i as chr;
+		;;
+		one.order is order;
+		one.flags is flags;
+		one.align is align;
+		int kind: (flags & 0xFF) as int;
+		one.zero is kind is 1 or kind is 12;
+		sections++ one;
+	[end: sections.len - 1]
+
+	# Which section of the program each part goes in. A section's order is its segment's (100 __TEXT, 200 __DATA_CONST, 300
+	# __DATA, 400 any other) and its place there.
+	[Gather]
+		text_ is (Section: '__TEXT' '__text' 100 0x80000400 0);
+		if called.len > 0
+			stubs is (Section: '__TEXT' '__stubs' 101 0x80000408 2);
+			sections:stubs.size is called.len as u64 * 12;
+			sections:stubs.each_ is 12;
+			helper is (Section: '__TEXT' '__stub_helper' 102 0x80000400 2);
+			sections:helper.size is 24 + called.len as u64 * 12;
+			lazy is (Section: '__DATA' '__la_symbol_ptr' 300 7 3);
+			sections:lazy.size is called.len as u64 * 8;
+		;;
+		if looked.len > 0
+			got is (Section: '__DATA_CONST' '__got' 299 6 3);
+			sections:got.size is looked.len as u64 * 8;
+		;;
+		int others: 0;
+		while int s: 0; s < parts.len; s++;
+			if (IsLeft: s) continue;
+			ptr<u8> name: parts:s.name;
+			ptr<u8> segment: name + 16;
+			int order: 401 + others;
+			int kind: (parts:s.flags & 0xFF) as int;
+			u32 flags: parts:s.flags;
+			if (Is16: segment '__TEXT')
+				order is 103;
+				if kind is 3 or kind is 4 or kind is 14
+					# (numbers, which may be anywhere)
+					name is '__const';
+					flags is 0;
+					int unit: 3;
+					if kind is 3
+						unit is 2;
+					;;
+					elif kind is 14
+						unit is 4;
+					;;
+					if parts:s.align < unit
+						parts:s.align is unit;
+					;;
+				;;
+			;;
+			elif (Is16: segment '__DATA')
+				order is 301;
+				if (Is16: name '__const') or (Is16: name '__cfstring') or kind is 9 or kind is 10
+					segment is '__DATA_CONST';
+					order is 200;
+				;;
+				elif kind is 1 or kind is 12
+					order is 399;
+				;;
+			;;
+			elif (Is16: segment '__DATA_CONST')
+				order is 200;
+			;;
+			if kind is 17 or kind is 18 or kind is 19 or kind is 21
+				call Error: 'phi\'s linker can\'t give each thread variables of its own (__thread_vars)';
+				return;
+			;;
+			parts:s.section is (Section: segment name order flags parts:s.align);
+		;;
+		if called.len > 0
+			data is (Section: '__DATA' '__data' 301 0 3);
+		;;
+	[end]
+
+	# the sections in the order they go: by their order, and as they came
+	int laid[];
+
+	# where every part goes, and every name
+	[Places]
+		laid.len is 0;
+		LinkKey keys[];
+		while int k: 0; k < sections.len; k++;
+			LinkKey one;
+			one.key is (sections:k.order as u64 << 32) | k as u64;
+			one.which is k;
+			keys++ one;
+		;;
+		call Sort: keys;
+		while each one in keys
+			laid++ one.which;
+		;;
+		pieces.len is 0;
+		# how far into its section each part is
+		while int s: 0; s < parts.len; s++;
+			int to: parts:s.section;
+			if to < 0 continue;
+			if (parts:s.flags & 0xFF) is 2
+				call Texts: s to;
+				continue;
+			;;
+			u64 unit: (1 as u64) << parts:s.align;
+			u64 at_: (sections:to.size + unit - 1) & ~(unit - 1);
+			parts:s.to is at_;
+			sections:to.size is at_ + parts:s.size;
+		;;
+		if data >= 0
+			private_ is (sections:data.size + 7) & ~(7 as u64);
+			sections:data.size is private_ + 8;
+		;;
+		call Addresses;
+		while int s: 0; s < parts.len; s++;
+			if parts:s.section >= 0
+				parts:s.to is parts:s.to + sections:(parts:s.section).address;
+			;;
+		;;
+		if data >= 0
+			private_ is private_ + sections:data.address;
+		;;
+		while int k: 0; k < symbols.len; k++;
+			int s: symbols:k.part;
+			if s is -4
+				symbols:k.value is (Made: (TextOf: symbols:k.name));
+			;;
+			if s < 0 continue;
+			if parts:s.section < 0 continue;
+			symbols:k.value is (Moved: s (symbols:k.value - parts:s.address));
+		;;
+	[end]
+
+	# where what was so far into a part is now
+	[Moved: int s: 0; u64 far: 0; : u64]
+		if parts:s.pieces is 0 return parts:s.to + far;
+		# (the last piece that starts no further than that)
+		int low: parts:s.first_piece;
+		int high: low + parts:s.pieces - 1;
+		while low < high
+			int middle: (low + high + 1) / 2;
+			if pieces:middle.from as u64 <= far
+				low is middle;
+			;;
+			else
+				high is middle - 1;
+			;;
+		;;
+	[end: parts:s.to + pieces:low.to as u64 + far - pieces:low.from as u64]
+
+	# A part that's texts, each ended by a zero: one there's already in the section isn't put there again.
+	[Texts: int s: 0; int to: 0;]
+		parts:s.first_piece is pieces.len;
+		parts:s.to is 0;
+		ptr<u8> its: parts:s.bytes;
+		int length: parts:s.size as int;
+		int i: 0;
+		while i < length
+			int start: i;
+			while i < length and its:i is not 0
+				i++;
+			;;
+			i++;
+			if i > length
+				i is length;
+			;;
+			LinkPiece one;
+			one.from is start as u32;
+			i64 found: (Had: (its + start) (i - start) to s);
+			if found >= 0
+				one.to is found as u32;
+			;;
+			else
+				one.to is sections:to.size as u32;
+				sections:to.size is sections:to.size + (i - start) as u64;
+			;;
+			pieces++ one;
+		;;
+		parts:s.pieces is pieces.len - parts:s.first_piece;
+	[end]
+
+	# where in section to a text is already, from this part or one before it, or -1
+	[Had: ptr<u8> text: 0; int length: 0; int to: 0; int last: 0; : i64]
+		while int s: 0; s <= last; s++;
+			if parts:s.section is not to or (parts:s.flags & 0xFF) is not 2 continue;
+			int stop: parts:s.first_piece + parts:s.pieces;
+			if s is last
+				stop is pieces.len;
+			;;
+			while int k: parts:s.first_piece; k < stop; k++;
+				int start: pieces:k.from as int;
+				int i: 0;
+				while i < length and start + i < parts:s.size as int
+					if parts:s.bytes:(start + i) is not text:i break;
+					i++;
+				;;
+				if i is length return pieces:k.to as i64;
+			;;
+		;;
+	[end: -1]
+
+	int commands: 0;                # how many, and how long they are together
+	int commands_size: 0;
+	int segments: 0;                # (without __PAGEZERO and __LINKEDIT)
+	u64 file_end: 0;                # where __LINKEDIT starts, in the file and in memory
+	u64 memory_end: 0;
+
+	[Up: u64 n: 0; u64 unit: 1; : u64]
+	[end: (n + unit - 1) & ~(unit - 1)]
+
+	# whether section k of the laid ones is its segment's first
+	[Starts: int k: 0; : bln]
+		if k is 0 return true;
+	[end: sections:(laid:k).order / 100 is not sections:(laid:(k - 1)).order / 100 or sections:(laid:k).order > 400]
+
+	[Addresses]
+		segments is 0;
+		while int k: 0; k < laid.len; k++;
+			if (Starts: k)
+				segments++;
+			;;
+		;;
+		commands is 2 + segments + 11;
+		commands_size is 72 * (2 + segments) + 80 * laid.len + 48 + 24 + 80 + 32 + 24 + 32 + 16 + 24 + 16 + 16 + 16;
+		# (Apple's leaves 48 bytes after them, and counts a library's name a little longer than it is)
+		int spare: 48;
+		while int k: 0; k < libraries.len; k++;
+			int length: libraries:k.path.len;
+			commands++;
+			commands_size++ (Up: (24 + length as u64 + 1) 8) as int;
+			spare++ (Up: (24 + length as u64 + 4) 8) as int - (Up: (24 + length as u64 + 1) 8) as int;
+		;;
+		while each path in paths
+			commands++;
+			commands_size++ (Up: (12 + path.len as u64 + 1) 8) as int;
+		;;
+		u64 offset: (32 + commands_size + spare) as u64;
+		u64 address: BASE + offset;
+		while int k: 0; k < laid.len; k++;
+			int s: laid:k;
+			if k > 0 and (Starts: k)
+				address is (Up: address PAGE as u64);
+				offset is (Up: offset PAGE as u64);
+			;;
+			u64 before: address;
+			address is (Up: address ((1 as u64) << sections:s.align));
+			sections:s.address is address;
+			address is address + sections:s.size;
+			if not sections:s.zero
+				offset is offset + sections:s.address - before;
+				sections:s.offset is offset;
+				offset is offset + sections:s.size;
+			;;
+		;;
+		memory_end is (Up: address PAGE as u64);
+		file_end is (Up: offset PAGE as u64);
+	[end]
+
+	# ---------------------------------------------------------------- filling in
+
+	[Fill]
+		if bytes is not 0
+			free bytes;
+			bytes is 0;
+		;;
+		rebased.len is 0;
+		bound.len is 0;
+		if file_end > 0x70000000
+			call Error: 'the program is too large (1.8 GB is the most)';
+			return;
+		;;
+		image is new u8[file_end as int + 16];
+		while int k: 0; k < laid.len; k++;
+			int to: laid:k;
+			if to is lazy and called.len > 0
+				while int i: 0; i < called.len; i++;
+					rebased++ sections:lazy.address + i as u64 * 8;
+				;;
+				continue;
+			;;
+			if sections:to.zero continue;
+			while int s: 0; s < parts.len; s++;
+				if parts:s.section is to
+					call Part_: s;
+				;;
+			;;
+		;;
+		if called.len > 0
+			call Stubs;
+		;;
+		while each n in looked
+			if names:n.symbol >= 0
+				call Put64: (sections:got.address + names:n.slot as u64 * 8) symbols:(names:n.symbol).value;
+				rebased++ sections:got.address + names:n.slot as u64 * 8;
+				continue;
+			;;
+			LinkBinding one;
+			one.name is n;
+			one.address is sections:got.address + names:n.slot as u64 * 8;
+			bound++ one;
+		;;
+	[end]
+
+	ptr<u8> image: 0;               # the program up to __LINKEDIT
+	int names_size: 0;
+
+	# where an address is in the image
+	[In: u64 address: 0; int section: 0; : ptr<u8>]
+	[end: image + (sections:section.offset + address - sections:section.address) as int]
+
+	[Put64: u64 address: 0; u64 value: 0;]
+		ptr<u64> to: (In: address got) as ptr<u64>;
+		to:0 is value;
+	[end]
+
+	[Part_: int s: 0;]
+		int to: parts:s.section;
+		if parts:s.pieces > 0
+			while int k: 0; k < parts:s.pieces; k++;
+				int start: pieces:(parts:s.first_piece + k).from as int;
+				int stop: parts:s.size as int;
+				if k + 1 < parts:s.pieces
+					stop is pieces:(parts:s.first_piece + k + 1).from as int;
+				;;
+				call Mem.Copy: (image + sections:to.offset as int + pieces:(parts:s.first_piece + k).to as int) (parts:s.bytes + start) (stop - start) as u32;
+			;;
+			return;
+		;;
+		# (one that's all zeros has nothing in the file, and what's made is zeros already)
+		if parts:s.size is 0 or parts:s.bytes is 0 return;
+		ptr<u8> its: (In: parts:s.to to);
+		call Mem.Copy: its parts:s.bytes parts:s.size as u32;
+		int first: first_symbols:(parts:s.input);
+		ptr<u32> moves: parts:s.moves;
+		i64 added: 0;
+		u64 less: 0;
+		bln has_less: false;
+		# (they're there last first)
+		int k: parts:s.many - 1;
+		while k >= 0
+			u32 at_: moves:(k * 2);
+			u32 rest: moves:(k * 2 + 1);
+			u32 kind: rest >> 28;
+			if at_ as u64 + 4 > parts:s.size or (at_ & 0x80000000) is not 0
+				call Outside;
+				return;
+			;;
+			# the one that goes before it in the file, which it's read with
+			if k > 0
+				u32 other: moves:(k * 2 - 1);
+				if other >> 28 is 10
+					added is (((other & 0xFFFFFF) << 8) as int >> 8) as i64;
+					k--;
+				;;
+				elif other >> 28 is 1 and kind is 0
+					has_less is true;
+					less is (Target: other first s);
+					k--;
+				;;
+			;;
+			call Place: s its at_ rest first added less has_less;
+			if wrong > 0 return;
+			added is 0;
+			has_less is false;
+			k--;
+		;;
+	[end]
+
+	int wanted_name: -1;            # Target: the outside name it is, if it's one
+
+	# where what a relocation names is
+	[Target: u32 rest: 0; int first: 0; int s: 0; : u64]
+		wanted_name is -1;
+		int number: (rest & 0xFFFFFF) as int;
+		if (rest & 0x8000000) is 0 return 0;
+		int k: first + number;
+		if k >= symbols.len
+			call Error: 'a relocation for a name that isn\'t in the object file';
+			return 0;
+		;;
+		if (symbols:k.kind & 1) is not 0
+			int name: symbols:k.name;
+			if names:name.symbol < 0
+				wanted_name is name;
+				return 0;
+			;;
+			return symbols:(names:name.symbol).value;
+		;;
+	[end: symbols:k.value]
+
+	[Place: int s: 0; ptr<u8> its: 0; u32 at_: 0; u32 rest: 0; int first: 0; i64 added: 0; u64 less: 0; bln has_less: false;]
+		u32 kind: rest >> 28;
+		u64 here: parts:s.to + at_ as u64;
+		ptr<u32> word: (its + at_) as ptr<u32>;
+		u64 target: (Target: rest first s);
+		int outside: wanted_name;
+		if kind is 0
+			call Address: s its at_ rest target outside less has_less here;
+			return;
+		;;
+		if outside >= 0
+			if kind is 2
+				target is sections:stubs.address + names:outside.stub as u64 * 12;
+			;;
+			elif kind >= 5 and kind <= 7
+				target is sections:got.address + names:outside.slot as u64 * 8;
+			;;
+			else
+				str name: (TextOf: outside);
+				call Error: ('\'' name '\' is an outside library\'s, and how it\'s used here needs it to be the program\'s');
+				return;
+			;;
+		;;
+		target is target + added as u64;
+		if kind is 2
+			i64 far: (target - here) as i64;
+			if far < -134217728 or far > 134217724
+				call Error: 'a call of a routine more than 128 MB away';
+				return;
+			;;
+			word:0 is (word:0 & 0xFC000000) | ((far >> 2) as u32 & 0x3FFFFFF);
+			return;
+		;;
+		if kind is 3 or kind is 5
+			i64 pages: (target >> 12) as i64 - (here >> 12) as i64;
+			if pages < -1048576 or pages > 1048575
+				call Error: 'a place more than 4 GB away';
+				return;
+			;;
+			word:0 is (word:0 & 0x9F00001F) | ((pages as u32 & 3) << 29) | (((pages >> 2) as u32 & 0x7FFFF) << 5);
+			return;
+		;;
+		u32 low: target as u32 & 0xFFF;
+		if kind is 4 or (kind is 6 and outside >= 0)
+			u32 w: word:0;
+			int scale: 0;
+			if (w & 0x3B000000) is 0x39000000
+				scale is (w >> 30) as int;
+				if (w & 0x04800000) is 0x04800000 and scale is 0
+					scale is 4;
+				;;
+			;;
+			if (low & ((1 << scale) - 1) as u32) is not 0
+				call Error: 'a load or store of a place that isn\'t at a multiple of its size';
+				return;
+			;;
+			word:0 is (w & 0xFFC003FF) | ((low >> scale) << 10);
+			return;
+		;;
+		if kind is 6
+			# (the program's own: its address, and not the table's)
+			word:0 is 0x91000000 | (low << 10) | (word:0 & 0x3FF);
+			return;
+		;;
+		if kind is 7
+			if outside < 0
+				# (one of the program's own, which has a place in the table all the same)
+				int k: first + (rest & 0xFFFFFF) as int;
+				int slot: -1;
+				if (rest & 0x8000000) is not 0 and k < symbols.len
+					slot is names:(symbols:k.name).slot;
+				;;
+				if slot < 0
+					call Error: 'an @GOT place for a name only its own file has';
+					return;
+				;;
+				target is sections:got.address + slot as u64 * 8;
+			;;
+			if (rest & 0x1000000) is not 0
+				word:0 is (target - here) as u32;
+				return;
+			;;
+			if at_ as u64 + 8 > parts:s.size
+				call Outside;
+				return;
+			;;
+			ptr<u64> whole: word as ptr<u64>;
+			whole:0 is target;
+			rebased++ here;
+			return;
+		;;
+		call Error: 'a relocation of a kind phi\'s linker doesn\'t know';
+	[end]
+
+	[Outside]
+		call Error: 'a relocation that\'s outside its section';
+	[end]
+
+	# .quad and .long: an address, or how far apart two are
+	[Address: int s: 0; ptr<u8> its: 0; u32 at_: 0; u32 rest: 0; u64 target: 0; int outside: 0; u64 less: 0; bln has_less: false; u64 here: 0;]
+		int power: ((rest >> 25) & 3) as int;
+		ptr<u32> word: (its + at_) as ptr<u32>;
+		ptr<u64> whole: (its + at_) as ptr<u64>;
+		i64 more: 0;
+		if power is 3
+			if at_ as u64 + 8 > parts:s.size
+				call Outside;
+				return;
+			;;
+			more is whole:0 as i64;
+		;;
+		elif power is 2
+			more is (word:0 as int) as i64;
+		;;
+		else
+			call Error: 'an address in fewer than 4 bytes';
+			return;
+		;;
+		if has_less
+			if outside >= 0
+				call Error: 'how far an outside library\'s place is from one of the program\'s isn\'t known until it runs';
+				return;
+			;;
+			u64 far: target - less + more as u64;
+			if power is 3
+				whole:0 is far;
+			;;
+			else
+				word:0 is far as u32;
+			;;
+			return;
+		;;
+		if power is not 3
+			call Error: 'an address in 4 bytes';
+			return;
+		;;
+		if (parts:s.name:16 is '_' and (Is16: (parts:s.name + 16) '__TEXT'))
+			call Error: 'an address in the program\'s code (__TEXT), where the system can\'t fill it in; it goes in __DATA,__const';
+			return;
+		;;
+		if outside >= 0
+			LinkBinding one;
+			one.name is outside;
+			one.address is here;
+			one.more is more;
+			bound++ one;
+			return;
+		;;
+		if (rest & 0x8000000) is 0
+			# (counted from a section of the object file: more is where it was there)
+			int part: (rest & 0xFFFFFF) as int - 1;
+			while int k: 0; k < parts.len; k++;
+				if parts:k.input is parts:s.input
+					part is part + k;
+					break;
+				;;
+			;;
+			if part < 0 or part >= parts.len
+				call Error: 'a relocation for a section that isn\'t in the object file';
+				return;
+			;;
+			whole:0 is (Moved: part (more as u64 - parts:part.address));
+			rebased++ here;
+			return;
+		;;
+		whole:0 is target + more as u64;
+		rebased++ here;
+	[end]
+
+	# adrp of a page, from an instruction at here
+	[Adrp: int register: 0; u64 target: 0; u64 here: 0; : u32]
+		u64 pages: (target >> 12) - (here >> 12);
+	[end: 0x90000000 | register as u32 | ((pages as u32 & 3) << 29) | (((pages >> 2) as u32 & 0x7FFFF) << 5)]
+
+	# where each outside routine's address is looked up, and the stubs that go there
+	[Stubs]
+		ptr<u32> to: (In: sections:stubs.address stubs) as ptr<u32>;
+		ptr<u32> help: (In: sections:helper.address helper) as ptr<u32>;
+		ptr<u64> slots: (In: sections:lazy.address lazy) as ptr<u64>;
+		u64 here: sections:helper.address;
+		int binder: (NameOf: 'dyld_stub_binder' 16);
+		u64 slot: sections:got.address + names:binder.slot as u64 * 8;
+		help:0 is (Adrp: 17 private_ here);
+		help:1 is 0x91000231 | ((private_ as u32 & 0xFFF) << 10);
+		help:2 is 0xA9BF47F0;                        # stp x16, x17, [sp, #-16]!
+		help:3 is (Adrp: 16 slot (here + 12));
+		help:4 is 0xF9400210 | (((slot as u32 & 0xFFF) >> 3) << 10);
+		help:5 is 0xD61F0200;                        # br x16
+		u32 told: 0;                                 # where what's to be looked up is in the lazy bindings
+		while int i: 0; i < called.len; i++;
+			u64 stub: sections:stubs.address + i as u64 * 12;
+			u64 its: sections:lazy.address + i as u64 * 8;
+			to:(i * 3) is (Adrp: 16 its stub);
+			to:(i * 3 + 1) is 0xF9400210 | (((its as u32 & 0xFFF) >> 3) << 10);
+			to:(i * 3 + 2) is 0xD61F0200;
+			slots:i is here + 24 + i as u64 * 12;
+			help:(6 + i * 3) is 0x18000050;           # ldr w16, what's after the branch
+			help:(7 + i * 3) is 0x14000000 | ((0 - 7 - i * 3) as u32 & 0x3FFFFFF);
+			help:(8 + i * 3) is told;
+			told is told + (LazySize: i);
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what the system reads when it starts the program
+
+	[UlebSize: u64 n: 0; : int]
+		int size_: 1;
+		u64 left: n >> 7;
+		while left is not 0
+			size_++;
+			left is left >> 7;
+		;;
+	[end: size_]
+
+	[Uleb: Buffer to; u64 n: 0;]
+		u64 left: n;
+		while left > 127
+			call to.AddByte: (left & 127) as u8 | 128;
+			left is left >> 7;
+		;;
+		call to.AddByte: left as u8;
+	[end]
+
+	[Sleb: Buffer to; i64 n: 0;]
+		i64 left: n;
+		while true
+			int low: (left & 127) as int;
+			left is left >> 7;
+			if (left is 0 and (low & 64) is 0) or (left is -1 and (low & 64) is not 0)
+				call to.AddByte: low as u8;
+				return;
+			;;
+			call to.AddByte: (low | 128) as u8;
+		;;
+	[end]
+
+	[Pad: Buffer to; int unit: 8;]
+		while to.bytes.len % unit is not 0
+			call to.AddByte: 0;
+		;;
+	[end]
+
+	[AddName: Buffer to; int name: 0;]
+		call to.AddBytes: AsmNames.all:name.text AsmNames.all:name.size;
+		call to.AddByte: 0;
+	[end]
+
+	new Buffer rebases;
+	new Buffer binds;
+	new Buffer lazies;
+	new Buffer exports;
+	new Buffer starts;
+
+	# how long outside routine i's part of the lazy bindings is
+	[LazySize: int i: 0; : u32]
+		int name: called:i;
+		int size_: 1 + (UlebSize: (sections:lazy.address - (SegmentStart: lazy)) + i as u64 * 8) + 1 + 1 + AsmNames.all:name.size + 1 + 2;
+		if names:name.library > 15
+			size_++ (UlebSize: names:name.library as u64);
+		;;
+	[end: size_ as u32]
+
+	# where the segment a section is in starts, and which it is (from 0: __PAGEZERO)
+	int segment_number: 0;
+	[SegmentStart: int section: 0; : u64]
+		segment_number is 0;
+		u64 start: 0;
+		while int k: 0; k < laid.len; k++;
+			if (Starts: k)
+				segment_number++;
+				start is sections:(laid:k).address;
+				if segment_number is 1
+					start is BASE;
+				;;
+			;;
+			if laid:k is section return start;
+		;;
+	[end: start]
+
+	# the section an address is in
+	[SectionAt: u64 address: 0; : int]
+		while int k: laid.len - 1; k >= 0; k--;
+			if sections:(laid:k).address <= address return laid:k;
+		;;
+	[end: 0]
+
+	[Lists]
+		call Rebases;
+		call Binds;
+		call Lazies;
+		call Order;
+		call Exports;
+		call Starts_;
+	[end]
+
+	# Where the program's own addresses are, which all move together when it isn't started where it was made for: as steps
+	# from one to the next. The steps are Apple's: 1 rebase here (count times), 2 go on, 3 one and go on, 4 many, going on.
+	[Rebases]
+		call rebases.Clear;
+		if rebased.len is 0 return;
+		LinkKey keys[];
+		bln sorted: true;
+		while int i: 1; i < rebased.len; i++;
+			if rebased:i < rebased:(i - 1)
+				sorted is false;
+				break;
+			;;
+		;;
+		if not sorted
+			while each one in rebased
+				LinkKey key;
+				key.key is one;
+				keys++ key;
+			;;
+			call Sort: keys;
+			while int i: 0; i < keys.len; i++;
+				rebased:i is keys:i.key;
+			;;
+		;;
+		call rebases.AddByte: 0x11;
+		int i: 0;
+		int section: -1;
+		u64 stop: 0;
+		u64 start: 0;
+		u64 at_: 0;
+		int number: -1;
+		while i < rebased.len
+			u64 address: rebased:i;
+			if address >= stop
+				section is (SectionAt: address);
+				start is (SegmentStart: section);
+				stop is (SegmentStop: section);
+				if segment_number is not number
+					number is segment_number;
+					call rebases.AddByte: (0x20 | number) as u8;
+					call Uleb: rebases (address - start);
+					at_ is address;
+				;;
+			;;
+			if at_ is not address
+				u64 step: address - at_;
+				if step < 120 and step % 8 is 0
+					call rebases.AddByte: (0x40 | (step / 8) as int) as u8;
+				;;
+				else
+					call rebases.AddByte: 0x30;
+					call Uleb: rebases step;
+				;;
+				at_ is address;
+			;;
+			# how many there are one after another
+			int run: (Run: i stop);
+			if run > 1
+				call Times: run;
+				i is i + run;
+				at_ is at_ + run as u64 * 8;
+				continue;
+			;;
+			if (Last: i stop)
+				call Times: 1;
+				i++;
+				at_ is at_ + 8;
+				continue;
+			;;
+			# one, and how far the next is; the same again and again is said once
+			u64 gap: rebased:(i + 1) - address - 8;
+			int same: 1;
+			while true
+				int next: i + same;
+				if (Last: next stop) break;
+				if (Run: next stop) > 1 or rebased:(next + 1) - rebased:next - 8 is not gap break;
+				same++;
+			;;
+			if same > 2
+				call rebases.AddByte: 0x80;
+				call Uleb: rebases same as u64;
+				call Uleb: rebases gap;
+				i is i + same;
+				at_ is at_ + same as u64 * (gap + 8);
+				continue;
+			;;
+			call rebases.AddByte: 0x70;
+			call Uleb: rebases gap;
+			i++;
+			at_ is at_ + gap + 8;
+		;;
+		# (a zero is the end, unless it ends at a multiple of 8 anyway)
+		call Pad: rebases 8;
+	[end]
+
+	[SegmentStop: int section: 0; : u64]
+		u64 stop: 0;
+		while int k: 0; k < laid.len; k++;
+			if sections:(laid:k).order / 100 is sections:section.order / 100
+				stop is sections:(laid:k).address + sections:(laid:k).size;
+			;;
+		;;
+	[end: (Up: stop PAGE as u64)]
+
+	[Run: int i: 0; u64 stop: 0; : int]
+		int run: 1;
+		while i + run < rebased.len
+			if rebased:(i + run) is not rebased:i + run as u64 * 8 or rebased:(i + run) >= stop break;
+			run++;
+		;;
+	[end: run]
+
+	# whether there's no other after it in its segment
+	[Last: int i: 0; u64 stop: 0; : bln]
+		if i + 1 >= rebased.len return true;
+	[end: rebased:(i + 1) >= stop]
+
+	[Times: int count: 0;]
+		if count < 15
+			call rebases.AddByte: (0x50 | count) as u8;
+			return;
+		;;
+		call rebases.AddByte: 0x60;
+		call Uleb: rebases count as u64;
+	[end]
+
+	# what's looked up when the program starts: by library, then name, then place
+	[Binds]
+		call binds.Clear;
+		if bound.len is 0 return;
+		# (by library, by name, by place: sorting keeps the order of what's alike, so the place is first)
+		LinkKey keys[];
+		while int i: 0; i < bound.len; i++;
+			LinkKey one;
+			one.which is i;
+			one.key is bound:i.address;
+			keys++ one;
+		;;
+		call Sort: keys;
+		while int k: 0; k < keys.len; k++;
+			int its_name: bound:(keys:k.which).name;
+			keys:k.key is (names:its_name.library as u64 << 40) | (Number: its_name) as u64;
+		;;
+		call Sort: keys;
+		int library: 0;
+		int name: -1;
+		bln typed: false;
+		int number: -1;
+		u64 at_: 0;
+		i64 more: 0;
+		int i: 0;
+		while i < keys.len
+			int which: keys:i.which;
+			u64 address: bound:which.address;
+			int its: names:(bound:which.name).library;
+			if its is not library
+				library is its;
+				if library <= 15
+					call binds.AddByte: (0x10 | library) as u8;
+				;;
+				else
+					call binds.AddByte: 0x20;
+					call Uleb: binds library as u64;
+				;;
+			;;
+			if bound:which.name is not name
+				name is bound:which.name;
+				call binds.AddByte: 0x40;
+				call AddName: binds name;
+			;;
+			if not typed
+				typed is true;
+				call binds.AddByte: 0x51;
+			;;
+			int section: (SectionAt: address);
+			u64 start: (SegmentStart: section);
+			if segment_number is not number or address < at_
+				number is segment_number;
+				call binds.AddByte: (0x70 | number) as u8;
+				call Uleb: binds (address - start);
+			;;
+			elif address is not at_
+				call binds.AddByte: 0x80;
+				call Uleb: binds (address - at_);
+			;;
+			at_ is address;
+			if bound:which.more is not more
+				more is bound:which.more;
+				call binds.AddByte: 0x60;
+				call Sleb: binds more;
+			;;
+			call binds.AddByte: 0x90;
+			at_ is at_ + 8;
+			i++;
+		;;
+		call binds.AddByte: 0;
+		call Pad: binds 8;
+	[end]
+
+	# where an outside name is among the wanted ones, which are in order
+	[Number: int name: 0; : int]
+		while int i: 0; i < wanted.len; i++;
+			if wanted:i is name return i;
+		;;
+	[end: 0]
+
+	[Lazies]
+		call lazies.Clear;
+		if called.len is 0 return;
+		u64 start: (SegmentStart: lazy);
+		int number: segment_number;
+		while int i: 0; i < called.len; i++;
+			int name: called:i;
+			call lazies.AddByte: (0x70 | number) as u8;
+			call Uleb: lazies (sections:lazy.address - start + i as u64 * 8);
+			int library: names:name.library;
+			if library <= 15
+				call lazies.AddByte: (0x10 | library) as u8;
+			;;
+			else
+				call lazies.AddByte: 0x20;
+				call Uleb: lazies library as u64;
+			;;
+			call lazies.AddByte: 0x40;
+			call AddName: lazies name;
+			call lazies.AddByte: 0x90;
+			call lazies.AddByte: 0;
+		;;
+		call Pad: lazies 8;
+	[end]
+
+	# The names others can find in the program, as a tree: what names begin with alike is there once. A part of it is what the
+	# name that ends there is (how long that is, 0, and how far into the program), then how many ways go on from there, each
+	# its letters and where its own part is. The ways' parts are before the part they go on from, but the first one of all is
+	# at the start, with 5 bytes for where each of its ways goes (it isn't known how long they'll be).
+	[Exports]
+		call exports.Clear;
+		int order[];
+		while each k in given
+			order++ symbols:k.name;
+		;;
+		if order.len is 0 return;
+		int ways: 0;
+		int room: 2;
+		int i: 0;
+		while i < order.len
+			int stop: (Alike: order i 0);
+			room++ (Shared: order i stop 0) + 1 + 5;
+			ways++;
+			i is stop;
+		;;
+		call exports.AddRepeated: 0 room;
+		new Buffer first;
+		call first.AddByte: 0;
+		call first.AddByte: ways as u8;
+		i is 0;
+		while i < order.len
+			int stop: (Alike: order i 0);
+			int shared: (Shared: order i stop 0);
+			int at_: (Branch: order i stop shared);
+			call first.AddBytes: AsmNames.all:(order:i).text shared;
+			call first.AddByte: 0;
+			call Uleb: first at_ as u64;
+			i is stop;
+		;;
+		while int k: 0; k < first.bytes.len; k++;
+			exports.bytes:k is first.bytes:k;
+		;;
+		call Pad: exports 8;
+	[end]
+
+	# past the names from i on that have the same letter as it at from
+	[Alike: int order[]; int i: 0; int from: 0; int last: -1; : int]
+		int end_: last;
+		if end_ < 0
+			end_ is order.len;
+		;;
+		u8 c: AsmNames.all:(order:i).text:from;
+		int stop: i + 1;
+		while stop < end_
+			if AsmNames.all:(order:stop).size <= from return stop;
+			if AsmNames.all:(order:stop).text:from is not c return stop;
+			stop++;
+		;;
+	[end: stop]
+
+	# how many letters the names from i up to stop have alike, after the first from ones
+	[Shared: int order[]; int i: 0; int stop: 0; int from: 0; : int]
+		# (they're in order, so the first and the last say it)
+		int one: order:i;
+		int two: order:(stop - 1);
+		int n: from;
+		while n < AsmNames.all:one.size and n < AsmNames.all:two.size
+			if AsmNames.all:one.text:n is not AsmNames.all:two.text:n break;
+			n++;
+		;;
+	[end: n - from]
+
+	# the part of the tree for the names from i up to stop, which are alike for depth letters: where it is
+	[Branch: int order[]; int i: 0; int stop: 0; int depth: 0; : int]
+		int first: i;
+		int own: -1;
+		if AsmNames.all:(order:i).size is depth
+			own is order:i;
+			first++;
+		;;
+		int places[];
+		int starts_[];
+		int lengths[];
+		int k: first;
+		while k < stop
+			int next: (Alike: order k depth stop);
+			int shared: (Shared: order k next depth);
+			places++ (Branch: order k next (depth + shared));
+			starts_++ k;
+			lengths++ shared;
+			k is next;
+		;;
+		int at_: exports.bytes.len;
+		if own < 0
+			call exports.AddByte: 0;
+		;;
+		else
+			int symbol: names:own.symbol;
+			u64 far: symbols:symbol.value - BASE;
+			call exports.AddByte: (1 + (UlebSize: far)) as u8;
+			int flags: 0;
+			if (symbols:symbol.more & 0x80) is not 0
+				flags is 4;
+			;;
+			call exports.AddByte: flags as u8;
+			call Uleb: exports far;
+		;;
+		call exports.AddByte: places.len as u8;
+		while int w: 0; w < places.len; w++;
+			call exports.AddBytes: (AsmNames.all:(order:(starts_:w)).text + depth) lengths:w;
+			call exports.AddByte: 0;
+			call Uleb: exports places:w as u64;
+		;;
+	[end: at_]
+
+	# the names in the order the list has them: the program's own by where they are, those others may use by name, and what
+	# it wants of outside libraries
+	[Order]
+		locals.len is 0;
+		given.len is 0;
+		names_size is 2;
+		LinkKey keys[];
+		while int k: 0; k < symbols.len; k++;
+			int s: symbols:k.part;
+			if s < 0 continue;
+			if parts:s.section < 0 continue;
+			int name: symbols:k.name;
+			if (symbols:k.kind & 0x11) is 1
+				if names:name.symbol is k
+					given++ k;
+				;;
+				continue;
+			;;
+			u8 c: 0;
+			if AsmNames.all:name.size > 0
+				c is AsmNames.all:name.text:0;
+			;;
+			# (l and L: the assembler's own)
+			if c is 'l' or c is 'L' continue;
+			LinkKey one;
+			one.which is k;
+			one.key is (sections:(parts:s.section).order as u64 << 48) | (symbols:k.value - BASE);
+			keys++ one;
+		;;
+		if data >= 0
+			LinkSymbol own;
+			own.name is (NameOf: '__dyld_private' 14);
+			own.part is -2;
+			own.kind is 14;
+			own.value is private_;
+			LinkKey one;
+			one.which is symbols.len;
+			one.key is (sections:data.order as u64 << 48) | (private_ - BASE);
+			symbols++ own;
+			keys++ one;
+		;;
+		call Sort: keys;
+		# (those at one place: by letter, the last first)
+		while int i: 1; i < keys.len; i++;
+			int j: i;
+			while j > 0
+				if keys:(j - 1).key is not keys:j.key break;
+				if not (AsmNames.Before: symbols:(keys:(j - 1).which).name symbols:(keys:j.which).name) break;
+				int which: keys:j.which;
+				keys:j.which is keys:(j - 1).which;
+				keys:(j - 1).which is which;
+				j--;
+			;;
+		;;
+		while each one in keys
+			locals++ one.which;
+			names_size++ AsmNames.all:(symbols:(one.which).name).size + 1;
+		;;
+		LinkSymbol start;
+		start.name is (NameOf: '__mh_execute_header' 19);
+		start.part is -3;
+		start.kind is 15;
+		start.more is 16;
+		start.value is BASE;
+		given++ symbols.len;
+		symbols++ start;
+		int order[];
+		while each k in given
+			order++ symbols:k.name;
+			names:(symbols:k.name).symbol is k;
+			names_size++ AsmNames.all:(symbols:k.name).size + 1;
+		;;
+		call ByName: order;
+		while int i: 0; i < order.len; i++;
+			given:i is names:(order:i).symbol;
+		;;
+		int number: locals.len + given.len;
+		while each n in wanted
+			if names:n.symbol >= 0 continue;
+			names:n.number is number;
+			number++;
+			names_size++ AsmNames.all:n.size + 1;
+		;;
+	[end]
+
+	# where each routine starts: how far each is from the one before
+	[Starts_]
+		call starts.Clear;
+		LinkKey keys[];
+		while each k in locals
+			if (InCode: k)
+				LinkKey one;
+				one.key is symbols:k.value;
+				keys++ one;
+			;;
+		;;
+		while each k in given
+			if (InCode: k)
+				LinkKey one;
+				one.key is symbols:k.value;
+				keys++ one;
+			;;
+		;;
+		call Sort: keys;
+		u64 before: BASE;
+		while each one in keys
+			if one.key is before continue;
+			call Uleb: starts (one.key - before);
+			before is one.key;
+		;;
+		call starts.AddByte: 0;
+		call Pad: starts 8;
+	[end]
+
+	[InCode: int k: 0; : bln]
+		int s: symbols:k.part;
+		if s < 0 return false;
+	[end: parts:s.section is text_]
+
+	# ---------------------------------------------------------------- the file
+
+	int p: 0;
+	[U32: u32 value: 0;]
+		ptr<u32> to: (bytes + p) as ptr<u32>;
+		to:0 is value;
+		p is p + 4;
+	[end]
+
+	[U64: u64 value: 0;]
+		ptr<u64> to: (bytes + p) as ptr<u64>;
+		to:0 is value;
+		p is p + 8;
+	[end]
+
+	[Name16: ptr<u8> name: '';]
+		int i: 0;
+		while i < 16 and name:i is not 0
+			bytes:(p + i) is name:i;
+			i++;
+		;;
+		p is p + 16;
+	[end]
+
+	# a load command with a name in it
+	[Named: u32 kind: 0; ptr<u8> name: ''; int before: 12; u32 a: 0; u32 b: 0; u32 c: 0;]
+		int length: (Strings.Length: name);
+		int size_: (Up: (before + length + 1) as u64 8) as int;
+		int start: p;
+		call U32: kind;
+		call U32: size_ as u32;
+		call U32: before as u32;
+		if before is 24
+			call U32: a;
+			call U32: b;
+			call U32: c;
+		;;
+		call Mem.Copy: (bytes + p) name length as u32;
+		p is start + size_;
+	[end]
+
+	[Segment: ptr<u8> name: ''; u64 address: 0; u64 memory: 0; u64 offset: 0; u64 file: 0; u32 may: 0; int count: 0; u32 flags: 0;]
+		call U32: 0x19;
+		call U32: (72 + count * 80) as u32;
+		call Name16: name;
+		call U64: address;
+		call U64: memory;
+		call U64: offset;
+		call U64: file;
+		call U32: may;
+		call U32: may;
+		call U32: count as u32;
+		call U32: flags;
+	[end]
+
+	[Write: ptr<u8> identity: '';]
+		int wants: 0;
+		while each n in wanted
+			if names:n.symbol < 0
+				wants++;
+			;;
+		;;
+		int total: locals.len + given.len + wants;
+		int indirect: called.len * 2 + looked.len;
+		int at_rebases: file_end as int;
+		int at_binds: at_rebases + rebases.bytes.len;
+		int at_lazies: at_binds + binds.bytes.len;
+		int at_exports: at_lazies + lazies.bytes.len;
+		int at_starts: at_exports + exports.bytes.len;
+		int at_names: at_starts + starts.bytes.len;
+		int at_indirect: at_names + total * 16;
+		int at_text: (Up: (at_indirect + indirect * 4) as u64 8) as int;
+		int text_size: (Up: names_size as u64 8) as int;
+		int at_sign: (Up: (at_text + text_size) as u64 16) as int;
+		int sign_size: (MacSign.Size: at_sign (Strings.Length: identity));
+		size is at_sign + sign_size;
+		bytes is new u8[size + 16];
+		call Mem.Copy: bytes image file_end as u32;
+		free image;
+		image is 0;
+
+		p is 0;
+		call U32: 0xFEEDFACF;
+		call U32: 0x0100000C;
+		call U32: 0;
+		call U32: 2;
+		call U32: commands as u32;
+		call U32: commands_size as u32;
+		u32 flags: 0x200085;
+		while each k in given
+			if (symbols:k.more & 0x80) is not 0
+				flags is 0x218085;                       # (some of its names give way to a library's)
+			;;
+		;;
+		call U32: flags;
+		call U32: 0;
+		call Segment: '__PAGEZERO' 0 BASE 0 0 0 0 0;
+		int k: 0;
+		while k < laid.len
+			int first: k;
+			k++;
+			while k < laid.len
+				if (Starts: k) break;
+				k++;
+			;;
+			call Write_: first k;
+		;;
+		call Segment: '__LINKEDIT' memory_end (Up: (size - file_end as int) as u64 PAGE as u64) file_end (size - file_end as int) as u64 1 0 0;
+		call U32: 0x80000022;
+		call U32: 48;
+		call Where: at_rebases rebases.bytes.len;
+		call Where: at_binds binds.bytes.len;
+		call Where: 0 0;
+		call Where: at_lazies lazies.bytes.len;
+		call Where: at_exports exports.bytes.len;
+		call U32: 2;
+		call U32: 24;
+		call U32: at_names as u32;
+		call U32: total as u32;
+		call U32: at_text as u32;
+		call U32: text_size as u32;
+		call U32: 0xB;
+		call U32: 80;
+		call U32: 0;
+		call U32: locals.len as u32;
+		call U32: locals.len as u32;
+		call U32: given.len as u32;
+		call U32: (locals.len + given.len) as u32;
+		call U32: wants as u32;
+		p is p + 24;
+		call Where: at_indirect indirect;
+		p is p + 16;
+		call Named: 0xE '/usr/lib/dyld' 12;
+		call U32: 0x1B;
+		call U32: 24;
+		int at_uuid: p;
+		p is p + 16;
+		call U32: 0x32;                              # macOS 11.0 on; what made it
+		call U32: 32;
+		call U32: 1;
+		call U32: 0x000B0000;
+		call U32: 0x001B0200;
+		call U32: 1;
+		call U32: 3;
+		call U32: 0x69E20100;
+		call U32: 0x2A;
+		call U32: 16;
+		call U64: 0;
+		call U32: 0x80000028;
+		call U32: 24;
+		call U64: symbols:(names:(NameOf: '_main' 5).symbol).value - BASE;
+		call U64: 0;
+		while int i: 0; i < libraries.len; i++;
+			call Named: 0xC libraries:i.path 24 2 libraries:i.version libraries:i.oldest;
+		;;
+		while each path in paths
+			call Named: 0x8000001C path 12;
+		;;
+		call U32: 0x26;
+		call U32: 16;
+		call Where: at_starts starts.bytes.len;
+		call U32: 0x29;
+		call U32: 16;
+		call U32: at_names as u32;
+		call U32: 0;
+		call U32: 0x1D;
+		call U32: 16;
+		call Where: at_sign sign_size;
+
+		call Copy: rebases at_rebases;
+		call Copy: binds at_binds;
+		call Copy: lazies at_lazies;
+		call Copy: exports at_exports;
+		call Copy: starts at_starts;
+		p is at_names;
+		text_first is at_text;
+		text_at is at_text;
+		bytes:text_at is ' ';
+		text_at is text_at + 2;
+		# (their text: those others may use, those it wants, its own)
+		int own: text_at;
+		while each s in given
+			own++ AsmNames.all:(symbols:s.name).size + 1;
+		;;
+		while each n in wanted
+			if names:n.symbol < 0
+				own++ AsmNames.all:n.size + 1;
+			;;
+		;;
+		int others: text_at;
+		text_at is own;
+		while each s in locals
+			call Listed: s;
+		;;
+		text_at is others;
+		while each s in given
+			call Listed: s;
+		;;
+		while each n in wanted
+			if names:n.symbol >= 0 continue;
+			call U32: (text_at - text_first) as u32;
+			call U32: 1 | (names:n.library as u32 << 24);
+			call U64: 0;
+			call Text_: n;
+		;;
+		p is at_indirect;
+		while each n in called
+			call U32: names:n.number as u32;
+		;;
+		while each n in looked
+			if names:n.symbol >= 0
+				call U32: 0x80000000;
+			;;
+			else
+				call U32: names:n.number as u32;
+			;;
+		;;
+		while each n in called
+			call U32: names:n.number as u32;
+		;;
+		call MacSign.Write: bytes at_sign at_uuid identity sections:text_.size;
+	[end]
+
+	int text_first: 0;              # where the names' text is, and where the next one's goes
+	int text_at: 0;
+
+	[Text_: int name: 0;]
+		call Mem.Copy: (bytes + text_at) AsmNames.all:name.text AsmNames.all:name.size as u32;
+		text_at is text_at + AsmNames.all:name.size + 1;
+	[end]
+
+	[Where: int offset: 0; int length: 0;]
+		if length is 0
+			p is p + 8;
+			return;
+		;;
+		call U32: offset as u32;
+		call U32: length as u32;
+	[end]
+
+	[Copy: Buffer from; int to: 0;]
+		if from.bytes.len > 0
+			call Mem.Copy: (bytes + to) (from.Text) from.bytes.len as u32;
+		;;
+	[end]
+
+	# a segment, with the sections from laid's first up to stop
+	[Write_: int first: 0; int stop: 0;]
+		int s: laid:first;
+		int last: laid:(stop - 1);
+		u64 address: sections:s.address;
+		u64 offset: sections:s.offset;
+		if first is 0
+			address is BASE;
+			offset is 0;
+		;;
+		u64 memory: (Up: (sections:last.address + sections:last.size) PAGE as u64) - address;
+		u64 file: 0;
+		while int k: first; k < stop; k++;
+			if not sections:(laid:k).zero
+				file is (Up: (sections:(laid:k).offset + sections:(laid:k).size) PAGE as u64) - offset;
+			;;
+		;;
+		u32 may: 3;
+		u32 flags: 0;
+		if (Strings.Same: sections:s.segment '__TEXT')
+			may is 5;
+		;;
+		elif (Strings.Same: sections:s.segment '__DATA_CONST')
+			flags is 16;
+		;;
+		call Segment: sections:s.segment address memory offset file may (stop - first) flags;
+		while int k: first; k < stop; k++;
+			int one: laid:k;
+			call Name16: sections:one.name;
+			call Name16: sections:one.segment;
+			call U64: sections:one.address;
+			call U64: sections:one.size;
+			call U32: sections:one.offset as u32;
+			call U32: sections:one.align as u32;
+			call U64: 0;
+			call U32: sections:one.flags;
+			u32 list: 0;
+			if one is got and looked.len > 0
+				list is called.len as u32;
+			;;
+			elif one is lazy and called.len > 0
+				list is (called.len + looked.len) as u32;
+			;;
+			call U32: list;
+			call U32: sections:one.each_;
+			call U32: 0;
+		;;
+	[end]
+
+	[Listed: int s: 0;]
+		int name: symbols:s.name;
+		u32 where: 1;
+		int part: symbols:s.part;
+		if part is -2
+			where is (Which: data) as u32;
+		;;
+		elif part >= 0
+			where is (Which: parts:part.section) as u32;
+		;;
+		call U32: (text_at - text_first) as u32;
+		u32 kind: symbols:s.kind;
+		if (kind & 0x10) is not 0
+			kind is kind & 0xFE;                         # (the program's own, now that it's one piece)
+		;;
+		call U32: kind | (where << 8) | (symbols:s.more << 16);
+		call U64: symbols:s.value;
+		call Text_: name;
+	[end]
+
+	# a section's number in the program, from 1
+	[Which: int section: 0; : int]
+		while int k: 0; k < laid.len; k++;
+			if laid:k is section return k + 1;
+		;;
+	[end: 0]
+
+	# ---------------------------------------------------------------- putting in order
+
+	# by key, the ones with the same as they came
+	[Sort: LinkKey keys[];]
+		int n: keys.len;
+		if n < 2 return;
+		ptr<LinkKey> from: new LinkKey[n];
+		ptr<LinkKey> to: new LinkKey[n];
+		while int i: 0; i < n; i++;
+			from:i.key is keys:i.key;
+			from:i.which is keys:i.which;
+		;;
+		int run: 1;
+		while run < n
+			int start: 0;
+			while start < n
+				int middle: start + run;
+				if middle > n
+					middle is n;
+				;;
+				int stop: middle + run;
+				if stop > n
+					stop is n;
+				;;
+				int a: start;
+				int b: middle;
+				while int k: start; k < stop; k++;
+					bln first: a < middle;
+					if first and b < stop
+						first is from:a.key <= from:b.key;
+					;;
+					int which: b;
+					if first
+						which is a;
+						a++;
+					;;
+					else
+						b++;
+					;;
+					to:k.key is from:which.key;
+					to:k.which is from:which.which;
+				;;
+				start is stop;
+			;;
+			ptr<LinkKey> other: from;
+			from is to;
+			to is other;
+			run is run * 2;
+		;;
+		while int i: 0; i < n; i++;
+			keys:i.key is from:i.key;
+			keys:i.which is from:i.which;
+		;;
+		free from;
+		free to;
+	[end]
+
+	# names, letter by letter
+	[ByName: int list[];]
+		while int gap: (Half: list.len); gap > 0; gap is (Half: gap);
+			while int i: gap; i < list.len; i++;
+				int one: list:i;
+				int j: i;
+				while j >= gap
+					if not (AsmNames.Before: one list:(j - gap)) break;
+					list:j is list:(j - gap);
+					j is j - gap;
+				;;
+				list:j is one;
+			;;
+		;;
+	[end]
+
+	[Half: int n: 0; : int]
+	[end: n / 2]
+}

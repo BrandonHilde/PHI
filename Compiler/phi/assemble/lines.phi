@@ -101,7 +101,6 @@ phi.AsmLines:Library
 		call errors.Clear;
 		starts is 0;
 		call Enter: (Section: '__TEXT' '__text' 0x80000000);
-		sections:0.align is 2;
 		before_ is current;
 	[end]
 
@@ -439,6 +438,7 @@ phi.AsmLines:Library
 		if ArmRead.here_wanted >= 0
 			AsmNames.all:(ArmRead.here_wanted).section is current;
 			AsmNames.all:(ArmRead.here_wanted).value is sections:current.size as i64;
+			AsmNames.all:(ArmRead.here_wanted).before is sections:current.last;
 			call ArmRead.Settle: value;
 		;;
 	[end]
@@ -446,7 +446,7 @@ phi.AsmLines:Library
 	# a number that's needed here and now: how far apart two places of a section are is one
 	[Certain: AsmSum value;]
 		call Number: value;
-		if value.plus < 0 or value.minus < 0 return;
+		if value.plus < 0 or value.minus < 0 or value.how is not AsmHow.WHOLE return;
 		int section: AsmNames.all:(value.plus).section;
 		if section < 0 or section is not AsmNames.all:(value.minus).section return;
 		value.value is value.value + AsmNames.all:(value.plus).value - AsmNames.all:(value.minus).value;
@@ -487,6 +487,7 @@ phi.AsmLines:Library
 		if ArmRead.here_wanted >= 0
 			AsmNames.all:(ArmRead.here_wanted).section is current;
 			AsmNames.all:(ArmRead.here_wanted).value is sections:current.size as i64;
+			AsmNames.all:(ArmRead.here_wanted).before is sections:current.last;
 		;;
 		if not (ArmCode.Fit: first suffix)
 			call Error: ('this ARM instruction doesn\'t take these operands: ' (Shown: start));

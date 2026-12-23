@@ -1,4 +1,4 @@
-# PHI's ARM assembler by itself, for comparing it with Apple's clang (tools/port/arm.py): what it makes of each file it's
+# PHI's ARM assembler by itself, for comparing it with Apple's clang (tools/port/arm/): what it makes of each file it's
 # given, FILE.s, is written beside it as FILE.phi.o. With --words, a file is instructions, one a line, and what's written
 # (FILE.words) is what each is, or what's wrong with it.
 use assemble.lines;

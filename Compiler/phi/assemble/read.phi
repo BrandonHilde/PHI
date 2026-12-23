@@ -345,7 +345,7 @@ phi.ArmRead:Library
 
 	# two places in one section, both met already: how far apart they are is a number from here on
 	[Settle: AsmSum of;]
-		if of.plus < 0 or of.minus < 0 return;
+		if of.plus < 0 or of.minus < 0 or of.how is not AsmHow.WHOLE return;
 		if of.plus is of.minus
 			of.plus is -1;
 			of.minus is -1;

@@ -12,6 +12,7 @@ struct.AsmName
 	bln private_;                   # .private_extern: by other files of the program only
 	bln weak;                       # .weak_definition, .weak_reference
 	bln listed;                     # used where only the linker can fill it in: it's in the object file's list even if it's nowhere here
+	bln alone;                      # it's not in the table below
 	bln kept;                       # it's in the list though it's the assembler's own (what's at it can't be found from another)
 	int number;                     # which it is in that list
 	int before;                     # the last name before it in its section that's in the list: what it's counted from
@@ -68,6 +69,30 @@ phi.AsmNames:Library
 		;;
 	[end: number]
 
+	# one that's not looked for among the others, nor found by them
+	[Alone: ptr<u8> text: 0; int size: 0; : int]
+		AsmName one;
+		one.text is text;
+		one.size is size;
+		one.section is NOWHERE;
+		one.before is -1;
+		one.alone is true;
+		all++ one;
+	[end: all.len - 1]
+
+	# whether name a goes before b, letter by letter
+	[Before: int a: 0; int b: 0; : bln]
+		ptr<u8> one: all:a.text;
+		ptr<u8> two: all:b.text;
+		int n: all:a.size;
+		if all:b.size < n
+			n is all:b.size;
+		;;
+		while int i: 0; i < n; i++;
+			if one:i is not two:i return one:i < two:i;
+		;;
+	[end: all:a.size < all:b.size]
+
 	# a label with no name
 	[Unnamed: : int]
 		AsmName one;
@@ -81,7 +106,7 @@ phi.AsmNames:Library
 		mask is mask * 2 + 1;
 		slots is new int[mask + 1];
 		while int k: 0; k < all.len; k++;
-			if all:k.size is 0 continue;
+			if all:k.size is 0 or all:k.alone continue;
 			u32 hash: all:k.hash;
 			u32 at_: (hash ^ (hash >> 15)) & mask;
 			while slots:at_ is not 0

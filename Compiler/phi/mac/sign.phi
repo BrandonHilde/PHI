@@ -1,0 +1,76 @@
+# The signature a Mac's linker gives a program, which Apple Silicon won't start one without: nobody's (ad hoc), only the
+# SHA-256 of each 4096 bytes of the file, and what the file's called.
+use crypto.sha256;
+use memory.mem;
+use user.strings;
+
+phi.MacSign:Library
+{
+	const int BLOCK: 4096;
+	const int HEAD: 20;             # what's before the list, which is a list of lists
+	const int FIELDS: 88;
+
+	# how long the signature of a file of length bytes called a name that long is
+	[Size: int length: 0; int name: 0; : int]
+		int size: HEAD + FIELDS + name + 1 + (length + BLOCK - 1) / BLOCK * 32;
+	[end: (size + 7) & ~7]
+
+	# numbers here are written highest byte first
+	[Big: ptr<u8> to: 0; u32 n: 0;]
+		to:0 is (n >> 24) as u8;
+		to:1 is (n >> 16) as u8;
+		to:2 is (n >> 8) as u8;
+		to:3 is n as u8;
+	[end]
+
+	# Signs the program in bytes, up to length, where its signature goes; code is how long its code is. Its UUID, at uuid, is
+	# what's in it too: the SHA-256 of the blocks' own, before it's there.
+	[Write: ptr<u8> bytes: 0; int length: 0; int uuid: 0; ptr<u8> name: ''; u64 code: 0;]
+		int named: (Strings.Length: name) + 1;
+		int blocks: (length + BLOCK - 1) / BLOCK;
+		int list: FIELDS + named + blocks * 32;
+		ptr<u8> to: bytes + length;
+		call Big: to 0xFADE0CC0;
+		call Big: (to + 4) (HEAD + list) as u32;
+		call Big: (to + 8) 1;
+		call Big: (to + 12) 0;
+		call Big: (to + 16) HEAD as u32;
+		to is to + HEAD;
+		call Big: to 0xFADE0C02;
+		call Big: (to + 4) list as u32;
+		call Big: (to + 8) 0x20400;
+		call Big: (to + 12) 0x20002;                   # nobody's, and a linker's
+		call Big: (to + 16) (FIELDS + named) as u32;
+		call Big: (to + 20) FIELDS as u32;
+		call Big: (to + 24) 0;
+		call Big: (to + 28) blocks as u32;
+		call Big: (to + 32) length as u32;
+		to:36 is 32;                                 # SHA-256: 32 bytes each
+		to:37 is 2;
+		to:39 is 12;                                 # of 1 << 12 bytes
+		call Big: (to + 72) (code >> 32) as u32;
+		call Big: (to + 76) code as u32;
+		call Big: (to + 84) 1;                         # a program, not a library
+		call Mem.Copy: (to + FIELDS) name named as u32;
+		ptr<u8> hashes: to + FIELDS + named;
+		while int i: 0; i < blocks; i++;
+			call Block: bytes length i hashes;
+		;;
+		u8 all[32];
+		call Sha256.Hash: hashes (blocks * 32) as u32 addr all;
+		while int i: 0; i < 16; i++;
+			bytes:(uuid + i) is all:i;
+		;;
+		bytes:(uuid + 6) is (bytes:(uuid + 6) & 15) | 0x30;
+		bytes:(uuid + 8) is (bytes:(uuid + 8) & 63) | 0x80;
+		call Block: bytes length (uuid / BLOCK) hashes;
+	[end]
+
+	[Block: ptr<u8> bytes: 0; int length: 0; int which: 0; ptr<u8> hashes: 0;]
+		int size: length - which * BLOCK;
+		if size > BLOCK
+			size is BLOCK;
+		;;
+		call Sha256.Hash: (bytes + which * BLOCK) size as u32 (hashes + which * 32);
+	[end]
+}
