@@ -80,23 +80,39 @@ had nothing for. "Checked" says against what.
 | ✔ | **Text:** `data.buffer` (a `StringBuilder`), `user.strings` | |
 | ✔ | **Stable sorting, sets:** `data.sort`, `data.set` | |
 | ✔ | **JSON** for the editor's server: `data.json` | Python's, 4,040 documents |
+| ✔ | **Maps and sets keyed by an object** (some 200 of the C#'s are): `Hash.Of` takes a `ref` | tests on every system but Windows; 2 million keys took under half .NET's time |
+| ✔ | **Letters of every script**, as names can have them: `user.letters` | .NET's, for every character there is |
+| ✔ | **Local time**, for the files in a disk image: `user.dates`, `data.zones` | Python's, 599 zones at 505 moments each |
 | ✔ | **zlib and MD5**, for screenshots and `.pdb` files: `data.zlib`, `crypto.md5` | zlib's and hashlib's |
 | ✔ | **The library inside `phi`:** as text in a module that's generated. All 1.6 MB of it builds in 3 s | read back whole |
 
 PHI had the rest already: maps, threads, sockets, TLS with a server's side, SHA-256, a clock. The C#'s 80 or so regular
 expressions are written out by hand as they're ported.
 
-**Two bugs of 1.2.1's found on the way, and fixed:** for a struct with an interface, a `ref` never noticed that its object
-had been freed, and `free` of a `ptr<T>` or through a `ref` stopped the program.
+**The rehearsal** (2026-12-22): the C#'s lexer written in PHI with these, to find what was still missing. It gives the C#'s
+tokens, places, values and messages for all 3,367 different `.phi` files on this Mac (4,425,196 tokens) and for 6,000 broken
+at random, and is 2.2 times faster (286 ms against 634). A tree of 2.2 million nodes linked by refs to an interface is made
+as fast as .NET makes one; walking it is about 3 times slower, as each step asks whether the node is still there, which
+`unsafe` turns off. It found the need for `ref` keys, letters and local time. Two things for the port to know: an error's message
+is a `Buffer` (it can have a zero in it), and a file that isn't UTF-8 is mended as .NET does before it's read.
+
+**Bugs of 1.2.1's found on the way, and fixed:**
+
+- for a struct with an interface, a `ref` never noticed that its object had been freed, and `free` of a `ptr<T>` or through
+  a `ref` stopped the program;
+- a digit of another script in a number (`٣`) stopped the compiler with an exception; a character past FFFF was two errors;
+- the editor showed false errors for some modules in a git worktree or a submodule.
 
 **For the release notes:** compiled libraries are version 1.5, so each is built again.
 
 **Left before the freeze:**
 
-- [ ] the new modules run on Windows, 32 and 64 bits (they build for it)
-- [ ] `phiasm` run on Linux and Windows
-- [ ] a rehearsal: a piece of the compiler written with these, and thrown away, to find what's still missing
-- [ ] the whole test suite again
+- [x] a rehearsal: a piece of the compiler written with these, and thrown away, to find what's still missing
+- [x] `phiasm` run on Linux, 64 and 32 bits: the same as on a Mac for 160 sources in each of its three formats
+- [x] the whole test suite, with both assemblers: 1,255 of 1,255 (one, which measures speed, had to be run by itself), before
+      the last three rows were added
+- [ ] the new modules, and `phiasm`, run on Windows, 32 and 64 bits (they build for it)
+- [ ] the whole test suite once more, as it's frozen
 
 ## 2. The freeze
 
