@@ -21,3 +21,6 @@ label
 9
 about to
 a ref to an interface was used, and what it refers to is a struct a class keeps in place, not an object (declare it with new)
+through one: 5
+through three: 5
+and a when: 6 6

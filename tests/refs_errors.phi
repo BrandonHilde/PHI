@@ -39,6 +39,9 @@ phi.Test:Kernel
 	free (Top);
 	ptr<Node> where: addr top;
 	ask top.tag;
+	top is child.next;
+	top is top.next;
+	top is top.parent.next;
 
 	[Use: ref Node n;]
 		ptr<Node> its: n;

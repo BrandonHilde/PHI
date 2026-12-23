@@ -23,6 +23,11 @@ struct.Holder
 	ref Shape first;
 	ref Shape many[];
 }
+struct.Chain
+{
+	ref Holder holder;
+	ref Chain next;
+}
 
 phi.Wide:Program
 {
@@ -147,6 +152,37 @@ phi.Wide:Program
 		free plain;
 		if call Broken throws err
 			log err.text '\n';
+		;;
+		call Through;
+	[end]
+
+	# tested through other refs, as deep as they go: what's asked is the last one's object
+	[Through]
+		new Square five: 5;
+		new Holder far;
+		far.first is five as ref;
+		new Chain one;
+		one.holder is far as ref;
+		new Chain two;
+		two.next is one as ref;
+		ref Chain walk: two as ref;
+		if one.holder.first is Square s
+			log 'through one: ' s.side '\n';
+		;;
+		if walk.next.holder.first is Label no
+			log 'wrong\n';
+		;;
+		elif walk.next.holder.first is Square s
+			log 'through three: ' s.side '\n';
+			s.side is 6;
+		;;
+		when walk.next.holder.first
+			is Label no
+				log 'wrong\n';
+			;;
+			is Square s
+				log 'and a when: ' s.side ' ' five.side '\n';
+			;;
 		;;
 	[end]
 }

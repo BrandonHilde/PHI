@@ -1999,7 +1999,7 @@ namespace Phi.Compiler.Semantics
                 BindExpr(assign.Value, scope);
                 allowObjectTemp = false;
                 // (a method called with nothing, (Make), is known to be a call only now: the assignment says what's wrong with its new object)
-                if (HasCall(assign.Value)) return null;
+                if (HasWrittenCall(assign.Value)) return null;
                 if (!assign.Value.Type.IsError && !IsRefCell(assign.Value.Type) && !assign.Value.Type.IsArray
                     && (assign.Value.Type.IsObject || assign.Value.Type.IsStruct) && Has(assign.Value.Type.Struct, wanted))
                 {
@@ -2139,7 +2139,7 @@ namespace Phi.Compiler.Semantics
             };
             if (subject is not (NameExpr or IndexExpr or MemberExpr) || HasCall(subject)) return null;
             BindExpr(subject, scope);
-            if (HasCall(subject) || !IsRefCell(subject.Type) || RefersTo(subject.Type) is not { IsInterface: true } iface)
+            if (HasWrittenCall(subject) || !IsRefCell(subject.Type) || RefersTo(subject.Type) is not { IsInterface: true } iface)
             {
                 boundSubjects.Add(subject);         // (bound once: twice would say what's wrong in it twice)
                 return null;
@@ -2155,7 +2155,9 @@ namespace Phi.Compiler.Semantics
             Expr asks = new NameExpr { Name = name, Span = at };      // (one, bound with the test: the names it gives start from it too)
             void Narrow(List<Stmt> body)
             {
-                if (body.Count > 0 && body[0] is VarDecl { Narrows: Expr narrows } d && ReferenceEquals(narrows, subject)) d.Narrows = asks;
+                // (its own: a test's name is declared first in what it leads to. Not by being the same value as
+                // the subject: a path through refs, walk.inner.held, was cut in each apart)
+                if (body.Count > 0 && body[0] is VarDecl { Narrows: not null } d) d.Narrows = asks;
             }
             if (stmt is IfStmt { Condition: IsTypeExpr asked } i)
             {
@@ -5673,6 +5675,13 @@ namespace Phi.Compiler.Semantics
         }
 
         static bool HasCall(Expr e) => SyntaxWalker.Nodes(e).Any(n => n is CallExpr or NewExpr or NameExpr { Call: not null } or MemberExpr { Call: not null });
+
+        /// <summary>
+        /// The same for what's been bound, without the binder's own calls: the (r.Live) on the way
+        /// through a ref (walk.inner.held) asks where an object is, and can be asked again.
+        /// </summary>
+        static bool HasWrittenCall(Expr e) =>
+            SyntaxWalker.Nodes(e).Any(n => n is CallExpr or NewExpr or NameExpr { Call: not null } or MemberExpr { Call: not null, OfRef: false });
 
         static string Describe(Expr e) => e switch
         {
