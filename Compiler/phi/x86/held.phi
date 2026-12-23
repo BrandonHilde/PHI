@@ -1,0 +1,1362 @@
+# A method's (or a loop's) variables in registers: which are worth one, which statements run with them there, and the
+# check that nothing else in the code uses those registers (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, variables in
+# registers, and VariablePlanner.cs).
+#
+# A method that uses them saves them first and puts them back before it returns, so they're kept across calls to other
+# methods. Everything else (the runtime's routines, assembly blocks, copies of texts) may change them, so a statement
+# that needs one of those is fenced: they're stored to their places in the frame before it, and loaded again after it.
+use words;
+use a64.data;
+use ir.lengths;
+use ir.order;
+use semantics.folding;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use syntax.nodes;
+use syntax.tree;
+use x86.about;
+use x86.write;
+use data.buffer;
+use user.strings;
+
+struct.HeldVariable
+{
+	ref VariableSymbol variable;
+	Word register;              # esi, r12d; or all of it, r12, for an address in 64-bit code
+	Word shown;                 # as it's written until the code is checked: between marks
+	Word home;                  # its place in the frame, or its label
+	bln of_loop;                # a class's variable, held for one loop of a method
+}
+
+phi.X86Held:Library
+{
+	# what a use counts (VariablePlanner.cs): 8 times more for each loop around it, half in an if, a when's share in a when
+	const int LOOP_WEIGHT: 8;
+	const int DEEPEST_LOOP: 5;
+	const i64 ONE: 65536;
+	const int MOST_BRANCHES: 64;
+	const int HELD_MARKS: 0;
+	const int AWAY_MARKS: 1;
+
+	HeldVariable held[];
+	bln live;                       # they're in their registers (not inside a fence)
+	bln loop_holds;                 # a loop has class variables in registers now
+	bln held_in_loop;               # and some loop of the method had: its code is checked as such
+	ptr<PhiType> result_type: 0;    # what return gives back: the method's, or an inlined one's
+	bln shared_found;               # which class variables something else can reach has been worked out
+
+	ref VariableSymbol candidates[];
+	ref VariableSymbol used[];      # those of them that are used, as they were met
+	i64 fences;
+	bln no_memory;                  # the statements asked about mustn't need memory either (a loop's class variables)
+	ref VariableSymbol chosen[];
+
+	[Start]
+		held.len is 0;
+		live is false;
+		loop_holds is false;
+		held_in_loop is false;
+		shared_found is false;
+	[end]
+
+	# the registers variables may live in: esi and edi, or r12d to r15d, which every system's own calls keep too
+	[Registers: : int]
+		if X86.bits64 return 4;
+	[end: 2]
+
+	[RegisterAt: int k: 0; bln whole: false; : ptr<u8>]
+		if not X86.bits64
+			if k is 0 return 'esi';
+			return 'edi';
+		;;
+		if k is 0 and whole return 'r12';
+		if k is 0 return 'r12d';
+		if k is 1 and whole return 'r13';
+		if k is 1 return 'r13d';
+		if k is 2 and whole return 'r14';
+		if k is 2 return 'r14d';
+		if whole return 'r15';
+	[end: 'r15d']
+
+	# a variable in the k-th register, from now on
+	[Hold: ref VariableSymbol v; int k: 0; bln of_loop: false;]
+		HeldVariable one;
+		one.variable is v;
+		ptr<u8> register: (RegisterAt: k (Whole: v));
+		one.register is (Words.Of: register);
+		one.shown is (Marked: HELD_MARKS register);
+		one.home is v.label;
+		one.of_loop is of_loop;
+		held++ one;
+	[end]
+
+	# another name for a register that's held: an inlined method's parameter that was given the variable in it
+	[Alias: ref VariableSymbol v; Word register: Word.NONE; Word home: Word.NONE;]
+		HeldVariable one;
+		one.variable is v;
+		one.register is register;
+		one.shown is (Marked: HELD_MARKS (Words.Text: register));
+		one.home is home;
+		one.of_loop is false;
+		held++ one;
+	[end]
+
+	# a variable's label while it's in a register: a name nothing may use as memory
+	[AwayName: ref VariableSymbol v; : Word]
+	[end: (Marked: AWAY_MARKS (Words.Text: v.name))]
+
+	# a name between the marks of a register that holds a variable, or of a variable that's in one
+	[Marked: int marks: 0; ptr<u8> name: ''; : Word]
+		str text: '';
+		if marks is HELD_MARKS
+			text++ X86.HELD as chr;
+			text++ name;
+			text++ X86.HELD_END as chr;
+		;;
+		else
+			text++ X86.AWAY as chr;
+			text++ name;
+			text++ X86.AWAY_END as chr;
+		;;
+	[end: (Words.Of: text)]
+
+	# the register a variable is in while it's in one, or 0
+	[Of: ref VariableSymbol v; : ptr<u8>]
+		if not live return 0;
+		while int k: 0; k < held.len; k++;
+			if held:k.variable is v return (Words.Text: held:k.shown);
+		;;
+	[end: 0]
+
+	# the same for an expression that's only that variable
+	[In: ref Expr e; : ptr<u8>]
+		if e is NameExpr n
+			if n.symbol is VariableSymbol v
+				ref VariableSymbol own: v as ref;
+				return (Of: own);
+			;;
+		;;
+	[end: 0]
+
+	# a 32-bit variable as an instruction's operand: its register, or its memory
+	[Operand: ref VariableSymbol v; : str]
+		ptr<u8> register: (Of: v);
+		if register is not 0
+			str shown: register;
+			return shown;
+		;;
+	[end: ('dword [' (X86.T: v.label) ']')]
+
+	# all of a 64-bit register that a variable is in
+	[IsWhole: ptr<u8> register: 0; : bln]
+		if register:0 is not X86.HELD or register:1 is not 'r' return false;
+	[end: not (Strings.Contains: register 'd')]
+
+	# Generated code marks: while the variables are in registers their labels are names nothing may use as memory.
+	[SetLive: bln now: false;]
+		live is now;
+		while int k: 0; k < held.len; k++;
+			held:k.variable.label is held:k.home;
+			if not now continue;
+			ref VariableSymbol v: held:k.variable;
+			v.label is (AwayName: v);
+		;;
+	[end]
+
+	[StoreOne: int k: 0;]
+		call X86.E: ('mov [' (X86.T: held:k.home) '], ' (X86.T: held:k.register) '   ; ' (Words.Text: held:k.variable.name));
+	[end]
+
+	[LoadOne: int k: 0;]
+		call X86.E: ('mov ' (X86.T: held:k.register) ', [' (X86.T: held:k.home) ']   ; ' (Words.Text: held:k.variable.name));
+	[end]
+
+	[StoreAll]
+		while int k: 0; k < held.len; k++;
+			call StoreOne: k;
+		;;
+	[end]
+
+	[LoadAll]
+		while int k: 0; k < held.len; k++;
+			call LoadOne: k;
+		;;
+	[end]
+
+	# Code that may change any register runs with the variables in memory: between these two. Open says whether there was
+	# anything to do, for Close.
+	[Open: : bln]
+		if not live return false;
+		call MarkFence: true;
+		call StoreAll;
+		call SetLive: false;
+	[end: true]
+
+	[Close: bln was: false;]
+		if not was return;
+		call LoadAll;
+		call SetLive: true;
+		call MarkFence: false;
+	[end]
+
+	# a line on its own that the check takes out: code that may use any register starts here, or ends
+	[MarkFence: bln starts: false;]
+		if starts call X86.code.AddByte: X86.AWAY;
+		if not starts call X86.code.AddByte: X86.AWAY_END;
+		call X86.code.AddByte: '\n';
+	[end]
+
+	# before an error is raised in a loop's own code: the class variables the loop holds, into memory
+	[StoreLoopHeld]
+		if not loop_holds or not live return;
+		call MarkFence: true;
+		while int k: 0; k < held.len; k++;
+			if held:k.of_loop call StoreOne: k;
+		;;
+		call MarkFence: false;
+	[end]
+
+	# ---------------------------------------------------------------- what fits a register, and what keeps them
+
+	# a 32-bit number, enum or pointer
+	[Fits: ref VariableSymbol v; : bln]
+		if not (v.type.IsNumeric) or v.ownership is not Ownership.NONE or v.decl.at_address exists return false;
+	[end: (X86.Kept: v.type) is 4 or (Whole: v)]
+
+	# a pointer in 64-bit code: 8 bytes, so in a register it's the whole register
+	[Whole: ref VariableSymbol v; : bln]
+	[end: X86.bits64 and (v.type.IsPointer) and (X86.Kept: v.type) is 8]
+
+	# True when a statement can run with the variables in registers: its code only uses eax, ebx, ecx and edx, and calls
+	# nothing but methods (which keep the others). An if, while or when whose test is like that runs its body with them
+	# too, statement by statement. Anything else is fenced.
+	[Runs: ref Stmt s; : bln]
+		when s
+			is UnsafeStmt u
+				return true;
+			;;
+			is LockedStmt l
+				return (Root: l.guard);
+			;;
+			is IfStmt i
+				return (Value: i.condition);
+			;;
+			is WhileStmt w
+				if w.init exists
+					ref Stmt first: w.init;
+					if not (Statement: first) return false;
+				;;
+				if not (Value: w.condition) return false;
+				return w.step is empty or (Statement: w.step);
+			;;
+			is WhenStmt w
+				ptr<PhiType> t: (Binder.TypeOf: w.subject);
+				if not (t.IsNumeric) or (t.IsTextPointer) or not (Value: w.subject) return false;
+				while each b in w.branches
+					if not (Values: b.values) return false;
+				;;
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: (Statement: s)]
+
+	[Values: Exprs all; : bln]
+		while each e in all.list
+			ref Expr one: e;
+			if not (Value: one) return false;
+		;;
+	[end: true]
+
+	[Statement: ref Stmt s; : bln]
+		when s
+			is ConstDecl c
+				return true;
+			;;
+			is BreakStmt b
+				return true;
+			;;
+			is ContinueStmt c
+				return true;
+			;;
+			is VarDecl d
+				return (Declaration: d);
+			;;
+			is AssignStmt a
+				return (Assignment: a);
+			;;
+			is CallStmt c
+				if not (CallOf: c.resolved c.arguments) return false;
+				if c.result_target is empty return true;
+				ptr<PhiType> t: (Binder.TypeOf: c.result_target);
+				return (t.IsNumeric) and (Value: c.result_target);
+			;;
+			is ReturnStmt r
+				if r.value is empty return true;
+				ptr<PhiType> t: (Binder.TypeOf: r.value);
+				return (t.IsNumeric) and (result_type.IsNumeric) and (Value: r.value);
+			;;
+			is OutStmt o
+				return (Value: o.port) and (Value: o.value);
+			;;
+			is AtomicStmt a
+				if not (Value: a.target) or not (Value: a.value) return false;
+				return a.expected is empty or (Value: a.expected);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[Declaration: VarDecl d; : bln]
+		if d.symbol is empty return false;
+		if not d.symbol.needs_init_code return true;
+		if d.is_new return false;
+		ref VariableSymbol v: d.symbol;
+		int given: d.values.list.len;
+		if given > 1 return false;
+		ref Expr value;
+		if given is 1
+			value is d.values.list:0;
+		;;
+		if (v.type.IsNumeric) and (value is empty or (Value: value)) return true;
+		if (WideVariable: v) and (value is empty or (WideValue: value)) return true;
+		if not X86.bits32 or not (IsF64OrF32: v.type) or v.decl.is_volatile or v.decl.at_address exists return false;
+	[end: value is empty or (FloatValue: value)]
+
+	[Assignment: AssignStmt a; : bln]
+		ptr<PhiType> t: (Binder.TypeOf: a.target);
+		if (t.IsFloat) return (FloatPlace: a.target) and (FloatValue: a.value);
+		if (t.IsNumeric) and (Value: a.target) and (Value: a.value) return true;
+		if (WideCopy: a.target a.value) and (Place: a.target) and (Place: a.value) return true;
+		# (64-bit code: worked out whole in rax and stored whole, as X86Assign does it)
+		if (t.IsWide) and (IsWorkedOut: a.value)
+			if (WholeValue: a.value) and (KeptSomewhere: a.target) and (Place: a.target) return true;
+		;;
+		if a.target is NameExpr n
+			if n.call_ exists return false;
+			if n.symbol is VariableSymbol wide
+				ref VariableSymbol v: wide as ref;
+				return (WideVariable: v) and (WideValue: a.value);
+			;;
+		;;
+	[end: false]
+
+	[IsWorkedOut: ref Expr e; : bln]
+		when e
+			is BinaryExpr b
+				return true;
+			;;
+			is UnaryExpr u
+				return true;
+			;;
+			is CastExpr c
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[Value: ref Expr e; : bln]
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		when e
+			is NumberExpr n
+				return true;
+			;;
+			is BoolExpr b
+				return true;
+			;;
+			is SizeofExpr s
+				return true;
+			;;
+			else
+			;;
+		;;
+		i64 known: 0;
+		if (t.IsNumeric) and (Folding.Evaluate: e addr known) return true;
+		when e
+			is NameExpr n
+				if n.call_ exists return (CallOf: n.call_.resolved n.call_.arguments);
+				if n.symbol is empty return false;
+				if n.symbol is ConstantSymbol c return true;
+				if n.symbol is LengthSymbol l
+					if l.has_count return true;
+					# (how many a struct's array without a size has: one load, from where the array is kept)
+					return l.view exists and X86.bits32 and (KeepsEax: l.view) and (Place: l.view);
+				;;
+				return (t.IsNumeric) and (InMemory: n.symbol);
+			;;
+			is MemberExpr m
+				if m.call_ exists return (CallOf: m.call_.resolved m.call_.arguments);
+				if m.has_count return true;
+				return (t.IsNumeric) and not m.filled_length and not m.text_length and (Root: m.target);
+			;;
+			is CallExpr c
+				return (CallOf: c.resolved c.arguments);
+			;;
+			is IndexExpr ix
+				ptr<PhiType> of: (Binder.TypeOf: ix.target);
+				return (t.IsNumeric) and not (of.IsString) and (Root: ix.target) and (Value: ix.index);
+			;;
+			is AddrExpr a
+				if a.code_label is not Word.NONE return true;
+				if a.of_object return false;
+				ptr<PhiType> of: (Binder.TypeOf: a.operand);
+				return not (of.IsHeapText) and (Root: a.operand);
+			;;
+			is CastExpr c
+				if not (t.IsNumeric) return false;
+				ptr<PhiType> of: (Binder.TypeOf: c.operand);
+				if (of.IsNumeric) and (Value: c.operand) return true;
+				return X86.bits32 and (of.IsWide) and (WideValue: c.operand);
+			;;
+			is CheckedNumberExpr c
+				return (Value: c.operand);
+			;;
+			is InExpr i
+				return (Value: i.port);
+			;;
+			is AtomicExpr a
+				return (Value: a.target) and (Value: a.value) and (Value: a.expected);
+			;;
+			is UnaryExpr u
+				ptr<PhiType> of: (Binder.TypeOf: u.operand);
+				return (of.IsNumeric) and (Value: u.operand);
+			;;
+			is BinaryExpr b
+				ptr<PhiType> left: (Binder.TypeOf: b.left);
+				ptr<PhiType> right: (Binder.TypeOf: b.right);
+				if (IsComparison: b.op)
+					if (left.IsFloat) or (right.IsFloat) return (FloatValue: b.left) and (FloatValue: b.right);
+					if (left.IsWide) or (right.IsWide) return (WholeValue: b.left) and (WholeValue: b.right);
+				;;
+				if b.object_compare exists or b.array_compare or not (left.IsNumeric) or not (right.IsNumeric) return false;
+				return (Value: b.left) and (Value: b.right);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[IsComparison: BinaryOp op; : bln]
+	[end: op >= BinaryOp.EQUAL and op <= BinaryOp.GREATER_EQUAL]
+
+	# a name that's a variable or a field of one, however it's reached
+	[InMemory: ref Symbol s; : bln]
+		if s is empty return false;
+		when s
+			is VariableSymbol v
+				return true;
+			;;
+			is FieldPathSymbol f
+				return true;
+			;;
+			is SelfFieldSymbol f
+				return true;
+			;;
+			is PathSymbol p
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[IsF64OrF32: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsFloat) and (t.kind is TypeKind.F64 or t.kind is TypeKind.F32)]
+
+	# an f64 or f32 in memory at a place that's found with the variables in registers
+	[FloatPlace: ref Expr e; : bln]
+	[end: X86.bits32 and (IsF64OrF32: (Binder.TypeOf: e)) and (Place: e)]
+
+	# A floating point value that's worked out in the FPU, eax, ebx, ecx and edx alone: constants, f64s and f32s in
+	# memory, whole numbers that are safe themselves, and adding, taking away, multiplying and dividing those. (An f16 and
+	# a 64-bit number call the runtime, and so does a method.)
+	[FloatValue: ref Expr e; : bln]
+		if not X86.bits32 return false;
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if e is DecimalExpr d return true;
+		if e is NameExpr n
+			if n.symbol is FloatConstantSymbol f return true;
+		;;
+		if not (t.IsFloat) return (t.IsNumeric) and (Value: e);
+		when e
+			is NameExpr n
+				return n.call_ is empty and (FloatPlace: e);
+			;;
+			is MemberExpr m
+				return m.call_ is empty and (FloatPlace: e);
+			;;
+			is IndexExpr ix
+				return (FloatPlace: e);
+			;;
+			is CastExpr c
+				return (FloatValue: c.operand);
+			;;
+			is UnaryExpr u
+				return (FloatValue: u.operand);
+			;;
+			is BinaryExpr b
+				if b.op > BinaryOp.DIVIDE return false;
+				return (FloatValue: b.left) and (FloatValue: b.right);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# A 64-bit variable of 32-bit code that a statement can set while other variables are in registers: its two halves are
+	# at a fixed place in memory.
+	[WideVariable: ref VariableSymbol v; : bln]
+		if not X86.bits32 or not (v.type.IsWide) or v.decl.is_volatile return false;
+	[end: v.ownership is Ownership.NONE and v.decl.at_address is empty]
+
+	# A 64-bit value that's worked out in eax, ebx, ecx and edx alone: 64-bit variables, 32-bit values that are safe
+	# themselves, and adding, taking away, multiplying, the bit operations and shifts of those. (Dividing calls the
+	# runtime, and a comparison is a 32-bit value.)
+	[WideValue: ref Expr e; : bln]
+		if not X86.bits32 return false;
+		if (WholeValue: e) return true;                # (64-bit code: rax, rcx and rdx alone)
+		i64 known: 0;
+		if (Folding.Evaluate: e addr known) return true;
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if (t.IsFloat) return false;
+		if not (t.IsWide) return (t.IsNumeric) and (Value: e);
+		when e
+			is NameExpr n
+				if n.call_ exists or n.symbol is empty return false;
+				if n.symbol is VariableSymbol own
+					ref VariableSymbol v: own as ref;
+					return (WideVariable: v);
+				;;
+				return false;
+			;;
+			is CastExpr c
+				ptr<PhiType> of: (Binder.TypeOf: c.operand);
+				return not (of.IsFloat) and (WideValue: c.operand);
+			;;
+			is UnaryExpr u
+				return (WideValue: u.operand);
+			;;
+			is BinaryExpr b
+				when b.op
+					is BinaryOp.SHIFT_LEFT BinaryOp.SHIFT_RIGHT
+						ptr<PhiType> by: (Binder.TypeOf: b.right);
+						return (WideValue: b.left) and (by.IsNumeric) and (Value: b.right);
+					;;
+					# (a product only when it's worked out in place: any other calls the runtime's multiply)
+					is BinaryOp.MULTIPLY
+						return (MultipliesInPlace: b) and (WideValue: b.left) and (WideValue: b.right);
+					;;
+					is BinaryOp.ADD BinaryOp.SUBTRACT BinaryOp.BIT_AND BinaryOp.BIT_OR BinaryOp.BIT_XOR
+						return (WideValue: b.left) and (WideValue: b.right);
+					;;
+					else
+					;;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# What a field or element is reached through: a plain variable, field or element, or an address.
+	[Root: ref Expr e; : bln]
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if (t.IsString) return false;
+		if (t.IsPointer) return (Value: e);
+		bln object: (t.IsObject);
+		when e
+			is NameExpr n
+				if object return n.call_ is empty and (InMemory: n.symbol);
+				if n.symbol is empty return false;
+				if n.symbol is VariableSymbol v
+					return not v.growing_array and not v.growing_elements and not (v.type.IsTextTable);
+				;;
+				return (InMemory: n.symbol);
+			;;
+			is MemberExpr m
+				if m.call_ exists return false;
+				# (an object is at the address its variable, field or element holds)
+				if not object and (m.has_count or m.filled_length or m.text_length) return false;
+				return (Root: m.target);
+			;;
+			is IndexExpr ix
+				return (Root: ix.target) and (Value: ix.index);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a call to a method whose parameters and result are each one register
+	[CallOf: ref Callee callee; Exprs arguments; : bln]
+		if callee is empty return false;
+		if callee is MethodSymbol m
+			if not (m.return_type.IsVoid) and not (m.return_type.IsNumeric) return false;
+			while each p in m.parameters
+				if not (p.type.IsNumeric) or p.text_ref return false;
+			;;
+			if not (Values: arguments) return false;
+			while int k: arguments.list.len; k < m.parameters.len; k++;
+				if not (Values: m.parameters:k.decl.values) return false;
+			;;
+			return true;
+		;;
+	[end: false]
+
+	# A place whose address is worked out with the variables in registers, whatever is kept there (Value asks the same of a
+	# value that's one register).
+	[Place: ref Expr e; : bln]
+		when e
+			is NameExpr n
+				return n.call_ is empty and (InMemory: n.symbol);
+			;;
+			is MemberExpr m
+				return m.call_ is empty and not m.filled_length and not m.text_length and (Root: m.target);
+			;;
+			is IndexExpr ix
+				ptr<PhiType> of: (Binder.TypeOf: ix.target);
+				return not (of.IsString) and (Root: ix.target) and (Value: ix.index);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- whole 64-bit values (64-bit code)
+
+	# a variable, a field or an element
+	[KeptSomewhere: ref Expr e; : bln]
+		when e
+			is NameExpr n
+				if n.call_ exists or n.symbol is empty return false;
+				if n.symbol is VariableSymbol v
+					return not v.text_ref and not v.grows;
+				;;
+				return (InMemory: n.symbol);
+			;;
+			is MemberExpr m
+				return m.call_ is empty and not m.has_count and not m.filled_length and not m.text_length;
+			;;
+			is IndexExpr ix
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# x is y in 64-bit code with both 64-bit numbers kept somewhere: the copy is one load and one store of the whole number
+	[WideCopy: ref Expr target; ref Expr value; : bln]
+		if not X86.bits64 return false;
+		ptr<PhiType> a: (Binder.TypeOf: target);
+		ptr<PhiType> b: (Binder.TypeOf: value);
+	[end: (a.IsWide) and (b.IsWide) and (KeptSomewhere: target) and (KeptSomewhere: value)]
+
+	# A 64-bit value 64-bit code works out in rax alone (rcx and rdx besides): constants, 32-bit values that call nothing,
+	# 64-bit variables, fields and elements, and casting, negating, adding, taking away, multiplying, shifting and the bit
+	# operations of those.
+	[WholeValue: ref Expr e; : bln]
+		if not X86.bits64 return false;
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if (t.IsFloat) or (About.IsAddress: e) return false;
+		i64 known: 0;
+		if (Folding.Evaluate: e addr known) return true;
+		if not (t.IsWide) return (t.IsNumeric) and (Value: e) and not (HasCall: e);
+		when e
+			is NameExpr n
+				return n.call_ is empty and (KeptSomewhere: e) and (Place: e);
+			;;
+			is MemberExpr m
+				return m.call_ is empty and (KeptSomewhere: e) and (Place: e);
+			;;
+			is IndexExpr ix
+				return (KeptSomewhere: e) and (Place: e);
+			;;
+			is CastExpr c
+				return (WholeValue: c.operand);
+			;;
+			is UnaryExpr u
+				return (WholeValue: u.operand);
+			;;
+			is BinaryExpr b
+				when b.op
+					is BinaryOp.SHIFT_LEFT BinaryOp.SHIFT_RIGHT
+						ptr<PhiType> by: (Binder.TypeOf: b.right);
+						return (WholeValue: b.left) and not (by.IsWide) and (WholeValue: b.right);
+					;;
+					is BinaryOp.ADD BinaryOp.SUBTRACT BinaryOp.MULTIPLY BinaryOp.BIT_AND BinaryOp.BIT_OR BinaryOp.BIT_XOR
+						return (WholeValue: b.left) and (WholeValue: b.right);
+					;;
+					else
+					;;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# the 32-bit value (not a constant) a 64-bit one is made from, itself or what's cast; false for any other
+	[Narrow: ref Expr e; ref Expr its; : bln]
+		i64 known: 0;
+		if (Folding.Evaluate: e addr known) return false;
+		its is e;
+		if e is CastExpr c
+			ptr<PhiType> t: (Binder.TypeOf: e);
+			if (t.IsWide)
+				its is c.operand;
+			;;
+		;;
+		ptr<PhiType> own: (Binder.TypeOf: its);
+	[end: not (own.IsWide) and not (own.IsFloat) and not (About.IsAddress: its) and not (Folding.Evaluate: its addr known)]
+
+	# a 64-bit product that's worked out where it is, with no call
+	[MultipliesInPlace: BinaryExpr b; : bln]
+		ref Expr left;
+		ref Expr right;
+		bln small_left: (Narrow: b.left left);
+		bln small_right: (Narrow: b.right right);
+		if not small_left and not small_right return false;
+		ptr<PhiType> a: (Binder.TypeOf: left);
+		ptr<PhiType> c: (Binder.TypeOf: right);
+		if small_left and small_right return (a.IsSigned) is (c.IsSigned);
+		i64 known: 0;
+		if small_right return not (c.IsSigned) and not (Folding.Evaluate: b.left addr known);
+	[end: not (a.IsSigned) and not (Folding.Evaluate: b.right addr known)]
+
+	# working the expression out may call something (which could change memory)
+	[HasCall: ref Expr e; : bln]
+		new Nodes all;
+		call all.Expression: e;
+		while (all.Next)
+			if all.expression is empty continue;
+			ref Expr one: all.expression;
+			when one
+				is CallExpr c
+					return true;
+				;;
+				is NewExpr n
+					return true;
+				;;
+				is NameExpr n
+					if n.call_ exists return true;
+				;;
+				is MemberExpr m
+					if m.call_ exists return true;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- places that leave eax alone
+
+	# a place whose address is fixed, so working it out is no code
+	[IsStatic: ref Expr e; : bln]
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				if n.symbol is VariableSymbol v return true;
+				if n.symbol is FieldPathSymbol f return true;
+				return false;
+			;;
+			is MemberExpr m
+				ptr<PhiType> t: (Binder.TypeOf: m.target);
+				return not (t.IsObject) and not (t.IsPointer) and (IsStatic: m.target);
+			;;
+			is IndexExpr ix
+				ptr<PhiType> t: (Binder.TypeOf: ix.target);
+				i64 known: 0;
+				if (t.IsPointer) or t.filled or t.open or not (Folding.Evaluate: ix.index addr known) return false;
+				if not (IsStatic: ix.target) return false;
+				return not (t.IsString) or (PlainText: ix.target);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a str of its own with a size, by name
+	[PlainText: ref Expr e; : bln]
+		if e is NameExpr n
+			if n.symbol is VariableSymbol v
+				return not v.grows and not v.text_ref;
+			;;
+		;;
+	[end: false]
+
+	[ElementBytes: ref Expr target; : int]
+		ptr<PhiType> t: (Binder.TypeOf: target);
+		if (t.IsString) return 1;
+		if (t.IsPointer) return (t.pointee.ElementSize);
+	[end: (t.ElementSize)]
+
+	[IsScale: int size: 0; : bln]
+	[end: size is 1 or size is 2 or size is 4 or size is 8]
+
+	# Working out where the place is leaves eax alone: it's fixed, or it's reached through register variables, constants
+	# and at most one pointer loaded into ebx.
+	[KeepsEax: ref Expr e; : bln]
+		if (IsStatic: e) return true;
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				if n.symbol is SelfFieldSymbol f return true;
+				if n.symbol is PathSymbol p return true;
+				return false;
+			;;
+			is MemberExpr m
+				ptr<PhiType> t: (Binder.TypeOf: m.target);
+				if (t.IsObject) or (t.IsPointer) return (In: m.target) is not 0 or X86.bits32 and (IsSimple: m.target);
+				if m.call_ exists return false;
+				if m.target is IndexExpr ix return (KeepsEax: m.target);
+				return false;
+			;;
+			is IndexExpr ix
+				ptr<PhiType> t: (Binder.TypeOf: ix.target);
+				if (t.IsPointer) return (PointerElement: ix);
+				if (In: ix.index) is 0 or not (IsScale: (ElementBytes: ix.target)) return false;
+				if t.filled or t.open or (t.IsString) or (t.IsTextTable) return false;
+				if ix.target is NameExpr n
+					if n.symbol is empty return false;
+					if n.symbol is VariableSymbol v return not v.grows and not v.text_ref and not v.growing_elements and not v.growing_array;
+					if n.symbol is FieldPathSymbol f return true;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# p:i reached as [p + i*size], with i a register variable or a constant
+	[PointerElement: IndexExpr ix; : bln]
+		ptr<PhiType> t: (Binder.TypeOf: ix.target);
+		if not X86.bits32 or not (t.IsPointer) or not (IndexAsIs: ix) return false;
+	[end: (In: ix.target) is not 0 or (IsSimple: ix.target)]
+
+	# an index that's part of the address as it is: a constant, or a register variable times 1, 2, 4 or 8
+	[IndexAsIs: IndexExpr ix; : bln]
+		i64 known: 0;
+		if (Folding.Evaluate: ix.index addr known) return true;
+	[end: (In: ix.index) is not 0 and (IsScale: (ElementBytes: ix.target))]
+
+	# a value that needs no other registers: X86Values.Simple loads it straight into one
+	[IsSimple: ref Expr e; : bln]
+		i64 known: 0;
+		if (Folding.Evaluate: e addr known) return true;
+		when e
+			is StringExpr s
+				return true;
+			;;
+			is NameExpr n
+				if n.symbol is empty return false;
+				if n.symbol is VariableSymbol v
+					if (v.type.IsString) return not v.grows and not v.text_ref;
+					if (v.type.IsNumeric) return true;
+					return n.call_ is empty and (v.type.IsObject);
+				;;
+				if n.symbol is FieldPathSymbol f return (f.type.IsNumeric);
+				return false;
+			;;
+			is AddrExpr a
+				if a.code_label is not Word.NONE return true;
+				if a.of_object return false;
+				if a.operand is NameExpr n
+					if n.symbol is empty return false;
+					if n.symbol is VariableSymbol v
+						return not v.grows and not v.text_ref and not v.type.open and not (v.type.IsHeapText);
+					;;
+				;;
+				return false;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- which are worth a register
+
+	[Forget]
+		while each v in candidates
+			v.candidate is false;
+			v.weight is 0;
+		;;
+		candidates.len is 0;
+		used.len is 0;
+		chosen.len is 0;
+		fences is 0;
+		no_memory is false;
+	[end]
+
+	[Add: ref VariableSymbol v;]
+		if v.candidate return;
+		v.candidate is true;
+		v.weight is 0;
+		candidates++ v;
+	[end]
+
+	# those of a method's that can be in one: a variable whose address is taken has to stay in memory, and so does a while
+	# each's count and element, which its loop reaches by address, and what an atomic step works on
+	[Method: ref MethodSymbol m;]
+		call Forget;
+		while each p in m.parameters
+			ref VariableSymbol v: p;
+			if (Fits: v) and not v.decl.is_volatile call Add: v;
+		;;
+		while each l in m.locals
+			ref VariableSymbol v: l;
+			if (Fits: v) and not v.decl.is_volatile call Add: v;
+		;;
+		if candidates.len is 0 return;
+		new Nodes all;
+		call Lengths.NodesOf: m all true;
+		while (all.Next)
+			if all.expression exists
+				if all.expression is AddrExpr a
+					call Remove: a.operand;
+				;;
+				elif all.expression is AtomicExpr swap
+					call Remove: swap.target;
+				;;
+				continue;
+			;;
+			if all.statement is AtomicStmt step
+				call Remove: step.target;
+			;;
+			elif all.statement is WhileEachStmt each_
+				if each_.index.symbol exists
+					each_.index.symbol.candidate is false;
+				;;
+				if each_.element.symbol exists
+					each_.element.symbol.candidate is false;
+				;;
+			;;
+		;;
+		call Choose: m.decl.body m.decl.result (Registers);
+	[end]
+
+	[Remove: ref Expr e;]
+		if e is NameExpr n
+			if n.symbol is VariableSymbol v
+				v.candidate is false;
+			;;
+		;;
+	[end]
+
+	# The candidates that go in registers, in chosen: a variable gets one when its uses are worth more than what the
+	# register costs: saving and restoring it (2), setting it up (1), and the fences it has to cross.
+	[Choose: Stmts body; ref Expr result; int registers: 0;]
+		chosen.len is 0;
+		used.len is 0;
+		fences is 0;
+		call Walk: body 0 ONE;
+		if result exists
+			new Nodes all;
+			call all.Expression: result;
+			call Count: all ONE;
+		;;
+		i64 cost: 3 * ONE + 2 * fences;
+		while chosen.len < registers
+			int best: -1;
+			while int k: 0; k < used.len; k++;
+				if used:k.weight <= cost continue;
+				if best < 0 or (Before: k best)
+					best is k;
+				;;
+			;;
+			if best < 0 break;
+			chosen++ used:best;
+			used:best.weight is 0;
+		;;
+	[end]
+
+	# the one worth more; of two worth the same, the one whose name comes first: the same choice every build
+	[Before: int a: 0; int b: 0; : bln]
+		if used:a.weight is not used:b.weight return used:a.weight > used:b.weight;
+	[end: (NameBefore: (Words.Text: used:a.name) (Words.Text: used:b.name))]
+
+	[NameBefore: ptr<u8> a: 0; ptr<u8> b: 0; : bln]
+		int i: 0;
+		while a:i is b:i and a:i is not 0
+			i++;
+		;;
+	[end: a:i < b:i]
+
+	[Use: ref VariableSymbol v; i64 weight: 0;]
+		if not v.candidate return;
+		if v.weight is 0
+			used++ v;
+		;;
+		v.weight is v.weight + weight;
+	[end]
+
+	[Count: Nodes all; i64 weight: 0;]
+		while (all.Next)
+			if all.expression exists
+				if all.expression is NameExpr n
+					if n.symbol is empty continue;
+					ref Symbol s: n.symbol;
+					# (a field reached through a pointer (c.mark), or through the struct a method was called on, reads the
+					# pointer too)
+					when s
+						is VariableSymbol v
+							ref VariableSymbol own: v as ref;
+							call Use: own weight;
+						;;
+						is PathSymbol p
+							call Use: p.root weight;
+						;;
+						is SelfFieldSymbol f
+							call Use: f.self_ weight;
+						;;
+						else
+						;;
+					;;
+				;;
+				continue;
+			;;
+			# a declaration with a value sets it, which is a use too
+			if all.statement is VarDecl d
+				if d.symbol exists and d.values.list.len > 0 call Use: d.symbol weight;
+			;;
+		;;
+	[end]
+
+	[CountIn: ref Expr e; i64 weight: 0;]
+		if e is empty return;
+		new Nodes all;
+		call all.Expression: e;
+		call Count: all weight;
+	[end]
+
+	[CountStatement: ref Stmt s; i64 weight: 0;]
+		if s is empty return;
+		new Nodes all;
+		call all.Statement: s;
+		call Count: all weight;
+	[end]
+
+	[Walk: Stmts body; int depth: 0; i64 given: 0;]
+		i64 weight: given;
+		if weight < 1
+			weight is 1;
+		;;
+		i64 in_loop: weight;
+		if depth < DEEPEST_LOOP
+			in_loop is weight * LOOP_WEIGHT;
+		;;
+		while each one in body.list
+			ref Stmt s: one;
+			if not (Runs: s) or no_memory and (Order.NeedsMemory: s)
+				fences is fences + weight;
+				continue;
+			;;
+			when s
+				is UnsafeStmt u
+					call Walk: u.body depth weight;
+				;;
+				is LockedStmt l
+					call CountIn: l.guard weight;
+					call Walk: l.body depth weight;
+				;;
+				is IfStmt i
+					call CountIn: i.condition weight;
+					call Walk: i.then depth (weight / 2);
+					if i.has_else call Walk: i.otherwise depth (weight / 2);
+				;;
+				is WhileStmt w
+					ref Stmt first: w.init;
+					call CountStatement: first weight;
+					call CountIn: w.condition in_loop;
+					call CountStatement: w.step in_loop;
+					call Walk: w.body (depth + 1) in_loop;
+				;;
+				is WhenStmt w
+					call CountIn: w.subject weight;
+					int ways: w.branches.len;
+					if w.has_else
+						ways++;
+					;;
+					if ways < 1
+						ways is 1;
+					;;
+					if ways > MOST_BRANCHES
+						ways is MOST_BRANCHES;
+					;;
+					i64 share: weight / ways;
+					while each b in w.branches
+						while each value in b.values.list
+							ref Expr its: value;
+							call CountIn: its share;
+						;;
+						call Walk: b.body depth share;
+					;;
+					if w.has_else call Walk: w.otherwise depth share;
+				;;
+				else
+					call CountStatement: s weight;
+				;;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- a class's own variables
+
+	# Which class variables something other than the classes' own statements can reach: a method names it (which an
+	# interrupt, another thread or another core may be running), an assembly block names it, or its address is taken.
+	# These stay in memory always.
+	[FindShared]
+		if shared_found return;
+		shared_found is true;
+		new Nodes all;
+		while each m in X86.unit.methods
+			ref MethodSymbol one: m;
+			call Lengths.NodesOf: one all true;
+			call SharedNames: all;
+		;;
+		while each m in X86.unit.foreign_entries
+			if m.decl is empty continue;
+			ref MethodSymbol one: m;
+			call Lengths.NodesOf: one all true;
+			call SharedNames: all;
+		;;
+		while each c in X86.unit.classes
+			call all.Body: c.body;
+			call SharedIn: all;
+		;;
+		while each r in X86.unit.raw_blocks
+			ref RawBlockDecl raw: r;
+			call Lengths.InAssembly: raw X86.unit true;
+		;;
+	[end]
+
+	[SharedNames: Nodes all;]
+		while (all.Next)
+			if all.expression is empty continue;
+			call ShareNamed: all.expression;
+		;;
+	[end]
+
+	# in the classes' own statements: one whose address is taken, or that an atomic step or a while each works on
+	[SharedIn: Nodes all;]
+		while (all.Next)
+			if all.expression exists
+				if all.expression is AddrExpr a
+					call ShareNamed: a.operand;
+				;;
+				elif all.expression is AtomicExpr swap
+					call ShareNamed: swap.target;
+				;;
+				continue;
+			;;
+			if all.statement is AtomicStmt step
+				call ShareNamed: step.target;
+			;;
+			elif all.statement is WhileEachStmt each_
+				if each_.index.symbol exists
+					each_.index.symbol.shared is true;
+				;;
+				if each_.element.symbol exists
+					each_.element.symbol.shared is true;
+				;;
+			;;
+		;;
+	[end]
+
+	[ShareNamed: ref Expr e;]
+		if e is empty return;
+		if e is NameExpr n
+			if n.symbol is empty return;
+			ref Symbol s: n.symbol;
+			when s
+				is VariableSymbol v
+					v.shared is true;
+				;;
+				is FieldPathSymbol f
+					f.root.shared is true;
+				;;
+				is SelfFieldSymbol f
+					f.self_.shared is true;
+				;;
+				is PathSymbol p
+					p.root.shared is true;
+				;;
+				is LengthSymbol l
+					if l.open_ exists
+						l.open_.shared is true;
+					;;
+					if l.text_of exists
+						l.text_of.shared is true;
+					;;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- the check
+
+	new Buffer checked;
+
+	# A method's code, from a place in X86.code on: outside fences, nothing may use the variables' registers except as the
+	# variables they hold, and no variable in a register may be read from memory. The marks are taken out. (free: the code
+	# begins as a fence does, with no variable in a register: a method whose loops alone hold any.)
+	[Check: ptr<u8> where: ''; int from: 0; bln free_: false;]
+		call checked.Clear;
+		bln fenced: free_;
+		int i: from;
+		int size: X86.code.bytes.len;
+		while i < size
+			int stop: i;
+			bln away: false;
+			while stop < size and X86.code.bytes:stop is not '\n'
+				if X86.code.bytes:stop is X86.AWAY
+					away is true;
+				;;
+				stop++;
+			;;
+			if stop - i is 1 and (X86.code.bytes:i is X86.AWAY or X86.code.bytes:i is X86.AWAY_END)
+				fenced is (X86.code.bytes:i is X86.AWAY);
+				i is stop + 1;
+				continue;
+			;;
+			ptr<u8> line: (addr X86.code.bytes:i) as ptr<u8>;
+			if not fenced and (Strays: line (stop - i))
+				throw where ': generated code changes a variable\'s register: ' (Line: line (stop - i));
+			;;
+			if away
+				throw where ': generated code reads a variable in a register from memory: ' (Line: line (stop - i));
+			;;
+			while int k: i; k < stop; k++;
+				u8 c: X86.code.bytes:k;
+				if c is not X86.HELD and c is not X86.HELD_END call checked.AddByte: c;
+			;;
+			call checked.AddByte: '\n';
+			i is stop + 1;
+		;;
+		call checked.AddByte: '\n';
+		X86.code.bytes.len is from;
+		call X86.code.AddBytes: (checked.Text) checked.bytes.len;
+	[end]
+
+	[Line: ptr<u8> line: 0; int size: 0; : str]
+	[end: (Strings.Trim: (Words.Text: (Words.OfBytes: line size)))]
+
+	# whether a line of code names a variable's register outside its marks, uses one itself, or calls a runtime routine
+	[Strays: ptr<u8> line: 0; int size: 0; : bln]
+		int from: 0;
+		bln call_: false;
+		while from < size and line:from is not ';'
+			if not (X86.InName: line:from)
+				from++;
+				continue;
+			;;
+			int stop: from;
+			while stop < size and (X86.InName: line:stop)
+				stop++;
+			;;
+			ptr<u8> name: line + from;
+			int long: stop - from;
+			if from is 0 or line:(from - 1) is not X86.HELD
+				if (IsHeldRegister: name long) or (UsesBoth: name long) return not (StopsHere: line size);
+			;;
+			if call_ and long > 4 and name:0 is 'p' and name:1 is 'h' and name:2 is 'i' and name:3 is '_' return not (StopsHere: line size);
+			call_ is (long is 4 and name:0 is 'c' and name:1 is 'a' and name:2 is 'l' and name:3 is 'l');
+			from is stop;
+		;;
+	[end: false]
+
+	# code that ends the program there may use any register
+	[StopsHere: ptr<u8> line: 0; int size: 0; : bln]
+	[end: (Strings.Contains: (Words.Text: (Words.OfBytes: line size)) 'it stops here')]
+
+	[IsHeldRegister: ptr<u8> name: 0; int long: 0; : bln]
+		if long is 3 and name:0 is 'e' and name:2 is 'i' return name:1 is 's' or name:1 is 'd';
+		if long < 3 or long > 4 or name:0 is not 'r' or name:1 is not '1' or name:2 < '2' or name:2 > '5' return false;
+	[end: long is 3 or name:3 is 'd' or name:3 is 'w' or name:3 is 'b']
+
+	# an instruction that uses esi or edi itself: rep, movsb, stosd, pushad ... 
+	[UsesBoth: ptr<u8> name: 0; int long: 0; : bln]
+	[end: (StringOp: name long) > 0]
+
+	# 1 for one that changes esi, 2 edi, 3 both (rep, pushad and the like: 4)
+	[StringOp: ptr<u8> name: 0; int long: 0; : int]
+		if long < 3 or long > 6 return 0;
+		if name:0 is 'r' and name:1 is 'e' and name:2 is 'p'
+			if long is 3 or long is 4 and name:3 is 'e' or long is 5 and name:3 is 'n' and name:4 is 'e' return 4;
+			return 0;
+		;;
+		if long is 6 and name:0 is 'p' and name:1 is 'u' and name:2 is 's' and name:3 is 'h' and name:4 is 'a' and name:5 is 'd' return 4;
+		if long is not 5 return 0;
+		if name:0 is 'p' and name:1 is 'o' and name:2 is 'p' and name:3 is 'a' and name:4 is 'd' return 4;
+		if name:3 is not 's' or name:4 is not 'b' and name:4 is not 'w' and name:4 is not 'd' return 0;
+		if name:0 is 'm' and name:1 is 'o' and name:2 is 'v' return 3;
+		if name:0 is 'c' and name:1 is 'm' and name:2 is 'p' return 3;
+		if name:0 is 's' and name:1 is 't' and name:2 is 'o' return 2;
+		if name:0 is 'l' and name:1 is 'o' and name:2 is 'd' return 1;
+		if name:0 is 's' and name:1 is 'c' and name:2 is 'a' return 2;
+	[end: 0]
+
+	# Which of the registers a method's code may change, a bit each: it names it, uses an instruction that changes it by
+	# itself, or calls something other than a method (a runtime routine, an assembly block, an address), which may change
+	# any.
+	[Changes: Buffer code; int start: 0; : int]
+		int changed: 0;
+		int all: 3;
+		if X86.bits64
+			all is 15;
+		;;
+		int i: start;
+		int size: code.bytes.len;
+		ptr<u8> text: (code.Text);
+		while i < size and changed is not all
+			if text:i is ';'
+				while i < size and text:i is not '\n'
+					i++;
+				;;
+				continue;
+			;;
+			if not (X86.InName: text:i)
+				i++;
+				continue;
+			;;
+			int stop: i;
+			while stop < size and (X86.InName: text:stop)
+				stop++;
+			;;
+			ptr<u8> name: text + i;
+			int long: stop - i;
+			i is stop;
+			if long is 4 and name:0 is 'c' and name:1 is 'a' and name:2 is 'l' and name:3 is 'l' and name:4 is ' '
+				if name:5 is not 'M' or name:6 is not '_' return all;
+				continue;
+			;;
+			if X86.bits64
+				if name:0 is 'r' and (IsHeldRegister: name long)
+					changed is changed | (1 << (name:2 - '2'));
+				;;
+				continue;
+			;;
+			if name:0 is 'e' and (IsHeldRegister: name long)
+				if name:1 is 's'
+					changed is changed | 1;
+				;;
+				else
+					changed is changed | 2;
+				;;
+				continue;
+			;;
+			int op: (StringOp: name long);
+			if op < 4
+				changed is changed | op;
+			;;
+		;;
+	[end: changed]
+}

@@ -1,0 +1,498 @@
+# A whole x86 program's or kernel's assembly, for NASM (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, Build).
+use words;
+use library;
+use runtime;
+use source;
+use a64.write;
+use data.buffer;
+use ir.lengths;
+use semantics.binder;
+use semantics.builtins;
+use semantics.state;
+use semantics.structs;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use user.strings;
+use x86.arrays;
+use x86.calls;
+use x86.check64;
+use x86.data;
+use x86.floats;
+use x86.headers;
+use x86.held;
+use x86.ir;
+use x86.methods;
+use x86.objects;
+use x86.places;
+use x86.statements;
+use x86.texts;
+use x86.write;
+
+phi.X86Build:Library
+{
+	# built for x86-64-v2 (phi build --x86-64-v2): the program may use what it adds to x86-64
+	bln v2;
+
+	# The assembly of one of the program's units into out_, or false: what's wrong is said.
+	[Unit: ref ProgramNode of; ref BoundUnit its; ref DiagnosticBag said; bln debugs: false; Buffer out_; : bln]
+		call X86.Start: of its said debugs;
+		if X86.bits64
+			call Check64.Program: its said;
+			if (said.HasErrors) return false;
+		;;
+		call X86Data.Start;
+		call X86Held.Start;
+		call X86Places.Start;
+		call X86Calls.Start;
+		call X86Floats.Start;
+		call X86Objects.Start;
+		call X86Arrays.Start;
+		call X86Texts.Start;
+		call X86Statements.Start;
+		call X86Headers.Start;
+		call Lengths.Start: its;
+		if its.compiled_libraries.len > 0
+			call said.Error: of.file 0 0 'compiled libraries in x86 programs aren\'t done yet';
+			return false;
+		;;
+
+		# every 32-bit kernel gets an interrupt table, so exceptions show the panic screen
+		if its.kind is UnitKind.KERNEL call X86.Need: 'phi_interrupts_init';
+		# a Windows program reaches the system through kernel32.dll, named in its import table
+		if (Hosts.IsWindows: X86.host) call X86.Need: 'phi_imports';
+		# the CPU stopping a program is an error like any other, which ends it with the error's message (and its line) whether or
+		# not the program catches any
+		if its.kind is UnitKind.PROGRAM call X86.Need: 'phi_throw';
+
+		# the FPU (floating point numbers) starts clean, working in f64s: with its own more exact numbers, a result would be
+		# rounded twice, and not always be the nearest f64 to the answer
+		if X86.bits32 call X86Floats.Reset;
+		if v2 and X86.bits64 call CpuCheck;
+
+		# the program's own code first: it decides which library routines are needed
+		while each c in its.classes
+			X86.file is c.file;
+			call X86.Comment: ('---- class ' (X86.T: c.name) ' (' (X86.FilePath: X86.file) ')');
+			X86Statements.owner is c;
+			while each one in c.body.list
+				ref Stmt s: one;
+				call X86Statements.OfClass: s;
+			;;
+		;;
+		X86Statements.owner is empty;
+		call Halt;
+
+		while each one in its.methods
+			if one.is_outside continue;
+			ref MethodSymbol m: one;
+			call X86Methods.Method: m;
+		;;
+		call VecStatements;
+		while each one in its.foreign_entries
+			if one.is_outside continue;
+			ref MethodSymbol m: one;
+			if (Within: m its.foreign_system) call X86Calls.ForeignEntry: m false;
+			if (Within: m its.foreign_c) call X86Calls.ForeignEntry: m true;
+		;;
+		# what follows isn't PHI code: an exception in it has no line
+		str last: '';
+		if X86.marks.len > 0
+			last is 'phi_line_end';
+			call X86.Label: last;
+		;;
+		while each b in its.raw_blocks
+			ref RawBlockDecl raw: b;
+			call RawBlock: raw;
+		;;
+		call X86Objects.Write;
+		call X86Texts.RoomRoutine;
+		call X86Arrays.GrowRoutine;
+		call X86Arrays.TextGrowRoutine;
+		if (said.HasErrors) return false;
+
+		new RuntimeFiles used;
+		call Library_: used;
+		call X86Data.Variables;
+		if X86Objects.used call X86Data.Line: 'phi_object_line: dd 0';
+		call X86Objects.Tables: X86Data.out_;
+		call X86Data.Written;
+		call X86Data.Lines: last;
+		call Hooks: used;
+
+		call out_.Clear;
+		call Whole: used debugs out_;
+	[end: true]
+
+	[Within: ref MethodSymbol m; ref MethodSymbol all[]; : bln]
+		while each one in all
+			if one is m return true;
+		;;
+	[end: false]
+
+	# the CPU asked, at the start, for what x86-64-v2 has: without it, a message and exit code 1
+	[CpuCheck]
+		int needs: (1 << 0) | (1 << 9) | (1 << 19) | (1 << 20) | (1 << 23);        # SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT
+		Word ok: (X86.NewLabel: 'cpuok');
+		call X86.Comment: 'built for x86-64-v2 (phi build --x86-64-v2): is this CPU one?';
+		call X86.E: 'push rbx';
+		call X86.E: 'mov eax, 1';
+		call X86.E: 'cpuid';
+		call X86.E: 'pop rbx';
+		call X86.E: ('and ecx, ' needs);
+		call X86.E: ('cmp ecx, ' needs);
+		call X86.To: 'je' ok;
+		call X86.Need: 'phi_print_serial';
+		call X86.Need: 'phi_exit';
+		call X86.Address: 'esi' (X86.String: (Words.Of: 'this program was built for x86-64-v2 CPUs (phi build --x86-64-v2), and this one isn\'t one; build it without --x86-64-v2 to run it here\n'));
+		call X86.E: 'call phi_print_serial';
+		call X86.E: 'mov ebx, 1';
+		call X86.E: 'jmp phi_exit';
+		call X86.Here: ok;
+	[end]
+
+	# where the classes' own statements end
+	[Halt]
+		call X86.Line: '';
+		call X86.Label: 'phi_halt';
+		if X86.unit.kind is UnitKind.PROGRAM
+			# the end of a program: exit with 0
+			call X86.Need: 'phi_exit';
+			call X86.E: 'xor ebx, ebx';
+			call X86.E: 'jmp phi_exit';
+			return;
+		;;
+		call X86.E: 'hlt';
+		# a kernel waits for interrupts, and lets any programs run (int 48 = OS_Yield; a no-op until multitasking starts)
+		if X86.unit.kind is UnitKind.KERNEL call X86.E: 'int 48';
+		call X86.E: 'jmp phi_halt';
+	[end]
+
+	# the classes' statements that use vecs, each a method of its own from the intermediate form
+	[VecStatements]
+		while int k: 0; k < X86Statements.vec_statements.len; k++;
+			ref ClassDecl owner: X86Statements.vec_statements:k.owner;
+			ref Stmt s: X86Statements.vec_statements:k.statement;
+			X86.file is owner.file;
+			int line: (X86.LineOf: (s.Head).start);
+			ref MethodDecl decl: new MethodDecl;
+			decl.name is (Words.Of: ('line ' line));
+			decl.owner is owner;
+			decl.start is (s.Head).start;
+			decl.stop is (s.Head).stop;
+			decl.body.list++ s;
+			ref MethodSymbol m: new MethodSymbol;
+			m.name is (Words.Of: ((X86.T: owner.name) ' (its statement on line ' line ')'));
+			m.label is X86Statements.vec_statements:k.label;
+			m.decl is decl;
+			m.unit is X86.unit.kind;
+			m.return_type is Types.void_;
+			call X86.Line: '';
+			call X86.Comment: ((X86.T: owner.name) '\'s statement on line ' line ' (' (X86.FilePath: X86.file) '), which uses a vec');
+			call X86.Here: m.label;
+			if not (X86Ir.Method: m) call X86.E: 'ud2';
+		;;
+		X86Statements.vec_statements.len is 0;
+	[end]
+
+	# ---------------------------------------------------------------- assembly blocks
+
+	# asm.Name { ... }: its text as it's written, with each {name} the address of a class's variable (or of a field of it), or a
+	# constant's value
+	[RawBlock: ref RawBlockDecl raw;]
+		str whole: ((X86.T: raw.language) '.' (X86.T: raw.name));
+		call X86.Line: '';
+		call X86.Comment: whole;
+		call X86.Here: raw.name;
+		ptr<u8> text: raw.file.text;
+		int line_from: X86.code.bytes.len;
+		int k: raw.text_start;
+		while k < raw.text_stop
+			if text:k is '\n' or (text:k is '\r' and k + 1 < raw.text_stop and text:(k + 1) is '\n')
+				if text:k is '\r'
+					k++;
+				;;
+				call EndLine: line_from;
+				line_from is X86.code.bytes.len;
+				k++;
+				continue;
+			;;
+			int close: -1;
+			if text:k is '{'
+				close is k;
+				while close < raw.text_stop and text:close is not '}'
+					close++;
+				;;
+				if close is raw.text_stop
+					close is -1;
+				;;
+			;;
+			if close < 0
+				call X86.code.AddByte: text:k;
+				k++;
+				continue;
+			;;
+			int from: k + 1;
+			int to: close;
+			call A64.Trimmed: text addr from addr to;
+			Word name: (Words.OfBytes: (text + from) (to - from));
+			if not (AsmName: name)
+				str quoted: ('{' (X86.T: name) '}');
+				call X86.bag.Error: raw.file k (close + 1) (whole ' uses ' quoted ', but there is no class variable or constant named \'' (X86.T: name) '\'');
+			;;
+			k is close + 1;
+		;;
+		call EndLine: line_from;
+	[end]
+
+	# a line's end, with no spaces before it
+	[EndLine: int from: 0;]
+		int start: from;
+		int stop: X86.code.bytes.len;
+		call A64.TrimmedEnd: (X86.code.Text) start addr stop;
+		X86.code.bytes.len is stop;
+		call X86.code.AddByte: '\n';
+	[end]
+
+	# {name} in an assembly block, written; false when it's neither a class's variable nor a constant
+	[AsmName: Word name: Word.NONE; : bln]
+		new Pieces parts;
+		call parts.Split: (Words.Text: name) '.';
+		ref Symbol symbol;
+		if not (X86.unit.class_names.Get: (Words.Of: parts.parts:0) symbol)
+			int color: (Builtins.ColorOf: name);
+			if color < 0 return false;
+			call X86.code.AddNumber: color;
+			return true;
+		;;
+		if symbol is ConstantSymbol c
+			if parts.parts.len > 1 return false;
+			call X86.code.AddNumber: c.value;
+			return true;
+		;;
+		if symbol is VariableSymbol v
+			int offset: 0;
+			ptr<PhiType> type: v.type;
+			while int k: 1; k < parts.parts.len; k++;
+				if not (type.IsStruct) return false;
+				ref FieldSymbol f;
+				if not (type.struct_.Find: (Words.Of: parts.parts:k) f) return false;
+				offset is offset + f.offset;
+				type is f.type;
+			;;
+			call X86.code.Add: (X86.T: v.label);
+			if offset is 0 return true;
+			call X86.code.Add: ' + ';
+			call X86.code.AddNumber: offset;
+			return true;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- the runtime
+
+	[Library_: RuntimeFiles used;]
+		ref RuntimeTarget its;
+		call Runtime.Load: X86.runtime its;
+		new WordRow needed;
+		while each symbol in X86.needed
+			needed.list++ symbol;
+		;;
+		call Runtime.Sort: needed;
+		while each symbol in needed.list
+			call Runtime.Visit: its symbol used;
+		;;
+	[end]
+
+	# events used by the library that the program doesn't handle
+	[Hooks: RuntimeFiles used;]
+		new ByWord defined;
+		while each m in X86.unit.methods
+			call defined.Set: m.label 1;
+		;;
+		while each f in used.list
+			while each hook in f.hooks.list
+				if (defined.Get: hook) is not 0 continue;
+				call defined.Set: hook 1;
+				call X86.Line: '';
+				call X86.Here: hook;
+				call X86.E: 'ret';
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- the whole file
+
+	# A Linux or a Windows program's variables, its own and the library's, are a part of the file of their own (NASM's .data,
+	# from the page after the code's last): a CPU that has run code from a cache line, or the one before it, starts again
+	# when that line is written to, every time. PHI OS's programs keep the library's where they're written.
+	[DataSection: : bln]
+	[end: X86.unit.kind is UnitKind.PROGRAM and X86.host is not Host.PHI_OS]
+
+	[Whole: RuntimeFiles used; bln debugs: false; Buffer out_;]
+		UnitKind kind: X86.unit.kind;
+		str what: '32-bit kernel';
+		if kind is UnitKind.BOOT
+			what is 'Boot sector';
+		;;
+		elif kind is UnitKind.OS
+			what is 'OS classes';
+		;;
+		elif kind is UnitKind.PROGRAM
+			what is 'User program';
+		;;
+		bln apart: (DataSection);
+		call X86Headers.L: ('; ' what ' generated by phi from ' (X86.T: (A64.FileName: X86.program.file.path)));
+		# the library's own variables (a console's buffer, the first thread's block) are written between phi_data and phi_code: in
+		# a Linux or a Windows program they go with the program's variables, a page after its code; in a PHI OS one they stay
+		# where they're written, among the library's code
+		call X86Headers.L: '%macro phi_data 0';
+		if apart call X86Headers.L: 'section .data';
+		call X86Headers.L: '%endmacro';
+		call X86Headers.L: '%macro phi_code 0';
+		if apart call X86Headers.L: 'section .text';
+		call X86Headers.L: '%endmacro';
+		while each of in X86Objects.slots
+			call X86Headers.L: ('phi_slot_' (X86.T: (Naming.Label: of.name)) ' equ ' (X86.TYPE_TABLE_METHODS + 4 * of.table_start));
+		;;
+		call Beginning: debugs;
+		while each f in used.list
+			while each start in f.starts.list
+				call X86Headers.L: ('    call ' (X86.T: start));
+			;;
+		;;
+		# a program C calls back into may be called on a thread of the library's own, at any time: its locks are taken as ones
+		# another thread may want from the start
+		if X86.unit.foreign_c.len > 0 and (X86Calls.ForeignThreads) call X86Headers.L: ('    mov dword [' X86.rel 'phi_threads_many], 1');
+		call out_.AddAll: X86Headers.out_.bytes;
+		call out_.AddAll: X86.code.bytes;
+
+		# before the library: its imports.asm puts these in the table
+		if (Hosts.IsWindows: X86.host)
+			call out_.AddByte: '\n';
+			call X86Headers.out_.Clear;
+			call X86Headers.Imports;
+			call out_.AddAll: X86Headers.out_.bytes;
+		;;
+		while each f in used.list
+			call out_.Add: '\n; ---- library: ';
+			call out_.Add: (X86.T: f.name);
+			call out_.AddByte: '\n';
+			call A64.LibraryText: out_ f.text;
+		;;
+		call out_.AddByte: '\n';
+		# Variables start on a page of their own: when code and the variables it writes share a 4 KB page, QEMU throws away its
+		# translation of that code on every write, which made hot loops run up to ~200 times slower.
+		if apart
+			call out_.Add: 'section .data\n';
+		;;
+		elif X86.bits32
+			call out_.Add: 'align 4096, db 0\n';
+		;;
+		call out_.Add: '; ---- data\n';
+		call out_.AddAll: X86Data.out_.bytes;
+		if (Hosts.IsWindows: X86.host) call out_.Add: 'align 4096, db 0             ; the file is whole pages (its file alignment)\n';
+		if X86.host is not Host.PHI_OS call out_.Add: 'phi_image_end:\n';
+		if kind is not UnitKind.BOOT return;
+		call out_.Add: 'phi_boot_drive: db 0\n\ntimes 510 - ($ - $$) db 0   ; a negative size here means the boot sector is too big\ndw 0xAA55\n';
+	[end]
+
+	# lines as they are
+	[Ls: str lines[];]
+		while each line in lines
+			call X86Headers.L: line;
+		;;
+	[end]
+
+	[Bits: int bits: 32; ptr<u8> origin: '';]
+		call X86Headers.L: ('bits ' bits);
+		call X86Headers.L: ('org ' origin);
+	[end]
+
+	# where a unit starts: what comes before its first class's code
+	[Beginning: bln debugs: false;]
+		UnitKind kind: X86.unit.kind;
+		if kind is UnitKind.BOOT
+			call Bits: 16 '0x7C00';
+			str lines: ''
+				'%ifndef PHI_KERNEL_SECTORS'
+				'%define PHI_KERNEL_SECTORS 0'
+				'%endif'
+				''
+				'    jmp 0x0000:phi_start    ; some BIOSes start us at 07C0:0000'
+				'phi_start:'
+				'    cli'
+				'    xor ax, ax'
+				'    mov ds, ax'
+				'    mov es, ax'
+				'    mov ss, ax'
+				'    mov sp, 0x7C00          ; the stack grows down from just below us'
+				'    sti'
+				'    cld'
+				'    mov [phi_boot_drive], dl';
+			call Ls: lines;
+			return;
+		;;
+		if kind is UnitKind.OS
+			call Bits: 16 '0x7E00';
+		;;
+		elif kind is UnitKind.KERNEL
+			# the loader has switched to protected mode with flat segments, set up a stack, and left the BootInfo address in ebx (see
+			# docs/memory-map.md)
+			call Bits: 32 '0x100000';
+		;;
+		elif X86.host is Host.PHI_OS
+			# the kernel starts us in ring 3 with our own address space and stack
+			call Bits: 32 '0x40000000';
+		;;
+		else
+			call OtherSystem: debugs;
+			return;
+		;;
+		call X86Headers.L: '';
+		call X86Headers.L: 'phi_start:';
+		call X86Headers.L: '    cld';
+	[end]
+
+	[OtherSystem: bln debugs: false;]
+		bln windows: (Hosts.IsWindows: X86.host);
+		int bits: 32;
+		str origin: '0x400000';
+		if X86.bits64
+			bits is 64;
+		;;
+		elif not windows
+			origin is '0x8048000';
+		;;
+		call Bits: bits origin;
+		# (the variables' part of the file: after the code's, from the next page; a --debug build's second section is that part,
+		# from its first byte)
+		call X86Headers.L: 'section .text';
+		call X86Headers.L: 'section .data follows=.text align=4096';
+		if windows and debugs call X86Headers.L: 'phi_pe_data:';
+		call X86Headers.L: 'section .text';
+		call X86Headers.L: '';
+		if windows
+			if X86.bits64 call X86Headers.Pe64: debugs;
+			if not X86.bits64 call X86Headers.Pe: debugs;
+		;;
+		elif not X86.bits64
+			call X86Headers.Elf;
+		;;
+		elif X86.unit.outside_functions.len > 0
+			call X86Headers.Elf64Dynamic;
+		;;
+		else
+			call X86Headers.Elf64;
+		;;
+		call X86Headers.L: 'phi_start:';
+		if windows and debugs
+			str register: 'ebp';
+			if X86.bits64
+				register is 'rbp';
+			;;
+			call X86Headers.L: ('    push ' register);
+			call X86Headers.L: ('    mov ' register ', ' (X86.R: 'esp') '          ; where a debugger\'s walk of the stack ends');
+		;;
+		call X86Headers.L: '    cld';
+	[end]
+}

@@ -1,0 +1,898 @@
+# Where a value lives, as an x86 instruction can name it, and the checks of indexes on the way there
+# (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, memory places and indexes known to be in range).
+use words;
+use a64.write;
+use ir.form;
+use semantics.binder;
+use semantics.folding;
+use semantics.lookup;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use syntax.nodes;
+use syntax.tree;
+use x86.held;
+use x86.values;
+use x86.write;
+use user.strings;
+
+# Either a fixed address (label and offset), or label + ebx + offset when part of it is worked out, or, for memory reached
+# through a pointer, a linear address in ebx (and offset). With variables in registers a place can be reached through
+# them as they are: base instead of ebx for the address, and index times scale added to it instead of ebx.
+struct.Place
+{
+	Word label;
+	int offset;
+	bln computed;               # ebx holds part of the address
+	bln linear;                 # ebx holds a linear address, not an offset from label
+	ptr<u8> register;           # a variable kept in a register: the value is there, not in memory
+	ptr<u8> base;
+	ptr<u8> index;
+	int scale;
+
+	[Set]
+		label is Word.NONE;
+		offset is 0;
+		computed is false;
+		linear is false;
+		register is 0;
+		base is 'ebx';
+		index is 0;
+		scale is 1;
+	[end]
+
+	# at a linear address in a register (ebx when it doesn't say)
+	[At_: int bytes: 0; ptr<u8> in_register: 'ebx';]
+		call Set;
+		computed is true;
+		linear is true;
+		offset is bytes;
+		base is in_register;
+	[end]
+
+	# with an index in a register, times a scale
+	[By: ptr<u8> register_: 0; int times: 1;]
+		index is register_;
+		scale is times;
+	[end]
+}
+
+# a while's counter around the code being written, with what it stays below in its loop's body: a number of elements, or
+# how many an array parameter has
+struct.CounterBelow
+{
+	ref VariableSymbol counter;
+	i64 limit;
+	ref VariableSymbol open_;
+}
+
+phi.X86Places:Library
+{
+	CounterBelow in_range[];
+	ref VariableSymbol address_taken[];
+	int unsafe_depth: 0;
+	bln text_may_cut;                   # a throw's own text is being built: what doesn't fit is cut
+
+	[Start]
+		in_range.len is 0;
+		unsafe_depth is 0;
+		text_may_cut is false;
+	[end]
+
+	# ---------------------------------------------------------------- the operand
+
+	# What's added for the part that's worked out: ebx, or a register variable times its scale.
+	[Added: Place p; : str]
+		if p.index is 0 return 'ebx';
+		if p.scale is 1 return ('' p.index);
+	[end: (p.index '*' p.scale)]
+
+	# The memory operand for a place, with some bytes added. In 16-bit code a linear address is reached through fs (which
+	# changes ecx); 32-bit memory is flat.
+	[Operand: Place p; int more: 0; : str]
+		if p.register is not 0 return ('' p.register);
+		int bytes: p.offset + more;
+		str offset: '';
+		if bytes > 0
+			offset is (' + ' bytes);
+		;;
+		elif bytes < 0
+			offset is (' - ' (-bytes));
+		;;
+		if not p.computed return ('[' (X86.T: p.label) offset ']');
+		if not p.linear return ('[' (X86.T: p.label) ' + ' (Added: p) offset ']');
+		if X86.bits32
+			if p.index is 0 return ('[' p.base offset ']');
+			return ('[' p.base ' + ' (Added: p) offset ']');
+		;;
+		if bytes is not 0 call X86.E: ('add ebx, ' bytes);
+		call X86.E: 'mov ecx, ebx';
+		call X86.E: 'shr ecx, 4';
+		call X86.E: 'mov fs, cx               ; reach any address below 1 MB';
+		call X86.E: 'and ebx, 0xF';
+	[end: '[fs:ebx]']
+
+	# the operand of what's at ebx, and some bytes
+	[AtEbx: int bytes: 0; : str]
+		Place p;
+		call p.At_: bytes;
+	[end: (Operand: p)]
+
+	# An index held in a register variable, as an address can use it. In 32-bit code that's the register. In 64-bit code an
+	# address takes whole registers: the variable's own when the number can't be negative here (it's unsigned, or was just
+	# checked against a limit), and otherwise r11, given the number with its sign.
+	[IndexRegister: ptr<u8> register: 0; ref Expr index; bln positive: false; : ptr<u8>]
+		if not X86.bits64 return register;
+		ptr<PhiType> t: (Binder.TypeOf: index);
+		if positive or not (t.IsSigned)
+			# (r12d between its marks, as r12)
+			return (Words.Text: (Words.Of: (Strings.Replace: register 'd' '')));
+		;;
+		call X86.E: ('movsxd r11, ' register);
+	[end: 'r11']
+
+	# ---------------------------------------------------------------- a place
+
+	[Of: ref Expr e; Place p;]
+		call p.Set;
+		when e
+			is NameExpr n
+				call Named: n p;
+			;;
+			is MemberExpr m
+				call Member: m p;
+			;;
+			is IndexExpr i
+				ref IndexExpr ix: i as ref;
+				call Element: ix p;
+			;;
+			else
+				throw 'an expression without an address was given one';
+			;;
+		;;
+	[end]
+
+	[Named: NameExpr n; Place p;]
+		ref Symbol s: n.symbol;
+		if s is empty
+			throw (Words.Text: n.name) ' has no address';
+		;;
+		when s
+			is VariableSymbol v
+				ref VariableSymbol own: v as ref;
+				p.register is (X86Held.Of: own);
+				p.label is v.label;
+			;;
+			is FieldPathSymbol f
+				p.label is f.root.label;
+				p.offset is f.offset;
+			;;
+			is SelfFieldSymbol f
+				# through the struct the method was called on
+				ptr<u8> held: (X86Held.Of: f.self_);
+				call p.At_: f.offset;
+				if X86.bits64 and held is not 0
+					p.base is held;
+				;;
+				elif X86.bits64
+					call X86.E: ('mov rbx, qword [' (X86.T: f.self_.label) ']');
+				;;
+				else
+					call X86.E: ('mov ebx, ' (X86Held.Operand: f.self_));
+				;;
+			;;
+			is PathSymbol path
+				# through objects: read the address each one is at, then go on from there (a pointer in a register is the
+				# first address already; each is a whole address in 64-bit code)
+				str load: 'mov ebx, dword ';
+				if X86.bits64
+					load is 'mov rbx, qword ';
+				;;
+				int last: path.hops.len - 1;
+				ptr<u8> held: (X86Held.Of: path.root);
+				if held is not 0 and path.base_offset is 0
+					if last is 0
+						call p.At_: path.hops:0 held;
+						return;
+					;;
+					call X86.E: ('mov ' X86.bx ', ' held);
+				;;
+				else
+					p.label is path.root.label;
+					p.offset is path.base_offset;
+					call X86.E: (load (Operand: p));
+				;;
+				while int i: 0; i < last; i++;
+					call X86.E: (load (AtEbx: path.hops:i));
+				;;
+				call p.At_: path.hops:last;
+			;;
+			else
+				throw (Words.Text: n.name) ' has no address';
+			;;
+		;;
+	[end]
+
+	[Member: MemberExpr m; Place p;]
+		ptr<PhiType> t: (Binder.TypeOf: m.target);
+		if not (t.IsObject) and not (t.IsPointer)
+			call Of: m.target p;
+			p.offset is p.offset + m.field.offset;
+			return;
+		;;
+		# where the object (or the struct a pointer points at) is
+		ptr<u8> held: (X86Held.In: m.target);
+		if held is not 0
+			call p.At_: m.field.offset held;
+			return;
+		;;
+		if X86.bits32 and (X86Held.IsSimple: m.target)
+			call X86Values.Simple: m.target 'ebx';
+		;;
+		else
+			call X86Values.Of: m.target;
+			call X86.E: ('mov ' X86.bx ', ' X86.ax);
+		;;
+		call p.At_: m.field.offset;
+	[end]
+
+	# a place that leaves eax alone (X86Held.KeepsEax said so)
+	[KeepingEax: ref Expr e; Place p;]
+		call Of: e p;
+	[end]
+
+	# ebx = what's at ebx, and eax added to it
+	[AddIndexTo: ptr<u8> table: '[ebx]';]
+		call X86.E: ('mov ' X86.bx ', ' X86.q ' ' table);
+		call X86.E: ('add ' X86.bx ', ' X86.ax);
+	[end]
+
+	# the index in eax is less than a text's room, whose bits are at an operand
+	[RoomCheck: ref IndexExpr ix; ptr<u8> room: '';]
+		if unsafe_depth > 0 return;
+		call X86.E: ('mov edx, ' room);
+		call X86.E: 'and edx, 0x3FFFFFFF      ; its room';
+		call IndexCheck: ix.head.start 'jb' 'edx';
+	[end]
+
+	# is it a value that x:i reaches through: its elements are where its value says
+	[IsNamed: ref Expr e; ref VariableSymbol v; : bln]
+		if e is NameExpr n
+			if n.symbol is VariableSymbol own
+				v is own as ref;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	[Element: ref IndexExpr ix; Place p;]
+		ref Expr target_: ix.target;
+		ptr<PhiType> target: (Binder.TypeOf: target_);
+		int size: (X86Held.ElementBytes: target_);
+		i64 constant: 0;
+		bln fixed: (Folding.Evaluate: ix.index addr constant);
+		bln scales: (X86Held.IsScale: size);
+		ref VariableSymbol v;
+		bln named: (IsNamed: target_ v);
+
+		# an element of an array parameter: checked against how many it has, when it runs
+		if named and v.type.open
+			call OfParameter: ix v size p;
+			return;
+		;;
+		# an element of a struct's array without a size: checked against how many it has
+		if (FormArrays.FieldView: target_)
+			call OfFieldView: ix size p;
+			return;
+		;;
+		# the characters of an element of a str array: checked against its room
+		if target_ is IndexExpr inner
+			ref IndexExpr element: inner as ref;
+			if (OfListedText: ix element p) return;
+		;;
+		# the characters of a new str field: checked against its room
+		if (target.IsHeapText)
+			call X86Values.Of: ix.index;
+			call X86.E: 'push eax';
+			call X86Values.Address: target_;
+			call X86.E: ('mov ' X86.bx ', ' X86.ax);
+			call X86.E: 'pop eax';
+			call RoomCheck: ix ('[ebx + ' X86.room_at ']');
+			call AddIndexTo: '[ebx]';
+			call p.At_: 0;
+			return;
+		;;
+		# the characters of the caller's str: checked against its room
+		if named and v.text_ref
+			call X86Values.Of: ix.index;
+			call X86.E: ('mov ' X86.bx ', ' X86.q ' [' (X86.T: v.label) ']   ; where ' (Words.Text: v.name) '\'s text and room are');
+			call RoomCheck: ix ('[ebx + ' X86.room_at ']');
+			call AddIndexTo: '[ebx]';
+			call p.At_: 0;
+			return;
+		;;
+		# the characters of a str that grows: checked against its room, which can change
+		if named and v.grows
+			call X86Values.Of: ix.index;
+			if not ix.proved call RoomCheck: ix ('[' (X86.T: v.label) ' + ' X86.room_at ']');
+			call AddIndexTo: ('[' (X86.T: v.label) ']');
+			call p.At_: 0;
+			return;
+		;;
+
+		# through a pointer, or the characters of a str that isn't a plain variable
+		bln by_value: (target.IsPointer) or (target.IsString) and not named;
+		if X86.bits64 and by_value
+			call ByWholeAddress: ix size fixed constant p;
+			return;
+		;;
+		if (ByPointer: ix size fixed constant p) return;
+		if by_value
+			call X86Values.Of: target_;
+			if fixed
+				call X86.E: ('mov ' X86.bx ', ' X86.ax);
+				call p.At_: (constant as int) * size;
+				return;
+			;;
+			call X86.E: 'push eax';
+			call IndexValue: ix size;
+			call X86.E: 'pop ebx';
+			call AddIndex;
+			call p.At_: 0;
+			return;
+		;;
+
+		# an [atmost N] array: only the elements that are in it, however many fit
+		if target.filled and unsafe_depth is 0
+			call X86Values.Of: ix.index;
+			call X86.E: 'push eax';
+			call FilledCount: target_;
+			call X86.E: 'mov edx, eax';
+			call X86.E: 'pop eax';
+			call IndexCheck: ix.head.start 'jb' 'edx';
+			call Scale: size;
+			call X86.E: ('add ' X86.bx ', ' X86.ax '   ; (the index is checked: at least 0)');
+			call p.At_: 0;
+			return;
+		;;
+
+		call Of: target_ p;
+		if fixed
+			p.offset is p.offset + (constant as int) * size;
+			return;
+		;;
+		# the index in a register variable: [array + i*size], once it's checked
+		ptr<u8> index: (X86Held.In: ix.index);
+		if not p.computed and scales and index is not 0
+			bln proved: (Proved: ix);
+			bln check: ix.checked and unsafe_depth is 0 and not proved;
+			if check
+				str limit: ix.check_limit;
+				call IndexCheck: ix.head.start 'jb' limit index;
+			;;
+			p.computed is true;
+			call p.By: (IndexRegister: index ix.index (check or proved)) size;
+			return;
+		;;
+		if not p.computed
+			call IndexValue: ix size;
+			# (in 64-bit code, a negative one in unsafe code stays before the array)
+			if X86.bits64 call X86.E: 'movsxd rbx, eax';
+			if not X86.bits64 call X86.E: 'mov ebx, eax';
+			p.computed is true;
+			return;
+		;;
+		# (an address reached through a register variable goes into ebx first, which the index is then added to)
+		if p.linear and (p.index is not 0 or not (Strings.Same: p.base 'ebx'))
+			call X86.E: ('lea ebx, ' (Operand: p));
+			call p.At_: 0;
+		;;
+		call X86.E: 'push ebx';
+		call IndexValue: ix size;
+		call X86.E: 'pop ebx';
+		call AddIndex;
+	[end]
+
+	[OfParameter: ref IndexExpr ix; ref VariableSymbol open_; int size: 1; Place p;]
+		bln proved: (Proved: ix);
+		ptr<u8> index: (X86Held.In: ix.index);
+		if (proved or unsafe_depth > 0) and (X86Held.IsScale: size) and index is not 0
+			# known to be in range, with the index in a register: [elements + i*size]
+			call X86.E: ('mov ' X86.bx ', ' X86.q ' [' (X86.T: open_.label) ']');
+			call p.At_: 0;
+			call p.By: (IndexRegister: index ix.index proved) size;
+			return;
+		;;
+		call X86Values.Of: ix.index;
+		if unsafe_depth is 0 and not proved call IndexCheck: ix.head.start 'jb' ('dword [' (X86.T: open_.label) ' + ' X86.view_count ']');
+		call Scale: size;
+		if X86.bits64 and unsafe_depth > 0 call X86.E: 'movsxd rax, eax          ; (unchecked: it may be before the array)';
+		call AddIndexTo: ('[' (X86.T: open_.label) ']');
+		call p.At_: 0;
+	[end]
+
+	[OfFieldView: ref IndexExpr ix; int size: 1; Place p;]
+		# the index in a register variable, and the array kept somewhere reached without eax (a field of self, say): its
+		# elements' address into ebx, and [ebx + i*size]
+		ptr<u8> index: (X86Held.In: ix.index);
+		if X86.bits32 and (X86Held.IsScale: size) and index is not 0 and (X86Held.KeepsEax: ix.target)
+			call KeepingEax: ix.target p;
+			if unsafe_depth is 0 call IndexCheck: ix.head.start 'jb' ('dword ' (Operand: p X86.view_count)) index;
+			call X86.E: ('mov ' X86.bx ', ' X86.q ' ' (Operand: p));
+			call p.At_: 0;
+			call p.By: (IndexRegister: index ix.index (unsafe_depth is 0)) size;
+			return;
+		;;
+		call X86Values.Of: ix.index;
+		call X86.E: 'push eax';
+		call X86Values.ViewAddress: ix.target;
+		call X86.E: ('mov ' X86.dx ', ' X86.ax);
+		call X86.E: 'pop eax';
+		if unsafe_depth is 0 call IndexCheck: ix.head.start 'jb' ('dword [edx + ' X86.view_count ']');
+		call Scale: size;
+		call AddIndexTo: '[edx]';
+		call p.At_: 0;
+	[end]
+
+	# The characters of an element of an array of texts whose elements' rooms are kept: one that grows, or one without a
+	# size (a list, a struct's, a parameter), whose rooms are .max slots on. False for any other. (16-bit code keeps no
+	# rooms.)
+	[OfListedText: ref IndexExpr ix; ref IndexExpr element; Place p; : bln]
+		ref VariableSymbol array;
+		bln named: (IsNamed: element.target array);
+		if named and array.growing_elements
+			call X86Values.Of: ix.index;
+			call X86.E: 'push eax';
+			ref Expr its: element;
+			call X86Values.Address: its;
+			call X86.E: ('mov ' X86.bx ', ' X86.ax);
+			call X86.E: 'pop eax';
+			call RoomCheck: ix ('[ebx + ' (X86.word * (array.Count)) ']');
+			call AddIndexTo: '[ebx]';
+			call p.At_: 0;
+			return true;
+		;;
+		ptr<PhiType> list: (Binder.TypeOf: element.target);
+		if not list.open or not (list.IsTextTable) or not X86.bits32 return false;
+		call X86Values.Of: ix.index;
+		call X86.E: 'push eax';
+		str most: '';
+		if unsafe_depth is 0 and named
+			most is ('dword [' (X86.T: array.label) ' + ' X86.view_max ']');
+		;;
+		elif unsafe_depth is 0
+			most is (X86Values.RoomsOf: element.target);
+		;;
+		ref Expr its: element;
+		call X86Values.Address: its;
+		call X86.E: ('mov ' X86.bx ', ' X86.ax);
+		call X86.E: 'pop eax';
+		if most.len > 0
+			call X86.E: ('mov edx, ' most);
+			call RoomCheck: ix ('[ebx + edx*' X86.word ']');
+		;;
+		call AddIndexTo: '[ebx]';
+		call p.At_: 0;
+	[end: true]
+
+	# 64-bit code: the address in all 64 bits, then the index (a pointer's isn't checked, so a negative one reaches
+	# before it)
+	[ByWholeAddress: ref IndexExpr ix; int size: 1; bln fixed: false; i64 constant: 0; Place p;]
+		ptr<PhiType> target: (Binder.TypeOf: ix.target);
+		ptr<PhiType> counts: (Binder.TypeOf: ix.index);
+		int bytes: (constant as int) * size;
+		ptr<u8> held: (X86Held.In: ix.target);
+		# a pointer in a variable and a constant index: the address straight into rbx, so eax keeps the value being stored
+		# (as X86Held.KeepsEax says)
+		if (X86Held.PointerElement: ix)
+			# (the pointer may be in a register variable, and so may the index: [p + i*size])
+			ptr<u8> from: held;
+			if held is 0
+				from is 'ebx';
+				call X86Values.Simple: ix.target 'ebx';
+			;;
+			if fixed
+				call p.At_: bytes from;
+				return;
+			;;
+			ptr<u8> index: (IndexRegister: (X86Held.In: ix.index) ix.index);
+			call p.At_: 0 from;
+			call p.By: index size;
+			return;
+		;;
+		bln scaled: (target.IsPointer) and not fixed and (X86Held.IsScale: size);
+		# the pointer in a register variable, and an index worked out: one lea
+		if scaled and held is not 0
+			call X86Values.Of: ix.index;
+			call Extend: counts;
+			call X86.E: ('lea rbx, [' held ' + rax*' size ']');
+			call p.At_: 0;
+			return;
+		;;
+		bln simple: (X86Held.IsSimple: ix.target);
+		# a pointer and an index that are each one load: the two, then one lea, with nothing on the stack
+		if scaled and simple and (X86Held.IsSimple: ix.index)
+			call X86Values.Simple: ix.target 'ebx';
+			call X86Values.Simple: ix.index 'eax';
+			if (counts.IsSigned) call X86.E: 'movsxd rax, eax';
+			call X86.E: ('lea rbx, [rbx + rax*' size ']');
+			call p.At_: 0;
+			return;
+		;;
+		# a pointer that's one load, and an index that calls nothing (which could change it): the index first, then the
+		# pointer straight into rbx, and one lea
+		if scaled and simple and not ix.checked and not (X86Held.HasCall: ix.index)
+			call X86Values.Of: ix.index;
+			call Extend: counts;
+			call X86Values.Simple: ix.target 'ebx';
+			call X86.E: ('lea rbx, [rbx + rax*' size ']');
+			call p.At_: 0;
+			return;
+		;;
+		call X86Values.Of: ix.target;
+		if fixed
+			call X86.E: 'mov rbx, rax';
+			call p.At_: bytes;
+			return;
+		;;
+		call X86.E: 'push rax';
+		call IndexValue: ix size;
+		# (an int may be negative, and reaches before the pointer; a u32 never is, so one of 2^31 or more reaches past it)
+		call Extend: counts;
+		call X86.E: 'pop rbx';
+		call X86.E: 'add rbx, rax';
+		call p.At_: 0;
+	[end]
+
+	# rax = the number in eax, with its sign if its type has one
+	[Extend: ptr<PhiType> t: 0;]
+		if (t.IsSigned) call X86.E: 'movsxd rax, eax';
+		if not (t.IsSigned) call X86.E: 'mov eax, eax';
+	[end]
+
+	# 32-bit code: p:i with the index in a register variable (or a constant), or the pointer in one, or each one load
+	[ByPointer: ref IndexExpr ix; int size: 1; bln fixed: false; i64 constant: 0; Place p; : bln]
+		ptr<PhiType> target: (Binder.TypeOf: ix.target);
+		if not (target.IsPointer) return false;
+		int bytes: (constant as int) * size;
+		ptr<u8> held: (X86Held.In: ix.target);
+		if (X86Held.PointerElement: ix)
+			# [p + i*size] as it is, with the pointer loaded into ebx at most
+			ptr<u8> from: held;
+			if held is 0
+				from is 'ebx';
+				call X86Values.Simple: ix.target 'ebx';
+			;;
+			call p.At_: bytes from;
+			if fixed return true;
+			call p.At_: 0 from;
+			call p.By: (X86Held.In: ix.index) size;
+			return true;
+		;;
+		# the same with a pointer that has to be worked out (map:0.keys:place)
+		if X86.bits32 and (X86Held.IndexAsIs: ix)
+			if (X86Held.KeepsEax: ix.target)
+				# a pointer kept in a field or an element is loaded straight into ebx
+				call KeepingEax: ix.target p;
+				call X86.E: ('mov ebx, dword ' (Operand: p));
+			;;
+			else
+				call X86Values.Of: ix.target;
+				call X86.E: ('mov ' X86.bx ', ' X86.ax);
+			;;
+			call p.At_: bytes;
+			if fixed return true;
+			call p.At_: 0;
+			call p.By: (X86Held.In: ix.index) size;
+			return true;
+		;;
+		if fixed or not (X86Held.IsScale: size) return false;
+		# the pointer in a register variable, and an index worked out: one lea
+		if held is not 0
+			call X86Values.Of: ix.index;
+			call X86.E: ('lea ebx, [' held ' + eax*' size ']');
+			call p.At_: 0;
+			return true;
+		;;
+		# a pointer and an index in variables: one scaled lea, nothing on the stack
+		if not (X86Held.IsSimple: ix.target) or not (X86Held.IsSimple: ix.index) return false;
+		call X86Values.Simple: ix.target 'ebx';
+		call X86Values.Simple: ix.index 'eax';
+		if size is 1 call AddIndex;
+		if size is not 1 call X86.E: ('lea ebx, [ebx + eax*' size ']');
+		call p.At_: 0;
+	[end: true]
+
+	# An address is all of rbx in 64-bit code; a 32-bit add would lose its top half. (The index is 32 bits, and in unsafe
+	# code can be negative.)
+	[AddIndex]
+		if X86.bits64 call X86.E: 'movsxd rax, eax';
+		call X86.E: ('add ' X86.bx ', ' X86.ax);
+	[end]
+
+	# eax = index * size, after checking the index when needed
+	[IndexValue: ref IndexExpr ix; int size: 1;]
+		call X86Values.Of: ix.index;
+		if ix.checked and unsafe_depth is 0 and not (Proved: ix)
+			str limit: ix.check_limit;
+			call IndexCheck: ix.head.start 'jb' limit;
+		;;
+		call Scale: size;
+	[end]
+
+	# eax = eax * size, for an element's offset
+	[Scale: int size: 1;]
+		if size is 1 return;
+		if size is 2
+			call X86.E: 'shl eax, 1';
+		;;
+		elif size is 4
+			call X86.E: 'shl eax, 2';
+		;;
+		else
+			call X86.E: ('imul eax, eax, ' size);
+		;;
+	[end]
+
+	# ebx = where an [atmost N] array is (linear), eax = how many elements are in it
+	[FilledCount: ref Expr array;]
+		call X86Values.Address: array;
+		call X86.E: ('mov ' X86.bx ', ' X86.ax);
+		if not X86.bits32 call X86.E: 'push ebx';              # (reaching memory in 16-bit code changes ebx)
+		ptr<PhiType> t: (Binder.TypeOf: array);
+		call X86.E: ('mov eax, dword ' (AtEbx: (t.CountOffset)));
+		if not X86.bits32 call X86.E: 'pop ebx';
+	[end]
+
+	# ---------------------------------------------------------------- errors
+
+	# stops on an index error unless the index (in eax, or a register) passes the unsigned jump against a limit
+	[IndexCheck: int at_: 0; ptr<u8> jump: ''; ptr<u8> limit: ''; ptr<u8> index: 'eax';]
+		call X86.Need: 'phi_index_error';
+		Word ok: (X86.NewLabel: 'inbounds');
+		call X86.E: ('cmp ' index ', ' limit);
+		call X86.E: (jump ' ' (X86.T: ok) '                ; unsigned, so negative indexes fail too');
+		call X86Held.StoreLoopHeld;
+		call StopAt: (X86.LineOf: at_) 'phi_index_error';
+		call X86.Here: ok;
+	[end]
+
+	# a line and this file's name, for the routine that ends the program (or throws) with them
+	[StopAt: int line: 0; ptr<u8> routine_: '';]
+		call X86.E: ('mov eax, ' line '   ; it stops here, so eax is free');
+		Word name: (X86.String: (A64.FileName: X86.file.path));
+		if X86.bits64
+			call X86.Address: 'esi' name;
+		;;
+		elif X86.bits32
+			call X86.E: ('mov esi, ' (X86.T: name) '   ; it stops here, so esi is free');
+		;;
+		else
+			call X86.E: ('mov si, ' (X86.T: name) '   ; it stops here, so esi is free');
+		;;
+		call X86.E: ('jmp ' routine_);
+	[end]
+
+	[TextError]
+		call X86.Need: 'phi_text_error';
+		int line: 0;
+		if X86.last_file is X86.file
+			line is X86.last_line;
+		;;
+		call X86Held.StoreLoopHeld;
+		call StopAt: line 'phi_text_error';
+	[end]
+
+	# After phi_strcpy or a number written as text, with its carry still there: text that didn't fit is an error, unless
+	# it's a throw's own text (which is cut, so that the error is the one thrown) or the boot sector's (which has no room
+	# for the routine).
+	[TextFits]
+		if text_may_cut or X86.unit.kind is UnitKind.BOOT return;
+		Word ok: (X86.NewLabel: 'textfits');
+		call X86.To: 'jnc' ok;
+		call TextError;
+		call X86.Here: ok;
+	[end]
+
+	# the same, for a store with a text that may have moved: eax is 1 if it was cut (the old text is freed by now)
+	[TextFitsAfterFree]
+		if text_may_cut return;
+		Word ok: (X86.NewLabel: 'textfits');
+		call X86.E: 'test eax, eax';
+		call X86.To: 'jz' ok;
+		call TextError;
+		call X86.Here: ok;
+	[end]
+
+	# keeps the carry phi_strcpy left in a stack slot, across the call that frees the old text
+	[KeepCut: int offset: 0;]
+		if text_may_cut return;
+		call X86.E: 'setc al';
+		call X86.E: 'movzx eax, al';
+		call X86.E: ('mov [esp + ' offset '], ' X86.ax '   ; whether it was cut');
+	[end]
+
+	# ---------------------------------------------------------------- indexes known to be in range
+
+	# What a while's counter stays below in its body, when the loop proves it: the test is i < n (or i <= n - 1), n is a
+	# constant or an array parameter's .len, nothing in the body changes i, and i can't be below zero (it's unsigned, or a
+	# signed i starts at zero or more and the step only adds to it). True when it's now in in_range.
+	[EnterLoop: WhileStmt loop; : bln]
+		CounterBelow one;
+		if loop.condition is BinaryExpr cmp
+			if cmp.op is not BinaryOp.LESS and cmp.op is not BinaryOp.LESS_EQUAL return false;
+			if not (FindBelow: loop cmp one) return false;
+			in_range++ one;
+			return true;
+		;;
+	[end: false]
+
+	[LeaveLoop: bln entered: false;]
+		if not entered return;
+		in_range.len is in_range.len - 1;
+	[end]
+
+	[FindBelow: WhileStmt loop; BinaryExpr cmp; CounterBelow one; : bln]
+		ref VariableSymbol i;
+		if not (CalledNothing: cmp.left i) return false;
+		if not i.is_local or not (i.type.IsNumeric) or (i.type.IsPointer) or (X86.Kept: i.type) is not 4 or i.decl.is_volatile return false;
+		while each v in address_taken
+			if v is i return false;
+		;;
+		i64 limit: 0;
+		bln known: (Folding.Evaluate: cmp.right addr limit);
+		ref VariableSymbol array;
+		if not known
+			known is (CountOf: cmp.right addr limit array);
+		;;
+		if not known and (array is empty or cmp.op is not BinaryOp.LESS) return false;
+		if known and cmp.op is BinaryOp.LESS_EQUAL
+			limit++;
+		;;
+		if (Sets: loop.body i) return false;
+		# (an array parameter the body only indexes: adding to it, or passing it on, could change how many it has)
+		if not known and not (OnlyIndexed: loop.body array) return false;
+
+		ptr<PhiType> left: (Binder.TypeOf: cmp.left);
+		ptr<PhiType> right: (Binder.TypeOf: cmp.right);
+		if not (left.IsUnsigned32) and not (right.IsUnsigned32)
+			# a signed counter: from zero or more, only going up
+			if loop.init is empty or loop.step is empty return false;
+			if loop.init.symbol is empty or loop.init.symbol is not i return false;
+			i64 first: 0;
+			if loop.init.values.list.len > 0
+				if not (Folding.Evaluate: loop.init.values.list:0 addr first) or first < 0 return false;
+			;;
+			if not (GoesUp: loop.step i) return false;
+		;;
+		one.counter is i;
+		one.limit is limit;
+		one.open_ is array;
+	[end: true]
+
+	# a variable by its name alone
+	[CalledNothing: ref Expr e; ref VariableSymbol v; : bln]
+		if e is NameExpr n
+			if n.call_ exists or n.symbol is empty return false;
+			if n.symbol is VariableSymbol own
+				v is own as ref;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	[Names: ref Expr e; ref VariableSymbol v; : bln]
+		ref VariableSymbol its;
+		if e is empty or not (CalledNothing: e its) return false;
+	[end: its is v]
+
+	# a .len known when the program is built, or the array parameter whose .len it is
+	[CountOf: ref Expr e; ptr<i64> count: 0; ref VariableSymbol array; : bln]
+		if e is MemberExpr m
+			count:0 is m.count;
+			return m.has_count;
+		;;
+		if e is NameExpr n
+			if n.symbol is LengthSymbol l
+				count:0 is l.count;
+				if l.has_count return true;
+				if l.open_ exists and not l.max
+					array is l.open_;
+				;;
+			;;
+		;;
+	[end: false]
+
+	[Sets: Stmts body; ref VariableSymbol v; : bln]
+		new Nodes all;
+		call all.Body: body;
+		while (all.Next)
+			if all.statement is empty continue;
+			ref Stmt s: all.statement;
+			ref Expr target;
+			when s
+				is AssignStmt a
+					target is a.target;
+				;;
+				is CallStmt c
+					target is c.result_target;
+				;;
+				is AskStmt a
+					target is a.target;
+				;;
+				is StringBuildStmt b
+					target is b.target;
+				;;
+				is VarDecl d
+					if d.symbol exists and d.symbol is v return true;
+				;;
+				else
+				;;
+			;;
+			if (Names: target v) return true;
+		;;
+	[end: false]
+
+	[OnlyIndexed: Stmts body; ref VariableSymbol array; : bln]
+		new Nodes all;
+		call all.Body: body;
+		int named: 0;
+		int indexed: 0;
+		while (all.Next)
+			if all.expression is empty continue;
+			ref VariableSymbol its;
+			if all.expression is IndexExpr ix
+				if (IsNamed: ix.target its) and its is array
+					indexed++;
+				;;
+			;;
+			elif (IsNamed: all.expression its) and its is array
+				named++;
+			;;
+		;;
+	[end: named is indexed]
+
+	# a step that only adds to it
+	[GoesUp: ref Stmt step; ref VariableSymbol i; : bln]
+		if step is AssignStmt a
+			if not (Names: a.target i) return false;
+			if a.value is BinaryExpr b
+				i64 by: 0;
+				return b.op is BinaryOp.ADD and (Names: b.left i) and (Folding.Evaluate: b.right addr by) and by >= 0;
+			;;
+		;;
+	[end: false]
+
+	# true when the element's index is a counter its loop keeps below the array's length
+	[Proved: ref IndexExpr ix; : bln]
+		if ix.proved return true;
+		ref VariableSymbol i;
+		if not (CalledNothing: ix.index i) return false;
+		int k: in_range.len - 1;
+		while k >= 0
+			if in_range:k.counter is not i
+				k--;
+				continue;
+			;;
+			if in_range:k.open_ is empty return ix.checked and in_range:k.limit <= ix.check_limit;
+			ref VariableSymbol same;
+			return (IsNamed: ix.target same) and same is in_range:k.open_;
+		;;
+	[end: false]
+
+	# a method's variables whose address is taken: anything could change them
+	[LookAt: ref MethodSymbol m;]
+		address_taken.len is 0;
+		new Nodes all;
+		call all.Body: m.decl.body;
+		while (all.Next)
+			if all.expression is empty continue;
+			if all.expression is AddrExpr a
+				ref VariableSymbol v;
+				if (IsNamed: a.operand v)
+					address_taken++ v;
+				;;
+			;;
+		;;
+	[end]
+}

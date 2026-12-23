@@ -1,0 +1,575 @@
+# A method as x86 code: where its parameters and variables are in its frame, its body, and what it gives back at its end
+# (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, methods and frames).
+#
+#   ebp + ...   the arguments, the last one nearest (each 4 bytes, or 8 in 64-bit code, pushed by the caller)
+#   ebp + 8     where to copy a str result, for methods that return one
+#   ebp + 4     the return address (2 bytes in 16-bit code)
+#   ebp         the caller's ebp
+#   ebp - ...   the variables, then temporary space for the calls' results
+#
+# A str parameter's argument is the address of the text, which the method copies into a buffer of its own when it starts.
+use words;
+use data.buffer;
+use semantics.declare;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use x86.arrays;
+use x86.calls;
+use x86.floats;
+use x86.held;
+use x86.ir;
+use x86.objects;
+use x86.places;
+use x86.statements;
+use x86.texts;
+use x86.values;
+use x86.write;
+
+# a str parameter, and where its argument is
+struct.TextParameter
+{
+	ref VariableSymbol parameter;
+	int slot;
+}
+
+# an element of a str array in the frame, and its buffer
+struct.TextElement
+{
+	ref VariableSymbol array;
+	int place;
+	Word home;
+}
+
+phi.X86Methods:Library
+{
+	int size: 0;                    # what the variables take
+	int result_slot;
+	TextParameter texts[];
+	TextElement elements[];
+	new Buffer body;
+	new Buffer begin;
+
+	# The most stack one method may use for its variables. A kernel's stacks are small (a program's kernel stack is 8 KB, and
+	# calls nest) and have nothing under them to stop a method that goes past, and a 16-bit program's is smaller. A
+	# program's stack is its own: 64 KB on PHI OS, and the system's on Linux and Windows, with a page under it that can't
+	# be touched, which a big frame reaches a page at a time (FrameSetup), so going past it is ErrorKind.STACK there too.
+	[MaxFrame: : int]
+		if X86.unit.kind is not UnitKind.PROGRAM return X86.PAGE;
+		if X86.host is Host.PHI_OS return 32 * 1024;
+	[end: 1024 * 1024]
+
+	[CheckFrame: ref MethodSymbol m; int bytes_: 0;]
+		if bytes_ <= (MaxFrame) return;
+		str whose: 'a program';
+		if X86.unit.kind is not UnitKind.PROGRAM
+			whose is 'a 16-bit program';
+			if X86.bits32
+				whose is 'a kernel';
+			;;
+		;;
+		elif X86.host is Host.PHI_OS
+			whose is 'a program on PHI OS, whose stack is 64 KB';
+		;;
+		call X86.bag.Error: X86.file m.decl.start m.decl.stop ((X86.T: m.decl.name) ' needs ' bytes_ ' bytes of stack for its variables (at most ' (MaxFrame) ' in ' whose '); declare large buffers in the class, or make them with new');
+	[end]
+
+	# ---------------------------------------------------------------- the frame
+
+	# Room for a variable: each on a multiple of 4, and of its own alignment up to the frame's (rbp is on 8 in 64-bit code, ebp
+	# on 4 in 32-bit), so an 8-byte variable atomic uses is on 8 there.
+	[Reserve: int bytes_: 0; int alignment: 4; : Word]
+		int most: 4;
+		if X86.bits64
+			most is 8;
+		;;
+		int a: alignment;
+		if a < 4
+			a is 4;
+		;;
+		if a > most
+			a is most;
+		;;
+		size is size + ((bytes_ + 3) & ~3);
+		size is (size + a - 1) / a * a;
+	[end: (Words.Of: ('ebp - ' size))]
+
+	[LayOut: ref MethodSymbol m;]
+		size is 0;
+		result_slot is 0;
+		texts.len is 0;
+		elements.len is 0;
+		int slot: 6;
+		if X86.bits32
+			slot is 2 * X86.slot;
+		;;
+		if (m.return_type.IsString)
+			result_slot is slot;
+			slot is slot + X86.slot;
+		;;
+		int i: m.parameters.len;
+		while i > 0
+			i--;
+			ref VariableSymbol p: m.parameters:i;
+			if (p.type.IsString) and not p.text_ref
+				int room: p.capacity;
+				if p.grows
+					room is X86.text_slot;
+				;;
+				p.label is (Reserve: room);
+				TextParameter one;
+				one.parameter is p;
+				one.slot is slot;
+				texts++ one;
+			;;
+			else
+				p.label is (Words.Of: ('ebp + ' slot));
+			;;
+			slot is slot + (X86Calls.ParameterBytes: p.type);
+		;;
+		while each l in m.locals
+			ref VariableSymbol v: l;
+			v.length_home is Word.NONE;
+			if not (v.type.IsTextTable) or v.growing_array
+				v.label is (Reserve: (X86.StorageSize: v) (v.type.Alignment));
+				continue;
+			;;
+			# a table of pointers, one per element, each to a buffer of its own (and then each one's room, when they grow, and a
+			# filled one's count)
+			int each_: X86.word;
+			if v.growing_elements
+				each_ is 2 * X86.word;
+			;;
+			int bytes_: each_ * (v.Count);
+			if v.type.filled
+				bytes_ is bytes_ + 4;
+			;;
+			v.label is (Reserve: bytes_);
+			while int k: 0; k < (v.Count); k++;
+				TextElement one;
+				one.array is v;
+				one.place is k;
+				one.home is (Reserve: v.capacity);
+				elements++ one;
+			;;
+		;;
+	[end]
+
+	[FrameSetup]
+		int all: X86.frame_size;
+		call X86.E: 'push ebp';
+		# in 16-bit code only sp is the stack pointer; the top of esp may hold anything
+		if X86.bits32 call X86.E: 'mov ebp, esp';
+		if not X86.bits32 call X86.E: 'movzx ebp, sp';
+		if all <= X86.PAGE
+			if all > 0 call X86.E: ('sub esp, ' all);
+			return;
+		;;
+		# A frame of more than a page goes down a page at a time, touching each: the page under a stack that stops it running
+		# into other memory is then always the one that's reached, however big the frame, and the stack running out is found
+		# here. (No register is free yet, so how far it has gone is kept in the page just reached.)
+		Word probe: (X86.NewLabel: 'frame');
+		call X86.Here: probe;
+		call X86.E: ('sub esp, ' X86.PAGE);
+		call X86.E: 'mov [esp], ebp';
+		call X86.E: 'sub [esp], esp';
+		call X86.E: ('cmp dword [esp], ' (all - X86.PAGE));
+		call X86.To: 'jbe' probe;
+		call X86.E: ('lea esp, [ebp - ' all ']');
+	[end]
+
+	# variables start at zero each call, as they always have, and texts as they were given
+	[FrameStart]
+		# (a store for each word up to 16 of them: rep stosd takes longer to get going than that many stores take, and it needs
+		# edi, which a caller's variable may be in. 16-bit code, where room matters more, keeps to 4.)
+		int most: 16;
+		if X86.bits32
+			most is 64;
+		;;
+		if size > most
+			call X86.E: ('lea edi, [ebp - ' size ']');
+			call X86.E: ('mov ecx, ' (size / 4));
+			call X86.E: 'xor eax, eax';
+			call X86.E: 'rep stosd';
+		;;
+		else
+			while int k: 4; k <= size; k++ 4;
+				call X86.E: ('mov dword [ebp - ' k '], 0');
+			;;
+		;;
+		# the slots for str results start empty
+		while each slot in X86Calls.result_slots
+			call X86.E: ('mov ' X86.q ' [' (X86.T: slot) '], 0');
+			call X86.E: ('mov dword [' (X86.T: slot) ' + ' X86.room_at '], 0');
+		;;
+		while each e in elements
+			# (each element's address, then each one's room, a word apart in 64-bit code too)
+			str table: (X86.T: e.array.label);
+			call X86.E: ('lea eax, [' (X86.T: e.home) ']');
+			call X86.E: ('mov ' X86.q ' [' table ' + ' (X86.word * e.place) '], ' X86.ax);
+			if e.array.growing_elements call X86.E: ('mov dword [' table ' + ' (X86.word * ((e.array.Count) + e.place)) '], ' e.array.capacity ' | ' X86Texts.IN_DATA);
+		;;
+		while each t in texts
+			ref VariableSymbol p: t.parameter;
+			if p.grows
+				call X86.E: ('mov ' X86.ax ', ' X86.q ' [ebp + ' t.slot ']   ; ' (X86.T: p.name));
+				call X86Texts.StoreIn: p true false false;
+				continue;
+			;;
+			call X86.Need: 'phi_strcpy';
+			call X86.E: ('mov ' X86.si ', ' X86.q ' [ebp + ' t.slot ']   ; ' (X86.T: p.name));
+			call X86.E: ('lea edi, [' (X86.T: p.label) ']');
+			call X86.E: ('mov ecx, ' p.capacity);
+			call X86.E: 'call phi_strcpy';
+			call X86Places.TextFits;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- a method
+
+	[Method: ref MethodSymbol m;]
+		X86.file is (Declaring.FileOf: m.decl);
+		call X86.Line: '';
+		# the class and file are what phi profile reports a method by
+		str kind: 'method';
+		if m.is_hook
+			kind is 'event';
+		;;
+		elif m.is_interrupt_handler
+			kind is 'interrupt handler';
+		;;
+		call X86.Comment: (kind ' ' (X86.T: m.name) ' (' (X86.FilePath: X86.file) ')');
+		call X86.Here: m.label;
+		# a program on Linux or Windows starts a thread here (PHI OS's OS_ThreadStart does the same): from now on locked takes its
+		# lock with xchg (X86Statements.Locked)
+		if X86.unit.kind is UnitKind.PROGRAM and (Strings.Same: (X86.T: m.name) 'HostThreads.ThreadStart')
+			call X86.Need: 'phi_threads_many';
+			call X86.E: ('mov dword [' X86.rel 'phi_threads_many], 1   ; a second thread is coming');
+		;;
+		# (the stack running out stops a method before its first line, setting up its variables)
+		call X86.MarkLine: (X86.LineOf: m.decl.start);
+
+		# a method the intermediate form takes is written from it
+		if (X86Ir.Method: m) return;
+		call Generated: m;
+	[end]
+
+	[Generated: ref MethodSymbol m;]
+		if m.is_interrupt_handler call Interrupted;
+
+		# the variables used most go in registers
+		X86Calls.current is m;
+		X86.in_method is true;
+		X86Held.result_type is m.return_type;
+		X86Held.held.len is 0;
+		X86Held.chosen.len is 0;
+		call X86Places.LookAt: m;
+		if X86.bits32 and not X86.debug_info call X86Held.Method: m;
+		call LayOut: m;
+		# (a pointer, in 64-bit code, is in all of its register)
+		while int k: 0; k < X86Held.chosen.len; k++;
+			ref VariableSymbol v: X86Held.chosen:k;
+			call X86Held.Hold: v k;
+		;;
+		bln keeps: X86Held.held.len > 0;
+		X86Calls.result_slots.len is 0;
+		X86.frame_size is size;
+		X86Calls.return_label is (X86.NewLabel: 'return');
+		X86Calls.return_used is false;
+
+		# the body first: the temporary space it needs decides the frame's size
+		int from: X86.code.bytes.len;
+		call X86Held.SetLive: keeps;
+		call X86Statements.All: m.decl.body;
+		if m.decl.result exists
+			call X86.Source: (m.decl.result.Head).start;
+			bln was: false;
+			if not (m.return_type.IsNumeric) or not (X86Held.Value: m.decl.result)
+				was is (X86Held.Open);
+			;;
+			call X86Statements.Result: m.decl.result;
+			call X86Held.Close: was;
+		;;
+		if X86Calls.return_used call X86.Here: X86Calls.return_label;       # return jumps here with the result in eax
+
+		# what's left only tidies up, and may use any register: the variables are done with
+		if keeps
+			call X86Held.SetLive: false;
+			call X86Held.MarkFence: true;
+		;;
+
+		# a method that has things to give back at its end, in a program that catches errors, is on the list a throw looks at while
+		# it runs (X86Statements.IfThrows): off it now
+		Word unwind: Word.NONE;
+		if X86.catches and not m.is_interrupt_handler and (NeedsTidyUp: m)
+			unwind is (X86.Temp: (3 * X86.slot));
+			call X86.E: ('mov ' X86.cx ', ' X86.q ' [' (X86.T: unwind) ']');
+			call X86.Block: ('mov ' X86.q ' [') 'UNWIND' ('], ' X86.cx '     ; done: off the list a throw looks at');
+		;;
+		if (m.return_type.IsString) call TextResult: m;
+		call TidyUp: m;
+
+		bln framed: X86.frame_size > 0 or m.parameters.len > 0 or (m.return_type.IsString) or X86.debug_info;
+		str name: (X86.T: m.name);
+		if keeps or X86Held.held_in_loop call X86Held.Check: name from (not keeps);
+		X86Held.held_in_loop is false;
+		call Aside: from body;
+
+		if framed call FrameStart;
+		if unwind is not Word.NONE
+			# on the list a throw looks at: the record before, what gives back this method's things, and this frame
+			str record: (X86.T: unwind);
+			call X86.Block: ('mov ' X86.ax ', ' X86.q ' [') 'UNWIND' ']';
+			call X86.E: ('mov ' X86.q ' [' record '], ' X86.ax);
+			call X86.Address: 'eax' (Words.Of: ((X86.T: m.label) '_unwind'));
+			call X86.E: ('mov ' X86.q ' [' record ' + ' X86.slot '], ' X86.ax);
+			call X86.E: ('mov ' X86.q ' [' record ' + ' (2 * X86.slot) '], ebp');
+			call X86.Address: 'eax' unwind;
+			call X86.Block: ('mov ' X86.q ' [') 'UNWIND' ('], ' X86.ax);
+		;;
+		call Aside: from begin;
+
+		# Callers keep variables in esi and edi, so a method that changes them (itself, or through anything but a method) saves
+		# them first, just below its frame, and gives them back at the end (an interrupt handler has saved every register
+		# already). One a variable of this method is kept in is changed at the very start, where the variable is loaded or
+		# zeroed, whether or not anything after names it.
+		int saved: 0;
+		if X86.bits32 and not m.is_interrupt_handler
+			saved is (X86Held.Changes: begin) | (X86Held.Changes: body);
+			while int k: 0; k < X86Held.held.len; k++;
+				saved is saved | (1 << k);
+			;;
+		;;
+		if framed call FrameSetup;
+		while int k: 0; k < (X86Held.Registers); k++;
+			if (saved & (1 << k)) is not 0 call X86.E: ('push ' (X86Held.RegisterAt: k true) '                ; the caller\'s');
+		;;
+		call X86.code.AddAll: begin.bytes;
+		while int k: 0; k < X86Held.held.len; k++;
+			ref VariableSymbol v: X86Held.held:k.variable;
+			if v.is_parameter
+				call X86Held.LoadOne: k;
+				continue;
+			;;
+			str register: (X86.T: X86Held.held:k.register);
+			call X86.E: ('xor ' register ', ' register '   ; ' (X86.T: v.name));
+		;;
+		call X86.code.AddAll: body.bytes;
+		call GiveBack: saved framed;
+		X86Held.held.len is 0;
+		call CheckFrame: m X86.frame_size;
+		X86Calls.current is empty;
+		X86.in_method is false;
+
+		if not m.is_interrupt_handler
+			call X86.E: 'ret';
+		;;
+		else
+			if X86.catches
+				call X86.E: ('pop dword [' (CatchTop) ']');
+				if X86.unit.kind is UnitKind.KERNEL call X86.E: 'pop fs';
+			;;
+			if not X86.bits32
+				call X86.E: 'pop fs';
+				call X86.E: 'pop es';
+				call X86.E: 'pop ds';
+			;;
+			call X86.E: 'popad';
+			if X86.bits32 call X86.E: 'iretd';
+			if not X86.bits32 call X86.E: 'iret';
+		;;
+		if unwind is Word.NONE return;
+
+		# what a throw on its way past calls with ebp at this method's frame: the same tidying up
+		call X86.Line: '';
+		call X86.Label: ((X86.T: m.label) '_unwind');
+		X86Calls.current is m;
+		X86.in_method is true;
+		call TidyUp: m;
+		X86Calls.current is empty;
+		X86.in_method is false;
+		call X86.E: 'ret';
+	[end]
+
+	# the code from a place on, taken out and kept
+	[Aside: int from: 0; Buffer into_;]
+		call into_.Clear;
+		ptr<u8> text: (X86.code.Text);
+		call into_.AddBytes: (text + from) (X86.code.bytes.len - from);
+		X86.code.bytes.len is from;
+	[end]
+
+	# the registers it saved, and the frame
+	[GiveBack: int saved: 0; bln framed: false;]
+		int count: (X86Held.Registers);
+		if framed
+			int place: X86.frame_size;
+			while int k: 0; k < count; k++;
+				if (saved & (1 << k)) is 0 continue;
+				place is place + X86.slot;
+				call X86.E: ('mov ' (X86Held.RegisterAt: k true) ', [ebp - ' place ']');
+			;;
+			call X86.E: 'mov esp, ebp';
+			call X86.E: 'pop ebp';
+			return;
+		;;
+		while int k: count - 1; k >= 0; k--;
+			if (saved & (1 << k)) is not 0 call X86.E: ('pop ' (X86Held.RegisterAt: k true));
+		;;
+	[end]
+
+	# this core's catch, as an interrupt handler puts it aside
+	[CatchTop: : str]
+	[end: (X86.segment ':' (X86.BlockField: 'CATCH'))]
+
+	# an interrupt handler's start: the interrupted code must find every register as it left it
+	[Interrupted]
+		call X86.E: 'pushad';
+		if not X86.bits32
+			call X86.E: 'push ds';
+			call X86.E: 'push es';
+			call X86.E: 'push fs';
+			call X86.E: 'xor ax, ax';
+			call X86.E: 'mov ds, ax';
+			call X86.E: 'mov es, ax';
+		;;
+		call X86.E: 'cld';
+		if not X86.catches return;
+		# (a kernel's catches are this core's, through fs, which may be a program's now)
+		if X86.unit.kind is UnitKind.KERNEL
+			call X86.Need: 'phi_load_core_fs';
+			call X86.E: 'push fs';
+			call X86.E: 'call phi_load_core_fs';
+		;;
+		# a throw in here mustn't jump into the code it interrupted: none is caught
+		call X86.E: ('push dword [' (CatchTop) ']');
+		call X86.E: ('mov dword [' (CatchTop) '], 0');
+	[end]
+
+	# the text in eax copied to where the caller wants it, before this frame goes away
+	[TextResult: ref MethodSymbol m;]
+		if not X86.grow_results
+			call X86.Need: 'phi_strcpy';
+			call X86.E: ('mov ' X86.si ', ' X86.ax);
+			call X86.E: ('mov ' X86.di ', [ebp + ' result_slot ']');
+			call X86.E: ('mov ecx, ' m.result_capacity);
+			call X86.E: 'call phi_strcpy';
+			call X86Places.TextFits;
+			call X86.E: ('mov ' X86.ax ', [ebp + ' result_slot ']');
+			return;
+		;;
+		# (into the caller's slot, which grows to fit)
+		call X86.Need: 'phi_strlen';
+		call X86.Need: 'phi_strcpy';
+		call X86.E: 'push eax                ; the result';
+		call X86.E: ('mov ' X86.si ', ' X86.ax);
+		call X86.E: 'call phi_strlen';
+		call X86.E: 'lea ecx, [eax + 1]';
+		call X86.E: ('mov ' X86.di ', ' X86.q ' [ebp + ' result_slot ']');
+		call X86Texts.Room;
+		call X86.E: 'push edx';
+		call X86.E: ('mov ' X86.si ', [esp + ' X86.slot ']');
+		call X86.E: 'call phi_strcpy';
+		call X86Places.KeepCut: X86.slot;
+		call X86Texts.FreeOld;
+		call X86.E: 'pop eax';
+		call X86Places.TextFitsAfterFree;
+		Word text: (X86.NewLabel: 'result');
+		call X86.E: ('mov ' X86.ax ', ' X86.q ' [ebp + ' result_slot ']');
+		call X86.E: ('mov ' X86.ax ', ' X86.q ' [eax]');
+		call X86Values.OrEmpty: 'eax' text;
+	[end]
+
+	# ---------------------------------------------------------------- what it gives back at its end
+
+	# whether a method gives something back at its end: texts that grow, or objects
+	[NeedsTidyUp: ref MethodSymbol m; : bln]
+		if X86Calls.result_slots.len > 0 return true;
+		while each p in m.parameters
+			if p.grows return true;
+		;;
+		while each v in m.locals
+			if v.grows or v.growing_elements or v.growing_array or v.ownership is Ownership.OWNED return true;
+		;;
+	[end: false]
+
+	# a text's (or a slot's) room on the heap given back
+	[FreeText: ptr<u8> where: ''; ptr<u8> what: '';]
+		call X86.E: ('push dword [' where ']   ; ' what);
+		call X86.E: ('call ' (X86.HeapMethod: 'Heap.Free'));
+		call X86.E: ('add esp, ' X86.slot);
+	[end]
+
+	# The end of a method: its strs that grow give their text back, and its new objects go away with it (one it returns was
+	# handed over already). The result in eax (or edx:eax) stays. Uses only the method's frame, so a throw can run it too.
+	[TidyUp: ref MethodSymbol m;]
+		bln wide: (m.return_type.IsWide);
+		bln owned: false;
+		bln texts_: X86Calls.result_slots.len > 0;
+		while each p in m.parameters
+			if p.grows
+				texts_ is true;
+			;;
+		;;
+		while each v in m.locals
+			if v.ownership is Ownership.OWNED
+				owned is true;
+			;;
+			if v.grows or v.growing_elements or v.growing_array
+				texts_ is true;
+			;;
+		;;
+		# the objects first: an array of them that grows is freed element by element, which reads the array's storage, so that
+		# storage must still be there (it goes below)
+		if owned
+			if wide call X86.E: 'push edx';
+			call X86.E: 'push eax                ; the result';
+			while each l in m.locals
+				if l.ownership is not Ownership.OWNED continue;
+				ref VariableSymbol v: l;
+				if (v.type.IsObjectArray)
+					ref Expr name: (X86Values.NameOf: v);
+					call X86Arrays.FreeElements: name 0;
+					continue;
+				;;
+				call X86.E: ('mov ' X86.ax ', ' X86.q ' [' (X86.T: v.label) ']   ; ' (X86.T: v.name));
+				call X86Objects.Call: 'free' v.type.struct_;
+			;;
+			call X86.E: 'pop eax';
+			if wide call X86.E: 'pop edx';
+		;;
+		if not texts_ return;
+		if wide call X86.E: 'push edx';
+		call X86.E: 'push eax                ; the result';
+		while each p in m.parameters
+			if p.grows call FreeText: (X86.T: p.label) ((X86.T: p.name) '\'s text');
+		;;
+		while each v in m.locals
+			if v.grows call FreeText: (X86.T: v.label) ((X86.T: v.name) '\'s text');
+		;;
+		while each slot in X86Calls.result_slots
+			call FreeText: (X86.T: slot) 'a str result it was given';
+		;;
+		while each l in m.locals
+			if not l.growing_array continue;
+			ref VariableSymbol v: l;
+			call X86Arrays.Free: v;
+		;;
+		while each v in m.locals
+			if not v.growing_elements continue;
+			int count: (v.Count);
+			str label: (X86.T: v.label);
+			while int i: 0; i < count; i++;
+				# an element that moved to the heap (one still in its own buffer stays)
+				Word kept: (X86.NewLabel: 'own');
+				call X86.E: ('test dword [' label ' + ' (X86.word * (count + i)) '], ' X86Texts.IN_DATA);
+				call X86.To: 'jnz' kept;
+				call FreeText: (label ' + ' (X86.word * i)) ((X86.T: v.name) ':' i);
+				call X86.Here: kept;
+			;;
+		;;
+		call X86.E: 'pop eax';
+		if wide call X86.E: 'pop edx';
+	[end]
+}

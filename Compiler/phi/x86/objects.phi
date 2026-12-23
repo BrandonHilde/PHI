@@ -1,0 +1,901 @@
+# Objects (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, objects, interfaces and their routines).
+#
+# An object variable or field holds the address of the struct's memory (0 = empty). Each object has one owner, so `is` copies
+# values, `takes` hands memory over, and an owner frees what it owns. The work is done by routines made for each struct:
+#
+#   phi_free_S    eax = object or 0         frees it and everything it owns
+#   phi_clone_S   eax = object or 0         eax = a new copy (or 0)
+#   phi_assign_S  eax = into, edx = from    copies the values, keeping into's memory
+#   phi_set_S     eax = slot, edx = from    copies into the slot's object (a new copy if empty)
+#   phi_renew_S   eax = slot                a zeroed object in the slot (old one emptied)
+#   phi_equal_S   eax = a, edx = b          eax = 1 when the values match
+#
+# Like library routines, they may change any register but ebp. A chain through a field of the struct's own type (a list's
+# next) is followed with a loop, not recursion, so a long list can't use up the stack.
+use words;
+use semantics.convert;
+use semantics.state;
+use semantics.structs;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use x86.arrays;
+use x86.calls;
+use x86.places;
+use x86.statements;
+use x86.values;
+use x86.write;
+use user.strings;
+
+struct.StructRoutine
+{
+	Word kind;
+	ref StructSymbol of;
+	Word label;
+}
+
+phi.X86Objects:Library
+{
+	StructRoutine routines[];       # what's been asked for, in the order it was
+	new ByWord places;              # and each one's place, by its label
+	ref StructSymbol tables[];      # the structs with interfaces whose objects were made, so their type tables go in the data
+	ref StructSymbol slots[];       # the interfaces whose methods this code calls, each with a slot label
+	bln used;                       # there are objects (or arrays that grow): the source line is kept for the message if the heap runs out
+
+	[Start]
+		routines.len is 0;
+		call places.Clear;
+		tables.len is 0;
+		slots.len is 0;
+		used is false;
+	[end]
+
+	[NameOf: ref StructSymbol s; : ptr<u8>]
+		if s is Structs.text return '_text';
+	[end: (Words.Text: (Naming.Label: s.name))]
+
+	[Routine: ptr<u8> kind: ''; ref StructSymbol s; : ptr<u8>]
+		used is true;
+		Word label: (Words.Of: ('phi_' kind '_' (NameOf: s)));
+		if (places.Get: label) is 0
+			StructRoutine one;
+			one.kind is (Words.Of: kind);
+			one.of is s;
+			one.label is label;
+			routines++ one;
+			call places.Set: label routines.len;
+		;;
+	[end: (Words.Text: label)]
+
+	[Call: ptr<u8> kind: ''; ref StructSymbol s;]
+		ptr<u8> label: (Routine: kind s);
+		call X86.E: ('call ' label);
+	[end]
+
+	# remembers the source line, for the message if the heap runs out
+	[Line: int start: 0;]
+		used is true;
+		call X86.E: ('mov dword [phi_object_line], ' (X86.LineOf: start));
+	[end]
+
+	# ---------------------------------------------------------------- interfaces
+
+	# where a struct's type table is: its objects have its address just before them
+	[TypeTable: ref StructSymbol s; : str]
+		str label: ('phi_type_' (NameOf: s));
+		while each one in tables
+			if one is s return label;
+		;;
+		tables++ s;
+		# (there's one table of each in a program, which the final build writes)
+		if Binder.for_library return label;
+		ptr<u8> asked: (Routine: 'free' s);
+		asked is (Routine: 'clone' s);
+		asked is (Routine: 'equal' s);
+	[end: label]
+
+	# Where an interface's methods start in a type table, as a label: only the whole program knows every interface, so it's
+	# a name in the code, which a library's can be compiled with.
+	[InterfaceSlot: ref StructSymbol of; : str]
+		bln met: false;
+		while each one in slots
+			if one is of
+				met is true;
+			;;
+		;;
+		if not met
+			slots++ of;
+		;;
+	[end: ('phi_slot_' (NameOf: of))]
+
+	# A struct's type table: its free, clone and equal routines, then for each interface it has, at that interface's place,
+	# its methods (0 where it has another interface's place).
+	[Tables: Buffer to;]
+		while each s in tables
+			int count: 0;
+			while each its in s.interfaces
+				if its.table_start + its.decl.methods.len > count
+					count is its.table_start + its.decl.methods.len;
+				;;
+			;;
+			Word methods[];
+			while int k: 0; k < count; k++;
+				methods++ (Words.Of: '0');
+			;;
+			while each its in s.interfaces
+				while int k: 0; k < its.decl.methods.len; k++;
+					Word label: (MethodOf: s its.decl.methods:k.name);
+					if label is not Word.NONE
+						methods:(its.table_start + k) is label;
+					;;
+				;;
+			;;
+			ptr<u8> name: (NameOf: s);
+			call to.Add: ('phi_type_' name ': dd phi_free_' name ', phi_clone_' name ', phi_equal_' name);
+			while int k: 0; k < methods.len; k++;
+				call to.Add: (', ' (Words.Text: methods:k));
+			;;
+			call to.AddByte: '\n';
+		;;
+	[end]
+
+	[MethodOf: ref StructSymbol s; Word name: Word.NONE; : Word]
+		while each m in X86.unit.methods
+			if m.decl.name is not name or m.decl.owner.for_struct is empty continue;
+			if m.decl.owner.for_struct.symbol is s return m.label;
+		;;
+	[end: Word.NONE]
+
+	# The routines for an interface's objects, called as any object's are: each goes to the routine of whichever struct the
+	# object is, from its type table. A slot that gets another one frees what it had (it may be another struct), and a new
+	# one starts empty.
+	[InterfaceBody: ptr<u8> kind: ''; ref StructSymbol of;]
+		if (Strings.Same: kind 'free') or (Strings.Same: kind 'clone')
+			# (a type table's entries are 4 bytes in 64-bit code too: the program is below 4 GB, so each is read into a
+			# register, then jumped to)
+			int entry: 0;
+			if (Strings.Same: kind 'clone')
+				entry is 4;
+			;;
+			call Test: 'eax';
+			call X86.E: 'jz .done                ; nothing to free or copy';
+			call X86.E: 'mov edx, [eax - 4]';
+			if X86.bits64
+				call X86.E: ('mov edx, [rdx + ' entry ']');
+				call X86.E: 'jmp rdx';
+			;;
+			else
+				call X86.E: ('jmp [edx + ' entry ']');
+			;;
+			call X86.Label: '.done';
+			call X86.E: 'ret';
+		;;
+		elif (Strings.Same: kind 'equal')
+			call X86.E: ('cmp ' X86.ax ', ' X86.dx);
+			call X86.E: 'je .same                ; the same object (or both empty)';
+			call Test: 'eax';
+			call X86.E: 'jz .different';
+			call Test: 'edx';
+			call X86.E: 'jz .different';
+			call X86.E: 'mov ecx, [eax - 4]';
+			call X86.E: 'cmp ecx, [edx - 4]';
+			call X86.E: 'jne .different          ; different structs';
+			if X86.bits64
+				call X86.E: 'mov ecx, [rcx + 8]';
+				call X86.E: 'jmp rcx';
+			;;
+			else
+				call X86.E: 'jmp [ecx + 8]';
+			;;
+			call X86.Label: '.same';
+			call X86.E: 'mov eax, 1';
+			call X86.E: 'ret';
+			call X86.Label: '.different';
+			call X86.E: 'xor eax, eax';
+			call X86.E: 'ret';
+		;;
+		elif (Strings.Same: kind 'set')
+			# a copy of the source (made first: it may be inside what the slot had)
+			call X86.E: 'push eax                ; the slot';
+			call X86.E: ('mov ' X86.ax ', ' X86.dx);
+			call Call: 'clone' of;
+			call X86.E: 'pop edx';
+			call X86.E: ('xchg ' X86.ax ', ' X86.q ' [edx]         ; what it had, freed');
+			call X86.E: ('jmp ' (Routine: 'free' of));
+		;;
+		elif (Strings.Same: kind 'renew')
+			call X86.E: ('mov ' X86.dx ', ' X86.ax);
+			call X86.E: ('mov ' X86.ax ', ' X86.q ' [edx]');
+			call X86.E: ('mov ' X86.q ' [edx], 0       ; a new one starts empty');
+			call X86.E: ('jmp ' (Routine: 'free' of));
+		;;
+		else
+			# assign: the binder only lets a slot that owns its object get another one
+			call X86.E: 'ret';
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- statements
+
+	# eax = where an object's values are: what an object holds, or a struct's own place
+	[Address: ref Expr e;]
+		if ((Binder.TypeOf: e).IsObject)
+			call X86Values.Of: e;
+		;;
+		else
+			call X86Values.Address: e;
+		;;
+	[end]
+
+	# new T x;
+	[Declare: VarDecl d; ref VariableSymbol v;]
+		ref Expr known;
+		if d.narrows exists
+			# the object an interface value holds, which an if or when found to be this struct
+			known is d.narrows;
+		;;
+		elif d.at_address exists
+			# a view of memory that's already there
+			known is d.at_address;
+		;;
+		if known exists
+			call X86Values.Of: known;
+			ref Expr name: (X86Values.NameOf: v);
+			call X86Values.StoreEax: name;
+			return;
+		;;
+		if d.source exists
+			call Assign: d.source;
+			return;
+		;;
+		# a zeroed object (the first time; after that the old one is emptied and reused), then its fields from the values, in
+		# order
+		call Line: d.head.start;
+		call X86.Address: 'eax' v.label;
+		call Call: 'renew' v.type.struct_;
+		call X86Statements.All: d.field_values;
+	[end]
+
+	[Assign: ref ObjectAssignStmt o;]
+		if o.kind is ObjectAssignKind.CLEAR
+			call X86Values.Address: o.target;
+			call X86.E: ('mov ' X86.dx ', ' X86.ax);
+			call X86.E: ('mov ' X86.ax ', ' X86.q ' [edx]');
+			call X86.E: ('mov ' X86.q ' [edx], 0       ; empty');
+			call Call: 'free' o.of;
+			return;
+		;;
+		call Line: o.head.start;
+		if o.kind is ObjectAssignKind.MOVE
+			call X86Values.Of: o.value;             # the call's new object
+			call X86.E: 'push eax';
+			call TakeOver: o.target o.of;
+			return;
+		;;
+		call Address: o.value;
+		call X86.E: 'push eax';
+		if o.target_owned
+			call X86Values.Address: o.target;
+			call X86.E: 'pop edx';
+			call Call: 'set' o.of;
+		;;
+		else
+			call Address: o.target;
+			call X86.E: 'pop edx';
+			call Call: 'assign' o.of;
+		;;
+	[end]
+
+	# A new object (on the stack) goes to the target: an owner takes it and frees what it had; anything else gets a copy of
+	# its values, and the new object is freed.
+	[TakeOver: ref Expr target; ref StructSymbol s;]
+		if (Converting.IsOwnedPlace: target)
+			call X86Values.Address: target;
+			call X86.E: 'pop ecx';
+			call X86.E: ('mov ' X86.dx ', ' X86.q ' [eax]          ; what it had');
+			call X86.E: ('mov ' X86.q ' [eax], ' X86.cx);
+			call X86.E: ('mov ' X86.ax ', ' X86.dx);
+			call Call: 'free' s;
+			return;
+		;;
+		call Address: target;
+		call X86.E: ('mov ' X86.dx ', ' X86.q ' [esp]');
+		call Call: 'assign' s;
+		call X86.E: 'pop eax';
+		call Call: 'free' s;
+	[end]
+
+	[Takes: TakesStmt t;]
+		call X86Values.Address: t.source;
+		call X86.E: 'push eax';
+		if X86.bits32 and t.inside exists
+			# nodes:a.left takes nodes:b; when a is b, it would own itself
+			Word apart: (X86.NewLabel: 'apart');
+			call X86Values.Address: t.inside;
+			call X86.E: ('cmp ' X86.ax ', ' X86.q ' [esp]');
+			call X86.To: 'jne' apart;
+			call X86Calls.Stop: 'an object can\'t take the object it\'s inside of (it would own itself)' t.head.start X86Calls.HIERARCHY;
+			call X86.Here: apart;
+		;;
+		call X86Values.Address: t.target;
+		call X86.E: 'pop edx';
+		call X86.E: ('mov ' X86.cx ', ' X86.q ' [edx]          ; the object handed over');
+		call X86.E: ('mov ' X86.q ' [edx], 0       ; leaves the source empty');
+		call X86.E: ('mov ' X86.bx ', ' X86.q ' [eax]          ; what the target had');
+		call X86.E: ('mov ' X86.q ' [eax], ' X86.cx);
+		Word kept: (X86.NewLabel: 'taken');
+		# (an empty target, as a list's next one usually is, has nothing to free: no call)
+		call Test: 'ebx';
+		call X86.To: 'jz' kept;
+		call X86.E: ('cmp ' X86.bx ', ' X86.cx);
+		call X86.To: 'je' kept;
+		call X86.E: ('mov ' X86.ax ', ' X86.bx);
+		call Call: 'free' t.of;
+		call X86.Here: kept;
+	[end]
+
+	# The object a method returns, in eax: one of its own new variables is handed over (and so not freed when the method
+	# ends), a call's new object passes straight through, and anything else is copied, so the caller always gets one of its
+	# own.
+	[Result: ref Expr e;]
+		ref VariableSymbol v;
+		if (X86Places.IsNamed: e v) and v.ownership is Ownership.OWNED and v.is_local and not v.is_parameter
+			call X86Values.Of: e;
+			Place p;
+			call p.Set;
+			p.label is v.label;
+			call X86.E: ('mov ' X86.q ' ' (X86Places.Operand: p) ', 0   ; handed to the caller');
+			return;
+		;;
+		if (Converting.IsObjectCall: e)
+			call X86Values.Of: e;
+			return;
+		;;
+		call Line: (e.Head).start;
+		call Address: e;
+		call Call: 'clone' X86Calls.current.return_type.struct_;
+	[end]
+
+	# ---------------------------------------------------------------- the routines
+
+	# test eax, eax (or rax)
+	[Test: ptr<u8> register: '';]
+		ptr<u8> whole: (X86.R: register);
+		call X86.E: ('test ' whole ', ' whole);
+	[end]
+
+	# In a routine's frame (push ebp; mov ebp, esp), the i-th value it pushed: [ebp - 4 * i], or a qword at [ebp - 8 * i] in
+	# 64-bit code.
+	[Pushed: int i: 1; : str]
+	[end: (X86.q ' [ebp - ' (X86.slot * i) ']')]
+
+	# calls the heap's own Alloc or Free with what's just been pushed
+	[HeapCall: ptr<u8> name: '';]
+		call X86.E: ('call ' (X86.HeapMethod: name));
+		call X86.E: ('add esp, ' X86.slot);
+	[end]
+
+	[Enter]
+		call X86.E: 'push ebp';
+		call X86.E: 'mov ebp, esp';
+	[end]
+
+	[Leave]
+		call X86.E: 'mov esp, ebp';
+		call X86.E: 'pop ebp';
+	[end]
+
+	[LeaveReturn]
+		call Leave;
+		call X86.E: 'ret';
+	[end]
+
+	# register = what's in memory, as wide as an address; and memory = register
+	[Get: ptr<u8> register: ''; ptr<u8> from: '';]
+		call X86.E: ('mov ' (X86.R: register) ', ' from);
+	[end]
+
+	[Put: ptr<u8> to: ''; ptr<u8> register: '';]
+		call X86.E: ('mov ' to ', ' (X86.R: register));
+	[end]
+
+	# an address in memory, bytes after what a register holds
+	[At_: ptr<u8> register: ''; int bytes: 0; : str]
+	[end: (X86.q ' [' register ' + ' bytes ']')]
+
+	# every routine the code asked for, and those they ask for, until there are no more
+	[Write]
+		int arrays: 0;
+		int objects: 0;
+		while true
+			if arrays < X86Arrays.routines.len
+				call X86Arrays.WriteRoutine: arrays;
+				arrays++;
+				continue;
+			;;
+			if objects is routines.len return;
+			ptr<u8> kind: (Words.Text: routines:objects.kind);
+			ref StructSymbol of: routines:objects.of;
+			Word label: routines:objects.label;
+			objects++;
+			call X86.Line: '';
+			ptr<u8> name: '_text';
+			if of is not Structs.text
+				name is (Words.Text: of.name);
+			;;
+			call X86.Comment: (kind ' for ' name ' objects');
+			call X86.Here: label;
+			if of is Structs.text
+				call TextBody: kind;
+			;;
+			elif of.is_interface
+				call InterfaceBody: kind of;
+			;;
+			elif (Strings.Same: kind 'free')
+				call FreeBody: of;
+			;;
+			elif (Strings.Same: kind 'clone')
+				call CloneBody: of;
+			;;
+			elif (Strings.Same: kind 'assign')
+				call AssignBody: of;
+			;;
+			elif (Strings.Same: kind 'set')
+				call SetBody: of;
+			;;
+			elif (Strings.Same: kind 'renew')
+				call RenewBody: of;
+			;;
+			elif (Strings.Same: kind 'make')
+				call MakeBody: of;
+			;;
+			else
+				call EqualBody: of;
+			;;
+		;;
+	[end]
+
+	# The bytes before an object, in the block the heap gave it: none, or for a struct with interfaces its type table's
+	# word, which is just before the object. In 64-bit code that's 8, the word after 4 unused, so the object starts on 8 as
+	# the block does and its fields are aligned.
+	[Header: ref StructSymbol s; : int]
+		if not (s.Typed) return 0;
+		if X86.bits64 return 8;
+	[end: 4]
+
+	# eax = size bytes of zeroed memory from the heap; stops the program if there's none
+	[Alloc: ref StructSymbol s;]
+		call X86.Need: 'phi_out_of_memory';
+		int header: (Header: s);
+		call X86.E: ('push dword ' (s.size + header));
+		call HeapCall: 'Heap.Alloc';
+		call Test: 'eax';
+		call X86.E: 'jz phi_out_of_memory';
+		if (s.Typed)
+			call X86.E: ('mov dword [eax + ' (header - 4) '], ' (TypeTable: s) '   ; what it is, for an interface that holds it');
+			call X86.E: ('add ' X86.ax ', ' header);
+		;;
+	[end]
+
+	# The routines for a new str field's text, called the way an owned object's are: free (eax = the text), clone (eax = the
+	# text; eax = a copy on the heap, or 0) and equal (eax, edx = the texts; eax = 1 when they match). No text is the same
+	# as ''.
+	[TextBody: ptr<u8> kind: '';]
+		if (Strings.Same: kind 'free')
+			call Test: 'eax';
+			call X86.E: 'jz .done';
+			call X86.E: 'push eax';
+			call HeapCall: 'Heap.Free';
+			call X86.Label: '.done';
+			call X86.E: 'ret';
+			return;
+		;;
+		if (Strings.Same: kind 'clone')
+			call X86.Need: 'phi_strlen';
+			call X86.Need: 'phi_strcpy';
+			call X86.Need: 'phi_out_of_memory';
+			call Test: 'eax';
+			call X86.E: 'jnz .some';
+			call X86.E: 'ret                     ; no text: a copy has none either';
+			call X86.Label: '.some';
+			call Enter;
+			call X86.E: ('push eax                ; ' (Pushed: 1) ' the text');
+			call Get: 'esi' X86.ax;
+			call X86.E: 'call phi_strlen';
+			call X86.E: 'inc eax                 ; with its zero';
+			call X86.E: ('push eax                ; ' (Pushed: 2) ' the room it takes');
+			call X86.E: 'push eax';
+			call HeapCall: 'Heap.Alloc';
+			call Test: 'eax';
+			call X86.E: 'jz phi_out_of_memory';
+			call X86.E: 'push eax';
+			call Get: 'edi' X86.ax;
+			call Get: 'esi' (Pushed: 1);
+			call X86.E: ('mov ecx, [ebp - ' (2 * X86.slot) ']');
+			call X86.E: 'call phi_strcpy';
+			call X86.E: 'pop eax';
+			call LeaveReturn;
+			return;
+		;;
+		call X86.Need: 'phi_strcmp';
+		Word none: (X86.EmptyText);
+		call Test: 'eax';
+		call X86.E: 'jnz .a';
+		call X86.Address: 'eax' none;
+		call X86.Label: '.a';
+		call Test: 'edx';
+		call X86.E: 'jnz .b';
+		call X86.Address: 'edx' none;
+		call X86.Label: '.b';
+		call Get: 'esi' X86.ax;
+		call Get: 'edi' X86.dx;
+		call X86.E: 'call phi_strcmp';
+		call X86.E: 'xor eax, 1              ; 1 when they match';
+		call X86.E: 'ret';
+	[end]
+
+	# After a struct's owned texts were copied: each copy's room is what its text takes (the struct's bytes still hold the
+	# source's). target is where the struct is, like [ebp - 12].
+	[TextRooms: ref StructSymbol s; ptr<u8> target: '';]
+		while each slot in s.owned_slots
+			if slot.of is not Structs.text continue;
+			int n: X86.labels;
+			X86.labels++;
+			str none: ('.room' n);
+			call X86.Need: 'phi_strlen';
+			call Get: 'edx' target;
+			call Get: 'esi' (At_: 'edx' slot.offset);
+			call X86.E: 'xor eax, eax';
+			call Test: 'esi';
+			call X86.E: ('jz ' none);
+			call X86.E: 'call phi_strlen';
+			call X86.E: 'inc eax';
+			call X86.Label: none;
+			call Get: 'edx' target;
+			call X86.E: ('mov [edx + ' (slot.offset + X86.room_at) '], eax   ; the copy\'s room');
+		;;
+	[end]
+
+	# the owned slot followed with a loop: one of the struct's own type (a list's next), or -1
+	[Chain: ref StructSymbol s; : int]
+		int found: -1;
+		while int k: 0; k < s.owned_slots.len; k++;
+			if s.owned_slots:k.of is s and s.owned_slots:k.array is 0
+				found is k;
+			;;
+		;;
+	[end: found]
+
+	# Calls a slot's free routine for the struct whose address is at object: an object's (or text's) with what the slot
+	# holds, an array's with where the slot is.
+	[SlotFree: OwnedSlot slot; ptr<u8> object: '';]
+		call Get: 'eax' object;
+		if slot.array is not 0
+			call X86.E: ('add ' X86.ax ', ' slot.offset);
+			call X86Arrays.Call: 'free' slot.array;
+			return;
+		;;
+		call Get: 'eax' (At_: 'eax' slot.offset);
+		call Call: 'free' slot.of;
+	[end]
+
+	[FreeBody: ref StructSymbol s;]
+		int chain: (Chain: s);
+		str object: (Pushed: 1);
+		call Enter;
+		call X86.Label: '.next';
+		call Test: 'eax';
+		call X86.E: 'jz .done';
+		call X86.E: ('push eax                ; ' object ' the object');
+		while int k: 0; k < s.owned_slots.len; k++;
+			if k is not chain call SlotFree: s.owned_slots:k object;
+		;;
+		if chain >= 0
+			call Get: 'eax' object;
+			call X86.E: ('push ' (At_: 'eax' s.owned_slots:chain.offset) '   ; ' (Pushed: 2) ' the next one, freed by going round again');
+		;;
+		if (s.Typed)
+			call Get: 'eax' object;
+			call X86.E: ('sub ' X86.ax ', ' (Header: s) '              ; its memory starts before its type table');
+			call X86.E: 'push eax';
+		;;
+		else
+			call X86.E: ('push ' object);
+		;;
+		call HeapCall: 'Heap.Free';
+		if chain >= 0
+			call X86.E: 'pop eax';
+			call X86.E: 'mov esp, ebp';
+			call X86.E: 'jmp .next';
+		;;
+		call X86.Label: '.done';
+		call LeaveReturn;
+	[end]
+
+	# rep movsb of a struct's bytes, from one place holding its address to another
+	[CopyBytes: ptr<u8> from: ''; ptr<u8> to: ''; int size: 0;]
+		call Get: 'esi' from;
+		call Get: 'edi' to;
+		call X86.E: ('mov ecx, ' size);
+		call X86.E: 'rep movsb';
+	[end]
+
+	[CloneBody: ref StructSymbol s;]
+		int chain: (Chain: s);
+		call Test: 'eax';
+		call X86.E: 'jnz .some';
+		call X86.E: 'ret                     ; a copy of nothing is nothing';
+		call X86.Label: '.some';
+		call Enter;
+		str source: (Pushed: 1);
+		str copy: (Pushed: 2);
+		str filling: (Pushed: 3);
+		call X86.E: ('push eax                ; ' source ' the source');
+		call Alloc: s;
+		call X86.E: ('push eax                ; ' copy ' the copy, returned');
+		call X86.E: ('push eax                ; ' filling ' the copy being filled');
+		call X86.Label: '.fill';
+		call CopyBytes: source filling s.size;
+		while int k: 0; k < s.owned_slots.len; k++;
+			if k is chain continue;
+			OwnedSlot slot: s.owned_slots:k;
+			call Get: 'eax' source;
+			if slot.array is not 0
+				# its own room, with copies of the elements
+				call X86.E: ('add ' X86.ax ', ' slot.offset);
+				call Get: 'edx' filling;
+				call X86.E: ('add ' X86.dx ', ' slot.offset);
+				call X86Arrays.Call: 'clone' slot.array;
+				continue;
+			;;
+			call Get: 'eax' (At_: 'eax' slot.offset);
+			call Call: 'clone' slot.of;
+			call Get: 'edx' filling;
+			call Put: (At_: 'edx' slot.offset) 'eax';
+		;;
+		call TextRooms: s filling;
+		if chain >= 0
+			int link: s.owned_slots:chain.offset;
+			call Get: 'edx' filling;
+			call X86.E: ('mov ' (At_: 'edx' link) ', 0');
+			call Get: 'eax' source;
+			call Get: 'eax' (At_: 'eax' link);
+			call Test: 'eax';
+			call X86.E: 'jz .done';
+			call X86.E: ('mov ' source ', ' X86.ax '      ; the next source');
+			call Alloc: s;
+			call Get: 'edx' filling;
+			call Put: (At_: 'edx' link) 'eax';
+			call Put: filling 'eax';
+			call X86.E: 'jmp .fill';
+		;;
+		call X86.Label: '.done';
+		call Get: 'eax' copy;
+		call LeaveReturn;
+	[end]
+
+	[AssignBody: ref StructSymbol s;]
+		if not (s.OwnsObjects)
+			call Get: 'edi' X86.ax;
+			call Get: 'esi' X86.dx;
+			call X86.E: ('mov ecx, ' s.size);
+			call X86.E: 'rep movsb';
+			call X86.E: 'ret';
+			return;
+		;;
+		bln arrays: false;
+		while each slot in s.owned_slots
+			if slot.array is not 0
+				arrays is true;
+			;;
+		;;
+		str into_: (Pushed: 1);
+		str from: (Pushed: 2);
+		if arrays
+			# a whole copy of the source first (it may be inside the target); then the target lets go of what it owns and
+			# takes the copy's values, and the copy's memory goes back
+			call Enter;
+			call X86.E: ('push eax                ; ' into_ ' into');
+			call Get: 'eax' X86.dx;
+			call Call: 'clone' s;
+			call X86.E: ('push eax                ; ' from ' the copy');
+			while int k: 0; k < s.owned_slots.len; k++;
+				call SlotFree: s.owned_slots:k into_;
+			;;
+			call CopyBytes: from into_ s.size;
+			call Get: 'eax' from;
+			if (s.Typed) call X86.E: ('sub ' X86.ax ', ' (Header: s));
+			call X86.E: 'push eax';
+			call HeapCall: 'Heap.Free';
+			call LeaveReturn;
+			return;
+		;;
+		# copies of what the source owns are made before anything changes, because the source may be inside the target (head
+		# is head.next); the target's old objects are freed last
+		int n: s.owned_slots.len;
+		call Enter;
+		call X86.E: ('push eax                ; ' into_ ' into');
+		call X86.E: ('push edx                ; ' from ' from');
+		while int k: 0; k < n; k++;
+			call Get: 'eax' from;
+			call Get: 'eax' (At_: 'eax' s.owned_slots:k.offset);
+			call Call: 'clone' s.owned_slots:k.of;
+			call X86.E: 'push eax';
+		;;
+		while int k: 0; k < n; k++;
+			call Get: 'eax' into_;
+			call X86.E: ('push ' (At_: 'eax' s.owned_slots:k.offset));
+		;;
+		call CopyBytes: from into_ s.size;
+		while int k: 0; k < n; k++;
+			call Get: 'edx' into_;
+			call Get: 'eax' (Pushed: 3 + k);
+			call Put: (At_: 'edx' s.owned_slots:k.offset) 'eax';
+		;;
+		call TextRooms: s into_;
+		while int k: 0; k < n; k++;
+			call Get: 'eax' (Pushed: 3 + n + k);
+			call Call: 'free' s.owned_slots:k.of;
+		;;
+		call LeaveReturn;
+	[end]
+
+	[SetBody: ref StructSymbol s;]
+		str slot: (Pushed: 1);
+		str source: (Pushed: 2);
+		str held: (X86.q ' [edx]');
+		call Enter;
+		call X86.E: ('push eax                ; ' slot ' the slot');
+		call X86.E: ('push edx                ; ' source ' the source');
+		call Test: 'edx';
+		call X86.E: 'jnz .copy';
+		call X86.E: ('mov ' X86.dx ', ' slot '      ; a copy of nothing: the slot is emptied');
+		call Get: 'eax' held;
+		call X86.E: ('mov ' held ', 0');
+		call Call: 'free' s;
+		call X86.E: 'jmp .done';
+		call X86.Label: '.copy';
+		call Get: 'edx' slot;
+		call Get: 'eax' held;
+		call Test: 'eax';
+		call X86.E: 'jnz .have';
+		# an empty slot gets a fresh copy, made before the slot changes: the source may contain it (a.next is a)
+		call Get: 'eax' source;
+		call Call: 'clone' s;
+		call Get: 'edx' slot;
+		call Put: held 'eax';
+		call X86.E: 'jmp .done';
+		call X86.Label: '.have';
+		call Get: 'edx' source;
+		call Call: 'assign' s;
+		call X86.Label: '.done';
+		call LeaveReturn;
+	[end]
+
+	[RenewBody: ref StructSymbol s;]
+		str slot: (Pushed: 1);
+		str object: (Pushed: 2);
+		call Enter;
+		call X86.E: ('push eax                ; ' slot ' the slot');
+		call Get: 'eax' (X86.q ' [eax]');
+		call Test: 'eax';
+		call X86.E: 'jnz .reuse';
+		call Alloc: s;
+		call Get: 'edx' slot;
+		call Put: (X86.q ' [edx]') 'eax';
+		call X86.E: 'jmp .done';
+		call X86.Label: '.reuse';
+		call X86.E: ('push eax                ; ' object ' the object, emptied to be used again');
+		while int k: 0; k < s.owned_slots.len; k++;
+			call SlotFree: s.owned_slots:k object;
+		;;
+		call Get: 'edi' object;
+		call X86.E: ('mov ecx, ' s.size);
+		call X86.E: 'xor al, al';
+		call X86.E: 'rep stosb';
+		call X86.Label: '.done';
+		call LeaveReturn;
+	[end]
+
+	# new Number;  into a pointer or a ref, where the struct has an interface: eax = the bytes its fields take (one's, or an
+	# array's), and comes back as where they are, zeroed, after the word that says what it is; 0 when there's no room.
+	[MakeBody: ref StructSymbol s;]
+		int header: (Header: s);
+		call X86.E: ('add eax, ' header);
+		call X86.E: 'jc .none                ; (more than there is of anything)';
+		call X86.E: 'push eax';
+		call HeapCall: 'Heap.Alloc';
+		call Test: 'eax';
+		call X86.E: 'jz .none';
+		call X86.E: ('mov dword [eax + ' (header - 4) '], ' (TypeTable: s));
+		call X86.E: ('add ' X86.ax ', ' header);
+		call X86.E: 'ret';
+		call X86.Label: '.none';
+		call X86.E: 'xor eax, eax';
+		call X86.E: 'ret';
+	[end]
+
+	[EqualBody: ref StructSymbol s;]
+		int chain: (Chain: s);
+		str a: (Pushed: 1);
+		str b: (Pushed: 2);
+		call Enter;
+		call X86.E: ('push eax                ; ' a ' a');
+		call X86.E: ('push edx                ; ' b ' b');
+		call X86.Label: '.next';
+		call Get: 'eax' a;
+		call Get: 'edx' b;
+		call X86.E: ('cmp ' X86.ax ', ' X86.dx);
+		call X86.E: 'je .same                ; the same object (or both empty)';
+		call Test: 'eax';
+		call X86.E: 'jz .different';
+		call Test: 'edx';
+		call X86.E: 'jz .different';
+
+		# the bytes between the owned slots, which hold addresses rather than values
+		int start: 0;
+		while int k: 0; k <= s.owned_slots.len; k++;
+			int stop: s.size;
+			if k < s.owned_slots.len
+				stop is s.owned_slots:k.offset;
+			;;
+			if stop > start
+				call X86.E: ('lea esi, [eax + ' start ']');
+				call X86.E: ('lea edi, [edx + ' start ']');
+				call X86.E: ('mov ecx, ' (stop - start));
+				call X86.E: 'repe cmpsb';
+				call X86.E: 'jne .different';
+			;;
+			# past the slot: an object's address, an array's view, or a text's address and its room
+			start is stop + (SlotSize: s stop);
+		;;
+
+		while int k: 0; k < s.owned_slots.len; k++;
+			if k is chain continue;
+			OwnedSlot slot: s.owned_slots:k;
+			call Get: 'eax' a;
+			call Get: 'edx' b;
+			if slot.array is not 0
+				call X86.E: ('add ' X86.ax ', ' slot.offset);
+				call X86.E: ('add ' X86.dx ', ' slot.offset);
+				call X86Arrays.Call: 'equal' slot.array;
+			;;
+			else
+				call Get: 'eax' (At_: 'eax' slot.offset);
+				call Get: 'edx' (At_: 'edx' slot.offset);
+				call Call: 'equal' slot.of;
+			;;
+			call X86.E: 'test eax, eax';
+			call X86.E: 'jz .different';
+		;;
+		if chain >= 0
+			int link: s.owned_slots:chain.offset;
+			call Get: 'eax' a;
+			call Get: 'eax' (At_: 'eax' link);
+			call Put: a 'eax';
+			call Get: 'edx' b;
+			call Get: 'edx' (At_: 'edx' link);
+			call Put: b 'edx';
+			call X86.E: 'jmp .next';
+		;;
+		call X86.Label: '.same';
+		call X86.E: 'mov eax, 1';
+		call X86.E: 'jmp .done';
+		call X86.Label: '.different';
+		call X86.E: 'xor eax, eax';
+		call X86.Label: '.done';
+		call LeaveReturn;
+	[end]
+
+	# how many bytes the owned slot at a place takes
+	[SlotSize: ref StructSymbol s; int offset: 0; : int]
+		int size: X86.word;
+		while each slot in s.owned_slots
+			if slot.offset is not offset continue;
+			if slot.array is not 0 return X86.view_max + 4;
+			if slot.of is Structs.text
+				size is X86.text_slot;
+			;;
+		;;
+	[end: size]
+}

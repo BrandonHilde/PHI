@@ -962,4 +962,20 @@ phi.A64:Library
 		call AddImm: via base offset;
 		call M: op reg via 0;
 	[end]
+
+	# a runtime file's text: its lines' ends as this program's, and one at its end
+	[LibraryText: Buffer out_; ptr<u8> text: '';]
+		int size: 0;
+		while text:size is not 0
+			size++;
+		;;
+		int from: 0;
+		int to: size;
+		call Trimmed: text addr from addr to;
+		while int k: 0; k < to; k++;
+			if text:k is '\r' and text:(k + 1) is '\n' continue;
+			call out_.AddByte: text:k;
+		;;
+		call out_.AddByte: '\n';
+	[end]
 }

@@ -1,0 +1,1497 @@
+# Calls: what's pushed for each kind of parameter, small methods written out where they're called, outside libraries'
+# functions and the system's own calls, and the errors a program stops with
+# (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, calls, inlining, pushing arguments, outside calls).
+use words;
+use library;
+use program;
+use a64.write;
+use semantics.builtins;
+use ir.form;
+use ir.order;
+use ir.values;
+use semantics.callees;
+use semantics.folding;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use syntax.nodes;
+use syntax.tree;
+use x86.arrays;
+use x86.floats;
+use x86.held;
+use x86.objects;
+use x86.places;
+use x86.statements;
+use x86.texts;
+use x86.values;
+use x86.wide;
+use x86.write;
+use user.strings;
+
+# where an inlined method's parameters and variables are while it's written out
+struct.InlinedPlace
+{
+	ref VariableSymbol variable;
+	Word before;                # its label as a method of its own
+	Word label;
+	Word register;              # the caller's variable's register it is, or NONE
+}
+
+struct.Words_
+{
+	Word list[];
+}
+
+phi.X86Calls:Library
+{
+	const int THROWN: 0;            # ErrorKind's (lib/phi/lang/error.phi)
+	const int COUNT: 6;
+	const int CONVERT: 7;
+	const int HIERARCHY: 10;
+
+	const int FIXED: 0x40000000;    # in a text's room: it's the caller's and stays where it is
+	const int INLINE_NODES: 40;     # the most statements and expressions a method written out where it's called may have
+
+	# in a thread's block, where the C call running now was made (throw.asm's PHI_THREAD_C_CALL)
+	const int C_CALL: 1000;
+	const int C_CALL_32: 1012;
+
+	ref MethodSymbol current;       # the method being written, or none in a class's own code
+	Word return_label;              # where its return goes,
+	bln return_used;                # and whether one does
+	Word result_slots[];            # the texts it was given back by the methods it calls, freed at its end
+	ref MethodSymbol inlining[];    # the methods being written out where they're called, innermost last
+
+	[Start]
+		current is empty;
+		return_label is Word.NONE;
+		return_used is false;
+		result_slots.len is 0;
+		inlining.len is 0;
+	[end]
+
+	# ---------------------------------------------------------------- a call
+
+	[Drop: int bytes: 0;]
+		if bytes is 0 return;
+		if X86.bits32 call X86.E: ('add esp, ' bytes);
+		if not X86.bits32 call X86.E: ('add sp, ' bytes);
+	[end]
+
+	# whether a value is written out as text where text goes, by the 64-bit numbers' and floats' routines
+	[IsWritten: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsWide) or (t.IsFloat) or (t.IsChar)]
+
+	# a str, or a text pointer: the address of text that ends in a zero
+	[IsText: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsString) or (t.IsTextPointer)]
+
+	# calls a method, a built-in or an assembly block; a result comes back in eax
+	[To: ref Callee callee; Exprs arguments;]
+		when callee
+			is MethodSymbol m
+				ref MethodSymbol own: m as ref;
+				if (CanInline: own)
+					call Inline: own arguments;
+				;;
+				else
+					call Method: own arguments;
+				;;
+			;;
+			is BuiltinCallee b
+				call BuiltIn: b arguments;
+			;;
+			is RawBlockDecl raw
+				call X86.To: 'call' raw.name;
+			;;
+			is SysCallDecl s
+				call System: s arguments;
+			;;
+			is OutsideFunctionDecl f
+				ref OutsideFunctionDecl own: f as ref;
+				call Outside: own arguments;
+			;;
+			is PointerCall p
+				call Through: p arguments;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# a call of a heap method (Heap.Alloc or Heap.Free) with one value
+	[Heap: ref MethodSymbol m; ref Expr argument;]
+		new Exprs one;
+		one.list++ argument;
+		ref Callee callee: m;
+		call To: callee one;
+	[end]
+
+	# Each argument is pushed in order (a missing one is the parameter's default, or zero); a str parameter gets the
+	# address of the text, and a 64-bit one takes two slots.
+	[Method: ref MethodSymbol m; Exprs arguments;]
+		int count: m.parameters.len;
+		int pushed: 0;
+		new Words_ backs;
+		while int i: 0; i < count; i++;
+			ref VariableSymbol p: m.parameters:i;
+			ref Expr value;
+			if i < arguments.list.len
+				value is arguments.list:i;
+			;;
+			elif p.decl.values.list.len > 0
+				value is p.decl.values.list:0;
+			;;
+			if (p.type.IsFloat) or (p.type.IsWide)
+				int one: (WideOrFloat: p.type value);
+				pushed++ one;
+				continue;
+			;;
+			if p.type.open
+				int one: (View: value);
+				pushed++ one;
+				continue;
+			;;
+			if p.text_ref
+				call TextRef: value backs;
+				pushed++ X86.slot;
+				continue;
+			;;
+			call Argument: p.type value;
+			pushed++ X86.slot;
+		;;
+		if (m.return_type.IsString)
+			call ResultPlace: m.result_capacity X86.grow_results;
+			pushed++ X86.slot;
+		;;
+		if X86.bits32 and arguments.list.len is count and (TakesACount: m)
+			ref Expr last: arguments.list:(count - 1);
+			call CountCheck: m last;
+		;;
+		call X86.To: 'call' m.label;
+		call Drop: pushed;
+		call WriteBack: backs;
+	[end]
+
+	# a number, a text's address, an object or a pointer, for a parameter of that type
+	[Argument: ptr<PhiType> t: 0; ref Expr value;]
+		if value is empty
+			# (no value: '' or 0)
+			if (t.IsString) call X86.E: ('mov eax, ' (X86.T: (X86.EmptyText)));
+			if not (t.IsString) call X86.E: 'xor eax, eax';
+			call X86.E: 'push eax';
+			return;
+		;;
+		if not (t.IsString)
+			str as_is: '';
+			if X86.bits32
+				as_is is (X86Values.Direct: value);
+			;;
+			if as_is.len > 0
+				# a constant or a 32-bit variable is pushed as it is
+				if (Strings.Contains: as_is '[') or as_is:0 is X86.HELD
+					call X86.E: ('push ' as_is);
+				;;
+				else
+					call X86.E: ('push dword ' as_is);
+				;;
+				return;
+			;;
+			if (X86Values.IsOperand: value)
+				call X86.E: ('push dword ' (X86Values.AsOperand: value));
+				return;
+			;;
+			call X86Values.Of: value;
+			call X86.E: 'push eax';
+			return;
+		;;
+		ptr<PhiType> its: (Binder.TypeOf: value);
+		if (IsWritten: its)
+			call X86Texts.NumberText: value;
+		;;
+		else
+			call X86Values.Of: value;
+			if not (IsText: its) call WrittenOut;
+		;;
+		call X86.E: 'push eax';
+	[end]
+
+	# eax = the text of the number in eax
+	[WrittenOut]
+		Word text: (X86.Temp: 12);
+		call X86.Need: 'phi_int_to_str';
+		call X86.Address: 'edi' text;
+		call X86.E: 'mov ecx, 12';
+		call X86.E: 'call phi_int_to_str';
+		call X86.Address: 'eax' text;
+	[end]
+
+	# Somewhere for a method to put its text: a slot that grows to fit (the text and its room, freed when this method
+	# ends), or a buffer.
+	[ResultPlace: int bytes: 0; bln grows: false;]
+		int wanted: bytes;
+		if grows
+			wanted is X86.text_slot;
+		;;
+		Word slot: (X86.Temp: wanted);
+		if grows and current exists
+			result_slots++ slot;
+		;;
+		call X86.Address: 'eax' slot;
+		call X86.E: 'push eax';
+	[end]
+
+	[BuiltIn: BuiltinCallee b; Exprs arguments;]
+		if (Builtins.all:(b.place).x87) is not Word.NONE
+			ref Expr of: arguments.list:0;
+			call X86Floats.Function: b.place of;
+			return;
+		;;
+		while int i: arguments.list.len - 1; i >= 0; i--;
+			ref Expr one: arguments.list:i;
+			call X86Values.Of: one;
+			call X86.E: 'push eax';
+		;;
+		Word label: Builtins.all:(b.place).label;
+		call X86.NeedWord: label;
+		call X86.To: 'call' label;
+		call Drop: (arguments.list.len * X86.slot);
+	[end]
+
+	# the same as calling the method by name, through the address the variable holds
+	[Through: PointerCall p; Exprs arguments;]
+		int pushed: 0;
+		new Words_ backs;
+		while int i: 0; i < p.signature.parameters.len; i++;
+			ref Expr value: arguments.list:i;
+			ptr<PhiType> t: p.signature.parameters:i;
+			if p.signature.lent:i
+				# str into: the caller's text and its room, as a call by name passes it
+				call TextRef: value backs;
+				pushed++ X86.slot;
+				continue;
+			;;
+			if (t.IsFloat) or (t.IsWide)
+				int one: (WideOrFloat: t value);
+				pushed++ one;
+				continue;
+			;;
+			if t.open
+				int one: (View: value);
+				pushed++ one;
+				continue;
+			;;
+			call X86Values.Of: value;
+			if (t.IsString) and not (IsText: (Binder.TypeOf: value)) call WrittenOut;
+			call X86.E: 'push eax';
+			pushed++ X86.slot;
+		;;
+		if (p.signature.result.IsString)
+			call ResultPlace: 0 true;
+			pushed++ X86.slot;
+		;;
+		call X86Values.Of: p.target;
+		if X86.bits64 call X86.E: 'call rax';
+		if X86.bits32 and not X86.bits64 call X86.E: 'call eax';
+		if not X86.bits32 call X86.E: 'call ax';
+		call Drop: pushed;
+		call WriteBack: backs;
+	[end]
+
+	# a call as a statement, and where its result goes
+	[Statement: CallStmt c;]
+		call To: c.resolved c.arguments;
+		ptr<PhiType> result: Types.int_;
+		ref Callee callee: c.resolved;
+		when callee
+			is MethodSymbol m
+				result is m.return_type;
+			;;
+			is PointerCall p
+				result is p.signature.result;
+			;;
+			is BuiltinCallee b
+				if Builtins.all:(b.place).x87 is not Word.NONE
+					result is Types.f64_;
+				;;
+			;;
+			is SysCallDecl s
+				if s.result_type is not 0
+					result is s.result_type;
+				;;
+			;;
+			is OutsideFunctionDecl f
+				if f.result_type is not 0
+					result is f.result_type;
+				;;
+			;;
+			else
+			;;
+		;;
+		if c.result_target is empty
+			if (result.IsFloat)
+				call X86.E: 'fstp st0               ; the result isn\'t kept';
+			;;
+			elif (result.IsObject)
+				call X86.E: ('call ' (X86Objects.Routine: 'free' result.struct_) '          ; the object isn\'t kept');
+			;;
+			return;
+		;;
+		if (result.IsObject)
+			# the call made a new object: the target takes it over
+			call X86.E: 'push eax';
+			call X86Objects.TakeOver: c.result_target ((Binder.TypeOf: c.result_target).struct_);
+			return;
+		;;
+		call StoreResult: c.result_target result;
+	[end]
+
+	# stores a call's result (in eax) into a variable
+	[StoreResult: ref Expr target; ptr<PhiType> result: 0;]
+		ptr<PhiType> t: (Binder.TypeOf: target);
+		if (t.IsFloat)
+			if (result.IsWide)
+				call X86Floats.PushAndLoad: 'qword' 'edx' 'eax';
+			;;
+			elif not (result.IsFloat)
+				call X86Floats.PushAndLoad: 'dword' 'eax';
+			;;
+			call X86Floats.Store: target;
+			return;
+		;;
+		if (t.IsWide)
+			if not (result.IsWide)
+				if (result.IsSigned) call X86.E: 'cdq';
+				if not (result.IsSigned) call X86.E: 'xor edx, edx';
+			;;
+			call X86Wide.Store: target;
+			return;
+		;;
+		if (t.IsString)
+			call X86Texts.Store: target (IsText: result);
+		;;
+		else
+			call X86Values.StoreEax: target;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- arguments of more than one slot
+
+	# rax = the 64-bit number in edx:eax, whole
+	[Join]
+		call X86.E: 'shl rdx, 32';
+		call X86.E: 'mov eax, eax';
+		call X86.E: 'or rax, rdx';
+	[end]
+
+	# Pushes an argument for a 64-bit or floating point parameter (0 when there's no value): an i64 or f64 takes 8 bytes,
+	# the others 4 (an f16 in the low half). Gives the bytes pushed.
+	[WideOrFloat: ptr<PhiType> t: 0; ref Expr value; : int]
+		if (t.IsWide)
+			if value is empty
+				call X86.E: 'xor eax, eax';
+				call X86.E: 'xor edx, edx';
+			;;
+			else
+				call X86Wide.Of: value;
+			;;
+			if X86.bits64
+				# one 8-byte argument, as the halves are in memory
+				call X86.E: 'shl rdx, 32';
+				call X86.E: 'mov eax, eax';
+				call X86.E: 'or rax, rdx';
+			;;
+			else
+				call X86.E: 'push edx';
+			;;
+			call X86.E: 'push eax';
+			return 8;
+		;;
+		if value is empty
+			call X86.E: 'fldz';
+		;;
+		else
+			call X86Floats.Of: value;
+		;;
+		if t.kind is TypeKind.F64
+			call X86.E: 'sub esp, 8';
+			call X86.E: 'fstp qword [esp]';
+			return 8;
+		;;
+		# (an argument takes 8 bytes in 64-bit code: an f32 is in its low half)
+		call X86.E: ('sub esp, ' X86.slot);
+		call X86.E: 'fstp dword [esp]';
+		if t.kind is TypeKind.F16
+			call X86.Need: 'phi_f32_to_f16';
+			call X86.E: 'mov eax, [esp]';
+			call X86.E: 'call phi_f32_to_f16';
+			call X86.E: 'mov [esp], eax';
+		;;
+	[end: X86.slot]
+
+	# the bytes a parameter takes on the stack
+	[ParameterBytes: ptr<PhiType> t: 0; : int]
+		if X86.bits64 and t.open return 16;
+		if X86.bits64 return X86.slot;
+		if t.open return 12;
+		if (t.ElementSize) is 8 return 8;
+	[end: 4]
+
+	# Pushes an array for an array parameter: the most it holds, how many it has, and where its elements are (so they're at
+	# [slot], [slot + 4] and [slot + 8] in the method). In 64-bit code a view is laid out as in memory, 16 bytes: its
+	# elements' address, then how many it has and the most it holds (pushed as one 8-byte value).
+	[View: ref Expr array; : int]
+		if X86.bits64 return (View64: array);
+		if array is empty
+			call X86.E: 'push dword 0';
+			call X86.E: 'push dword 0';
+			call X86.E: 'push dword 0            ; no array: none';
+			return 12;
+		;;
+		if array is PointerViewExpr view
+			call X86Values.Of: view.count;
+			call X86.E: 'push eax                ; the most it holds';
+			call X86.E: 'push eax                ; how many it has';
+			call X86Values.Of: view.pointer;
+			call X86.E: 'push eax                ; its elements';
+			return 12;
+		;;
+		ptr<PhiType> t: (Binder.TypeOf: array);
+		if t.open
+			call X86Values.ViewAddress: array;
+			call X86.E: 'push dword [eax + 8]';
+			call X86.E: 'push dword [eax + 4]';
+			call X86.E: 'push dword [eax]';
+			return 12;
+		;;
+		call X86.E: ('push dword ' t.length '     ; the most it holds');
+		call X86Arrays.Count: array;
+		call X86.E: 'push eax                ; how many it has';
+		call X86Values.Address: array;
+		call X86.E: 'push eax                ; its elements';
+	[end: 12]
+
+	[View64: ref Expr array; : int]
+		if array is empty
+			call X86.E: 'push qword 0';
+			call X86.E: 'push qword 0            ; no array: none';
+			return 16;
+		;;
+		if array is PointerViewExpr view
+			call X86Values.Of: view.count;
+			call X86.E: 'mov eax, eax';
+			call X86.E: 'mov rdx, rax';
+			call X86.E: 'shl rdx, 32';
+			call X86.E: 'or rax, rdx              ; how many it has, and the most it holds, the same';
+			call X86.E: 'push rax';
+			call X86Values.Of: view.pointer;
+			call X86.E: 'push rax                ; its elements';
+			return 16;
+		;;
+		ptr<PhiType> t: (Binder.TypeOf: array);
+		if t.open
+			call X86Values.ViewAddress: array;
+			call X86.E: ('push qword [rax + ' X86.view_count ']   ; how many and the most, together');
+			call X86.E: 'push qword [rax]';
+			return 16;
+		;;
+		call X86Arrays.Count: array;
+		call X86.E: ('mov edx, ' t.length '     ; the most it holds');
+		call X86.E: 'shl rdx, 32';
+		call X86.E: 'or rax, rdx              ; and how many it has, below it';
+		call X86.E: 'push rax';
+		call X86Values.Address: array;
+		call X86.E: 'push rax                ; its elements';
+	[end: 16]
+
+	# After a call: each element of a str array that grows that was passed as a caller's text gets back where its text went,
+	# and its room. Keeps eax (the result).
+	[WriteBack: Words_ backs;]
+		while each slots in backs.list
+			str at_: (X86.T: slots);
+			call X86.E: 'push eax';
+			call X86.E: ('mov ' X86.si ', ' X86.q ' [' at_ ' + ' X86.text_slot ']');
+			call X86.E: ('mov ' X86.ax ', ' X86.q ' [' at_ ']');
+			call X86.E: ('mov ' X86.q ' [esi], ' X86.ax);
+			call X86.E: ('mov ' X86.si ', ' X86.q ' [' at_ ' + ' (X86.text_slot + X86.word) ']');
+			call X86.E: ('mov eax, [' at_ ' + ' X86.room_at ']');
+			call X86.E: 'mov [esi], eax';
+			call X86.E: 'pop eax';
+		;;
+	[end]
+
+	# Pushes the address of a str for a str parameter with no default (str into;): two u32s, where its text is and its room.
+	# A str that grows passes its own (so the method can make it bigger); an element of a str array that grows passes a copy
+	# that's written back after the call; text with a fixed size passes its room with the FIXED bit; and anything else (a
+	# literal, a ptr<u8>, a number), which the method only reads, passes no room.
+	[TextRef: ref Expr value; Words_ backs;]
+		ref VariableSymbol v;
+		ptr<PhiType> t: (Binder.TypeOf: value);
+		bln named: (X86Places.IsNamed: value v);
+		if named and v.grows
+			call X86.Address: 'eax' v.label;
+			call X86.E: 'push eax';
+			return;
+		;;
+		if named and v.text_ref
+			call X86.E: ('push dword [' (X86.T: v.label) ']   ; the same str this method was given');
+			return;
+		;;
+		if (t.IsHeapText)
+			call X86Values.Address: value;          # its slot: the text and its room, so it can grow
+			call X86.E: 'push eax';
+			return;
+		;;
+		if value is IndexExpr ix
+			if (ElementRef: value ix backs) return;
+		;;
+		int room: (RoomGiven: value v named);
+		Word slot: (X86.Temp: X86.text_slot);
+		if (IsText: t)
+			call X86Values.Of: value;
+		;;
+		elif (IsWritten: t)
+			call X86Texts.NumberText: value;
+		;;
+		else
+			call X86Values.Of: value;
+			call WrittenOut;
+		;;
+		call X86.E: ('mov ' X86.q ' [' (X86.T: slot) '], ' X86.ax);
+		if room > 0
+			call X86.E: ('mov dword [' (X86.T: slot) ' + ' X86.room_at '], ' room ' | 0x40000000');
+		;;
+		else
+			# text the method only reads: its room is what it has, so .max is its length
+			call X86.Need: 'phi_strlen';
+			call X86.E: ('mov ' X86.si ', ' X86.ax);
+			call X86.E: 'call phi_strlen';
+			call X86.E: 'inc eax';
+			call X86.E: 'or eax, 0x40000000';
+			call X86.E: ('mov [' (X86.T: slot) ' + ' X86.room_at '], eax');
+		;;
+		call X86.Address: 'eax' slot;
+		call X86.E: 'push eax';
+	[end]
+
+	# the room of a text with a fixed size: a str field's, a str variable's, or an element's of a str array
+	[RoomGiven: ref Expr value; ref VariableSymbol v; bln named: false; : int]
+		ptr<PhiType> t: (Binder.TypeOf: value);
+		if (t.IsInlineText) return t.room;
+		if named and (v.type.IsString) and not (v.type.IsArray) return v.capacity;
+		if value is IndexExpr ix
+			ref VariableSymbol table;
+			if (X86Places.IsNamed: ix.target table) and (table.type.IsArray) and (t.IsString) return table.capacity;
+		;;
+	[end: 0]
+
+	# an element of a str array that grows, or of an array of strs without a size: false for any other
+	[ElementRef: ref Expr value; IndexExpr ix; Words_ backs; : bln]
+		ptr<PhiType> array: (Binder.TypeOf: ix.target);
+		ref VariableSymbol v;
+		bln open_texts: array.open and (array.IsTextTable);
+		bln of_field: open_texts and (FormArrays.FieldView: ix.target);
+		if not of_field
+			if not (X86Places.IsNamed: ix.target v) return false;
+			if not v.growing_elements and not (v.type.open and (v.type.IsTextTable)) return false;
+		;;
+		Word slots: (X86.Temp: X86.text_slot + 2 * X86.word);
+		str at_: (X86.T: slots);
+		str rooms: '';
+		if of_field
+			# (its text, and its room .max slots on)
+			rooms is (X86Values.RoomsOf: ix.target);
+		;;
+		call X86Values.Address: value;
+		call X86.E: ('mov ' X86.q ' [' at_ ' + ' X86.text_slot '], ' X86.ax '   ; the element\'s text slot');
+		call X86.E: ('mov ' X86.si ', ' X86.ax);
+		call X86.E: ('mov ' X86.cx ', ' X86.q ' [esi]');
+		call X86.E: ('mov ' X86.q ' [' at_ '], ' X86.cx);
+		if of_field
+			call X86.E: ('mov ecx, ' rooms);
+			call X86.E: ('lea esi, [esi + ecx*' X86.word ']');
+		;;
+		elif v.growing_elements
+			call X86.E: ('lea esi, [esi + ' (X86.word * (v.Count)) ']');
+		;;
+		else
+			call X86.E: ('mov ecx, [' (X86.T: v.label) ' + ' X86.view_max ']');
+			call X86.E: ('lea esi, [esi + ecx*' X86.word ']');
+		;;
+		call X86.E: 'mov ecx, [esi]';
+		call X86.E: ('mov [' at_ ' + ' X86.room_at '], ecx');
+		call X86.E: ('mov ' X86.q ' [' at_ ' + ' (X86.text_slot + X86.word) '], ' X86.si '   ; and its room');
+		call X86.Address: 'eax' slots;
+		call X86.E: 'push eax';
+		backs.list++ slots;
+	[end: true]
+
+	# ---------------------------------------------------------------- errors a program stops with
+
+	# stops with an error (what if call ... throws catches) that names the line and file
+	[Stop: ptr<u8> text: ''; int start: 0; int kind: 0;]
+		call X86.Need: 'phi_throw';
+		call X86Held.StoreLoopHeld;
+		call X86.Address: 'edx' (X86.String: (Words.Of: text));
+		call X86.E: ('mov eax, ' (X86.LineOf: start));
+		Word name: (X86.String: (X86.FileName));
+		if X86.bits64 call X86.Address: 'esi' name;
+		if not X86.bits64 call X86.E: ('mov esi, ' (X86.T: name) '   ; it stops here, so esi is free');
+		call X86.E: ('mov ebx, ' kind);
+		call X86.E: 'jmp phi_throw';
+	[end]
+
+	# Mem's calls that run the CPU's string instructions for a count: their last parameter
+	[TakesACount: ref MethodSymbol m; : bln]
+		ptr<u8> name: (Words.Text: m.decl.name);
+		if not (Strings.Same: name 'Copy') and not (Strings.Same: name 'Move') and not (Strings.Same: name 'Fill') and not (Strings.Same: name 'Fill32') return false;
+	[end: (Strings.Same: (Words.Text: m.decl.owner.file.path) 'lib/phi/memory/mem.phi')]
+
+	# The count just pushed for a Mem call, 2 billion or more: a negative number, or a subtraction that went below 0, and
+	# copying that many bytes would run through all of memory. It's checked here rather than in mem.phi so that the error
+	# names the line of the call.
+	[CountCheck: ref MethodSymbol m; ref Expr count;]
+		i64 known: 0;
+		if (Folding.Evaluate: count addr known) and known >= 0 and known <= 2147483647 return;
+		Word ok: (X86.NewLabel: 'countok');
+		call X86.E: 'cmp dword [esp], 0        ; the count, which has its top bit set from 2 billion up';
+		call X86.To: 'jge' ok;
+		call Stop: ('a count of 2 billion or more for Mem.' (Words.Text: m.decl.name) ' (a negative number, or a subtraction below 0)') (count.Head).start COUNT;
+		call X86.Here: ok;
+	[end]
+
+	# The number in eax, going to a variable, field, parameter or result of the other kind, as its own type keeps it (a
+	# signed one with its sign through all 32 bits, an unsigned one with zeros above): a signed one going to an unsigned
+	# type changes if it's negative; an unsigned one going to a signed type of its width if that type's top bit is set.
+	[NumberCheck: ref CheckedNumberExpr check;]
+		Word ok: (X86.NewLabel: 'numberok');
+		ptr<PhiType> from: (Binder.TypeOf: check.operand);
+		int bits: (check.head.type.ElementSize) * 8;
+		if (from.IsSigned) or bits >= 32
+			call X86.E: 'test eax, eax';
+			call X86.To: 'jns' ok;
+		;;
+		else
+			call X86.E: ('test eax, 0x' (X86Values.Upper: ((1 as u64) << (bits - 1))));
+			call X86.To: 'jz' ok;
+		;;
+		call Stop: (X86.T: (FormValues.CheckedNumberText: check)) check.head.start CONVERT;
+		call X86.Here: ok;
+	[end]
+
+	# the same for a 64-bit number in edx:eax: the sign of its top half
+	[WideNumberCheck: ref CheckedNumberExpr check;]
+		Word ok: (X86.NewLabel: 'numberok');
+		call X86.E: 'test edx, edx';
+		call X86.To: 'jns' ok;
+		call Stop: (X86.T: (FormValues.CheckedNumberText: check)) check.head.start CONVERT;
+		call X86.Here: ok;
+	[end]
+
+	# ---------------------------------------------------------------- small methods written out where they're called
+
+	# True when a call to the method is written out in place instead (32-bit code): a small method with no loops, whose
+	# parameters, variables and result are each one register, and whose every statement runs with the caller's variables in
+	# registers (so none needs a fence). Two levels at most, and never a method into itself. (Not in 64-bit code: measured
+	# there it made the programs bigger and no faster.)
+	[CanInline: ref MethodSymbol m; : bln]
+		if m.decl.is_compiled return false;         # its code is in its library
+		if X86.debug_info or not X86.bits32 or X86.bits64 or m is current or inlining.len >= 2 return false;
+		while each one in inlining
+			if one is m return false;
+		;;
+		if m.inlines is 0
+			m.inlines is 2;                         # (a method that reaches itself isn't inlined)
+			if (Inlinable: m)
+				m.inlines is 1;
+			;;
+		;;
+	[end: m.inlines is 1]
+
+	[Inlinable: ref MethodSymbol m; : bln]
+		if m.is_hook or m.is_interrupt_handler return false;
+		if not (m.return_type.IsVoid) and not (m.return_type.IsNumeric) return false;
+		while each p in m.parameters
+			if not (p.type.IsNumeric) or p.text_ref or p.decl.at_address exists return false;
+		;;
+		while each v in m.locals
+			if not (v.type.IsNumeric) or v.ownership is not Ownership.NONE or v.decl.at_address exists or v.decl.is_new return false;
+		;;
+		new Nodes all;
+		int count: 0;
+		call all.Body: m.decl.body;
+		int parts: 2;
+		while parts > 0
+			while (all.Next)
+				count++;
+				# its variables live in the caller's frame, so nothing may take their address
+				if all.expression is AddrExpr a
+					ref VariableSymbol v;
+					if (X86Places.IsNamed: a.operand v) and v.is_local return false;
+				;;
+			;;
+			parts--;
+			if parts is 1 call all.Expression: m.decl.result;
+		;;
+		if count > INLINE_NODES return false;
+		ptr<PhiType> outer: X86Held.result_type;
+		X86Held.result_type is m.return_type;
+		bln safe: (InlineSafe: m.decl.body);
+		if safe and m.decl.result exists
+			safe is ((Binder.TypeOf: m.decl.result).IsNumeric) and (X86Held.Value: m.decl.result);
+		;;
+		X86Held.result_type is outer;
+	[end: safe]
+
+	[InlineSafe: Stmts body; : bln]
+		while each s in body.list
+			when s
+				is IfStmt i
+					if not (X86Held.Value: i.condition) or not (InlineSafe: i.then) return false;
+					if i.has_else and not (InlineSafe: i.otherwise) return false;
+				;;
+				is UnsafeStmt u
+					if not (InlineSafe: u.body) return false;
+				;;
+				is WhileStmt w
+					return false;
+				;;
+				is WhileEachStmt w
+					return false;
+				;;
+				is WhenStmt w
+					return false;
+				;;
+				is BreakStmt b
+					return false;
+				;;
+				is ContinueStmt c
+					return false;
+				;;
+				else
+					if not (X86Held.Statement: s) return false;
+				;;
+			;;
+		;;
+	[end: true]
+
+	# whether the method's code gives one of its parameters another value
+	[Changes: ref MethodSymbol m; ref VariableSymbol p; : bln]
+		new Nodes all;
+		call all.Body: m.decl.body;
+		while (all.Next)
+			if all.statement is empty continue;
+			ref Expr target;
+			if all.statement is AssignStmt a
+				target is a.target;
+			;;
+			elif all.statement is CallStmt c
+				target is c.result_target;
+			;;
+			if target is empty continue;
+			ref VariableSymbol v;
+			if (X86Places.IsNamed: target v) and v is p return true;
+		;;
+	[end: false]
+
+	# A call written out in place, its result in eax. The method's parameters and variables get room in this frame for the
+	# call (each call its own, so a call in an argument can't change another's); a parameter the method never changes, given
+	# a variable that's in a register, is that register.
+	[Inline: ref MethodSymbol m; Exprs arguments;]
+		InlinedPlace places[];
+		str name: (X86.T: m.name);
+		call X86.Comment: (name ', written out here (' (X86.FilePath: m.decl.owner.file) ')');
+		# the arguments first, all of them, before any parameter's place changes
+		while int i: 0; i < m.parameters.len; i++;
+			ref VariableSymbol p: m.parameters:i;
+			ref Expr value;
+			if i < arguments.list.len
+				value is arguments.list:i;
+			;;
+			elif p.decl.values.list.len > 0
+				value is p.decl.values.list:0;
+			;;
+			InlinedPlace one;
+			one.variable is p;
+			one.before is p.label;
+			one.register is Word.NONE;
+			int held: (Given: value p m);
+			if held >= 0
+				one.label is X86Held.held:held.home;
+				one.register is X86Held.held:held.register;
+			;;
+			else
+				one.label is (InlineArgument: value p);
+			;;
+			places++ one;
+		;;
+		while each v in m.locals
+			bln whole: (X86Held.Whole: v);
+			InlinedPlace one;
+			one.variable is v;
+			one.before is v.label;
+			one.register is Word.NONE;
+			one.label is (InlineRoom: whole);
+			if v.decl.values.list.len is 0 and not v.needs_init_code
+				# starts at zero, as it would
+				if whole call X86.E: ('mov qword [' (X86.T: one.label) '], 0');
+				if not whole call X86.E: ('mov dword [' (X86.T: one.label) '], 0');
+			;;
+			places++ one;
+		;;
+
+		# the method's own code, in its own file, returning to the end of it
+		ref SourceFile outer_file: X86.file;
+		Word outer_label: return_label;
+		bln outer_used: return_used;
+		ptr<PhiType> outer_type: X86Held.result_type;
+		int aliases: X86Held.held.len;
+		while int i: 0; i < places.len; i++;
+			ref VariableSymbol v: places:i.variable;
+			if places:i.register is Word.NONE
+				v.label is places:i.label;
+				continue;
+			;;
+			call X86Held.Alias: v places:i.register places:i.label;
+			v.label is (X86Held.AwayName: v);
+		;;
+		inlining++ m;
+		X86.file is m.decl.owner.file;
+		if m.decl.own_file exists
+			X86.file is m.decl.own_file;
+		;;
+		return_label is (X86.NewLabel: 'inlined');
+		return_used is false;
+		X86Held.result_type is m.return_type;
+
+		call X86Statements.All: m.decl.body;
+		if m.decl.result exists
+			call X86.Source: (m.decl.result.Head).start;
+			call X86Values.Of: m.decl.result;
+		;;
+		if return_used call X86.Here: return_label;
+		call X86.Comment: (name ', written out up to here');
+
+		inlining.len is inlining.len - 1;
+		X86Held.held.len is aliases;
+		while int i: 0; i < places.len; i++;
+			ref VariableSymbol v: places:i.variable;
+			v.label is places:i.before;
+		;;
+		X86.file is outer_file;
+		return_label is outer_label;
+		return_used is outer_used;
+		X86Held.result_type is outer_type;
+		X86.last_file is empty;             # the caller's next line gets its comment again
+		X86.last_line is 0;
+	[end]
+
+	# which of the variables in registers a parameter the method never changes was given, or -1
+	[Given: ref Expr value; ref VariableSymbol p; ref MethodSymbol m; : int]
+		if value is empty or not X86Held.live return -1;
+		ref VariableSymbol given_;
+		if not (X86Places.IsNamed: value given_) return -1;
+		if (Changes: m p) return -1;
+		if (X86Held.Whole: p)
+			if not (X86Held.Whole: given_) return -1;
+		;;
+		elif (X86.Kept: given_.type) is not 4 or (X86.Kept: p.type) is not 4
+			return -1;
+		;;
+		while int k: 0; k < X86Held.held.len; k++;
+			if X86Held.held:k.variable is given_ return k;
+		;;
+	[end: -1]
+
+	[InlineRoom: bln whole: false; : Word]
+		if whole return (X86.Temp: 8);
+	[end: (X86.Temp: 4)]
+
+	# a parameter's place, with the argument's value in it
+	[InlineArgument: ref Expr value; ref VariableSymbol p; : Word]
+		bln whole: (X86Held.Whole: p);
+		Word slot: (InlineRoom: whole);
+		str at_: (X86.T: slot);
+		i64 k: 0;
+		if whole
+			# (a constant goes in as a pointer's does anywhere: one that fits in 32 bits as it is, a bigger one through eax,
+			# which clears the top)
+			if value is empty
+				call X86.E: ('mov qword [' at_ '], 0');
+			;;
+			elif (Folding.Evaluate: value addr k) and k >= -2147483648 and k <= 2147483647
+				call X86.E: ('mov qword [' at_ '], ' k);
+			;;
+			else
+				call X86Values.Of: value;
+				call X86.E: ('mov qword [' at_ '], rax');
+			;;
+			return slot;
+		;;
+		if value is empty
+			call X86.E: ('mov dword [' at_ '], 0');
+			return slot;
+		;;
+		str as_is: (X86Values.Direct: value);
+		if as_is.len > 0 and not (Strings.Contains: as_is '[')
+			call X86.E: ('mov dword [' at_ '], ' as_is);
+		;;
+		else
+			call X86Values.Of: value;
+			call X86.E: ('mov dword [' at_ '], eax');
+		;;
+	[end: slot]
+
+	# ---------------------------------------------------------------- the system's own calls
+
+	str SYSTEM_32: 'ebx' 'ecx' 'edx' 'esi' 'edi' 'ebp';
+	str SYSTEM_64: 'rdi' 'rsi' 'rdx' 'r10' 'r8' 'r9';
+	str KEPT_32: 'ebp' 'edi' 'esi' 'ebx';
+	str KEPT_64: 'rsi' 'rdi';
+
+	# sys.Write: a Linux system call, its values in the registers the system reads
+	[System: SysCallDecl s; Exprs arguments;]
+		call X86.Comment: ('sys.' (X86.T: s.name) ', system call ' s.number);
+		int kept: 4;
+		if X86.bits64
+			kept is 2;
+		;;
+		while int k: 0; k < kept; k++;
+			if X86.bits64 call X86.E: ('push ' KEPT_64:k);
+			if not X86.bits64 call X86.E: ('push ' KEPT_32:k);
+		;;
+		while int i: 0; i < arguments.list.len; i++;
+			ref Expr one: arguments.list:i;
+			bln wide: false;
+			if i < s.parameter_types.len
+				wide is (s.parameter_types:i.IsWide) and X86.bits64;
+			;;
+			if wide
+				# a 64-bit number is all of one register: its halves, joined
+				call X86Wide.Of: one;
+				call Join;
+			;;
+			else
+				call X86Values.Of: one;
+			;;
+			call X86.E: 'push eax';
+		;;
+		while int i: arguments.list.len - 1; i >= 0; i--;
+			if X86.bits64 call X86.E: ('pop ' SYSTEM_64:i);
+			if not X86.bits64 call X86.E: ('pop ' SYSTEM_32:i);
+		;;
+		call X86.E: ('mov eax, ' s.number);
+		if X86.bits64 call X86.E: 'syscall';
+		if not X86.bits64 call X86.E: 'int 0x80';
+		while int k: kept - 1; k >= 0; k--;
+			if X86.bits64 call X86.E: ('pop ' KEPT_64:k);
+			if not X86.bits64 call X86.E: ('pop ' KEPT_32:k);
+		;;
+		if not X86.bits64 or s.result_type is 0 return;
+		# and one comes back the same way, for edx:eax
+		if (s.result_type.IsWide) call Halves;
+	[end]
+
+	# edx:eax = the 64-bit number in rax
+	[Halves]
+		call X86.E: 'mov rdx, rax';
+		call X86.E: 'shr rdx, 32';
+		call X86.E: 'mov eax, eax';
+	[end]
+
+	# ---------------------------------------------------------------- outside libraries' functions
+
+	str WHOLE: 'rdi' 'rsi' 'rdx' 'rcx' 'r8' 'r9';           # System V's
+	str WINDOWS: 'rcx' 'rdx' 'r8' 'r9';
+
+	# Where the system puts an outside function's address: one slot for each library and name, whichever name the library
+	# was given (phi_outside_SDL3_dll_SDL_Init). It says which library by its file's name, not its number among the
+	# program's: a compiled library's code uses the label without knowing the rest.
+	[OutsideLabel: ref OutsideFunctionDecl f; : str]
+	[end: ('phi_outside_' (ImportName: (X86.T: f.library_path)) '_' (X86.T: f.name))]
+
+	[ImportName: ptr<u8> path: ''; : ptr<u8>]
+	[end: (Words.Text: (Libraries.LabelName: (Strings.Lower: path)))]
+
+	# what a value goes as: its parameter's type (one of C's variadic part as C promotes it: an f32 is an f64 there)
+	[GoesAs: ref OutsideFunctionDecl f; Exprs arguments; int i: 0; : ptr<PhiType>]
+		ptr<PhiType> t: 0;
+		if i < f.parameter_types.len
+			t is f.parameter_types:i;
+		;;
+		else
+			ref Expr one: arguments.list:i;
+			t is (Binder.TypeOf: one);
+		;;
+		if f.variadic_from >= 0 and i >= f.variadic_from and (t.kind is TypeKind.F32 or t.kind is TypeKind.F16) return Types.f64_;
+	[end: t]
+
+	# A value for an outside function, in eax (rax). C's (void *)-1, a negative number given where an address goes, is all
+	# 64 bits of it in 64-bit code, where an int would be the low 32.
+	[AddressOrValue: ref Expr value; ptr<PhiType> goes_as: 0;]
+		i64 below_: 0;
+		if (Hosts.Is64: Binder.host) and (goes_as.IsPointer) and not ((Binder.TypeOf: value).IsPointer) and (Folding.Evaluate: value addr below_)
+			if below_ < 0 and below_ >= -2147483648
+				call X86.E: ('mov rax, ' below_);
+				return;
+			;;
+		;;
+		call X86Values.Of: value;
+	[end]
+
+	# what C gives as a byte or a half is its low bits alone: the rest of eax is anything
+	[Narrowed: ptr<PhiType> result: 0;]
+		if result.kind is TypeKind.I8
+			call X86.E: 'movsx eax, al';
+		;;
+		elif result.kind is TypeKind.U8 or result.kind is TypeKind.BOOL or result.kind is TypeKind.CHR
+			call X86.E: 'movzx eax, al';
+		;;
+		elif result.kind is TypeKind.I16
+			call X86.E: 'movsx eax, ax';
+		;;
+		elif result.kind is TypeKind.U16
+			call X86.E: 'movzx eax, ax';
+		;;
+	[end]
+
+	# what a 64-bit function gave, where PHI has it: xmm0's onto the float stack, rax's halves in edx:eax
+	[Gave: ptr<PhiType> result: 0;]
+		if (result.IsFloat)
+			call X86.E: 'sub rsp, 8';
+			if result.kind is TypeKind.F64
+				call X86.E: 'movsd [rsp], xmm0';
+				call X86.E: 'fld qword [rsp]';
+			;;
+			else
+				call X86.E: 'movss [rsp], xmm0';
+				call X86.E: 'fld dword [rsp]';
+			;;
+			call X86.E: 'add rsp, 8';
+		;;
+		elif (result.IsWide)
+			call Halves;
+		;;
+		else
+			call Narrowed: result;
+		;;
+	[end]
+
+	# A call to an outside library's function (Kernel32.CreateThread: ...), through the address the system wrote into the
+	# program's table when it loaded it.
+	[Outside: ref OutsideFunctionDecl f; Exprs arguments;]
+		call X86.Comment: ((X86.T: f.library) '.' (X86.T: f.name) ', from ' (X86.T: f.library_path));
+		ptr<PhiType> result: Types.int_;
+		if f.result_type is not 0
+			result is f.result_type;
+		;;
+		if X86.host is Host.LINUX64
+			call OutsideLinux: f arguments result;
+		;;
+		elif X86.bits64
+			call OutsideWindows: f arguments result;
+		;;
+		else
+			call Outside32: f arguments result;
+		;;
+	[end]
+
+	# the values, each 8 bytes, the first pushed first
+	[Push64: ref OutsideFunctionDecl f; Exprs arguments;]
+		while int i: 0; i < arguments.list.len; i++;
+			ref Expr one: arguments.list:i;
+			ptr<PhiType> t: (GoesAs: f arguments i);
+			if (t.IsFloat) or (t.IsWide)
+				call WideOrFloat: t one;
+			;;
+			else
+				call AddressOrValue: one t;
+				call X86.E: 'push eax';
+			;;
+		;;
+	[end]
+
+	# As C calls a function on 64-bit Linux (System V): whole values in rdi, rsi, rdx, rcx, r8 and r9, floats in xmm0 to
+	# xmm7, the rest on the stack in order, the stack 16 bytes aligned, and al how many xmm registers hold values (a
+	# variadic function reads it). rsi and rdi, which PHI's code expects kept, aren't C's to keep. r12 keeps where the
+	# stack was.
+	[OutsideLinux: ref OutsideFunctionDecl f; Exprs arguments; ptr<PhiType> result: 0;]
+		int n: arguments.list.len;
+		call X86.E: 'push r12';
+		call X86.E: 'push rsi';
+		call X86.E: 'push rdi';
+		# the C call running before this one (a callback's), put back after it
+		call X86.E: ('push qword [' X86.segment ':' C_CALL ']');
+		call Push64: f arguments;
+		call X86.E: 'mov r12, rsp';             # the values: the first at [r12 + 8 * (n - 1)]
+		bln into_place: f.register_parts.len > 0;           # (the first value is where a struct given back in registers goes)
+		int stacked[];
+		str moves[];
+		int ints: 0;
+		int floats: 0;
+		int first: 0;
+		if into_place
+			first is 1;
+		;;
+		while int i: first; i < n; i++;
+			ptr<PhiType> t: (GoesAs: f arguments i);
+			int where_: 0;
+			if i < f.piece_where.len
+				where_ is f.piece_where:i;
+			;;
+			int at_: 8 * (n - 1 - i);
+			bln in_float: (t.IsFloat) or where_ is 1;
+			if where_ is 2 or (in_float and floats is 8) or (not in_float and ints is 6)
+				stacked++ i;
+			;;
+			elif where_ is 1
+				moves++ ('movq xmm' floats ', qword [r12 + ' at_ ']');
+				floats++;
+			;;
+			elif in_float and t.kind is TypeKind.F64
+				moves++ ('movsd xmm' floats ', [r12 + ' at_ ']');
+				floats++;
+			;;
+			elif in_float
+				moves++ ('movss xmm' floats ', [r12 + ' at_ ']');
+				floats++;
+			;;
+			else
+				moves++ ('mov ' WHOLE:ints ', [r12 + ' at_ ']');
+				ints++;
+			;;
+		;;
+		if stacked.len > 0 call X86.E: ('sub rsp, ' (8 * stacked.len));
+		call X86.E: 'and rsp, -16';
+		while int k: 0; k < stacked.len; k++;
+			call X86.E: ('mov rax, [r12 + ' (8 * (n - 1 - stacked:k)) ']');
+			call X86.E: ('mov [rsp + ' (8 * k) '], rax');
+		;;
+		while int k: 0; k < moves.len; k++;
+			call X86.E: moves:k;
+		;;
+		# where C is called from, for the line of a fault in it (system.asm's handler)
+		Word site: (X86.NewLabel: 'c_call');
+		call X86.E: ('lea r11, [rel ' (X86.T: site) ']');
+		call X86.E: ('mov [' X86.segment ':' C_CALL '], r11');
+		call X86.E: ('mov eax, ' floats);
+		call X86.Here: site;
+		call X86.E: ('call [rel ' (OutsideLabel: f) ']');
+		call X86.E: 'mov rsp, r12';
+		if into_place call StructGiven: f (8 * (n - 1));
+		if n > 0 call X86.E: ('add rsp, ' (8 * n));
+		call X86.E: ('pop qword [' X86.segment ':' C_CALL ']');
+		call X86.E: 'pop rdi';
+		call X86.E: 'pop rsi';
+		call X86.E: 'pop r12';
+		call Gave: result;
+	[end]
+
+	# a struct given back in registers: its whole parts in rax then rdx, its float parts in xmm0 then xmm1, stored where
+	# it's to go
+	[StructGiven: ref OutsideFunctionDecl f; int place: 0;]
+		call X86.E: ('mov r11, [r12 + ' place ']');
+		int wholes: 0;
+		int reals: 0;
+		while each part in f.register_parts
+			str to: ('[r11 + ' part.offset '], ');
+			if part.in_float
+				if part.size is 8 call X86.E: ('movsd ' to 'xmm' reals);
+				if part.size is not 8 call X86.E: ('movss ' to 'xmm' reals);
+				reals++;
+				continue;
+			;;
+			ptr<u8> letter: 'd';
+			if wholes is 0
+				letter is 'a';
+			;;
+			wholes++;
+			if part.size is 8
+				call X86.E: ('mov ' to 'r' letter 'x');
+			;;
+			elif part.size is 4
+				call X86.E: ('mov ' to 'e' letter 'x');
+			;;
+			elif part.size is 2
+				call X86.E: ('mov ' to letter 'x');
+			;;
+			else
+				call X86.E: ('mov ' to letter 'l');
+			;;
+		;;
+	[end]
+
+	# In 32-bit code esi keeps where the stack was, so the call is right whether the function takes its values off (stdcall:
+	# Windows' own) or leaves them (cdecl: C libraries'); a float comes back in st0 and a 64-bit number in edx:eax, as PHI
+	# has them. The C call running before this one (a callback's) is put back after it.
+	[Outside32: ref OutsideFunctionDecl f; Exprs arguments; ptr<PhiType> result: 0;]
+		int n: arguments.list.len;
+		call X86.LoadBlock: 'eax';
+		call X86.E: ('push dword [eax + ' C_CALL_32 ']');
+		if n > 0 call X86.E: 'push esi';
+		int bytes_: 0;
+		while int i: n - 1; i >= 0; i--;
+			ref Expr one: arguments.list:i;
+			ptr<PhiType> t: (GoesAs: f arguments i);
+			if (t.IsFloat) or (t.IsWide)
+				int its: (WideOrFloat: t one);
+				bytes_++ its;
+				continue;
+			;;
+			call AddressOrValue: one t;
+			call X86.E: 'push eax';
+			bytes_++ 4;
+		;;
+		if n > 0 call X86.E: ('lea esi, [esp + ' bytes_ ']');
+		# where C is called from, for the line of a fault in it (system.asm's filter)
+		Word site: (X86.NewLabel: 'c_call');
+		call X86.LoadBlock: 'eax';
+		call X86.E: ('mov dword [eax + ' C_CALL_32 '], ' (X86.T: site));
+		call X86.Here: site;
+		call X86.E: ('call [' (OutsideLabel: f) ']');
+		if n > 0
+			call X86.E: 'mov esp, esi';
+			call X86.E: 'pop esi';
+		;;
+		call X86.E: 'mov ecx, eax';
+		call X86.LoadBlock: 'eax';
+		call X86.E: ('pop dword [eax + ' C_CALL_32 ']');
+		call X86.E: 'mov eax, ecx';
+		call Narrowed: result;
+	[end]
+
+	# 64-bit Windows: the first four values go in rcx, rdx, r8 and r9 and the rest on the stack, above 32 bytes the function
+	# may write (its shadow space), the stack 16-byte aligned. r12 keeps where the stack was.
+	[OutsideWindows: ref OutsideFunctionDecl f; Exprs arguments; ptr<PhiType> result: 0;]
+		int n: arguments.list.len;
+		call X86.E: 'push r12';
+		# the C call running before this one (a callback's), put back after it
+		call X86.LoadBlock: 'eax';
+		call X86.E: ('push qword [rax + ' C_CALL ']');
+		call Push64: f arguments;
+		call X86.E: 'mov r12, rsp';             # the values: the first at [r12 + 8 * (n - 1)]
+		while int i: 0; i < n; i++;
+			if i >= f.copied.len break;
+			if f.copied:i > 0 call Copied: f.copied:i (8 * (n - 1 - i));
+		;;
+		int above_: 32;
+		if n > 4
+			above_ is 32 + 8 * (n - 4);
+		;;
+		call X86.E: ('sub rsp, ' above_);
+		call X86.E: 'and rsp, -16';
+		while int i: 0; i < n; i++;
+			str value: ('[r12 + ' (8 * (n - 1 - i)) ']');
+			if i >= 4
+				call X86.E: ('mov rax, ' value);
+				call X86.E: ('mov [rsp + ' (32 + 8 * (i - 4)) '], rax');
+				continue;
+			;;
+			call X86.E: ('mov ' WINDOWS:i ', ' value);
+			# (a float goes in its xmm register, and in the whole one too: a variadic function reads that)
+			ptr<PhiType> t: (GoesAs: f arguments i);
+			if t.kind is TypeKind.F64
+				call X86.E: ('movsd xmm' i ', ' value);
+			;;
+			elif (t.IsFloat)
+				call X86.E: ('movss xmm' i ', ' value);
+			;;
+		;;
+		# where C is called from, for the line of a fault in it (system.asm's handler)
+		Word site: (X86.NewLabel: 'c_call');
+		call X86.LoadBlock: 'eax';
+		call X86.E: ('lea r11, [rel ' (X86.T: site) ']');
+		call X86.E: ('mov [rax + ' C_CALL '], r11');
+		call X86.Here: site;
+		call X86.E: ('call [rel ' (OutsideLabel: f) ']');
+		call X86.E: 'mov rsp, r12';
+		if n > 0 call X86.E: ('add rsp, ' (8 * n));
+		call X86.E: 'mov r10, rax';
+		call X86.LoadBlock: 'eax';
+		call X86.E: ('pop qword [rax + ' C_CALL ']');
+		call X86.E: 'mov rax, r10';
+		call X86.E: 'pop r12';
+		call Gave: result;
+	[end]
+
+	# C's by value for a struct that isn't 1, 2, 4 or 8 bytes: a copy of it, whose address the function gets (what it does
+	# to its own doesn't reach the caller's)
+	[Copied: int bytes_: 0; int place: 0;]
+		call X86.E: ('sub rsp, ' ((bytes_ + 15) / 16 * 16));
+		call X86.E: ('mov r10, [r12 + ' place ']');
+		int done: 0;
+		if bytes_ >= 64
+			Word next: (X86.NewLabel: 'copy');
+			call X86.E: ('mov ecx, ' (bytes_ / 8));
+			call X86.E: 'xor r11d, r11d';
+			call X86.Here: next;
+			call X86.E: 'mov rax, [r10 + r11 * 8]';
+			call X86.E: 'mov [rsp + r11 * 8], rax';
+			call X86.E: 'inc r11d';
+			call X86.E: 'dec ecx';
+			call X86.To: 'jnz' next;
+			done is bytes_ / 8 * 8;
+		;;
+		while done + 8 <= bytes_
+			call CopyStep: 'rax' done;
+			done++ 8;
+		;;
+		if done + 4 <= bytes_
+			call CopyStep: 'eax' done;
+			done++ 4;
+		;;
+		if done + 2 <= bytes_
+			call CopyStep: 'ax' done;
+			done++ 2;
+		;;
+		if done < bytes_ call CopyStep: 'al' done;
+		call X86.E: ('mov [r12 + ' place '], rsp');
+	[end]
+
+	[CopyStep: ptr<u8> register: ''; int place: 0;]
+		call X86.E: ('mov ' register ', [r10 + ' place ']');
+		call X86.E: ('mov [rsp + ' place '], ' register);
+	[end]
+
+	# ---------------------------------------------------------------- where outside code calls a method
+
+	str ENTRY_32: 'ebx' 'esi' 'edi';
+	str ENTRY_64: 'rbx' 'rsi' 'rdi' 'r12' 'r13' 'r14' 'r15';
+
+	# a C library may call the program's methods on threads of its own: a Windows program, and a 64-bit Linux one that loads
+	# libraries
+	[ForeignThreads: : bln]
+		if X86.unit.kind is not UnitKind.PROGRAM return false;
+	[end: (Hosts.IsWindows: X86.host) or X86.host is Host.LINUX64 and X86.unit.outside_functions.len > 0]
+
+	[EntryLabel: ref MethodSymbol m; bln c: false; : Word]
+		if c return (Words.Of: ('phi_foreign_c_' (X86.T: m.label)));
+	[end: (Words.Of: ('phi_foreign_' (X86.T: m.label)))]
+
+	# Where outside code calls a method (addr Window.Event for a C function pointer): what it's given is pushed as PHI's
+	# methods take it, and the registers outside code expects kept are.
+	[ForeignEntry: ref MethodSymbol m; bln c: false;]
+		int n: m.parameters.len;
+		call X86.Line: '';
+		if c call X86.Comment: ('where a C library calls ' (X86.T: m.name));
+		if not c call X86.Comment: ('where outside code calls ' (X86.T: m.name));
+		call X86.Here: (EntryLabel: m c);
+		int kept: 3;
+		if X86.bits64
+			kept is 7;
+		;;
+		call X86.E: 'push ebp';
+		call X86.E: 'mov ebp, esp';
+		while int k: 0; k < kept; k++;
+			if X86.bits64 call X86.E: ('push ' ENTRY_64:k);
+			if not X86.bits64 call X86.E: ('push ' ENTRY_32:k);
+		;;
+		call X86.E: 'cld';
+		if c and (ForeignThreads)
+			# C may be calling on a thread of its library's own, which has no block (for catches, and what's thrown) until
+			# it's given one here; and from the program's start a lock is taken as one other threads may want
+			call X86.Need: 'phi_foreign_thread';
+			call X86.Need: 'phi_threads_many';
+			call X86.E: 'call phi_foreign_thread';
+		;;
+		int pushed: 0;
+		if X86.host is Host.LINUX64
+			call EntryLinux: m;
+			pushed is 8 * n;
+		;;
+		else
+			pushed is (EntryOther: m);
+		;;
+		call X86.To: 'call' m.label;
+		if n > 0 and X86.host is Host.LINUX64 call X86.E: ('add rsp, ' pushed);
+		if n > 0 and X86.host is not Host.LINUX64 call X86.E: ('add esp, ' pushed);
+		if X86.bits64 and (m.return_type.IsFloat)
+			# the float stack's, in xmm0 where C has a float
+			call X86.E: 'sub rsp, 8';
+			if m.return_type.kind is TypeKind.F64
+				call X86.E: 'fstp qword [rsp]';
+				call X86.E: 'movsd xmm0, [rsp]';
+			;;
+			else
+				call X86.E: 'fstp dword [rsp]';
+				call X86.E: 'movss xmm0, [rsp]';
+			;;
+			call X86.E: 'add rsp, 8';
+		;;
+		elif X86.bits64 and (m.return_type.IsWide)
+			call Join;
+		;;
+		while int k: kept - 1; k >= 0; k--;
+			if X86.bits64 call X86.E: ('pop ' ENTRY_64:k);
+			if not X86.bits64 call X86.E: ('pop ' ENTRY_32:k);
+		;;
+		call X86.E: 'pop ebp';
+		# (in 32-bit code Windows' own callbacks take their values off, stdcall; C's leave them, cdecl)
+		if not X86.bits64 and n > 0 and not c
+			call X86.E: ('ret ' pushed);
+		;;
+		else
+			call X86.E: 'ret';
+		;;
+	[end]
+
+	# as C calls on 64-bit Linux: whole values in rdi, rsi, rdx, rcx, r8 and r9, floats in xmm0 to xmm7, the rest above the
+	# return address in order
+	[EntryLinux: ref MethodSymbol m;]
+		int ints: 0;
+		int floats: 0;
+		int above_: 16;
+		while each p in m.parameters
+			if (p.type.IsFloat) and floats < 8
+				call FloatGiven: p.type floats;
+				floats++;
+			;;
+			elif not (p.type.IsFloat) and ints < 6
+				call X86.E: ('push ' WHOLE:ints);
+				ints++;
+			;;
+			else
+				call X86.E: ('push qword [rbp + ' above_ ']');
+				above_++ 8;
+			;;
+		;;
+	[end]
+
+	[FloatGiven: ptr<PhiType> t: 0; int register: 0;]
+		call X86.E: 'sub rsp, 8';
+		if t.kind is TypeKind.F64 call X86.E: ('movsd [rsp], xmm' register);
+		if t.kind is not TypeKind.F64 call X86.E: ('movss [rsp], xmm' register);
+	[end]
+
+	# Windows' own, and 32-bit code's: how many bytes it pushed (in 32-bit code a 64-bit number or an f64 is two of the
+	# stack's slots, as PHI has it too)
+	[EntryOther: ref MethodSymbol m; : int]
+		int from: 8;
+		int pushed: 0;
+		while int i: 0; i < m.parameters.len; i++;
+			ptr<PhiType> t: m.parameters:i.type;
+			if not X86.bits64
+				bln two: (t.IsWide) or t.kind is TypeKind.F64;
+				if two call X86.E: ('push dword [ebp + ' (from + 4) ']');
+				call X86.E: ('push dword [ebp + ' from ']');
+				int its: 4;
+				if two
+					its is 8;
+				;;
+				from++ its;
+				pushed++ its;
+				continue;
+			;;
+			pushed++ 8;
+			if i >= 4
+				call X86.E: ('push qword [rbp + ' (48 + 8 * (i - 4)) ']');
+			;;
+			elif (t.IsFloat)
+				call FloatGiven: t i;
+			;;
+			else
+				call X86.E: ('push ' WINDOWS:i);
+			;;
+		;;
+	[end: pushed]
+}

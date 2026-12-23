@@ -1,0 +1,385 @@
+# An x86 program's or kernel's data: its classes' variables, the texts and numbers written in it, and where each line's
+# code starts (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, EmitData on).
+use words;
+use a64.data;
+use a64.write;
+use data.buffer;
+use data.numbers;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use x86.write;
+use user.strings;
+
+phi.X86Data:Library
+{
+	const u32 IN_DATA: 0x80000000;  # the bit of a growing text's room that says its text is in the program's data, not the heap
+
+	new Buffer out_;
+	u64 floats[];                   # the bits of the f64s written in the program, in the order they were met
+	Word vecs[];                    # the 16 bytes of the vecs known when it's built, as they're written
+	new ByWord vec_places;
+
+	[Start]
+		call out_.Clear;
+		floats.len is 0;
+		vecs.len is 0;
+		call vec_places.Clear;
+	[end]
+
+	[A: ptr<u8> text: 0;]
+		call out_.Add: text;
+	[end]
+
+	[Line: ptr<u8> text: '';]
+		call out_.Add: text;
+		call out_.AddByte: '\n';
+	[end]
+
+	# where an f64 written in the program is
+	[Float: f64 value: 0.0; : str]
+		ptr<u64> bits: (addr value) as ptr<u64>;
+		while int k: 0; k < floats.len; k++;
+			if floats:k is bits:0 return ('phi_float_' k);
+		;;
+		floats++ bits:0;
+	[end: ('phi_float_' (floats.len - 1))]
+
+	# where a vec whose bytes are known is: 1, 0, 0, 0, 2 ...
+	[Vec: ptr<u8> bytes: ''; : str]
+		Word key: (Words.Of: bytes);
+		int place: (vec_places.Get: key);
+		if place is 0
+			vecs++ key;
+			place is vecs.len;
+			call vec_places.Set: key place;
+		;;
+	[end: ('phi_vec_' (place - 1))]
+
+	# ---------------------------------------------------------------- texts
+
+	# 'Hello', 13, 10, 0: printable text in quotes, everything else as numbers; up to a count of its bytes
+	[Bytes: Word text: Word.NONE; int count: 0x7FFFFFFF;]
+		ptr<u8> bytes: (Words.Text: text);
+		int size: (Words.Size: text);
+		if size > count
+			size is count;
+		;;
+		bln open: false;
+		while int k: 0; k < size; k++;
+			u8 c: bytes:k;
+			if c >= 0x20 and c < 0x7F and c is not '\''
+				if not open call out_.AddByte: '\'';
+				open is true;
+				call out_.AddByte: c;
+				continue;
+			;;
+			if open call A: '\', ';
+			open is false;
+			call out_.AddNumber: c;
+			call A: ', ';
+		;;
+		if open call A: '\', ';
+		call Line: '0';
+	[end]
+
+	# a text and its zero, in capacity bytes (cut to fit), at a label
+	[Text: ptr<u8> label: ''; Word text: Word.NONE; int capacity: 0;]
+		int size: (Words.Size: text);
+		if size + 1 > capacity
+			size is capacity - 1;
+			if size < 0
+				size is 0;
+			;;
+		;;
+		call A: label;
+		call A: ': db ';
+		call Bytes: text size;
+		int rest: capacity - size - 1;
+		if rest > 0 call Line: ('    times ' rest ' db 0');
+	[end]
+
+	# ---------------------------------------------------------------- variables
+
+	# 0x and big letters
+	[Hex: u64 n: 0;]
+		call A: '0x';
+		int from: out_.bytes.len;
+		call out_.AddHex: n 1;
+		while int k: from; k < out_.bytes.len; k++;
+			if out_.bytes:k >= 'a'
+				out_.bytes:k is (out_.bytes:k - 32) as u8;
+			;;
+		;;
+	[end]
+
+	# a filled array's count, after its elements
+	[Filled: ptr<PhiType> t: 0;]
+		if t.filled call Line: '    dd 0   ; how many are in it';
+	[end]
+
+	[TypeAfter: ptr<PhiType> t: 0;]
+		call A: '   ; ';
+		call Line: (Types.Show: t);
+	[end]
+
+	# a class's variable, as it is before the program runs
+	[Variable: ref VariableSymbol v;]
+		ptr<PhiType> t: v.type;
+		ptr<u8> label: (Words.Text: v.label);
+		int given: v.static_values.len;
+		str zeros: 'dd 0';
+		if X86.bits64
+			zeros is 'dq 0';
+		;;
+		if v.growing_array
+			call A: label;
+			call A: ': ';
+			call A: zeros;
+			if X86.bits64 call A: '\n    dd 0, 0';
+			if not X86.bits64 call A: ', 0, 0';
+			call Line: '   ; an array that grows: its elements (on the heap), how many, its room';
+			return;
+		;;
+		if t.kind is TypeKind.VEC
+			# (a class's is given its lanes in a method)
+			call A: (label ': times ' (t.ByteSize) ' db 0');
+			call TypeAfter: t;
+			return;
+		;;
+		if t.kind is TypeKind.F16 or t.kind is TypeKind.F32 or t.kind is TypeKind.F64
+			call Floats: v label;
+			return;
+		;;
+		if v.grows
+			call Growing: v label;
+			return;
+		;;
+		if (t.IsString)
+			Word text: Word.NONE;
+			if given is 1
+				text is (ArmData.AsText: v.static_values:0);
+			;;
+			call Text: label text v.capacity;
+			return;
+		;;
+		if t.kind is TypeKind.STR and t.room > 0
+			call Line: (label ': times ' (t.ByteSize) ' db 0   ; ' t.length ' texts of up to ' (t.room - 1));
+			return;
+		;;
+		if t.kind is TypeKind.STR
+			call Texts: v label;
+			return;
+		;;
+		if t.kind is TypeKind.STRUCT
+			call A: (label ': times ' (X86.StorageSize: v) ' db 0');
+			call TypeAfter: t;
+			return;
+		;;
+		int size: (t.ElementSize);
+		str directive: 'dd';
+		i64 mask: 0xFFFFFFFF;
+		if size is 1
+			directive is 'db';
+			mask is 0xFF;
+		;;
+		elif size is 2
+			directive is 'dw';
+			mask is 0xFFFF;
+		;;
+		elif size is 8
+			directive is 'dq';
+			mask is -1;
+		;;
+		int count: (v.Count);
+		if given is 0
+			str how_many: '';
+			if count is not 1
+				how_many is ('times ' count ' ');
+			;;
+			call Line: (label ': ' how_many directive ' 0');
+			call Filled: t;
+			return;
+		;;
+		call A: (label ': ' directive ' ');
+		while int k: 0; k < given; k++;
+			if k > 0 call A: ', ';
+			i64 n: v.static_values:k.number;
+			if v.static_values:k.is_text or v.static_values:k.is_float
+				n is 0;
+			;;
+			call out_.AddNumber: n & mask;
+		;;
+		call out_.AddByte: '\n';
+		if given < count call Line: ('    times ' (count - given) ' ' directive ' 0');
+	[end]
+
+	# a str that grows: its text and its room. Its first text is here, until it needs more room than that.
+	[Growing: ref VariableSymbol v; ptr<u8> label: '';]
+		if v.static_values.len is not 1
+			call A: label;
+			if X86.bits64 call A: ': dq 0\n    dd 0, 0';
+			if not X86.bits64 call A: ': dd 0, 0';
+			call Line: '   ; a str that grows: its text (on the heap), its room';
+			return;
+		;;
+		Word text: (ArmData.AsText: v.static_values:0);
+		int room: (Words.Size: text) + 1;
+		call Text: (label '__text') text room;
+		str end_: '   ; a str that grows: its text, its room';
+		if X86.bits64
+			call Line: (label ': dq ' label '__text\n    dd ' room ' | 0x80000000, 0' end_);
+		;;
+		else
+			call Line: (label ': dd ' label '__text, ' room ' | 0x80000000' end_);
+		;;
+	[end]
+
+	# floating point: each constant's bits
+	[Floats: ref VariableSymbol v; ptr<u8> label: '';]
+		ptr<PhiType> t: v.type;
+		int given: v.static_values.len;
+		int count: (v.Count);
+		str directive: 'dq';
+		if t.kind is TypeKind.F32
+			directive is 'dd';
+		;;
+		elif t.kind is TypeKind.F16
+			directive is 'dw';
+		;;
+		if given is 0
+			call A: (label ': times ' count ' ' directive ' 0');
+			call TypeAfter: t;
+			call Filled: t;
+			return;
+		;;
+		call A: (label ': ' directive ' ');
+		while int k: 0; k < given; k++;
+			if k > 0 call A: ', ';
+			StaticValue one: v.static_values:k;
+			f64 number: 0.0;
+			if one.is_float
+				ptr<f64> bits: (addr one.number) as ptr<f64>;
+				number is bits:0;
+			;;
+			else
+				number is one.number as f64;
+			;;
+			if t.kind is TypeKind.F64
+				ptr<u64> bits: (addr number) as ptr<u64>;
+				call Hex: bits:0;
+			;;
+			elif t.kind is TypeKind.F32
+				f32 single: number as f32;
+				ptr<u32> bits: (addr single) as ptr<u32>;
+				call Hex: bits:0;
+			;;
+			else
+				f16 half: number as f16;
+				ptr<u16> bits: (addr half) as ptr<u16>;
+				call Hex: bits:0;
+			;;
+		;;
+		call TypeAfter: t;
+		if given < count call Line: ('    times ' (count - given) ' ' directive ' 0');
+		call Filled: t;
+	[end]
+
+	# each element's text in a buffer of its own; then each one's address, then (when they grow) each one's room, a word
+	# for each
+	[Texts: ref VariableSymbol v; ptr<u8> label: '';]
+		int count: (v.Count);
+		while int k: 0; k < count; k++;
+			Word text: Word.NONE;
+			if k < v.static_values.len
+				text is (ArmData.AsText: v.static_values:k);
+			;;
+			call Text: (label '__' k) text v.capacity;
+		;;
+		call A: label;
+		if X86.bits64 call A: ': dq ';
+		if not X86.bits64 call A: ': dd ';
+		while int k: 0; k < count; k++;
+			if k > 0 call A: ', ';
+			call A: (label '__' k);
+		;;
+		call out_.AddByte: '\n';
+		if v.growing_elements
+			call A: '    dd ';
+			while int k: 0; k < count; k++;
+				if k > 0 call A: ', ';
+				call A: (v.capacity ' | 0x80000000');
+				if X86.bits64 call A: ', 0';
+			;;
+			call Line: '   ; each one\'s room: its own buffer';
+		;;
+		call Filled: v.type;
+	[end]
+
+	# ---------------------------------------------------------------- all of it
+
+	[Variables]
+		new ByWord met;
+		while each v in X86.unit.variables
+			# (a method's variables are in its frame)
+			if (v.type.IsError) or v.is_local or v.is_outside continue;
+			if (met.Get: v.label) is not 0 continue;
+			call met.Set: v.label 1;
+			# each starts on a word, so a number or pointer in it is read and written whole by other threads (and
+			# atomic steps on it stay one cache line's)
+			if X86.bits32 call Line: ('align ' X86.slot ', db 0');
+			if (v.type.Alignment) >= 16 call Line: 'align 16, db 0';
+			ref VariableSymbol one: v;
+			call Variable: one;
+		;;
+		while int k: 0; k < X86.temps.len; k++;
+			call A: (Words.Text: X86.temps:k);
+			call Line: (': times ' X86.temp_sizes:k ' db 0');
+		;;
+	[end]
+
+	# the texts and numbers written in the program
+	[Written]
+		while int k: 0; k < X86.strings.len; k++;
+			call A: ('phi_string_' k ': db ');
+			call Bytes: X86.strings:k 0x7FFFFFFF;
+		;;
+		while int k: 0; k < floats.len; k++;
+			call A: ('phi_float_' k ': dq ');
+			call Hex: floats:k;
+			call A: '   ; ';
+			u64 bits: floats:k;
+			ptr<f64> value: (addr bits) as ptr<f64>;
+			call Numbers.AddShortest: value:0 out_;
+			call out_.AddByte: '\n';
+		;;
+		while int k: 0; k < vecs.len; k++;
+			call Line: 'align 16, db 0';
+			call A: ('phi_vec_' k ': db ');
+			call Line: (Words.Text: vecs:k);
+		;;
+	[end]
+
+	# How many marks, then each mark's address, line and file name (as wide as an address each), in the order the code is
+	# in. The runtime looks an address up in it (phi_line_at).
+	[Lines: ptr<u8> last: '';]
+		if not X86.bits32 return;
+		str size: '    dd ';
+		if X86.bits64
+			size is '    dq ';
+		;;
+		call X86.Line: '';
+		call X86.Comment: 'where each line\'s code starts, the line and its file (a CPU exception\'s error says its line)';
+		call X86.Line: 'align 8';
+		call X86.Label: 'phi_lines';
+		int count: X86.marks.len;
+		if last:0 is not 0
+			count++;
+		;;
+		call X86.Line: (size count);
+		while int k: 0; k < X86.marks.len; k++;
+			call X86.Line: (size 'phi_line_' k ', ' X86.marks:k.line ', phi_string_' X86.marks:k.text);
+		;;
+		if last:0 is not 0 call X86.Line: (size last ', 0, 0');
+	[end]
+}

@@ -381,7 +381,8 @@ phi.Lengths:Library
 	[end]
 
 	# the variables an assembly block names: {name}, or a label written out
-	[InAssembly: ref RawBlockDecl raw; ref BoundUnit unit;]
+	# (what's reached by its address, or with shared what x86's class code shares: x86/held.phi)
+	[InAssembly: ref RawBlockDecl raw; ref BoundUnit unit; bln shared: false;]
 		str text: '';
 		ptr<u8> from: raw.file.text;
 		while int i: raw.text_start; i < raw.text_stop; i++;
@@ -405,13 +406,15 @@ phi.Lengths:Library
 			;;
 		;;
 		while each v in unit.variables
-			if (named.Get: v.name) is 1
-				v.reached is true;
+			bln names: (named.Get: v.name) is 1;
+			if not names and v.label is not Word.NONE
+				names is (Strings.Contains: text (Words.Text: v.label));
 			;;
-			elif v.label is not Word.NONE
-				if (Strings.Contains: text (Words.Text: v.label))
-					v.reached is true;
-				;;
+			if names and shared
+				v.shared is true;
+			;;
+			elif names
+				v.reached is true;
 			;;
 		;;
 	[end]

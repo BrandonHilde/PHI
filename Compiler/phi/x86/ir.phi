@@ -1,0 +1,9 @@
+# A method written from the intermediate form (Compiler/Phi.Compiler/CodeGen/X86Generator.Ir.cs).
+use semantics.symbols;
+
+phi.X86Ir:Library
+{
+	# the method written from the intermediate form, if it takes it; false leaves it to the generator
+	[Method: ref MethodSymbol m; : bln]
+	[end: false]
+}

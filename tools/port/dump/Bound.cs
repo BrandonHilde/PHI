@@ -8,7 +8,7 @@
 //   all        the whole program, bound
 //   ir:STEP    each method's intermediate form, after a step: built, inlined, peephole, ranges, tails, selects,
 //              unrolled, extends (a macOS program's: A64Generator.Watch)
-//   asm        a macOS program's assembly (asm:debug with --debug)
+//   asm        the program's assembly (asm:debug with --debug)
 using System.Reflection;
 using System.Text;
 using Phi.Compiler;
@@ -46,6 +46,12 @@ sealed class Bound
                 if (bag.HasErrors) return;      // (what's said is all there is to compare)
                 if (stage.StartsWith("asm"))
                 {
+                    if (host != Host.MacOS)
+                    {
+                        foreach (BoundUnit u in bound.Units)
+                            o.Append(Phi.Compiler.CodeGen.X86Generator.Generate(bound, u, bag, stage == "asm:debug").Text);
+                        return;
+                    }
                     foreach (BoundUnit u in bound.Units.Where(u => u.Kind == UnitKind.Program))
                         o.Append(Phi.Compiler.CodeGen.A64.A64Generator.Generate(bound, u, bag, stage == "asm:debug").Text);
                     return;

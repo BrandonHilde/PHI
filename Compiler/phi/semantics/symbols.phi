@@ -96,6 +96,12 @@ struct.VariableSymbol has Symbol
 	bln reached;                # its address is taken, or something else may use it where it is: no loop holds it in a register
 	bln addressed;              # a method's own whose address it takes, so a call could change it
 
+	# x86's choice of what goes in registers (x86/held.phi)
+	bln shared;                 # a class's that something other than the classes' own statements can reach
+	bln candidate;              # it could be in a register in the code being looked at,
+	i64 weight;                 # and what its uses there are worth
+	Word length_home;           # a method's own str: where its length is kept while its method is written (NONE: it isn't)
+
 	[SymbolName: : Word]
 	[end: name]
 
@@ -315,6 +321,7 @@ struct.MethodSymbol has Callee
 
 	bln looked_at;                  # its variables' addressed is worked out (ir/order.phi)
 	bln interrupts;                 # an interrupt handler calls it (or it's one)
+	int inlines;                    # 1 when it's small enough to write out where x86 code calls it, 2 when it isn't, 0 until that's asked (x86/calls.phi)
 	int vec_use;                    # 1 when it uses a vec, 2 when it doesn't, 0 until that's asked (x86/about.phi)
 
 	[CalleeName: : Word]

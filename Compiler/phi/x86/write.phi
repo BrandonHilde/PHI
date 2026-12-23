@@ -1,0 +1,582 @@
+# NASM's assembly as it's written: lines, labels, the lines of the source, the texts and routines a program needs, and
+# what 64-bit code has in other sizes than 32-bit code (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, its emit helpers).
+#
+# An instruction is written as 32-bit code has it, and Widen makes it 64-bit code's: the generator's own code for both is
+# one. Where the two differ in more than that, a name here stands for either: X86.ax is eax or rax, X86.q dword or qword.
+use words;
+use source;
+use program;
+use a64.write;
+use data.buffer;
+use ir.ir;
+use semantics.binder;
+use syntax.nodes;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use user.strings;
+
+phi.X86:Library
+{
+	const int PAGE: 4096;           # bytes in a page of memory: how far apart a frame's first touches may be
+	const int TYPE_TABLE_METHODS: 12;
+	const int ASK_ROOM: 256;        # the room `ask` makes in a str that grows
+
+	# Marks in a method's code while it's being checked (X86Held): a variable's register is between the first two, the
+	# name of one that's in a register between the next two.
+	const u8 HELD: 1;
+	const u8 HELD_END: 2;
+	const u8 AWAY: 3;
+	const u8 AWAY_END: 4;
+
+	ref BoundUnit unit;
+	ref ProgramNode program;
+	ref DiagnosticBag bag;
+	Host host: Host.PHI_OS;         # where the unit runs: a program can be built for another system
+	bln bits32;                     # a kernel or a program
+	bln bits64;
+	bln debug_info;
+	Word runtime;                   # the target whose runtime files it has: x86_32, x86_64_linux ...
+
+	int word: 4;                    # bytes in an address kept in memory
+	int slot: 4;                    # bytes a pushed value takes
+	int room_at: 4;                 # where a growing text's room is in its slot, after its address
+	int text_slot: 8;               # a growing text's slot: its address and its room
+	int view_count: 4;              # where a view of an array has how many there are, and the most it holds
+	int view_max: 8;
+	ptr<u8> q: 'dword';             # an address in memory
+	ptr<u8> ax: 'eax';              # registers as wide as an address
+	ptr<u8> bx: 'ebx';
+	ptr<u8> cx: 'ecx';
+	ptr<u8> dx: 'edx';
+	ptr<u8> si: 'esi';
+	ptr<u8> di: 'edi';
+	ptr<u8> rel: '';                # 'rel ' where an address is worked out from where the code is
+
+	bln catches;                    # the program catches errors (if call ... throws)
+	bln marks_lines;                # the code says where each line starts
+	bln grow_results;               # a method's str result grows to fit
+	ptr<u8> segment: 0;             # the one a thread's (or core's) block is reached through, or 0 (Windows)
+
+	new Buffer code;
+	ref SourceFile file;            # the one the code being written is from
+	int labels;
+	ref SourceFile last_file;       # the line last written as a comment
+	int last_line;
+	MarkedLine marks[];
+
+	Word needed[];                  # the runtime's routines the program must have
+	new ByWord is_needed;
+	Word strings[];                 # the texts written in the program, in the order they were met
+	new ByWord string_places;       # and each one's place and 1
+	Word temps[];                   # class code's temporary places, which has no frame
+	int temp_sizes[];
+
+	bln in_method;                  # a method's code is being written (its temporaries are in its frame)
+	int frame_size;                 # and how big its frame is so far
+
+	# everything as it is before a unit's code
+	[Start: ref ProgramNode of; ref BoundUnit its; ref DiagnosticBag said; bln debugs: false;]
+		program is of;
+		unit is its;
+		bag is said;
+		bln is_program: (unit.kind is UnitKind.PROGRAM);
+		host is Host.PHI_OS;
+		if is_program
+			host is Binder.host;
+		;;
+		bits32 is is_program or unit.kind is UnitKind.KERNEL;
+		bits64 is is_program and (Hosts.Is64: host);
+		debug_info is debugs and is_program;
+		runtime is (Words.Of: (RuntimeName));
+		call Sizes;
+		call Asked;
+		call code.Clear;
+		file is program.file;
+		labels is 0;
+		last_file is empty;
+		last_line is 0;
+		marks.len is 0;
+		needed.len is 0;
+		call is_needed.Clear;
+		strings.len is 0;
+		call string_places.Clear;
+		temps.len is 0;
+		temp_sizes.len is 0;
+		in_method is false;
+		frame_size is 0;
+	[end]
+
+	# the target whose runtime files this unit has
+	[RuntimeName: : ptr<u8>]
+		if not bits32 return 'x86_16';
+		if unit.kind is UnitKind.KERNEL return 'x86_32';
+		when host
+			is Host.LINUX
+				return 'x86_32_linux';
+			;;
+			is Host.LINUX64
+				return 'x86_64_linux';
+			;;
+			is Host.WINDOWS
+				return 'x86_32_windows';
+			;;
+			is Host.WINDOWS64
+				return 'x86_64_windows';
+			;;
+			else
+			;;
+		;;
+	[end: 'x86_32_user']
+
+	# what the whole of the unit's code says about how each piece is written
+	[Asked]
+		catches is bits32 and (Binder.for_library or unit.compiled_libraries.len > 0 or (AnyThrows));
+		# (every program says where its lines start, as one that catches nothing still prints an error's)
+		marks_lines is catches or unit.kind is UnitKind.PROGRAM;
+		Word alloc: (Words.Of: 'Heap.Alloc');
+		grow_results is false;
+		while each m in unit.methods
+			if bits32 and m.name is alloc
+				grow_results is true;
+			;;
+		;;
+		segment is 'gs';
+		if unit.kind is UnitKind.KERNEL or host is Host.LINUX64 and unit.outside_functions.len is 0 and not Binder.for_library
+			segment is 'fs';
+		;;
+		elif (Hosts.IsWindows: host)
+			segment is 0;
+		;;
+	[end]
+
+	# whether anything in the unit catches errors: if call ... throws
+	[AnyThrows: : bln]
+		new Nodes all;
+		while each c in unit.classes
+			call all.Body: c.body;
+			if (HasThrows: all) return true;
+		;;
+		while each m in unit.methods
+			call all.Body: m.decl.body;
+			if (HasThrows: all) return true;
+		;;
+	[end: false]
+
+	[HasThrows: Nodes all; : bln]
+		while (all.Next)
+			if all.expression is empty continue;
+			if all.expression is ThrowsExpr t
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# where a file is, as a comment says it
+	[FilePath: ref SourceFile of; : str]
+	[end: (Strings.Replace: (Words.Text: of.path) '\\' '/')]
+
+	# the name of the file the code being written is from
+	[FileName: : Word]
+	[end: (A64.FileName: file.path)]
+
+	[Sizes]
+		word is 4;
+		slot is 4;
+		room_at is 4;
+		text_slot is 8;
+		view_count is 4;
+		view_max is 8;
+		q is 'dword';
+		ax is 'eax';
+		bx is 'ebx';
+		cx is 'ecx';
+		dx is 'edx';
+		si is 'esi';
+		di is 'edi';
+		rel is '';
+		if not bits64 return;
+		word is 8;
+		slot is 8;
+		room_at is 8;
+		text_slot is 16;
+		view_count is 8;
+		view_max is 12;
+		q is 'qword';
+		ax is 'rax';
+		bx is 'rbx';
+		cx is 'rcx';
+		dx is 'rdx';
+		si is 'rsi';
+		di is 'rdi';
+		rel is 'rel ';
+	[end]
+
+	# ---------------------------------------------------------------- lines
+
+	# a word's text
+	[T: Word text: Word.NONE; : ptr<u8>]
+	[end: (Words.Text: text)]
+
+	# a line as it is
+	[Line: ptr<u8> text: '';]
+		call code.Add: text;
+		call code.AddByte: '\n';
+	[end]
+
+	# an instruction, written as 32-bit code has it
+	[E: ptr<u8> text: '';]
+		call code.Add: '    ';
+		if bits64
+			call Widen: text;
+		;;
+		else
+			call code.Add: text;
+		;;
+		call code.AddByte: '\n';
+	[end]
+
+	[Comment: ptr<u8> text: '';]
+		call code.Add: '    ; ';
+		call Line: text;
+	[end]
+
+	[NewLabel: ptr<u8> what: ''; : Word]
+		int n: labels;
+		labels++;
+	[end: (Words.Of: ('phi_' what '_' n))]
+
+	# the label, here
+	[Here: Word label: Word.NONE;]
+		call code.Add: (T: label);
+		call Line: ':';
+	[end]
+
+	[Label: ptr<u8> label: '';]
+		call code.Add: label;
+		call Line: ':';
+	[end]
+
+	# a jump, or a call: jnz phi_text_3
+	[To: ptr<u8> op: ''; Word label: Word.NONE;]
+		call code.Add: '    ';
+		call code.Add: op;
+		call code.AddByte: ' ';
+		call Line: (T: label);
+	[end]
+
+	# ---------------------------------------------------------------- 32-bit code as 64-bit code
+
+	# A letter, a digit or _: what a register's name can't be beside.
+	[InName: u8 c: 0; : bln]
+	[end: (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c is '_' or c >= 0x80]
+
+	# whether e.x at a place is one of ax bx cx dx si di (or, with stack, sp bp), as a name of its own
+	[IsRegister: ptr<u8> text: 0; bln stack: false; : bln]
+		if text:0 is not 'e' or text:1 is 0 or text:2 is 0 return false;
+		if (InName: text:3) return false;
+		if text:2 is 'x' return not stack and text:1 >= 'a' and text:1 <= 'd';
+		if text:2 is 'i' return not stack and (text:1 is 's' or text:1 is 'd');
+	[end: stack and text:2 is 'p' and (text:1 is 's' or text:1 is 'b')]
+
+	# The stack pointer and the frame are always 64 bits; push and pop take whole registers (a slot is 8 bytes); lea works
+	# out an address; and a register in a memory operand is 64 bits: what's in it is an address, or a number a 32-bit
+	# instruction wrote, which clears the top half (an index already checked, say). What isn't the same at either width
+	# each place that writes it gets right itself.
+	[Widen: ptr<u8> text: 0;]
+		int i: 0;
+		if text:0 is 'p'
+			i is (WidenPush: text);
+		;;
+		elif text:0 is 'l' and text:1 is 'e' and text:2 is 'a' and text:3 is ' '
+			int at_: 4;
+			while text:at_ is ' '
+				at_++;
+			;;
+			if (IsRegister: text + at_)
+				call code.Add: 'lea r';
+				i is at_ + 1;
+			;;
+		;;
+		int until: 0;               # the end of the memory operand it's in
+		bln named: i > 0;           # the character before was in a name
+		while text:i is not 0
+			u8 c: text:i;
+			if c is '[' and i >= until
+				int close: i;
+				while text:close is not 0 and text:close is not ']'
+					close++;
+				;;
+				if text:close is ']'
+					until is close;
+				;;
+			;;
+			if c is 'e' and not named and ((IsRegister: (text + i) true) or i < until and (IsRegister: text + i))
+				c is 'r';
+			;;
+			call code.AddByte: c;
+			named is (InName: text:i);
+			i++;
+		;;
+	[end]
+
+	# push and pop, whose start is written here: how much of it was
+	[WidenPush: ptr<u8> text: 0; : int]
+		int size: 0;
+		if (Strings.Starts: text 'pushfd')
+			call code.Add: 'pushfq';
+			return 6;
+		;;
+		if (Strings.Starts: text 'popfd')
+			call code.Add: 'popfq';
+			return 5;
+		;;
+		if (Strings.Starts: text 'push ')
+			size is 5;
+		;;
+		elif (Strings.Starts: text 'pop ')
+			size is 4;
+		;;
+		else
+			return 0;
+		;;
+		if size is 5 and (Strings.Starts: text + 5 'dword ')
+			call code.Add: 'push qword ';
+			return 11;
+		;;
+		ptr<u8> rest: text + size;
+		# (a variable's register, pushed whole: its top half is zero, and what takes it reads 32 bits)
+		if size is 5 and rest:0 is HELD and rest:1 is 'r' and rest:4 is 'd' and rest:5 is HELD_END
+			call code.AddBytes: text 9;
+			return 10;
+		;;
+		if not (IsRegister: rest) and not (IsRegister: rest true) return 0;
+		call code.AddBytes: text size;
+		call code.AddByte: 'r';
+	[end: size + 1]
+
+	# a register as wide as an address, by its 32-bit name
+	[R: ptr<u8> register: ''; : ptr<u8>]
+		if not bits64 or register:0 is not 'e' or register:3 is not 0 return register;
+		if register:1 is 'a' return 'rax';
+		if register:1 is 'c' return 'rcx';
+		if register:1 is 's' and register:2 is 'i' return 'rsi';
+		if register:1 is 's' return 'rsp';
+		if register:1 is 'b' and register:2 is 'x' return 'rbx';
+		if register:1 is 'b' return 'rbp';
+		if register:2 is 'x' return 'rdx';
+	[end: 'rdi']
+
+	# ---------------------------------------------------------------- lines of the source
+
+	[LineOf: int start: 0; : int]
+		if file.real exists return (file.real.LineAt: start) + 1;
+	[end: (file.LineAt: start) + 1]
+
+	# the source's line above the code it made, which helps when reading the .asm, and where its code starts
+	[Source: int start: 0;]
+		ref SourceFile whole: file;
+		if file.real exists
+			whole is file.real;
+		;;
+		int line: (whole.LineAt: start);
+		if last_line is line + 1 and last_file is file return;
+		last_file is file;
+		last_line is line + 1;
+		call code.Add: '    ; ';
+		call code.AddNumber: line + 1;
+		call code.Add: ': ';
+		int from: whole.line_starts:line;
+		int to: whole.size;
+		if line + 1 < whole.line_starts.len
+			to is whole.line_starts:(line + 1) - 1;
+		;;
+		call A64.Trimmed: whole.text addr from addr to;
+		call code.AddBytes: (whole.text + from) (to - from);
+		call code.AddByte: '\n';
+		call MarkLine: (line + 1);
+	[end]
+
+	# where this line's code starts (phi_lines)
+	[MarkLine: int line: 0;]
+		if not marks_lines return;
+		call code.Add: 'phi_line_';
+		call code.AddNumber: marks.len;
+		call Line: ':';
+		MarkedLine one;
+		one.line is line;
+		one.text is (StringPlace: (A64.FileName: file.path));
+		marks++ one;
+	[end]
+
+	# ---------------------------------------------------------------- what the program needs
+
+	[Need: ptr<u8> symbol: '';]
+		call NeedWord: (Words.Of: symbol);
+	[end]
+
+	[NeedWord: Word symbol: Word.NONE;]
+		if (is_needed.Get: symbol) is not 0 return;
+		call is_needed.Set: symbol 1;
+		needed++ symbol;
+	[end]
+
+	[StringPlace: Word text: Word.NONE; : int]
+		int place: (string_places.Get: text);
+		if place is 0
+			strings++ text;
+			place is strings.len;
+			call string_places.Set: text place;
+		;;
+	[end: place - 1]
+
+	# the label of a text written in the program
+	[String: Word text: Word.NONE; : Word]
+		int place: (StringPlace: text);
+	[end: (Words.Of: ('phi_string_' place))]
+
+	[EmptyText: : Word]
+	[end: (String: (Words.Of: ''))]
+
+	# ---------------------------------------------------------------- places
+
+	# room for a temporary value: in the frame inside a method, or a fixed place in class code
+	[Temp: int bytes: 0; : Word]
+		int size: (bytes + 3) & ~3;
+		if in_method
+			frame_size is frame_size + size;
+			return (Words.Of: ('ebp - ' frame_size));
+		;;
+		Word label: (Words.Of: ('phi_temp_' temps.len));
+		temps++ label;
+		temp_sizes++ size;
+	[end: label]
+
+	[InFrame: Word home: Word.NONE; : bln]
+	[end: (Strings.Starts: (T: home) 'ebp')]
+
+	# loads the address of a variable (a label, or a place in the frame) into a register, named as in 32-bit code
+	[Address: ptr<u8> register: ''; Word home: Word.NONE; int offset: 0;]
+		str plus: '';
+		if offset > 0
+			plus is (' + ' offset);
+		;;
+		elif offset < 0
+			plus is (' - ' (-offset));
+		;;
+		if (InFrame: home)
+			call E: ('lea ' register ', [' (T: home) plus ']');
+		;;
+		elif bits64
+			# (a label's address is worked out from where the code is)
+			call E: ('lea ' (R: register) ', [rel ' (T: home) plus ']');
+		;;
+		else
+			call E: ('mov ' register ', ' (T: home) plus);
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- a thread's or a core's block
+
+	[BlockField: ptr<u8> field: ''; : str]
+		if unit.kind is UnitKind.KERNEL return ('PHI_CORE_' field);
+	[end: ('PHI_THREAD_' field)]
+
+	# An instruction on a field of it (CATCH, UNWIND), in two parts with the field's address between them. On Windows the
+	# block's address is loaded into a register the instruction doesn't use, kept on the stack meanwhile.
+	[Block: ptr<u8> before: ''; ptr<u8> field: ''; ptr<u8> after: '';]
+		if segment is not 0
+			call E: (before segment ':' (BlockField: field) after);
+			return;
+		;;
+		ptr<u8> spare: 'edx';
+		if (Strings.Contains: before 'dx') or (Strings.Contains: after 'dx')
+			spare is 'ecx';
+		;;
+		call E: ('push ' (R: spare));
+		call LoadBlock: spare;
+		call E: (before (R: spare) ' + ' (BlockField: field) after);
+		call E: ('pop ' (R: spare));
+	[end]
+
+	# a register (named as in 32-bit code) = this thread's or core's block
+	[LoadBlock: ptr<u8> register: '';]
+		if segment is not 0
+			call E: ('mov ' (R: register) ', [' segment ':' (BlockField: 'SELF') ']');
+			return;
+		;;
+		# the TLS slot phi_tls_index in the thread's TEB (its TlsSlots: fs:0xE10, or gs:0x1480 in 64-bit code)
+		call Need: 'phi_tls_index';
+		if bits64
+			call E: ('mov ' register ', [rel phi_tls_index]');
+			call E: ('mov ' (R: register) ', [gs:0x1480 + ' (R: register) ' * 8]');
+		;;
+		else
+			call E: ('mov ' register ', [phi_tls_index]');
+			call E: ('mov ' register ', [fs:0xE10 + ' register ' * 4]');
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- values in memory
+
+	# the label of one of the heap's own methods
+	[HeapMethod: ptr<u8> name: ''; : ptr<u8>]
+		Word wanted: (Words.Of: name);
+		while each m in unit.methods
+			if m.name is wanted return (T: m.label);
+		;;
+	[end: name]
+
+	# how many bytes a value of a type takes in memory where one's kept: a text is its address
+	[Kept: ptr<PhiType> t: 0; : int]
+		if (t.IsString) return word;
+	[end: (t.ElementSize)]
+
+	[KeptSigned: ptr<PhiType> t: 0; : bln]
+	[end: not (t.IsString) and (t.IsSigned)]
+
+	# a register (named as in 32-bit code) = what's at a memory operand
+	[Load: ptr<PhiType> t: 0; ptr<u8> register: ''; ptr<u8> operand: '';]
+		int size: (Kept: t);
+		ptr<u8> op: 'movzx ';
+		if (KeptSigned: t)
+			op is 'movsx ';
+		;;
+		if size is 1
+			call E: (op register ', byte ' operand);
+		;;
+		elif size is 2
+			call E: (op register ', word ' operand);
+		;;
+		elif size is 8 and bits64
+			call E: ('mov ' (R: register) ', qword ' operand);
+		;;
+		else
+			call E: ('mov ' register ', dword ' operand);
+		;;
+	[end]
+
+	# what's at a memory operand = eax
+	[Store: ptr<PhiType> t: 0; ptr<u8> operand: '';]
+		int size: (Kept: t);
+		if size is 1
+			call E: ('mov byte ' operand ', al');
+		;;
+		elif size is 2
+			call E: ('mov word ' operand ', ax');
+		;;
+		elif size is 8 and bits64
+			call E: ('mov qword ' operand ', rax');
+		;;
+		else
+			call E: ('mov dword ' operand ', eax');
+		;;
+	[end]
+
+	# how many bytes a variable's storage takes
+	[StorageSize: ref VariableSymbol v; : int]
+		if v.grows return text_slot;
+		if (v.type.IsString) return v.capacity;
+	[end: (v.type.ByteSize)]
+}

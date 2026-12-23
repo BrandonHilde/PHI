@@ -1,0 +1,470 @@
+# Texts: where one is, and storing one, or a number written out as text, in a str, making room first in one that grows
+# (Compiler/Phi.Compiler/CodeGen/X86Generator.cs: EmitStringStore, EmitGrowStoreAt, phi_str_room and what they use).
+#
+# A str that grows is a slot: where its text is (0 while nothing has been written) and the room it has, whose top bits say
+# that the text is in the program's data, not the heap (IN_DATA), or that it's a caller's with a size, which never moves
+# (FIXED).
+use words;
+use ir.arrays;
+use ir.lengths;
+use semantics.binder;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use x86.calls;
+use x86.floats;
+use x86.places;
+use x86.statements;
+use x86.values;
+use x86.wide;
+use x86.write;
+
+phi.X86Texts:Library
+{
+	str IN_DATA: '0x80000000';
+	str FIXED: '0x40000000';
+	str ROOM: '0x3FFFFFFF';         # a room without its flags
+
+	bln uses_room;                  # the program needs phi_str_room
+
+	[Start]
+		uses_room is false;
+	[end]
+
+	# ---------------------------------------------------------------- where a text is
+
+	# a register = the text of a str that grows; '' while nothing has been written to it
+	[Load: ptr<u8> register: ''; ref VariableSymbol v;]
+		Word done: (X86.NewLabel: 'text');
+		call X86.E: ('mov ' (X86.R: register) ', ' X86.q ' [' (X86.T: v.label) ']');
+		call X86Values.OrEmpty: register done;
+	[end]
+
+	# a register = where the text of the caller's str (a str parameter with no default) is
+	[LoadCaller: ptr<u8> register: ''; ref VariableSymbol v;]
+		Word done: (X86.NewLabel: 'text');
+		ptr<u8> whole: (X86.R: register);
+		call X86.E: ('mov ' whole ', ' X86.q ' [' (X86.T: v.label) ']');
+		call X86.E: ('mov ' whole ', ' X86.q ' [' whole ']');
+		call X86Values.OrEmpty: register done;
+	[end]
+
+	# eax = a text's address: '' in place of none (a str that grows has none until it's written)
+	[Value: ref Expr e;]
+		call X86Values.Of: e;
+		Word some: (X86.NewLabel: 'hastext');
+		call X86Values.OrEmpty: 'eax' some;
+	[end]
+
+	# how many bytes a text written in the program is (to its first zero), or -1 for any other value
+	[KnownLength: ref Expr e; : int]
+		if e is StringExpr s
+			if not ((Binder.TypeOf: e).IsString) return -1;
+			ptr<u8> text: (Words.Text: s.value);
+			int size: 0;
+			while size < (Words.Size: s.value) and text:size is not 0
+				size++;
+			;;
+			return size;
+		;;
+	[end: -1]
+
+	# eax = the address of a 64-bit or floating point value written out, or of a chr's character (in a temporary)
+	[NumberText: ref Expr e;]
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if (t.IsChar)
+			Word one: (X86.Temp: 4);
+			call X86Values.Of: e;
+			call X86.E: ('mov byte [' (X86.T: one) '], al');
+			call X86.E: ('mov byte [' (X86.T: one) ' + 1], 0');
+			call X86.Address: 'eax' one;
+			return;
+		;;
+		if (t.IsWide)
+			call X86Wide.Text: e;
+			return;
+		;;
+		Word text: (X86.Temp: 48);
+		call X86Floats.Of: e;
+		call X86.Need: 'phi_float_to_str';
+		call X86.Address: 'edi' text;
+		call X86.E: 'mov ecx, 48';
+		call X86.E: 'call phi_float_to_str';
+		call X86.Address: 'eax' text;
+	[end]
+
+	# eax = the text ('Hello ' name) builds: each part written into a str of its own, as  s is a b;  writes them. In 32-bit
+	# code with a heap it's a slot that grows (reused each time this runs, and freed when the method ends); otherwise a
+	# buffer of a str's default size.
+	[Build: ref TextExpr text;]
+		ref VariableSymbol holder: new VariableSymbol;
+		holder.name is (Words.Of: '(text)');
+		holder.type is Types.str_;
+		bln in_method: X86Calls.current exists;
+		holder.is_local is in_method;
+		if X86.grow_results
+			holder.label is (X86.Temp: X86.text_slot);
+			holder.grows is true;
+			holder.capacity is Binder.STR_MAX + 1;
+			if in_method
+				X86Calls.result_slots++ holder.label;
+				# (only this builds it, so it keeps how long it is, as a method's own str can)
+				holder.length_home is (X86.Temp: 4);
+				call X86.E: ('mov dword [' (X86.T: holder.length_home) '], 0');
+			;;
+		;;
+		else
+			holder.capacity is 256;
+			holder.label is (X86.Temp: 256);
+		;;
+		ref Expr name: (X86Values.NameOf: holder);
+		ref StringBuildStmt build: new StringBuildStmt;
+		build.head.start is text.head.start;
+		build.head.stop is text.head.stop;
+		build.target is name;
+		build.parts is text.parts;
+		ref Stmt whole: build;
+		call X86Statements.Code: whole;
+		call Value: name;
+	[end]
+
+	# ---------------------------------------------------------------- storing a text
+
+	# eax holds a text's address (text) or a number to write out as text; put it in a str variable, a str field or a str
+	# array's element: it's an error if it doesn't fit.
+	[Store: ref Expr target; bln text: true; bln append: false; bln unsigned: false; int known: -1;]
+		ptr<PhiType> t: (Binder.TypeOf: target);
+		ref VariableSymbol v;
+		bln named: (X86Places.IsNamed: target v);
+		if named and v.grows
+			call StoreIn: v text append unsigned known;
+			return;
+		;;
+		if (t.IsHeapText)
+			# a new str field: it grows like a str variable, through its slot
+			call X86.E: 'push eax                ; the value';
+			call X86Values.Address: target;
+			call X86.E: 'push eax                ; the field\'s text slot (its room is after it)';
+			call StoreAt: X86.room_at text append unsigned;
+			return;
+		;;
+		if named and v.text_ref
+			# into the caller's str: it grows if it can
+			call X86.E: 'push eax                ; the value';
+			call X86.E: ('push dword [' (X86.T: v.label) ']   ; where ' (X86.T: v.name) '\'s text and room are');
+			call StoreAt: X86.room_at text append unsigned;
+			return;
+		;;
+		if target is IndexExpr ix
+			if (StoreElement: target ix text append unsigned) return;
+		;;
+		int capacity: 0;
+		if (t.IsInlineText)
+			# a str field: the text goes where the field is
+			capacity is t.room;
+			call X86.E: 'push eax';
+			call X86Values.Address: target;
+			call X86.E: ('mov ' X86.di ', ' X86.ax);
+			call X86.E: 'pop eax';
+		;;
+		elif named
+			capacity is v.capacity;
+			call X86.Address: 'edi' v.label;
+		;;
+		else
+			# an element of a str array: its address is the element's value
+			if target is IndexExpr ix
+				ref VariableSymbol array;
+				if (X86Places.IsNamed: ix.target array)
+					capacity is array.capacity;
+				;;
+			;;
+			call X86.E: 'push eax';
+			call X86Values.Of: target;
+			call X86.E: ('mov ' X86.di ', ' X86.ax);
+			call X86.E: 'pop eax';
+		;;
+		call X86.E: ('mov ecx, ' capacity);
+		if append
+			# past the text already there, with that much less room
+			call X86.Need: 'phi_str_end';
+			call X86.E: 'call phi_str_end';
+		;;
+		call CopyIn: text unsigned;
+		call X86Places.TextFits;
+	[end]
+
+	# the same for a str variable that grows
+	[StoreIn: ref VariableSymbol v; bln text: true; bln append: false; bln unsigned: false; int known: -1;]
+		call X86.E: 'push eax                ; the value';
+		call X86.Address: 'eax' v.label;
+		call X86.E: 'push eax                ; where its text is (its room is after it)';
+		call StoreAt: X86.room_at text append unsigned '' (LengthOf: v) known;
+	[end]
+
+	# room for ecx bytes in the str whose slot is at edi (phi_str_room)
+	[Room]
+		uses_room is true;
+		call X86.E: ('lea ebx, [edi + ' X86.room_at ']');
+		call X86.E: 'call phi_str_room';
+	[end]
+
+	# the text at eax, or the number in it, into the ecx bytes at edi
+	[CopyIn: bln text: true; bln unsigned: false;]
+		if text
+			call X86.Need: 'phi_strcpy';
+			call X86.E: ('mov ' X86.si ', ' X86.ax);
+			call X86.E: 'call phi_strcpy';
+			return;
+		;;
+		call Convert_: unsigned;
+	[end]
+
+	[Convert_: bln unsigned: false;]
+		ptr<u8> convert: 'phi_int_to_str';
+		if unsigned
+			convert is 'phi_uint_to_str';
+		;;
+		call X86.Need: convert;
+		call X86.E: ('call ' convert);
+	[end]
+
+	# where a method keeps how long its str is, for one that remembers it, or ''
+	[LengthOf: ref VariableSymbol v; : ptr<u8>]
+		if v.length_home is Word.NONE return '';
+	[end: (X86.T: v.length_home)]
+
+	# into an element of a str array that grows, or whose elements do: false for any other
+	[StoreElement: ref Expr target; IndexExpr ix; bln text: true; bln append: false; bln unsigned: false; : bln]
+		ptr<PhiType> array: (Binder.TypeOf: ix.target);
+		bln open_texts: array.open and (array.IsTextTable);
+		ref VariableSymbol v;
+		bln named: (X86Places.IsNamed: ix.target v);
+		bln of_field: open_texts and not named and (FormArrays.FieldView: ix.target);
+		if not of_field and not (named and (open_texts or v.growing_elements)) return false;
+		call X86.E: 'push eax                ; the value';
+		str rooms: '';
+		int offset: 0;
+		if of_field
+			rooms is (X86Values.RoomsOf: ix.target);
+		;;
+		elif open_texts
+			rooms is ('dword [' (X86.T: v.label) ' + ' X86.view_max ']');
+		;;
+		else
+			# (the element's text slot, and its room after the table)
+			offset is X86.word * (v.Count);
+		;;
+		call X86Values.Address: target;
+		call X86.E: 'push eax                ; the element\'s slot';
+		call StoreAt: offset text append unsigned rooms;
+	[end: true]
+
+	# The value is on the stack, and above it the slot that holds the text's address; the room is offset bytes after the
+	# slot (or rooms slots after it). Writes the value in, making room first. (In 64-bit code the addresses are whole
+	# registers, and each pushed value takes 8 bytes.) length is where the method keeps this str's length (plus 1, or 0 for
+	# not known), for one that remembers it; known the value's, when it's a text written in the program: not measured as it
+	# runs.
+	[StoreAt: int offset: 0; bln text: true; bln append: false; bln unsigned: false; ptr<u8> rooms: ''; ptr<u8> length: ''; int known: -1;]
+		ptr<u8> esi: X86.si;
+		ptr<u8> edi: X86.di;
+		ptr<u8> eax: X86.ax;
+		# (s is the stack's slot: the value's length, plus 1, waits on it for the copy, which then doesn't measure the value
+		# again)
+		int s: X86.slot;
+		bln remembered: length:0 is not 0;
+		if text and known >= 0
+			call X86.E: ('mov eax, ' (known + 1) '             ; its length, with its zero');
+		;;
+		elif text
+			call X86.Need: 'phi_strlen';
+			call X86.E: ('mov ' esi ', [esp + ' s ']');
+			call X86.E: 'call phi_strlen';
+			call X86.E: 'inc eax                 ; with its zero';
+		;;
+		else
+			call X86.E: 'mov eax, 12             ; the most a number takes, with its zero';
+		;;
+		call X86.E: 'push eax                ; how long the value is (and 1)';
+		# the stack: that, then the slot where the text's address is, then the value
+		int slot_at: s;
+		if append
+			call EndOf: s length;
+			slot_at is 2 * s;
+		;;
+		call X86.E: 'mov ecx, eax';
+		call X86.E: ('mov ' edi ', [esp + ' slot_at ']');
+		if rooms:0 is not 0
+			# an element of a str array without a most: its room is .max slots on
+			call X86.E: ('mov ebx, ' rooms);
+			call X86.E: ('lea ebx, [edi + ebx*' X86.word ']');
+		;;
+		else
+			call X86.E: ('lea ebx, [edi + ' offset ']');
+		;;
+		uses_room is true;
+		call X86.E: 'call phi_str_room';
+		if append
+			# on from its end, which was measured above (not found again: a long text is added to many times), with that much
+			# less room; all its room when the heap had no more is the zero's, and the value is cut
+			Word some: (X86.NewLabel: 'room');
+			call X86.E: 'pop eax';
+			call X86.E: 'cmp eax, ecx';
+			call X86.To: 'jb' some;
+			call X86.E: 'lea eax, [ecx - 1]';
+			call X86.Here: some;
+			call X86.E: ('add ' edi ', ' eax);
+			call X86.E: 'sub ecx, eax';
+		;;
+		call X86.E: 'push edx';
+		# the stack: the old text (to free), the value's length, the slot, the value
+		call X86.E: ('mov ' eax ', [esp + ' (3 * s) ']      ; the value');
+		if text
+			call X86.Need: 'phi_strcpy_n';
+			call X86.E: ('mov ' esi ', ' eax);
+			call X86.E: ('mov eax, [esp + ' s ']');
+			call X86.E: 'dec eax                 ; its length, measured above';
+			call X86.E: 'call phi_strcpy_n';
+		;;
+		else
+			call Convert_: unsigned;
+		;;
+		call X86Places.KeepCut: (3 * s);
+		if remembered
+			# how long it is now: the copy left edi at the zero it wrote (phi_strcpy, which the numbers' routines end with
+			# too), so it's where that is in the text, with nothing measured again
+			call X86.E: ('mov ' eax ', [esp + ' (2 * s) ']');
+			call X86.E: ('mov ' eax ', ' X86.q ' [' eax ']      ; where the text is now');
+			call X86.E: ('sub ' edi ', ' eax);
+			call X86.E: 'inc edi';
+			call X86.E: ('mov [' length '], edi         ; how long it is (and 1)');
+		;;
+		call FreeOld;
+		if not X86Places.text_may_cut call X86.E: ('mov eax, [esp + ' (2 * s) ']');
+		call X86.E: ('add esp, ' (3 * s));
+		call X86Places.TextFitsAfterFree;
+	[end]
+
+	# finds where the text that's there ends, pushes that, and adds what's to come (its length is on the stack): eax = the
+	# room wanted
+	[EndOf: int s: 4; ptr<u8> length: '';]
+		ptr<u8> esi: X86.si;
+		call X86.Need: 'phi_strlen';
+		Word text: (X86.NewLabel: 'text');
+		call X86.E: ('mov ' esi ', [esp + ' s ']');
+		call X86.E: ('mov ' esi ', ' X86.q ' [' esi ']          ; what\'s there now');
+		call X86Values.OrEmpty: 'esi' text;
+		if length:0 is not 0
+			# as long as the method last knew it to be, when that's still where it ends
+			Word measure: (X86.NewLabel: 'measure');
+			Word known: (X86.NewLabel: 'known');
+			call X86.E: ('mov eax, [' length ']');
+			call X86.E: 'dec eax';
+			call X86.To: 'js' measure;
+			call X86.E: ('cmp byte [' esi ' + ' X86.ax '], 0');
+			call X86.To: 'je' known;
+			call X86.Here: measure;
+			call X86.E: 'call phi_strlen';
+			call X86.Here: known;
+		;;
+		else
+			call X86.E: 'call phi_strlen';
+		;;
+		call X86.E: 'mov ecx, [esp]';
+		call X86.E: 'push eax                ; how long it is now: where the value goes';
+		call X86.E: 'add eax, ecx            ; after what\'s there';
+	[end]
+
+	# frees the old text phi_str_room left, which was pushed after it (when the text didn't move there's nothing to free:
+	# no call)
+	[FreeOld]
+		Word kept: (X86.NewLabel: 'stayed');
+		call X86.E: ('cmp ' X86.q ' [esp], 0');
+		call X86.To: 'je' kept;
+		call X86.E: ('call ' (X86.HeapMethod: 'Heap.Free') '   ; its old text');
+		call X86.Here: kept;
+		call X86.E: ('add esp, ' X86.slot);
+	[end]
+
+	# phi_str_room, for strs that grow: edi = where a str keeps its text's address and ebx its room, ecx = the bytes wanted
+	# in it (with the zero). After: edi = its text, with room for that many (or as many as the heap had), ecx = its room, and
+	# edx = its old text, to free once nothing reads from it (0 if it didn't move).
+	[RoomRoutine]
+		if not uses_room return;
+		call X86.Need: 'phi_strcpy';
+		int most: Binder.STR_MAX + 1;
+		ptr<u8> eax: X86.ax;
+		ptr<u8> esi: X86.si;
+		ptr<u8> edi: X86.di;
+		ptr<u8> edx: X86.dx;
+		str q: X86.q;
+		call X86.Line: '';
+		call X86.Comment: 'room in a str that grows: edi = the str, ecx = bytes wanted';
+		call X86.Label: 'phi_str_room';
+		call X86.E: ('cmp ecx, ' most);
+		call X86.E: 'jbe .capped';
+		call X86.E: ('mov ecx, ' most '               ; never more than its max');
+		call X86.Label: '.capped';
+		call X86.E: 'xor edx, edx';
+		call X86.E: ('test dword [ebx], ' FIXED);
+		call X86.E: 'jnz .fits               ; a caller\'s str with a size: it stays, and what doesn\'t fit is an error';
+		call X86.E: 'mov eax, [ebx]';
+		call X86.E: ('and eax, ' ROOM '      ; its room (the top bits: its text isn\'t on the heap, or never moves)');
+		call X86.E: 'cmp ecx, eax';
+		call X86.E: 'jbe .fits';
+		# the new room: twice the old, and at least what's wanted (and 16), up to the max
+		call X86.E: 'add eax, eax';
+		call X86.E: 'cmp eax, ecx';
+		call X86.E: 'jae .twice';
+		call X86.E: 'mov eax, ecx';
+		call X86.Label: '.twice';
+		call X86.E: 'cmp eax, 16';
+		call X86.E: 'jae .small';
+		call X86.E: 'mov eax, 16';
+		call X86.Label: '.small';
+		call X86.E: ('cmp eax, ' most);
+		call X86.E: 'jbe .room';
+		call X86.E: ('mov eax, ' most);
+		call X86.Label: '.room';
+		# (the addresses are whole registers in 64-bit code)
+		call X86.E: 'push ebx';
+		call X86.E: 'push edi';
+		call X86.E: 'push eax                ; [esp] the new room, then the text\'s slot, then the room\'s';
+		call X86.E: 'push eax';
+		call X86.E: ('call ' (X86.HeapMethod: 'Heap.Alloc'));
+		call X86.E: ('add esp, ' X86.slot);
+		call X86.E: 'pop ecx';
+		call X86.E: 'pop edi';
+		call X86.E: 'pop ebx';
+		call X86.E: ('test ' eax ', ' eax);
+		call X86.E: 'jz .fits                ; no memory: it keeps the room it has';
+		# the text so far goes along, then the old place is the caller's to free
+		call X86.E: 'push ebx';
+		call X86.E: 'push edi';
+		call X86.E: 'push ecx';
+		call X86.E: 'push eax';
+		call X86.E: ('mov ' esi ', ' q ' [' edi ']');
+		call X86.E: ('test ' esi ', ' esi);
+		call X86.E: 'jz .copied';
+		call X86.E: ('mov ' edi ', ' eax);
+		call X86.E: 'call phi_strcpy';
+		call X86.Label: '.copied';
+		call X86.E: 'pop eax';
+		call X86.E: 'pop ecx';
+		call X86.E: 'pop edi';
+		call X86.E: 'pop ebx';
+		call X86.E: ('mov ' edx ', ' q ' [' edi ']          ; the old text, to free (unless it wasn\'t on the heap)');
+		call X86.E: ('test dword [ebx], ' IN_DATA);
+		call X86.E: 'jz .heap';
+		call X86.E: 'xor edx, edx';
+		call X86.Label: '.heap';
+		call X86.E: ('mov ' q ' [' edi '], ' eax);
+		call X86.E: 'mov [ebx], ecx';
+		call X86.Label: '.fits';
+		call X86.E: 'mov ecx, [ebx]';
+		call X86.E: ('and ecx, ' ROOM);
+		call X86.E: ('mov ' edi ', ' q ' [' edi ']');
+		call X86.E: 'ret';
+	[end]
+}

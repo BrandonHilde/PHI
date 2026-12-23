@@ -1,0 +1,1507 @@
+# Statements: what each kind of them does, with a method's (or a loop's) variables in registers while they can be
+# (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, statements, assignment, locks and catching errors).
+use words;
+use a64.write;
+use ir.arrays;
+use ir.lengths;
+use ir.order;
+use semantics.folding;
+use semantics.state;
+use semantics.structs;
+use semantics.symbols;
+use semantics.types;
+use source;
+use syntax.nodes;
+use syntax.tree;
+use x86.about;
+use x86.arrays;
+use x86.calls;
+use x86.floats;
+use x86.held;
+use x86.objects;
+use x86.places;
+use x86.texts;
+use x86.values;
+use x86.wide;
+use x86.write;
+
+# a loop around the statement being written, for break and continue
+struct.LoopLabels
+{
+	Word next;
+	Word finish;
+	bln next_used;
+	bln live;                   # its variables are in registers: a break or continue from a fence inside loads them again
+}
+
+# A locked block around it: where it keeps its lock's address and the flags from before it (so interrupts go back as they
+# were), how many loops were around it, and how deep in inlining it is.
+struct.LockedBlock
+{
+	Word place;
+	int loops;
+	int inlining;
+}
+
+# one of a class's own statements that uses a vec: a method of its own, called where the statement is
+struct.VecStatement
+{
+	Word label;
+	ref Stmt statement;
+	ref ClassDecl owner;
+}
+
+phi.X86Statements:Library
+{
+	const int ERROR_SIZE: 716;      # the runtime's Error (lib/phi/lang/error.phi and throw.asm must agree)
+
+	LoopLabels loops[];
+	LockedBlock locked_blocks[];
+	VecStatement vec_statements[];
+	ref ClassDecl owner;            # the class whose own statements are being written
+
+	[Start]
+		loops.len is 0;
+		locked_blocks.len is 0;
+		vec_statements.len is 0;
+		owner is empty;
+	[end]
+
+	[All: Stmts body;]
+		while each one in body.list
+			ref Stmt s: one;
+			call One: s;
+		;;
+	[end]
+
+	# a statement, with the variables in memory while it runs when it needs that
+	[One: ref Stmt s;]
+		if s is WhileStmt loop
+			if (HoldingLoop: s loop) return;
+		;;
+		bln was: false;
+		if X86Held.live
+			if not (X86Held.Runs: s) or X86Held.loop_holds and (Order.NeedsMemory: s)
+				was is (X86Held.Open);
+			;;
+		;;
+		call Code: s;
+		call X86Held.Close: was;
+	[end]
+
+	# ---------------------------------------------------------------- a method's loops
+	#
+	# A loop in a method keeps the class variables it works on in registers too, in the registers the method's own variables
+	# left free: an interpreter's place in its code and its stack, a parser's place in its text. Unlike a method's own
+	# variables, the rest of the program reads these, so memory has to be right whenever anything else can run:
+	#
+	#   - a statement that calls anything is fenced (they're stored before it and loaded after it, as what it calls may read
+	#     and change them), and so is a return;
+	#   - an error raised in the loop's own code stores them first (X86Held.StoreLoopHeld);
+	#   - when the loop ends they're stored.
+	#
+	# Only variables the loop itself changes are taken (one it only reads is as likely a flag it waits on something else to
+	# set), never a volatile one, one whose address is taken anywhere, one an assembly block names, or one an [isr] method
+	# names (itself or in what it calls).
+
+	[HoldingLoop: ref Stmt s; WhileStmt loop; : bln]
+		if X86Calls.current is empty or not X86.bits32 or X86.debug_info or X86Held.loop_holds return false;
+		if X86Calls.current.is_interrupt_handler return false;
+		if X86Held.held.len > 0 and not X86Held.live return false;         # inside a fence
+		int free_: (X86Held.Registers) - X86Held.held.len;
+		if free_ <= 0 or not (X86Held.Runs: s) or (Order.NeedsMemory: s) return false;
+
+		call X86Held.Forget;
+		new Nodes all;
+		call all.Statement: s;
+		while (all.Next)
+			if all.statement is empty continue;
+			if all.statement is AssignStmt a
+				ref VariableSymbol v;
+				if not (NamesOne: a.target v) continue;
+				if not (Lengths.Holdable: v X86.unit.kind) or not (X86Held.Fits: v) continue;
+				call X86Held.Add: v;
+			;;
+		;;
+		if X86Held.candidates.len is 0 return false;
+		new Stmts only;
+		only.list++ s;
+		ref Expr none;
+		X86Held.no_memory is true;
+		call X86Held.Choose: only none free_;
+		X86Held.no_memory is false;
+		if X86Held.chosen.len is 0 return false;
+
+		int first: X86Held.held.len;
+		bln were: X86Held.live;
+		while int k: 0; k < X86Held.chosen.len; k++;
+			ref VariableSymbol v: X86Held.chosen:k;
+			call X86Held.Hold: v (first + k) true;
+		;;
+		X86Held.loop_holds is true;
+		X86Held.held_in_loop is true;
+		call SayHeld: first;
+		call X86Held.MarkFence: true;
+		while int k: first; k < X86Held.held.len; k++;
+			call X86Held.LoadOne: k;
+		;;
+		call X86Held.MarkFence: false;
+		call X86Held.SetLive: true;
+
+		call Code: s;
+
+		call X86Held.SetLive: false;
+		call X86Held.MarkFence: true;
+		while int k: first; k < X86Held.held.len; k++;
+			call X86Held.StoreOne: k;
+		;;
+		# (a method with no variables of its own in registers is free with them outside its loops)
+		if were call X86Held.MarkFence: false;
+		X86Held.held.len is first;
+		X86Held.loop_holds is false;
+		call X86Held.SetLive: were;
+	[end: true]
+
+	# the variable an expression names, whatever else it is
+	[NamesOne: ref Expr e; ref VariableSymbol v; : bln]
+		if e is NameExpr n
+			if n.symbol is empty return false;
+			if n.symbol is VariableSymbol its
+				v is its as ref;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# (in registers for this loop: place in esi, ...)
+	[SayHeld: int first: 0;]
+		str line: '(in registers for this loop: ';
+		while int k: first; k < X86Held.held.len; k++;
+			if k > first
+				line++ ', ';
+			;;
+			line++ (X86.T: X86Held.held:k.variable.name) ' in ' (X86.T: X86Held.held:k.register);
+		;;
+		line++ ')';
+		call X86.Comment: line;
+	[end]
+
+	# A statement of a class's own code. A while there keeps the class variables it uses most in registers while it runs, when
+	# nothing else can reach them meanwhile (X86Held.FindShared, and never a volatile one): they're loaded before the loop
+	# and stored after it, so the memory is right whenever anything else runs, and inside it the rules are a method's
+	# (fences, and the same check).
+	[OfClass: ref Stmt s;]
+		# one that uses a vec is the intermediate form's: a method of its own, called here
+		if X86.bits64 and (About.StatementUsesVec: s)
+			VecStatement one;
+			one.label is (X86.NewLabel: 'vecstatement');
+			one.statement is s;
+			one.owner is owner;
+			call X86.To: 'call' one.label;
+			vec_statements++ one;
+			return;
+		;;
+		bln held_: false;
+		if s is WhileStmt loop
+			held_ is X86.bits32 and not X86.debug_info and X86Calls.current is empty and X86Held.held.len is 0;
+		;;
+		if held_
+			held_ is (ChooseForClass: s);
+		;;
+		if not held_
+			call One: s;
+			return;
+		;;
+		while int k: 0; k < X86Held.chosen.len; k++;
+			ref VariableSymbol v: X86Held.chosen:k;
+			call X86Held.Hold: v k;
+		;;
+		call SayHeld: 0;
+		call X86Held.LoadAll;
+		int from: X86.code.bytes.len;
+		call X86Held.SetLive: true;
+		call One: s;
+		call X86Held.SetLive: false;
+		call X86Held.Check: 'a class\'s loop' from;
+		call X86Held.StoreAll;
+		X86Held.held.len is 0;
+	[end]
+
+	[ChooseForClass: ref Stmt s; : bln]
+		call X86Held.FindShared;
+		call X86Held.Forget;
+		new Nodes all;
+		call all.Statement: s;
+		while (all.Next)
+			ref VariableSymbol v;
+			if all.expression exists
+				ref Expr e: all.expression;
+				if not (NamesOne: e v) continue;
+			;;
+			elif all.statement is VarDecl d
+				if d.symbol is empty continue;
+				v is d.symbol;
+			;;
+			else
+				continue;
+			;;
+			if v.is_local or v.is_parameter or v.is_outside or v.unit is not X86.unit.kind or v.decl.is_volatile or v.shared continue;
+			if (X86Held.Fits: v) call X86Held.Add: v;
+		;;
+		new Stmts only;
+		only.list++ s;
+		ref Expr none;
+		call X86Held.Choose: only none (X86Held.Registers);
+	[end: X86Held.chosen.len > 0]
+
+	# ---------------------------------------------------------------- one statement
+
+	[Code: ref Stmt s;]
+		int start: (s.Head).start;
+		bln quiet: false;
+		when s
+			is VarDecl d
+				quiet is d.symbol exists and not d.symbol.needs_init_code;
+			;;
+			is ConstDecl k
+				quiet is true;
+			;;
+			is UnsafeStmt u
+				quiet is true;
+			;;
+			else
+			;;
+		;;
+		if not quiet call X86.Source: start;
+
+		when s
+			is VarDecl d
+				call Declare: d;
+			;;
+			is ObjectAssignStmt a
+				ref ObjectAssignStmt own: a as ref;
+				call X86Objects.Assign: own;
+			;;
+			is TakesStmt t
+				call X86Objects.Takes: t;
+			;;
+			is ConstDecl k
+			;;
+			is LogStmt l
+				call Log: l;
+			;;
+			is AskStmt a
+				call Ask: a;
+			;;
+			is ExitStmt x
+				call Exit: x;
+			;;
+			is OutStmt o
+				call Out: o;
+			;;
+			is FreeStmt f
+				call Free: f;
+			;;
+			is UnsafeStmt u
+				X86Places.unsafe_depth++;
+				call All: u.body;
+				X86Places.unsafe_depth--;
+			;;
+			is LockedStmt l
+				call Locked: l;
+			;;
+			is AtomicStmt a
+				call Atomic: a;
+			;;
+			is CallStmt c
+				call X86Calls.Statement: c;
+			;;
+			is WhenStmt w
+				call When: w;
+			;;
+			is ThrowStmt t
+				call Throw: t;
+			;;
+			is IfStmt i
+				call If: i;
+			;;
+			is WhileStmt w
+				call While: w;
+			;;
+			is WhileEachStmt e
+				if e.current exists call Each: e;           # (or an error was reported)
+			;;
+			is BreakStmt b
+				call Leave: false;
+			;;
+			is ContinueStmt c
+				call Leave: true;
+			;;
+			is ReturnStmt r
+				call Return: r;
+			;;
+			is AssignStmt a
+				ref AssignStmt own: a as ref;
+				call Assign: own.target own.value;
+			;;
+			is AppendStmt a
+				call X86Arrays.Append: a;
+			;;
+			is SetLengthStmt l
+				ref SetLengthStmt own: l as ref;
+				call Shrink: own;
+			;;
+			is AppendArrayStmt a
+				call X86Arrays.AppendAll: a;
+			;;
+			is ArrayAssignStmt a
+				call X86Arrays.Assign: a;
+			;;
+			is StringBuildStmt b
+				call BuildText: b;
+			;;
+			else
+				throw 'unexpected statement on line ' (X86.LineOf: start);
+			;;
+		;;
+	[end]
+
+	[Declare: VarDecl d;]
+		if d.symbol is empty return;
+		ref VariableSymbol v: d.symbol;
+		if d.is_new and (v.type.IsObject)
+			call X86Objects.Declare: d v;
+			return;
+		;;
+		if v.growing_array
+			call X86Arrays.Empty: v;
+			return;
+		;;
+		if d.is_new and (v.type.IsObjectArray)
+			call X86Arrays.Declare: d v;
+			return;
+		;;
+		if v.needs_init_code call Initialize: v d.values;
+		if not (Lengths.Remembers: v) return;
+		# how long it is isn't known yet (it's measured the first time it's added to)
+		if v.length_home is Word.NONE
+			v.length_home is (X86.Temp: 4);
+		;;
+		call X86.E: ('mov dword [' (X86.T: v.length_home) '], 0');
+	[end]
+
+	[Initialize: ref VariableSymbol v; Exprs values;]
+		ref Expr name: (X86Values.NameOf: v);
+		if values.list.len is 0
+			# no value: zero, every time the declaration runs
+			if (v.type.IsNumeric)
+				call X86.E: 'xor eax, eax';
+				call X86Values.StoreEax: name;
+			;;
+			elif (v.type.IsTextTable) and not v.growing_array
+				# each element's text starts empty: the table says where each one is, and that stays
+				while int i: 0; i < (v.Count); i++;
+					call X86.E: ('mov ' X86.ax ', ' X86.q ' [' (X86.T: v.label) ' + ' (X86.word * i) ']');
+					call X86.E: 'mov byte [eax], 0';
+				;;
+			;;
+			else
+				call X86.Address: 'edi' v.label;
+				call X86.E: ('mov ecx, ' (X86.StorageSize: v));
+				call X86.E: 'xor al, al';
+				call X86.E: 'rep stosb';
+			;;
+			return;
+		;;
+		if not (v.type.IsArray)
+			ref Expr value: values.list:0;
+			ptr<PhiType> given: (Binder.TypeOf: value);
+			if (v.type.IsString) and ((given.IsFloat) or (given.IsWide))
+				# str s: f; with f a float or 64-bit number writes it out as text
+				ref StringBuildStmt build: new StringBuildStmt;
+				build.head.start is (value.Head).start;
+				build.target is name;
+				build.parts.list++ value;
+				ref Stmt whole: build;
+				call One: whole;
+				return;
+			;;
+			call Assign: name value;
+			return;
+		;;
+		while int i: 0; i < values.list.len; i++;
+			ref NumberExpr at_: new NumberExpr;
+			at_.value is i;
+			at_.head.type is Types.int_;
+			ref IndexExpr element: new IndexExpr;
+			element.target is name;
+			element.index is at_;
+			element.head.type is (Types.Element: v.type);
+			ref Expr target: element;
+			ref Expr value: values.list:i;
+			call Assign: target value;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- log, ask, exit, out, free, throw
+
+	[Log: LogStmt l;]
+		# a whole log at a time: in a kernel across cores (nothing while there's one), in a program across its threads
+		bln locks: X86.unit.kind is UnitKind.KERNEL or X86.unit.kind is UnitKind.PROGRAM;
+		if locks
+			call X86.Need: 'phi_log_take';
+			call X86.E: 'call phi_log_take';
+		;;
+		while each one in l.values.list
+			ref Expr value: one;
+			call LogValue: value l.serial_only;
+		;;
+		if X86.unit.kind is UnitKind.PROGRAM and not l.serial_only
+			# a whole log statement reaches the screen at once, even with other programs running
+			call X86.Need: 'phi_flush';
+			call X86.E: 'call phi_flush';
+		;;
+		if locks call X86.E: 'call phi_log_give';
+	[end]
+
+	[LogValue: ref Expr value; bln serial: false;]
+		ptr<PhiType> t: (Binder.TypeOf: value);
+		str print: 'phi_print';
+		# a ptr<u8> prints as the zero-terminated text it points to, like a str
+		bln text: (X86Calls.IsText: t);
+		bln written: (X86Calls.IsWritten: t);
+		if not text and not written
+			print is 'phi_print_int';
+			if (t.IsUnsigned32)
+				print is 'phi_print_uint';
+			;;
+		;;
+		if serial
+			print++ '_serial';
+		;;
+		call X86.Need: print;
+		if text
+			Word label: (StaticAddress: value);
+			if label is not Word.NONE
+				call X86.Address: 'esi' label;
+			;;
+			else
+				call X86Values.Of: value;
+				call X86.E: ('mov ' X86.si ', ' X86.ax);
+			;;
+		;;
+		elif written
+			call X86Texts.NumberText: value;
+			call X86.E: ('mov ' X86.si ', ' X86.ax);
+		;;
+		else
+			call X86Values.Of: value;
+		;;
+		call X86.E: ('call ' print);
+	[end]
+
+	# the label of a text whose address is known without running code, or NONE
+	[StaticAddress: ref Expr e; : Word]
+		if e is StringExpr s
+			return (X86.String: s.value);
+		;;
+		ref VariableSymbol v;
+		if not (NamesOne: e v) return Word.NONE;
+		if not (v.type.IsString) or v.grows or v.text_ref return Word.NONE;
+	[end: v.label]
+
+	[Ask: AskStmt a;]
+		ref VariableSymbol v;
+		ref Expr target: a.target;
+		if not (NamesOne: target v) return;
+		call X86.Need: 'phi_read_line';
+		call X86.Address: 'edi' v.label;
+		if v.grows
+			# a line of up to ASK_ROOM - 1 characters
+			call X86.E: ('mov ecx, ' X86.ASK_ROOM);
+			call X86Texts.Room;
+			call X86.E: 'push edx';
+			call X86.E: 'dec ecx';
+			call X86.E: 'call phi_read_line';
+			call X86Texts.FreeOld;
+			return;
+		;;
+		call X86.E: ('mov ecx, ' (v.capacity - 1));
+		call X86.E: 'call phi_read_line';
+	[end]
+
+	[Exit: ExitStmt x;]
+		if x.code exists call X86Values.Of: x.code;
+		if x.code is empty call X86.E: 'xor eax, eax';
+		if X86.unit.kind is UnitKind.PROGRAM
+			call X86.Need: 'phi_exit';
+			call X86.E: 'mov ebx, eax            ; the exit code goes back to whoever waits for us';
+			call X86.E: 'jmp phi_exit';
+			return;
+		;;
+		call X86.E: 'mov dx, 0xF4            ; QEMU isa-debug-exit';
+		call X86.E: 'out dx, al';
+		call X86.E: 'jmp phi_halt            ; not running in QEMU';
+	[end]
+
+	[Out: OutStmt o;]
+		i64 port: 0;
+		call X86Values.Of: o.value;
+		if (Folding.Evaluate: o.port addr port)
+			call X86Values.Port: port;
+		;;
+		else
+			call X86.E: 'push eax';
+			call X86Values.Of: o.port;
+			call X86.E: 'mov dx, ax';
+			call X86.E: 'pop eax';
+		;;
+		if o.size is 1
+			call X86.E: 'out dx, al';
+		;;
+		elif o.size is 2
+			call X86.E: 'out dx, ax';
+		;;
+		else
+			call X86.E: 'out dx, eax';
+		;;
+	[end]
+
+	[Free: FreeStmt f;]
+		if f.of exists
+			# a struct that owns objects: they go with it
+			call X86Values.Of: f.pointer;
+			call X86Objects.Call: 'free' f.of;
+			return;
+		;;
+		call X86Calls.Heap: f.releaser f.pointer;
+	[end]
+
+	[Throw: ThrowStmt t;]
+		# the runtime copies the text (it may be in this frame) before anything goes
+		call X86.Need: 'phi_throw';
+		X86Places.text_may_cut is true;
+		call X86Texts.Value: t.text;
+		X86Places.text_may_cut is false;
+		call X86.E: ('mov ' X86.dx ', ' X86.ax '            ; the text');
+		call X86.E: ('mov eax, ' (X86.LineOf: t.head.start));
+		call X86.Address: 'esi' (X86.String: (A64.FileName: X86.file.path));
+		call X86.E: ('mov ebx, ' t.kind);
+		call X86.E: 'jmp phi_throw';
+	[end]
+
+	# ---------------------------------------------------------------- if, while, while each, and what leaves them
+
+	[If: IfStmt i;]
+		if i.condition is ThrowsExpr t
+			call IfThrows: i t;
+			return;
+		;;
+		Word else_: (X86.NewLabel: 'else');
+		Word finish: (X86.NewLabel: 'endif');
+		Word past: finish;
+		if i.has_else
+			past is else_;
+		;;
+		call X86Values.Branch: i.condition false past;
+		call All: i.then;
+		if i.has_else
+			call X86.To: 'jmp' finish;
+			call X86.Here: else_;
+			call All: i.otherwise;
+		;;
+		call X86.Here: finish;
+	[end]
+
+	# a loop's body, with its labels known to what's in it; then where continue goes, if anything does
+	[Body: Stmts body; Word next: Word.NONE; Word finish: Word.NONE; bln live: false;]
+		LoopLabels one;
+		one.next is next;
+		one.finish is finish;
+		one.next_used is false;
+		one.live is live;
+		loops++ one;
+		call All: body;
+		int last: loops.len - 1;
+		bln used: loops:last.next_used;
+		loops.len is last;
+		if used call X86.Here: next;
+	[end]
+
+	[While: WhileStmt loop;]
+		if loop.init exists and loop.init.symbol exists call Initialize: loop.init.symbol loop.init.values;
+
+		# the test is at the bottom, so each time round ends in one jump back; the first time, a test that calls nothing is
+		# written out again, and any other is jumped to
+		Word top: (X86.NewLabel: 'while');
+		Word test: (X86.NewLabel: 'whiletest');
+		Word finish: (X86.NewLabel: 'endwhile');
+		Word next: (X86.NewLabel: 'next');
+		bln live: X86Held.live;
+		bln again: not (X86Held.HasCall: loop.condition);
+		if again call X86Values.Branch: loop.condition false finish;
+		if not again call X86.To: 'jmp' test;
+		call X86.Here: top;
+		bln entered: (X86Places.EnterLoop: loop);
+		LoopLabels one;
+		one.next is next;
+		one.finish is finish;
+		one.next_used is false;
+		one.live is live;
+		loops++ one;
+		call All: loop.body;
+		call X86Places.LeaveLoop: entered;
+		int last: loops.len - 1;
+		bln used: loops:last.next_used;
+		loops.len is last;
+		if used call X86.Here: next;                # continue runs the step, then tests again
+		if loop.step exists call One: loop.step;
+		if not again call X86.Here: test;
+		call X86Values.Branch: loop.condition true top;
+		call X86.Here: finish;
+	[end]
+
+	[Each: WhileEachStmt e;]
+		# the count from 0, while it's under how many the array has now
+		str count: (X86.T: e.index.symbol.label);
+		Word top: (X86.NewLabel: 'each');
+		Word finish: (X86.NewLabel: 'endeach');
+		Word next: (X86.NewLabel: 'nexteach');
+		bln live: X86Held.live;
+		# (tested before the first time round, then at the bottom, like a while)
+		call X86.E: ('mov dword [' count '], 0');
+		call X86Arrays.Count: e.array;
+		call X86.E: ('cmp [' count '], eax');
+		call X86.To: 'jae' finish;
+		call X86.Here: top;
+		if e.fetch exists
+			call One: e.fetch;
+		;;
+		else
+			# the element itself: an object's address, or where a struct is in the array
+			if ((Binder.TypeOf: e.current).IsObject)
+				call X86Values.Of: e.current;
+			;;
+			else
+				call X86Values.Address: e.current;
+			;;
+			call X86.E: ('mov ' X86.q ' [' (X86.T: e.element.symbol.label) '], ' X86.ax);
+		;;
+		call Body: e.body next finish live;
+		call X86.E: ('inc dword [' count ']');
+		call X86Arrays.Count: e.array;
+		call X86.E: ('cmp [' count '], eax');
+		call X86.To: 'jb' top;
+		call X86.Here: finish;
+	[end]
+
+	# break, or with next continue
+	[Leave: bln next: false;]
+		call UnlockLeaving: loops.len;
+		int last: loops.len - 1;
+		if loops:last.live and not X86Held.live call X86Held.LoadAll;       # out of a fence
+		if next
+			loops:last.next_used is true;
+			call X86.To: 'jmp' loops:last.next;
+			return;
+		;;
+		call X86.To: 'jmp' loops:last.finish;
+	[end]
+
+	[Return: ReturnStmt r;]
+		if r.value exists call Result: r.value;
+		call UnlockLeaving: -1;
+		X86Calls.return_used is true;
+		call X86.To: 'jmp' X86Calls.return_label;
+	[end]
+
+	# what a method gives back: in edx:eax for a 64-bit number, in st0 for one with a point, in eax otherwise
+	[Result: ref Expr value;]
+		ptr<PhiType> t: X86Held.result_type;
+		if (t.IsObject)
+			call X86Objects.Result: value;
+		;;
+		elif (t.IsWide)
+			call X86Wide.Of: value;
+		;;
+		elif (t.IsFloat)
+			call X86Floats.Of: value;
+		;;
+		else
+			call X86Values.Of: value;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- when
+
+	# when x: x is worked out once and kept in a temporary; each value is compared with it in order, and the first that's
+	# equal picks its branch.
+	[When: WhenStmt w;]
+		ptr<PhiType> t: (Binder.TypeOf: w.subject);
+		bln text: (t.IsTextPointer) or not (t.IsNumeric) and not (t.IsWide) and not (t.IsFloat);
+		int room: 4;
+		if (t.IsWide) or (t.IsFloat) or text and X86.bits64
+			room is 8;
+		;;
+		str subject: (X86.T: (X86.Temp: room));
+		Word finish: (X86.NewLabel: 'endwhen');
+		Word otherwise: finish;
+		if w.has_else
+			otherwise is (X86.NewLabel: 'whenelse');
+		;;
+		Word bodies[];
+		bln of_struct: false;
+		while each b in w.branches
+			bodies++ (X86.NewLabel: 'whenis');
+			if b.of exists
+				of_struct is true;
+			;;
+		;;
+		i64 lowest: 0;
+		i64 highest: 0;
+		bln by_table: not text and not of_struct and (Dense: w t addr lowest addr highest);
+		if by_table
+			new Words_ ways;
+			while each b in bodies
+				ways.list++ b;
+			;;
+			call Table: w ways otherwise lowest highest;
+		;;
+		elif (t.IsFloat)
+			call X86Floats.Of: w.subject;
+			call X86.E: ('fstp qword [' subject ']');
+		;;
+		elif (t.IsWide)
+			call X86Wide.Of: w.subject;
+			call X86.E: ('mov dword [' subject '], eax');
+			call X86.E: ('mov dword [' subject ' + 4], edx');
+		;;
+		else
+			call X86Values.Of: w.subject;
+			# (text is an address: all of it in 64-bit code)
+			if text and X86.bits64
+				call X86.E: ('mov qword [' subject '], rax');
+			;;
+			else
+				call X86.E: ('mov dword [' subject '], eax');
+			;;
+		;;
+		if of_struct
+			# which struct the interface value holds, from the type table just before it
+			call X86.E: ('test ' X86.ax ', ' X86.ax);
+			call X86.E: ('jz ' (X86.T: otherwise) '              ; empty: it holds nothing');
+			call X86.E: 'mov eax, [eax - 4]';
+		;;
+		if not by_table
+			while int i: 0; i < w.branches.len; i++;
+				if w.branches:i.of exists
+					call X86.E: ('cmp eax, ' (X86Objects.TypeTable: w.branches:i.of));
+					call X86.To: 'je' bodies:i;
+				;;
+				while each one in w.branches:i.values.list
+					ref Expr value: one;
+					call Compare: t text value subject bodies:i;
+				;;
+			;;
+			call X86.To: 'jmp' otherwise;
+		;;
+		while int i: 0; i < w.branches.len; i++;
+			call X86.Here: bodies:i;
+			call All: w.branches:i.body;
+			call X86.To: 'jmp' finish;
+		;;
+		if w.has_else
+			call X86.Here: otherwise;
+			call All: w.otherwise;
+		;;
+		call X86.Here: finish;
+	[end]
+
+	# to the branch when the subject (in memory) is the value
+	[Compare: ptr<PhiType> t: 0; bln text: false; ref Expr value; ptr<u8> subject: ''; Word branch: Word.NONE;]
+		if (t.IsFloat)
+			Word differs: (X86.NewLabel: 'whennot');
+			call X86Floats.Of: value;
+			call X86.E: ('fld qword [' subject ']');
+			call X86.E: 'fcompp';
+			call X86.E: 'fnstsw ax';
+			call X86.E: 'sahf';
+			call X86.E: ('jp ' (X86.T: differs) '              ; not a number is equal to nothing');
+			call X86.To: 'je' branch;
+			call X86.Here: differs;
+			return;
+		;;
+		if (t.IsWide)
+			Word differs: (X86.NewLabel: 'whennot');
+			call X86Wide.Of: value;
+			call X86.E: ('cmp eax, [' subject ']');
+			call X86.To: 'jne' differs;
+			call X86.E: ('cmp edx, [' subject ' + 4]');
+			call X86.To: 'je' branch;
+			call X86.Here: differs;
+			return;
+		;;
+		if text
+			call X86.Need: 'phi_strcmp';
+			call X86Values.Of: value;
+			call X86.E: ('mov ' X86.di ', ' X86.ax);
+			call X86.E: ('mov ' X86.si ', [' subject ']');
+			call X86.E: 'call phi_strcmp          ; eax = 0 when equal';
+			call X86.E: 'test eax, eax';
+			call X86.To: 'jz' branch;
+			return;
+		;;
+		i64 k: 0;
+		if (Folding.Evaluate: value addr k)
+			call X86.E: ('cmp dword [' subject '], ' (k as int));
+			call X86.To: 'je' branch;
+			return;
+		;;
+		call X86Values.Of: value;
+		call X86.E: ('cmp eax, [' subject ']');
+		call X86.To: 'je' branch;
+	[end]
+
+	# Numbers close together (an interpreter's opcodes, a state's enum): one jump through a table of where each goes, however
+	# many there are. A number that's there twice goes to its first branch, as the comparisons in order would.
+	[Table: WhenStmt w; Words_ bodies; Word otherwise: Word.NONE; i64 lowest: 0; i64 highest: 0;]
+		Word targets[];
+		while i64 v: lowest; v <= highest; v++;
+			targets++ otherwise;
+		;;
+		int i: w.branches.len;
+		while i > 0
+			i--;
+			int k: w.branches:i.values.list.len;
+			while k > 0
+				k--;
+				i64 value: 0;
+				call Folding.Evaluate: w.branches:i.values.list:k addr value;
+				i64 at_: ((value as int) as i64) - lowest;
+				targets:(at_ as int) is bodies.list:i;
+			;;
+		;;
+		Word table: (X86.NewLabel: 'whentable');
+		call X86Values.Of: w.subject;
+		if lowest is not 0 call X86.E: ('sub eax, ' lowest);
+		call X86.E: ('cmp eax, ' (highest - lowest));
+		call X86.E: ('ja ' (X86.T: otherwise) '              ; unsigned, so one below the lowest goes there too');
+		str size: 'dd';
+		if X86.bits64
+			call X86.Line: '    mov eax, eax';
+			call X86.Line: ('    jmp qword [' (X86.T: table) ' + rax*8]');
+			size is 'dq';
+		;;
+		else
+			call X86.E: ('jmp dword [' (X86.T: table) ' + eax*4]');
+		;;
+		call X86.Here: table;
+		while each one in targets
+			call X86.Line: ('    ' size ' ' (X86.T: one));
+		;;
+	[end]
+
+	# Whether a when goes by a table, and the lowest and highest of its values: 32- or 64-bit code, a subject that's one
+	# number, every value a constant, at least 5 of them, and close enough together that the table is no more than three
+	# entries a value.
+	[Dense: WhenStmt w; ptr<PhiType> t: 0; ptr<i64> lowest: 0; ptr<i64> highest: 0; : bln]
+		if not X86.bits32 or not (t.IsNumeric) or (t.IsWide) or (t.IsFloat) or (t.IsTextPointer) return false;
+		int values[];
+		i64 low: 0;
+		i64 high: 0;
+		while each b in w.branches
+			while each one in b.values.list
+				i64 k: 0;
+				if not (Folding.Evaluate: one addr k) return false;
+				k is (k as int) as i64;
+				if values.len is 0 or k < low
+					low is k;
+				;;
+				if values.len is 0 or k > high
+					high is k;
+				;;
+				values++ (k as int);
+			;;
+		;;
+		if values.len < 5 or high - low >= 4096 or high - low >= 3 * (values.len as i64) return false;
+		# (each value counted once)
+		u8 seen[4096];
+		int different: 0;
+		while each v in values
+			int at_: ((v as i64) - low) as int;
+			if seen:at_ is 0
+				seen:at_ is 1;
+				different++;
+			;;
+		;;
+		if different < 5 or high - low >= 3 * (different as i64) return false;
+		lowest:0 is low;
+		highest:0 is high;
+	[end: true]
+
+	# ---------------------------------------------------------------- lists made shorter
+
+	[Shrink: ref SetLengthStmt l;]
+		ptr<PhiType> t: (Binder.TypeOf: l.array);
+		int start: l.head.start;
+		bln objects: (t.IsObjectArray);
+		ref VariableSymbol v;
+		call X86Values.Of: l.value;
+		if (NamesOne: l.array v) and v.growing_array
+			str label: (X86.T: v.label);
+			call X86Places.IndexCheck: start 'jbe' ('dword [' label ' + ' X86.view_count ']');
+			if (v.type.IsTextTable)
+				# the dropped elements' texts go back, and their slots are empty again
+				call X86.E: 'push eax                ; the new count';
+				call X86Arrays.FreeTexts: v.label (X86.T: v.name) 'dword [esp]' true;
+				call X86.E: 'pop eax';
+			;;
+			call X86.E: ('mov [' label ' + ' X86.view_count '], eax');
+			if objects call X86Arrays.FreeElements: l.array -1;             # the dropped ones
+			return;
+		;;
+		if (FormArrays.FieldView: l.array)
+			call X86.E: 'push eax                ; the new count';
+			call X86Values.ViewAddress: l.array;
+			call X86.E: ('mov ' X86.dx ', ' X86.ax);
+			call X86.E: 'mov eax, [esp]';
+			call X86Places.IndexCheck: start 'jbe' ('dword [edx + ' X86.view_count ']');
+			if (t.IsTextTable)
+				Word view: (X86Values.ViewCopy: l.array);
+				call X86Arrays.FreeTexts: view 'it' 'dword [esp]' true;
+			;;
+			call X86Values.ViewAddress: l.array;
+			call X86.E: ('mov ' X86.dx ', ' X86.ax);
+			call X86.E: 'pop eax';
+			call X86.E: ('mov [edx + ' X86.view_count '], eax');
+			if objects call X86Arrays.FreeElements: l.array -1;
+			return;
+		;;
+		call X86.E: 'push eax';
+		call X86Places.FilledCount: l.array;
+		call X86.E: 'mov edx, eax';
+		call X86.E: 'pop eax';
+		call X86Places.IndexCheck: start 'jbe' 'edx';
+		call X86.E: ('mov dword ' (X86Places.AtEbx: (t.CountOffset)) ', eax');
+		if objects call X86Arrays.FreeElements: l.array -1;
+	[end]
+
+	# ---------------------------------------------------------------- text from several values
+
+	[BuildText: StringBuildStmt b;]
+		if b.aside_when.list.len > 0
+			# texts:i++ texts:j; when i is j as it runs, the values are built into a text of their own first, so each is read as
+			# it was; otherwise straight into it
+			Word aside: (X86.NewLabel: 'aside');
+			Word built: (X86.NewLabel: 'built');
+			while each one in b.aside_when.list
+				ref Expr place: one;
+				call X86Values.Address: place;
+				call X86.E: 'push eax';
+				call X86Values.Address: b.target;
+				call X86.E: 'pop edx';
+				call X86.E: ('cmp ' X86.ax ', ' X86.dx);
+				call X86.To: 'je' aside;
+			;;
+			call Straight: b.target b.parts b.append b.head.start;
+			call X86.To: 'jmp' built;
+			call X86.Here: aside;
+			ref TextExpr text: new TextExpr;
+			text.head.start is b.head.start;
+			text.head.type is Types.str_;
+			while each one in b.parts.list
+				text.parts.list++ one;
+			;;
+			new Exprs whole;
+			ref Expr all: text;
+			whole.list++ all;
+			call Straight: b.target whole b.append b.head.start;
+			call X86.Here: built;
+			return;
+		;;
+		call Parts: b.target b.parts b.append;
+	[end]
+
+	# (as a statement of its own)
+	[Straight: ref Expr target; Exprs parts; bln append: false; int start: 0;]
+		call X86.Source: start;
+		call Parts: target parts append;
+	[end]
+
+	[Parts: ref Expr target; Exprs parts; bln append: false;]
+		while int i: 0; i < parts.list.len; i++;
+			ref Expr part: parts.list:i;
+			ptr<PhiType> t: (Binder.TypeOf: part);
+			bln written: (X86Calls.IsWritten: t);
+			bln text: written or (X86Calls.IsText: t);
+			if written
+				call X86Texts.NumberText: part;
+			;;
+			else
+				Word label: Word.NONE;
+				if text
+					label is (StaticAddress: part);
+				;;
+				if label is not Word.NONE
+					call X86.Address: 'eax' label;
+				;;
+				else
+					call X86Values.Of: part;
+				;;
+			;;
+			int known: -1;
+			if text
+				known is (X86Texts.KnownLength: part);
+			;;
+			call X86Texts.Store: target text (append or i > 0) (t.IsUnsigned32) known;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- assignment
+
+	[Assign: ref Expr target; ref Expr value;]
+		ptr<PhiType> t: (Binder.TypeOf: target);
+		ptr<PhiType> given: (Binder.TypeOf: value);
+		if (t.IsFloat)
+			call X86Floats.Of: value;
+			call X86Floats.Store: target;
+			return;
+		;;
+		if (t.IsWide)
+			call AssignWide: target value;
+			return;
+		;;
+		if (t.IsString) and (X86Calls.IsWritten: given)
+			call X86Texts.NumberText: value;
+			call X86Texts.Store: target;
+			return;
+		;;
+		if not (t.IsString)
+			if (AssignInPlace: target t value given) return;
+		;;
+		call X86Values.Of: value;
+		if (t.IsString)
+			call X86Texts.Store: target (X86Calls.IsText: given);
+			return;
+		;;
+		call X86Values.StoreEax: target;
+	[end]
+
+	[AssignWide: ref Expr target; ref Expr value;]
+		bln worked: false;
+		when value
+			is BinaryExpr b
+				worked is true;
+			;;
+			is UnaryExpr u
+				worked is true;
+			;;
+			is CastExpr c
+				worked is (X86Held.WholeValue: value);
+			;;
+			else
+			;;
+		;;
+		if worked
+			worked is (X86Held.WholeValue: value) and (X86Held.KeptSomewhere: target);
+		;;
+		if worked
+			# 64-bit code: worked out in rax whole, and stored whole
+			call X86Wide.Whole: value;
+			call X86Wide.StoreWhole: target;
+			return;
+		;;
+		if (X86Held.WideCopy: target value)
+			# 64-bit code: one 64-bit number from its place to another, in rax whole
+			Place from;
+			call X86Places.Of: value from;
+			call X86.E: ('mov rax, qword ' (X86Places.Operand: from));
+			Place to;
+			if (X86Held.KeepsEax: target)
+				call X86Places.KeepingEax: target to;
+				call X86.E: ('mov qword ' (X86Places.Operand: to) ', rax');
+				return;
+			;;
+			call X86.E: 'push rax';
+			call X86Places.Of: target to;
+			str operand: (X86Places.Operand: to);
+			call X86.E: 'pop rax';
+			call X86.E: ('mov qword ' operand ', rax');
+			return;
+		;;
+		call X86Wide.Of: value;
+		call X86Wide.Store: target;
+	[end]
+
+	# the ways of storing a number that need less than working it out in eax and then storing that: false when none does
+	[AssignInPlace: ref Expr target; ptr<PhiType> t: 0; ref Expr value; ptr<PhiType> given: 0; : bln]
+		int bytes: (X86.Kept: t);
+		if value is BinaryExpr b
+			ref BinaryExpr own: b as ref;
+			if (Step: target bytes own) return true;
+		;;
+
+		# into a register variable: straight there, when the value needs no other registers
+		str register: '';
+		ptr<u8> held_: (X86Held.In: target);
+		if held_ is not 0
+			register is held_;
+			if (X86Held.IsSimple: value)
+				call X86Values.Simple: value register;
+				return true;
+			;;
+		;;
+
+		# a constant, or a register variable into a 32-bit place: stored as it is
+		if held_ is 0 and (X86Held.KeepsEax: target)
+			str stored: (X86Values.Direct: value);
+			if stored:0 is not 0 and not (X86Values.InBrackets: stored)
+				i64 k: 0;
+				bln constant: (Folding.Evaluate: value addr k);
+				# (an 8-byte place in 64-bit code takes a constant that fits in 32 bits, sign-extended)
+				bln fits: bytes is not 8 or k >= -2147483648 and k <= 2147483647;
+				if constant and fits or bytes is 4
+					if constant and bytes is 1
+						stored is ('' (k & 0xFF));
+					;;
+					elif constant and bytes is 2
+						stored is ('' (k & 0xFFFF));
+					;;
+					Place p;
+					call X86Places.KeepingEax: target p;
+					call X86.E: ('mov ' (X86Values.SizeName: bytes) ' ' (X86Places.Operand: p) ', ' stored);
+					return true;
+				;;
+			;;
+		;;
+
+		# an element or a field into a register variable: loaded straight there
+		bln element: false;
+		when value
+			is IndexExpr ix
+				element is held_ is not 0;
+			;;
+			is MemberExpr m
+				element is m.call_ is empty;
+			;;
+			else
+			;;
+		;;
+		if element and held_ is not 0 and (given.IsNumeric) and (X86Held.KeepsEax: value)
+			Place p;
+			call X86Places.KeepingEax: value p;
+			call X86.Load: given register (X86Places.Operand: p);
+			return true;
+		;;
+
+		# a simple value into a computed place: the address first, then the value, which needs no registers the address is in
+		# (not when working the address out calls something, which could change what the value reads: a store works out its
+		# value first)
+		if not (X86Held.IsStatic: target) and not (X86Held.HasCall: target) and (X86Held.IsSimple: value)
+			Place p;
+			call X86Places.Of: target p;
+			str operand: (X86Places.Operand: p);
+			call X86Values.Simple: value 'eax';
+			call X86.Store: t operand;
+			return true;
+		;;
+	[end: false]
+
+	# x++, x-- 5, x is x + y, a:i is a:i ^ t: changed where it is (the place is worked out after the amount, so the amount
+	# mustn't call anything that could change it)
+	[Step: ref Expr target; int bytes: 4; ref BinaryExpr b; : bln]
+		str op: '';
+		if b.op is BinaryOp.ADD
+			op is 'add';
+		;;
+		elif b.op is BinaryOp.SUBTRACT
+			op is 'sub';
+		;;
+		elif b.op is BinaryOp.BIT_AND
+			op is 'and';
+		;;
+		elif b.op is BinaryOp.BIT_OR
+			op is 'or';
+		;;
+		elif b.op is BinaryOp.BIT_XOR
+			op is 'xor';
+		;;
+		else
+			return false;
+		;;
+		if not (b.left is target) and not (Same: b.left target) return false;
+		if not (X86Held.KeepsEax: target) or (X86Held.HasCall: b.right) return false;
+		str amount: '';
+		i64 k: 0;
+		if (Folding.Evaluate: b.right addr k)
+			amount is ('' (k as int));
+		;;
+		elif bytes is 4 and (X86Held.In: b.right) is not 0
+			amount is (X86Held.In: b.right);
+		;;
+		if amount:0 is 0
+			call X86Values.Of: b.right;
+			# an address moved by a number, in 64-bit code: the number in 64 bits, as its type says
+			if X86.bits64 and bytes is 8
+				if ((Binder.TypeOf: b.right).IsSigned)
+					call X86.E: 'movsxd rax, eax';
+				;;
+				else
+					call X86.E: 'mov eax, eax';
+				;;
+			;;
+			amount is (Sized: 'eax' bytes);
+		;;
+		Place p;
+		call X86Places.KeepingEax: target p;
+		call X86.E: (op ' ' (X86Values.SizeName: bytes) ' ' (X86Places.Operand: p) ', ' amount);
+	[end: true]
+
+	# eax or ecx, as wide as a number of so many bytes
+	[Sized: ptr<u8> register: 'eax'; int bytes: 4; : ptr<u8>]
+		bln c: register:1 is 'c';
+		if bytes is 1 and c return 'cl';
+		if bytes is 1 return 'al';
+		if bytes is 2 return register + 1;
+		if bytes is 8 return (X86.R: register);
+	[end: register]
+
+	# whether two expressions are the same variable, field or element (so x is x + 1 can add in place)
+	[Same: ref Expr a; ref Expr b; : bln]
+		when a
+			is NameExpr x
+				if b is NameExpr y
+					if x.call_ exists or y.call_ exists or x.symbol is empty or y.symbol is empty return false;
+					ref VariableSymbol one;
+					ref VariableSymbol other;
+					if not (NamesOne: a one) or not (NamesOne: b other) return false;
+					return one is other;
+				;;
+			;;
+			is IndexExpr x
+				if b is IndexExpr y
+					if x.head.type is not y.head.type return false;
+					if not (Same: x.target y.target) return false;
+					return (Same: x.index y.index);
+				;;
+			;;
+			is MemberExpr x
+				if b is MemberExpr y
+					if x.call_ exists or y.call_ exists or x.field is empty or y.field is empty return false;
+					if not (x.field is y.field) return false;
+					return (Same: x.target y.target);
+				;;
+			;;
+			is NumberExpr x
+				if b is NumberExpr y
+					return x.value is y.value;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- locks and atomic steps
+
+	# locked guard ... ;; takes the lock with xchg (spinning while another core has it, with interrupts back on), runs the body
+	# with this core's interrupts off, and gives it back: at the end, and on a return, break or continue that leaves the
+	# block. A program leaves interrupts alone (they're its system's, and cli would stop it): it only takes the lock,
+	# waiting while another thread has it. The block keeps three slots (each as wide as an address): the lock's address, the
+	# flags from before it, and the catches.
+	[Locked: LockedStmt l;]
+		bln kernel: X86.unit.kind is not UnitKind.PROGRAM;
+		Word place: (X86.Temp: (3 * X86.slot));
+		str slot: (X86.T: place);
+		int s: X86.slot;
+		Word spin: (X86.NewLabel: 'lock');
+		Word wait: (X86.NewLabel: 'lockwait');
+		Word held_: (X86.NewLabel: 'locked');
+		call X86Values.Address: l.guard;
+		call X86.E: ('mov [' slot '], ' X86.ax '          ; the lock\'s address');
+		if kernel
+			call X86.E: 'pushfd';
+			call X86.E: ('pop ' X86.cx);
+			call X86.E: ('mov [' slot ' + ' s '], ' X86.cx '      ; interrupts as they were');
+		;;
+		else
+			# a program with one thread: nothing else can want the lock, so it's taken with a plain store and no xchg, which is
+			# a full barrier (about 20 cycles) each time. phi_threads_many is set before a second thread exists, so a lock held
+			# this way when one starts is seen as held. (Held already by this thread, it waits, as it would with others: the
+			# same as the xchg.)
+			call X86.Need: 'phi_threads_many';
+			call X86.E: ('cmp dword [' X86.rel 'phi_threads_many], 0');
+			call X86.To: 'jne' spin;
+			call X86.E: 'cmp dword [eax], 0';
+			call X86.To: 'jne' spin;
+			call X86.E: 'mov dword [eax], 1        ; one thread: taken';
+			call X86.To: 'jmp' held_;
+		;;
+		call X86.Here: spin;
+		if kernel call X86.E: 'cli';
+		call X86.E: 'mov ecx, 1';
+		call X86.E: 'xchg [eax], ecx           ; take it if it\'s free (0)';
+		call X86.E: 'test ecx, ecx';
+		call X86.To: 'jz' held_;
+		if kernel
+			call X86.E: ('push ' X86.q ' [' slot ' + ' s ']');
+			call X86.E: 'popfd                    ; another core has it: interrupts as they were while waiting';
+		;;
+		call X86.Here: wait;
+		call X86.E: 'pause';
+		call X86.E: 'cmp dword [eax], 0';
+		call X86.To: 'jne' wait;
+		call X86.To: 'jmp' spin;
+		call X86.Here: held_;
+		if X86.catches
+			# what the lock guards may be half changed when something goes wrong in here, so no error is caught until it's given
+			# back: it stops the program
+			call X86.Block: ('mov ' X86.cx ', ' X86.q ' [') 'CATCH' ']';
+			call X86.E: ('mov [' slot ' + ' (2 * s) '], ' X86.cx);
+			call X86.Block: ('mov ' X86.q ' [') 'CATCH' '], 0';
+		;;
+		LockedBlock one;
+		one.place is place;
+		one.loops is loops.len;
+		one.inlining is X86Calls.inlining.len;
+		locked_blocks++ one;
+		call All: l.body;
+		locked_blocks.len is locked_blocks.len - 1;
+		call Unlock: place;
+	[end]
+
+	# gives a lock back (through ecx, so a result in eax or edx:eax stays)
+	[Unlock: Word place: Word.NONE;]
+		str slot: (X86.T: place);
+		if X86.catches
+			call X86.E: ('mov ' X86.cx ', [' slot ' + ' (2 * X86.slot) ']');
+			call X86.Block: ('mov ' X86.q ' [') 'CATCH' ('], ' X86.cx '      ; errors can be caught again');
+		;;
+		call X86.E: ('mov ' X86.cx ', [' slot ']');
+		call X86.E: 'mov dword [ecx], 0        ; the lock back';
+		if X86.unit.kind is UnitKind.PROGRAM return;
+		call X86.E: ('push ' X86.q ' [' slot ' + ' X86.slot ']');
+		call X86.E: 'popfd                    ; and interrupts as they were';
+	[end]
+
+	# Gives back the locks a jump leaves, innermost first: the blocks inside the innermost loop for a break or continue (count
+	# is how many loops there are), or every block of this method (or of the method being inlined) for a return (-1).
+	[UnlockLeaving: int count: -1;]
+		int i: locked_blocks.len;
+		while i > 0
+			i--;
+			if locked_blocks:i.inlining is not X86Calls.inlining.len break;
+			if count >= 0 and locked_blocks:i.loops < count break;
+			call Unlock: locked_blocks:i.place;
+		;;
+	[end]
+
+	# atomic x++ n; atomic x-- n; atomic x is v; atomic x is v when old;
+	[Atomic: AtomicStmt a;]
+		if a.op is AtomicOp.COMPARE_SWAP
+			call X86Values.CompareSwap: a.target a.value a.expected;
+			return;
+		;;
+		int bytes: (X86.Kept: (Binder.TypeOf: a.target));
+		call X86Values.Of: a.value;
+		call X86.E: 'push eax';
+		Place p;
+		call X86Places.Of: a.target p;
+		call X86.E: 'pop eax';
+		str where: ((X86Values.SizeName: bytes) ' ' (X86Places.Operand: p) ', ' (Sized: 'eax' bytes));
+		if a.op is AtomicOp.ADD
+			call X86.E: ('lock add ' where);
+		;;
+		elif a.op is AtomicOp.SUBTRACT
+			call X86.E: ('lock sub ' where);
+		;;
+		else
+			call X86.E: ('xchg ' where '            ; (an exchange with memory is always locked)');
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- catching errors
+
+	# if call Load: path throws err  ... ;;  else ... ;;
+	#
+	# Before the call, a catch record goes on the list a throw looks at (phi_catch_top): the catch before it, esp and ebp here,
+	# the methods' records at this point (phi_unwind_top), where to go, and how deep this thread (or core) is in the log's
+	# lock (phi_log_held), which the throw puts back: an error in a log's value doesn't keep the lock. A throw gives back
+	# what each method in between owns, puts esp and ebp back, and jumps there, with the error in phi_error; a call that
+	# returns takes the record off again. The statement runs with the variables in memory (it's fenced), since a throw
+	# doesn't come back through the methods that would have put esi and edi back.
+	[IfThrows: IfStmt i; ThrowsExpr t;]
+		call X86.Need: 'phi_throw';
+		# (each field is 8 bytes in 64-bit code)
+		int s: X86.slot;
+		str q: X86.q;
+		str eax: X86.ax;
+		Word place: (X86.Temp: (6 * s));
+		str record: (X86.T: place);
+		Word caught: (X86.NewLabel: 'caught');
+		Word else_: (X86.NewLabel: 'else');
+		Word finish: (X86.NewLabel: 'endif');
+		call X86.Block: ('mov ' eax ', ' q ' [') 'CATCH' ']';
+		call X86.E: ('mov ' q ' [' record '], ' eax '         ; the catch around this one');
+		call X86.E: ('mov ' q ' [' record ' + ' s '], esp');
+		call X86.E: ('mov ' q ' [' record ' + ' (2 * s) '], ebp');
+		call X86.Block: ('mov ' eax ', ' q ' [') 'UNWIND' ']';
+		call X86.E: ('mov ' q ' [' record ' + ' (3 * s) '], ' eax '    ; the methods running now');
+		call X86.Address: 'eax' caught;
+		call X86.E: ('mov ' q ' [' record ' + ' (4 * s) '], ' eax);
+		call X86.Need: 'phi_log_held';
+		call X86.E: 'call phi_log_held';
+		call X86.E: ('mov ' q ' [' record ' + ' (5 * s) '], ' eax '    ; how deep in the log\'s lock');
+		call X86.Address: 'eax' place;
+		call X86.Block: ('mov ' q ' [') 'CATCH' ('], ' eax);
+		ref Stmt guarded: t.guarded;
+		call One: guarded;
+		# (a method whose answer can say it failed: the answer is looked at here, where a throw of it is this guard's to catch)
+		call All: t.after;
+		call X86.E: ('mov ' eax ', ' q ' [' record ']');
+		call X86.Block: ('mov ' q ' [') 'CATCH' ('], ' eax '     ; it came back: this catch is done');
+		call X86.To: 'jmp' else_;
+
+		# the error: err (declared first in then) gets a copy of it. Whatever was being worked out where it was thrown is gone,
+		# the FPU's part of it too.
+		call X86.Here: caught;
+		if X86.bits32 call X86Floats.Reset;
+		ref Stmt first: i.then.list:0;
+		call One: first;
+		if first is VarDecl d
+			call CopyError: d;
+		;;
+		# a kernel's throw turned interrupts off, so nothing came between it and the copy (another error on this core, or this
+		# code moving to another): they're back now
+		if X86.unit.kind is UnitKind.KERNEL
+			call X86.E: 'push dword [fs:PHI_CORE_FLAGS]';
+			call X86.E: 'popfd';
+		;;
+		while int k: 1; k < i.then.list.len; k++;
+			ref Stmt one: i.then.list:k;
+			call One: one;
+		;;
+		call X86.To: 'jmp' finish;
+
+		call X86.Here: else_;
+		if i.has_else call All: i.otherwise;
+		call X86.Here: finish;
+	[end]
+
+	[CopyError: VarDecl d;]
+		if d.symbol is empty return;
+		int size: 0;
+		if d.symbol.type.struct_ exists
+			size is d.symbol.type.struct_.size;
+		;;
+		if size is not ERROR_SIZE
+			call X86.bag.Error: X86.file d.head.start d.head.stop ('the Error struct is ' size ' bytes, and the runtime\'s is ' ERROR_SIZE '; lib/phi/lang/error.phi and throw.asm must agree');
+		;;
+		call X86.Address: 'edi' d.symbol.label;
+		# this core's error, or this thread's (the block's, through fs or gs)
+		call X86.LoadBlock: 'esi';
+		call X86.E: ('add ' X86.si ', ' (X86.BlockField: 'ERROR'));
+		call X86.E: ('mov ecx, ' ERROR_SIZE);
+		call X86.E: 'rep movsb';
+	[end]
+}

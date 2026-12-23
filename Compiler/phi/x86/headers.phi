@@ -1,0 +1,416 @@
+# The headers of the files NASM writes whole, with no linker: Linux's ELF and Windows' PE, and the outside libraries each
+# names (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, EmitElfHeader to EmitPe64Header, EmitOutsideImports).
+use words;
+use data.buffer;
+use semantics.symbols;
+use syntax.tree;
+use x86.calls;
+use x86.values;
+use x86.write;
+use user.strings;
+
+# an outside library the code calls, and the functions it calls of it, in the order they're met
+struct.OutsideLibrary
+{
+	Word path;
+	ref OutsideFunctionDecl functions[];
+}
+
+phi.X86Headers:Library
+{
+	u64 main_stack: 0x100000;       # what a Windows program reserves for its main stack (phi build --stack)
+	new Buffer out_;
+	new OutsideLibrary libraries[];
+
+	[Start]
+		call out_.Clear;
+		libraries.len is 0;
+	[end]
+
+	[L: ptr<u8> text: '';]
+		call out_.Add: text;
+		call out_.AddByte: '\n';
+	[end]
+
+	# ---------------------------------------------------------------- the outside libraries
+
+	[Libraries]
+		libraries.len is 0;
+		while each one in X86.unit.outside_functions
+			ref OutsideFunctionDecl f: one;
+			str low: (Strings.Lower: (Words.Text: f.library_path));
+			int at_: -1;
+			while int k: 0; k < libraries.len; k++;
+				if (Strings.Same: (Strings.Lower: (Words.Text: libraries:k.path)) low)
+					at_ is k;
+					break;
+				;;
+			;;
+			if at_ < 0
+				new OutsideLibrary made_;
+				made_.path is f.library_path;
+				at_ is libraries.len;
+				libraries++ made_;
+			;;
+			bln had: false;
+			while each g in libraries:at_.functions
+				if g.name is f.name
+					had is true;
+				;;
+			;;
+			if not had
+				libraries:at_.functions++ f;
+			;;
+		;;
+	[end]
+
+	# The import table's entries for the outside functions the code calls, as two macros the library's imports.asm puts in its
+	# table: PHI_OUTSIDE_DESCRIPTORS (one for each library, among the runtime's own: kernel32.dll may have two, which
+	# Windows reads one by one) and PHI_OUTSIDE_TABLES (each library's names and the slots Windows writes addresses in).
+	[Imports]
+		call Libraries;
+		if libraries.len is 0 return;
+		str entry: 'dd';
+		if X86.bits64
+			entry is 'dq';
+		;;
+		call L: '; the outside libraries\' functions this program calls (see imports.asm)';
+		call L: '%macro PHI_OUTSIDE_DESCRIPTORS 0';
+		while int i: 0; i < libraries.len; i++;
+			call L: ('    dd phi_outside_' i '_lookup - $$, 0, 0, phi_outside_' i '_name - $$, phi_outside_' i '_addresses - $$');
+		;;
+		call L: '%endmacro';
+		call L: '%macro PHI_OUTSIDE_TABLES 0';
+		while int i: 0; i < libraries.len; i++;
+			str its: ('phi_outside_' i '_');
+			call L: ('align ' X86.slot ', db 0');
+			call L: (its 'lookup:');
+			while each f in libraries:i.functions
+				call L: ('    ' entry ' ' its (Words.Text: f.name) '_name - $$');
+			;;
+			call L: ('    ' entry ' 0');
+			call L: (its 'addresses:');
+			while each one in libraries:i.functions
+				ref OutsideFunctionDecl f: one;
+				call L: ((X86Calls.OutsideLabel: f) ': ' entry ' ' its (Words.Text: f.name) '_name - $$');
+			;;
+			call L: ('    ' entry ' 0');
+			while each f in libraries:i.functions
+				call L: (its (Words.Text: f.name) '_name:');
+				call L: '    dw 0';
+				# (its name in the library, when Name = 'symbol': gave it another here)
+				call L: ('    db \'' (Words.Text: (f.CName)) '\', 0');
+				call L: '    align 2, db 0';
+			;;
+			call L: (its 'name: db \'' (Words.Text: libraries:i.path) '\', 0');
+		;;
+		call L: '%endmacro';
+		call L: '';
+	[end]
+
+	# ---------------------------------------------------------------- Linux
+
+	# A 32-bit Linux program is one segment, loaded whole at 0x8048000, readable, writable and runnable, as a PHI OS program's
+	# memory is. The heap grows after it (brk).
+	[Elf]
+		call L: 'phi_elf_header:';
+		call L: '    db 0x7F, \'ELF\', 1, 1, 1, 0          ; 32-bit, little-endian, version 1, System V';
+		call L: '    times 8 db 0';
+		call L: '    dw 2                                 ; an executable';
+		call L: '    dw 3                                 ; for the i386';
+		call L: '    dd 1';
+		call L: '    dd phi_start                         ; where it starts';
+		call L: '    dd phi_elf_segments - $$';
+		call L: '    dd 0                                 ; no sections';
+		call L: '    dd 0';
+		call L: '    dw phi_elf_segments - phi_elf_header';
+		call L: '    dw 32                                ; the size of a segment entry';
+		call L: '    dw 2                                 ; segments';
+		call L: '    dw 40, 0, 0';
+		call L: 'phi_elf_segments:';
+		call L: '    dd 1, 0, $$, $$                      ; loaded: the whole file';
+		call L: '    dd phi_image_end - $$, phi_image_end - $$';
+		call L: '    dd 7, 0x1000                         ; read, write, run; page aligned';
+		call L: '    dd 0x6474E551, 0, 0, 0, 0, 0, 6, 16  ; the stack: read and write, not run';
+		call L: '';
+	[end]
+
+	# and a 64-bit one's, at 0x400000
+	[Elf64]
+		call L: 'phi_elf_header:';
+		call L: '    db 0x7F, \'ELF\', 2, 1, 1, 0          ; 64-bit, little-endian, version 1, System V';
+		call L: '    times 8 db 0';
+		call L: '    dw 2                                 ; an executable';
+		call L: '    dw 0x3E                              ; for x86-64';
+		call L: '    dd 1';
+		call L: '    dq phi_start                         ; where it starts';
+		call L: '    dq phi_elf_segments - $$';
+		call L: '    dq 0                                 ; no sections';
+		call L: '    dd 0';
+		call L: '    dw phi_elf_segments - phi_elf_header';
+		call L: '    dw 56                                ; the size of a segment entry';
+		call L: '    dw 2                                 ; segments';
+		call L: '    dw 64, 0, 0';
+		call L: 'phi_elf_segments:';
+		call L: '    dd 1, 7                              ; loaded: read, write, run';
+		call L: '    dq 0, $$, $$                         ; the whole file, at the start';
+		call L: '    dq phi_image_end - $$, phi_image_end - $$';
+		call L: '    dq 0x1000                            ; page aligned';
+		call L: '    dd 0x6474E551, 6                     ; the stack: read and write, not run';
+		call L: '    dq 0, 0, 0, 0, 0, 16';
+		call L: '';
+	[end]
+
+	[PlaceOf: Word names[]; Word name: Word.NONE; : int]
+		while int k: 0; k < names.len; k++;
+			if names:k is name return k + 1;
+		;;
+	[end: 0]
+
+	# A 64-bit Linux program that calls outside libraries (.so files): still one file NASM writes whole, with what Linux's
+	# loader (ld.so) needs to bring the libraries in before the program starts: its own path (PT_INTERP), and a dynamic part
+	# naming each library and each function, with a slot the loader writes the function's address in (phi_outside_..., as on
+	# Windows). libc is always among them, for its exit (phi_exit lets C's own buffers be written). PHI_DYNAMIC tells the
+	# library's files: the thread's block is reached through gs, fs being C's, and the heap is memory of its own, the
+	# program's break being C's too.
+	[Elf64Dynamic]
+		call Libraries;
+		# (the C library's own that the runtime calls: its exit, and its threads, which PHI's are in a program like this:
+		# threads.asm)
+		Word slots[];
+		Word symbols[];
+		str own: 'exit' 'pthread_create' 'pthread_detach' 'pthread_key_create' 'pthread_getspecific' 'pthread_setspecific';
+		while each name in own
+			slots++ (Words.Of: ('phi_libc_' name));
+			symbols++ (Words.Of: name);
+		;;
+		Word needed[];
+		needed++ (Words.Of: 'libc.so.6');
+		while each l in libraries
+			while each one in l.functions
+				ref OutsideFunctionDecl f: one;
+				slots++ (Words.Of: (X86Calls.OutsideLabel: f));
+				symbols++ (f.CName);
+			;;
+			if (PlaceOf: needed l.path) is 0
+				needed++ l.path;
+			;;
+		;;
+		Word names[];
+		while each symbol in symbols
+			if (PlaceOf: names symbol) is 0
+				names++ symbol;
+			;;
+		;;
+		call L: '%define PHI_DYNAMIC';
+		call L: 'phi_elf_header:';
+		call L: '    db 0x7F, \'ELF\', 2, 1, 1, 0          ; 64-bit, little-endian, version 1, System V';
+		call L: '    times 8 db 0';
+		call L: '    dw 2                                 ; an executable';
+		call L: '    dw 0x3E                              ; for x86-64';
+		call L: '    dd 1';
+		call L: '    dq phi_start                         ; where it starts';
+		call L: '    dq phi_elf_segments - $$';
+		call L: '    dq 0                                 ; no sections';
+		call L: '    dd 0';
+		call L: '    dw phi_elf_segments - phi_elf_header';
+		call L: '    dw 56                                ; the size of a segment entry';
+		call L: '    dw 4                                 ; segments';
+		call L: '    dw 64, 0, 0';
+		call L: 'phi_elf_segments:';
+		call L: '    dd 3, 4                              ; the loader that brings the libraries in';
+		call L: '    dq phi_elf_loader - $$, phi_elf_loader, phi_elf_loader';
+		call L: '    dq phi_elf_loader_end - phi_elf_loader, phi_elf_loader_end - phi_elf_loader';
+		call L: '    dq 1';
+		call L: '    dd 1, 7                              ; loaded: read, write, run';
+		call L: '    dq 0, $$, $$                         ; the whole file, at the start';
+		call L: '    dq phi_image_end - $$, phi_image_end - $$';
+		call L: '    dq 0x1000                            ; page aligned';
+		call L: '    dd 2, 6                              ; what the loader reads';
+		call L: '    dq phi_elf_dynamic - $$, phi_elf_dynamic, phi_elf_dynamic';
+		call L: '    dq phi_elf_dynamic_end - phi_elf_dynamic, phi_elf_dynamic_end - phi_elf_dynamic';
+		call L: '    dq 8';
+		call L: '    dd 0x6474E551, 6                     ; the stack: read and write, not run';
+		call L: '    dq 0, 0, 0, 0, 0, 16';
+		call L: 'phi_elf_loader: db \'/lib64/ld-linux-x86-64.so.2\', 0';
+		call L: 'phi_elf_loader_end:';
+		call L: '    align 8, db 0';
+		call L: 'phi_elf_dynamic:';
+		while int i: 0; i < needed.len; i++;
+			call L: ('    dq 1, phi_elf_needed_' i ' - phi_elf_strings   ; a library it needs');
+		;;
+		call L: '    dq 4, phi_elf_hash';
+		call L: '    dq 5, phi_elf_strings';
+		call L: '    dq 6, phi_elf_symbols';
+		call L: '    dq 10, phi_elf_strings_end - phi_elf_strings';
+		call L: '    dq 11, 24';
+		call L: '    dq 7, phi_elf_fixes                  ; each slot, and whose address goes in it';
+		call L: '    dq 8, phi_elf_fixes_end - phi_elf_fixes';
+		call L: '    dq 9, 24';
+		call L: '    dq 30, 8                             ; all of them before the program starts';
+		call L: '    dq 29, phi_elf_beside - phi_elf_strings ; and libraries beside the program are found';
+		call L: '    dq 0, 0';
+		call L: 'phi_elf_dynamic_end:';
+		call L: 'phi_elf_symbols:';
+		call L: '    dq 0, 0, 0';
+		while int i: 0; i < names.len; i++;
+			call L: ('    dd phi_elf_name_' i ' - phi_elf_strings');
+			call L: '    db 0x12, 0                           ; a function, from another file';
+			call L: '    dw 0';
+			call L: '    dq 0, 0';
+		;;
+		call L: 'phi_elf_hash:';
+		call L: ('    dd 1, ' (names.len + 1) '                 ; (the program gives no names of its own to look up)');
+		call L: '    dd 0';
+		call L: ('    times ' (names.len + 1) ' dd 0');
+		call L: 'phi_elf_fixes:';
+		while int i: 0; i < slots.len; i++;
+			call L: ('    dq ' (Words.Text: slots:i) ', (' (PlaceOf: names symbols:i) ' << 32) | 6, 0');
+		;;
+		call L: 'phi_elf_fixes_end:';
+		call L: 'phi_elf_strings: db 0';
+		while int i: 0; i < needed.len; i++;
+			call L: ('phi_elf_needed_' i ': db \'' (Words.Text: needed:i) '\', 0');
+		;;
+		while int i: 0; i < names.len; i++;
+			call L: ('phi_elf_name_' i ': db \'' (Words.Text: names:i) '\', 0');
+		;;
+		call L: 'phi_elf_beside: db \'$ORIGIN\', 0';
+		call L: 'phi_elf_strings_end:';
+		call L: '    align 8, db 0';
+		while each slot in slots
+			call L: ((Words.Text: slot) ': dq 0');
+		;;
+		call L: '';
+	[end]
+
+	# ---------------------------------------------------------------- Windows
+
+	# The headers of a Windows .exe (PE): a DOS stub that only points on, then one section holding everything, read, write and
+	# run. Section and file alignment are both a page, so a label's place in the file is its address less 0x400000, and no
+	# linker is needed. The import table (phi_imports) comes from the library.
+	[Pe: bln debugs: false;]
+		int sections: 1;
+		if debugs
+			sections is 2;
+		;;
+		call L: 'phi_pe_header:';
+		call L: '    db \'MZ\'';
+		call L: '    times 0x3C - ($ - $$) db 0';
+		call L: '    dd phi_pe_signature - $$';
+		call L: 'phi_pe_signature:';
+		call L: '    db \'PE\', 0, 0';
+		call L: '    dw 0x014C                            ; for the i386';
+		call L: ('    dw ' sections '                                 ; sections');
+		call L: '    dd 0, 0, 0';
+		call L: '    dw phi_pe_sections - phi_pe_optional';
+		call L: '    dw 0x0103                            ; no relocations (it\'s always at its base), runnable, 32-bit';
+		call L: 'phi_pe_optional:';
+		call L: '    dw 0x010B                            ; PE32';
+		call L: '    db 0, 0';
+		call L: '    dd phi_image_end - phi_pe_code, 0, 0';
+		call L: '    dd phi_start - $$                    ; where it starts';
+		call L: '    dd phi_pe_code - $$, phi_pe_code - $$';
+		call L: '    dd 0x400000';
+		call L: '    dd 0x1000, 0x1000                    ; section and file alignment';
+		call L: '    dw 6, 0, 0, 0, 6, 0                  ; Windows Vista and later';
+		call L: '    dd 0';
+		call L: '    dd phi_image_end - $$                ; the image\'s size';
+		call L: '    dd phi_pe_code - $$                  ; the headers\' size';
+		call L: '    dd 0';
+		call L: '    dw 3                                 ; a console program';
+		call L: '    dw 0x8000                            ; aware of terminal services';
+		call L: ('    dd 0x' (X86Values.Upper: main_stack) ', 0x10000                 ; stack: reserved (phi build --stack), 64 KB committed');
+		call L: '    dd 0x100000, 0x1000                  ; the process heap (not used)';
+		call L: '    dd 0, 16                             ; 16 data directories:';
+		call L: '    dd 0, 0';
+		call L: '    dd phi_imports - $$, phi_imports_size ; the import table';
+		call DebugDirectories: debugs false;
+		call L: 'phi_pe_sections:';
+		call PeSections: debugs;
+		call L: '    align 0x1000, db 0';
+		call L: 'phi_pe_code:';
+		call L: '';
+	[end]
+
+	# One section, which is everything: code and data, run, read, write. A --debug build has its variables in a second one, the
+	# same to run, as a debugger takes a variable in the section of the code that uses it for a piece of that code.
+	[PeSections: bln debugs: false;]
+		str finish: 'phi_image_end';
+		if debugs
+			finish is 'phi_pe_data';
+		;;
+		call L: '    db \'.text\', 0, 0, 0';
+		call L: ('    dd ' finish ' - phi_pe_code, phi_pe_code - $$');
+		call L: ('    dd ' finish ' - phi_pe_code, phi_pe_code - $$');
+		call L: '    dd 0, 0, 0';
+		call L: '    dd 0xE0000060                        ; code and data, run, read, write';
+		if not debugs return;
+		call L: '    db \'.data\', 0, 0, 0';
+		call L: '    dd phi_image_end - phi_pe_data, phi_pe_data - $$';
+		call L: '    dd phi_image_end - phi_pe_data, phi_pe_data - $$';
+		call L: '    dd 0, 0, 0';
+		call L: '    dd 0xE0000060';
+	[end]
+
+	# The data directories after the import table: in a --debug build, where the debug directory is and, in 64-bit code, how to
+	# walk the stack.
+	[DebugDirectories: bln debugs: false; bln unwinds: false;]
+		if not debugs
+			call L: '    times 14 dd 0, 0';
+			return;
+		;;
+		call L: '    dd 0, 0';
+		if unwinds call L: '    dd phi_unwinds - $$, phi_unwinds_size ; how to walk the stack';
+		if not unwinds call L: '    dd 0, 0';
+		call L: '    times 2 dd 0, 0';
+		call L: '    dd phi_debug_directory - $$, 28      ; where the .pdb is';
+		call L: '    times 9 dd 0, 0';
+	[end]
+
+	# A 64-bit Windows .exe's (PE32+), laid out as Pe's: for the x86-64, with an 8-byte image base and stack and heap sizes. It
+	# loads at its base (no relocations, and no DYNAMIC_BASE), below 2 GB, so the code's 32-bit addresses of labels hold.
+	[Pe64: bln debugs: false;]
+		int sections: 1;
+		if debugs
+			sections is 2;
+		;;
+		call L: 'phi_pe_header:';
+		call L: '    db \'MZ\'';
+		call L: '    times 0x3C - ($ - $$) db 0';
+		call L: '    dd phi_pe_signature - $$';
+		call L: 'phi_pe_signature:';
+		call L: '    db \'PE\', 0, 0';
+		call L: '    dw 0x8664                            ; for the x86-64';
+		call L: ('    dw ' sections '                                 ; sections');
+		call L: '    dd 0, 0, 0';
+		call L: '    dw phi_pe_sections - phi_pe_optional';
+		call L: '    dw 0x0023                            ; no relocations (it\'s always at its base), runnable, large addresses';
+		call L: 'phi_pe_optional:';
+		call L: '    dw 0x020B                            ; PE32+';
+		call L: '    db 0, 0';
+		call L: '    dd phi_image_end - phi_pe_code, 0, 0';
+		call L: '    dd phi_start - $$                    ; where it starts';
+		call L: '    dd phi_pe_code - $$';
+		call L: '    dq 0x400000';
+		call L: '    dd 0x1000, 0x1000                    ; section and file alignment';
+		call L: '    dw 6, 0, 0, 0, 6, 0                  ; Windows Vista and later';
+		call L: '    dd 0';
+		call L: '    dd phi_image_end - $$                ; the image\'s size';
+		call L: '    dd phi_pe_code - $$                  ; the headers\' size';
+		call L: '    dd 0';
+		call L: '    dw 3                                 ; a console program';
+		call L: '    dw 0x8000                            ; aware of terminal services';
+		call L: ('    dq 0x' (X86Values.Upper: main_stack) ', 0x10000                 ; stack: reserved (phi build --stack), 64 KB committed');
+		call L: '    dq 0x100000, 0x1000                  ; the process heap (not used)';
+		call L: '    dd 0, 16                             ; 16 data directories:';
+		call L: '    dd 0, 0';
+		call L: '    dd phi_imports - $$, phi_imports_size ; the import table';
+		call DebugDirectories: debugs true;
+		call L: 'phi_pe_sections:';
+		call PeSections: debugs;
+		call L: '    align 0x1000, db 0';
+		call L: 'phi_pe_code:';
+		call L: '';
+	[end]
+}

@@ -1,0 +1,1418 @@
+# A value worked out in eax (a text or an object: its address), and tests that jump
+# (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, expressions).
+use words;
+use a64.division;
+use ir.arrays;
+use ir.order;
+use semantics.builtins;
+use semantics.folding;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use syntax.nodes;
+use syntax.tree;
+use x86.about;
+use x86.arrays;
+use x86.calls;
+use x86.floats;
+use x86.held;
+use x86.objects;
+use x86.places;
+use x86.texts;
+use x86.wide;
+use x86.write;
+use user.strings;
+
+phi.X86Values:Library
+{
+	# ---------------------------------------------------------------- a value
+
+	# Leaves the value in eax (texts: their address; an address in 64-bit code: all of rax).
+	[Of: ref Expr e;]
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if (t.IsWide)
+			call X86Wide.Of: e;                 # (the low half is in eax too)
+			return;
+		;;
+		if (t.IsFloat)
+			throw 'a floating point value where a whole number goes';
+		;;
+		i64 known: 0;
+		if (IsSum: e) and (Folding.Evaluate: e addr known)
+			call Constant: 'eax' known;
+			return;
+		;;
+		# text kept in place (a str field): its value is where it is
+		bln kept: (t.IsInlineText) or (t.IsHeapText);
+		if kept and (IsPlaceOfText: e)
+			if (t.IsInlineText)
+				call Address: e;
+				return;
+			;;
+			# a new str field: the text its slot points at ('' while it has none)
+			Word done: (X86.NewLabel: 'text');
+			call Address: e;
+			call X86.E: ('mov ' X86.ax ', ' X86.q ' [' X86.ax ']');
+			call OrEmpty: 'eax' done;
+			return;
+		;;
+		when e
+			is CallExpr c
+				call X86Calls.To: c.resolved c.arguments;
+			;;
+			is NameExpr n
+				call Named: e n;
+			;;
+			is MemberExpr m
+				if m.call_ exists
+					call X86Calls.To: m.call_.resolved m.call_.arguments;
+				;;
+				elif m.has_count
+					call Constant: 'eax' m.count;
+				;;
+				elif m.filled_length
+					ptr<PhiType> array: (Binder.TypeOf: m.target);
+					if array.open call X86Arrays.Count: m.target;
+					if not array.open call X86Places.FilledCount: m.target;
+				;;
+				elif m.text_length
+					call TextLength: m.target;
+				;;
+				else
+					call Load: e;
+				;;
+			;;
+			is NumberExpr n
+				call Constant: 'eax' n.value;
+			;;
+			is BoolExpr b
+				i64 one: 0;
+				if b.value
+					one is 1;
+				;;
+				call Constant: 'eax' one;
+			;;
+			is StringExpr s
+				call X86.Address: 'eax' (X86.String: s.value);
+			;;
+			is EmptyExpr none
+				call X86.E: 'xor eax, eax';
+			;;
+			is IndexExpr ix
+				call Load: e;
+			;;
+			is AddrExpr a
+				call AddressOf: a;
+			;;
+			is HasExpr h
+				call X86Arrays.Has: h;
+			;;
+			is TextExpr text
+				ref TextExpr own: text as ref;
+				call X86Texts.Build: own;
+			;;
+			is IsTypeExpr test
+				# the struct's type table is just before the object (and 0 holds nothing)
+				Word none: (X86.NewLabel: 'nottype');
+				call Of: test.value;
+				call X86.E: ('test ' X86.ax ', ' X86.ax);
+				call X86.To: 'jz' none;
+				call X86.E: ('cmp dword [eax - 4], ' (X86Objects.TypeTable: test.of));
+				call X86.E: 'sete al';
+				call X86.E: 'movzx eax, al';
+				call X86.Here: none;
+			;;
+			is InterfaceMethodExpr method_
+				# the object's type table is just before it
+				call Of: method_.receiver;
+				call X86.E: 'mov eax, [eax - 4]      ; its type table';
+				call X86.E: ('mov eax, [eax + ' (X86Objects.InterfaceSlot: method_.of) ' + ' (4 * method_.index) ']');
+			;;
+			is SizeofExpr size
+				call Constant: 'eax' size.value;
+			;;
+			is CheckedNumberExpr check
+				call Of: check.operand;
+				# (16-bit code has no errors to stop with)
+				ref CheckedNumberExpr own: check as ref;
+				if X86.bits32 call X86Calls.NumberCheck: own;
+			;;
+			is CastExpr cast
+				call Cast: e cast;
+			;;
+			is NewExpr n
+				if n.typed exists
+					# (a struct that has an interface: what it is goes before it)
+					call Of: n.bytes;
+					call X86.E: ('call ' (X86Objects.Routine: 'make' n.typed));
+				;;
+				else
+					call X86Calls.Heap: n.allocator n.bytes;           # (the address comes back in eax)
+				;;
+			;;
+			is AtomicExpr swap
+				call CompareSwap: swap.target swap.value swap.expected;
+			;;
+			is InExpr input
+				call Input: input;
+			;;
+			is UnaryExpr u
+				call Unary: u;
+			;;
+			is BinaryExpr b
+				if (X86Held.IsComparison: b.op) or b.op is BinaryOp.AND or b.op is BinaryOp.OR
+					Word no: (X86.NewLabel: 'false');
+					Word done: (X86.NewLabel: 'bool');
+					call Branch: e false no;
+					call X86.E: 'mov eax, 1';
+					call X86.To: 'jmp' done;
+					call X86.Here: no;
+					call X86.E: 'xor eax, eax';
+					call X86.Here: done;
+				;;
+				else
+					ref BinaryExpr own: b as ref;
+					call Arithmetic: own;
+				;;
+			;;
+			else
+				throw 'an expression x86 code isn\'t made for';
+			;;
+		;;
+	[end]
+
+	[IsSum: ref Expr e; : bln]
+		if e is BinaryExpr b return true;
+		if e is UnaryExpr u return true;
+	[end: false]
+
+	# a text kept in a struct, or an element that is one
+	[IsPlaceOfText: ref Expr e; : bln]
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				if n.symbol is VariableSymbol v return false;
+				return (X86Held.InMemory: n.symbol);
+			;;
+			is MemberExpr m
+				return m.call_ is empty;
+			;;
+			is IndexExpr ix
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a register = '' when it's 0
+	[OrEmpty: ptr<u8> register: ''; Word done: Word.NONE;]
+		ptr<u8> whole: (X86.R: register);
+		call X86.E: ('test ' whole ', ' whole);
+		call X86.To: 'jnz' done;
+		call X86.Address: register (X86.EmptyText);
+		call X86.Here: done;
+	[end]
+
+	[Named: ref Expr e; NameExpr n;]
+		if n.call_ exists
+			call X86Calls.To: n.call_.resolved n.call_.arguments;
+			return;
+		;;
+		ref Symbol s: n.symbol;
+		if s is empty
+			throw (Words.Text: n.name) ' names nothing';
+		;;
+		when s
+			is VariableSymbol v
+				ref VariableSymbol own: v as ref;
+				if v.grows
+					call X86Texts.Load: 'eax' own;
+				;;
+				elif v.text_ref
+					call X86Texts.LoadCaller: 'eax' own;
+				;;
+				elif (v.type.IsString)
+					call X86.Address: 'eax' v.label;
+				;;
+				else
+					call Load: e;
+				;;
+			;;
+			is ConstantSymbol k
+				call Constant: 'eax' k.value;
+			;;
+			is LengthSymbol l
+				call Length: l;
+			;;
+			else
+				call Load: e;
+			;;
+		;;
+	[end]
+
+	[Length: LengthSymbol l;]
+		int from: X86.view_count;
+		if l.max
+			from is X86.view_max;
+		;;
+		if l.has_count
+			call Constant: 'eax' l.count;
+		;;
+		elif l.filled exists
+			call X86Places.FilledCount: l.filled;
+		;;
+		elif l.open_ exists
+			call X86.E: ('mov eax, [' (X86.T: l.open_.label) ' + ' from ']');
+		;;
+		elif l.view exists
+			# (kept somewhere that's reached without eax: read where it is)
+			if X86.bits32 and (X86Held.KeepsEax: l.view)
+				Place p;
+				call X86Places.KeepingEax: l.view p;
+				call X86.E: ('mov eax, dword ' (X86Places.Operand: p from));
+				return;
+			;;
+			call ViewAddress: l.view;
+			call X86.E: ('mov eax, [eax + ' from ']');
+		;;
+		elif l.text exists
+			call TextLength: l.text;
+		;;
+		elif l.text_ref exists
+			# the caller's room when its str has a size, or the most a str grows to
+			Word grows: (X86.NewLabel: 'grows');
+			str load: ('mov ' X86.ax ', ' X86.q ' [' (X86.T: l.text_ref.label) ']');
+			str room: ('mov eax, [eax + ' X86.room_at ']');
+			call X86.E: load;
+			call X86.E: room;
+			call X86.E: 'test eax, 0x40000000';
+			call X86.E: ('mov eax, ' Binder.STR_MAX);
+			call X86.To: 'jz' grows;
+			call X86.E: load;
+			call X86.E: room;
+			call X86.E: 'and eax, 0x3FFFFFFF';
+			call X86.E: 'dec eax                 ; less the zero';
+			call X86.Here: grows;
+		;;
+		else
+			call X86.Need: 'phi_strlen';
+			if l.text_of.text_ref
+				call X86Texts.LoadCaller: 'esi' l.text_of;
+			;;
+			elif l.text_of.grows
+				call X86Texts.Load: 'esi' l.text_of;
+			;;
+			else
+				call X86.Address: 'esi' l.text_of.label;
+			;;
+			call X86.E: 'call phi_strlen';
+		;;
+	[end]
+
+	# eax = how many characters the text kept at a str field is
+	[TextLength: ref Expr text;]
+		call Of: text;                  # (where its text is)
+		call X86.Need: 'phi_strlen';
+		call X86.E: ('mov ' X86.si ', ' X86.ax);
+		call X86.E: 'call phi_strlen';
+	[end]
+
+	[Load: ref Expr e;]
+		Place p;
+		call X86Places.Of: e p;
+		call X86.Load: (Binder.TypeOf: e) 'eax' (X86Places.Operand: p);
+	[end]
+
+	[Constant: ptr<u8> register: ''; i64 value: 0;]
+		if value is 0
+			call X86.E: ('xor ' register ', ' register);
+			return;
+		;;
+		int low: value as int;
+		call X86.E: ('mov ' register ', ' low);
+	[end]
+
+	[Cast: ref Expr e; CastExpr cast;]
+		ptr<PhiType> from: (Binder.TypeOf: cast.operand);
+		ptr<PhiType> to: (Binder.TypeOf: e);
+		if (from.IsFloat)
+			call X86Floats.ToWhole: cast.operand;
+		;;
+		elif X86.bits64 and (to.IsPointer) and (from.IsWide)
+			# a 64-bit number made an address: its halves, joined
+			call X86Wide.Of: cast.operand;
+			call X86Wide.Join;
+			return;
+		;;
+		else
+			call Of: cast.operand;
+		;;
+		# a smaller number keeps the low bytes, like storing it would
+		if to.kind is TypeKind.U8 or to.kind is TypeKind.BOOL or to.kind is TypeKind.CHR
+			call X86.E: 'movzx eax, al';
+		;;
+		elif to.kind is TypeKind.I8
+			call X86.E: 'movsx eax, al';
+		;;
+		elif to.kind is TypeKind.U16
+			call X86.E: 'movzx eax, ax';
+		;;
+		elif to.kind is TypeKind.I16
+			call X86.E: 'movsx eax, ax';
+		;;
+	[end]
+
+	[Input: InExpr input;]
+		i64 port: 0;
+		if (Folding.Evaluate: input.port addr port)
+			call Port: port;
+		;;
+		else
+			call Of: input.port;
+			call X86.E: 'mov dx, ax';
+		;;
+		if input.size is 1
+			call X86.E: 'in al, dx';
+			call X86.E: 'movzx eax, al';
+		;;
+		elif input.size is 2
+			call X86.E: 'in ax, dx';
+			call X86.E: 'movzx eax, ax';
+		;;
+		else
+			call X86.E: 'in eax, dx';
+		;;
+	[end]
+
+	# dx = a port known when the program is built
+	[Port: i64 port: 0;]
+		call X86.E: ('mov dx, 0x' (Upper: (port & 0xFFFF) as u64));
+	[end]
+
+	# a number in hexadecimal, with big letters
+	[Upper: u64 n: 0; : str]
+		new Buffer digits;
+		call digits.AddHex: n 1;
+	[end: (Strings.Upper: (digits.Text))]
+
+	[Unary: UnaryExpr u;]
+		ptr<PhiType> t: (Binder.TypeOf: u.operand);
+		if u.op is UnaryOp.NOT and (t.IsFloat)
+			call X86Floats.IsZero: u.operand;
+			call X86.E: 'sete al';
+			call X86.E: 'movzx eax, al';
+			return;
+		;;
+		call Of: u.operand;
+		if (t.IsWide) call X86.E: 'or eax, edx            ; not: all 64 bits are zero';
+		if u.op is UnaryOp.NEGATE
+			call X86.E: 'neg eax';
+		;;
+		elif u.op is UnaryOp.BIT_NOT
+			call X86.E: 'not eax';
+		;;
+		else
+			call X86.E: 'test eax, eax';
+			call X86.E: 'sete al';
+			call X86.E: 'movzx eax, al';
+		;;
+	[end]
+
+	[AddressOf: AddrExpr a;]
+		if a.code_label is not Word.NONE
+			call X86.Address: 'eax' a.code_label;
+			return;
+		;;
+		# an object is at the address it holds, and a new str field's text where its slot says
+		ptr<PhiType> t: (Binder.TypeOf: a.operand);
+		if a.of_object or (t.IsHeapText)
+			call Of: a.operand;
+		;;
+		else
+			call Address: a.operand;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- addresses
+
+	# eax = the address of a variable, field or element
+	[Address: ref Expr e;]
+		ref VariableSymbol v;
+		bln named: (X86Places.IsNamed: e v);
+		if named and v.type.open
+			call X86.E: ('mov ' X86.ax ', ' X86.q ' [' (X86.T: v.label) ']   ; where ' (Words.Text: v.name) '\'s elements are');
+		;;
+		elif (FormArrays.FieldView: e)
+			call ViewAddress: e;
+			call X86.E: ('mov ' X86.ax ', ' X86.q ' [eax]          ; where its elements are');
+		;;
+		elif named and v.grows
+			call X86Texts.Load: 'eax' v;                    # (addr s: where its text is now)
+		;;
+		elif named and v.text_ref
+			call X86Texts.LoadCaller: 'eax' v;
+		;;
+		elif named
+			call X86.Address: 'eax' v.label;
+		;;
+		else
+			call Storage: e;
+		;;
+	[end]
+
+	# eax = where a variable, field or element is kept
+	[Storage: ref Expr e;]
+		Place p;
+		call X86Places.Of: e p;
+		if not p.computed
+			call X86.Address: 'eax' p.label p.offset;
+		;;
+		elif X86.bits32 or not p.linear
+			call X86.E: ('lea eax, ' (X86Places.Operand: p));
+		;;
+		elif p.offset is 0
+			call X86.E: 'lea eax, [ebx]';           # (Operand would reach it through fs)
+		;;
+		else
+			call X86.E: ('lea eax, [ebx + ' p.offset ']');
+		;;
+	[end]
+
+	# eax = where an array without a size keeps where its elements are, how many there are and its room (three u32s): an
+	# array variable's own, or a struct's field
+	[ViewAddress: ref Expr e;]
+		ref VariableSymbol v;
+		if (X86Places.IsNamed: e v)
+			call X86.Address: 'eax' v.label;
+			return;
+		;;
+		call Storage: e;
+	[end]
+
+	# an operand holding a struct's str array field's room (.max), read now
+	[RoomsOf: ref Expr array; : str]
+		Word room: (X86.Temp: 4);
+		call ViewAddress: array;
+		call X86.E: ('mov eax, [eax + ' X86.view_max ']');
+		call X86.E: ('mov [' (X86.T: room) '], eax');
+	[end: ('dword [' (X86.T: room) ']')]
+
+	# a copy of an array field's view (where, how many, room), for code that reads it by a label
+	[ViewCopy: ref Expr array; : Word]
+		Word view: (X86.Temp: X86.view_max + 4);
+		call ViewAddress: array;
+		while int i: 0; i < X86.view_max + 4; i++ 4;
+			call X86.E: ('mov ecx, [eax + ' i ']');
+			call X86.E: ('mov [' (X86.T: view) ' + ' i '], ecx');
+		;;
+	[end: view]
+
+	# a variable, as an expression that names it
+	[NameOf: ref VariableSymbol v; : ref Expr]
+		ref NameExpr n: new NameExpr;
+		n.name is v.name;
+		n.symbol is v;
+		n.head.type is v.type;
+	[end: n]
+
+	# stores eax into a number variable, field or element
+	[StoreEax: ref Expr target;]
+		ptr<PhiType> t: (Binder.TypeOf: target);
+		Place p;
+		if (X86Held.KeepsEax: target)
+			call X86Places.KeepingEax: target p;
+			call X86.Store: t (X86Places.Operand: p);
+			return;
+		;;
+		call X86.E: 'push eax';                 # (working out the address uses eax)
+		call X86Places.Of: target p;
+		str operand: (X86Places.Operand: p);
+		call X86.E: 'pop eax';
+		call X86.Store: t operand;
+	[end]
+
+	# ---------------------------------------------------------------- values that need no other registers
+
+	# a label's address into a register: in 64-bit code worked out from where the code is
+	[LabelInto: ptr<u8> register: ''; Word label: Word.NONE;]
+		if X86.bits64 call X86.E: ('lea ' (X86.R: register) ', [rel ' (X86.T: label) ']');
+		if not X86.bits64 call X86.E: ('mov ' register ', ' (X86.T: label));
+	[end]
+
+	# Loads a value that needs no other registers (X86Held.IsSimple) straight into one: eax, ebx, ecx, or a variable's.
+	[Simple: ref Expr e; ptr<u8> register: '';]
+		i64 k: 0;
+		if (Folding.Evaluate: e addr k)
+			# (a constant into a pointer's whole register, as it's stored into a pointer in memory: one that fits in 32 bits
+			# with its sign, and a bigger one through the low half, which clears the top as loading it into eax and storing
+			# rax would)
+			str low: ('' register);
+			if (X86Held.IsWhole: register)
+				low is (Strings.Part: register 0 (Strings.Length: register) - 1);
+				low++ 'd';
+				low++ X86.HELD_END as chr;
+			;;
+			if k is 0
+				call X86.E: ('xor ' low ', ' low);
+			;;
+			elif k is (k as int)
+				call X86.E: ('mov ' register ', ' (k as int));
+			;;
+			else
+				call X86.E: ('mov ' low ', ' (k as int));
+			;;
+			return;
+		;;
+		when e
+			is StringExpr s
+				call LabelInto: register (X86.String: s.value);
+			;;
+			is NameExpr n
+				ref Symbol s: n.symbol;
+				when s
+					is VariableSymbol v
+						ref VariableSymbol own: v as ref;
+						call SimpleVariable: own register;
+					;;
+					is FieldPathSymbol f
+						str at_: ('[' (X86.T: f.root.label) ']');
+						if f.offset is not 0
+							at_ is ('[' (X86.T: f.root.label) ' + ' f.offset ']');
+						;;
+						call X86.Load: f.type register at_;
+					;;
+					else
+						throw 'a name that isn\'t one load was taken for one';
+					;;
+				;;
+			;;
+			is AddrExpr a
+				if a.code_label is not Word.NONE
+					call LabelInto: register a.code_label;
+					return;
+				;;
+				ref VariableSymbol v;
+				call X86Places.IsNamed: a.operand v;
+				call PlaceInto: register v.label;
+			;;
+			else
+				throw 'a value that isn\'t one load was taken for one';
+			;;
+		;;
+	[end]
+
+	[PlaceInto: ptr<u8> register: ''; Word home: Word.NONE;]
+		if (X86.InFrame: home)
+			call X86.E: ('lea ' register ', [' (X86.T: home) ']');
+		;;
+		else
+			call LabelInto: register home;
+		;;
+	[end]
+
+	[SimpleVariable: ref VariableSymbol v; ptr<u8> register: '';]
+		if (v.type.IsString)
+			call PlaceInto: register v.label;
+			return;
+		;;
+		ptr<u8> held: (X86Held.Of: v);
+		if (v.type.IsNumeric) and held is not 0
+			ptr<u8> into_: register;
+			if (X86Held.IsWhole: held)
+				into_ is (X86.R: register);
+			;;
+			call X86.E: ('mov ' into_ ', ' held);
+		;;
+		elif (v.type.IsNumeric)
+			call X86.Load: v.type register ('[' (X86.T: v.label) ']');
+		;;
+		else
+			call X86.E: ('mov ' (X86.R: register) ', ' X86.q ' [' (X86.T: v.label) ']');
+		;;
+	[end]
+
+	# A constant, or a 32-bit number variable or field, written as an instruction's second operand; '' for anything else.
+	# Reading it there reads memory once, as loading it would.
+	[Direct: ref Expr e; bln constant_only: false; : str]
+		i64 k: 0;
+		if (Folding.Evaluate: e addr k)
+			if k >= -2147483648 and k <= 4294967295
+				str number: k as int;
+				return number;
+			;;
+			if constant_only return '';
+		;;
+		if constant_only return '';
+		if e is NameExpr n
+			if n.symbol is empty return '';
+			if n.symbol is VariableSymbol v
+				if not (v.type.IsNumeric) or (X86.Kept: v.type) is not 4 return '';
+				ref VariableSymbol own: v as ref;
+				return (X86Held.Operand: own);
+			;;
+			if n.symbol is FieldPathSymbol f
+				if not (f.type.IsNumeric) or (X86.Kept: f.type) is not 4 return '';
+				if f.offset is 0 return ('dword [' (X86.T: f.root.label) ']');
+				return ('dword [' (X86.T: f.root.label) ' + ' f.offset ']');
+			;;
+		;;
+	[end: '']
+
+	# a 32-bit element or field that's an instruction's operand as it is, its address in ebx at most
+	[IsOperand: ref Expr e; : bln]
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if not X86.bits32 or not (t.IsNumeric) or (X86.Kept: t) is not 4 return false;
+		if e is MemberExpr m
+			return m.call_ is empty and not m.has_count and not m.filled_length and not m.text_length and (X86Held.KeepsEax: e);
+		;;
+		if e is IndexExpr ix return (X86Held.KeepsEax: e);
+	[end: false]
+
+	# such a one's operand (its address worked out first)
+	[AsOperand: ref Expr e; : str]
+		Place p;
+		call X86Places.KeepingEax: e p;
+	[end: (X86Places.Operand: p)]
+
+	[InBrackets: ptr<u8> operand: ''; : bln]
+	[end: (Strings.Contains: operand '[')]
+
+	# ---------------------------------------------------------------- arithmetic
+
+	# this operator's right side can't be worked out before its left
+	[LeftFirst: BinaryExpr b; : bln]
+	[end: (Order.LeftFirst: b.left b.right X86Calls.current)]
+
+	# The left side of two texts or objects compared is taken first only when it calls something itself. A variable on the
+	# left is read where it is after the right's call, since its address taken before it could be of text or an object the
+	# call freed.
+	[LeftAddressFirst: BinaryExpr b; : bln]
+	[end: (LeftFirst: b) and (Order.HasEffect: b.left)]
+
+	# the left operand in eax, the right in ecx
+	[Operands: ref BinaryExpr b;]
+		if (X86Held.IsSimple: b.right)
+			call Of: b.left;
+			call Simple: b.right 'ecx';
+			return;
+		;;
+		if (LeftFirst: b)
+			# the left first, waiting on the stack while the right calls what it calls
+			call Of: b.left;
+			call X86.E: 'push eax';
+			call Of: b.right;
+			call X86.E: 'mov ecx, eax';
+			call X86.E: 'pop eax';
+			return;
+		;;
+		if (X86Held.IsSimple: b.left)
+			call Of: b.right;
+			call X86.E: 'mov ecx, eax';
+			call Simple: b.left 'eax';
+			return;
+		;;
+		# a left side worked out in eax alone: the right waits in ecx instead of on the stack
+		if (OnlyEax: b.left)
+			call Of: b.right;
+			call X86.E: 'mov ecx, eax';
+			call Of: b.left;
+			return;
+		;;
+		call Of: b.right;
+		call X86.E: 'push eax';
+		call Of: b.left;
+		call X86.E: 'pop ecx';
+	[end]
+
+	# The value is worked out in eax (and ebx for a place) alone, leaving ecx and edx: a constant, a variable, an element
+	# or field reached without eax, or arithmetic whose right side is an operand as it is. 32-bit code only, since 16-bit
+	# code reaches memory through fs with ecx.
+	[OnlyEax: ref Expr e; : bln]
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if not X86.bits32 or not (t.IsNumeric) return false;
+		i64 known: 0;
+		if (IsSum: e) and (Folding.Evaluate: e addr known) return true;
+		when e
+			is NumberExpr n
+				return true;
+			;;
+			is BoolExpr b
+				return true;
+			;;
+			is NameExpr n
+				if n.call_ exists or n.symbol is empty return false;
+				if n.symbol is VariableSymbol v return not v.grows and not v.text_ref;
+				if n.symbol is ConstantSymbol c return true;
+				return (X86Held.InMemory: n.symbol);
+			;;
+			is IndexExpr ix
+				return (X86Held.KeepsEax: e);
+			;;
+			is MemberExpr m
+				return m.call_ is empty and not m.has_count and not m.filled_length and not m.text_length and (X86Held.KeepsEax: e);
+			;;
+			is BinaryExpr b
+				if (X86Held.IsComparison: b.op) or b.op is BinaryOp.AND or b.op is BinaryOp.OR return false;
+				if b.op is BinaryOp.DIVIDE or b.op is BinaryOp.MODULO or b.op is BinaryOp.POWER return false;
+				str right: (Direct: b.right (b.op is BinaryOp.SHIFT_LEFT or b.op is BinaryOp.SHIFT_RIGHT));
+				return right.len > 0 and (OnlyEax: b.left);
+			;;
+			is UnaryExpr u
+				return u.op is not UnaryOp.NOT and (OnlyEax: u.operand);
+			;;
+			is CastExpr c
+				ptr<PhiType> from: (Binder.TypeOf: c.operand);
+				return (from.IsNumeric) and (OnlyEax: c.operand);
+			;;
+			is CheckedNumberExpr c
+				return (OnlyEax: c.operand);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# 64-bit code, with an address on at least one side: rax = the left, rcx = the right, each in 64 bits (a number widened
+	# as its type says: a signed one keeps its sign)
+	[AddressOperands: ref BinaryExpr b;]
+		if (X86Held.IsSimple: b.right)
+			# (a right side that's one load goes straight into rcx, with nothing on the stack)
+			call Of: b.left;
+			call Simple: b.right 'ecx';
+		;;
+		elif (LeftFirst: b)
+			call Of: b.left;
+			call X86.E: 'push rax';
+			call Of: b.right;
+			call X86.E: 'mov rcx, rax';
+			call X86.E: 'pop rax';
+		;;
+		else
+			call Of: b.right;
+			call X86.E: 'push rax';
+			call Of: b.left;
+			call X86.E: 'pop rcx';
+		;;
+		ptr<PhiType> left: (Binder.TypeOf: b.left);
+		ptr<PhiType> right: (Binder.TypeOf: b.right);
+		if not (About.IsAddress: b.left) call X86Places.Extend: left;
+		if (About.IsAddress: b.right) return;
+		if (right.IsSigned) call X86.E: 'movsxd rcx, ecx';
+		if not (right.IsSigned) call X86.E: 'mov ecx, ecx';
+	[end]
+
+	[IsAddress: ref Expr e; : bln]
+	[end: X86.bits64 and (About.IsAddress: e)]
+
+	[Arithmetic: ref BinaryExpr b;]
+		ref Expr whole: b;
+		bln unsigned: ((Binder.TypeOf: whole).IsUnsigned32);
+		if (IsAddress: b.left) or (IsAddress: b.right)
+			# an address moved by a number of bytes (or two addresses apart): in 64 bits
+			call AddressOperands: b;
+			if b.op is BinaryOp.SUBTRACT call X86.E: 'sub rax, rcx';
+			if b.op is not BinaryOp.SUBTRACT call X86.E: 'add rax, rcx';
+			return;
+		;;
+		if (ByConstant: b unsigned) return;
+		if (AsOperands: b unsigned) return;
+		call Operands: b;
+		when b.op
+			is BinaryOp.ADD
+				call X86.E: 'add eax, ecx';
+			;;
+			is BinaryOp.SUBTRACT
+				call X86.E: 'sub eax, ecx';
+			;;
+			is BinaryOp.MULTIPLY
+				call X86.E: 'imul eax, ecx';
+			;;
+			is BinaryOp.BIT_AND
+				call X86.E: 'and eax, ecx';
+			;;
+			is BinaryOp.BIT_OR
+				call X86.E: 'or eax, ecx';
+			;;
+			is BinaryOp.BIT_XOR
+				call X86.E: 'xor eax, ecx';
+			;;
+			is BinaryOp.SHIFT_LEFT
+				call X86.E: 'shl eax, cl';
+			;;
+			is BinaryOp.SHIFT_RIGHT
+				if unsigned call X86.E: 'shr eax, cl';
+				if not unsigned call X86.E: 'sar eax, cl';
+			;;
+			is BinaryOp.POWER
+				call Power;
+			;;
+			else
+				if unsigned
+					call X86.E: 'xor edx, edx';
+					call X86.E: 'div ecx';
+				;;
+				else
+					call X86.E: 'cdq';
+					call X86.E: 'idiv ecx';
+				;;
+				if b.op is BinaryOp.MODULO call X86.E: 'mov eax, edx';
+			;;
+		;;
+	[end]
+
+	# eax to the power of ecx: multiplying by the base squared again and again, for each bit of the power; a power below 0
+	# is 0 (in whole numbers)
+	[Power]
+		Word next: (X86.NewLabel: 'power');
+		Word skip: (X86.NewLabel: 'powerbit');
+		Word done: (X86.NewLabel: 'powered');
+		call X86.E: 'mov edx, eax            ; the base';
+		call X86.E: 'mov eax, 1';
+		call X86.E: 'test ecx, ecx';
+		call X86.To: 'jns' next;
+		call X86.E: 'xor eax, eax';
+		call X86.To: 'jmp' done;
+		call X86.Here: next;
+		call X86.E: 'test ecx, ecx';
+		call X86.To: 'jz' done;
+		call X86.E: 'test ecx, 1';
+		call X86.To: 'jz' skip;
+		call X86.E: 'imul eax, edx';
+		call X86.Here: skip;
+		call X86.E: 'imul edx, edx';
+		call X86.E: 'shr ecx, 1';
+		call X86.To: 'jmp' next;
+		call X86.Here: done;
+	[end]
+
+	[Log2: i64 n: 0; : int]
+		int bits: 0;
+		i64 left: n;
+		while left > 1
+			left is left / 2;
+			bits++;
+		;;
+	[end: bits]
+
+	# x / d and x % d with d a constant of 2 or more, without the CPU's divide (which takes many times longer than a
+	# multiply). A power of two is a shift or a mask, with the rounding toward zero put right for a signed x. Any other d,
+	# in 32- and 64-bit code, is a multiply by a number near 2^32 / d and a shift (a64/division.phi); 16-bit code keeps the
+	# divide, which is shorter. The remainder is x - (x / d) * d. Uses eax, ecx and edx, as a divide does. A divisor of 0,
+	# 1 or less is left to the divide, so dividing by zero is still the CPU's error.
+	[ByConstant: ref BinaryExpr b; bln unsigned: false; : bln]
+		if b.op is not BinaryOp.DIVIDE and b.op is not BinaryOp.MODULO return false;
+		i64 d: 0;
+		if not (Folding.Evaluate: b.right addr d) return false;
+		i64 most: 2147483647;
+		if unsigned
+			most is 4294967295;
+		;;
+		if d < 2 or d > most return false;
+		bln modulo: b.op is BinaryOp.MODULO;
+		int less: (d - 1) as int;
+		int divisor: d as int;
+		if (d & (d - 1)) is 0
+			int shift: (Log2: d);
+			call Of: b.left;
+			if unsigned
+				if modulo call X86.E: ('and eax, ' less);
+				if not modulo call X86.E: ('shr eax, ' shift);
+				return true;
+			;;
+			# a negative x rounds toward zero: d - 1 is added to it first (edx is -1 then)
+			call X86.E: 'cdq';
+			call X86.E: ('and edx, ' less);
+			call X86.E: 'add eax, edx';
+			if modulo
+				call X86.E: ('and eax, ' less);
+				call X86.E: 'sub eax, edx';
+			;;
+			else
+				call X86.E: ('sar eax, ' shift);
+			;;
+			return true;
+		;;
+		if not X86.bits32 return false;
+		call Of: b.left;
+		if unsigned
+			call Division.ForUnsigned: d as u32;
+			# (x is kept for the remainder: in ecx, or on the stack when ecx is needed)
+			if Division.adds and modulo call X86.E: 'push eax';
+			if Division.adds or modulo call X86.E: 'mov ecx, eax';
+			call X86.E: ('mov edx, ' Division.multiplier);
+			call X86.E: ('mul edx                  ; edx = the top half of x * (2^' (32 + Division.shift) ' / ' d ', rounded up)');
+			if Division.adds
+				call X86.E: 'sub ecx, edx';
+				call X86.E: 'shr ecx, 1';
+				call X86.E: 'add edx, ecx';
+				if Division.shift > 1 call X86.E: ('shr edx, ' (Division.shift - 1));
+				if modulo call X86.E: 'pop ecx';
+			;;
+			elif Division.shift > 0
+				call X86.E: ('shr edx, ' Division.shift);
+			;;
+			if modulo
+				call X86.E: ('imul edx, edx, ' divisor);
+				call X86.E: 'sub ecx, edx';
+				call X86.E: 'mov eax, ecx';
+			;;
+			else
+				call X86.E: 'mov eax, edx';
+			;;
+			return true;
+		;;
+		call Division.ForSigned: divisor;
+		call X86.E: 'mov ecx, eax';
+		call X86.E: ('mov edx, ' (Division.multiplier as int));
+		call X86.E: ('imul edx                 ; edx = the top half of x * (2^' (32 + Division.shift) ' / ' d ')');
+		if Division.adds call X86.E: 'add edx, ecx';
+		if Division.shift > 0 call X86.E: ('sar edx, ' Division.shift);
+		call X86.E: 'mov eax, edx';
+		call X86.E: 'shr eax, 31              ; 1 if it\'s negative: toward zero';
+		call X86.E: 'add eax, edx';
+		if modulo
+			call X86.E: ('imul eax, eax, ' divisor);
+			call X86.E: 'sub ecx, eax';
+			call X86.E: 'mov eax, ecx';
+		;;
+	[end: true]
+
+	[OpName: BinaryOp op; bln unsigned: false; : ptr<u8>]
+		when op
+			is BinaryOp.ADD
+				return 'add';
+			;;
+			is BinaryOp.SUBTRACT
+				return 'sub';
+			;;
+			is BinaryOp.MULTIPLY
+				return 'imul';
+			;;
+			is BinaryOp.BIT_AND
+				return 'and';
+			;;
+			is BinaryOp.BIT_OR
+				return 'or';
+			;;
+			is BinaryOp.BIT_XOR
+				return 'xor';
+			;;
+			is BinaryOp.SHIFT_LEFT
+				return 'shl';
+			;;
+			is BinaryOp.SHIFT_RIGHT
+				if unsigned return 'shr';
+				return 'sar';
+			;;
+			else
+			;;
+		;;
+	[end: 0]
+
+	# The operation with one side used as the instruction's operand, as it is: a constant or a 32-bit variable (add eax, 5;
+	# cmp eax, dword [x]), instead of loading it into ecx first. When the left side is the simple one, the right is worked
+	# out first. False when neither side is simple, or for division (which needs its divisor in a register).
+	[AsOperands: ref BinaryExpr b; bln unsigned: false; : bln]
+		ptr<u8> op: (OpName: b.op unsigned);
+		if op is 0 return false;
+		bln shift: b.op is BinaryOp.SHIFT_LEFT or b.op is BinaryOp.SHIFT_RIGHT;
+		str right: (Direct: b.right shift);
+		if right.len > 0
+			call Of: b.left;
+			# (times a power of two is a shift, which is quicker than a multiply)
+			i64 times: 0;
+			if b.op is BinaryOp.MULTIPLY and (Folding.Evaluate: b.right addr times) and times >= 2 and (times & (times - 1)) is 0 and times <= 0x40000000
+				call X86.E: ('shl eax, ' (Log2: times));
+			;;
+			else
+				call X86.E: (op ' eax, ' right);
+			;;
+			return true;
+		;;
+		# the left is simple: the right first, then the left goes with it
+		str left: (Direct: b.left);
+		if left.len is 0 or shift or (LeftFirst: b) return false;
+		call Of: b.right;
+		if b.op is BinaryOp.SUBTRACT
+			call X86.E: 'mov ecx, eax';
+			call X86.E: ('mov eax, ' left);
+			call X86.E: (op ' eax, ecx');
+		;;
+		else
+			call X86.E: (op ' eax, ' left);             # (the order doesn't matter)
+		;;
+	[end: true]
+
+	# ---------------------------------------------------------------- atomic steps
+
+	[SizeName: int bytes: 4; : ptr<u8>]
+		if bytes is 1 return 'byte';
+		if bytes is 2 return 'word';
+		if bytes is 8 return 'qword';
+	[end: 'dword']
+
+	# eax = 1 if target was expected and is value now (lock cmpxchg), else 0
+	[CompareSwap: ref Expr target; ref Expr value; ref Expr expected;]
+		int bytes: (X86.Kept: (Binder.TypeOf: target));
+		call Of: value;
+		call X86.E: 'push eax';
+		call Of: expected;
+		call X86.E: 'push eax';
+		Place p;
+		call X86Places.Of: target p;
+		call X86.E: 'pop eax                  ; what it should be now';
+		call X86.E: 'pop ecx                  ; and what it becomes';
+		ptr<u8> register: 'ecx';
+		if bytes is 1
+			register is 'cl';
+		;;
+		elif bytes is 2
+			register is 'cx';
+		;;
+		elif bytes is 8
+			register is 'rcx';
+		;;
+		call X86.E: ('lock cmpxchg ' (SizeName: bytes) ' ' (X86Places.Operand: p) ', ' register);
+		call X86.E: 'sete al';
+		call X86.E: 'movzx eax, al';
+	[end]
+
+	# ---------------------------------------------------------------- tests
+
+	[Invert: BinaryOp op; : BinaryOp]
+		when op
+			is BinaryOp.EQUAL
+				return BinaryOp.NOT_EQUAL;
+			;;
+			is BinaryOp.NOT_EQUAL
+				return BinaryOp.EQUAL;
+			;;
+			is BinaryOp.LESS
+				return BinaryOp.GREATER_EQUAL;
+			;;
+			is BinaryOp.LESS_EQUAL
+				return BinaryOp.GREATER;
+			;;
+			is BinaryOp.GREATER
+				return BinaryOp.LESS_EQUAL;
+			;;
+			else
+			;;
+		;;
+	[end: BinaryOp.LESS]
+
+	# the jump for a comparison just made, when it holds (or, with not holds, when it doesn't)
+	[Jump: BinaryOp op; bln unsigned: false; bln holds: true; : ptr<u8>]
+		BinaryOp asked: op;
+		if not holds
+			asked is (Invert: op);
+		;;
+		if asked is BinaryOp.EQUAL return 'je';
+		if asked is BinaryOp.NOT_EQUAL return 'jne';
+		if unsigned
+			if asked is BinaryOp.LESS return 'jb';
+			if asked is BinaryOp.LESS_EQUAL return 'jbe';
+			if asked is BinaryOp.GREATER return 'ja';
+			return 'jae';
+		;;
+		if asked is BinaryOp.LESS return 'jl';
+		if asked is BinaryOp.LESS_EQUAL return 'jle';
+		if asked is BinaryOp.GREATER return 'jg';
+	[end: 'jge']
+
+	# jz or jnz: a jump when eax (just tested) isn't 0, or is
+	[JumpNot0: bln wanted: true; Word target: Word.NONE;]
+		if wanted call X86.To: 'jnz' target;
+		if not wanted call X86.To: 'jz' target;
+	[end]
+
+	# jumps to target when the condition's truth is jump_if
+	[Branch: ref Expr condition; bln jump_if: false; Word target: Word.NONE;]
+		i64 known: 0;
+		if (Folding.Evaluate: condition addr known)
+			if (known is not 0) is jump_if call X86.To: 'jmp' target;
+			return;
+		;;
+		when condition
+			is UnaryExpr u
+				if u.op is UnaryOp.NOT
+					call Branch: u.operand (not jump_if) target;
+					return;
+				;;
+			;;
+			is BinaryExpr b
+				ref BinaryExpr own: b as ref;
+				if (Comparison: own jump_if target) return;
+			;;
+			else
+			;;
+		;;
+		ptr<PhiType> t: (Binder.TypeOf: condition);
+		if (t.IsFloat)
+			call X86Floats.IsZero: condition;
+			call JumpNot0: jump_if target;
+			return;
+		;;
+		call Of: condition;
+		if (t.IsWide)
+			call X86.E: 'or eax, edx';
+		;;
+		elif (IsAddress: condition)
+			call X86.E: 'test rax, rax';
+		;;
+		else
+			call X86.E: 'test eax, eax';
+		;;
+		call JumpNot0: jump_if target;
+	[end]
+
+	# the same for and, or and comparisons; false for any other operator
+	[Comparison: ref BinaryExpr b; bln jump_if: false; Word target: Word.NONE; : bln]
+		if b.op is BinaryOp.AND or b.op is BinaryOp.OR
+			# (or: jumping when it holds is each side's jump; and: when it doesn't)
+			bln either: b.op is BinaryOp.OR;
+			if jump_if is either
+				call Branch: b.left jump_if target;
+				call Branch: b.right jump_if target;
+				return true;
+			;;
+			ptr<u8> what: 'and';
+			if either
+				what is 'or';
+			;;
+			Word skip: (X86.NewLabel: what);
+			call Branch: b.left either skip;
+			call Branch: b.right (not either) target;
+			call X86.Here: skip;
+			return true;
+		;;
+		bln equal: (b.op is BinaryOp.EQUAL) is jump_if;
+		if b.array_compare
+			call X86Arrays.Compare: b;
+			call X86.E: 'test eax, eax';
+			call JumpNot0: equal target;
+			return true;
+		;;
+		if b.object_compare exists
+			call Objects: b equal target;
+			return true;
+		;;
+		if not (X86Held.IsComparison: b.op) return false;
+		ptr<PhiType> left: (Binder.TypeOf: b.left);
+		ptr<PhiType> right: (Binder.TypeOf: b.right);
+		if (left.IsString) and (right.IsString)
+			call Texts: b jump_if target;
+		;;
+		elif (left.IsFloat) or (right.IsFloat)
+			call X86Floats.Jump: b jump_if target;
+		;;
+		elif not X86.bits64 and (MixedSigns: b jump_if target)
+		;;
+		elif (left.IsWide) or (right.IsWide)
+			if (X86Held.WholeValue: b.left) and (X86Held.WholeValue: b.right)
+				# 64-bit code: one cmp of the two whole, and the jump
+				bln unsigned: (X86Wide.WholeFlags: b);
+				call X86.To: (Jump: b.op unsigned jump_if) target;
+			;;
+			else
+				call X86Wide.Compare: b;
+				call X86.E: 'test eax, eax';
+				call JumpNot0: jump_if target;
+			;;
+		;;
+		elif (IsAddress: b.left) or (IsAddress: b.right)
+			call Addresses: b;
+			call X86.To: (Jump: b.op true jump_if) target;
+		;;
+		else
+			call Numbers32: b;
+			call X86.To: (Jump: b.op ((left.IsUnsigned32) or (right.IsUnsigned32)) jump_if) target;
+		;;
+	[end: true]
+
+	[IsEmpty: ref Expr e; : bln]
+		if e is EmptyExpr none return true;
+	[end: false]
+
+	[Objects: ref BinaryExpr b; bln equal: false; Word target: Word.NONE;]
+		if (IsEmpty: b.left) or (IsEmpty: b.right)
+			if (IsEmpty: b.left)
+				call Of: b.right;
+			;;
+			else
+				call Of: b.left;
+			;;
+			call X86.E: ('test ' X86.ax ', ' X86.ax '          ; 0 = empty');
+			call JumpNot0: (not equal) target;
+			return;
+		;;
+		if (LeftAddressFirst: b)
+			call X86Objects.Address: b.left;
+			call X86.E: 'push eax';
+			call X86Objects.Address: b.right;
+			call X86.E: 'mov edx, eax';
+			call X86.E: 'pop eax';
+		;;
+		else
+			call X86Objects.Address: b.right;
+			call X86.E: 'push eax';
+			call X86Objects.Address: b.left;
+			call X86.E: 'pop edx';
+		;;
+		call X86.E: ('call ' (X86Objects.Routine: 'equal' b.object_compare) '   ; eax = 1 when the values match');
+		call X86.E: 'test eax, eax';
+		call JumpNot0: equal target;
+	[end]
+
+	# two texts' addresses: the left's in esi, the right's in edi
+	[TextPair: ref BinaryExpr b;]
+		if (LeftAddressFirst: b)
+			call Of: b.left;
+			call X86.E: 'push eax';
+			call Of: b.right;
+			call X86.E: ('mov ' X86.di ', ' X86.ax);
+			call X86.E: 'pop esi';
+			return;
+		;;
+		call Of: b.right;
+		call X86.E: 'push eax';
+		call Of: b.left;
+		call X86.E: ('mov ' X86.si ', ' X86.ax);
+		call X86.E: 'pop edi';
+	[end]
+
+	[Texts: ref BinaryExpr b; bln jump_if: false; Word target: Word.NONE;]
+		if b.op is BinaryOp.EQUAL or b.op is BinaryOp.NOT_EQUAL
+			call X86.Need: 'phi_strcmp';
+			call TextPair: b;
+			call X86.E: 'call phi_strcmp          ; eax = 0 when equal';
+			call X86.E: 'test eax, eax';
+			call JumpNot0: ((b.op is BinaryOp.EQUAL) is not jump_if) target;
+			return;
+		;;
+		# text in order: a byte at a time, as C's strcmp puts it
+		call X86.Need: 'phi_strorder';
+		call TextPair: b;
+		call X86.E: 'call phi_strorder        ; eax = -1 when the left one comes first, 1 when the right one does';
+		call X86.E: 'test eax, eax';
+		call X86.To: (Jump: b.op false jump_if) target;
+	[end]
+
+	# An int and a u32 compared as i64s, in 32-bit code: the int below 0 is the less, and otherwise they compare as u32s,
+	# with no 64-bit work (the left is worked out first, as always). False when it isn't that.
+	[MixedSigns: ref BinaryExpr b; bln jump_if: false; Word target: Word.NONE; : bln]
+		ref Expr left;
+		ref Expr right;
+		int a: (HalfOf: b.left left);
+		int c: (HalfOf: b.right right);
+		if a is 0 or c is 0 or a is c return false;
+		bln signed_left: a is 1;
+		ref BinaryExpr halves: new BinaryExpr;
+		halves.head is b.head;
+		halves.op is b.op;
+		halves.left is left;
+		halves.right is right;
+		call Operands: halves;
+		if signed_left call X86.E: 'test eax, eax';
+		if not signed_left call X86.E: 'test ecx, ecx';
+		# (what it gives when the int is below 0)
+		bln holds: not signed_left;
+		if b.op is BinaryOp.EQUAL
+			holds is false;
+		;;
+		elif b.op is BinaryOp.NOT_EQUAL
+			holds is true;
+		;;
+		elif b.op is BinaryOp.LESS or b.op is BinaryOp.LESS_EQUAL
+			holds is signed_left;
+		;;
+		Word past: Word.NONE;
+		if holds is jump_if
+			call X86.To: 'js' target;
+		;;
+		else
+			past is (X86.NewLabel: 'signed');
+			call X86.To: 'js' past;
+		;;
+		call X86.E: 'cmp eax, ecx';
+		call X86.To: (Jump: b.op true jump_if) target;
+		if past is not Word.NONE call X86.Here: past;
+	[end: true]
+
+	# 1 for a signed 32-bit number (or smaller) made an i64, 2 for a u32 made one, 0 for anything else
+	[HalfOf: ref Expr e; ref Expr its; : int]
+		if (Binder.TypeOf: e) is not Types.i64_ return 0;
+		if e is CastExpr c
+			its is c.operand;
+			ptr<PhiType> t: (Binder.TypeOf: its);
+			if t is Types.int_ or t is Types.i8_ or t is Types.i16_ return 1;
+			if t is Types.u32_ return 2;
+		;;
+	[end: 0]
+
+	# Two addresses (or an address and a number) in 64 bits, as unsigned numbers: pointers in variables, and a small
+	# constant, compared where they are.
+	[Addresses: ref BinaryExpr b;]
+		str left: (PointerOperand: b.left);
+		str right: (PointerOperand: b.right);
+		i64 small: 0;
+		if right.len is 0 and (Folding.Evaluate: b.right addr small) and small >= 0 and small <= 2147483647
+			right is small;
+		;;
+		if left.len is 0 or right.len is 0
+			call AddressOperands: b;
+			call X86.E: 'cmp rax, rcx';
+			return;
+		;;
+		if (InBrackets: left) and (InBrackets: right)
+			call X86.E: ('mov rax, ' left);
+			left is 'rax';
+		;;
+		call X86.E: ('cmp ' left ', ' right);
+	[end]
+
+	# a pointer kept in a variable, as an instruction's operand in 64-bit code: its register, or its 8 bytes of memory; ''
+	# for anything else
+	[PointerOperand: ref Expr e; : str]
+		if not X86.bits64 return '';
+		if e is NameExpr n
+			if n.call_ exists or n.symbol is empty return '';
+			if n.symbol is VariableSymbol v
+				if v.grows or v.text_ref or not (v.type.IsPointer) return '';
+				ref VariableSymbol own: v as ref;
+				ptr<u8> held: (X86Held.Of: own);
+				if held is not 0 return ('' held);
+				return ('qword [' (X86.T: v.label) ']');
+			;;
+		;;
+	[end: '']
+
+	# the flags of two 32-bit numbers compared
+	[Numbers32: ref BinaryExpr b;]
+		i64 known: 0;
+		str left: '';
+		ptr<u8> held: (X86Held.In: b.left);
+		if held is not 0
+			left is held;
+		;;
+		elif not (Folding.Evaluate: b.left addr known)
+			left is (Direct: b.left);
+		;;
+		str right: (Direct: b.right);
+		if left.len is 0 and right.len > 0 and not (InBrackets: right) and (IsOperand: b.left)
+			left is ('dword ' (AsOperand: b.left));
+		;;
+		if left.len > 0 and right.len > 0 and not ((InBrackets: left) and (InBrackets: right))
+			call X86.E: ('cmp ' left ', ' right);
+			return;
+		;;
+		if right.len > 0
+			call Of: b.left;
+			call X86.E: ('cmp eax, ' right);
+			return;
+		;;
+		call Operands: b;
+		call X86.E: 'cmp eax, ecx';
+	[end]
+}

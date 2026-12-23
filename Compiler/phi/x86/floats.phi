@@ -1,0 +1,432 @@
+# Floating point, in the FPU (Compiler/Phi.Compiler/CodeGen/X86Generator.cs, floating point).
+#
+# An f16, f32 or f64 is worked on in the FPU: Of leaves one value in st0, on top of whatever was there. An operation takes a
+# side that's a variable or a constant straight from memory (fmul qword [x]), and keeps the left side on the FPU's stack
+# while the right is worked out. A call may use the FPU itself, all eight places of it over enough calls, so nothing is kept
+# there across one: when either side has a call, the right is worked out first and waits on the CPU's stack, as it does when
+# the FPU's own stack is getting full (depth). An error caught leaves the FPU as it started (Reset), whatever was on it where
+# the error was.
+use words;
+use ir.order;
+use semantics.builtins;
+use semantics.folding;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use x86.calls;
+use x86.data;
+use x86.held;
+use x86.places;
+use x86.values;
+use x86.wide;
+use x86.write;
+
+phi.X86Floats:Library
+{
+	# the most values that wait on the FPU's stack: the one being worked out and what a step needs for a moment come to
+	# three more, and a `when` keeps one
+	const int DEEPEST: 4;
+
+	int depth;                      # how many are waiting there under the one being worked out
+
+	[Start]
+		depth is 0;
+	[end]
+
+	# the FPU empty and rounding to f64s, as a program starts
+	[Reset]
+		call X86.E: 'fninit';
+		call X86.E: 'sub esp, 4';
+		call X86.E: 'mov word [esp], 0x27F';
+		call X86.E: 'fldcw [esp]';
+		call X86.E: 'add esp, 4';
+	[end]
+
+	# a number with a point written in the program, or a constant that is one (const f64 HALF: 0.5;)
+	[Written: ref Expr e; ptr<f64> value: 0; : bln]
+		if e is DecimalExpr d
+			ptr<f64> its: (addr d.bits) as ptr<f64>;
+			value:0 is its:0;
+			return true;
+		;;
+		if e is NameExpr n
+			if n.symbol is empty return false;
+			if n.symbol is FloatConstantSymbol k
+				value:0 is k.value;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# a floating point value that's in memory as an f64 or f32 and reached without a call: a constant, a variable, a field
+	# or an element
+	[InMemory: ref Expr e; : bln]
+		f64 written: 0.0;
+		if (Written: e addr written) return true;
+		if e is NameExpr n
+			if n.call_ exists return false;
+		;;
+		elif e is MemberExpr m
+			if m.call_ exists return false;
+		;;
+		elif e is IndexExpr ix
+		;;
+		else
+			return false;
+		;;
+	[end: (X86Held.IsF64OrF32: (Binder.TypeOf: e)) and not (X86Held.HasCall: e)]
+
+	# where one of those is, as an instruction's operand (qword [x]); st0 waits while the place is found
+	[Memory: ref Expr e; : str]
+		f64 written: 0.0;
+		if (Written: e addr written) return ('qword [' (X86Data.Float: written) ']');
+		depth++;
+		Place p;
+		call X86Places.Of: e p;
+		depth--;
+		if (Binder.TypeOf: e).kind is TypeKind.F64 return ('qword ' (X86Places.Operand: p));
+	[end: ('dword ' (X86Places.Operand: p))]
+
+	# st0 = st0 op e, or e op st0 when reversed, for an e that's InMemory (st0 waits while its place is found)
+	[WithMemory: BinaryOp op; ref Expr e; bln reversed: false;]
+		str instruction: 'fdiv';
+		if op is BinaryOp.ADD
+			instruction is 'fadd';
+		;;
+		elif op is BinaryOp.MULTIPLY
+			instruction is 'fmul';
+		;;
+		else
+			if op is BinaryOp.SUBTRACT
+				instruction is 'fsub';
+			;;
+			if reversed
+				instruction++ 'r';
+			;;
+		;;
+		str operand: (Memory: e);
+		call X86.E: (instruction ' ' operand);
+		call ToF64;
+	[end]
+
+	# st0 made an f64. The FPU rounds a result's fraction to an f64's 53 bits (its control word says to), but keeps its own
+	# exponent's range, from 2^-16382 to 2^16383: 1e300 * 1e300 would be 1e600 until it was stored, where an f64 (and every
+	# other system) has inf. Through memory and back it's an f64 again, as stored values are.
+	[ToF64]
+		call X86.E: 'sub esp, 8';
+		call X86.E: 'fstp qword [esp]';
+		call X86.E: 'fld qword [esp]           ; (an f64\'s range: see EmitFloatToF64)';
+		call X86.E: 'add esp, 8';
+	[end]
+
+	[Constant: f64 value: 0.0; bln zero: false; bln one: false;]
+		if zero
+			call X86.E: 'fldz';
+		;;
+		elif one
+			call X86.E: 'fld1';
+		;;
+		else
+			call X86.E: ('fld qword [' (X86Data.Float: value) ']');
+		;;
+	[end]
+
+	# st0 = e: a floating point value, or a whole number made one
+	[Of: ref Expr e;]
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if not (t.IsFloat)
+			call OfWhole: e t;
+			return;
+		;;
+		f64 written: 0.0;
+		if (Written: e addr written)
+			ptr<u64> bits: (addr written) as ptr<u64>;
+			call Constant: written (bits:0 is 0) (bits:0 is 0x3FF0000000000000);
+			return;
+		;;
+		when e
+			is CallExpr c
+				call X86Calls.To: c.resolved c.arguments;
+				return;
+			;;
+			is NameExpr n
+				if n.call_ exists
+					call X86Calls.To: n.call_.resolved n.call_.arguments;
+					return;
+				;;
+			;;
+			is MemberExpr m
+				if m.call_ exists
+					call X86Calls.To: m.call_.resolved m.call_.arguments;
+					return;
+				;;
+			;;
+			is CastExpr cast
+				call Of: cast.operand;
+				return;
+			;;
+			is UnaryExpr u
+				call Of: u.operand;
+				call X86.E: 'fchs';
+				return;
+			;;
+			is BinaryExpr b
+				ref BinaryExpr own: b as ref;
+				call Sum: own;
+				return;
+			;;
+			else
+			;;
+		;;
+		# a variable, field or element
+		Place p;
+		call X86Places.Of: e p;
+		if t.kind is TypeKind.F64
+			call X86.E: ('fld qword ' (X86Places.Operand: p));
+		;;
+		elif t.kind is TypeKind.F32
+			call X86.E: ('fld dword ' (X86Places.Operand: p));
+		;;
+		else
+			call X86.Need: 'phi_f16_to_f32';
+			call X86.E: ('movzx eax, word ' (X86Places.Operand: p));
+			call X86.E: 'call phi_f16_to_f32';
+			call PushAndLoad: 'dword' 'eax' '' true;
+		;;
+	[end]
+
+	[OfWhole: ref Expr e; ptr<PhiType> t: 0;]
+		i64 k: 0;
+		if (Folding.Evaluate: e addr k)
+			if not (t.IsWide) and not (t.IsSigned)
+				k is k & 0xFFFFFFFF;
+			;;
+			f64 value: k as f64;
+			call Constant: value (k is 0) (k is 1);
+			return;
+		;;
+		if (t.IsWide)
+			call X86Wide.Of: e;
+			call PushAndLoad: 'qword' 'edx' 'eax';
+			if t.kind is TypeKind.U64
+				# (the FPU read it as signed: one with its top bit set is 2^64 too low)
+				Word positive: (X86.NewLabel: 'positive');
+				call X86.E: 'test edx, edx';
+				call X86.To: 'jns' positive;
+				call X86.E: ('fadd qword [' (X86Data.Float: 18446744073709551616.0) ']');
+				call X86.Here: positive;
+			;;
+			# The FPU holds all 64 bits of it, which is more than an f64 does: adding nothing rounds it to the nearest f64,
+			# which is what the value is. Without this, (big as f64) + x was the nearest f64 to the whole sum, and not what
+			# it comes to when the f64 is stored first.
+			call X86.E: 'fldz';
+			call X86.E: 'faddp st1, st0';
+			return;
+		;;
+		call X86Values.Of: e;
+		if not (t.IsUnsigned32)
+			call PushAndLoad: 'dword' 'eax';
+			return;
+		;;
+		if X86.bits64 call X86.E: 'mov eax, eax              ; (the top half clear: one 8-byte push)';
+		if not X86.bits64 call X86.E: 'push dword 0';
+		call X86.E: 'push eax';
+		call X86.E: 'fild qword [esp]';
+		call X86.E: 'add esp, 8';
+	[end]
+
+	[Sum: ref BinaryExpr b;]
+		if b.op is BinaryOp.MODULO
+			# what's left over, with the left's sign (like C's fmod): fprem goes until it's done
+			call Pair: b.left b.right;
+			call X86.E: 'fxch                    ; st0 = the left, st1 = the right';
+			Word again: (X86.NewLabel: 'fprem');
+			call X86.Here: again;
+			call X86.E: 'fprem';
+			call X86.E: 'fnstsw ax';
+			call X86.E: 'sahf';
+			call X86.E: ('jp ' (X86.T: again) '              ; c2: not finished');
+			call X86.E: 'fstp st1';
+			return;
+		;;
+		if (InMemory: b.right)
+			# the right side straight from memory, read after the left (calls and all)
+			call Of: b.left;
+			call WithMemory: b.op b.right false;
+			return;
+		;;
+		if (InMemory: b.left) and not (X86Values.LeftFirst: b)
+			# the left side straight from memory, after the right (when no one can tell)
+			call Of: b.right;
+			call WithMemory: b.op b.left true;
+			return;
+		;;
+		call Pair: b.left b.right;
+		if b.op is BinaryOp.ADD
+			call X86.E: 'faddp st1, st0';
+		;;
+		elif b.op is BinaryOp.SUBTRACT
+			call X86.E: 'fsubp st1, st0';
+		;;
+		elif b.op is BinaryOp.MULTIPLY
+			call X86.E: 'fmulp st1, st0';
+		;;
+		else
+			call X86.E: 'fdivp st1, st0';
+		;;
+		call ToF64;
+	[end]
+
+	# pushes registers (the last is the low half) and loads them into st0 as a whole number (or as an f32)
+	[PushAndLoad: ptr<u8> size: ''; ptr<u8> first: ''; ptr<u8> second: ''; bln is_float: false;]
+		ptr<u8> op: 'fild ';
+		if is_float
+			op is 'fld ';
+		;;
+		bln two: second:0 is not 0;
+		if X86.bits64
+			# (a push is 8 bytes there: the halves are written to the stack instead)
+			call X86.E: 'sub esp, 8';
+			if two call X86.E: ('mov [esp], ' second);
+			if two call X86.E: ('mov [esp + 4], ' first);
+			if not two call X86.E: ('mov [esp], ' first);
+			call X86.E: (op size ' [esp]');
+			call X86.E: 'add esp, 8';
+			return;
+		;;
+		call X86.E: ('push ' first);
+		if two call X86.E: ('push ' second);
+		call X86.E: (op size ' [esp]');
+		if two call X86.E: 'add esp, 8';
+		if not two call X86.E: 'add esp, 4';
+	[end]
+
+	# st0 = right, st1 = left
+	[Pair: ref Expr left; ref Expr right;]
+		if depth < DEEPEST and not (X86Held.HasCall: left) and not (X86Held.HasCall: right)
+			# the left waits on the FPU's stack
+			call Of: left;
+			depth++;
+			call Of: right;
+			depth--;
+			return;
+		;;
+		bln in_order: (Order.LeftFirst: left right X86Calls.current);
+		# (the first waits in memory while the other calls what it calls)
+		if in_order call Of: left;
+		if not in_order call Of: right;
+		call X86.E: 'sub esp, 8';
+		call X86.E: 'fstp qword [esp]';
+		if in_order call Of: right;
+		if not in_order call Of: left;
+		call X86.E: 'fld qword [esp]';
+		if in_order call X86.E: 'fxch                    ; st1 = the left, st0 = the right';
+		call X86.E: 'add esp, 8';
+	[end]
+
+	# takes st0 off the FPU's stack into a floating point place
+	[Store: ref Expr target;]
+		ptr<PhiType> t: (Binder.TypeOf: target);
+		Place p;
+		call X86Places.Of: target p;
+		if t.kind is TypeKind.F64
+			call X86.E: ('fstp qword ' (X86Places.Operand: p));
+		;;
+		elif t.kind is TypeKind.F32
+			call X86.E: ('fstp dword ' (X86Places.Operand: p));
+		;;
+		else
+			call X86.Need: 'phi_f32_to_f16';
+			call X86.E: ('sub esp, ' X86.slot);
+			call X86.E: 'fstp dword [esp]';
+			call X86.E: 'pop eax';
+			call X86.E: 'call phi_f32_to_f16';
+			call X86.E: ('mov word ' (X86Places.Operand: p) ', ax');
+		;;
+	[end]
+
+	# edx:eax = a floating point value's whole part (rounded toward zero, as `as` does)
+	[ToWhole: ref Expr e;]
+		call Of: e;
+		call X86.E: 'sub esp, 12';
+		call X86.E: 'fnstcw [esp]';
+		call X86.E: 'mov ax, [esp]';
+		call X86.E: 'or ax, 0x0C00            ; round toward zero';
+		call X86.E: 'mov [esp + 2], ax';
+		call X86.E: 'fldcw [esp + 2]';
+		call X86.E: 'fistp qword [esp + 4]';
+		call X86.E: 'fldcw [esp]';
+		call X86.E: 'mov eax, [esp + 4]';
+		call X86.E: 'mov edx, [esp + 8]';
+		call X86.E: 'add esp, 12';
+	[end]
+
+	# flags as for `cmp`: ZF set when the floating point value is zero
+	[IsZero: ref Expr e;]
+		call Of: e;
+		call X86.E: 'ftst';
+		call X86.E: 'fnstsw ax';
+		call X86.E: 'fstp st0';
+		call X86.E: 'sahf';
+	[end]
+
+	# The CPU's flags as an unsigned comparison of the left with the right would leave them (below, equal, above), and the
+	# parity flag set when either is not a number. Changes eax.
+	[Flags: ref BinaryExpr b;]
+		if (InMemory: b.right)
+			call Of: b.left;
+			str operand: (Memory: b.right);
+			call X86.E: ('fcomp ' operand);
+		;;
+		else
+			call Pair: b.left b.right;
+			call X86.E: 'fxch                    ; st0 = the left, st1 = the right';
+			call X86.E: 'fcompp';
+		;;
+		call X86.E: 'fnstsw ax';
+		call X86.E: 'sahf';
+	[end]
+
+	# jumps to target when a comparison's truth is jump_if (it holds never, with not-a-number, except !=)
+	[Jump: ref BinaryExpr b; bln jump_if: false; Word target: Word.NONE;]
+		call Flags: b;
+		ptr<u8> op: (X86Values.Jump: b.op true jump_if);
+		# The flags have all three set when one side is not a number: then nothing holds but !=. Above and above-or-equal are
+		# false by themselves then; the others ask the parity flag first.
+		if b.op is BinaryOp.GREATER or b.op is BinaryOp.GREATER_EQUAL
+			call X86.To: op target;
+			return;
+		;;
+		bln holds: b.op is BinaryOp.NOT_EQUAL;
+		if holds is jump_if
+			call X86.E: ('jp ' (X86.T: target) '              ; not a number');
+			call X86.To: op target;
+			return;
+		;;
+		Word past: (X86.NewLabel: 'nan');
+		call X86.E: ('jp ' (X86.T: past) '              ; not a number');
+		call X86.To: op target;
+		call X86.Here: past;
+	[end]
+
+	# st0 = Float.Sqrt and the others, worked out on st0
+	[Function: int place: 0; ref Expr argument;]
+		call Of: argument;
+		int rounding: Builtins.all:place.rounding;
+		if rounding < 0
+			call X86.E: (X86.T: Builtins.all:place.x87);
+			return;
+		;;
+		call X86.E: 'sub esp, 4';
+		call X86.E: 'fnstcw [esp]';
+		call X86.E: 'mov ax, [esp]';
+		call X86.E: 'and ax, 0xF3FF';
+		call X86.E: ('or ax, ' (rounding << 10) '         ; how frndint rounds');
+		call X86.E: 'mov [esp + 2], ax';
+		call X86.E: 'fldcw [esp + 2]';
+		call X86.E: 'frndint';
+		call X86.E: 'fldcw [esp]';
+		call X86.E: 'add esp, 4';
+	[end]
+}

@@ -6,6 +6,7 @@
 #   ; init: label ...           (called once when the program starts)
 #   ; inherit: target file ...  (use these files of another target's too)
 use words;
+use library;
 use standard;
 use data.buffer;
 use user.strings;
@@ -31,6 +32,11 @@ struct.RuntimeTarget
 	Word name;
 	ref RuntimeFile files[];
 	ByWord provided;            # the file that defines a label, by its place in files and 1
+}
+
+struct.RuntimeFiles
+{
+	ref RuntimeFile list[];
 }
 
 phi.Runtime:Library
@@ -156,4 +162,42 @@ phi.Runtime:Library
 		ref RuntimeTarget its;
 		call Load: target its;
 	[end: (its.provided.Get: label) is not 0]
+
+	# routines in the order their names sort, a byte at a time
+	[Sort: WordRow row;]
+		while int k: 1; k < row.list.len; k++;
+			Word one: row.list:k;
+			int j: k - 1;
+			while j >= 0
+				if not (Before: (Words.Text: one) (Words.Text: row.list:j)) break;
+				row.list:(j + 1) is row.list:j;
+				j--;
+			;;
+			row.list:(j + 1) is one;
+		;;
+	[end]
+
+	# whether a sorts before b, a byte at a time
+	[Before: ptr<u8> a: ''; ptr<u8> b: ''; : bln]
+		int k: 0;
+		while a:k is b:k and a:k is not 0
+			k++;
+		;;
+	[end: a:k < b:k]
+
+	# the file that defines a routine, and those it needs, each once
+	[Visit: ref RuntimeTarget its; Word symbol: Word.NONE; RuntimeFiles used;]
+		int place: (its.provided.Get: symbol);
+		if place is 0
+			throw 'the ' (Words.Text: its.name) ' library has no \'' (Words.Text: symbol) '\'';
+		;;
+		ref RuntimeFile f: its.files:(place - 1);
+		while each had in used.list
+			if had is f return;
+		;;
+		used.list++ f;
+		while each more in f.requires.list
+			call Visit: its more used;
+		;;
+	[end]
 }

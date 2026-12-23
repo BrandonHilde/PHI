@@ -28,6 +28,7 @@ use semantics.bounddump;
 use syntax.dump;
 use a64.arm;
 use a64.build;
+use x86.build;
 use ir.form;
 use ir.formdump;
 use ir.ir;
@@ -268,6 +269,10 @@ phi.TreeDump:Program
 					return;
 				;;
 				if (Strings.Starts: stage 'asm')
+					if not (Hosts.IsArm: host)
+						call X86Of: program bag (Strings.Same: stage 'asm:debug') tree;
+						return;
+					;;
 					if Binder.has_units:(UnitKind.PROGRAM as int)
 						bln made_: (ArmBuild.Program: program Binder.units:(UnitKind.PROGRAM as int) bag (Strings.Same: stage 'asm:debug') tree.out_);
 						if not made_
@@ -284,6 +289,21 @@ phi.TreeDump:Program
 		;;
 		call tree.Program: program;
 		call tree.Said: bag;
+	[end]
+
+	# each unit's assembly, for a system that isn't ARM's
+	[X86Of: ref ProgramNode program; ref DiagnosticBag bag; bln debugs: false; Dump tree;]
+		new Buffer one;
+		while int k: 0; k < Binder.units.len; k++;
+			if not Binder.has_units:k continue;
+			ref BoundUnit unit: Binder.units:k;
+			if not (X86Build.Unit: program unit bag debugs one)
+				call tree.out_.Clear;
+				call tree.Said: bag;
+				return;
+			;;
+			call tree.out_.AddAll: one.bytes;
+		;;
 	[end]
 
 	# the intermediate form of each method of a macOS program

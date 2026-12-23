@@ -1,0 +1,1460 @@
+# Arrays: how many an array has, whether it holds something, adding to one, and whole ones copied and compared
+# (Compiler/Phi.Compiler/CodeGen/X86Generator.cs: whole arrays, has, append, and the routines for an array a struct owns).
+use words;
+use ir.arrays;
+use semantics.convert;
+use semantics.state;
+use semantics.structs;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use x86.calls;
+use x86.floats;
+use x86.held;
+use x86.objects;
+use x86.places;
+use x86.texts;
+use x86.values;
+use x86.wide;
+use x86.write;
+use user.strings;
+
+struct.ArrayRoutineFor
+{
+	Word kind;
+	ptr<PhiType> element;
+	Word label;
+}
+
+phi.X86Arrays:Library
+{
+	ArrayRoutineFor routines[];     # what's been asked for, in the order it was
+	new ByWord places;
+	bln uses_grow;                  # the program needs phi_array_grow,
+	bln uses_text_grow;             # and phi_text_array_grow
+	Word each_next;                 # the innermost loop over elements: where it goes round, and where it ends
+	Word each_done;
+
+	[Start]
+		routines.len is 0;
+		call places.Clear;
+		uses_grow is false;
+		uses_text_grow is false;
+	[end]
+
+	# A routine for an array a struct owns (a field without a size), by where it's kept (eax): free (its objects and its
+	# room), clone (into the slot at edx), and equal (with edx; eax = 1 when they hold the same).
+	[Call: ptr<u8> kind: ''; ptr<PhiType> element: 0;]
+		X86Objects.used is true;
+		str what: '';
+		if (element.IsObject)
+			what is (X86Objects.NameOf: element.struct_);
+		;;
+		elif element.kind is TypeKind.STR
+			what is 'text';
+		;;
+		else
+			what is ('b' (element.ElementSize));
+		;;
+		Word label: (Words.Of: ('phi_array_' kind '_' what));
+		if (places.Get: label) is 0
+			ArrayRoutineFor one;
+			one.kind is (Words.Of: kind);
+			one.element is element;
+			one.label is label;
+			routines++ one;
+			call places.Set: label routines.len;
+		;;
+		call X86.To: 'call' label;
+	[end]
+
+	[Room: ptr<u8> of: ''; int from: 0; : str]
+	[end: ('dword [' of ' + ' from ']')]
+
+	# ---------------------------------------------------------------- how many, and has
+
+	# eax = how many elements an array has: its length, or an atmost one's count
+	[Count: ref Expr array;]
+		ptr<PhiType> t: (Binder.TypeOf: array);
+		ref VariableSymbol v;
+		if t.open and (X86Places.IsNamed: array v)
+			call X86.E: ('mov eax, [' (X86.T: v.label) ' + ' X86.view_count ']');
+		;;
+		elif t.open
+			call X86Values.ViewAddress: array;
+			call X86.E: ('mov eax, [eax + ' X86.view_count ']      ; how many it has');
+		;;
+		elif t.filled
+			call X86Places.FilledCount: array;
+		;;
+		else
+			call X86.E: ('mov eax, ' t.length);
+		;;
+	[end]
+
+	# eax = 1 when the array holds the value (each element compared in turn, as is compares), or the text holds the other
+	# text or character; 0 when it doesn't
+	[Has: HasExpr has_;]
+		HasKind kind: has_.kind;
+		if kind is HasKind.TEXT or kind is HasKind.CHARACTER
+			if kind is HasKind.TEXT call X86Texts.Value: has_.value;
+			if kind is not HasKind.TEXT call X86Values.Of: has_.value;
+			call X86.E: 'push eax                ; what to look for';
+			call X86Texts.Value: has_.collection;
+			call X86.E: ('mov ' X86.si ', ' X86.ax);
+			if kind is HasKind.TEXT
+				call X86.Need: 'phi_str_has';
+				call X86.E: 'pop edi';
+				call X86.E: 'call phi_str_has';
+			;;
+			else
+				call X86.Need: 'phi_str_has_char';
+				call X86.E: 'pop eax';
+				call X86.E: 'call phi_str_has_char';
+			;;
+			return;
+		;;
+		ptr<PhiType> element: (Types.Element: (Binder.TypeOf: has_.collection));
+		int size: (element.ElementSize);
+		bln wide: kind is HasKind.NUMBERS and (element.IsWide);
+		bln floating: kind is HasKind.NUMBERS and (element.IsFloat);
+		int room: X86.slot;
+		if wide or floating
+			room is 8;
+		;;
+		str value: (X86.T: (X86.Temp: room));
+		str index: (X86.T: (X86.Temp: 4));
+		Word next: (X86.NewLabel: 'has');
+		Word yes: (X86.NewLabel: 'hasyes');
+		Word no: (X86.NewLabel: 'hasno');
+		Word done: (X86.NewLabel: 'hasdone');
+		if kind is HasKind.TEXTS
+			call X86Texts.Value: has_.value;
+		;;
+		elif kind is HasKind.OBJECTS or kind is HasKind.STRUCTS
+			call X86Objects.Address: has_.value;
+		;;
+		elif wide
+			call X86Wide.Of: has_.value;
+		;;
+		elif floating
+			call X86Floats.Of: has_.value;
+		;;
+		else
+			call X86Values.Of: has_.value;
+		;;
+		if wide
+			call X86.E: ('mov [' value '], eax         ; what to look for');
+			call X86.E: ('mov [' value ' + 4], edx');
+		;;
+		elif floating
+			call X86.E: ('fstp qword [' value ']       ; what to look for (as an f64: exact for every kind)');
+		;;
+		else
+			call X86.E: ('mov ' X86.q ' [' value '], ' X86.ax '         ; what to look for');
+		;;
+		call X86.E: ('mov dword [' index '], 0');
+		call X86.Here: next;
+		call Count: has_.collection;
+		call X86.E: ('cmp [' index '], eax');
+		call X86.To: 'jae' no;
+		call X86Values.Address: has_.collection;
+		call X86.E: ('mov ecx, [' index ']');
+		if (X86Held.IsScale: size)
+			call X86.E: ('lea eax, [eax + ecx * ' size ']   ; the element');
+		;;
+		else
+			call X86.E: ('imul ecx, ecx, ' size);
+			call X86.E: ('add ' X86.ax ', ' X86.cx '            ; the element');
+		;;
+		if wide
+			# the low halves, then the high ones
+			Word differs: (X86.NewLabel: 'hasdiffers');
+			call X86.E: 'mov ecx, [eax]';
+			call X86.E: ('cmp ecx, [' value ']');
+			call X86.To: 'jne' differs;
+			call X86.E: 'mov ecx, [eax + 4]';
+			call X86.E: ('cmp ecx, [' value ' + 4]');
+			call X86.To: 'je' yes;
+			call X86.Here: differs;
+		;;
+		elif floating
+			call HasFloat: element.kind value yes;
+		;;
+		elif kind is HasKind.NUMBERS
+			call HasNumber: element size value yes;
+		;;
+		elif kind is HasKind.TEXTS
+			call X86.Need: 'phi_strcmp';
+			if (element.IsInlineText)
+				call X86.E: ('mov ' X86.si ', ' X86.ax);
+			;;
+			else
+				Word some: (X86.NewLabel: 'hastext');
+				call X86.E: ('mov ' X86.si ', ' X86.q ' [eax]          ; its text');
+				call X86Values.OrEmpty: 'esi' some;
+			;;
+			call X86.E: ('mov ' X86.di ', ' X86.q ' [' value ']');
+			call X86.E: 'call phi_strcmp          ; eax = 0 when they\'re the same';
+			call X86.E: 'test eax, eax';
+			call X86.To: 'jz' yes;
+		;;
+		else
+			if kind is HasKind.OBJECTS call X86.E: ('mov ' X86.ax ', ' X86.q ' [eax]          ; its object');
+			call X86.E: ('mov ' X86.dx ', ' X86.q ' [' value ']');
+			call X86Objects.Call: 'equal' element.struct_;
+			call X86.E: 'test eax, eax';
+			call X86.To: 'jnz' yes;
+		;;
+		call X86.E: ('inc dword [' index ']');
+		call X86.To: 'jmp' next;
+		call X86.Here: yes;
+		call X86.E: 'mov eax, 1';
+		call X86.To: 'jmp' done;
+		call X86.Here: no;
+		call X86.E: 'xor eax, eax';
+		call X86.Here: done;
+	[end]
+
+	# as is compares them: on the FPU, where nan is equal to nothing
+	[HasFloat: TypeKind kind; ptr<u8> value: ''; Word yes: Word.NONE;]
+		if kind is TypeKind.F64
+			call X86.E: 'fld qword [eax]';
+		;;
+		elif kind is TypeKind.F32
+			call X86.E: 'fld dword [eax]';
+		;;
+		else
+			call X86.Need: 'phi_f16_to_f32';
+			call X86.E: 'movzx eax, word [eax]';
+			call X86.E: 'call phi_f16_to_f32';
+			call X86Floats.PushAndLoad: 'dword' 'eax' '' true;
+		;;
+		call X86.E: ('fld qword [' value ']');
+		call X86.E: 'fcompp';
+		call X86.E: 'fnstsw ax';
+		call X86.E: 'sahf';
+		Word unordered: (X86.NewLabel: 'hasnan');
+		call X86.To: 'jp' unordered;
+		call X86.To: 'je' yes;
+		call X86.Here: unordered;
+	[end]
+
+	[HasNumber: ptr<PhiType> element: 0; int size: 4; ptr<u8> value: ''; Word yes: Word.NONE;]
+		ptr<u8> extend: 'movzx';
+		if (element.IsSigned)
+			extend is 'movsx';
+		;;
+		bln whole: size is 8 and X86.bits64;
+		if size is 1
+			call X86.E: (extend ' eax, byte [eax]');
+		;;
+		elif size is 2
+			call X86.E: (extend ' eax, word [eax]');
+		;;
+		elif whole
+			call X86.E: 'mov rax, [rax]          ; (a pointer: all of it)';
+		;;
+		else
+			call X86.E: 'mov eax, [eax]';
+		;;
+		if whole call X86.E: ('cmp rax, [' value ']');
+		if not whole call X86.E: ('cmp eax, [' value ']');
+		call X86.To: 'je' yes;
+	[end]
+
+	# ---------------------------------------------------------------- adding to one
+
+	# eax = an array that grows (where its elements are, how many, its room), edx = how many it needs room for, ecx = the
+	# bytes of one; after, it has room for them
+	[Grow: bln texts: false;]
+		if texts
+			uses_text_grow is true;
+			call X86.Need: 'phi_out_of_memory';
+			call X86.E: 'call phi_text_array_grow';
+			return;
+		;;
+		uses_grow is true;
+		call X86.Need: 'phi_out_of_memory';
+		call X86.E: 'call phi_array_grow';
+	[end]
+
+	# list++ a b c;
+	[Append: AppendStmt a;]
+		if a.values.list.len is 0
+			ref Expr none;
+			call AppendOne: a none;
+			return;
+		;;
+		while int i: 0; i < a.values.list.len; i++;
+			ref Expr one: a.values.list:i;
+			call AppendOne: a one;
+		;;
+	[end]
+
+	# one element at the end of an [atmost N] array, or one that grows: value (or zeros, for none)
+	[AppendOne: AppendStmt a; ref Expr value;]
+		ptr<PhiType> t: (Binder.TypeOf: a.target);
+		ptr<PhiType> element: (Types.Element: t);
+		int size: (element.ElementSize);
+		ref VariableSymbol v;
+		bln of_field: (FormArrays.FieldView: a.target);
+		bln growing: false;
+		if not of_field and (X86Places.IsNamed: a.target v)
+			growing is v.growing_array;
+		;;
+		# an array that grows moves its elements when it's out of room
+		bln grows: of_field or growing;
+		bln plain_struct: (element.IsStruct) and not (element.IsObject);
+		# a struct kept in place is copied from where it is, which can be in this array (list++ list:0)
+		bln from_inside: grows and plain_struct and value exists;
+		ptr<PhiType> given: 0;
+		if value exists
+			given is (Binder.TypeOf: value);
+		;;
+
+		if (element.IsObject)
+			call X86Objects.Line: a.head.start;
+			if value exists
+				if (Converting.IsObjectCall: value)
+					call X86Objects.Address: value;
+					call X86.E: 'push eax                ; the call\'s new object';
+				;;
+				else
+					# The copy is made before the array changes: what's copied can hold this array (tree.kids++ tree), and
+					# would be copied with the new element in it.
+					if not grows
+						call X86Places.FilledCount: a.target;
+						str most: t.length;
+						call X86Places.IndexCheck: a.head.start 'jb' most;          # full: stop before anything is copied
+					;;
+					call X86Objects.Address: value;
+					call X86Objects.Call: 'clone' element.struct_;
+					call X86.E: 'push eax                ; the copy';
+				;;
+			;;
+		;;
+		elif (element.IsWide)
+			if value is empty
+				call X86.E: 'xor eax, eax';
+				call X86.E: 'xor edx, edx';
+			;;
+			else
+				call X86Wide.Of: value;
+			;;
+			call X86.E: 'push edx';
+			call X86.E: 'push eax';
+		;;
+		elif (element.IsFloat)
+			if value is empty call X86.E: 'fldz';
+			if value exists call X86Floats.Of: value;            # stays in st0 until it's stored
+		;;
+		elif plain_struct and value exists
+			call X86Objects.Address: value;
+			call X86.E: 'push eax                ; the struct to copy';
+		;;
+		elif value exists
+			if (element.IsString) and (X86Calls.IsWritten: given)
+				call X86Texts.NumberText: value;
+				call X86.E: 'push eax                ; the number, as text';
+			;;
+			else
+				call X86Values.Of: value;
+				call X86.E: 'push eax';
+			;;
+		;;
+
+		if grows
+			call GrowOne: a (t.IsTextTable) size of_field from_inside;
+		;;
+		else
+			str most: t.length;
+			call X86Places.FilledCount: a.target;
+			call X86Places.IndexCheck: a.head.start 'jb' most;              # full: no room for another
+			call X86.E: 'mov edx, eax';
+			call X86.E: 'inc eax';
+			if not X86.bits32 call X86.E: 'push ebx';
+			call X86.E: ('mov dword ' (X86Places.AtEbx: (t.CountOffset)) ', eax');
+			if not X86.bits32 call X86.E: 'pop ebx';
+			call X86.E: 'mov eax, edx';
+			call X86Places.Scale: size;
+			call X86.E: ('add ' X86.bx ', ' X86.ax);
+		;;
+
+		if (element.IsObject)
+			# the slot is empty (dropped ones are emptied): a zeroed object, or a copy
+			call X86.E: ('mov ' X86.ax ', ' X86.bx);
+			if value is empty
+				call X86Objects.Call: 'renew' element.struct_;
+				return;
+			;;
+			call X86.E: 'pop edx';
+			call X86.E: ('mov ' X86.q ' [ebx], ' X86.dx '          ; the call\'s new object, or the copy: the array\'s now');
+		;;
+		elif (element.IsWide)
+			call X86.E: 'pop eax';
+			call X86.E: 'pop edx';
+			call X86.E: 'mov [ebx], eax';
+			call X86.E: 'mov [ebx + 4], edx';
+		;;
+		elif (element.IsFloat)
+			call PutFloat: element.kind;
+		;;
+		elif plain_struct and value exists
+			call PutStruct: size from_inside;
+		;;
+		elif (element.IsString)
+			call PutText: a t element value given of_field growing;
+		;;
+		elif value exists or (element.IsNumeric) or (element.IsMethod)
+			if value exists call X86.E: 'pop eax';
+			if value is empty call X86.E: 'xor eax, eax';
+			call X86.Store: element (X86Places.AtEbx: 0);
+		;;
+		else
+			# a struct: every byte of it, since one dropped earlier may have been here
+			call X86.E: ('mov ' X86.di ', ' X86.bx);
+			call X86.E: ('mov ecx, ' size);
+			call X86.E: 'xor al, al';
+			call X86.E: 'rep stosb';
+		;;
+	[end]
+
+	# room for one more (moving its elements when there isn't), then ebx = its end
+	[GrowOne: AppendStmt a; bln texts: false; int size: 0; bln of_field: false; bln from_inside: false;]
+		ref VariableSymbol v;
+		call X86Objects.Line: a.head.start;
+		if of_field
+			call X86Values.ViewAddress: a.target;
+		;;
+		else
+			call X86Places.IsNamed: a.target v;
+			call X86.Address: 'eax' v.label;
+		;;
+		if from_inside call X86.E: ('push ' X86.q ' [eax]          ; where its elements are now');
+		call X86.E: ('mov edx, [eax + ' X86.view_count ']');
+		call X86.E: 'inc edx';
+		call X86.E: ('mov ecx, ' size);
+		call Grow: texts;
+		str view: 'edx';
+		if of_field
+			call X86Values.ViewAddress: a.target;
+			call X86.E: ('mov ' X86.dx ', ' X86.ax);
+		;;
+		else
+			view is (X86.T: v.label);
+		;;
+		call X86.E: ('mov eax, [' view ' + ' X86.view_count ']');
+		call X86.E: ('inc dword [' view ' + ' X86.view_count ']');
+		call X86Places.Scale: size;
+		call X86.E: ('mov ' X86.bx ', ' X86.q ' [' view ']');
+		call X86.E: ('add ' X86.bx ', ' X86.ax);
+		if from_inside call X86.E: 'push eax                ; the bytes of elements before the new one';
+	[end]
+
+	[PutFloat: TypeKind kind;]
+		if kind is TypeKind.F64
+			call X86.E: 'fstp qword [ebx]';
+			return;
+		;;
+		if kind is TypeKind.F32
+			call X86.E: 'fstp dword [ebx]';
+			return;
+		;;
+		call X86.Need: 'phi_f32_to_f16';
+		call X86.E: ('sub esp, ' X86.slot);
+		call X86.E: 'fstp dword [esp]';
+		call X86.E: 'pop eax';
+		call X86.E: 'call phi_f32_to_f16';
+		call X86.E: 'mov [ebx], ax';
+	[end]
+
+	[PutStruct: int size: 0; bln from_inside: false;]
+		if from_inside
+			# The struct was found before the array made room, and its elements may have moved since. One that was among them
+			# is that far into where they are now.
+			Word apart: (X86.NewLabel: 'apart');
+			call X86.E: 'pop edx                 ; the bytes of elements before the new one';
+			call X86.E: 'pop eax                 ; where the elements were';
+			call X86.E: 'pop esi                 ; the struct to copy';
+			call X86.E: ('mov ' X86.cx ', ' X86.si);
+			call X86.E: ('sub ' X86.cx ', ' X86.ax);
+			call X86.E: ('cmp ' X86.cx ', ' X86.dx);
+			call X86.To: 'jae' apart;
+			call X86.E: ('mov ' X86.si ', ' X86.bx);
+			call X86.E: ('sub ' X86.si ', ' X86.dx);
+			call X86.E: ('add ' X86.si ', ' X86.cx);
+			call X86.Here: apart;
+		;;
+		else
+			call X86.E: 'pop esi';
+		;;
+		call X86.E: ('mov ' X86.di ', ' X86.bx);
+		call X86.E: ('mov ecx, ' size);
+		call X86.E: 'cld';
+		call X86.E: 'rep movsb';
+	[end]
+
+	[PutText: AppendStmt a; ptr<PhiType> t: 0; ptr<PhiType> element: 0; ref Expr value; ptr<PhiType> given: 0; bln of_field: false; bln growing: false;]
+		bln text: false;
+		bln unsigned: false;
+		if value exists
+			text is (X86Calls.IsText: given) or (X86Calls.IsWritten: given);
+			unsigned is (given.IsUnsigned32);
+		;;
+		if (element.IsInlineText)
+			# the text goes where the element is
+			if value is empty
+				call X86.E: 'mov byte [ebx], 0        ; empty';
+				return;
+			;;
+			call X86.E: 'pop eax';
+			call X86.E: ('mov ' X86.di ', ' X86.bx);
+			call X86.E: ('mov ecx, ' element.room);
+			call X86Texts.CopyIn: text unsigned;
+			call X86Places.TextFits;
+			return;
+		;;
+		if value is empty
+			# the element's text (a dropped one's, if it was used before) starts empty
+			call X86.E: ('mov ' X86.ax ', ' X86.q ' [ebx]');
+			call X86.E: 'mov byte [eax], 0        ; empty';
+			return;
+		;;
+		call X86.E: 'push ebx                ; the element\'s slot';
+		# its room: after the table (a str array without a most: .max slots on)
+		str rooms: '';
+		int offset: X86.word * t.length;
+		if t.open and growing
+			ref VariableSymbol v;
+			call X86Places.IsNamed: a.target v;
+			rooms is ('dword [' (X86.T: v.label) ' + ' X86.view_max ']');
+			offset is 0;
+		;;
+		elif of_field
+			rooms is (X86Values.RoomsOf: a.target);
+			offset is 0;
+		;;
+		call X86Texts.StoreAt: offset text false unsigned rooms;
+	[end]
+
+	# list++ other; for elements that are their bytes: room made once for what list has and count more (an atmost list: an
+	# index error unless they fit), then count of other's elements copied to list's end in one go, and list has that many
+	# more. The addresses are taken after the room is made, which may move list's elements (list++ list; too).
+	[AppendAll: AppendArrayStmt add;]
+		ptr<PhiType> t: (Binder.TypeOf: add.target);
+		int size: (t.ElementSize);
+		bln atmost_: t.filled and not t.open;
+		call X86Values.Of: add.count;
+		call X86.E: 'push eax                ; how many are added';
+		if atmost_
+			Word fits: (X86.NewLabel: 'fits');
+			call X86Values.Address: add.target;
+			call X86.E: ('mov ecx, [eax + ' (t.CountOffset) ']');
+			call X86.E: 'add ecx, [esp]';
+			call X86.E: ('cmp ecx, ' t.length);
+			call X86.To: 'jbe' fits;
+			call X86.Need: 'phi_index_error';
+			call IndexError: add.head.start;
+			call X86.Here: fits;
+		;;
+		else
+			call X86Objects.Line: add.head.start;
+			call X86Values.ViewAddress: add.target;
+			call X86.E: ('mov edx, [eax + ' X86.view_count ']');
+			call X86.E: 'add edx, [esp]           ; room for what it has and them';
+			call X86.E: ('mov ecx, ' size);
+			call Grow: false;
+		;;
+
+		# the place after the elements it has, then the source's elements copied there
+		call Count: add.target;
+		call X86.E: 'push eax                ; how many it has';
+		call X86Values.Address: add.source;
+		call X86.E: 'push eax';
+		call X86Values.Address: add.target;
+		call X86.E: ('mov ' X86.di ', ' X86.ax);
+		call X86.E: 'pop esi';
+		call X86.E: 'pop ecx';
+		if size is not 1 call X86.E: ('imul ecx, ecx, ' size);
+		call X86.E: ('add ' X86.di ', ' X86.cx);
+		call X86.E: 'mov ecx, [esp]';
+		if size is not 1 call X86.E: ('imul ecx, ecx, ' size);
+		call X86.E: 'cld';
+		call X86.E: 'rep movsb';
+
+		# and it has that many more
+		int count_at: X86.view_count;
+		if atmost_
+			call X86Values.Address: add.target;
+			count_at is (t.CountOffset);
+		;;
+		else
+			call X86Values.ViewAddress: add.target;
+		;;
+		call X86.E: 'mov ecx, [esp]';
+		call X86.E: ('add [eax + ' count_at '], ecx');
+		call X86.E: ('add esp, ' X86.slot);
+	[end]
+
+	# stops with an index error at a place in the source
+	[IndexError: int start: 0;]
+		call X86Held.StoreLoopHeld;
+		call X86Places.StopAt: (X86.LineOf: start) 'phi_index_error';
+	[end]
+
+	# ---------------------------------------------------------------- a whole array copied
+
+	# an array without a size that owns its room: a struct's, or a variable's (not a parameter, which is the caller's)
+	[GrowingView: ref Expr e; : bln]
+		if not ((Binder.TypeOf: e).open) return false;
+		if (FormArrays.FieldView: e) return true;
+		ref VariableSymbol v;
+		if not (X86Places.IsNamed: e v) return false;
+	[end: v.growing_array and not (v.type.IsTextTable)]
+
+	# a loop over eax elements, 0 to eax - 1: the element's number is in dword [esp] when its body starts, which leaves the
+	# stack as it found it. (Each and EachEnd are around the body.)
+	[Each]
+		each_next is (X86.NewLabel: 'each');
+		each_done is (X86.NewLabel: 'eachdone');
+		call X86.E: 'push eax                ; how many';
+		call X86.E: 'push dword 0            ; which one';
+		call X86.Here: each_next;
+		call X86.E: 'mov eax, [esp]';
+		call X86.E: ('cmp eax, [esp + ' X86.slot ']');
+		call X86.To: 'jae' each_done;
+	[end]
+
+	[EachEnd: Word next: Word.NONE; Word done: Word.NONE;]
+		call X86.E: 'inc dword [esp]';
+		call X86.To: 'jmp' next;
+		call X86.Here: done;
+		call X86.E: ('add esp, ' (2 * X86.slot));
+	[end]
+
+	# in such a loop: the source's element (an address) pushed, then eax = where the target's is
+	[EachSlots: ArrayAssignStmt a; ptr<u8> what: '';]
+		call X86Values.Address: a.source;
+		call X86.E: 'mov ecx, [esp]';
+		call X86.E: ('mov ' X86.dx ', ' X86.q ' [eax + ecx * ' X86.word ']');
+		call X86.E: ('push edx                ; ' what);
+		call X86Values.Address: a.target;
+		call X86.E: ('mov ecx, [esp + ' X86.slot ']');
+		call X86.E: ('lea eax, [eax + ecx * ' X86.word ']');
+	[end]
+
+	# an atmost target has as many as the source now (eax)
+	[NowHas: ref Expr target; ptr<PhiType> t: 0;]
+		call X86Values.Address: target;
+		call X86.E: 'pop ecx';
+		call X86.E: ('mov [eax + ' (t.CountOffset) '], ecx');
+	[end]
+
+	# b is a: every element copied (objects and strs too); an atmost b takes a's count
+	[Assign: ArrayAssignStmt a;]
+		ptr<PhiType> t: (Binder.TypeOf: a.target);
+		ptr<PhiType> element: (Types.Element: t);
+		int size: (element.ElementSize);
+		ref VariableSymbol to;
+		ref VariableSymbol from;
+		bln named: (X86Places.IsNamed: a.target to);
+		# an array copied onto itself is already what it would become (and a str array's texts mustn't be let go while
+		# they're copied)
+		if named and (X86Places.IsNamed: a.source from) and to is from return;
+		if a.overlaps and (GrowingView: a.target) and (GrowingView: a.source)
+			call AssignInside: a element;
+			return;
+		;;
+		if a.overlaps and (element.IsObject)
+			call AssignOverlapping: a t;
+			return;
+		;;
+		if (element.IsObject)
+			# an atmost target first lets go of the objects past the source's count
+			call Count: a.source;
+			call Fits: a;
+			if t.filled
+				call X86.E: 'push eax';
+				call FreeElements: a.target -1;
+				call NowHas: a.target t;
+				call X86.E: 'mov eax, ecx';
+			;;
+			call Each;
+			Word next: each_next;
+			Word done: each_done;
+			call EachSlots: a 'the source\'s object (or 0)';
+			call X86.E: 'pop edx';
+			call X86Objects.Call: 'set' element.struct_;
+			call EachEnd: next done;
+			return;
+		;;
+		if element.kind is TypeKind.STR and (FormArrays.FieldView: a.target)
+			# into a struct's str array without a size: each text grows to fit
+			call Count: a.source;
+			call Fits: a;
+			str rooms: (X86Values.RoomsOf: a.target);
+			call Count: a.target;
+			call Each;
+			Word next: each_next;
+			Word done: each_done;
+			call EachSlots: a 'its text';
+			call X86.E: 'push eax                ; the element\'s slot';
+			call X86Texts.StoreAt: 0 true false false rooms;
+			call EachEnd: next done;
+			return;
+		;;
+		if element.kind is TypeKind.STR
+			call AssignTexts: a t to;
+			return;
+		;;
+		# anything else is its bytes
+		call Count: a.source;
+		call Fits: a;
+		call X86.E: 'push eax                ; how many';
+		call X86Values.Address: a.source;
+		call X86.E: 'push eax';
+		call X86Values.Address: a.target;
+		call X86.E: ('mov ' X86.di ', ' X86.ax);
+		call X86.E: 'pop esi';
+		call X86.E: 'pop ecx';
+		if t.filled call X86.E: ('mov [edi + ' (t.CountOffset) '], ecx');
+		if size is not 1 call X86.E: ('imul ecx, ecx, ' size);
+		call X86.E: 'cld';
+		call X86.E: 'rep movsb';
+	[end]
+
+	[AssignTexts: ArrayAssignStmt a; ptr<PhiType> t: 0; ref VariableSymbol array;]
+		call Count: a.source;
+		call Fits: a;
+		if t.filled
+			call X86.E: 'push eax';
+			call NowHas: a.target t;
+			call X86.E: 'mov eax, ecx';
+		;;
+		call Each;
+		Word next: each_next;
+		Word done: each_done;
+		call EachSlots: a 'its text';
+		if array.growing_array or array.type.open
+			# its room is .max slots on (a str rows[] parameter's, the caller's)
+			call X86.E: 'push eax                ; the element\'s slot';
+			call X86Texts.StoreAt: 0 true false false ('dword [' (X86.T: array.label) ' + ' X86.view_max ']');
+		;;
+		elif array.growing_elements
+			call X86.E: 'push eax                ; the element\'s slot';
+			call X86Texts.StoreAt: (X86.word * (array.Count)) true;
+		;;
+		else
+			call X86.Need: 'phi_strcpy';
+			call X86.E: ('mov ' X86.di ', ' X86.q ' [eax]');
+			call X86.E: 'pop esi';
+			call X86.E: ('mov ecx, ' array.capacity);
+			call X86.E: 'call phi_strcpy';
+			call X86Places.TextFits;
+		;;
+		call EachEnd: next done;
+	[end]
+
+	# One may be inside the other (tree.kids:0.kids is tree.kids, or the other way round): the whole copy is made first, then
+	# the target lets go of what it has and the copy's elements and room are its own.
+	[AssignInside: ArrayAssignStmt a; ptr<PhiType> element: 0;]
+		call X86Objects.Line: a.head.start;
+		str made_: (X86.T: (X86.Temp: X86.view_max + 4));
+		call X86Values.ViewAddress: a.source;
+		call X86.E: ('lea ' X86.dx ', [' made_ ']');
+		call Call: 'clone' element;
+		call X86Values.ViewAddress: a.target;
+		call X86.E: 'push eax';
+		call Call: 'free' element;
+		call X86.E: 'pop eax';
+		while int i: 0; i < X86.view_max + 4; i++ 4;
+			call X86.E: ('mov ecx, [' made_ ' + ' i ']');
+			call X86.E: ('mov [eax + ' i '], ecx');
+		;;
+	[end]
+
+	# b is a; for arrays of objects where one may be inside the other, and they aren't both arrays without a size (t.pair:1.pair
+	# is t.pair): a copy of each of the source's objects is made first, the last one first, onto the stack; then the target
+	# takes them in order and lets go of what it had.
+	[AssignOverlapping: ArrayAssignStmt a; ptr<PhiType> t: 0;]
+		ref StructSymbol of: t.struct_;
+		ref VariableSymbol v;
+		bln grows: (FormArrays.FieldView: a.target);
+		if (X86Places.IsNamed: a.target v) and v.growing_array
+			grows is true;
+		;;
+		str count: (X86.T: (X86.Temp: 4));
+		str which: (X86.T: (X86.Temp: 4));
+		Word next: (X86.NewLabel: 'copying');
+		Word made_: (X86.NewLabel: 'copied');
+		Word put_: (X86.NewLabel: 'putting');
+		Word done: (X86.NewLabel: 'put');
+
+		call X86Objects.Line: a.head.start;
+		call Count: a.source;
+		if not grows call Fits: a;                  # (only a check: nothing is copied if they don't fit)
+		call X86.E: ('mov [' count '], eax');
+		call X86.E: ('mov [' which '], eax');
+		call X86.Here: next;
+		call X86.E: ('dec dword [' which ']');
+		call X86.To: 'js' made_;
+		call X86Values.Address: a.source;
+		call X86.E: ('mov ecx, [' which ']');
+		call X86.E: ('mov ' X86.ax ', ' X86.q ' [eax + ecx * ' X86.word ']');
+		call X86Objects.Call: 'clone' of;
+		call X86.E: 'push eax                ; a copy of the source\'s object (or 0)';
+		call X86.To: 'jmp' next;
+		call X86.Here: made_;
+
+		call X86.E: ('mov eax, [' count ']');
+		if grows call Fits: a;
+		if t.filled
+			# an atmost target lets go of the objects past the source's count, and has that many
+			call X86.E: 'push eax';
+			call FreeElements: a.target -1;
+			call NowHas: a.target t;
+		;;
+		call X86.E: ('mov dword [' which '], 0');
+		call X86.Here: put_;
+		call X86.E: ('mov ecx, [' which ']');
+		call X86.E: ('cmp ecx, [' count ']');
+		call X86.To: 'jae' done;
+		call X86Values.Address: a.target;
+		call X86.E: ('mov ecx, [' which ']');
+		call X86.E: ('lea eax, [eax + ecx * ' X86.word ']');
+		call X86.E: 'pop edx';
+		call X86.E: ('xchg ' X86.dx ', ' X86.q ' [eax]         ; what it had, freed');
+		call X86.E: ('mov ' X86.ax ', ' X86.dx);
+		call X86Objects.Call: 'free' of;
+		call X86.E: ('inc dword [' which ']');
+		call X86.To: 'jmp' put_;
+		call X86.Here: done;
+	[end]
+
+	# eax = how many the source has: when either array is a parameter (its length known only when it runs), an index error
+	# unless they fit as the binder checks for the others
+	[Fits: ArrayAssignStmt a;]
+		ptr<PhiType> t: (Binder.TypeOf: a.target);
+		ref VariableSymbol v;
+		bln named: (X86Places.IsNamed: a.target v);
+		if named and v.growing_array and (v.type.IsTextTable)
+			# a str array: the texts past the source's count go back, then it grows to fit
+			call X86Objects.Line: a.head.start;
+			call X86.E: 'push eax';
+			call FreeTexts: v.label (X86.T: v.name) 'dword [esp]' true;
+			call X86.E: 'mov edx, [esp]';
+			call X86.Address: 'eax' v.label;
+			call Grow: true;
+			call X86.E: 'pop eax';
+			call X86.E: ('mov [' (X86.T: v.label) ' + ' X86.view_count '], eax');
+			return;
+		;;
+		if named and v.growing_array
+			# it grows to fit, and has that many (letting go of objects past them)
+			call X86Objects.Line: a.head.start;
+			call X86.E: 'push eax';
+			call X86.E: 'mov edx, eax';
+			call X86.Address: 'eax' v.label;
+			call X86.E: ('mov ecx, ' (t.ElementSize));
+			call Grow: false;
+			call X86.E: 'mov eax, [esp]';
+			if (t.IsObjectArray) call FreeElements: a.target -1;
+			call X86.E: 'pop eax';
+			call X86.E: ('mov [' (X86.T: v.label) ' + ' X86.view_count '], eax');
+			return;
+		;;
+		if (FormArrays.FieldView: a.target)
+			# a struct's array without a size grows to fit too (a str one first gives back the texts past the source's count)
+			bln texts: (t.IsTextTable);
+			call X86Objects.Line: a.head.start;
+			call X86.E: 'push eax                ; how many it gets';
+			if texts
+				Word view: (X86Values.ViewCopy: a.target);
+				call FreeTexts: view 'it' 'dword [esp]' true;
+			;;
+			call X86Values.ViewAddress: a.target;
+			call X86.E: 'mov edx, [esp]';
+			call X86.E: ('mov ecx, ' (t.ElementSize));
+			call Grow: texts;
+			call X86.E: 'mov eax, [esp]';
+			if (t.IsObjectArray) call FreeElements: a.target -1;
+			call X86Values.ViewAddress: a.target;
+			call X86.E: 'pop ecx';
+			call X86.E: ('mov [eax + ' X86.view_count '], ecx');
+			call X86.E: 'mov eax, ecx';
+			return;
+		;;
+		if not t.open and not ((Binder.TypeOf: a.source).open) return;
+		call X86.Need: 'phi_index_error';
+		Word ok: (X86.NewLabel: 'fits');
+		if t.open
+			call X86.E: ('cmp eax, [' (X86.T: v.label) ' + ' X86.view_count ']');
+		;;
+		else
+			call X86.E: ('cmp eax, ' t.length);
+		;;
+		if t.filled call X86.To: 'jbe' ok;
+		if not t.filled call X86.To: 'je' ok;
+		call IndexError: a.head.start;
+		call X86.Here: ok;
+	[end]
+
+	# ---------------------------------------------------------------- letting go of elements
+
+	# an array that grows, empty again: its objects and its room let go
+	[Empty: ref VariableSymbol v;]
+		str label: (X86.T: v.label);
+		call Free: v;
+		call X86.E: ('mov ' X86.q ' [' label '], 0');
+		call X86.E: ('mov dword [' label ' + ' X86.view_count '], 0');
+		call X86.E: ('mov dword [' label ' + ' X86.view_max '], 0');
+	[end]
+
+	[Free: ref VariableSymbol v;]
+		if (v.type.IsObjectArray)
+			ref Expr name: (X86Values.NameOf: v);
+			call FreeElements: name 0;
+		;;
+		if (v.type.IsTextTable) call FreeTexts: v.label (X86.T: v.name) '0' false;
+		call X86.E: ('push ' X86.q ' [' (X86.T: v.label) ']   ; ' (X86.T: v.name) '\'s elements');
+		call X86Objects.HeapCall: 'Heap.Free';
+	[end]
+
+	# The texts of a str array that grows (its view at a label), from element `from` (an operand) to how many it has: each
+	# one on the heap goes back (one still empty, in the program's data, stays), and with `empty_` its slot is empty again,
+	# as a new one starts.
+	[FreeTexts: Word view: Word.NONE; ptr<u8> name: ''; ptr<u8> from: ''; bln empty_: false;]
+		str label: (X86.T: view);
+		int w: X86.word;
+		Word next: (X86.NewLabel: 'freetext');
+		Word kept: (X86.NewLabel: 'keptext');
+		Word done: (X86.NewLabel: 'freedtexts');
+		call X86.E: ('mov eax, ' from);
+		call X86.E: 'push eax                ; which element';
+		call X86.Here: next;
+		# (each address and each room is 8 bytes in 64-bit code)
+		call X86.E: 'mov eax, [esp]';
+		call X86.E: ('cmp eax, [' label ' + ' X86.view_count ']   ; how many ' name ' has');
+		call X86.To: 'jae' done;
+		call X86.E: ('mov ' X86.cx ', ' X86.q ' [' label ']');
+		call X86.E: ('mov edx, [' label ' + ' X86.view_max ']');
+		call X86.E: ('lea edx, [ecx + edx * ' w ']   ; the rooms, after the texts');
+		call X86.E: ('test dword [edx + eax * ' w '], ' X86Texts.IN_DATA);
+		call X86.To: 'jnz' kept;
+		call X86.E: 'push edx';
+		call X86.E: 'push ecx';
+		call X86.E: ('push ' X86.q ' [ecx + eax * ' w ']   ; an element\'s text');
+		call X86Objects.HeapCall: 'Heap.Free';
+		call X86.E: 'pop ecx';
+		call X86.E: 'pop edx';
+		call X86.E: 'mov eax, [esp]';
+		call X86.Here: kept;
+		if empty_
+			if X86.bits64
+				call X86.Address: 'ebx' (X86.EmptyText);
+				call X86.E: 'mov [rcx + rax * 8], rbx';
+			;;
+			else
+				call X86.E: ('mov dword [ecx + eax * 4], ' (X86.T: (X86.EmptyText)));
+			;;
+			call X86.E: ('mov dword [edx + eax * ' w '], ' X86Texts.IN_DATA);
+		;;
+		call X86.E: 'inc dword [esp]';
+		call X86.To: 'jmp' next;
+		call X86.Here: done;
+		call X86.E: ('add esp, ' X86.slot);
+	[end]
+
+	# Frees the objects of an array of objects from element `from` on (each slot becomes empty); for an atmost array, from a
+	# number in eax instead when from is -1.
+	[FreeElements: ref Expr array; int from: 0;]
+		ptr<PhiType> t: (Binder.TypeOf: array);
+		Word next: (X86.NewLabel: 'free');
+		Word done: (X86.NewLabel: 'freed');
+		if from >= 0 call X86.E: ('push dword ' from);
+		if from < 0 call X86.E: 'push eax';
+		call X86.Here: next;
+		if t.open
+			# past how many it has, up to its room, the slots are empty already
+			call X86Values.ViewAddress: array;
+			call X86.E: ('mov eax, [eax + ' X86.view_max ']');
+			call X86.E: 'cmp [esp], eax';
+		;;
+		else
+			call X86.E: ('cmp dword [esp], ' t.length);
+		;;
+		call X86.To: 'jae' done;
+		call X86Values.Address: array;
+		call X86.E: 'mov edx, [esp]';
+		call X86.E: ('lea edx, [eax + edx * ' X86.word ']');
+		call X86.E: ('mov ' X86.ax ', ' X86.q ' [edx]');
+		call X86.E: ('mov ' X86.q ' [edx], 0       ; empty');
+		call X86Objects.Call: 'free' t.struct_;
+		call X86.E: 'inc dword [esp]';
+		call X86.To: 'jmp' next;
+		call X86.Here: done;
+		call X86.E: ('add esp, ' X86.slot);
+	[end]
+
+	# new T list[N]: N zeroed objects (each one emptied and used again when the declaration runs again). new T list[atmost
+	# N]: none, freeing any from before.
+	[Declare: VarDecl d; ref VariableSymbol v;]
+		call X86Objects.Line: d.head.start;
+		if v.type.filled
+			ref Expr name: (X86Values.NameOf: v);
+			call FreeElements: name 0;
+			call X86.Address: 'eax' v.label;
+			call X86.E: ('mov dword [eax + ' (v.type.CountOffset) '], 0   ; none in it');
+			return;
+		;;
+		Word next: (X86.NewLabel: 'element');
+		call X86.E: 'push dword 0            ; which element';
+		call X86.Here: next;
+		call X86.Address: 'eax' v.label;
+		call X86.E: 'mov edx, [esp]';
+		call X86.E: ('lea eax, [eax + edx * ' X86.word ']');
+		call X86Objects.Call: 'renew' v.type.struct_;
+		call X86.E: 'inc dword [esp]';
+		call X86.E: ('cmp dword [esp], ' v.type.length);
+		call X86.To: 'jb' next;
+		call X86.E: ('add esp, ' X86.slot);
+	[end]
+
+	# ---------------------------------------------------------------- whole arrays compared
+
+	# eax = 1 when two whole arrays have the same number of elements, all equal
+	[Compare: ref BinaryExpr b;]
+		ptr<PhiType> element: (Types.Element: (Binder.TypeOf: b.left));
+		Word differ: (X86.NewLabel: 'differ');
+		Word done: (X86.NewLabel: 'compared');
+		call Count: b.left;
+		call X86.E: 'push eax';
+		call Count: b.right;
+		call X86.E: 'pop ecx';
+		call X86.E: 'cmp eax, ecx';
+		call X86.E: ('jne ' (X86.T: differ) '             ; different lengths');
+		if (element.IsObject) or element.kind is TypeKind.STR
+			Word unequal: (X86.NewLabel: 'unequal');
+			call Each;
+			Word next: each_next;
+			Word over: each_done;
+			call X86Values.Address: b.right;
+			call X86.E: 'mov ecx, [esp]';
+			call X86.E: ('mov ' X86.dx ', ' X86.q ' [eax + ecx * ' X86.word ']');
+			call X86.E: 'push edx';
+			call X86Values.Address: b.left;
+			call X86.E: ('mov ecx, [esp + ' X86.slot ']');
+			call X86.E: ('mov ' X86.ax ', ' X86.q ' [eax + ecx * ' X86.word ']');
+			call X86.E: 'pop edx';
+			if (element.IsObject)
+				call X86Objects.Call: 'equal' element.struct_;
+				call X86.E: 'test eax, eax';
+				call X86.To: 'jz' unequal;
+			;;
+			else
+				call X86.Need: 'phi_strcmp';
+				call X86.E: ('mov ' X86.si ', ' X86.ax);
+				call X86.E: ('mov ' X86.di ', ' X86.dx);
+				call X86.E: 'call phi_strcmp          ; eax = 0 when equal';
+				call X86.E: 'test eax, eax';
+				call X86.To: 'jnz' unequal;
+			;;
+			call EachEnd: next over;
+			call X86.E: 'mov eax, 1';
+			call X86.To: 'jmp' done;
+			call X86.Here: unequal;
+			call X86.E: ('add esp, ' (2 * X86.slot) '              ; the loop\'s count and number');
+			call X86.To: 'jmp' differ;
+		;;
+		else
+			int size: (element.ElementSize);
+			if size is not 1 call X86.E: ('imul eax, eax, ' size);
+			call X86.E: 'push eax                ; bytes';
+			call X86Values.Address: b.right;
+			call X86.E: 'push eax';
+			call X86Values.Address: b.left;
+			call X86.E: ('mov ' X86.si ', ' X86.ax);
+			call X86.E: 'pop edi';
+			call X86.E: 'pop ecx';
+			call X86.E: 'cld';
+			call X86.E: 'xor eax, eax            ; equal so far (ZF set), even for none';
+			call X86.E: 'repe cmpsb';
+			call X86.E: 'sete al';
+			call X86.To: 'jmp' done;
+		;;
+		call X86.Here: differ;
+		call X86.E: 'xor eax, eax';
+		call X86.Here: done;
+	[end]
+
+	# ---------------------------------------------------------------- the routines
+
+	[WriteRoutine: int k: 0;]
+		ptr<u8> kind: (Words.Text: routines:k.kind);
+		ptr<PhiType> element: routines:k.element;
+		call X86.Line: '';
+		call X86.Comment: (kind ' for a struct\'s array of ' (Types.Show: element) ' without a size');
+		call X86.Here: routines:k.label;
+		if element.kind is TypeKind.STR
+			call TextRoutine: kind;
+		;;
+		else
+			call ArrayBody: kind element;
+		;;
+	[end]
+
+	# a value in a routine's frame that's 4 bytes: which element
+	[Which: int i: 2; : str]
+	[end: ('dword [ebp - ' (i * X86.slot) ']')]
+
+	# the view at a place in the frame, empty: nowhere, none, no room
+	[EmptyView: ptr<u8> array: '';]
+		call X86Objects.Get: 'eax' array;
+		call X86.E: ('mov ' X86.q ' [eax], 0');
+		call X86.E: ('mov dword [eax + ' X86.view_count '], 0');
+		call X86.E: ('mov dword [eax + ' X86.view_max '], 0');
+	[end]
+
+	# the copy's view (edx) starts as the array's (eax): how many and the room, its elements nowhere yet
+	[SameView]
+		call X86.E: ('mov ecx, [eax + ' X86.view_count ']');
+		call X86.E: ('mov [edx + ' X86.view_count '], ecx');
+		call X86.E: ('mov ecx, [eax + ' X86.view_max ']');
+		call X86.E: ('mov [edx + ' X86.view_max '], ecx');
+		call X86.E: ('mov ' X86.q ' [edx], 0');
+		call X86.E: 'test ecx, ecx';
+		call X86.E: 'jz .done                ; no room: nothing to copy';
+	[end]
+
+	# ecx bytes from the heap for the copy's elements, whose address goes in its view
+	[AllocView: ptr<u8> copy: '';]
+		call X86.E: 'push ecx';
+		call X86Objects.HeapCall: 'Heap.Alloc';
+		call X86Objects.Test: 'eax';
+		call X86.E: 'jz phi_out_of_memory';
+		call X86Objects.Get: 'edx' copy;
+		call X86.E: ('mov ' X86.q ' [edx], ' X86.ax);
+	[end]
+
+	[SameOrNot]
+		call X86.Label: '.same';
+		call X86.E: 'mov eax, 1';
+		call X86.E: 'jmp .done';
+		call X86.Label: '.different';
+		call X86.E: 'xor eax, eax';
+		call X86.Label: '.done';
+	[end]
+
+	# in an equal routine: each pair of elements (addresses) compared by a routine of its own
+	[EqualLoop: ptr<u8> array: ''; ptr<u8> other: ''; ptr<u8> which: ''; ref StructSymbol s;]
+		str element: (X86.q ' [eax + ecx * ' X86.word ']');
+		str second: (X86.q ' [edx + ecx * ' X86.word ']');
+		call X86.Label: '.next';
+		call X86.E: ('mov ecx, ' which);
+		call X86Objects.Get: 'eax' array;
+		call X86.E: ('cmp ecx, [eax + ' X86.view_count ']');
+		call X86.E: 'jae .same';
+		call X86Objects.Get: 'eax' (X86.q ' [eax]');
+		call X86Objects.Get: 'eax' element;
+		call X86Objects.Get: 'edx' other;
+		call X86Objects.Get: 'edx' (X86.q ' [edx]');
+		call X86Objects.Get: 'edx' second;
+		call X86Objects.Call: 'equal' s;
+		call X86.E: 'test eax, eax';
+		call X86.E: 'jz .different';
+		call X86.E: ('inc ' which);
+		call X86.E: 'jmp .next';
+	[end]
+
+	# The routines for a struct's str array without a size (eax = where it's kept, and edx the copy's or the other's): its
+	# texts after the room, then each one's room. A text in the program's data (the IN_DATA bit: an empty one) is never freed
+	# or copied. (In 64-bit code each text's address and each room take 8 bytes, a room in the low half, and the frame's
+	# values 8 bytes each.)
+	[TextRoutine: ptr<u8> kind: '';]
+		str array: (X86Objects.Pushed: 1);
+		str other: (X86Objects.Pushed: 2);
+		str which: (Which: 3);
+		int w: X86.word;
+		call X86Objects.Enter;
+		call X86.E: ('push eax                ; ' array ' the array');
+		call X86.E: ('push edx                ; ' other ' the copy, or the other');
+		call X86.E: ('push dword 0            ; ' which ' which element');
+		if (Strings.Same: kind 'free')
+			call X86.Label: '.next';
+			call X86.E: ('mov ecx, ' which);
+			call X86Objects.Get: 'eax' array;
+			call X86.E: ('cmp ecx, [eax + ' X86.view_count ']');
+			call X86.E: 'jae .freed';
+			call X86.E: ('mov edx, [eax + ' X86.view_max ']');
+			call X86Objects.Get: 'eax' (X86.q ' [eax]');
+			call X86.E: ('lea edx, [eax + edx * ' w ']   ; the rooms');
+			call X86.E: ('inc ' which);
+			call X86.E: ('test dword [edx + ecx * ' w '], ' X86Texts.IN_DATA);
+			call X86.E: 'jnz .next';
+			call X86.E: ('push ' X86.q ' [eax + ecx * ' w ']');
+			call X86Objects.HeapCall: 'Heap.Free';
+			call X86.E: 'jmp .next';
+			call X86.Label: '.freed';
+			call X86Objects.Get: 'eax' array;
+			call X86.E: ('push ' X86.q ' [eax]        ; the texts and rooms (freeing 0 does nothing)');
+			call X86Objects.HeapCall: 'Heap.Free';
+			call EmptyView: array;
+		;;
+		elif (Strings.Same: kind 'clone')
+			call X86.Need: 'phi_out_of_memory';
+			call X86.Need: 'phi_strlen';
+			call SameView;
+			call X86.E: ('imul ecx, ecx, ' (2 * w) '    ; a text and a room for each');
+			call AllocView: other;
+			# every slot up to the room: one in the data stays as it is, one on the heap is copied
+			call X86.Label: '.next';
+			call X86.E: ('mov ecx, ' which);
+			call X86Objects.Get: 'eax' array;
+			call X86.E: ('cmp ecx, [eax + ' X86.view_max ']');
+			call X86.E: 'jae .done';
+			call X86.E: ('mov edx, [eax + ' X86.view_max ']');
+			call X86Objects.Get: 'eax' (X86.q ' [eax]');
+			call X86.E: ('lea edx, [eax + edx * ' w ']   ; the rooms');
+			call X86.E: ('mov ' X86.ax ', ' X86.q ' [eax + ecx * ' w ']   ; the text');
+			call X86.E: ('mov edx, [edx + ecx * ' w ']   ; its room');
+			call X86.E: ('test edx, ' X86Texts.IN_DATA);
+			call X86.E: 'jnz .keep';
+			call X86Objects.Call: 'clone' Structs.text;
+			call X86.E: 'push eax';
+			call X86Objects.Get: 'esi' X86.ax;
+			call X86.E: 'call phi_strlen';
+			call X86.E: 'lea edx, [eax + 1]      ; the copy\'s room: its text and zero';
+			call X86.E: 'pop eax';
+			call X86.Label: '.keep';
+			call X86Objects.Get: 'esi' other;
+			call X86.E: ('mov ecx, [esi + ' X86.view_max ']');
+			call X86Objects.Get: 'esi' (X86.q ' [esi]');
+			call X86.E: ('lea ecx, [esi + ecx * ' w ']');
+			call X86.E: ('mov ebx, ' which);
+			call X86.E: ('mov ' X86.q ' [esi + ebx * ' w '], ' X86.ax);
+			call X86.E: ('mov [ecx + ebx * ' w '], edx');
+			call X86.E: ('inc ' which);
+			call X86.E: 'jmp .next';
+			call X86.Label: '.done';
+		;;
+		else
+			call X86.E: ('mov ecx, [eax + ' X86.view_count ']');
+			call X86.E: ('cmp ecx, [edx + ' X86.view_count ']');
+			call X86.E: 'jne .different          ; not as many';
+			call EqualLoop: array other which Structs.text;
+			call SameOrNot;
+		;;
+		call X86Objects.LeaveReturn;
+	[end]
+
+	[ArrayBody: ptr<u8> kind: ''; ptr<PhiType> element: 0;]
+		# the view is where its elements are, how many, its room; the frame's values are 8 bytes each in 64-bit code
+		int size: (element.ElementSize);
+		bln objects: (element.IsObject);
+		str array: (X86Objects.Pushed: 1);
+		str other: (X86Objects.Pushed: 2);
+		call X86Objects.Enter;
+		call X86.E: ('push eax                ; ' array ' the array');
+		if (Strings.Same: kind 'free')
+			if objects
+				str which: (Which: 2);
+				call X86.E: ('push dword 0            ; ' which ' which element');
+				call X86.Label: '.next';
+				call X86.E: ('mov eax, ' which);
+				call X86Objects.Get: 'edx' array;
+				call X86.E: ('cmp eax, [edx + ' X86.view_count ']');
+				call X86.E: 'jae .freed';
+				call X86Objects.Get: 'edx' (X86.q ' [edx]');
+				call X86Objects.Get: 'eax' (X86.q ' [edx + eax * ' X86.word ']');
+				call X86Objects.Call: 'free' element.struct_;
+				call X86.E: ('inc ' which);
+				call X86.E: 'jmp .next';
+				call X86.Label: '.freed';
+			;;
+			call X86Objects.Get: 'eax' array;
+			call X86.E: ('push ' X86.q ' [eax]        ; its room (freeing 0 does nothing)');
+			call X86Objects.HeapCall: 'Heap.Free';
+			call EmptyView: array;
+		;;
+		elif (Strings.Same: kind 'clone')
+			call X86.Need: 'phi_out_of_memory';
+			call X86.E: ('push edx                ; ' other ' the copy');
+			call SameView;
+			if size > 1 call X86.E: ('imul ecx, ecx, ' size);
+			call AllocView: other;
+			call X86Objects.Get: 'edi' X86.ax;
+			call X86Objects.Get: 'esi' array;
+			call X86.E: ('mov ecx, [esi + ' X86.view_count ']');
+			call X86Objects.Get: 'esi' (X86.q ' [esi]');
+			if size > 1 call X86.E: ('imul ecx, ecx, ' size);
+			call X86.E: 'rep movsb';
+			if objects
+				# each object copied too, so the copy has its own
+				str which: (Which: 3);
+				str place: (X86.q ' [edx + ecx * ' X86.word ']');
+				call X86.E: ('push dword 0            ; ' which ' which element');
+				call X86.Label: '.next';
+				call X86.E: ('mov ecx, ' which);
+				call X86Objects.Get: 'edx' other;
+				call X86.E: ('cmp ecx, [edx + ' X86.view_count ']');
+				call X86.E: 'jae .done';
+				call X86Objects.Get: 'edx' (X86.q ' [edx]');
+				call X86Objects.Get: 'eax' place;
+				call X86Objects.Call: 'clone' element.struct_;
+				call X86Objects.Get: 'edx' other;
+				call X86Objects.Get: 'edx' (X86.q ' [edx]');
+				call X86.E: ('mov ecx, ' which);
+				call X86Objects.Put: place 'eax';
+				call X86.E: ('inc ' which);
+				call X86.E: 'jmp .next';
+			;;
+			call X86.Label: '.done';
+		;;
+		else
+			call X86.E: ('push edx                ; ' other ' the other');
+			call X86.E: ('mov ecx, [eax + ' X86.view_count ']');
+			call X86.E: ('cmp ecx, [edx + ' X86.view_count ']');
+			call X86.E: 'jne .different          ; not as many';
+			if objects
+				str which: (Which: 3);
+				call X86.E: ('push dword 0            ; ' which ' which element');
+				call EqualLoop: array other which element.struct_;
+			;;
+			else
+				if size > 1 call X86.E: ('imul ecx, ecx, ' size);
+				call X86Objects.Get: 'esi' (X86.q ' [eax]');
+				call X86Objects.Get: 'edi' (X86.q ' [edx]');
+				call X86.E: 'test ecx, ecx';
+				call X86.E: 'jz .same';
+				call X86.E: 'repe cmpsb';
+				call X86.E: 'jne .different';
+			;;
+			call SameOrNot;
+		;;
+		call X86Objects.LeaveReturn;
+	[end]
+
+	# the new room for a growing array: twice the old, at least what's needed, and at least 4
+	[NewRoom]
+		call X86.E: ('mov ebx, [eax + ' X86.view_max ']');
+		call X86.E: 'add ebx, ebx';
+		call X86.E: 'cmp ebx, edx';
+		call X86.E: 'jae .twice';
+		call X86.E: 'mov ebx, edx';
+		call X86.Label: '.twice';
+		call X86.E: 'cmp ebx, 4';
+		call X86.E: 'jae .room';
+		call X86.E: 'mov ebx, 4';
+		call X86.Label: '.room';
+	[end]
+
+	# phi_text_array_grow, for str arrays without a most: like phi_array_grow, but the array holds each element's text address
+	# and then each one's room, so both move, and a new element starts as the empty text in the program's data (never freed).
+	[TextGrowRoutine]
+		if not uses_text_grow return;
+		str array: (X86Objects.Pushed: 1);
+		str moved: (X86Objects.Pushed: 3);
+		str room: (Which: 2);
+		int w: X86.word;
+		call X86.Line: '';
+		call X86.Comment: 'room in a str array that grows: eax = the array, edx = how many';
+		call X86.Label: 'phi_text_array_grow';
+		# (each address and each room is 8 bytes in 64-bit code: stosq and movsq)
+		ptr<u8> each_: 'd';
+		if X86.bits64
+			each_ is 'q';
+		;;
+		call X86.E: ('cmp edx, [eax + ' X86.view_max ']');
+		call X86.E: 'jbe .fits';
+		call X86Objects.Enter;
+		call X86.E: ('push eax                ; ' array ' the array');
+		call NewRoom;
+		call X86.E: ('push ebx                ; ' (X86Objects.Pushed: 2) ' the new room');
+		call X86.E: ('imul eax, ebx, ' (2 * w));
+		call X86.E: 'push eax';
+		call X86Objects.HeapCall: 'Heap.Alloc';
+		call X86Objects.Test: 'eax';
+		call X86.E: 'jz phi_out_of_memory';
+		call X86.E: ('push eax                ; ' moved ' where they go now');
+		# every slot empty to begin with, then the ones it has move over
+		call X86.E: 'cld';
+		call X86Objects.Get: 'edi' X86.ax;
+		call X86.E: ('mov ecx, ' room);
+		call X86.Address: 'eax' (X86.EmptyText);
+		call X86.E: ('rep stos' each_);
+		call X86.E: ('mov ecx, ' room);
+		call X86.E: ('mov eax, ' X86Texts.IN_DATA);
+		call X86.E: ('rep stos' each_);
+		call X86Objects.Get: 'edx' array;
+		call X86Objects.Get: 'esi' (X86.q ' [edx]');
+		call X86Objects.Test: 'esi';
+		call X86.E: 'jz .moved';
+		call X86Objects.Get: 'edi' moved;
+		call X86.E: ('mov ecx, [edx + ' X86.view_count ']');
+		call X86.E: ('rep movs' each_ '               ; their texts\' addresses');
+		call X86Objects.Get: 'esi' (X86.q ' [edx]');
+		call X86.E: ('mov ecx, [edx + ' X86.view_max ']');
+		call X86.E: ('lea esi, [esi + ecx * ' w ']');
+		call X86Objects.Get: 'edi' moved;
+		call X86.E: ('mov ecx, ' room);
+		call X86.E: ('lea edi, [edi + ecx * ' w ']');
+		call X86.E: ('mov ecx, [edx + ' X86.view_count ']');
+		call X86.E: ('rep movs' each_ '               ; and their rooms');
+		call X86.E: ('push ' X86.q ' [edx]');
+		call X86Objects.HeapCall: 'Heap.Free';
+		call X86.Label: '.moved';
+		call X86Objects.Get: 'edx' array;
+		call X86Objects.Get: 'eax' moved;
+		call X86Objects.Put: (X86.q ' [edx]') 'eax';
+		call X86.E: ('mov eax, ' room);
+		call X86.E: ('mov [edx + ' X86.view_max '], eax');
+		call X86Objects.Leave;
+		call X86.Label: '.fits';
+		call X86.E: 'ret';
+	[end]
+
+	# phi_array_grow, for arrays without a size
+	[GrowRoutine]
+		if not uses_grow return;
+		str array: (X86Objects.Pushed: 1);
+		str moved: (X86Objects.Pushed: 4);
+		int s: X86.slot;
+		call X86.Line: '';
+		call X86.Comment: 'room in an array that grows: eax = the array, edx = how many, ecx = bytes each';
+		call X86.Label: 'phi_array_grow';
+		call X86.E: ('cmp edx, [eax + ' X86.view_max ']');
+		call X86.E: 'jbe .fits';
+		call X86Objects.Enter;
+		call X86.E: ('push eax                ; ' array ' the array');
+		call X86.E: ('push ecx                ; ' (X86Objects.Pushed: 2) ' bytes each');
+		call NewRoom;
+		call X86.E: ('push ebx                ; ' (X86Objects.Pushed: 3) ' the new room');
+		call X86.E: 'mov eax, ebx';
+		call X86.E: ('mul dword [ebp - ' (2 * s) ']');
+		call X86.E: 'push eax';
+		call X86Objects.HeapCall: 'Heap.Alloc';
+		call X86Objects.Test: 'eax';
+		call X86.E: 'jz phi_out_of_memory';
+		call X86.E: ('push eax                ; ' moved ' where the elements go now');
+		# the elements so far move over (their objects, if any, go with them)
+		call X86Objects.Get: 'edx' array;
+		call X86Objects.Get: 'esi' (X86.q ' [edx]');
+		call X86Objects.Get: 'edi' X86.ax;
+		call X86.E: ('mov ecx, [edx + ' X86.view_count ']');
+		call X86.E: ('imul ecx, [ebp - ' (2 * s) ']');
+		call X86.E: 'cld';
+		call X86.E: 'rep movsb';
+		call X86Objects.Get: 'edx' array;
+		call X86.E: ('push ' X86.q ' [edx]');
+		call X86Objects.HeapCall: 'Heap.Free';
+		call X86Objects.Get: 'edx' array;
+		call X86Objects.Get: 'eax' moved;
+		call X86Objects.Put: (X86.q ' [edx]') 'eax';
+		call X86.E: ('mov eax, [ebp - ' (3 * s) ']');
+		call X86.E: ('mov [edx + ' X86.view_max '], eax');
+		call X86Objects.Leave;
+		call X86.Label: '.fits';
+		call X86.E: 'ret';
+	[end]
+}
