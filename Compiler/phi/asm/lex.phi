@@ -1,0 +1,499 @@
+# Text to tokens, one at a time. `t` is the text, which ends with a zero, and `p` is where in it.
+# Next reads one token and leaves p after it. A line's end, a comment and the text's end are all
+# END, and p stays on them.
+
+use asm.report;
+
+phi.AsmLex:Library
+{
+	bln in_brackets: false;          # reading [bits 32] or the like: the ] ends it
+	int expansions: 0;               # how many macros have been called, for the names of their own labels
+	const int END: 0;
+	const int NAME: 1;
+	const int NUMBER: 2;
+	const int FLOAT: 3;
+	const int TEXT: 4;               # in quotes: `words` and tok_len are what's inside them
+	const int HERE: 5;               # $
+	const int BASE: 6;               # $$
+	# (any other token is its character's number, or one of these)
+	const int SHIFT_LEFT: 256;       # <<
+	const int SHIFT_RIGHT: 257;      # >>
+	const int NOT_EQUAL: 258;        # != <>
+	const int AT_MOST: 259;          # <=
+	const int AT_LEAST: 260;         # >=
+	const int BOTH: 261;             # &&
+	const int EITHER: 262;           # ||
+	const int ONE_ONLY: 263;         # ^^
+	const int SIGNED_DIVIDE: 264;    # //
+	const int SIGNED_REST: 265;      # %%
+
+	# what a character can be
+	const int STARTS: 1;             # the first of a name
+	const int GOES_ON: 2;            # a later one
+	const int DIGIT: 4;
+	const int BLANK: 8;
+
+	u8 kinds[256];
+
+	ptr<u8> t: 0;
+	int p: 0;
+	int line: 0;                     # the line in the file, for messages
+
+	int tok: 0;
+	int tok_start: 0;
+	int tok_len: 0;
+	u32 tok_hash: 0;                 # a name's
+	bln tok_capitals: false;         # and whether it has any
+	i64 tok_number: 0;
+	ptr<u8> words: 0;                # a TEXT's bytes, with what \ stands for in their place in ` `
+	u8 plain[];                      # where those are when they aren't the text's own
+
+	[Start]
+		if kinds:97 is not 0 return;              # (a letter's: it's been done)
+		while int c: 0; c < 256; c++;
+			int k: 0;
+			if (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c is '_' or c is '.' or c is '?' or c is '@' or c >= 128
+				k is STARTS | GOES_ON;
+			;;
+			if c >= '0' and c <= '9'
+				k is GOES_ON | DIGIT;
+			;;
+			if c is '#' or c is '$' or c is '~'
+				k is GOES_ON;
+			;;
+			if c is ' ' or c is '\t' or c is '\r'
+				k is BLANK;
+			;;
+			kinds:c is k as u8;
+		;;
+	[end]
+
+	[Next]
+		ptr<u8> s: t;
+		int i: p;
+		u32 c: s:i;
+		while c is 32 or c is 9 or c is 13
+			i++;
+			c is s:i;
+		;;
+		tok_start is i;
+		if (kinds:c & STARTS) is not 0
+			call Name: i;
+			return;
+		;;
+		if (kinds:c & DIGIT) is not 0
+			call Number: i;
+			return;
+		;;
+		if c is '\n' or c is 0 or c is ';' or (c is ']' and in_brackets)
+			tok is END;
+			p is i;
+			return;
+		;;
+		u32 d: s:(i + 1);
+		if c is '$'
+			if d is '$'
+				tok is BASE;
+				p is i + 2;
+				return;
+			;;
+			if (kinds:d & STARTS) is not 0          # $name: a name, even if it's a word of the language's
+				tok_start is i + 1;
+				call Name: i + 1;
+				escaped is true;
+				return;
+			;;
+			if (kinds:d & DIGIT) is not 0           # $0FF: hexadecimal
+				call Hexadecimal: i + 1;
+				return;
+			;;
+			tok is HERE;
+			p is i + 1;
+			return;
+		;;
+		if c is '\'' or c is '"' or c is '`'
+			call Quoted: i;
+			return;
+		;;
+		int two: 0;
+		when c
+			is '<'
+				if d is '<'
+					two is SHIFT_LEFT;
+				;;
+				elif d is '='
+					two is AT_MOST;
+				;;
+				elif d is '>'
+					two is NOT_EQUAL;
+				;;
+			;;
+			is '>'
+				if d is '>'
+					two is SHIFT_RIGHT;
+				;;
+				elif d is '='
+					two is AT_LEAST;
+				;;
+			;;
+			is '!'
+				if d is '='
+					two is NOT_EQUAL;
+				;;
+			;;
+			is '='
+				if d is '='
+					two is '=';
+				;;
+			;;
+			is '&'
+				if d is '&'
+					two is BOTH;
+				;;
+			;;
+			is '|'
+				if d is '|'
+					two is EITHER;
+				;;
+			;;
+			is '^'
+				if d is '^'
+					two is ONE_ONLY;
+				;;
+			;;
+			is '/'
+				if d is '/'
+					two is SIGNED_DIVIDE;
+				;;
+			;;
+			is '%'
+				if d is '%'
+					two is SIGNED_REST;
+				;;
+			;;
+		;;
+		if two is not 0
+			tok is two;
+			p is i + 2;
+			return;
+		;;
+		tok is c as int;
+		p is i + 1;
+	[end]
+
+	bln escaped: false;              # the name was written $name
+
+	[Name: int start: 0;]
+		ptr<u8> s: t;
+		int i: start;
+		u32 c: s:i;
+		u32 h: 2166136261;
+		bln capitals: false;
+		while (kinds:c & GOES_ON) is not 0
+			h is (h ^ c) * 16777619;
+			if c >= 'A' and c <= 'Z'
+				capitals is true;
+			;;
+			i++;
+			c is s:i;
+		;;
+		tok is NAME;
+		tok_len is i - start;
+		tok_hash is h;
+		tok_capitals is capitals;
+		escaped is false;
+		p is i;
+	[end]
+
+	# the same sum over any text
+	[Hash: ptr<u8> name: 0; int length: 0; : u32]
+		u32 h: 2166136261;
+		while int i: 0; i < length; i++;
+			h is (h ^ name:i) * 16777619;
+		;;
+	[end: h]
+
+	# a digit's worth in any base up to 16, or 99
+	[Digit: u32 c: 0;]
+		if c >= '0' and c <= '9' return (c - '0') as int;
+		u32 low: c | 32;
+		if low >= 'a' and low <= 'f' return (low - 'a') as int + 10;
+	[end: 99]
+
+	[Hexadecimal: int start: 0;]
+		int i: start;
+		u64 n: 0;
+		while (kinds:(t:i) & GOES_ON) is not 0
+			if t:i is not '_'
+				int d: (Digit: t:i);
+				if d > 15
+					call AsmReport.Error: line 'that isn\'t a number';
+					break;
+				;;
+				n is (n << 4) | (d as u64);
+			;;
+			i++;
+		;;
+		tok is NUMBER;
+		tok_number is n as i64;
+		p is i;
+	[end]
+
+	# 1e5, a number with a point though none is written: digits, an e, digits
+	[Exponent: int start: 0; int stop: 0;]
+		int i: start;
+		while i < stop and ((kinds:(t:i) & DIGIT) is not 0 or t:i is '_')
+			i++;
+		;;
+		if i >= stop or (t:i | 32) is not 'e' return false;
+		i++;
+		while i < stop
+			if (kinds:(t:i) & DIGIT) is 0 return false;
+			i++;
+		;;
+	[end: true]
+
+	# 12, 0x1F, 1Fh, 1010b, 0b1010, 17o, 1_000, and 1.5e3 or 1e5 (which is kept as text: a FLOAT)
+	[Number: int start: 0;]
+		ptr<u8> s: t;
+		int i: start;
+		u32 c: s:i;
+		# the common one, a short number in tens
+		int small: 0;
+		while c >= '0' and c <= '9' and i - start < 9
+			small is small * 10 + ((c - '0') as int);
+			i++;
+			c is s:i;
+		;;
+		if (kinds:c & GOES_ON) is 0
+			tok is NUMBER;
+			tok_number is small;
+			p is i;
+			return;
+		;;
+		while (kinds:(s:i) & GOES_ON) is not 0 and s:i is not '.'
+			i++;
+		;;
+		int stop: i;
+		int base: 10;
+		int first: start;
+		u32 second: (s:(start + 1) | 32) as u32;
+		u32 last: (s:(stop - 1) | 32) as u32;
+		if s:start is '0' and (second is 'x' or second is 'h') and stop - start > 2
+			base is 16;
+			first is start + 2;
+		;;
+		elif last is 'h' or last is 'x'
+			base is 16;
+			stop--;
+		;;
+		elif s:i is '.' or (Exponent: start stop)
+			call Float: start;
+			return;
+		;;
+		elif s:start is '0' and (second is 'b' or second is 'y') and stop - start > 2
+			base is 2;
+			first is start + 2;
+		;;
+		elif s:start is '0' and (second is 'o' or second is 'q') and stop - start > 2
+			base is 8;
+			first is start + 2;
+		;;
+		elif s:start is '0' and (second is 'd' or second is 't') and stop - start > 2
+			first is start + 2;
+		;;
+		elif last is 'b' or last is 'y'
+			base is 2;
+			stop--;
+		;;
+		elif last is 'o' or last is 'q'
+			base is 8;
+			stop--;
+		;;
+		elif last is 'd' or last is 't'
+			stop--;
+		;;
+		u64 n: 0;
+		while int k: first; k < stop; k++;
+			if s:k is '_'
+				continue;
+			;;
+			int d: (Digit: s:k);
+			if d >= base
+				str bad: '';
+				while int m: start; m < i; m++;
+					bad++ s:m as chr;
+				;;
+				call AsmReport.Error: line ('\'' bad '\' isn\'t a number');
+				break;
+			;;
+			n is n * (base as u64) + (d as u64);
+		;;
+		tok is NUMBER;
+		tok_number is n as i64;
+		p is i;
+	[end]
+
+	[Float: int start: 0;]
+		int i: start;
+		while (kinds:(t:i) & DIGIT) is not 0 or t:i is '.' or t:i is '_'
+			i++;
+		;;
+		if t:i is 'e' or t:i is 'E'
+			i++;
+			if t:i is '+' or t:i is '-'
+				i++;
+			;;
+			while (kinds:(t:i) & DIGIT) is not 0
+				i++;
+			;;
+		;;
+		tok is FLOAT;
+		tok_start is start;
+		tok_len is i - start;
+		p is i;
+	[end]
+
+	# a character past 127, as UTF-8
+	[Character: u32 c: 0;]
+		if c < 0x80
+			plain++ c as u8;
+			return;
+		;;
+		if c < 0x800
+			plain++ (0xC0 | (c >> 6)) as u8;
+		;;
+		elif c < 0x10000
+			plain++ (0xE0 | (c >> 12)) as u8;
+			plain++ (0x80 | ((c >> 6) & 63)) as u8;
+		;;
+		else
+			plain++ (0xF0 | ((c >> 18) & 7)) as u8;
+			plain++ (0x80 | ((c >> 12) & 63)) as u8;
+			plain++ (0x80 | ((c >> 6) & 63)) as u8;
+		;;
+		plain++ (0x80 | (c & 63)) as u8;
+	[end]
+
+	# the text in ` ` from i up to stop, into `plain`, with a zero after it
+	[Escapes: int from: 0; int stop: 0;]
+		plain.len is 0;
+		int i: from;
+		str stands: 'abtnvfr';                   # \a is 7, and so on up to \r, 13
+		while i < stop
+			int c: t:i;
+			i++;
+			if c is not '\\' or i >= stop
+				plain++ c as u8;
+				continue;
+			;;
+			c is t:i;
+			i++;
+			int most: 0;                         # how many hexadecimal digits follow
+			if c is 'x'
+				most is 2;
+			;;
+			elif c is 'u'
+				most is 4;
+			;;
+			elif c is 'U'
+				most is 8;
+			;;
+			if most > 0
+				u32 number: 0;
+				int digits: 0;
+				while digits < most and i < stop and (Digit: t:i) < 16
+					number is (number << 4) | (Digit: t:i) as u32;
+					i++;
+					digits++;
+				;;
+				if digits is 0
+					plain++ c as u8;
+				;;
+				elif c is 'x'
+					plain++ number as u8;
+				;;
+				else
+					call Character: number;
+				;;
+				continue;
+			;;
+			if c >= '0' and c <= '7'
+				int octal: c - '0';
+				int more: 0;
+				while more < 2 and i < stop and t:i >= '0' and t:i <= '7'
+					octal is octal * 8 + t:i - '0';
+					i++;
+					more++;
+				;;
+				plain++ (octal & 255) as u8;
+				continue;
+			;;
+			if c is 'e'
+				plain++ 27;
+				continue;
+			;;
+			while int k: 0; k < 7; k++;
+				if stands:k is c
+					c is 7 + k;
+					break;
+				;;
+			;;
+			plain++ c as u8;
+		;;
+		plain++ 0;
+	[end]
+
+	[Quoted: int start: 0;]
+		ptr<u8> s: t;
+		u8 q: s:start;
+		int i: start + 1;
+		while s:i is not q and s:i is not '\n' and s:i is not 0
+			if q is '`' and s:i is '\\' and s:(i + 1) is not '\n' and s:(i + 1) is not 0
+				i++;
+			;;
+			i++;
+		;;
+		tok is TEXT;
+		tok_start is start + 1;
+		tok_len is i - start - 1;
+		words is s + tok_start;
+		if q is '`'
+			call Escapes: tok_start i;
+			words is addr plain:0;
+			tok_len is plain.len - 1;
+		;;
+		if s:i is not q
+			call AsmReport.Error: line 'text in quotes that isn\'t closed on its line';
+			p is i;
+			return;
+		;;
+		p is i + 1;
+	[end]
+
+	# on to the line's end (whatever is left of it), and past it: false at the text's end
+	[EndLine]
+		ptr<u8> s: t;
+		int i: p;
+		while s:i is not '\n' and s:i is not 0
+			i++;
+		;;
+		if s:i is 0
+			p is i;
+			return false;
+		;;
+		p is i + 1;
+	[end: true]
+
+	# the token as text, for a message
+	[Word: str target;]
+		target is '';
+		if tok is END
+			target is 'the end of the line';
+			return;
+		;;
+		while int i: tok_start; i < p and i < tok_start + 60; i++;
+			target++ t:i as chr;
+		;;
+	[end]
+}

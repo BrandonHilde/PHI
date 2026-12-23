@@ -1,4 +1,4 @@
-# What the language server needs of Windows that the library has no call for.
+# What phi needs of Windows that the library has no call for.
 use user.utf8;
 use 'kernel32.dll' as Kernel32;
 
@@ -14,7 +14,37 @@ phi.OwnSystem:Windows
 		call Utf8.Widen: path addr wide 1024;
 		call Kernel32.SetFileAttributesW: addr wide 1;
 	[end]
+
+	# a file to write to anywhere in it (new_, or as it is); -1 if it can't be
+	[Open: ptr<u8> path: ''; bln new_: true; : ptr<u8>]
+		u16 wide[1024];
+		call Utf8.Widen: path addr wide 1024;
+		u32 how: 4;                                   # OPEN_ALWAYS
+		if new_
+			how is 2;                                   # CREATE_ALWAYS
+		;;
+	[end: (Kernel32.CreateFileW: addr wide 0x40000000 1 0 how 0x80 0)]
+
+	[WriteAt: ptr<u8> file: 0; i64 place: 0; ptr<u8> bytes: 0; int count: 0; : bln]
+		int high: (place >> 32) as int;
+		u32 low: place as u32;
+		if (Kernel32.SetFilePointer: file low as int addr high 0) is not low return false;
+		int done: 0;
+		while done < count
+			u32 n: 0;
+			if (Kernel32.WriteFile: file (bytes + done) (count - done) as u32 addr n 0) is 0 or n is 0 return false;
+			done is done + (n as int);
+		;;
+	[end: true]
+
+	[Close: ptr<u8> file: 0;]
+		call Kernel32.CloseHandle: file;
+	[end]
 }
 
 Kernel32.GetStdHandle: int which: ptr<u8>;
 Kernel32.SetFileAttributesW: ptr<u16> path u32 attributes;
+Kernel32.CreateFileW: ptr<u16> path  u32 access  u32 share  ptr<u8> security  u32 how  u32 flags  ptr<u8> template: ptr<u8>;
+Kernel32.SetFilePointer: ptr<u8> file  int distance  ptr<int> high  u32 from: u32;
+Kernel32.WriteFile: ptr<u8> file  ptr<u8> data  u32 count  ptr<u32> written  ptr<u8> overlapped;
+Kernel32.CloseHandle: ptr<u8> handle;

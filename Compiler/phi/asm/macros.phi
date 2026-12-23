@@ -1,0 +1,939 @@
+# The lines that start with %, and the text they make. Next puts AsmLex at the start of the next
+# line there is to assemble, wherever it comes from: the file, a macro's body, or a %rep's.
+
+use asm.lex;
+use asm.values;
+
+# text being read: the file, or what a macro or a %rep makes, on top of what it was called from
+struct.AsmInput
+{
+	ptr<u8> text;
+	int pos;
+	int stop;
+	int line;                # the line in the file, for a macro where it was called
+	int again;               # a %rep's times left
+	int start;
+	bln file;                # its lines are counted
+	int nested;              # how many %if were open when it began
+}
+
+struct.AsmMacro
+{
+	ptr<u8> name;
+	int len;
+	u32 hash;
+	int least;               # how many parameters it takes
+	int most;
+	ptr<u8> text;            # its body
+	int first;
+	int stop;
+	bln plain;               # nothing in it to fill in
+	bln gone;                # %unmacro
+	bln rest;                # 1-2+: the last parameter takes all that's left, commas and all
+	int stands;              # where its first default is in AsmMacros.stand_text, and how many it has
+	int stand_count;
+}
+
+struct.AsmDefine
+{
+	ptr<u8> name;
+	int len;
+	u32 hash;
+	ptr<u8> value;
+	int value_len;
+}
+
+phi.AsmMacros:Library
+{
+	const int ON: 0;         # what a %if is doing
+	const int WAITING: 1;    # not this part: a later %elif or %else can be
+	const int OVER: 2;       # not this, nor any later one
+
+	AsmInput inputs[];
+	AsmMacro macros[];
+	AsmDefine defines[];
+	u8 states[];             # each open %if's
+	bln any: false;          # there are macros
+	bln letters[256];        # what macros' names start with
+
+	new AsmText made[];      # text made here, which has to stay where it is (labels are named in it)
+
+	[Start]
+		inputs.len is 0;
+		macros.len is 0;
+		defines.len is 0;
+		states.len is 0;
+		any is false;
+		made.len is 0;
+		stand_text.len is 0;
+		stand_len.len is 0;
+		AsmLex.expansions is 0;
+		while int i: 0; i < 256; i++;
+			letters:i is false;
+		;;
+	[end]
+
+	# -d NAME=VALUE
+	[Given: ptr<u8> name: 0; int length: 0; ptr<u8> value: 0; int value_len: 0;]
+		call SetDefine: name length (AsmLex.Hash: name length) value value_len;
+	[end]
+
+	[Read: ptr<u8> text: 0; int length: 0;]
+		inputs++;
+		ptr<AsmInput> n: addr inputs:(inputs.len - 1);
+		n.text is text;
+		n.stop is length;
+		n.file is true;
+		AsmLex.t is text;
+		AsmLex.p is 0;
+		AsmLex.line is 0;
+	[end]
+
+	[Keep: u8 from[]; : ptr<u8>]
+		made++;
+		int last: made.len - 1;
+		made:last.bytes is from;
+		made:last.bytes++ 0;
+	[end: addr made:last.bytes:0]
+
+	[Problem: str what;]
+		call AsmReport.Error: AsmLex.line what;
+	[end]
+
+	# ---------------------------------------------------------------- the next line
+
+	bln on_line: false;              # AsmLex is somewhere on a line, and not at the start of one
+
+	[Next]
+		while true
+			if inputs.len is 0 return false;
+			if on_line
+				call FromFile;
+				bln more: (AsmLex.EndLine);
+				on_line is false;
+			;;
+			ptr<AsmInput> top: addr inputs:(inputs.len - 1);
+			ptr<u8> s: AsmLex.t;
+			int p: AsmLex.p;
+			if p >= top.stop
+				call Ended;
+				continue;
+			;;
+			if top.file
+				AsmLex.line is AsmLex.line + 1;
+			;;
+			while s:p is ' ' or s:p is '\t' or s:p is '\r'
+				p++;
+			;;
+			int c: s:p;
+			if c is '\n'
+				AsmLex.p is p + 1;
+				continue;
+			;;
+			if c is ';' or c is 0
+				AsmLex.p is p;
+				on_line is true;
+				if c is 0
+					AsmLex.p is top.stop;
+				;;
+				continue;
+			;;
+			if c is '%'
+				AsmLex.p is p;
+				on_line is true;
+				call Command;
+				continue;
+			;;
+			if states.len > 0 and states:(states.len - 1) is not ON
+				AsmLex.p is p;
+				on_line is true;
+				continue;
+			;;
+			AsmLex.p is p;
+			on_line is true;
+			if defines.len > 0
+				call Replace;
+			;;
+			return true;
+		;;
+	[end: false]
+
+	# the text on top is used up: once more, or back to what it was called from
+	[Ended]
+		ptr<AsmInput> top: addr inputs:(inputs.len - 1);
+		if top.again > 0
+			top.again is top.again - 1;
+			AsmLex.p is top.start;
+			return;
+		;;
+		if states.len > top.nested
+			call Problem: 'a %if has no %endif';
+			states.len is top.nested;
+		;;
+		inputs.len--;
+		if inputs.len is 0 return;
+		ptr<AsmInput> under: addr inputs:(inputs.len - 1);
+		AsmLex.t is under.text;
+		AsmLex.p is under.pos;
+		AsmLex.line is under.line;
+	[end]
+
+	# read this text next, and then go on from the line after this one
+	[Push: ptr<u8> text: 0; int start: 0; int stop: 0; int again: 0;]
+		if inputs.len > 200
+			call Problem: 'macros called from inside each other more than 200 deep';
+			return;
+		;;
+		bln more: (AsmLex.EndLine);
+		on_line is false;
+		ptr<AsmInput> under: addr inputs:(inputs.len - 1);
+		under.pos is AsmLex.p;
+		under.line is AsmLex.line;
+		if start >= stop return;
+		inputs++;
+		ptr<AsmInput> n: addr inputs:(inputs.len - 1);
+		n.text is text;
+		n.start is start;
+		n.stop is stop;
+		n.again is again;
+		n.nested is states.len;
+		AsmLex.t is text;
+		AsmLex.p is start;
+	[end]
+
+	# ---------------------------------------------------------------- % lines
+
+	[Skip]
+		while (AsmLex.kinds:(AsmLex.t:(AsmLex.p)) & AsmLex.BLANK) is not 0
+			AsmLex.p++;
+		;;
+	[end]
+
+	[Off]
+	[end: states.len > 0 and states:(states.len - 1) is not ON]
+
+	[Command]
+		AsmLex.p++;
+		str word: '';
+		while true
+			chr c: AsmLex.t:(AsmLex.p) as chr;
+			if (AsmLex.kinds:(c as int) & AsmLex.STARTS) is 0 or c is '.' break;
+			word++ c;
+			AsmLex.p++;
+		;;
+		if word is 'if' or word is 'ifdef' or word is 'ifndef' or word is 'ifmacro' or word is 'ifnmacro'
+			if (Off)
+				states++ OVER;
+				return;
+			;;
+			bln yes: (Asked: word);
+			if yes
+				states++ ON;
+			;;
+			else
+				states++ WAITING;
+			;;
+			return;
+		;;
+		if word is 'elif' or word is 'elifdef' or word is 'elifndef' or word is 'else' or word is 'endif'
+			int least: inputs:(inputs.len - 1).nested;
+			if states.len <= least
+				call Problem: ('a %' word ' with no %if');
+				return;
+			;;
+			int top: states.len - 1;
+			if word is 'endif'
+				states.len--;
+				return;
+			;;
+			if states:top is ON or states:top is OVER
+				states:top is OVER;
+				return;
+			;;
+			if word is 'else'
+				states:top is ON;
+				return;
+			;;
+			states:top is ON;                    # (so that its condition is read)
+			str asks: '';
+			while int i: 2; i < word.len; i++;
+				asks++ word:i;
+			;;
+			if not (Asked: asks)
+				states:top is WAITING;
+			;;
+			return;
+		;;
+		if (Off)
+			return;
+		;;
+		when word
+			is 'macro'
+				call Macro;
+			;;
+			is 'unmacro'
+				call Unmacro;
+			;;
+			is 'rep'
+				call Repeat;
+			;;
+			is 'define' 'xdefine'
+				call Define: false;
+			;;
+			is 'assign'
+				call Define: true;
+			;;
+			is 'defstr'
+				call Quote;
+			;;
+			is 'undef'
+				call Skip;
+				call AsmLex.Next;
+				if AsmLex.tok is AsmLex.NAME
+					int d: (FindDefine: AsmLex.t + AsmLex.tok_start AsmLex.tok_len AsmLex.tok_hash);
+					if d >= 0
+						defines:d.len is 0;
+					;;
+				;;
+			;;
+			else
+				call Problem: ('%' word ' isn\'t something this assembler knows');
+			;;
+		;;
+	[end]
+
+	# is the %if's condition true?
+	[Asked: str word;]
+		if word is 'if'
+			call Replace;
+			call AsmLex.Next;
+			AsmValue v;
+			call AsmValues.Clear: v;
+			call AsmValues.Read: v;
+			if not (AsmValues.Known: v)
+				call Problem: 'a %if\'s condition has to be a number that\'s known by now';
+				return false;
+			;;
+			if AsmLex.tok is not AsmLex.END
+				call Problem: 'a %if\'s condition has something after it';
+			;;
+			return v.c is not 0;
+		;;
+		call AsmLex.Next;
+		if AsmLex.tok is not AsmLex.NAME
+			call Problem: ('%' word ' takes a name');
+			return false;
+		;;
+		if word is 'ifdef' or word is 'ifndef'
+			bln there: (FindDefine: AsmLex.t + AsmLex.tok_start AsmLex.tok_len AsmLex.tok_hash) >= 0;
+			return there is (word is 'ifdef');
+		;;
+		ptr<u8> name: AsmLex.t + AsmLex.tok_start;
+		int length: AsmLex.tok_len;
+		u32 hash: AsmLex.tok_hash;
+		call Counts;
+		bln found: false;
+		while int m: 0; m < macros.len; m++;
+			if not macros:m.gone and macros:m.hash is hash and (Same: macros:m.name macros:m.len name length)
+				if macros:m.least <= most and macros:m.most >= least
+					found is true;
+				;;
+			;;
+		;;
+	[end: found is (word is 'ifmacro')]
+
+	int least: 0;                    # how many parameters: what Counts read
+	int most: 0;
+	bln rest: false;
+
+	# 2, 1-4, 1-* or 1-2+ after a macro's name
+	[Counts]
+		rest is false;
+		least is 0;
+		most is 1000;
+		call AsmLex.Next;
+		if AsmLex.tok is not AsmLex.NUMBER return;
+		least is (AsmLex.tok_number & 0xFFFF) as int;
+		most is least;
+		if AsmLex.t:(AsmLex.p) is '-'
+			AsmLex.p++;
+			if AsmLex.t:(AsmLex.p) is '*'
+				most is 1000;
+				AsmLex.p++;
+				return;
+			;;
+			call AsmLex.Next;
+			if AsmLex.tok is AsmLex.NUMBER
+				most is (AsmLex.tok_number & 0xFFFF) as int;
+			;;
+		;;
+		if AsmLex.t:(AsmLex.p) is '+'
+			rest is true;
+			AsmLex.p++;
+		;;
+	[end]
+
+	[Same: ptr<u8> a: 0; int a_len: 0; ptr<u8> b: 0; int b_len: 0;]
+		if a_len is not b_len return false;
+		while int i: 0; i < a_len; i++;
+			if a:i is not b:i return false;
+		;;
+	[end: true]
+
+	# where the block that starts on the next line ends: the start of the line with its end on it.
+	# AsmLex is left on that line. -1 if it doesn't end.
+	[Block: str opens; str closes;]
+		int deep: 1;
+		ptr<AsmInput> top: addr inputs:(inputs.len - 1);
+		bln more: (AsmLex.EndLine);
+		on_line is false;
+		while AsmLex.p < top.stop
+			int start: AsmLex.p;
+			if top.file
+				AsmLex.line is AsmLex.line + 1;
+			;;
+			call Skip;
+			if AsmLex.t:(AsmLex.p) is '%'
+				if (WordIs: opens)
+					deep++;
+				;;
+				elif (WordIs: closes)
+					deep--;
+					if deep is 0
+						on_line is true;
+						return start;
+					;;
+				;;
+			;;
+			more is (AsmLex.EndLine);
+			if not more break;
+		;;
+		call Problem: ('there\'s no %' closes);
+	[end: -1]
+
+	[WordIs: str word;]
+		int at_word: AsmLex.p + 1;
+		int length: word.len;
+		while int i: 0; i < length; i++;
+			if AsmLex.t:(at_word + i) is not word:i as u8 return false;
+		;;
+	[end: (AsmLex.kinds:(AsmLex.t:(at_word + length)) & AsmLex.GOES_ON) is 0]
+
+	[Macro]
+		call AsmLex.Next;
+		if AsmLex.tok is not AsmLex.NAME
+			call Problem: 'a macro\'s name was expected';
+			return;
+		;;
+		macros++;
+		int m: macros.len - 1;
+		macros:m.name is AsmLex.t + AsmLex.tok_start;
+		macros:m.len is AsmLex.tok_len;
+		macros:m.hash is AsmLex.tok_hash;
+		letters:(AsmLex.t:(AsmLex.tok_start)) is true;
+		call Counts;
+		if most is 1000 and least is 0
+			most is 0;
+		;;
+		macros:m.least is least;
+		macros:m.most is most;
+		macros:m.rest is rest;
+		macros:m.stands is stand_text.len;
+		if AsmLex.t:(AsmLex.p) is '.'                    # .nolist
+			call AsmLex.Next;
+		;;
+		call Replace;                            # (a default is what its names stand for now)
+		call Split: AsmLex.t AsmLex.p (Rest: AsmLex.p);
+		while int g: 0; g < given_text.len; g++;
+			stand_text++ given_text:g;
+			stand_len++ given_len:g;
+		;;
+		macros:m.stand_count is given_text.len;
+		call FromFile;
+		macros:m.text is AsmLex.t;
+		bln more: (AsmLex.EndLine);
+		macros:m.first is AsmLex.p;
+		AsmLex.p--;                              # (Block goes past a line's end itself)
+		int stop: (Block: 'macro' 'endmacro');
+		if stop < 0
+			macros:m.gone is true;
+			return;
+		;;
+		macros:m.stop is stop;
+		bln plain: true;
+		while int i: macros:m.first; i < stop; i++;
+			if AsmLex.t:i is '%'
+				int c: AsmLex.t:(i + 1);
+				if (c >= '0' and c <= '9') or c is '%' or c is '{'
+					plain is false;
+				;;
+			;;
+		;;
+		macros:m.plain is plain;
+		any is true;
+	[end]
+
+	[Unmacro]
+		call AsmLex.Next;
+		if AsmLex.tok is not AsmLex.NAME return;
+		ptr<u8> name: AsmLex.t + AsmLex.tok_start;
+		int length: AsmLex.tok_len;
+		u32 hash: AsmLex.tok_hash;
+		call Counts;
+		while int m: 0; m < macros.len; m++;
+			if macros:m.hash is hash and (Same: macros:m.name macros:m.len name length) and macros:m.least is least and macros:m.most is most
+				macros:m.gone is true;
+			;;
+		;;
+	[end]
+
+	[Repeat]
+		call Replace;
+		call AsmLex.Next;
+		AsmValue v;
+		call AsmValues.Clear: v;
+		call AsmValues.Read: v;
+		if not (AsmValues.Known: v) or v.c < 0 or v.c > 1000000
+			call Problem: '%rep takes a number, up to a million';
+			v.c is 0;
+		;;
+		call FromFile;
+		bln more: (AsmLex.EndLine);
+		int first: AsmLex.p;
+		AsmLex.p--;
+		ptr<u8> text: AsmLex.t;
+		int stop: (Block: 'rep' 'endrep');
+		if stop < 0 or v.c is 0 return;
+		call Push: text first stop (v.c as int) - 1;
+	[end]
+
+	# ---------------------------------------------------------------- %define and its like
+
+	[FindDefine: ptr<u8> name: 0; int length: 0; u32 hash: 0;]
+		while int i: 0; i < defines.len; i++;
+			if defines:i.hash is hash and (Same: defines:i.name defines:i.len name length) return i;
+		;;
+	[end: -1]
+
+	[SetDefine: ptr<u8> name: 0; int length: 0; u32 hash: 0; ptr<u8> value: 0; int value_len: 0;]
+		int d: (FindDefine: name length hash);
+		if d < 0
+			defines++;
+			d is defines.len - 1;
+			defines:d.name is name;
+			defines:d.len is length;
+			defines:d.hash is hash;
+		;;
+		defines:d.value is value;
+		defines:d.value_len is value_len;
+	[end]
+
+	[Define: bln number: false;]
+		call AsmLex.Next;
+		if AsmLex.tok is not AsmLex.NAME
+			call Problem: 'a name was expected';
+			return;
+		;;
+		ptr<u8> name: AsmLex.t + AsmLex.tok_start;
+		int length: AsmLex.tok_len;
+		u32 hash: AsmLex.tok_hash;
+		if AsmLex.t:(AsmLex.p) is '('
+			call Problem: 'a %define that takes arguments isn\'t something this assembler knows';
+			return;
+		;;
+		if number
+			call Replace;
+			call AsmLex.Next;
+			AsmValue v;
+			call AsmValues.Clear: v;
+			call AsmValues.Read: v;
+			if not (AsmValues.Known: v)
+				call Problem: '%assign takes a number that\'s known by now';
+				return;
+			;;
+			call FromFile;
+			str digits: '';
+			digits is v.c;
+			u8 bytes[];
+			int count: digits.len;
+			while int i: 0; i < count; i++;
+				bytes++ digits:i as u8;
+			;;
+			ptr<u8> stays: (Keep: bytes);
+			call SetDefine: name length hash stays count;
+			return;
+		;;
+		call Skip;
+		int start: AsmLex.p;
+		call SetDefine: name length hash AsmLex.t + start (Rest: start) - start;
+	[end]
+
+	# where what's on the line ends, before a comment and the blanks in front of it
+	[Rest: int start: 0;]
+		ptr<u8> s: AsmLex.t;
+		int i: start;
+		int stop: start;
+		int inside: 0;
+		while s:i is not '\n' and s:i is not 0
+			int c: s:i;
+			if inside is not 0
+				if c is inside
+					inside is 0;
+				;;
+			;;
+			elif c is ';'
+				break;
+			;;
+			elif c is '\'' or c is '"' or c is '`'
+				inside is c;
+			;;
+			i++;
+			if (AsmLex.kinds:c & AsmLex.BLANK) is 0
+				stop is i;
+			;;
+		;;
+	[end: stop]
+
+	# %defstr NAME text: NAME is 'text'
+	[Quote]
+		call AsmLex.Next;
+		if AsmLex.tok is not AsmLex.NAME
+			call Problem: 'a name was expected';
+			return;
+		;;
+		ptr<u8> name: AsmLex.t + AsmLex.tok_start;
+		int length: AsmLex.tok_len;
+		u32 hash: AsmLex.tok_hash;
+		call Skip;
+		int start: AsmLex.p;
+		int stop: (Rest: start);
+		u8 bytes[];
+		bytes++ '\'';
+		while int i: start; i < stop; i++;
+			bytes++ AsmLex.t:i;
+		;;
+		bytes++ '\'';
+		ptr<u8> stays: (Keep: bytes);
+		call SetDefine: name length hash stays stop - start + 2;
+	[end]
+
+	ptr<u8> file_text: 0;            # where AsmLex was before Replace put a line of its own in its place
+	int file_p: 0;
+
+	# back to the text the line came from, if Replace made another
+	[FromFile]
+		if file_text is 0 return;
+		AsmLex.t is file_text;
+		AsmLex.p is file_p;
+		file_text is 0;
+	[end]
+
+	# The rest of the line with the names that are defined replaced. If there are any, AsmLex
+	# reads the line made, and goes on after the line in its own text.
+	[Replace]
+		file_text is 0;
+		if defines.len is 0 return;
+		ptr<u8> s: AsmLex.t;
+		int i: AsmLex.p;
+		bln found: false;
+		int inside: 0;
+		while s:i is not '\n' and s:i is not 0
+			int c: s:i;
+			if inside is not 0
+				if c is inside
+					inside is 0;
+				;;
+				i++;
+				continue;
+			;;
+			if c is ';' break;
+			if c is '\'' or c is '"' or c is '`'
+				inside is c;
+				i++;
+				continue;
+			;;
+			if (AsmLex.kinds:c & AsmLex.STARTS) is not 0
+				int start: i;
+				u32 h: 2166136261;
+				while (AsmLex.kinds:(s:i) & AsmLex.GOES_ON) is not 0
+					h is (h ^ s:i) * 16777619;
+					i++;
+				;;
+				if (FindDefine: s + start i - start h) >= 0
+					found is true;
+					break;
+				;;
+				continue;
+			;;
+			if (AsmLex.kinds:c & AsmLex.GOES_ON) is not 0
+				while (AsmLex.kinds:(s:i) & AsmLex.GOES_ON) is not 0
+					i++;
+				;;
+				continue;
+			;;
+			i++;
+		;;
+		if not found return;
+		replaced.len is 0;
+		int stop: AsmLex.p;
+		while s:stop is not '\n' and s:stop is not 0
+			replaced++ s:stop;
+			stop++;
+		;;
+		int rounds: 0;
+		while (ReplaceOnce)
+			rounds++;
+			if rounds > 100
+				call Problem: 'a %define that\'s made of itself';
+				break;
+			;;
+		;;
+		replaced++ '\n';
+		file_text is AsmLex.t;
+		file_p is stop;
+		AsmLex.t is (Keep: replaced);
+		AsmLex.p is 0;
+	[end]
+
+	u8 replaced[];                   # the line being made
+
+	[ReplaceOnce]
+		u8 from[];
+		from is replaced;
+		from++ 0;
+		u8 to[];
+		bln any_done: false;
+		int i: 0;
+		int inside: 0;
+		while from:i is not 0
+			int c: from:i;
+			if inside is not 0 or c is '\'' or c is '"' or c is '`'
+				if inside is 0
+					inside is c;
+				;;
+				elif c is inside
+					inside is 0;
+				;;
+				to++ c as u8;
+				i++;
+				continue;
+			;;
+			if (AsmLex.kinds:c & AsmLex.GOES_ON) is not 0
+				int start: i;
+				u32 h: 2166136261;
+				while (AsmLex.kinds:(from:i) & AsmLex.GOES_ON) is not 0
+					h is (h ^ from:i) * 16777619;
+					i++;
+				;;
+				int d: -1;
+				if (AsmLex.kinds:c & AsmLex.STARTS) is not 0
+					d is (FindDefine: addr from:start i - start h);
+				;;
+				if d >= 0
+					any_done is true;
+					while int k: 0; k < defines:d.value_len; k++;
+						to++ defines:d.value:k;
+					;;
+					continue;
+				;;
+				while int m: start; m < i; m++;
+					to++ from:m;
+				;;
+				continue;
+			;;
+			to++ c as u8;
+			i++;
+		;;
+		replaced is to;
+	[end: any_done]
+
+	# ---------------------------------------------------------------- a macro called
+
+	ptr<u8> given_text[];            # the parameters Split found
+	int given_len[];
+	int given_at[];                  # where each starts in the text, and where the last ends
+	int given_end: 0;
+	bln given_braces: false;         # one was in {}
+
+	ptr<u8> stand_text[];            # the defaults of every macro
+	int stand_len[];
+
+	# A macro's parameters, from i up to stop. As NASM has it: only quotes and {} keep a comma from
+	# ending one, {} around a whole one aren't part of it, and an empty one at the end isn't there.
+	[Split: ptr<u8> s: 0; int from: 0; int stop: 0;]
+		given_text.len is 0;
+		given_len.len is 0;
+		given_at.len is 0;
+		given_braces is false;
+		int i: from;
+		while i < stop and (AsmLex.kinds:(s:i) & AsmLex.BLANK) is not 0
+			i++;
+		;;
+		if i >= stop return;
+		int inside: 0;
+		int deep: 0;
+		int start: i;
+		while i <= stop
+			int c: ',';
+			if i < stop
+				c is s:i;
+			;;
+			else
+				inside is 0;
+				deep is 0;
+			;;
+			if inside is not 0
+				if c is inside
+					inside is 0;
+				;;
+			;;
+			elif c is '\'' or c is '"' or c is '`'
+				inside is c;
+			;;
+			elif c is '{'
+				deep++;
+			;;
+			elif c is '}'
+				deep--;
+			;;
+			elif c is ',' and deep is 0
+				int first: start;
+				int last: i;
+				while first < last and (AsmLex.kinds:(s:first) & AsmLex.BLANK) is not 0
+					first++;
+				;;
+				while last > first and (AsmLex.kinds:(s:(last - 1)) & AsmLex.BLANK) is not 0
+					last--;
+				;;
+				if i >= stop and first is last break;            # (an empty one at the end)
+				given_end is last;
+				if last - first >= 2 and s:first is '{' and s:(last - 1) is '}'
+					given_braces is true;
+					first++;
+					last--;
+				;;
+				given_text++ s + first;
+				given_len++ last - first;
+				given_at++ first;
+				start is i + 1;
+			;;
+			i++;
+		;;
+	[end]
+
+	# is there a macro with the name AsmLex is on?
+	[Known]
+		while int m: macros.len - 1; m >= 0; m--;
+			if macros:m.hash is AsmLex.tok_hash and not macros:m.gone and (Same: macros:m.name macros:m.len AsmLex.t + AsmLex.tok_start AsmLex.tok_len) return true;
+		;;
+	[end: false]
+
+	# is AsmLex's NAME token a macro? Then what it makes is read next, and the line's done.
+	[Called]
+		if not letters:(AsmLex.t:(AsmLex.tok_start)) return false;
+		ptr<u8> name: AsmLex.t + AsmLex.tok_start;
+		int length: AsmLex.tok_len;
+		u32 hash: AsmLex.tok_hash;
+		int found: -1;
+		while int m: macros.len - 1; m >= 0; m--;
+			if macros:m.hash is hash and not macros:m.gone and (Same: macros:m.name macros:m.len name length)
+				found is m;
+				break;
+			;;
+		;;
+		if found < 0 return false;
+
+		call Split: AsmLex.t AsmLex.p (Rest: AsmLex.p);
+
+		# of those with the name, the one that takes this many
+		int takes_it: -1;
+		while int k: macros.len - 1; k >= 0; k--;
+			if macros:k.hash is hash and not macros:k.gone and (Same: macros:k.name macros:k.len name length) and given_text.len >= macros:k.least and (given_text.len <= macros:k.most or macros:k.rest)
+				takes_it is k;
+				break;
+			;;
+		;;
+		if takes_it < 0
+			str called: '';
+			while int q: 0; q < length; q++;
+				called++ name:q as chr;
+			;;
+			call Problem: ('the macro ' called ' doesn\'t take ' given_text.len ' parameters');
+			return true;
+		;;
+		ptr<AsmMacro> macro: addr macros:takes_it;
+		int unique: AsmLex.expansions;
+		AsmLex.expansions++;
+		if macro.plain
+			call FromFile;
+			call Push: macro.text macro.first macro.stop 0;
+			return true;
+		;;
+		if given_text.len > macro.most           # the last one takes them all
+			int final: macro.most - 1;
+			if final < 0 or given_braces
+				call Problem: 'more parameters after one in braces, for a macro whose last takes the rest';
+				return true;
+			;;
+			given_len:final is given_end - given_at:final;
+			given_text.len is macro.most;
+		;;
+		while given_text.len < macro.least + macro.stand_count and given_text.len < macro.most
+			int stand: macro.stands + given_text.len - macro.least;
+			given_text++ stand_text:stand;
+			given_len++ stand_len:stand;
+		;;
+		u8 made_text[];
+		int b: macro.first;
+		while b < macro.stop
+			int c: macro.text:b;
+			int d: macro.text:(b + 1);
+			if c is not '%' or not ((d >= '0' and d <= '9') or d is '%' or d is '{')
+				made_text++ c as u8;
+				b++;
+				continue;
+			;;
+			b++;
+			if d is '%'                              # %%name: a label of this one call's
+				str own: '';
+				own is '..@' unique '.';
+				int letters_in: own.len;
+				while int o: 0; o < letters_in; o++;
+					made_text++ own:o as u8;
+				;;
+				b++;
+				continue;
+			;;
+			bln braces: d is '{';
+			if braces
+				b++;
+			;;
+			int which: 0;
+			while macro.text:b >= '0' and macro.text:b <= '9'
+				which is which * 10 + macro.text:b - '0';
+				b++;
+			;;
+			if braces and macro.text:b is '}'
+				b++;
+			;;
+			if which is 0
+				str number: '';
+				number is given_text.len;
+				int digits: number.len;
+				while int g: 0; g < digits; g++;
+					made_text++ number:g as u8;
+				;;
+			;;
+			elif which <= given_text.len
+				ptr<u8> value: given_text:(which - 1);
+				while int h: 0; h < given_len:(which - 1); h++;
+					made_text++ value:h;
+				;;
+			;;
+		;;
+		int total: made_text.len;
+		ptr<u8> stays: (Keep: made_text);
+		call FromFile;
+		call Push: stays 0 total 0;
+	[end: true]
+}

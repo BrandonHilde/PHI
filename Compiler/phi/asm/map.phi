@@ -1,0 +1,116 @@
+# [map symbols NAME]: a list of the labels and their addresses, for a debugger's information, in the
+# columns NASM's has.
+
+use asm.code;
+
+phi.AsmMap:Library
+{
+	u8 made[];
+
+	[Say: str text;]
+		int length: text.len;
+		while int i: 0; i < length; i++;
+			made++ text:i as u8;
+		;;
+	[end]
+
+	[Name: ptr<u8> name: 0; int length: 0;]
+		while int i: 0; i < length; i++;
+			made++ name:i;
+		;;
+	[end]
+
+	[Heading: str before; ptr<u8> name: 0; int length: 0;]
+		int start: made.len;
+		call Say: before;
+		call Name: name length;
+		made++ ' ';
+		while made.len < start + 79
+			made++ '-';
+		;;
+		call Say: '\n\n';
+	[end]
+
+	# a number in hex: at least `least` digits, to the right of `width` columns
+	[Hex: i64 number: 0; int least: 0; int width: 0;]
+		int digits: 1;
+		while digits < 16 and ((number as u64) >> (digits * 4)) is not 0
+			digits++;
+		;;
+		if digits < least
+			digits is least;
+		;;
+		while int i: digits; i < width; i++;
+			made++ ' ';
+		;;
+		while int d: digits - 1; d >= 0; d--;
+			int n: ((number >> (d * 4)) & 15) as int;
+			if n < 10
+				made++ ('0' + n) as u8;
+			;;
+			else
+				made++ ('A' + n - 10) as u8;
+			;;
+		;;
+	[end]
+
+	[Write: ptr<u8> input: 0; int input_len: 0; ptr<u8> result: 0; int result_len: 0;]
+		made.len is 0;
+		call Say: '\n- NASM Map file ---------------------------------------------------------------\n\nSource file:  ';
+		call Name: input input_len;
+		call Say: '\nOutput file:  ';
+		call Name: result result_len;
+		call Say: '\n\n-- Symbols --------------------------------------------------------------------\n\n';
+		AsmValues.with_addresses is false;
+		bln any: false;
+		while each s in AsmValues.defined
+			if AsmValues.symbols:s.kind is AsmValues.EQU and (AsmValues.Known: AsmValues.kept:(AsmValues.symbols:s.value))
+				if not any
+					any is true;
+					str none: 'No Section';
+					call Heading: '---- ' none none.len;
+					call Say: 'Value     Name\n';
+				;;
+				call Hex: AsmValues.kept:(AsmValues.symbols:s.value).c 8 0;
+				call Say: '  ';
+				call Name: AsmValues.symbols:s.name AsmValues.symbols:s.len;
+				call Say: '\n';
+			;;
+		;;
+		if any
+			call Say: '\n';
+		;;
+		while int o: 0; o < AsmFlat.order.len; o++;
+			call Labels: AsmFlat.order:o;
+		;;
+	[end]
+
+	[Labels: int section: 0;]
+		bln any: false;
+		ptr<AsmSection> n: addr AsmCode.sections:section;
+		while each s in AsmValues.defined
+			ptr<AsmSymbol> y: addr AsmValues.symbols:s;
+			AsmValue v;
+			call AsmValues.Clear: v;
+			if y.kind is AsmValues.LABEL and y.section is not section
+				continue;
+			;;
+			v.plus is s;
+			call AsmValues.Work: v;
+			if AsmValues.place is not section
+				continue;
+			;;
+			if not any
+				any is true;
+				call Say: '\n';
+				call Heading: '---- Section ' n.name n.len;
+				call Say: 'Real              Virtual           Name\n';
+			;;
+			call Hex: n.address + AsmValues.c 1 16;
+			call Hex: n.address + AsmValues.c 1 18;
+			call Say: '  ';
+			call Name: y.name y.len;
+			call Say: '\n';
+		;;
+	[end]
+}

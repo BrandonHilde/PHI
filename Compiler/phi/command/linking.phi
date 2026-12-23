@@ -34,19 +34,19 @@ phi.Linking:Library
 	str why: '';                    # what's wrong
 	bln files: false;               # one of them may be a file: the program looks for those beside itself
 
-	# The object file of assembly (whose file is what an error calls it), in AsmObject.bytes. False: why says what's wrong.
+	# The object file of assembly (whose file is what an error calls it), in ArmObject.bytes. False: why says what's wrong.
 	[Object: Buffer assembly; ptr<u8> file: ''; : bln]
 		why is '';
-		bln good: (AsmLines.Assemble: (assembly.Text) file);
+		bln good: (ArmLines.Assemble: (assembly.Text) file);
 		if good
-			good is (AsmObject.Make: MACOS_11);
+			good is (ArmObject.Make: MACOS_11);
 		;;
 		if not good
-			why is (Strings.TrimEnd: (AsmLines.errors.Text));
+			why is (Strings.TrimEnd: (ArmLines.errors.Text));
 		;;
 	[end: good]
 
-	# The program, from AsmObject's object file and those of the compiled libraries it uses, written to executable. False: why
+	# The program, from ArmObject's object file and those of the compiled libraries it uses, written to executable. False: why
 	# says what's wrong.
 	[Program: ref Compiled one; ptr<u8> object: ''; ptr<u8> executable: ''; : bln]
 		why is '';
@@ -59,7 +59,7 @@ phi.Linking:Library
 			if (Which: f.library_path) >= 0 continue;
 			if not (Library: one f.library_path beside) return false;
 		;;
-		call MacLink.Object: AsmObject.bytes AsmObject.size object;
+		call MacLink.Object: ArmObject.bytes ArmObject.size object;
 		while each library in one.program.compiled_libraries
 			if library.sections.len is 0 continue;
 			call MacLink.Object: library.sections:0.bytes library.sections:0.size (Words.Text: library.name);

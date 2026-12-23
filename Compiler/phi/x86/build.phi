@@ -237,7 +237,7 @@ phi.X86Build:Library
 			int to: close;
 			call A64.Trimmed: text addr from addr to;
 			Word name: (Words.OfBytes: (text + from) (to - from));
-			if not (AsmName: name)
+			if not (ArmName: name)
 				str quoted: ('{' (X86.T: name) '}');
 				call X86.bag.Error: raw.file k (close + 1) (whole ' uses ' quoted ', but there is no class variable or constant named \'' (X86.T: name) '\'');
 			;;
@@ -256,7 +256,7 @@ phi.X86Build:Library
 	[end]
 
 	# {name} in an assembly block, written; false when it's neither a class's variable nor a constant
-	[AsmName: Word name: Word.NONE; : bln]
+	[ArmName: Word name: Word.NONE; : bln]
 		new Pieces parts;
 		call parts.Split: (Words.Text: name) '.';
 		ref Symbol symbol;

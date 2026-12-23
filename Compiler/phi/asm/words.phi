@@ -1,0 +1,225 @@
+# The language's own words: registers, sizes, prefixes, directives and instructions. Each is a kind
+# and a number: Of gives (kind << 16) | number for AsmLex's NAME token, or 0 for a name that's not one.
+# Capitals don't matter in them (they do in labels).
+
+use asm.lex;
+
+struct.AsmWord
+{
+	ptr<u8> name;
+	int len;
+	u32 hash;
+	int what;
+}
+
+phi.AsmWords:Library
+{
+	const int REGISTER: 1;
+	const int SIZE: 2;               # byte (1), word (2) ... yword (32)
+	const int HOW: 3;                # what goes before an operand: short, near, far, strict, rel ...
+	const int PREFIX: 4;
+	const int DIRECTIVE: 5;
+	const int INSTRUCTION: 6;
+
+	# a register's number is its class, times 256, plus which it is, plus:
+	const int HIGH: 0x20;            # ah ch dh bh, which no instruction with a REX byte can use
+	const int LOW: 0x40;             # spl bpl sil dil, which need one
+	const int R8: 1;
+	const int R16: 2;
+	const int R32: 3;
+	const int R64: 4;
+	const int SEGMENT: 5;
+	const int CONTROL: 6;
+	const int DEBUG_REGISTER: 7;
+	const int FLOATING: 8;
+	const int MMX: 9;
+	const int XMM: 10;
+	const int YMM: 11;
+	const int AVX512: 12;            # xmm16 and up, ymm16 and up, zmm and k: known, but in no row
+
+	const int SHORT: 1;
+	const int NEAR: 2;
+	const int FAR: 3;
+	const int STRICT: 4;
+	const int TO: 5;
+	const int REL: 6;
+	const int ABS: 7;
+
+	const int LOCK: 1;               # the prefixes that are a byte
+	const int REP: 2;
+	const int REPNE: 3;
+	const int O16: 4;
+	const int O32: 5;
+	const int A16: 6;
+	const int A32: 7;
+	const int TIMES: 8;
+	const int WAIT: 9;
+
+	const int DB: 1;                 # (each data directive's number is what its items take)
+	const int DW: 2;
+	const int DD: 4;
+	const int DQ: 8;
+	const int BITS: 20;
+	const int ORG: 21;
+	const int SECTION: 22;
+	const int GLOBAL: 23;
+	const int EXTERN: 24;
+	const int DEFAULT: 25;
+	const int ALIGN: 26;
+	const int EQU: 27;
+	const int USE: 28;               # use16 is 28, use32 29, use64 30
+	const int RESERVE: 40;           # resb is 41, resw 42, resd 44, resq 48
+
+	AsmWord words[];
+	int table[4096];
+
+	str r8s: 'al' 'cl' 'dl' 'bl' 'ah' 'ch' 'dh' 'bh' 'r8b' 'r9b' 'r10b' 'r11b' 'r12b' 'r13b' 'r14b' 'r15b';
+	str r16s: 'ax' 'cx' 'dx' 'bx' 'sp' 'bp' 'si' 'di' 'r8w' 'r9w' 'r10w' 'r11w' 'r12w' 'r13w' 'r14w' 'r15w';
+	str r32s: 'eax' 'ecx' 'edx' 'ebx' 'esp' 'ebp' 'esi' 'edi' 'r8d' 'r9d' 'r10d' 'r11d' 'r12d' 'r13d' 'r14d' 'r15d';
+	str r64s: 'rax' 'rcx' 'rdx' 'rbx' 'rsp' 'rbp' 'rsi' 'rdi' 'r8' 'r9' 'r10' 'r11' 'r12' 'r13' 'r14' 'r15';
+	str r8_lows: 'spl' 'bpl' 'sil' 'dil';
+	str segments: 'es' 'cs' 'ss' 'ds' 'fs' 'gs';
+	str hows: 'short' 'near' 'far' 'strict' 'to' 'rel' 'abs';
+
+	bln started: false;
+
+	[Start]
+		if started return;
+		started is true;
+		call Registers: R8 r8s;
+		while int i: 4; i < 8; i++;
+			words:i.what is words:i.what | HIGH;
+		;;
+		call Registers: R16 r16s;
+		call Registers: R32 r32s;
+		call Registers: R64 r64s;
+		while int k: 0; k < 4; k++;
+			call Add: r8_lows:k REGISTER (R8 << 8) | LOW | (4 + k);
+			call Add: hows:k HOW k + 1;
+		;;
+		while int m: 4; m < hows.len; m++;
+			call Add: hows:m HOW m + 1;
+		;;
+		call Registers: SEGMENT segments;
+		call Numbered: 'cr' CONTROL 16;
+		call Numbered: 'dr' DEBUG_REGISTER 16;
+		call Numbered: 'st' FLOATING 8;
+		call Add: 'st' REGISTER (FLOATING << 8);
+		call Numbered: 'mm' MMX 8;
+		call Numbered: 'xmm' XMM 16;
+		call Numbered: 'ymm' YMM 16;
+		call Numbered: 'xmm' AVX512 32 16;
+		call Numbered: 'ymm' AVX512 32 16;
+		call Numbered: 'zmm' AVX512 32;
+		call Numbered: 'k' AVX512 8;
+		call Add: 'byte' SIZE 1;
+		call Add: 'word' SIZE 2;
+		call Add: 'dword' SIZE 4;
+		call Add: 'qword' SIZE 8;
+		call Add: 'tword' SIZE 10;
+		call Add: 'oword' SIZE 16;
+		call Add: 'xmmword' SIZE 16;
+		call Add: 'yword' SIZE 32;
+		call Add: 'ymmword' SIZE 32;
+		call Add: 'lock' PREFIX LOCK;
+		call Add: 'rep' PREFIX REP;
+		call Add: 'repe' PREFIX REP;
+		call Add: 'repz' PREFIX REP;
+		call Add: 'repne' PREFIX REPNE;
+		call Add: 'repnz' PREFIX REPNE;
+		call Add: 'o16' PREFIX O16;
+		call Add: 'o32' PREFIX O32;
+		call Add: 'a16' PREFIX A16;
+		call Add: 'a32' PREFIX A32;
+		call Add: 'times' PREFIX TIMES;
+		call Add: 'db' DIRECTIVE DB;
+		call Add: 'dw' DIRECTIVE DW;
+		call Add: 'dd' DIRECTIVE DD;
+		call Add: 'dq' DIRECTIVE DQ;
+		call Add: 'bits' DIRECTIVE BITS;
+		call Add: 'org' DIRECTIVE ORG;
+		call Add: 'section' DIRECTIVE SECTION;
+		call Add: 'segment' DIRECTIVE SECTION;
+		call Add: 'global' DIRECTIVE GLOBAL;
+		call Add: 'extern' DIRECTIVE EXTERN;
+		call Add: 'default' DIRECTIVE DEFAULT;
+		call Add: 'align' DIRECTIVE ALIGN;
+		call Add: 'equ' DIRECTIVE EQU;
+		call Add: 'use16' DIRECTIVE USE;
+		call Add: 'use32' DIRECTIVE USE + 1;
+		call Add: 'use64' DIRECTIVE USE + 2;
+		call Add: 'resb' DIRECTIVE RESERVE + 1;
+		call Add: 'resw' DIRECTIVE RESERVE + 2;
+		call Add: 'resd' DIRECTIVE RESERVE + 4;
+		call Add: 'resq' DIRECTIVE RESERVE + 8;
+	[end]
+
+	[Registers: int class: 0; str names[];]
+		while int i: 0; i < names.len; i++;
+			call Add: names:i REGISTER (class << 8) | i;
+		;;
+	[end]
+
+	[Numbered: str letters; int class: 0; int count: 0; int first: 0;]
+		while int i: first; i < count; i++;
+			str name: '';
+			name is letters i;
+			call Add: name REGISTER (class << 8) | i;
+		;;
+	[end]
+
+	new AsmText spelled[];           # the words' own letters
+
+	[Add: str name; int kind: 0; int number: 0;]
+		spelled++;
+		int last: spelled.len - 1;
+		int length: name.len;
+		while int i: 0; i < length; i++;
+			spelled:last.bytes++ name:i as u8;
+		;;
+		spelled:last.bytes++ 0;
+		words++;
+		int w: words.len - 1;
+		words:w.name is addr spelled:last.bytes:0;
+		words:w.len is length;
+		words:w.hash is (AsmLex.Hash: words:w.name length);
+		words:w.what is (kind << 16) | number;
+		u32 place: (words:w.hash ^ (words:w.hash >> 15)) & 4095;
+		while table:place is not 0
+			place is (place + 1) & 4095;
+		;;
+		table:place is w + 1;
+	[end]
+
+	u8 small[24];
+
+	# what AsmLex's NAME token is
+	[Of]
+		int length: AsmLex.tok_len;
+		if length > 20 return 0;
+		if not AsmLex.tok_capitals return (Look: AsmLex.t + AsmLex.tok_start length AsmLex.tok_hash);
+		ptr<u8> from: AsmLex.t + AsmLex.tok_start;
+		while int i: 0; i < length; i++;
+			int c: from:i;
+			if c >= 'A' and c <= 'Z'
+				c is c + 32;
+			;;
+			small:i is c as u8;
+		;;
+	[end: (Look: addr small:0 length (AsmLex.Hash: addr small:0 length))]
+
+	[Look: ptr<u8> name: 0; int length: 0; u32 hash: 0;]
+		u32 place: (hash ^ (hash >> 15)) & 4095;
+		while table:place is not 0
+			ptr<AsmWord> w: addr words:(table:place - 1);
+			if w.hash is hash and w.len is length
+				int i: 0;
+				while i < length and w.name:i is name:i
+					i++;
+				;;
+				if i is length return w.what;
+			;;
+			place is (place + 1) & 4095;
+		;;
+	[end: 0]
+}

@@ -1,0 +1,184 @@
+# A number with a point, in tens, as the nearest f64 or f32: exactly, whatever its digits. It's made
+# a fraction of two whole numbers as long as they need to be, and its bits are taken off one by one.
+
+phi.AsmFloat:Library
+{
+	u32 over[];                      # over / under is the number
+	u32 under[];
+
+	# number is number * by + plus
+	[Times: int which: 0; u32 by: 0; u32 plus: 0;]
+		u64 carry: plus;
+		if which is 0
+			while int i: 0; i < over.len; i++;
+				carry is carry + (over:i as u64) * by;
+				over:i is carry as u32;
+				carry is carry >> 32;
+			;;
+			if carry is not 0
+				over++ carry as u32;
+			;;
+			return;
+		;;
+		while int k: 0; k < under.len; k++;
+			carry is carry + (under:k as u64) * by;
+			under:k is carry as u32;
+			carry is carry >> 32;
+		;;
+		if carry is not 0
+			under++ carry as u32;
+		;;
+	[end]
+
+	# is over at least under?
+	[Reaches]
+		int i: over.len;
+		if under.len > i
+			i is under.len;
+		;;
+		i--;
+		while i >= 0
+			u32 a: 0;
+			u32 b: 0;
+			if i < over.len
+				a is over:i;
+			;;
+			if i < under.len
+				b is under:i;
+			;;
+			if a > b return true;
+			if a < b return false;
+			i--;
+		;;
+	[end: true]
+
+	[Subtract]
+		u64 borrow: 0;
+		while int i: 0; i < over.len; i++;
+			u64 b: borrow;
+			if i < under.len
+				b is b + under:i;
+			;;
+			u64 a: over:i;
+			borrow is 0;
+			if a < b
+				a is a + 0x100000000;
+				borrow is 1;
+			;;
+			over:i is (a - b) as u32;
+		;;
+	[end]
+
+	[Bits: ptr<u8> text: 0; int length: 0; int size: 8; : u64]
+		over.len is 0;
+		under.len is 0;
+		over++ 0;
+		under++ 1;
+		int tens: 0;
+		bln point: false;
+		bln something: false;
+		int i: 0;
+		while i < length
+			int c: text:i;
+			if c is '.'
+				point is true;
+			;;
+			elif c >= '0' and c <= '9'
+				call Times: 0 10 (c - '0') as u32;
+				if c is not '0'
+					something is true;
+				;;
+				if point
+					tens--;
+				;;
+			;;
+			elif c is not '_'
+				break;
+			;;
+			i++;
+		;;
+		if i < length
+			i++;                                 # the e
+			bln minus: false;
+			if i < length and (text:i is '-' or text:i is '+')
+				minus is (text:i is '-');
+				i++;
+			;;
+			int power: 0;
+			while i < length and power < 100000
+				if text:i is not '_'
+					power is power * 10 + text:i - '0';
+				;;
+				i++;
+			;;
+			if minus
+				power is -power;
+			;;
+			tens is tens + power;
+		;;
+		int digits: 52;                          # after the first
+		int most: 1023;
+		if size is 4
+			digits is 23;
+			most is 127;
+		;;
+		u64 infinite: ((most * 2 + 1) as u64) << digits;
+		if not something return 0;
+		if tens > 5000 return infinite;
+		if tens < -5000 return 0;
+		while int k: 0; k < tens; k++;
+			call Times: 0 10 0;
+		;;
+		while int m: 0; m > tens; m--;
+			call Times: 1 10 0;
+		;;
+
+		# scaled by twos until it's from 1 up to 2
+		int twos: 0;
+		while not (Reaches)
+			call Times: 0 2 0;
+			twos--;
+		;;
+		while true
+			call Times: 1 2 0;
+			if not (Reaches)
+				break;
+			;;
+			twos++;
+		;;
+		# under is now twice what it was: over / under is from a half up to 1
+
+		int wanted: digits + 1;
+		if twos < 1 - most                       # too small for all its digits
+			wanted is wanted - (1 - most - twos);
+		;;
+		if wanted < 0 return 0;
+		u64 bits: 0;
+		while int n: 0; n < wanted; n++;
+			call Times: 0 2 0;
+			bits is bits << 1;
+			if (Reaches)
+				call Subtract;
+				bits is bits | 1;
+			;;
+		;;
+		# what's left, against a half: up, down, or to the even one
+		call Times: 0 2 0;
+		if (Reaches)
+			call Subtract;
+			bln exact: true;
+			while each part in over
+				if part is not 0
+					exact is false;
+				;;
+			;;
+			if not exact or (bits & 1) is 1
+				bits is bits + 1;
+			;;
+		;;
+		if twos < 1 - most return bits;          # (a round up to the least whole one is right as it is)
+		u64 made: ((twos + most) as u64) << digits;
+		made is made + (bits - ((1 as u64) << digits));
+		if made > infinite return infinite;
+	[end: made]
+}

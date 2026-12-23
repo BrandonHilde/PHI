@@ -28,9 +28,28 @@ struct.Built
 	str errors[];
 	new str executable;             # the program, and with --app the app it's in
 	new str app;
+	new str image;                  # a disk image
+	new str program;                # a program for PHI OS (.bin)
+	bln is_program;
+	ptr<u8> bytes;                  # the bytes last assembled
+	int size;
 
 	[Good: : bln]
 	[end: errors.len is 0]
+
+	# what the compiler said
+	[Take: ref DiagnosticBag said;]
+		while each d in said.items
+			new Buffer text;
+			call d.Show: text;
+			if d.warning
+				warnings++ (text.Text);
+			;;
+			else
+				errors++ (text.Text);
+			;;
+		;;
+	[end]
 
 	# what the compiler said, then what building did: warnings first
 	[Show]
@@ -138,19 +157,10 @@ phi.Building:Library
 		ref Compiled one: new Compiled;
 		call Prepare: one Host.MACOS;
 		bln good: (one.Compile: source (not checks) debugs);
-		while each d in one.said.items
-			new Buffer text;
-			call d.Show: text;
-			if d.warning
-				built.warnings++ (text.Text);
-			;;
-			else
-				built.errors++ (text.Text);
-			;;
-		;;
+		call built.Take: one.said;
 		if not good or checks return;
 
-		call BringLibraries: one.program file out_ built;
+		call BringLibraries: one.program file out_ Host.MACOS built;
 		built.executable is (Paths.Join: out_ name);
 		str work: (Work: out_);
 		if not (Assemble: one work debugs built) return;
@@ -196,16 +206,7 @@ phi.Building:Library
 		call Prepare: one Host.MACOS;
 		ref CompiledTarget target;
 		bln good: (one.Library: source (LibrarySystems.For: Host.MACOS) name target);
-		while each d in one.said.items
-			new Buffer text;
-			call d.Show: text;
-			if d.warning
-				built.warnings++ (text.Text);
-			;;
-			else
-				built.errors++ (text.Text);
-			;;
-		;;
+		call built.Take: one.said;
 		if not good return;
 
 		# its object file, kept whole, for the linker
@@ -213,9 +214,9 @@ phi.Building:Library
 		section.align is 16;
 		bln own: Tools.assembler is not Assembler.CLANG and (Linking.Object: one.assembly (name '.s'));
 		if own
-			section.bytes is AsmObject.bytes;
-			section.size is AsmObject.size;
-			AsmObject.bytes is 0;                    # (it's this one's now)
+			section.bytes is ArmObject.bytes;
+			section.size is ArmObject.size;
+			ArmObject.bytes is 0;                    # (it's this one's now)
 		;;
 		elif Tools.assembler is Assembler.PHI
 			built.errors++ (Linking.why);
@@ -312,7 +313,7 @@ phi.Building:Library
 		if debugs or Tools.assembler is Assembler.CLANG return (Clang: one source object executable built);
 		bln good: (Linking.Object: one.assembly source);
 		if good
-			if (OS.WriteFile: object AsmObject.bytes AsmObject.size) is not 1
+			if (OS.WriteFile: object ArmObject.bytes ArmObject.size) is not 1
 				call Say.Fail: ('can\'t write ' object);
 			;;
 			good is (Linking.Program: one object executable);
@@ -332,7 +333,7 @@ phi.Building:Library
 		if not (Clang: one source object executable built) return false;
 		int size: 0;
 		ptr<u8> bytes: (Files.Load: object addr size);
-		if not (Same: bytes size AsmObject.bytes AsmObject.size)
+		if not (Same: bytes size ArmObject.bytes ArmObject.size)
 			built.errors++ ('phi\'s assembler and clang make different object files of ' source ' (this is a bug in phi)');
 			return false;
 		;;
@@ -436,14 +437,15 @@ phi.Building:Library
 	# An outside library named without a folder (use 'SDL3.dll' 'libSDL3.dylib' as SDL;) whose file is with the source is put
 	# beside the program, where the program finds it when it runs (and its linker when it's built): from a folder named for the
 	# system beside the file that names it (macos/libSDL3.dylib), or beside that file itself, or the same by the program's file.
-	[BringLibraries: ref ProgramNode program; ptr<u8> file: ''; ptr<u8> out_: ''; Built built;]
+	[BringLibraries: ref ProgramNode program; ptr<u8> file: ''; ptr<u8> out_: ''; Host host; Built built;]
+		str system: (Hosts.FlagName: host);
 		while each library in program.libraries
 			ptr<u8> name: (Words.Text: library.path);
 			if name:0 is 0 or (Strings.Contains: name '/') or (Strings.Contains: name '\\') continue;
 			str package: (Paths.Folder: (Paths.Full: (Words.Text: library.file.path)));
 			str own: (Paths.Folder: (Paths.Full: file));
 			str places[];
-			places++ (Paths.Join: package 'macos') package (Paths.Join: own 'macos') own;
+			places++ (Paths.Join: package system) package (Paths.Join: own system) own;
 			str found: '';
 			while each place in places
 				str path: (Paths.Join: place name);
@@ -457,7 +459,7 @@ phi.Building:Library
 				new Buffer about;
 				if (Files.Read: (Paths.Join: package 'package.json') about)
 					if (Strings.Contains: (about.Text) '"build"')
-						built.warnings++ (name ' isn\'t in the vendor folder (' (Paths.Join: package 'macos') '), so it isn\'t beside the program, which needs it to start: a release has it; from the source, vendor/fetch.py builds it where there\'s a compiler for that system');
+						built.warnings++ (name ' isn\'t in the vendor folder (' (Paths.Join: package system) '), so it isn\'t beside the program, which needs it to start: a release has it; from the source, vendor/fetch.py builds it where there\'s a compiler for that system');
 					;;
 				;;
 				continue;

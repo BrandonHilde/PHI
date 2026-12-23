@@ -1,0 +1,1009 @@
+# One line of the text: its label, and the data, directive or instruction on it.
+
+use asm.lex;
+use asm.words;
+use asm.values;
+use asm.code;
+use asm.x86;
+use asm.macros;
+
+phi.AsmLines:Library
+{
+	bln flat: true;                  # it's for a flat file, not an object
+	str map_name: '';                # [map symbols NAME]: a list of the labels is wanted
+
+	[Start]
+		map_name is '';
+	[end]
+
+	[Problem: str what;]
+		call AsmReport.Error: AsmLex.line what;
+		AsmLex.tok is AsmLex.END;                # (one mistake a line)
+	[end]
+
+	# the rest of the line is something nobody asked for
+	[Finished]
+		if AsmLex.tok is AsmLex.END return;
+		str word: '';
+		call AsmLex.Word: word;
+		call Problem: ('the end of the line was expected, and this is ' word);
+	[end]
+
+	# the line AsmLex is at the start of. It leaves AsmLex anywhere on the line.
+	[One]
+		call AsmLex.Next;
+		if AsmLex.tok is AsmLex.END return;
+		if AsmLex.tok is '['
+			call Bracketed;
+			return;
+		;;
+		if AsmLex.tok is not AsmLex.NAME
+			str word: '';
+			call AsmLex.Word: word;
+			call Problem: ('a label or an instruction was expected, and this is ' word);
+			return;
+		;;
+		if AsmMacros.any and (AsmMacros.Called) return;
+
+		int what: 0;
+		if not AsmLex.escaped
+			what is (AsmWords.Of);
+		;;
+		if what is 0 or (AsmLex.t:(AsmLex.p) is ':' and (what >> 16) is not AsmWords.PREFIX)
+			if not (Label) return;
+			if AsmLex.tok is AsmLex.END return;
+			if AsmLex.tok is not AsmLex.NAME
+				str extra: '';
+				call AsmLex.Word: extra;
+				call Problem: ('an instruction was expected after the label, and this is ' extra);
+				return;
+			;;
+			if AsmMacros.any and (AsmMacros.Called) return;
+			what is (AsmWords.Of);
+		;;
+		call Statement: what;
+	[end]
+
+	# a label, or name equ value: then the line's done, and this is false
+	[Label]
+		int start: AsmLex.tok_start;
+		int length: AsmLex.tok_len;
+		int symbol: (AsmValues.Named);
+		call AsmLex.Next;
+		bln colon: AsmLex.tok is ':';
+		if colon
+			call AsmLex.Next;
+		;;
+		if AsmLex.tok is AsmLex.NAME and (AsmWords.Of) is (AsmWords.DIRECTIVE << 16) | AsmWords.EQU
+			call AsmValues.Mark;
+			call AsmLex.Next;
+			AsmValue v;
+			call AsmValues.Clear: v;
+			call AsmValues.Read: v;
+			call AsmValues.Equate: symbol v;
+			call Finished;
+			return false;
+		;;
+		if not colon and AsmLex.tok is not AsmLex.END
+			# (a word nobody knows, with an operand after it, is an instruction misspelled)
+			int next: 0;
+			if AsmLex.tok is AsmLex.NAME
+				next is (AsmWords.Of) >> 16;
+			;;
+			if next is not AsmWords.INSTRUCTION and next is not AsmWords.DIRECTIVE and next is not AsmWords.PREFIX and not (AsmMacros.any and (AsmMacros.Known))
+				str name: '';
+				while int i: 0; i < length; i++;
+					name++ AsmLex.t:(start + i) as chr;
+				;;
+				call Problem: ('\'' name '\' isn\'t an instruction this assembler knows (a label has a \':\' after it)');
+				return false;
+			;;
+		;;
+		if not colon and AsmLex.tok is AsmLex.END        # (one alone may be an instruction nobody knows, and then its bytes are missing)
+			str word: '';
+			while int k: 0; k < length; k++;
+				word++ AsmLex.t:(start + k) as chr;
+			;;
+			call AsmReport.Warn: AsmLex.line ('\'' word '\' is taken for a label: a \':\' after it says that it is one');
+		;;
+		if AsmCode.section is 0 call AsmCode.Enter: '.text' 5;
+		call AsmValues.Define: symbol;
+		if AsmLex.t:start is not '.'
+			call AsmValues.Parent: AsmLex.t + start length;
+		;;
+	[end: true]
+
+	# the statement whose first word is AsmLex's token, which is `what`
+	[Statement: int what: 0;]
+		int kind: what >> 16;
+		int number: what & 0xFFFF;
+		call AsmValues.Mark;
+		AsmX86.prefixes is 0;
+		AsmX86.segment is 0;
+		if kind is AsmWords.PREFIX or (kind is AsmWords.REGISTER and (number >> 8) is AsmWords.SEGMENT)
+			if number is AsmWords.TIMES
+				call Times;
+				return;
+			;;
+			while kind is AsmWords.PREFIX or (kind is AsmWords.REGISTER and (number >> 8) is AsmWords.SEGMENT)
+				if kind is AsmWords.PREFIX
+					AsmX86.prefixes is AsmX86.prefixes | (1 << number);
+				;;
+				else
+					AsmX86.segment is number;
+				;;
+				call AsmLex.Next;
+				kind is 0;
+				if AsmLex.tok is AsmLex.NAME
+					int next: (AsmWords.Of);
+					kind is next >> 16;
+					number is next & 0xFFFF;
+				;;
+			;;
+			if AsmLex.tok is AsmLex.END                 # a prefix on its own
+				AsmX86.n is 0;
+				call AsmX86.Prefixes: AsmX86.segment (AsmX86.ToldAddress) (AsmX86.ToldSize);
+				call Add;
+				return;
+			;;
+		;;
+		if kind is AsmWords.INSTRUCTION
+			call Instruction: number;
+			return;
+		;;
+		if kind is AsmWords.DIRECTIVE
+			if number <= AsmWords.DQ
+				if AsmCode.section is 0 call AsmCode.Enter: '.text' 5;
+				if (Roomless) return;
+				call Data: number;
+				return;
+			;;
+			call Directive: number;
+			return;
+		;;
+		str word: '';
+		call AsmLex.Word: word;
+		call Problem: ('\'' word '\' isn\'t an instruction this assembler knows');
+	[end]
+
+	# the section's bytes aren't in the file, so code or data in it would be lost
+	[Roomless]
+		if not AsmCode.sections:(AsmCode.section).room return false;
+		call Problem: 'this section only has room in it (resb and the like): what\'s written here wouldn\'t be in the file';
+	[end: true]
+
+	# ---------------------------------------------------------------- instructions
+
+	[Instruction: int name: 0;]
+		if AsmCode.section is 0 call AsmCode.Enter: '.text' 5;
+		int wrong: AsmReport.errors;
+		if (Roomless) return;
+		call AsmLex.Next;
+		int count: 0;
+		bln waits: false;                # its length depends on a label
+		unsure is false;
+		while AsmLex.tok is not AsmLex.END
+			if count is 4
+				call Problem: 'an instruction has at most 4 operands';
+				return;
+			;;
+			ptr<AsmOperand> o: addr AsmX86.operands:count;
+			if not (Operand: o) or AsmReport.errors > wrong return;
+			call AsmX86.Can: o;
+			if o.state is AsmX86.OPEN
+				waits is true;
+			;;
+			count++;
+			if AsmLex.tok is AsmLex.END break;
+			if AsmLex.tok is not ','
+				call Finished;
+				return;
+			;;
+			call AsmLex.Next;
+			if AsmLex.tok is AsmLex.END
+				call Problem: 'an operand is missing after the comma';
+				return;
+			;;
+		;;
+		AsmX86.count is count;
+		int f: (AsmX86.Choose: name);
+		if f is 0
+			call Problem: AsmX86.complaint;
+			return;
+		;;
+		if AsmX86.forms:f.jump is AsmX86.JUMPS
+			call Jump: f;
+			return;
+		;;
+		if unsure and AsmX86.forms:f.jump is 0 and not waits
+			waits is (AsmX86.Varies: name f);
+		;;
+		if waits and AsmX86.forms:f.jump is 0
+			int late: (AsmX86.Keep: name);
+			int piece: (AsmCode.Piece: AsmCode.LATE 1);
+			AsmCode.pieces:piece.extra is late;
+			return;
+		;;
+		if not (AsmX86.Encode: f)
+			call Problem: AsmX86.complaint;
+			return;
+		;;
+		if AsmX86.holes.len > 0
+			call AsmX86.Holes: AsmCode.code.len + AsmCode.bias AsmCode.last;
+		;;
+		call Add;
+	[end]
+
+	# what's in AsmX86.buf goes in the code
+	[Add]
+		if AsmCode.section is 0 call AsmCode.Enter: '.text' 5;
+		int n: AsmX86.n;
+		while int i: 0; i < n; i++;
+			AsmCode.code++ AsmX86.buf:i;
+		;;
+	[end]
+
+	# jmp and jcc: short if it reaches, which only the layout knows, unless there's nothing
+	# unsettled between here and there
+	[Jump: int f: 0;]
+		int op: AsmX86.forms:f.code:0;
+		ptr<AsmOperand> o: addr AsmX86.operands:0;
+		if o.size is 2 and AsmX86.mode is 64
+			call Problem: 'a jump in 64-bit code can\'t be a word\'s';
+			return;
+		;;
+		int wide: 4;
+		if AsmX86.mode is 16
+			wide is 2;
+		;;
+		int osize: (AsmX86.ToldSize);
+		if osize is 0 and AsmX86.mode is not 64
+			osize is o.size * 8;
+		;;
+		if osize is not 0
+			wide is osize / 8;
+		;;
+		AsmX86.n is 0;
+		call AsmX86.Prefixes: AsmX86.segment 0 osize;
+		if AsmX86.n > 0
+			call Add;
+		;;
+		if o.how is AsmWords.SHORT or o.size is 1
+			AsmCode.code++ op as u8;
+			call AsmCode.Fixup: o.value AsmCode.code.len + AsmCode.bias AsmCode.last 1 true 0;
+			AsmCode.code++ 0;
+			return;
+		;;
+		bln long: o.how is AsmWords.NEAR or o.strict;
+		if o.value.minus is 0 and o.value.tree is 0 and o.value.plus is not 0 and not long
+			ptr<AsmSymbol> s: addr AsmValues.symbols:(o.value.plus);
+			if s.kind is AsmValues.LABEL and s.section is AsmCode.section
+				i64 far: s.off - (AsmCode.code.len + AsmCode.bias + 2) + o.value.c;
+				if s.before is AsmCode.last and far >= -128 and far <= 127
+					AsmCode.code++ op as u8;
+					AsmCode.code++ (far & 0xFF) as u8;
+					return;
+				;;
+				if far < -128                           # and pieces can only put it further
+					long is true;
+				;;
+			;;
+		;;
+		if long
+			if op is 0xEB
+				AsmCode.code++ 0xE9;
+			;;
+			else
+				AsmCode.code++ 0x0F;
+				AsmCode.code++ (op + 0x10) as u8;
+			;;
+			call AsmCode.Fixup: o.value AsmCode.code.len + AsmCode.bias AsmCode.last wide true 0;
+			while int i: 0; i < wide; i++;
+				AsmCode.code++ 0;
+			;;
+			return;
+		;;
+		int piece: (AsmCode.Piece: AsmCode.JUMP 2);
+		ptr<AsmPiece> n: addr AsmCode.pieces:piece;
+		n.op is op as u8;
+		n.wide is wide as u8;
+		if o.value.minus is 0 and o.value.tree is 0 and o.value.c > -1000000000 and o.value.c < 1000000000
+			n.plus is o.value.plus;
+			n.c is o.value.c as int;
+			if n.plus is not 0 return;
+		;;
+		AsmValues.kept++ o.value;
+		n.extra is AsmValues.kept.len - 1;
+	[end]
+
+	# ---------------------------------------------------------------- operands
+
+	[Operand: ptr<AsmOperand> o: 0;]
+		o.kind is AsmX86.IMM;
+		o.reg is 0;
+		o.size is 0;
+		o.how is 0;
+		o.strict is false;
+		o.base is 0;
+		o.index is 0;
+		o.scale is 0;
+		o.override is 0;
+		o.rel is false;
+		o.absolute is false;
+		o.state is AsmX86.KNOWN;
+		o.number is 0;
+		while AsmLex.tok is AsmLex.NAME and not AsmLex.escaped
+			int what: (AsmWords.Of);
+			int kind: what >> 16;
+			int number: what & 0xFFFF;
+			if kind is AsmWords.REGISTER
+				o.kind is AsmX86.REG;
+				o.reg is number;
+				call AsmLex.Next;
+				return true;
+			;;
+			if kind is AsmWords.SIZE
+				o.size is number;
+			;;
+			elif kind is AsmWords.HOW and number is AsmWords.STRICT
+				o.strict is true;
+			;;
+			elif kind is AsmWords.HOW and number <= AsmWords.TO
+				o.how is number;
+			;;
+			else
+				break;
+			;;
+			call AsmLex.Next;
+		;;
+		if AsmLex.tok is '['
+			o.kind is AsmX86.MEM;
+			return (Memory: o);
+		;;
+		call AsmValues.Read: o.value;
+		if AsmLex.tok is ':'
+			o.kind is AsmX86.SEGMENTED;
+			o.segment is o.value;
+			call AsmLex.Next;
+			call AsmValues.Clear: o.value;
+			call AsmValues.Read: o.value;
+		;;
+		call State: o;
+	[end: true]
+
+	bln unsure: false;               # an operand that's a number has a name that isn't defined yet
+
+	# Is its value known, or a label's, or does it have to wait? In an address a name that isn't
+	# defined yet is taken for a label, which in code it nearly always is; AsmValues.late_names has
+	# those that weren't.
+	[State: ptr<AsmOperand> o: 0;]
+		if o.value.plus is 0 and o.value.minus is 0 and o.value.tree is 0
+			o.state is AsmX86.KNOWN;
+			o.number is o.value.c;
+			return;
+		;;
+		o.number is 0;
+		if o.value.minus is not 0 or o.value.tree is not 0
+			o.state is AsmX86.OPEN;
+			return;
+		;;
+		o.state is AsmX86.LABEL;
+		ptr<AsmSymbol> s: addr AsmValues.symbols:(o.value.plus);
+		if s.kind is AsmValues.UNKNOWN
+			if o.kind is not AsmX86.MEM
+				unsure is true;
+				return;
+			;;
+			if (AsmValues.IsLate: s.hash)
+				o.state is AsmX86.OPEN;
+				return;
+			;;
+			s.taken_for_label is true;
+		;;
+		elif s.kind is AsmValues.EQU
+			o.state is AsmX86.OPEN;
+		;;
+	[end]
+
+	# [ ... ]
+	[Memory: ptr<AsmOperand> o: 0;]
+		call AsmLex.Next;
+		int reach: 0;
+		while AsmLex.tok is AsmLex.NAME and not AsmLex.escaped
+			int what: (AsmWords.Of);
+			int kind: what >> 16;
+			int number: what & 0xFFFF;
+			if kind is AsmWords.HOW and number is AsmWords.REL
+				o.rel is true;
+			;;
+			elif kind is AsmWords.HOW and number is AsmWords.ABS
+				o.absolute is true;
+			;;
+			elif kind is AsmWords.SIZE
+				reach is number;
+			;;
+			elif kind is AsmWords.REGISTER and (number >> 8) is AsmWords.SEGMENT
+				o.override is number;
+				call AsmLex.Next;
+				if AsmLex.tok is not ':'
+					call Problem: 'a \':\' was expected after the segment register';
+					return false;
+				;;
+			;;
+			else
+				break;
+			;;
+			call AsmLex.Next;
+		;;
+		o.reach is reach;
+		call AsmValues.Clear: o.value;
+		bln minus: false;
+		AsmValues.in_address is true;
+		while true
+			AsmValue part;
+			call AsmValues.Clear: part;
+			call AsmValues.Read: part 10;               # as far as a + or a -
+			if part.reg is not 0
+				if minus
+					call Problem: 'a register can\'t be taken away in an address';
+					AsmValues.in_address is false;
+					return false;
+				;;
+				if not (Register: o part.reg part.c)
+					AsmValues.in_address is false;
+					return false;
+				;;
+			;;
+			elif minus
+				call AsmValues.Join: '-' o.value part;
+			;;
+			else
+				call AsmValues.Join: '+' o.value part;
+			;;
+			if AsmLex.tok is '+'
+				minus is false;
+			;;
+			elif AsmLex.tok is '-'
+				minus is true;
+			;;
+			else
+				break;
+			;;
+			call AsmLex.Next;
+		;;
+		AsmValues.in_address is false;
+		if AsmLex.tok is not ']'
+			str word: '';
+			call AsmLex.Word: word;
+			call Problem: ('a \']\' was expected, and this is ' word);
+			return false;
+		;;
+		call AsmLex.Next;
+		int wide: AsmX86.mode / 8;
+		int register: o.base | o.index;
+		if register is not 0
+			wide is (AsmX86.AddressSize: o);
+			if reach is not 0 and reach is not 1 and (reach is not wide or wide is 8) and (reach is not 4 or wide is not 8)
+				call Problem: 'the size said in the brackets doesn\'t go with the registers';
+				return false;
+			;;
+		;;
+		elif reach is 4 and wide is 2
+			AsmX86.prefixes is AsmX86.prefixes | (1 << AsmWords.A32);
+		;;
+		elif reach is 2 and wide is 4
+			AsmX86.prefixes is AsmX86.prefixes | (1 << AsmWords.A16);
+		;;
+		elif reach > 1 and reach is not wide and (reach is not 4 or wide is not 8)
+			call Problem: 'an address can\'t be the size said in the brackets here';
+			return false;
+		;;
+		call State: o;
+		# with no registers the number after them is always whole, whatever it turns out to be
+		if o.base is 0 and o.index is 0
+			if (AsmX86.Relative: o)
+				if o.state is not AsmX86.LABEL           # ([rel 5] is one length in NASM's first pass, and then another)
+					o.state is AsmX86.OPEN;
+				;;
+			;;
+			elif o.state is AsmX86.OPEN
+				o.state is AsmX86.LABEL;
+			;;
+		;;
+	[end: true]
+
+	# a register of an address, times something
+	[Register: ptr<AsmOperand> o: 0; int reg: 0; i64 times: 1;]
+		int class: reg >> 8;
+		if (AsmX86.Vector: reg)                      # (vgatherdps: always the one that's multiplied)
+			if times is not 1 and times is not 2 and times is not 4 and times is not 8
+				call Problem: 'a register in an address can be multiplied by 1, 2, 4 or 8';
+				return false;
+			;;
+			if o.index is not 0 and (o.base is not 0 or o.scale is not 1 or (AsmX86.Vector: o.index))
+				call Problem: 'an address has at most two registers, and one of them can be an xmm or ymm register';
+				return false;
+			;;
+			if o.index is not 0
+				o.base is o.index;
+			;;
+			o.index is reg;
+			o.scale is times as int;
+			return true;
+		;;
+		if class is not AsmWords.R32 and class is not AsmWords.R64 and class is not AsmWords.R16
+			call Problem: 'an address\'s registers are 16, 32 or 64 bits';
+			return false;
+		;;
+		if times < 1 or times > 9
+			call Problem: 'a register in an address can be multiplied by 1, 2, 4 or 8';
+			return false;
+		;;
+		int by: times as int;
+		if by is 1 and o.base is 0
+			o.base is reg;
+			return true;
+		;;
+		if o.index is 0
+			o.index is reg;
+			o.scale is by;
+			return true;
+		;;
+		if by is not 1 and o.scale is 1 and o.base is 0 and not (AsmX86.Vector: o.index)
+			o.base is o.index;
+			o.index is reg;
+			o.scale is by;
+			return true;
+		;;
+		call Problem: 'an address has at most two registers, one of them multiplied';
+	[end: false]
+
+	# ---------------------------------------------------------------- data
+
+	[Data: int size: 0;]
+		while true
+			call AsmLex.Next;
+			int kind: AsmLex.tok;
+			if kind is AsmLex.NUMBER
+				# the common one: a number and nothing else
+				int after: AsmLex.t:(AsmLex.p);
+				if after is ',' or after is '\n'
+					call Item: AsmLex.tok_number size;
+					call AsmLex.Next;
+					if kind is AsmLex.END break;
+					if AsmLex.tok is AsmLex.END return;
+					continue;
+				;;
+			;;
+			if kind is AsmLex.TEXT and (size is 1 or AsmLex.tok_len is 0 or AsmLex.tok_len > 8 or AsmLex.tok_len > size) and (TextAlone)
+				call Letters: size;
+				call AsmLex.Next;
+			;;
+			elif kind is AsmLex.FLOAT or (kind is '-' and (FloatNext))
+				call Fraction: size;
+			;;
+			elif kind is AsmLex.END
+				call Problem: 'data was expected';
+				return;
+			;;
+			else
+				AsmValue v;
+				call AsmValues.Clear: v;
+				call AsmValues.Read: v;
+				if (AsmValues.Known: v)
+					call Item: v.c size;
+				;;
+				else
+					call AsmCode.Fixup: v AsmCode.code.len + AsmCode.bias AsmCode.last size false 0;
+					while int i: 0; i < size; i++;
+						AsmCode.code++ 0;
+					;;
+				;;
+			;;
+			if AsmLex.tok is AsmLex.END return;
+			if AsmLex.tok is not ','
+				call Finished;
+				return;
+			;;
+		;;
+	[end]
+
+	[Item: i64 number: 0; int size: 0;]
+		u64 n: number as u64;
+		while int i: 0; i < size; i++;
+			AsmCode.code++ (n & 0xFF) as u8;
+			n is n >> 8;
+		;;
+	[end]
+
+	# nothing but a comma or the end after the text?
+	[TextAlone]
+		int i: AsmLex.p;
+		ptr<u8> s: AsmLex.t;
+		while (AsmLex.kinds:(s:i) & AsmLex.BLANK) is not 0
+			i++;
+		;;
+	[end: s:i is ',' or s:i is '\n' or s:i is 0 or s:i is ';']
+
+	# text, with zeros after it up to a whole item
+	[Letters: int size: 0;]
+		ptr<u8> s: AsmLex.words;
+		int length: AsmLex.tok_len;
+		while int i: 0; i < length; i++;
+			AsmCode.code++ s:i;
+		;;
+		int over: length % size;
+		if over is not 0
+			while int k: over; k < size; k++;
+				AsmCode.code++ 0;
+			;;
+		;;
+	[end]
+
+	[FloatNext]
+		int p: AsmLex.p;
+		int start: AsmLex.tok_start;
+		call AsmLex.Next;
+		bln yes: AsmLex.tok is AsmLex.FLOAT;
+		AsmLex.p is p;
+		AsmLex.tok is '-';
+		AsmLex.tok_start is start;
+	[end: yes]
+
+	[Fraction: int size: 0;]
+		bln minus: AsmLex.tok is '-';
+		if minus
+			call AsmLex.Next;
+		;;
+		u64 bits: (AsmFloat.Bits: AsmLex.t + AsmLex.tok_start AsmLex.tok_len size);
+		if minus
+			bits is bits | ((1 as u64) << (size * 8 - 1));
+		;;
+		if size is not 4 and size is not 8
+			call Problem: 'a number with a point is 4 or 8 bytes (dd or dq)';
+		;;
+		call Item: bits as i64 size;
+		call AsmLex.Next;
+	[end]
+
+	# ---------------------------------------------------------------- times
+
+	[Times]
+		if AsmCode.section is 0 call AsmCode.Enter: '.text' 5;
+		call AsmLex.Next;
+		AsmValue v;
+		call AsmValues.Clear: v;
+		call AsmValues.Read: v;
+		int rest: AsmLex.tok_start;              # what's to be done so many times
+		if AsmLex.tok is not AsmLex.NAME
+			call Problem: 'an instruction or data was expected after the count of a times';
+			return;
+		;;
+		int what: (AsmWords.Of);
+		int start: AsmCode.code.len;
+		int fixups: AsmCode.fixups.len;
+		int pieces: AsmCode.pieces.len;
+		if (AsmValues.Known: v)
+			if v.c < 0
+				call Problem: ('TIMES value ' v.c ' is negative');
+				return;
+			;;
+			if v.c > 1000000000
+				call Problem: 'a times of more than a billion';
+				return;
+			;;
+			int times: v.c as int;
+			call Statement: what;
+			int unit: AsmCode.code.len - start;
+			if AsmCode.pieces.len is pieces
+				AsmListing.unit is unit;
+			;;
+			if times is 0
+				AsmCode.code.len is start;
+				AsmCode.fixups.len is fixups;
+				return;
+			;;
+			if AsmCode.fixups.len is fixups and AsmCode.pieces.len is pieces and AsmCode.code.len >= start
+				while int i: 1; i < times; i++;
+					while int k: 0; k < unit; k++;
+						AsmCode.code++ AsmCode.code:(start + k);
+					;;
+				;;
+				return;
+			;;
+			while int again: 1; again < times; again++;
+				AsmLex.p is rest;
+				call AsmLex.Next;
+				call Statement: what;
+			;;
+			return;
+		;;
+		# the count waits for a label: the bytes are kept apart, and are a piece
+		call Statement: what;
+		int length: AsmCode.code.len - start;
+		if AsmCode.fixups.len is not fixups or AsmCode.pieces.len is not pieces
+			call Problem: 'what\'s repeated can\'t depend on a label when the count does too';
+			return;
+		;;
+		AsmValues.kept++ v;
+		int value: AsmValues.kept.len - 1;
+		int from: AsmCode.units.len;
+		while int m: 0; m < length; m++;
+			AsmCode.units++ AsmCode.code:(start + m);
+		;;
+		AsmCode.code.len is start;
+		int piece: (AsmCode.Piece: AsmCode.TIMES 0);
+		AsmCode.pieces:piece.extra is value;
+		AsmCode.pieces:piece.unit is from;
+		AsmCode.pieces:piece.unit_len is length;
+		AsmListing.unit is length;
+	[end]
+
+	# ---------------------------------------------------------------- directives
+
+	# a number that has to be known now
+	[Settled: : i64]
+		AsmValue v;
+		call AsmValues.Clear: v;
+		call AsmValues.Read: v;
+		if not (AsmValues.Known: v)
+			call Problem: 'this has to be a number that\'s known by now';
+			return 0;
+		;;
+	[end: v.c]
+
+	[Directive: int which: 0;]
+		call AsmLex.Next;
+		if which > AsmWords.RESERVE
+			i64 room: (Settled);
+			if AsmCode.section is 0 call AsmCode.Enter: '.text' 5;
+			if room < 0 or room > 1000000000
+				call Problem: 'that isn\'t a size';
+				return;
+			;;
+			i64 bytes: room * (which - AsmWords.RESERVE);
+			while i64 i: 0; i < bytes; i++;
+				AsmCode.code++ 0;
+			;;
+			AsmListing.reserve is true;
+			call Finished;
+			return;
+		;;
+		AsmLex.expansions++;                 # (NASM's are macros, so they take the numbers its %%names have)
+		if which is AsmWords.ALIGN
+			AsmLex.expansions++;
+		;;
+		when which
+			is AsmWords.BITS
+				i64 bits: (Settled);
+				if bits is not 16 and bits is not 32 and bits is not 64
+					call Problem: 'bits is 16, 32 or 64';
+					return;
+				;;
+				AsmX86.mode is bits as int;
+			;;
+			is AsmWords.USE
+				AsmX86.mode is 16;
+			;;
+			is AsmWords.USE + 1
+				AsmX86.mode is 32;
+			;;
+			is AsmWords.USE + 2
+				AsmX86.mode is 64;
+			;;
+			is AsmWords.ORG
+				if not flat
+					call Problem: 'org is for flat files (-f bin): a linker says where an object goes';
+					return;
+				;;
+				AsmCode.origin is (Settled);
+			;;
+			is AsmWords.DEFAULT
+				int how: 0;
+				if AsmLex.tok is AsmLex.NAME
+					how is (AsmWords.Of);
+				;;
+				if how is (AsmWords.HOW << 16) | AsmWords.REL
+					AsmX86.default_rel is true;
+				;;
+				elif how is (AsmWords.HOW << 16) | AsmWords.ABS
+					AsmX86.default_rel is false;
+				;;
+				else
+					call Problem: 'default is rel or abs';
+				;;
+				call AsmLex.Next;
+			;;
+			is AsmWords.ALIGN
+				call Align;
+			;;
+			is AsmWords.GLOBAL AsmWords.EXTERN
+				if AsmLex.tok is not AsmLex.NAME
+					call Problem: 'a name was expected';
+					return;
+				;;
+				while AsmLex.tok is AsmLex.NAME
+					int s: (AsmValues.Named);
+					if which is AsmWords.GLOBAL
+						AsmValues.symbols:s.shared is true;
+					;;
+					elif AsmValues.symbols:s.kind is AsmValues.UNKNOWN
+						AsmValues.symbols:s.kind is AsmValues.OUTSIDE as u8;
+						AsmValues.symbols:s.shared is true;
+						AsmValues.defined++ s;
+					;;
+					call AsmLex.Next;
+					if AsmLex.tok is not ',' break;
+					call AsmLex.Next;
+				;;
+			;;
+			is AsmWords.SECTION
+				call Section;
+			;;
+			else
+				call Problem: 'this can\'t start a line';
+				return;
+			;;
+		;;
+		call Finished;
+	[end]
+
+	[Align]
+		i64 multiple: (Settled);
+		if AsmCode.section is 0 call AsmCode.Enter: '.text' 5;
+		if multiple < 1 or multiple > 0x1000000 or (multiple & (multiple - 1)) is not 0
+			call Problem: 'align takes a power of 2';
+			return;
+		;;
+		int fill: 0x90;
+		if AsmLex.tok is ','
+			call AsmLex.Next;
+			if AsmLex.tok is AsmLex.NAME and (AsmWords.Of) is (AsmWords.DIRECTIVE << 16) | AsmWords.DB
+				call AsmLex.Next;
+				fill is ((Settled) & 0xFF) as int;
+			;;
+			elif AsmLex.tok is AsmLex.NAME and (AsmWords.Of) is (AsmWords.DIRECTIVE << 16) | (AsmWords.RESERVE + 1)
+				call AsmLex.Next;
+				fill is 0;
+				call AsmLex.Next;
+			;;
+			elif AsmLex.tok is AsmLex.NAME
+				str word: '';
+				call AsmLex.Word: word;
+				if word is not 'nop'
+					call Problem: 'align fills with nop, or with a byte (db 0)';
+				;;
+				call AsmLex.Next;
+			;;
+		;;
+		if AsmCode.sections:(AsmCode.section).align < multiple
+			AsmCode.sections:(AsmCode.section).align is multiple as int;
+		;;
+		call AsmCode.Align: multiple as int fill;
+		AsmListing.unit is 1;
+	[end]
+
+	# section NAME, with align=, follows= and the ELF ones after it
+	[Special]
+		str word: '';
+		call AsmLex.Word: word;
+	[end: (word is '.tdata' or word is '.tbss' or word is '.note' or word is '.lrodata' or word is '.ldata' or word is '.lbss' or word is '.init_array' or word is '.fini_array' or word is '.preinit_array')]
+
+	[Section]
+		if AsmLex.tok is not AsmLex.NAME
+			call Problem: 'a section\'s name was expected';
+			return;
+		;;
+		if AsmLex.escaped
+			call Problem: 'a section\'s name can\'t start with a $';
+			return;
+		;;
+		call AsmCode.Enter: AsmLex.t + AsmLex.tok_start AsmLex.tok_len;
+		int s: AsmCode.section;
+		if not flat and (Special)
+			call Problem: 'this section is one a linker treats in a way of its own, which this assembler doesn\'t know';
+			return;
+		;;
+		call AsmLex.Next;
+		while AsmLex.tok is AsmLex.NAME
+			str word: '';
+			call AsmLex.Word: word;
+			call AsmLex.Next;
+			if AsmLex.tok is not '=' and not flat and not AsmCode.sections:s.told
+				AsmCode.sections:s.align is 1;                   # (NASM's way: with a word like exec, only align= says more)
+			;;
+			if AsmLex.tok is '='
+				bln two: AsmLex.t:(AsmLex.p - 2) is '=';         # (== is one sign, and not this one)
+				call AsmLex.Next;
+				if two
+					call Problem: 'a value was expected after the =';
+					return;
+				;;
+				if word is 'align'
+					i64 multiple: (Settled);
+					if multiple < 1 or multiple > 0x1000000 or (multiple & (multiple - 1)) is not 0
+						call Problem: 'align= takes a power of 2';
+						return;
+					;;
+					AsmCode.sections:s.align is multiple as int;
+					AsmCode.sections:s.told is true;
+					continue;
+				;;
+				if word is 'follows' and AsmLex.tok is AsmLex.NAME
+					int other: (AsmCode.FindSection: AsmLex.t + AsmLex.tok_start AsmLex.tok_len);
+					if other is 0
+						call Problem: 'follows= names a section there isn\'t (yet)';
+						return;
+					;;
+					AsmCode.sections:s.follows is other;
+					call AsmLex.Next;
+					continue;
+				;;
+				call Problem: ('a section\'s ' word '= isn\'t something this assembler knows');
+				return;
+			;;
+			when word
+				is 'exec'
+					AsmCode.sections:s.code is true;
+				;;
+				is 'noexec'
+					AsmCode.sections:s.code is false;
+				;;
+				is 'write'
+					AsmCode.sections:s.writes is true;
+				;;
+				is 'nowrite'
+					AsmCode.sections:s.writes is false;
+				;;
+				is 'progbits'
+					AsmCode.sections:s.room is false;
+				;;
+				is 'nobits'
+					AsmCode.sections:s.room is true;
+				;;
+				is 'alloc'
+					AsmCode.sections:s.unloaded is false;
+				;;
+				is 'noalloc'
+					AsmCode.sections:s.unloaded is true;
+				;;
+				else
+					call Problem: ('a section can\'t be \'' word '\' here');
+				;;
+			;;
+		;;
+	[end]
+
+	# [map symbols NAME], [bits 32] and the like
+	[Bracketed]
+		call AsmLex.Next;
+		str word: '';
+		call AsmLex.Word: word;
+		if word is 'map'
+			map_name is '';
+			call AsmLex.Next;
+			while AsmLex.tok is AsmLex.NAME
+				call AsmLex.Word: map_name;
+				call AsmLex.Next;
+			;;
+			return;
+		;;
+		if AsmLex.tok is AsmLex.NAME
+			int what: (AsmWords.Of);
+			int number: what & 0xFFFF;
+			if (what >> 16) is AsmWords.DIRECTIVE and number >= AsmWords.BITS and number <= AsmWords.DEFAULT
+				int calls: AsmLex.expansions;
+				int before: AsmReport.errors;
+				AsmLex.in_brackets is true;
+				call Directive: number;
+				AsmLex.in_brackets is false;
+				AsmLex.expansions is calls;              # (without a macro, unlike the plain form)
+				if AsmReport.errors is before and AsmLex.t:(AsmLex.p) is not ']'
+					call Problem: 'the ] is missing';
+				;;
+				return;
+			;;
+		;;
+		call Problem: ('[' word ' ...] isn\'t something this assembler knows');
+	[end]
+}

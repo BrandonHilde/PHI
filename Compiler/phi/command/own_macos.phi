@@ -1,4 +1,4 @@
-# What the language server needs of macOS that the library has no call for.
+# What phi needs of macOS that the library has no call for.
 use host.macos;
 
 phi.OwnSystem:MacOS
@@ -10,5 +10,28 @@ phi.OwnSystem:MacOS
 	# a file nobody can write to from now on
 	[Protect: ptr<u8> path: '';]
 		call LibC.chmod: path 0x124;
+	[end]
+
+	# a file to write to anywhere in it (new_, or as it is); -1 if it can't be
+	[Open: ptr<u8> path: ''; bln new_: true; : ptr<u8>]
+		int how: 0x201;                      # to write, and made when it isn't there
+		if new_
+			how is 0x601;                      # (and emptied)
+		;;
+	[end: (LibC.open: path how 420) as ptr<u8>]
+
+	[WriteAt: ptr<u8> file: 0; i64 place: 0; ptr<u8> bytes: 0; int count: 0; : bln]
+		int fd: file as int;
+		if (LibC.lseek: fd place 0) is not place return false;
+		int done: 0;
+		while done < count
+			i64 n: (LibC.write: fd (bytes + done) (count - done) as u64);
+			if n <= 0 return false;
+			done is done + (n as int);
+		;;
+	[end: true]
+
+	[Close: ptr<u8> file: 0;]
+		call LibC.close: file as int;
 	[end]
 }

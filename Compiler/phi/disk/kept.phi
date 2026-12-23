@@ -1,0 +1,490 @@
+# A disk that keeps what its kernel saved (phi run --keep-disk): the programs on it (NAME.BIN) that changed or are new are
+# taken from the new image, and every other file stays as it was (Compiler/Phi.Cli/FatImage.cs).
+use data.buffer;
+use disk.fat;
+use disk.space;
+use memory.mem;
+use user.strings;
+
+# a file or folder read back from a partition: its entry, and its bytes or what's in it
+struct.FatItem
+{
+	u8 entry[32];
+	ptr<u8> bytes;
+	int size;
+	bln folder;
+	ref FatItem items[];
+
+	# its name as the entry has it: README  TXT
+	[Name: : str]
+		str name: '';
+		while int i: 0; i < 11; i++;
+			name++ entry:i as chr;
+		;;
+	[end: name]
+
+	# and as a path says it: README.TXT
+	[Said: : str]
+		str whole: (Name);
+		str stem: (Strings.TrimEnd: (Strings.Part: whole 0 8));
+		str ending: (Strings.TrimEnd: (Strings.Part: whole 8));
+		if ending.len is 0 return stem;
+	[end: (stem '.' ending)]
+
+	[IsProgram: : bln]
+	[end: not folder and entry:8 is 'B' and entry:9 is 'I' and entry:10 is 'N']
+
+	[HasProgram: : bln]
+		if (IsProgram) return true;
+		while each one in items
+			if (one.HasProgram) return true;
+		;;
+	[end: false]
+
+	[SameName: ref FatItem other; : bln]
+	[end: folder is other.folder and (Mem.Equal: addr entry addr other.entry 11)]
+}
+
+# a partition read
+struct.FatReader
+{
+	FatLayout shape;
+	ref FatSpace space;
+	ptr<u32> fat;
+	int count;
+
+	# its shape and its table; or why it isn't one PHI reads
+	[Start: ref FatSpace its; : str]
+		space is its;
+		str why: (shape.Of: its);
+		if why.len > 0 return why;
+		count is (shape.Clusters) + 2;
+		int width: 2;
+		if shape.fat32
+			width is 4;
+		;;
+		int size: count * width;
+		ptr<u8> table: new u8[size];
+		if not (space.Read: (shape.reserved as i64) * 512 table size) return 'its table can\'t be read';
+		fat is new u32[count];
+		while int i: 0; i < count; i++;
+			if shape.fat32
+				fat:i is ((Fat.Get32: table i * 4) & 0x0FFFFFFF) as u32;
+			;;
+			else
+				fat:i is (Fat.Get16: table i * 2) as u32;
+			;;
+		;;
+		free table;
+	[end: '']
+
+	# everything on it, as what's in a folder with no name
+	[All: ref FatItem root;]
+		root.folder is true;
+		if shape.fat32
+			call Folder: shape.root_cluster root;
+			return;
+		;;
+		int size: shape.roots * 32;
+		ptr<u8> entries: new u8[size];
+		if (space.Read: ((shape.RootStart) as i64) * 512 entries size)
+			call Entries: entries size root;
+		;;
+		free entries;
+	[end]
+
+	[Folder: int cluster: 0; ref FatItem into_;]
+		int size: 0;
+		ptr<u8> entries: (Chain: cluster 0x7FFFFFFF addr size);
+		call Entries: entries size into_;
+		free entries;
+	[end]
+
+	[Entries: ptr<u8> e: 0; int size: 0; ref FatItem into_;]
+		while int k: 0; k + 32 <= size; k is k + 32;
+			if e:k is 0 break;                       # the end of the folder
+			u8 kind: e:(k + 11);
+			if e:k is 0xE5 or e:k is '.' or kind is 0x0F continue;      # deleted, . and .., long names
+			ref FatItem one: new FatItem;
+			call Mem.Copy: addr one.entry (e + k) 32;
+			int first: (FirstOf: e + k);
+			one.folder is (kind & Fat.FOLDER) is not 0;
+			if one.folder
+				call Folder: first one;
+			;;
+			elif (kind & Fat.LABEL) is 0
+				i64 its: (Fat.Get32: e k + 28);
+				if its > 0x7FFFFFFF
+					its is 0x7FFFFFFF;
+				;;
+				one.bytes is (Chain: first its as int addr one.size);
+			;;
+			into_.items++ one;
+		;;
+	[end]
+
+	[FirstOf: ptr<u8> e: 0; : int]
+		int first: (Fat.Get16: e 26);
+		if shape.fat32
+			first is first | ((Fat.Get16: e 20) << 16);
+		;;
+	[end: first]
+
+	# A chain's bytes, up to most of them, and how many there are (one that comes round to itself, or leaves the disk, ends).
+	[Chain: int first: 0; int most: 0; ptr<int> size: 0; : ptr<u8>]
+		int step_: (shape.ClusterBytes);
+		int clusters: 0;
+		int cluster: first;
+		while cluster >= 2 and cluster < count and clusters < count and (clusters as i64) * step_ < most
+			clusters++;
+			cluster is fat:cluster as int;
+		;;
+		int room: clusters * step_;
+		if room > most
+			room is most;
+		;;
+		ptr<u8> bytes: new u8[room + 1];
+		int done: 0;
+		cluster is first;
+		while done < room
+			int n: room - done;
+			if n > step_
+				n is step_;
+			;;
+			if not (space.Read: (shape.PlaceOf: cluster) (bytes + done) n) break;
+			done is done + n;
+			cluster is fat:cluster as int;
+		;;
+		size:0 is done;
+	[end: bytes]
+}
+
+# where an entry is in a folder: its place in the partition, or -1
+struct.FatFound
+{
+	i64 place;
+	u8 entry[32];
+}
+
+struct.KeptDisk
+{
+	str refreshed[];                # the path of each program that was replaced or added
+	str errors[];
+	FatReader old;
+	FatReader fresh;
+	FatMaker maker;
+
+	[Start: ref FatSpace kept; ref FatSpace built; bln fat32: false; : bln]
+		str why: (old.Start: kept);
+		if why.len > 0
+			errors++ ('the kept disk can\'t be brought up to date: ' why);
+			return false;
+		;;
+		why is (fresh.Start: built);
+		if why.len > 0
+			errors++ ('the new disk: ' why);
+			return false;
+		;;
+		if old.shape.fat32 is not fat32
+			errors++ 'the kept disk can\'t be brought up to date: its boot sector and its partition table say different things of it';
+			return false;
+		;;
+	[end: true]
+
+	# ---------------------------------------------------------------- a FAT16 one, written again
+
+	# The kept FAT16 partition with every program taken from the new one, into made_: changed programs are replaced and new ones
+	# added, and everything else the kernel saved stays as it was. It keeps its own size and shape, whatever the new one's is.
+	[Refresh: ref FatSpace kept; ref FatSpace built; ref FatSpace made_; : bln]
+		if not (Start: kept built false) return false;
+		ref FatItem root: new FatItem;
+		ref FatItem new_: new FatItem;
+		call old.All: root;
+		call fresh.All: new_;
+		call Merge: root new_ '';
+
+		maker.shape is old.shape;
+		call made_.Hold: old.shape.sectors * 512;
+		call maker.Begin: made_;
+		# (its own boot sector, as another tool may have written it: only phi's numbers matter to PHI)
+		u8 boot[512];
+		if not (kept.Read: 0 addr boot 512) return false;
+		call made_.Write: 0 addr boot 512;
+		new Buffer entries;
+		call Items: root 0 entries;
+		call maker.Finish: entries 'the kept disk';
+		errors++ maker.errors;
+	[end: errors.len is 0]
+
+	[Merge: ref FatItem kept; ref FatItem built; ptr<u8> folder: '';]
+		while each b in built.items
+			ref FatItem item: b;
+			int had: -1;
+			while int k: 0; k < kept.items.len; k++;
+				if had < 0 and (item.SameName: kept.items:k)
+					had is k;
+				;;
+			;;
+			str path: (folder (item.Said));
+			if item.folder
+				# (a new folder comes across only if it has programs in it)
+				ref FatItem inside;
+				if had >= 0
+					inside is kept.items:had;
+				;;
+				else
+					ref FatItem made_: new FatItem;
+					call Mem.Copy: addr made_.entry addr item.entry 32;
+					made_.folder is true;
+					inside is made_;
+				;;
+				int before: refreshed.len;
+				call Merge: inside item (path '/');
+				if had < 0 and refreshed.len > before
+					kept.items++ inside;
+				;;
+				continue;
+			;;
+			if not (item.IsProgram) continue;
+			if had >= 0
+				ref FatItem its: kept.items:had;
+				if its.size is item.size and (Mem.Equal: its.bytes item.bytes item.size as u32) continue;
+				kept.items:had is item;
+			;;
+			else
+				kept.items++ item;
+			;;
+			refreshed++ path;
+		;;
+	[end]
+
+	# entries for what was read back, their bytes and folders written
+	[Items: ref FatItem from; int parent: 0; Buffer entries;]
+		int step_: (maker.shape.ClusterBytes);
+		while each one in from.items
+			ref FatItem item: one;
+			int first: 0;
+			if item.folder
+				first is (maker.Take: ((item.items.len + 2) * 32 + step_ - 1) / step_ (item.Said));
+				if first is 0 continue;
+				new Buffer inside;
+				call Dots: item first parent inside;
+				call Items: item first inside;
+				call maker.Chain: first (inside.Text) inside.bytes.len;
+			;;
+			elif item.size > 0
+				first is (maker.Take: (item.size + step_ - 1) / step_ (item.Said));
+				if first is 0 continue;
+				call maker.Chain: first item.bytes item.size;
+			;;
+			call Entry: item first entries;
+		;;
+	[end]
+
+	[Entry: ref FatItem item; int first: 0; Buffer entries;]
+		u8 e[32];
+		call Mem.Copy: addr e addr item.entry 32;
+		call maker.SetCluster: addr e first;
+		call entries.AddBytes: addr e 32;
+	[end]
+
+	# a folder's first two entries: . is itself, and .. what it's in
+	[Dots: ref FatItem item; int first: 0; int parent: 0; Buffer entries;]
+		u8 e[32];
+		call Mem.Copy: addr e addr item.entry 32;
+		call Fat.PutText: addr e 0 '.          ';
+		call maker.SetCluster: addr e first;
+		call entries.AddBytes: addr e 32;
+		call Fat.PutText: addr e 0 '..         ';
+		call maker.SetCluster: addr e parent;
+		call entries.AddBytes: addr e 32;
+	[end]
+
+	# ---------------------------------------------------------------- a FAT32 one, where it is
+
+	# A kept FAT32 partition (in its image's file) with every program taken from the new one, where it is: a changed program's old
+	# clusters are freed and it gets new ones, a new program (and a new folder that has programs in it) an entry where there's
+	# room, and everything else the kernel saved stays where it is, untouched. (It's too big to read whole and write again, as
+	# a FAT16 one is.)
+	[RefreshInPlace: ref FatSpace kept; ref FatSpace built; : bln]
+		if not (Start: kept built true) return false;
+		ref FatItem new_: new FatItem;
+		call fresh.All: new_;
+		maker.shape is old.shape;
+		maker.space is kept;
+		maker.fat is old.fat;
+		maker.count is old.count;
+		maker.next is 2;
+		call Programs: old.shape.root_cluster 0 new_ '';
+		errors++ maker.errors;
+		if errors.len > 0 return false;
+		call maker.Tables;
+		call maker.Info;
+	[end: true]
+
+	# the programs in a folder put in the kept one at cluster (whose parent's at parent)
+	[Programs: int cluster: 0; int parent: 0; ref FatItem from; ptr<u8> folder: '';]
+		int step_: (maker.shape.ClusterBytes);
+		while each one in from.items
+			ref FatItem item: one;
+			str path: (folder (item.Said));
+			new FatFound found;
+			call Find: cluster item found;
+			if item.folder
+				if not (item.HasProgram) continue;
+				int inside: 0;
+				if found.place >= 0
+					inside is (old.FirstOf: addr found.entry);
+				;;
+				else
+					# a new folder, made empty (. and ..), then its programs put in it
+					inside is (TakeFree: 1 path);
+					if inside is 0 return;
+					new Buffer dots;
+					call Dots: item inside parent dots;
+					call dots.AddRepeated: 0 step_ - 64;
+					call maker.Chain: inside (dots.Text) step_;
+					if not (AddEntry: cluster item inside path) return;
+				;;
+				int its: cluster;
+				if cluster is maker.shape.root_cluster
+					its is 0;
+				;;
+				call Programs: inside its item (path '/');
+				continue;
+			;;
+			if not (item.IsProgram) continue;
+			if found.place >= 0
+				int size: 0;
+				int first: (old.FirstOf: addr found.entry);
+				if (Fat.Get32: addr found.entry 28) is item.size
+					ptr<u8> bytes: (old.Chain: first item.size addr size);
+					bln same: size is item.size and (Mem.Equal: bytes item.bytes size as u32);
+					free bytes;
+					if same continue;
+				;;
+				call Free_: first;
+			;;
+			int start: 0;
+			if item.size > 0
+				start is (TakeFree: (item.size + step_ - 1) / step_ path);
+				if start is 0 return;
+				call maker.Chain: start item.bytes item.size;
+			;;
+			if found.place >= 0
+				new Buffer entry;
+				call Entry: item start entry;
+				call maker.space.Write: found.place (entry.Text) 32;
+			;;
+			elif not (AddEntry: cluster item start path)
+				return;
+			;;
+			refreshed++ path;
+		;;
+	[end]
+
+	# where the folder at cluster has the item's entry
+	[Find: int cluster: 0; ref FatItem item; FatFound found;]
+		found.place is -1;
+		u8 sector[512];
+		int most: old.count;
+		int c: cluster;
+		while c >= 2 and c < old.count and most > 0
+			i64 start: (maker.shape.PlaceOf: c);
+			while int s: 0; s < maker.shape.per_cluster; s++;
+				if not (maker.space.Read: start + s * 512 addr sector 512) return;
+				while int k: 0; k < 512; k is k + 32;
+					if sector:k is 0 return;
+					u8 kind: sector:(k + 11);
+					if sector:k is 0xE5 or kind is 0x0F continue;
+					if ((kind & Fat.FOLDER) is not 0) is not item.folder continue;
+					if not (Mem.Equal: addr sector:k addr item.entry 11) continue;
+					found.place is start + s * 512 + k;
+					call Mem.Copy: addr found.entry addr sector:k 32;
+					return;
+				;;
+			;;
+			c is maker.fat:c as int;
+			most--;
+		;;
+	[end]
+
+	# an entry put in the folder at cluster, where there's room (a free or deleted one), else in a cluster added to it
+	[AddEntry: int cluster: 0; ref FatItem item; int first: 0; ptr<u8> path: ''; : bln]
+		new Buffer entry;
+		call Entry: item first entry;
+		u8 sector[512];
+		int most: old.count;
+		int last: cluster;
+		int c: cluster;
+		while c >= 2 and c < old.count and most > 0
+			last is c;
+			i64 start: (maker.shape.PlaceOf: c);
+			while int s: 0; s < maker.shape.per_cluster; s++;
+				if not (maker.space.Read: start + s * 512 addr sector 512) return false;
+				while int k: 0; k < 512; k is k + 32;
+					if sector:k is not 0 and sector:k is not 0xE5 continue;
+					return (maker.space.Write: start + s * 512 + k (entry.Text) 32);
+				;;
+			;;
+			c is maker.fat:c as int;
+			most--;
+		;;
+		int more: (TakeFree: 1 path);
+		if more is 0 return false;
+		maker.fat:last is more as u32;
+		call entry.AddRepeated: 0 (maker.shape.ClusterBytes) - 32;
+		call maker.Chain: more (entry.Text) entry.bytes.len;
+	[end: true]
+
+	# a chain of clusters taken where they're free (a kept disk's may be anywhere); 0 if there aren't enough
+	[TakeFree: int clusters: 0; ptr<u8> for_: ''; : int]
+		int taken: 0;
+		int c: maker.next;
+		if c < 2
+			c is 2;
+		;;
+		int first: 0;
+		int last: 0;
+		int from: c;
+		while from < maker.count and taken < clusters
+			if maker.fat:from is 0
+				taken++;
+			;;
+			from++;
+		;;
+		if taken < clusters
+			maker.errors++ (for_ ': the kept disk (' (maker.shape.Megabytes) ' MB) is full');
+			return 0;
+		;;
+		taken is 0;
+		while taken < clusters
+			if maker.fat:c is 0
+				if first is 0
+					first is c;
+				;;
+				else
+					maker.fat:last is c as u32;
+				;;
+				maker.fat:c is (maker.shape.EndOfChain);
+				last is c;
+				taken++;
+			;;
+			c++;
+		;;
+		maker.next is last + 1;
+	[end: first]
+
+	[Free_: int first: 0;]
+		int c: first;
+		while c >= 2 and c < maker.count
+			int after: maker.fat:c as int;
+			if after is 0 return;                    # (one that's free already: the chain came round)
+			maker.fat:c is 0;
+			if c < maker.next
+				maker.next is c;
+			;;
+			c is after;
+		;;
+	[end]
+}

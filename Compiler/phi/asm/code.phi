@@ -1,0 +1,540 @@
+# The code and data as they're made, and the layout that settles where everything goes.
+#
+# Bytes whose number is known go in `code`, one section's after another's as the text switches
+# between them (each stretch is a run). What isn't settled when it's read (a jump to a label further
+# on, an align, a times whose count needs a label) is a piece: it has a place among the settled
+# bytes and a size of its own. A label's place is its settled bytes (off) and the sizes of the
+# pieces before it, which `after` adds up. Numbers that need a label's place are fixups: filled in
+# at the end.
+
+use memory.mem;
+use asm.values;
+use asm.x86;
+
+struct.AsmSection
+{
+	ptr<u8> name;
+	int len;
+	int start_symbol;        # $$
+	int size;                # its settled bytes, up to the last time the text left it
+	int last;                # its last piece, or -1
+	int align;
+	int follows;             # the section it goes after, or 0
+	bln told;                # `align=` was given
+	bln code;                # it's run and not only read
+	bln writes;
+	bln unloaded;            # it's only in the file (.comment)
+	bln room;                # room for data and no data (.bss): it isn't in the file
+	i64 address;             # where it's loaded (a flat file)
+	int image;               # where it starts in AsmCode.image
+	int total;               # its bytes, pieces and all
+}
+
+struct.AsmRun
+{
+	int section;
+	int first;               # in code
+	int off;                 # and in the section's settled bytes
+	int before;              # the section's last piece before it, or -1
+}
+
+struct.AsmPiece
+{
+	u8 kind;                 # JUMP, TIMES, ALIGN or LATE
+	u8 op;                   # a jump's short opcode, or what an align is filled with
+	u8 wide;                 # the bytes of a long jump's number: 2 or 4
+	u8 mode;                 # 16, 32 or 64-bit code
+	bln long_only;
+	int section;
+	int run;
+	int first;               # where it goes in code
+	int off;                 # and in the section's settled bytes
+	int before;              # the section's piece before it, or -1
+	int size;
+	int line;
+	int plus;                # a jump's target: a symbol,
+	int c;                   # and a number added
+	int extra;               # or a value in AsmValues.kept; a times's count; an align's multiple; a LATE's number
+	int unit;                # a times: where its bytes are in units, and how many
+	int unit_len;
+}
+
+struct.AsmFixup
+{
+	int section;
+	int off;                 # in the section's settled bytes
+	int before;              # the section's piece before it, or -1
+	int line;
+	int plus;
+	int c;
+	int extra;               # or a value in AsmValues.kept
+	u8 width;                # 1, 2, 4 or 8 bytes
+	bln relative;            # less the address after the instruction, which is
+	u8 tail;                 # this many bytes past the number
+	bln signed;              # 4 bytes that the processor makes 8, with their sign
+	u8 wraps;                # and it's in 16 or 32-bit code, whose addresses are 2 or 4 bytes: they go round
+}
+
+phi.AsmCode:Library
+{
+	const int JUMP: 1;
+	const int TIMES: 2;
+	const int ALIGN: 3;
+	const int LATE: 4;       # an instruction whose length depends on a label
+
+	const int TRIES: 1000;   # passes in a row that get no nearer to an end before pieces may only grow, so
+	                         # that there is one: about where NASM gives a program up. (A big one can take
+	                         # more than this in all, each changing less than the one before.)
+
+	u8 code[];
+	AsmSection sections[];
+	AsmRun runs[];
+	AsmPiece pieces[];
+	int after[];             # the sizes of a section's pieces up to and with this one
+	AsmFixup fixups[];
+	u8 units[];
+
+	int section: 0;          # the one being added to
+	int bias: 0;             # code.len + bias is the place in it
+	int last: -1;            # its last piece
+	int passes: 0;
+
+	i64 origin: 0;           # org
+
+	u8 image[];              # the finished bytes, a section after another
+
+	[Start]
+		code.len is 0;
+		sections.len is 0;
+		sections++;
+		runs.len is 0;
+		pieces.len is 0;
+		after.len is 0;
+		fixups.len is 0;
+		units.len is 0;
+		image.len is 0;
+		section is 0;
+		bias is 0;
+		last is -1;
+		origin is 0;
+	[end]
+
+	# ---------------------------------------------------------------- sections
+
+	[FindSection: ptr<u8> name: 0; int length: 0;]
+		while int i: 1; i < sections.len; i++;
+			if sections:i.len is length
+				int k: 0;
+				while k < length and sections:i.name:k is name:k
+					k++;
+				;;
+				if k is length return i;
+			;;
+		;;
+	[end: 0]
+
+	[Called: ptr<u8> name: 0; int length: 0; str word;]
+		if word.len is not length return false;
+		while int i: 0; i < length; i++;
+			if name:i is not word:i as u8 return false;
+		;;
+	[end: true]
+
+	# go to a section, made if it's new
+	[Enter: ptr<u8> name: 0; int length: 0;]
+		int s: (FindSection: name length);
+		if s is 0
+			sections++;
+			s is sections.len - 1;
+			sections:s.name is name;
+			sections:s.len is length;
+			sections:s.last is -1;
+			sections:s.align is 1;
+			# (what NASM takes the ones it knows to be)
+			if (Called: name length '.text')
+				sections:s.code is true;
+				sections:s.align is 16;
+			;;
+			elif (Called: name length '.data')
+				sections:s.writes is true;
+				sections:s.align is 4;
+			;;
+			elif (Called: name length '.bss')
+				sections:s.writes is true;
+				sections:s.room is true;
+				sections:s.align is 4;
+			;;
+			elif (Called: name length '.rodata')
+				sections:s.align is 4;
+			;;
+			elif (Called: name length '.comment')
+				sections:s.unloaded is true;
+			;;
+			AsmValues.symbols++;
+			int symbol: AsmValues.symbols.len - 1;
+			AsmValues.symbols:symbol.kind is AsmValues.START as u8;
+			AsmValues.symbols:symbol.section is s;
+			AsmValues.symbols:symbol.before is -1;
+			sections:s.start_symbol is symbol;
+		;;
+		if s is section return;
+		if section is not 0
+			sections:section.size is code.len + bias;
+			sections:section.last is last;
+		;;
+		section is s;
+		bias is sections:s.size - code.len;
+		last is sections:s.last;
+		runs++;
+		runs:(runs.len - 1).section is s;
+		runs:(runs.len - 1).first is code.len;
+		runs:(runs.len - 1).off is sections:s.size;
+		runs:(runs.len - 1).before is last;
+	[end]
+
+	# ---------------------------------------------------------------- pieces and fixups
+
+	[Piece: int kind: 0; int size: 0;]
+		pieces++;
+		int i: pieces.len - 1;
+		ptr<AsmPiece> n: addr pieces:i;
+		n.kind is kind as u8;
+		n.mode is AsmX86.mode as u8;
+		n.section is section;
+		n.run is runs.len - 1;
+		n.first is code.len;
+		n.off is code.len + bias;
+		n.before is last;
+		n.size is size;
+		n.line is AsmLex.line;
+		after++ 0;
+		last is i;
+	[end: i]
+
+	# a number of so many bytes, `off` into the section's settled bytes after the piece `before`,
+	# that's filled in once every label has its place
+	[Fixup: AsmValue v; int off: 0; int before: 0; int width: 0; bln relative: false; int tail: 0; bln signed: false;]
+		fixups++;
+		ptr<AsmFixup> f: addr fixups:(fixups.len - 1);
+		f.section is section;
+		f.off is off;
+		f.before is before;
+		f.line is AsmLex.line;
+		f.width is width as u8;
+		f.relative is relative;
+		f.tail is tail as u8;
+		f.signed is signed;
+		if AsmX86.mode is not 64
+			f.wraps is (AsmX86.mode / 8) as u8;
+		;;
+		if v.minus is 0 and v.tree is 0 and v.c >= -2147483647 and v.c <= 2147483647
+			f.plus is v.plus;
+			f.c is v.c as int;
+			return;
+		;;
+		AsmValues.kept++ v;
+		f.extra is AsmValues.kept.len - 1;
+	[end]
+
+	[Align: int multiple: 1; int fill: 0x90;]
+		if multiple <= 1 return;
+		if last < 0
+			int n: (-(code.len + bias)) & (multiple - 1);
+			while int i: 0; i < n; i++;
+				code++ fill as u8;
+			;;
+			return;
+		;;
+		int piece: (Piece: ALIGN 0);
+		pieces:piece.op is fill as u8;
+		pieces:piece.extra is multiple;
+	[end]
+
+	# ---------------------------------------------------------------- the layout
+
+	# Every piece's size: each is decided again in each pass, as NASM does it, until a pass changes
+	# nothing. A label behind has this pass's place, a label ahead the last pass's, and in the first
+	# pass a jump ahead is taken to be short. (Plan.md, "Which jumps are short".)
+	[Settle]
+		if section is not 0
+			sections:section.size is code.len + bias;
+			sections:section.last is last;
+		;;
+		passes is 0;
+		bln changed: true;
+		stalled is 0;
+		int prior: 0;
+		while changed and stalled < TRIES * 2
+			passes++;
+			changed is (Pass);
+			if changes >= prior and passes > 1
+				stalled++;
+			;;
+			elif stalled < TRIES
+				stalled is 0;
+			;;
+			prior is changes;
+			if passes is TRIES * 20 and stalled < TRIES      # (or sizes that take turns could go on for ever)
+				stalled is TRIES;
+			;;
+		;;
+		if changed and AsmReport.errors is 0
+			call AsmReport.Error: unsettled 'this never settles: its value depends on where it is itself';
+		;;
+		AsmValues.first_pass is false;
+		AsmValues.in_layout is false;
+		while int s: 1; s < sections.len; s++;
+			sections:s.total is sections:s.size;
+			if sections:s.last >= 0
+				sections:s.total is sections:s.size + after:(sections:s.last);
+			;;
+		;;
+	[end]
+
+	int unsettled: 0;                # the line of the last thing that changed
+	int changes: 0;                  # how many sizes the last pass changed
+	int stalled: 0;                  # passes since one changed fewer than the one before it
+
+	[Pass]
+		bln first: passes is 1;
+		bln grow_only: stalled >= TRIES;
+		changes is 0;
+		bln changed: false;
+		AsmValues.first_pass is first;
+		AsmValues.in_layout is true;
+		AsmValues.moved is false;
+		int equ: 0;
+		while int i: 0; i < pieces.len; i++;
+			if equ < AsmValues.moving.len
+				equ is (AsmValues.Capture: equ i);
+			;;
+			ptr<AsmPiece> n: addr pieces:i;
+			int prior: 0;
+			if n.before >= 0
+				prior is after:(n.before);
+			;;
+			int size: n.size;
+			if n.kind is JUMP
+				size is (JumpSize: n i prior first);
+			;;
+			elif n.kind is ALIGN
+				size is (-(n.off + prior)) & (n.extra - 1);
+			;;
+			elif n.kind is TIMES
+				size is (TimesSize: n i);
+				if first and not AsmValues.known
+					call AsmReport.Error: n.line 'the count of a times can\'t depend on a label further on';
+				;;
+			;;
+			else
+				AsmValues.from_piece is i;
+				after:i is prior + size;
+				size is (AsmX86.LateSize: n.extra);
+			;;
+			if grow_only and n.kind is not ALIGN and size < n.size
+				size is n.size;
+			;;
+			if size is not n.size
+				n.size is size;
+				changed is true;
+				changes++;
+				unsettled is n.line;
+			;;
+			after:i is prior + size;
+		;;
+		equ is (AsmValues.Capture: equ pieces.len);
+		if AsmValues.moved
+			unsettled is AsmValues.moved_line;
+		;;
+	[end: changed or first or AsmValues.moved]
+
+	[LongSize: ptr<AsmPiece> n: 0;]
+		if n.op is 0xEB return n.wide + 1;
+	[end: n.wide + 2]
+
+	[JumpSize: ptr<AsmPiece> n: 0; int i: 0; int prior: 0; bln first: false;]
+		if n.long_only return (LongSize: n);
+		if n.extra is 0
+			ptr<AsmSymbol> s: addr AsmValues.symbols:(n.plus);
+			if s.kind is AsmValues.LABEL
+				if s.section is not n.section return (LongSize: n);
+				if first and s.order > i return 2;
+				int target: s.off + n.c;
+				if s.before >= 0
+					target is target + after:(s.before);
+				;;
+				int far: target - (n.off + prior + 2);
+				if far >= -128 and far <= 127 return 2;
+				return (LongSize: n);
+			;;
+			if s.kind is AsmValues.OUTSIDE return (LongSize: n);
+		;;
+		AsmValues.from_piece is i;
+		AsmValue v;
+		call Target: n v;
+		call AsmValues.Work: v;
+		if not AsmValues.known return 2;
+		if AsmValues.place is not n.section return (LongSize: n);
+		i64 distance: AsmValues.c - (n.off + prior + 2);
+		if distance >= -128 and distance <= 127 return 2;
+	[end: (LongSize: n)]
+
+	[Target: ptr<AsmPiece> n: 0; AsmValue v;]
+		call AsmValues.Clear: v;
+		if n.extra is not 0
+			v is AsmValues.kept:(n.extra);
+			return;
+		;;
+		v.plus is n.plus;
+		v.c is n.c;
+	[end]
+
+	[TimesSize: ptr<AsmPiece> n: 0; int i: 0;]
+		AsmValues.from_piece is i;
+		AsmValue v: AsmValues.kept:(n.extra);
+		call AsmValues.Work: v;
+		if not AsmValues.known return 0;
+		if AsmValues.c < 0 return 0;                    # (said in Finish, once it's settled)
+		if AsmValues.c * n.unit_len > 1000000000 return 0;
+	[end: (AsmValues.c as int) * n.unit_len]
+
+	# ---------------------------------------------------------------- the finished bytes
+
+	# How far the pieces up to this one, a section's last before some place, move that place along.
+	[Moved: int piece: 0;]
+		if piece < 0 return 0;
+	[end: after:piece]
+
+	# image is every section's bytes, each section from its .image on, with the pieces written out
+	# and zeros where the fixups go
+	[Compose]
+		int size: 0;
+		while int s: 1; s < sections.len; s++;
+			int stop: sections:s.image + sections:s.total;
+			if stop > size
+				size is stop;
+			;;
+		;;
+		image.len is 0;
+		while image.len < size
+			image++ 0;
+		;;
+		int piece: 0;
+		while int r: 0; r < runs.len; r++;
+			int into_run: runs:r.first;
+			int run_end: code.len;
+			if r + 1 < runs.len
+				run_end is runs:(r + 1).first;
+			;;
+			int to: sections:(runs:r.section).image + runs:r.off + (Moved: runs:r.before);
+			while piece < pieces.len and pieces:piece.run is r
+				ptr<AsmPiece> n: addr pieces:piece;
+				call Settled: to into_run n.first - into_run;
+				to++ n.first - into_run;
+				into_run is n.first;
+				call WritePiece: n to;
+				to++ n.size;
+				piece++;
+			;;
+			call Settled: to into_run run_end - into_run;
+		;;
+	[end]
+
+	[Settled: int to: 0; int from: 0; int count: 0;]
+		if count is 0 return;
+		if to + count > image.len or from + count > code.len
+			throw 'the layout and the code disagree';           # (Mem.Copy has no checks of its own)
+		;;
+		call Mem.Copy: addr image:to addr code:from count as u32;
+	[end]
+
+	[WritePiece: ptr<AsmPiece> n: 0; int to: 0;]
+		if n.kind is JUMP
+			int number: to;
+			int width: 1;
+			if n.size is 2
+				image:to is n.op;
+				number is to + 1;
+			;;
+			else
+				width is n.wide;
+				if n.op is 0xEB
+					image:to is 0xE9;
+					number is to + 1;
+				;;
+				else
+					image:to is 0x0F;
+					image:(to + 1) is (n.op + 0x10) as u8;
+					number is to + 2;
+				;;
+			;;
+			AsmValue v;
+			call Target: n v;
+			int off: n.off + number - to;
+			int line: AsmLex.line;
+			AsmLex.line is n.line;
+			section is n.section;
+			AsmX86.mode is n.mode;
+			call Fixup: v off n.before width true 0;
+			AsmLex.line is line;
+			return;
+		;;
+		if n.kind is ALIGN
+			while int i: 0; i < n.size; i++;
+				image:(to + i) is n.op;
+			;;
+			return;
+		;;
+		if n.kind is TIMES
+			int from: 0;
+			while int k: 0; k < n.size; k++;
+				image:(to + k) is units:(n.unit + from);
+				from++;
+				if from is n.unit_len
+					from is 0;
+				;;
+			;;
+			AsmValues.first_pass is false;
+			AsmValue count: AsmValues.kept:(n.extra);
+			call AsmValues.Work: count;
+			if AsmValues.c < 0
+				call AsmReport.Error: n.line ('TIMES value ' AsmValues.c ' is negative');
+			;;
+			elif AsmValues.place is not 0 or not AsmValues.known
+				call AsmReport.Error: n.line 'the count of a times isn\'t a number';
+			;;
+			return;
+		;;
+		section is n.section;
+		AsmX86.mode is n.mode;
+		AsmLex.line is n.line;
+		call AsmX86.LateWrite: n.extra n.off n.before to;
+	[end]
+
+	# ---------------------------------------------------------------- filling the numbers in
+
+	[FixupValue: ptr<AsmFixup> f: 0; AsmValue v;]
+		call AsmValues.Clear: v;
+		if f.extra is not 0
+			v is AsmValues.kept:(f.extra);
+			return;
+		;;
+		v.plus is f.plus;
+		v.c is f.c;
+	[end]
+
+	[Put: int to: 0; int width: 0; i64 number: 0;]
+		u64 n: number as u64;
+		while int i: 0; i < width; i++;
+			image:(to + i) is (n & 0xFF) as u8;
+			n is n >> 8;
+		;;
+	[end]
+
+	# is it in the range a number of this many bytes can hold, with a sign or without?
+	[Fits: i64 number: 0; int width: 0; bln relative: false;]
+		if width is 8 return true;
+		i64 most: (1 as i64) << (width * 8 - 1);
+		if relative return number >= -most and number < most;
+	[end: number >= -most and number < most * 2]
+}

@@ -24,16 +24,16 @@ phi.ArmAsm:Program
 			call Words_: text size (name '.words');
 			continue;
 		;;
-		if not (AsmLines.Assemble: text name)
-			log (AsmLines.errors.Text);
+		if not (ArmLines.Assemble: text name)
+			log (ArmLines.errors.Text);
 			continue;
 		;;
-		if not (AsmObject.Make: 0x000B0000)
-			log (AsmLines.errors.Text);
+		if not (ArmObject.Make: 0x000B0000)
+			log (ArmLines.errors.Text);
 			continue;
 		;;
 		str target: (name '.phi.o');
-		if (OS.WriteFile: target AsmObject.bytes AsmObject.size) is not 1
+		if (OS.WriteFile: target ArmObject.bytes ArmObject.size) is not 1
 			log 'can\'t write ' target '\n';
 		;;
 	;;
@@ -41,7 +41,7 @@ phi.ArmAsm:Program
 	# (each line by itself: what one leaves for later is its own)
 	[Words_: ptr<u8> text: 0; int size: 0; str target;]
 		call made_.Clear;
-		call AsmLines.Begin: text '';
+		call ArmLines.Begin: text '';
 		int i: 0;
 		while i < size
 			ArmRead.p is i;
@@ -49,16 +49,16 @@ phi.ArmAsm:Program
 				i++;
 			;;
 			i++;
-			int before: AsmLines.sections:0.size;
-			call AsmLines.Statement;
-			if AsmLines.wrong > 0
-				call made_.Add: (AsmLines.errors.Text);
-				call AsmLines.errors.Clear;
-				AsmLines.wrong is 0;
+			int before: ArmLines.sections:0.size;
+			call ArmLines.Statement;
+			if ArmLines.wrong > 0
+				call made_.Add: (ArmLines.errors.Text);
+				call ArmLines.errors.Clear;
+				ArmLines.wrong is 0;
 				continue;
 			;;
-			if AsmLines.sections:0.size is before continue;
-			ptr<u32> word: (AsmLines.sections:0.bytes + before) as ptr<u32>;
+			if ArmLines.sections:0.size is before continue;
+			ptr<u32> word: (ArmLines.sections:0.bytes + before) as ptr<u32>;
 			call made_.AddHex: word:0 as u64 8;
 			call made_.AddByte: '\n';
 		;;

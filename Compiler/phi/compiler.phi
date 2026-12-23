@@ -12,6 +12,7 @@ use semantics.declare;
 use semantics.state;
 use semantics.symbols;
 use a64.build;
+use x86.build;
 use x86.check64;
 use data.buffer;
 use user.paths;
@@ -23,12 +24,21 @@ struct.LostLine
 	int line;
 }
 
+# one part of an x86 program or image, assembled by itself
+struct.CompiledUnit
+{
+	UnitKind kind;
+	new str name;                   # and its file's: program, boot, os or kernel
+	Buffer text;
+}
+
 struct.Compiled
 {
 	ref DiagnosticBag said;         # its errors and warnings, as they're shown
 	ref ProgramNode program;
 	Loader loader;                  # the files in it, and where they're looked for
-	Buffer assembly;                # the program's, when it's wanted
+	Buffer assembly;                # the program's, when it's wanted: ARM's
+	new CompiledUnit units[];       # and x86's
 	str links[];                    # what the linker is told of the outside libraries it calls
 	ref OutsideFunctionDecl outside[];  # and which functions of theirs
 
@@ -97,17 +107,39 @@ struct.Compiled
 			call AtUses;
 			return false;
 		;;
+		if not (Hosts.IsArm: loader.host) return (X86: bag wanted debugs);
 		if not Binder.has_units:(UnitKind.PROGRAM as int) return true;
 		ref BoundUnit unit: Binder.units:(UnitKind.PROGRAM as int);
-		if not (Hosts.IsArm: loader.host)
-			if (Hosts.Is64: loader.host) call Check64.Program: unit bag;
-			return not (bag.HasErrors);
-		;;
 		if not (ArmBuild.Program: program unit bag debugs assembly) return false;
 		if wanted
 			call Links: unit;
 		;;
 	[end: not (bag.HasErrors)]
+
+	# the x86 assembly of each of the program's units; or if it isn't wanted, only what 64-bit code can't do yet is found
+	[X86: ref DiagnosticBag bag; bln wanted: true; bln debugs: false; : bln]
+		str names: 'boot' 'os' 'kernel' 'program';
+		while int k: 0; k < 4; k++;
+			if not Binder.has_units:k continue;
+			ref BoundUnit unit: Binder.units:k;
+			if not wanted
+				if (Hosts.Is64: loader.host) call Check64.Program: unit bag;
+				continue;
+			;;
+			units++;
+			int last: units.len - 1;
+			units:last.kind is unit.kind;
+			units:last.name is names:k;
+			call X86Build.Unit: program unit bag debugs units:last.text;
+		;;
+	[end: not (bag.HasErrors)]
+
+	# which of the units is of a kind, or -1
+	[Unit: UnitKind kind; : int]
+		while int k: 0; k < units.len; k++;
+			if units:k.kind is kind return k;
+		;;
+	[end: -1]
 
 	# A library for one system: its assembly, and what its .philib says of it but the machine code. Its own files are the one
 	# given and those it uses from beside it; the standard library's modules and other compiled libraries stay outside its

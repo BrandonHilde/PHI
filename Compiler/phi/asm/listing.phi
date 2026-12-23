@@ -1,0 +1,336 @@
+# The listing (-l): every line of the text with where its bytes are in its section and what they are,
+# in NASM's columns. A number that's filled in at the end is in [] (a place) or () (how far one is),
+# as it is before that. A macro's lines come after the line that calls it, marked <1>.
+
+use asm.code;
+
+struct.AsmListed
+{
+	int line;                # in the file
+	int depth;               # 0, or how deep in macros it is
+	ptr<u8> text;            # a macro's line, filled in
+	int section;
+	int off;                 # where its bytes start and stop
+	int before;
+	int stop_off;
+	int stop_before;
+	int unit;                # a times or an align: the bytes that are repeated
+	bln reserve;             # resb and its like: there are no bytes to show
+}
+
+phi.AsmListing:Library
+{
+	bln wanted: false;
+	AsmListed lines[];
+	int unit: 0;                     # set by a line that repeats something
+	bln reserve: false;              # set by a line that leaves room
+	u8 made[];                       # the listing
+	int mark[];                      # for each byte of the image, 1 + the number that starts there
+
+	[Start]
+		lines.len is 0;
+		unit is 0;
+	[end]
+
+	# around each line that's assembled
+	[Before: int depth: 0;]
+		lines++;
+		ptr<AsmListed> n: addr lines:(lines.len - 1);
+		n.line is AsmLex.line;
+		n.depth is depth;
+		n.text is AsmLex.t + AsmLex.p;
+		n.section is AsmCode.section;
+		n.off is AsmCode.code.len + AsmCode.bias;
+		n.before is AsmCode.last;
+		unit is 0;
+		reserve is false;
+	[end]
+
+	[After]
+		ptr<AsmListed> n: addr lines:(lines.len - 1);
+		if n.section is 0
+			n.off is 0;
+			n.before is -1;
+		;;
+		elif n.section is not AsmCode.section
+			n.section is 0;                      # (it only went to another section)
+			return;
+		;;
+		n.section is AsmCode.section;
+		n.stop_off is AsmCode.code.len + AsmCode.bias;
+		n.stop_before is AsmCode.last;
+		n.unit is unit;
+		n.reserve is reserve;
+	[end]
+
+	# ---------------------------------------------------------------- writing it
+
+	int column: 0;
+
+	[Put: int c: 0;]
+		made++ c as u8;
+		column++;
+	[end]
+
+	[To: int where: 0;]
+		while column < where
+			made++ ' ';
+			column++;
+		;;
+	[end]
+
+	[Hex: i64 number: 0; int digits: 0;]
+		while int i: digits - 1; i >= 0; i--;
+			int d: ((number >> (i * 4)) & 15) as int;
+			if d < 10
+				call Put: '0' + d;
+			;;
+			else
+				call Put: 'A' + d - 10;
+			;;
+		;;
+	[end]
+
+	[LineNumber: int line: 0;]
+		str digits: '';
+		digits is line;
+		int length: digits.len;
+		column is 0;
+		call To: 6 - length;
+		while int i: 0; i < length; i++;
+			call Put: digits:i as int;
+		;;
+	[end]
+
+	[NewLine]
+		made++ '\n';
+	[end]
+
+	# the listing of `text`, which has been assembled. The image is still as Compose left it, with
+	# every section at its .image.
+	[Write: ptr<u8> text: 0; int length: 0;]
+		made.len is 0;
+		mark.len is 0;
+		while mark.len < AsmCode.image.len
+			mark++ 0;
+		;;
+		while int f: 0; f < AsmCode.fixups.len; f++;
+			ptr<AsmFixup> x: addr AsmCode.fixups:f;
+			int place: AsmCode.sections:(x.section).image + x.off + (AsmCode.Moved: x.before);
+			if place < mark.len
+				mark:place is f + 1;
+			;;
+		;;
+		int next: 0;
+		int line: 0;
+		int p: 0;
+		while p < length
+			line++;
+			bln shown: false;
+			if next < lines.len and lines:next.line is line and lines:next.depth is 0
+				shown is true;
+				call Line: addr lines:next text + p;
+				next++;
+			;;
+			if not shown
+				call LineNumber: line;
+				call To: 40;
+				call Text: text + p;
+				call NewLine;
+			;;
+			while next < lines.len and lines:next.line is line
+				call Line: addr lines:next lines:next.text;
+				next++;
+			;;
+			while p < length and text:p is not '\n'
+				p++;
+			;;
+			p++;
+		;;
+	[end]
+
+	[Text: ptr<u8> text: 0;]
+		int i: 0;
+		while text:i is not '\n' and text:i is not 0 and text:i is not '\r' and i < 1023     # (as NASM's)
+			made++ text:i;
+			i++;
+		;;
+	[end]
+
+	# one line, with its text after its first row of bytes
+	[Line: ptr<AsmListed> n: 0; ptr<u8> text: 0;]
+		call LineNumber: n.line;
+		int start: 0;
+		int stop: 0;
+		int base: 0;
+		if n.section is not 0
+			base is AsmCode.sections:(n.section).image;
+			start is n.off + (AsmCode.Moved: n.before);
+			stop is n.stop_off + (AsmCode.Moved: n.stop_before);
+		;;
+		bln first: true;
+		int times: 0;
+		if n.reserve and stop > start            # ???? for each byte, or <res 10h> for more than 8
+			call To: 7;
+			call Hex: start 8;
+			call To: 16;
+			int room: stop - start;
+			if room <= 8
+				call To: 16;
+				while int q: 0; q < room * 2; q++;
+					call Put: '?';
+				;;
+			;;
+			else
+				str words: '<res ';
+				int size: words.len;
+				while int w: 0; w < size; w++;
+					call Put: words:w as int;
+				;;
+				int needed: 1;
+				while needed < 8 and (room >> (needed * 4)) is not 0
+					needed++;
+				;;
+				call Hex: room needed;
+				call Put: 'h';
+				call Put: '>';
+			;;
+			call To: 35;
+			stop is start;
+		;;
+		if n.unit > 0 and stop > start
+			times is (stop - start) / n.unit;
+			stop is start + n.unit;
+		;;
+		if stop > start
+			call To: 7;
+			call Hex: start 8;
+			call To: 16;
+			int at_byte: start;
+			while at_byte < stop
+				int f: mark:(base + at_byte);
+				int width: 1;
+				int around: 0;                   # what the number is in: [, ( or nothing
+				bln given: false;                # it's a number already, that only needs filling in
+				i64 number: 0;
+				if f is not 0
+					ptr<AsmFixup> x: addr AsmCode.fixups:(f - 1);
+					AsmValue v;
+					call AsmCode.FixupValue: x v;
+					call AsmValues.Work: v;
+					bln relative: x.relative;
+					int place: AsmValues.place;
+					bln start_of: false;             # section.NAME.start counts as being somewhere else
+					if v.plus is not 0
+						start_of is (AsmValues.symbols:(v.plus).kind is AsmValues.START);
+					;;
+					if place is not 0 and (not relative or place is not x.section or start_of)
+						around is '[';
+						if relative or AsmValues.less is not 0
+							around is '(';
+						;;
+						number is AsmValues.c;
+					;;
+					else
+						given is true;
+						number is AsmValues.c;
+						if relative
+							number is number - (at_byte + x.width + x.tail);
+						;;
+					;;
+					width is x.width;
+				;;
+				if given                             # (a byte at a time, like the rest)
+					while int g: 0; g < width; g++;
+						AsmCode.image:(base + at_byte + g) is ((number >> (g * 8)) & 255) as u8;
+						mark:(base + at_byte + g) is 0;
+					;;
+					width is 1;
+				;;
+				int needs: 2;
+				if around is not 0
+					needs is width * 2 + 2;
+				;;
+				if column + needs > 34
+					call Put: '-';
+					if first
+						call Words: n text;
+						first is false;
+					;;
+					else
+						call Depth: n;
+					;;
+					call NewLine;
+					call LineNumber: n.line;
+					call To: 7;
+					call Hex: at_byte 8;
+					call To: 16;
+				;;
+				if around is 0
+					call Hex: AsmCode.image:(base + at_byte) 2;
+				;;
+				else
+					call Put: around;
+					while int i: 0; i < width; i++;
+						call Hex: (number >> (i * 8)) & 255 2;
+					;;
+					call Put: around + 1 + (around is '[') as int;       # ( ) and [ ]
+				;;
+				at_byte is at_byte + width;
+			;;
+			if times > 1
+				int digits: 1;
+				while digits < 8 and (times >> (digits * 4)) is not 0
+					digits++;
+				;;
+				if column + 7 + digits > 34              # (it's kept in one piece)
+					call Put: '-';
+					if first
+						call Words: n text;
+						first is false;
+					;;
+					else
+						call Depth: n;
+					;;
+					call NewLine;
+					call LineNumber: n.line;
+					call To: 7;
+					call Hex: start 8;
+					call To: 16;
+				;;
+				str repeats: '<rep ';
+				int letters: repeats.len;
+				while int k: 0; k < letters; k++;
+					call Put: repeats:k as int;
+				;;
+				call Hex: times digits;
+				call Put: 'h';
+				call Put: '>';
+			;;
+			call To: 35;
+		;;
+		if first
+			call Words: n text;
+		;;
+		else
+			call Depth: n;
+		;;
+		call NewLine;
+	[end]
+
+	# <1>: this row is a macro's
+	[Depth: ptr<AsmListed> n: 0;]
+		if n.depth > 0
+			call To: 36;
+			call Put: '<';
+			call Put: '0' + n.depth % 10;
+			call Put: '>';
+		;;
+	[end]
+
+	[Words: ptr<AsmListed> n: 0; ptr<u8> text: 0;]
+		call Depth: n;
+		call To: 40;
+		call Text: text;
+	[end]
+}

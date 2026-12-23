@@ -1,0 +1,817 @@
+# Names and values. A value is a number, a label plus or minus a number, one label less another,
+# or anything else that has to wait for the labels to have places, which is kept as a tree.
+#
+#   AsmValue v;
+#   call AsmValues.Read: v;                  # an expression, from AsmLex
+#   if (AsmValues.Known: v) ...              # it's a number now: v.c
+#   call AsmValues.Work: v;                  # later, in the layout: .c, .place, .known
+
+use asm.lex;
+use asm.code;
+
+struct.AsmValue
+{
+	i64 c;
+	int plus;                # a symbol whose place is added, or 0
+	int minus;               # one whose place is taken away, or 0
+	int tree;                # or a node of AsmValues.nodes, and c, plus and minus are nothing
+	int reg;                 # in an address: a register, times c (AsmWords' number for it)
+}
+
+struct.AsmNode
+{
+	int op;
+	AsmValue left;
+	AsmValue right;
+}
+
+struct.AsmSymbol
+{
+	ptr<u8> name;
+	int len;
+	u32 hash;
+	u8 kind;                 # one of AsmValues' kinds
+	bln shared;              # global: other files can use it
+	bln used;
+	bln taken_for_label;     # used before it was defined where it mattered what it was
+	int line;                # where it's defined, or first used
+	int section;
+	int off;                 # its place among the section's settled bytes
+	int before;              # the last piece of the section before it, or -1
+	int order;               # how many pieces there were when it was defined
+	int value;               # an equ's, in AsmValues.kept
+	int kept_place;          # and what the layout last made of it: see AsmValues.Capture
+	i64 kept_c;
+	bln captured;
+	int number;              # in an object file: its symbol's number, and where its name is
+	int string;
+}
+
+phi.AsmValues:Library
+{
+	const int UNKNOWN: 0;    # used, and not defined (yet)
+	const int LABEL: 1;
+	const int EQU: 2;
+	const int OUTSIDE: 3;    # extern
+	const int START: 4;      # $$, a section's start
+	const int SPOT: 5;       # $, wherever that was
+
+	AsmSymbol symbols[];
+	int table[];                     # hash to symbol, a power of 2 long, 0 for none
+	AsmNode nodes[];
+	AsmValue kept[];
+	int moving[];                    # the equs whose values depend on labels, in order
+
+	str parent_name: '';             # the last label with no dot in front: .x is parent.x
+	u32 parent_hash: 0;
+	int parent_len: 0;
+	u8 joined[];                     # .x written out whole, while it's looked for
+
+	u8 names[];                      # room for names that aren't in the text (parent.x)
+	new AsmText held[];
+
+	int defined[];                   # the symbols with places or values, and those from outside, in the
+	                                 # order their lines come
+	int late_names[];                # hashes of names that turned out to be numbers after they were
+	                                 # taken for labels: the text is read again knowing them
+	bln in_address: false;           # registers are welcome
+
+	[Start: bln again: false;]
+		symbols.len is 0;
+		symbols++;                   # 0 is no symbol
+		if table.len is 0
+			while int i: 0; i < 4096; i++;
+				table++ 0;
+			;;
+		;;
+		else
+			while int k: 0; k < table.len; k++;
+				table:k is 0;
+			;;
+		;;
+		nodes.len is 0;
+		nodes++;
+		kept.len is 0;
+		kept++;
+		moving.len is 0;
+		defined.len is 0;
+		in_layout is false;
+		held.len is 0;
+		parent_len is 0;
+		here_symbol is 0;
+		here_length is 0;
+		if not again
+			late_names.len is 0;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- symbols
+
+	[Grow]
+		int size: table.len * 2;
+		while table.len < size
+			table++ 0;
+		;;
+		while int i: 0; i < size; i++;
+			table:i is 0;
+		;;
+		u32 mask: (size - 1) as u32;
+		while int s: 1; s < symbols.len; s++;
+			if symbols:s.len is 0
+				continue;                        # $ and $$ have no names
+			;;
+			u32 place: symbols:s.hash;
+			place is (place ^ (place >> 15)) & mask;
+			while table:place is not 0
+				place is (place + 1) & mask;
+			;;
+			table:place is s;
+		;;
+	[end]
+
+	# the symbol of a name, made if there's none. The name's text has to stay where it is.
+	[Find: ptr<u8> name: 0; int length: 0; u32 hash: 0; bln add: true;]
+		u32 mask: (table.len - 1) as u32;
+		u32 place: (hash ^ (hash >> 15)) & mask;
+		while table:place is not 0
+			ptr<AsmSymbol> s: addr symbols:(table:place);
+			if s.hash is hash and s.len is length
+				ptr<u8> other: s.name;
+				int i: 0;
+				while i < length and other:i is name:i
+					i++;
+				;;
+				if i is length return table:place;
+			;;
+			place is (place + 1) & mask;
+		;;
+		if not add return 0;
+		symbols++;
+		int made: symbols.len - 1;
+		ptr<AsmSymbol> n: addr symbols:made;
+		n.name is name;
+		n.len is length;
+		n.hash is hash;
+		n.line is AsmLex.line;
+		table:place is made;
+		if symbols.len * 2 > table.len
+			call Grow;
+		;;
+	[end: made]
+
+	# the symbol AsmLex's NAME token names. One that starts with a dot belongs to the label before it.
+	[Named: bln add: true;]
+		ptr<u8> name: AsmLex.t + AsmLex.tok_start;
+		int length: AsmLex.tok_len;
+		if name:0 is not '.' or parent_len is 0 return (Find: name length AsmLex.tok_hash add);
+		if name:1 is '.' return (Find: name length AsmLex.tok_hash add);      # ..name is nobody's
+		joined.len is parent_len;
+		while int i: 0; i < length; i++;
+			joined++ name:i;
+		;;
+		u32 hash: (AsmLex.Hash: addr joined:0 joined.len);
+		int there: (Find: addr joined:0 joined.len hash false);
+		if there is not 0 or not add return there;
+		ptr<u8> stays: (Keep: joined);
+	[end: (Find: stays joined.len hash true)]
+
+	# a copy of some text that stays until the next assembly
+	[Keep: u8 from[]; : ptr<u8>]
+		held++;
+		int last: held.len - 1;
+		held:last.bytes is from;
+		held:last.bytes++ 0;
+	[end: addr held:last.bytes:0]
+
+	# .x from here on is this label's
+	[Parent: ptr<u8> name: 0; int length: 0;]
+		joined.len is 0;
+		while int i: 0; i < length; i++;
+			joined++ name:i;
+		;;
+		parent_len is length;
+	[end]
+
+	[NameOf: int s: 0; str target;]
+		target is '';
+		while int i: 0; i < symbols:s.len; i++;
+			target++ symbols:s.name:i as chr;
+		;;
+	[end]
+
+	[Exists: int s: 0;]
+		int kind: symbols:s.kind;
+	[end: kind is not UNKNOWN and kind is not OUTSIDE]
+
+	# the symbol is this place in the code
+	[Define: int s: 0;]
+		ptr<AsmSymbol> n: addr symbols:s;
+		if n.kind is LABEL and n.section is AsmCode.section and n.off is AsmCode.code.len + AsmCode.bias and n.before is AsmCode.last return;
+		if n.kind is not UNKNOWN
+			str name: '';
+			call NameOf: s name;
+			call AsmReport.Error: AsmLex.line ('label \'' name '\' is defined twice (first on line ' n.line ')');
+			return;
+		;;
+		n.kind is LABEL;
+		defined++ s;
+		n.line is AsmLex.line;
+		call Place: n;
+	[end]
+
+	[Place: ptr<AsmSymbol> n: 0;]
+		n.section is AsmCode.section;
+		n.off is AsmCode.code.len + AsmCode.bias;
+		n.before is AsmCode.last;
+		n.order is AsmCode.pieces.len;
+	[end]
+
+	int here_symbol: 0;              # what $ is, or 0 if it hasn't been used since Mark
+	int here_length: 0;
+
+	# an instruction or data starts here, and $ is this place until the next does
+	[Mark]
+		here_symbol is 0;
+		here_length is AsmCode.code.len;
+	[end]
+
+	[Here]
+		if here_symbol is not 0 return here_symbol;
+		symbols++;
+		here_symbol is symbols.len - 1;
+		symbols:here_symbol.kind is SPOT as u8;
+		call Place: addr symbols:here_symbol;
+		symbols:here_symbol.off is here_length + AsmCode.bias;
+	[end: here_symbol]
+
+	[Alike: AsmValue a; AsmValue b;]
+	[end: a.c is b.c and a.plus is b.plus and a.minus is b.minus and a.tree is 0 and b.tree is 0]
+
+	# name equ value
+	[Equate: int s: 0; AsmValue v;]
+		ptr<AsmSymbol> n: addr symbols:s;
+		if n.kind is EQU and (Alike: kept:(n.value) v) return;       # (said twice, and the same)
+		if n.kind is not UNKNOWN
+			str name: '';
+			call NameOf: s name;
+			call AsmReport.Error: AsmLex.line ('\'' name '\' is defined twice (first on line ' n.line ')');
+			return;
+		;;
+		n.kind is EQU;
+		defined++ s;
+		n.line is AsmLex.line;
+		n.order is AsmCode.pieces.len;
+		kept++ v;
+		n.value is kept.len - 1;
+		if not (Known: v)
+			moving++ s;
+		;;
+		if n.taken_for_label
+			late_names++ n.hash as int;
+		;;
+	[end]
+
+	[IsLate: u32 hash: 0;]
+	[end: late_names.len > 0 and late_names has (hash as int)]
+
+	# ---------------------------------------------------------------- reading an expression
+
+	[Known: AsmValue v;]
+	[end: v.plus is 0 and v.minus is 0 and v.tree is 0]
+
+	[Clear: AsmValue v;]
+		v.c is 0;
+		v.plus is 0;
+		v.minus is 0;
+		v.tree is 0;
+		v.reg is 0;
+	[end]
+
+	# how tightly an operator binds, from 1, or 0 for what isn't one
+	[Strength: int op: 0;]
+		if op is '+' or op is '-' return 9;
+		if op is ',' or op is ']' or op is 0 return 0;
+		when op
+			is '*' '/' '%' AsmLex.SIGNED_DIVIDE AsmLex.SIGNED_REST
+				return 10;
+			;;
+			is AsmLex.SHIFT_LEFT AsmLex.SHIFT_RIGHT
+				return 8;
+			;;
+			is '&'
+				return 7;
+			;;
+			is '^'
+				return 6;
+			;;
+			is '|'
+				return 5;
+			;;
+			is '=' '<' '>' AsmLex.NOT_EQUAL AsmLex.AT_MOST AsmLex.AT_LEAST
+				return 4;
+			;;
+			is AsmLex.BOTH
+				return 3;
+			;;
+			is AsmLex.ONE_ONLY
+				return 2;
+			;;
+			is AsmLex.EITHER
+				return 1;
+			;;
+		;;
+	[end: 0]
+
+	int deep: 0;
+
+	# an expression, from AsmLex's current token on: what's after it is then the current token
+	[Read: AsmValue v; int least: 1;]
+		deep++;
+		if deep > 200
+			call AsmReport.Error: AsmLex.line 'too many parentheses inside each other';
+			call Clear: v;
+			while AsmLex.tok is not AsmLex.END
+				call AsmLex.Next;
+			;;
+			deep--;
+			return;
+		;;
+		call One: v;
+		while true
+			int op: AsmLex.tok;
+			int strength: (Strength: op);
+			if strength < least or strength is 0 break;
+			call AsmLex.Next;
+			AsmValue right;
+			call Clear: right;
+			call Read: right strength + 1;
+			call Join: op v right;
+		;;
+		deep--;
+	[end]
+
+	[One: AsmValue v;]
+		call Clear: v;
+		int kind: AsmLex.tok;
+		if kind is AsmLex.NUMBER
+			v.c is AsmLex.tok_number;
+			call AsmLex.Next;
+			return;
+		;;
+		if kind is AsmLex.NAME
+			if not AsmLex.escaped
+				int word: (AsmWords.Of);
+				if (word >> 16) is AsmWords.REGISTER
+					if not in_address
+						call AsmReport.Error: AsmLex.line 'a register can\'t be part of a number here';
+					;;
+					v.reg is word & 0xFFFF;
+					v.c is 1;
+					call AsmLex.Next;
+					return;
+				;;
+			;;
+			call Symbol: v (Named);
+			call AsmLex.Next;
+			return;
+		;;
+		when kind
+			is '-'
+				call AsmLex.Next;
+				AsmValue taken;
+				call Clear: taken;
+				call One: taken;
+				call Join: '-' v taken;
+			;;
+			is '+'
+				call AsmLex.Next;
+				call One: v;
+			;;
+			is '~' '!'
+				call AsmLex.Next;
+				AsmValue turned;
+				call Clear: turned;
+				call One: turned;
+				call Join: kind v turned;
+			;;
+			is '('
+				call AsmLex.Next;
+				call Read: v 1;
+				if AsmLex.tok is not ')'
+					call AsmReport.Error: AsmLex.line 'a \')\' is missing';
+					return;
+				;;
+				call AsmLex.Next;
+			;;
+			is AsmLex.TEXT
+				call Letters: v;
+				call AsmLex.Next;
+			;;
+			is AsmLex.HERE
+				v.plus is (Here);
+				call AsmLex.Next;
+			;;
+			is AsmLex.BASE
+				v.plus is AsmCode.sections:(AsmCode.section).start_symbol;
+				call AsmLex.Next;
+			;;
+			else
+				str word: '';
+				call AsmLex.Word: word;
+				if kind is AsmLex.FLOAT
+					call AsmReport.Error: AsmLex.line ('\'' word '\': a number with a point can only be data (dd or dq)');
+				;;
+				else
+					call AsmReport.Error: AsmLex.line ('a number or a name was expected, and this is ' word);
+				;;
+				if AsmLex.tok is not AsmLex.END
+					call AsmLex.Next;
+				;;
+			;;
+		;;
+	[end]
+
+	# 'ab' as a number: its first letter is the lowest byte
+	[Letters: AsmValue v;]
+		u64 n: 0;
+		if AsmLex.tok_len > 8
+			call AsmReport.Error: AsmLex.line 'text of more than 8 letters can\'t be a number';
+			return;
+		;;
+		while int i: AsmLex.tok_len - 1; i >= 0; i--;
+			n is (n << 8) | (AsmLex.words:i as u64);
+		;;
+		v.c is n as i64;
+	[end]
+
+	# are all the names in an equ's value defined already?
+	[Behind: int k: 0;]
+		if kept:k.tree is not 0 return false;
+		int a: kept:k.plus;
+		int b: kept:k.minus;
+		if a is not 0 and (symbols:a.kind is UNKNOWN or symbols:a.kind is EQU) return false;
+		if b is not 0 and (symbols:b.kind is UNKNOWN or symbols:b.kind is EQU) return false;
+	[end: true]
+
+	[Symbol: AsmValue v; int s: 0;]
+		symbols:s.used is true;
+		if symbols:s.kind is EQU and (Behind: symbols:s.value)
+			int k: symbols:s.value;
+			v.c is kept:k.c;
+			v.plus is kept:k.plus;
+			v.minus is kept:k.minus;
+			v.tree is kept:k.tree;
+			return;
+		;;
+		v.plus is s;
+	[end]
+
+	# two labels with nothing unsettled between them are a number already
+	[Fold: AsmValue v;]
+		if v.plus is 0 or v.minus is 0 return;
+		if v.plus is v.minus
+			v.plus is 0;
+			v.minus is 0;
+			return;
+		;;
+		ptr<AsmSymbol> a: addr symbols:(v.plus);
+		ptr<AsmSymbol> b: addr symbols:(v.minus);
+		if a.kind is UNKNOWN or b.kind is UNKNOWN or a.kind is OUTSIDE or b.kind is OUTSIDE return;
+		if a.kind is EQU or b.kind is EQU return;
+		if a.section is not b.section or a.before is not b.before return;
+		v.c is v.c + a.off - b.off;
+		v.plus is 0;
+		v.minus is 0;
+	[end]
+
+	[Join: int op: 0; AsmValue v; AsmValue right;]
+		if v.reg is not 0 or right.reg is not 0
+			if op is '*' and (v.reg is 0 or right.reg is 0) and (Known: v) and (Known: right)
+				v.c is v.c * right.c;
+				v.reg is v.reg + right.reg;
+				return;
+			;;
+			call AsmReport.Error: AsmLex.line 'registers can only be added, or one of them multiplied by 1, 2, 4 or 8';
+			v.reg is 0;
+			return;
+		;;
+		if (Known: v) and (Known: right)
+			v.c is (Sum: op v.c right.c);
+			return;
+		;;
+		if v.tree is 0 and right.tree is 0
+			if op is '+' and (v.plus is 0 or right.plus is 0) and (v.minus is 0 or right.minus is 0)
+				v.c is v.c + right.c;
+				v.plus is v.plus + right.plus;
+				v.minus is v.minus + right.minus;
+				call Fold: v;
+				return;
+			;;
+			if op is '-' and (v.plus is 0 or right.minus is 0) and (v.minus is 0 or right.plus is 0)
+				v.c is v.c - right.c;
+				v.plus is v.plus + right.minus;
+				v.minus is v.minus + right.plus;
+				call Fold: v;
+				return;
+			;;
+		;;
+		nodes++;
+		int n: nodes.len - 1;
+		nodes:n.op is op;
+		nodes:n.left is v;
+		nodes:n.right is right;
+		call Clear: v;
+		v.tree is n;
+	[end]
+
+	[Sum: int op: 0; i64 a: 0; i64 b: 0; : i64]
+		when op
+			is '+'
+				return a + b;
+			;;
+			is '-'
+				return a - b;
+			;;
+			is '*'
+				return a * b;
+			;;
+			is '/' '%' AsmLex.SIGNED_DIVIDE AsmLex.SIGNED_REST
+				if b is 0
+					call AsmReport.Error: AsmLex.line 'a division by zero';
+					return 0;
+				;;
+				if op is '/' return ((a as u64) / (b as u64)) as i64;
+				if op is '%' return ((a as u64) % (b as u64)) as i64;
+				if b is -1
+					if op is AsmLex.SIGNED_DIVIDE return 0 - a;
+					return 0;
+				;;
+				if op is AsmLex.SIGNED_DIVIDE return a / b;
+				return a % b;
+			;;
+			is '&'
+				return a & b;
+			;;
+			is '|'
+				return a | b;
+			;;
+			is '^'
+				return a ^ b;
+			;;
+			is '~'
+				return ~b;
+			;;
+			is '!'
+				return (b is 0) as int;
+			;;
+			is AsmLex.SHIFT_LEFT
+				if b < 0 or b > 63 return 0;
+				return a << (b as int);
+			;;
+			is AsmLex.SHIFT_RIGHT
+				if b < 0 or b > 63 return 0;
+				return ((a as u64) >> (b as int)) as i64;
+			;;
+			is '='
+				return (a is b) as int;
+			;;
+			is AsmLex.NOT_EQUAL
+				return (a is not b) as int;
+			;;
+			is '<'
+				return (a < b) as int;
+			;;
+			is '>'
+				return (a > b) as int;
+			;;
+			is AsmLex.AT_MOST
+				return (a <= b) as int;
+			;;
+			is AsmLex.AT_LEAST
+				return (a >= b) as int;
+			;;
+			is AsmLex.BOTH
+				return (a is not 0 and b is not 0) as int;
+			;;
+			is AsmLex.EITHER
+				return (a is not 0 or b is not 0) as int;
+			;;
+			is AsmLex.ONE_ONLY
+				return ((a is 0) is not (b is 0)) as int;
+			;;
+		;;
+	[end: 0]
+
+	# ---------------------------------------------------------------- working one out later
+
+	# what Work found
+	i64 c: 0;
+	int place: 0;                    # the section it's from the start of, 0 for a plain number, or
+	                                 # minus the symbol it's from, for one that's outside
+	int unknown: 0;                  # how many names in it have no value yet, less those taken away: one
+	                                 # less another is a number to NASM, even in its first pass
+	bln known: true;                 # unknown is 0
+	int less: 0;                     # a section whose start is taken away, when it isn't the same one
+	bln sound: true;                 # false for what has no meaning, like two labels added
+
+	int from_piece: 0;               # the layout is at this piece: in its first pass, labels after it
+	bln first_pass: false;           # aren't known
+	bln with_addresses: false;       # sections have addresses (a flat file's), so a label is a number
+
+	[Work: AsmValue v;]
+		sound is true;
+		less is 0;
+		depth is 0;
+		call Inside: v;
+		known is (unknown is 0);
+	[end]
+
+	int depth: 0;
+
+	# In the layout an equ is what it was when its line was last passed, as in NASM: for what comes
+	# before the line that's the pass before. One with a name that wasn't known then is the number 0.
+	bln in_layout: false;
+
+	# pass these equs' lines, from moving:from on, up to this piece: where to go on from
+	[Capture: int from: 0; int piece: 0;]
+		int i: from;
+		while i < moving.len
+			ptr<AsmSymbol> n: addr symbols:(moving:i);
+			if n.order > piece return i;
+			from_piece is n.order;
+			call Work: kept:(n.value);
+			if not known or not sound
+				c is 0;
+				place is 0;
+			;;
+			if not n.captured or n.kept_c is not c or n.kept_place is not place
+				moved is true;
+				moved_line is n.line;
+			;;
+			n.kept_c is c;
+			n.kept_place is place;
+			n.captured is true;
+			i++;
+		;;
+	[end: i]
+
+	bln moved: false;                # one of them changed
+	int moved_line: 0;               # where the last one that did is
+
+	[Inside: AsmValue v;]
+		if v.tree is not 0
+			call Tree: v.tree;
+			return;
+		;;
+		i64 total: v.c;
+		int from: 0;
+		int waiting: 0;
+		if v.plus is not 0
+			call Where: v.plus;
+			total is total + c;
+			from is place;
+			waiting is unknown;
+		;;
+		if v.minus is not 0
+			call Where: v.minus;
+			total is total - c;
+			waiting is waiting - unknown;
+			if place is not 0
+				if place is from
+					from is 0;
+				;;
+				else
+					sound is false;
+					less is place;
+				;;
+			;;
+		;;
+		c is total;
+		place is from;
+		unknown is waiting;
+	[end]
+
+	[Where: int s: 0;]
+		ptr<AsmSymbol> n: addr symbols:s;
+		int kind: n.kind;
+		unknown is 0;
+		if kind is LABEL or kind is SPOT
+			if first_pass and n.order > from_piece
+				unknown is 1;
+				c is 0;
+				place is 0;
+				return;
+			;;
+			c is n.off;
+			if n.before >= 0
+				c is c + AsmCode.after:(n.before);
+			;;
+			place is n.section;
+			if with_addresses
+				c is c + AsmCode.sections:(n.section).address;
+				place is 0;
+			;;
+			return;
+		;;
+		if kind is START
+			if first_pass and n.order > from_piece
+				unknown is 1;
+				c is 0;
+				place is 0;
+				return;
+			;;
+			c is 0;
+			place is n.section;
+			if with_addresses
+				c is AsmCode.sections:(n.section).address;
+				place is 0;
+			;;
+			return;
+		;;
+		if kind is EQU
+			if first_pass and n.order > from_piece
+				unknown is 1;
+				c is 0;
+				place is 0;
+				return;
+			;;
+			if in_layout and n.captured
+				c is n.kept_c;
+				place is n.kept_place;
+				return;
+			;;
+			depth++;
+			if depth > 100
+				str name: '';
+				call NameOf: s name;
+				call AsmReport.Error: n.line ('\'' name '\' is worked out from itself');
+				c is 0;
+				place is 0;
+				return;
+			;;
+			AsmValue v: kept:(n.value);
+			call Inside: v;
+			depth--;
+			return;
+		;;
+		c is 0;
+		place is 0;
+		if kind is OUTSIDE
+			place is -s;
+			return;
+		;;
+		unknown is 1;
+	[end]
+
+	[Tree: int node: 0;]
+		AsmValue left: nodes:node.left;
+		AsmValue right: nodes:node.right;
+		int op: nodes:node.op;
+		call Inside: left;
+		i64 a: c;
+		int a_place: place;
+		int waiting: unknown;
+		call Inside: right;
+		if op is '-'
+			unknown is waiting - unknown;
+		;;
+		elif op is '+'
+			unknown is waiting + unknown;
+		;;
+		elif waiting is not 0
+			unknown is waiting;
+		;;
+		if op is '-' and a_place is place
+			a_place is 0;
+			place is 0;
+		;;
+		if op is '+' and (a_place is 0 or place is 0)
+			place is place + a_place;
+			c is a + c;
+			return;
+		;;
+		if op is '-' and place is 0
+			place is a_place;
+			c is a - c;
+			return;
+		;;
+		if op is '-' and place > 0
+			less is place;
+			place is a_place;
+			sound is false;
+			c is a - c;
+			return;
+		;;
+		if a_place is not 0 or place is not 0
+			sound is false;
+		;;
+		place is 0;
+		if unknown is not 0 and c is 0 and (op is '/' or op is '%' or op is AsmLex.SIGNED_DIVIDE or op is AsmLex.SIGNED_REST) return;
+		c is (Sum: op a c);
+	[end]
+}
+
+struct.AsmText
+{
+	u8 bytes[];
+}

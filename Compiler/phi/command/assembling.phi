@@ -1,0 +1,102 @@
+# x86 assembly made into bytes: by PHI's own assembler (asm/, which is phiasm's, inside phi), or NASM when that's asked for
+# (Compiler/Phi.Cli/Toolchain.cs).
+use asm.asm;
+use command.say;
+use command.tools;
+use compiler;
+use data.buffer;
+use memory.mem;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+phi.Assembling:Library
+{
+	ptr<u8> bytes;                  # what the last one made
+	int size: 0;
+	str why: '';                    # why it couldn't: what the assembler said
+	str tool: '';                   # and which it was
+	bln slow: false;                # NASM took long over it
+	int seconds: 0;
+
+	const int SLOW: 30;
+
+	# Assembles text, which is in the file source, into made_ (that file, and bytes), as FLAT, ELF32 or ELF64. A constant can be
+	# given it, name as value. With list, a listing goes beside the source (.lst). False: why says why.
+	[File: Buffer text; ptr<u8> source: ''; ptr<u8> made_: ''; int format: 0; ptr<u8> name: ''; int value: 0; bln list: false; : bln]
+		slow is false;
+		if Tools.assembler is Assembler.NASM or Tools.assembler is Assembler.CLANG
+			return (Nasm: source made_ format name value list);
+		;;
+		if not (Own: text source format name value list) return false;
+		if Tools.assembler is Assembler.BOTH
+			ptr<u8> own: bytes;
+			int own_size: size;
+			if not (Nasm: source made_ format name value list) return false;
+			int same: 0;
+			while same < size and same < own_size and own:same is bytes:same
+				same++;
+			;;
+			if same is size and same is own_size return true;
+			tool is 'phiasm';
+			why is ('its bytes aren\'t NASM\'s: the first that differs is ' same ', and NASM made ' size ' where phiasm made ' own_size);
+			return false;
+		;;
+		if (OS.WriteFile: made_ bytes size) is not 1 call Say.Fail: ('can\'t write ' made_);
+	[end: true]
+
+	[Own: Buffer text; ptr<u8> source: ''; int format: 0; ptr<u8> name: ''; int value: 0; bln list: false; : bln]
+		tool is 'phiasm';
+		call Asm.Clear;
+		if name:0 is not 0 call Asm.Define: name ('' value);
+		AsmListing.wanted is list;
+		if not (Asm.Assemble: (text.Text) text.bytes.len source format)
+			new Buffer said;
+			call said.AddAll: AsmReport.text;
+			why is (Strings.Trim: (said.Text));
+			return false;
+		;;
+		size is AsmCode.image.len;
+		bytes is new u8[size + 1];
+		if size > 0 call Mem.Copy: bytes addr AsmCode.image:0 size as u32;
+		if list
+			if (OS.WriteFile: (Paths.WithExtension: source '.lst') addr AsmListing.made:0 AsmListing.made.len) is not 1
+				call Say.Fail: ('can\'t write the listing of ' source);
+			;;
+		;;
+	[end: true]
+
+	[Nasm: ptr<u8> source: ''; ptr<u8> made_: ''; int format: 0; ptr<u8> name: ''; int value: 0; bln list: false; : bln]
+		tool is 'nasm';
+		str program: '';
+		if not (Tools.Nasm: program)
+			why is Tools.why;
+			return false;
+		;;
+		new Command one;
+		one.program is program;
+		str formats: 'bin' 'elf32' 'elf64';
+		one.arguments++ '-f' formats:format;
+		if list
+			one.arguments++ '-l' (Paths.WithExtension: source '.lst');
+		;;
+		if name:0 is not 0
+			one.arguments++ ('-d' name '=' value);
+		;;
+		one.arguments++ '-o' made_ source;
+		u32 start: (OS.GetTicks);
+		int code: (Tools.Run: one);
+		seconds is (((OS.GetTicks) - start) / 1000) as int;
+		slow is seconds >= SLOW;
+		if code is not 0
+			why is Tools.output;
+			return false;
+		;;
+		bytes is (Files.Load: made_ addr size);
+		if bytes is 0
+			why is ('couldn\'t read ' made_ ', which NASM made (an antivirus program may have taken it for something harmful)');
+			return false;
+		;;
+	[end: true]
+}

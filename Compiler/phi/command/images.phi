@@ -1,0 +1,417 @@
+# Programs for Linux, Windows and PHI OS, and the disk images of 16-bit programs and of kernels (Compiler/Phi.Cli/Builder.cs).
+#
+#   16-bit program:  sector 0 boot sector | sector 1.. OS classes (loaded at 0x7E00)
+#   32-bit kernel:   sector 0 stage 1 | sectors 1-8 stage 2 | sector 9.. kernel (loaded at 0x100000)
+#                    | sector 2048..: a FAT partition with NAME.rootfs/ (or rootfs/)
+#
+# See docs/memory-map.md.
+use asm.asm;
+use command.assembling;
+use command.building;
+use command.own_linux;
+use command.own_macos;
+use command.own_windows;
+use command.say;
+use command.tools;
+use compiler;
+use data.buffer;
+use data.numbers;
+use disk.fat;
+use disk.kept;
+use disk.space;
+use library;
+use memory.mem;
+use program;
+use semantics.symbols;
+use source;
+use standard;
+use user.environment;
+use user.files;
+use user.paths;
+use user.strings;
+use words;
+use x86.build;
+use x86.headers;
+
+# what's to be built, and how
+struct.BuildWanted
+{
+	new str file;
+	new str out_;
+	new str added;                  # more PHI text after the file's own (the test runner's)
+	new str kernel;                 # for a program in a kernel's rootfs: the kernel's file, whose folder `use` searches too
+	Host host;
+	bln debugs;
+	bln v2;                         # for x86-64-v2
+	bln list;                       # the assembler's listing of each unit is kept beside its .asm (.lst)
+	bln checks;                     # only what would stop it is found, and nothing's written
+	int megabytes;                  # a kernel's disk's
+}
+
+# the programs on a kernel's disk, each made from its .phi file
+struct.DiskPrograms
+{
+	new str kernel;
+	new str out_;
+	bln list;
+	str warnings[];
+	str errors[];
+
+	# false (with errors) if it fails
+	[Program: ptr<u8> file: ''; ptr<ptr<u8>> bytes: 0; ptr<int> size: 0; : bln]
+		new BuildWanted one;
+		one.file is file;
+		one.out_ is (Paths.Join: (Paths.Join: out_ 'programs') (Paths.Stem: file));
+		one.kernel is kernel;
+		one.host is Host.PHI_OS;
+		one.list is list;
+		new Built built;
+		call Images.Build: one built;
+		# (a mistake in code that several programs use is said once, not once for each)
+		while each e in built.errors
+			call Once: errors e;
+		;;
+		while each w in built.warnings
+			call Once: warnings w;
+		;;
+		if not (built.Good) return false;
+		if not built.is_program
+			errors++ (file ': a .phi file in a rootfs folder becomes a program on the disk, so its classes must inherit Program');
+			return false;
+		;;
+		bytes:0 is built.bytes;
+		size:0 is built.size;
+	[end: true]
+
+	[Once: str list_[]; ptr<u8> text: '';]
+		while each one in list_
+			if (Strings.Same: one text) return;
+		;;
+		if list_ is errors
+			errors++ text;
+			return;
+		;;
+		warnings++ text;
+	[end]
+}
+
+phi.Images:Library
+{
+	const int SECTOR: 512;
+
+	# 16-bit OS classes are loaded at 0x7E00 and must end before 0x10000, the edge of segment 0
+	const int MOST_OS: 65;                  # sectors
+
+	# A 32-bit kernel is loaded at 1 MB, where memory is no limit: what holds it to just under 1 MB is the disk, where it sits
+	# between the loader and the partition.
+	const int STAGE2: 8;
+	const int MOST_KERNEL: 2039;            # Fat.START - (1 + STAGE2)
+
+	# 1.44 MB: bootable as a hard disk, and the size QEMU and other tools expect of small images
+	const int FLOPPY: 1474560;
+
+	# A PHI OS program's code and variables, at most: 16 MB less its stack (16 pages), the gap under it (2) and the spare its
+	# running out becomes an error on (2). See Process.Spawn.
+	const int MOST_PROGRAM: 16695296;
+
+	[Build: BuildWanted w; Built built;]
+		if not (Files.IsFile: w.file)
+			built.errors++ ('File not found: ' w.file);
+			return;
+		;;
+		if not w.checks call Say.MakeFolder: w.out_;
+		X86Build.v2 is w.v2;
+		ref SourceFile source: new SourceFile;
+		if call Building.Load: source w.file w.added throws err
+			call Say.Fail: ('can\'t read ' w.file ': ' err.text);
+		;;
+		ref Compiled one: new Compiled;
+		call Building.Prepare: one w.host;
+		if w.kernel.len > 0
+			one.loader.kernel_file is (Words.Of: (Building.Short: w.kernel));
+		;;
+		bln good: (one.Compile: source (not w.checks) (w.debugs and (Hosts.IsWindows: w.host)));
+		call built.Take: one.said;
+		if not good or w.checks return;
+
+		if w.host is not Host.PHI_OS
+			call Hosted: one w built;
+			return;
+		;;
+		int kernel: (one.Unit: UnitKind.KERNEL);
+		int program: (one.Unit: UnitKind.PROGRAM);
+		if program >= 0
+			call Program: one program w built;
+			return;
+		;;
+		built.image is (Paths.Join: w.out_ ((Paths.Stem: w.file) '.img'));
+		if kernel >= 0
+			call Layout32: one kernel w built;
+			return;
+		;;
+		call Layout16: one w built;
+	[end]
+
+	# an ordinary program of another system: the assembler writes the whole executable, headers and all
+	[Hosted: ref Compiled one; BuildWanted w; Built built;]
+		if w.host is not Host.LINUX call Building.BringLibraries: one.program w.file w.out_ w.host built;
+		str work: (Building.Work: w.out_);
+		int unit: (one.Unit: UnitKind.PROGRAM);
+		if not (Assemble: one unit work '' 0 w.list built) return;
+		str name: (Paths.Stem: w.file);
+		if (Hosts.IsWindows: w.host)
+			name is (name '.exe');
+		;;
+		built.executable is (Paths.Join: w.out_ name);
+		built.is_program is true;
+		if not (WriteWhenFree: built.executable built.bytes built.size)
+			call Say.Fail: ('can\'t write ' built.executable);
+		;;
+		if call Files.MakeRunnable: built.executable throws err
+			call Say.Fail: ('can\'t make ' built.executable ' runnable: ' err.text);
+		;;
+	[end]
+
+	# a program for PHI OS isn't bootable: it's a file for a kernel's disk
+	[Program: ref Compiled one; int unit: 0; BuildWanted w; Built built;]
+		built.is_program is true;
+		if not (Assemble: one unit w.out_ '' 0 w.list built) return;
+		if built.size > MOST_PROGRAM
+			built.errors++ ('the program is ' (Said: built.size) ' bytes, ' (Said: built.size - MOST_PROGRAM) ' more than a PHI OS program can be (' (Said: MOST_PROGRAM) ': its code and variables go from 0x40000000 up to its stack, so Process.Spawn couldn\'t start it). Put large arrays on the heap (ptr<u8> buffer: new u8[100000];) or leave out modules it doesn\'t need');
+			return;
+		;;
+		built.program is (Paths.Join: w.out_ ((Paths.Stem: w.file) '.bin'));
+		call Write: built.program built.bytes built.size;
+	[end]
+
+	# a number with a comma between each three digits
+	[Said: int n: 0; : str]
+		new Buffer text;
+		call Numbers.AddGrouped: n as u64 text;
+	[end: ('' (text.Text))]
+
+	[Write: ptr<u8> path: ''; ptr<u8> bytes: 0; int size: 0;]
+		if (OS.WriteFile: path bytes size) is not 1 call Say.Fail: ('can\'t write ' path);
+	[end]
+
+	# A program that was just ended can keep its file open a moment longer on Windows: up to 5 seconds are waited for it.
+	[WriteWhenFree: ptr<u8> path: ''; ptr<u8> bytes: 0; int size: 0; : bln]
+		while int tries: 0; tries < 50; tries++;
+			# (a Mac keeps what it knows of a program's signature with its file: a new file, not the old one written over)
+			call Files.Delete: path;
+			if (OS.WriteFile: path bytes size) is 1 return true;
+			call OS.Sleep: 100;
+		;;
+	[end: false]
+
+	# A unit's assembly made into bytes (built.bytes), in the folder work: NAME.asm and NAME.bin.
+	[Assemble: ref Compiled one; int unit: 0; ptr<u8> work: ''; ptr<u8> name: ''; int value: 0; bln list: false; Built built; : bln]
+		ref CompiledUnit its: one.units:unit as ref;
+	[end: (AssembleText: its.text its.name its.kind work name value list built)]
+
+	[AssembleText: Buffer text; ptr<u8> called: ''; UnitKind kind; ptr<u8> work: ''; ptr<u8> name: ''; int value: 0; bln list: false; Built built; : bln]
+		str source: (Paths.Full: (Paths.Join: work (called '.asm')));
+		str made_: (Paths.WithExtension: source '.bin');
+		if call Files.Write: source text throws err
+			call Say.Fail: ('can\'t write ' source ': ' err.text);
+		;;
+		bln good: (Assembling.File: text source made_ Asm.FLAT name value list);
+		if Assembling.slow and (Strings.IsEmpty: (Environment.Find: 'NASMENV'))
+			built.warnings++ ('NASM took ' Assembling.seconds ' s; while developing, set the environment variable NASMENV=-O1 for builds many times faster and a program a few percent larger');
+		;;
+		if not good
+			int over: (Strings.Find: Assembling.why 'TIMES value -');
+			if kind is UnitKind.BOOT and over >= 0
+				int k: over + 13;
+				str bytes: '';
+				while Assembling.why:k >= '0' and Assembling.why:k <= '9'
+					bytes++ Assembling.why:k;
+					k++;
+				;;
+				built.errors++ ('the boot sector is ' bytes ' bytes too big (it has to fit in 512 bytes). Move code into a phi.Name:OS class and start it with call Bootloader.JumpToSectorTwo;');
+				return false;
+			;;
+			built.errors++ (Assembling.tool ' failed on ' source ' (this is a bug in phi, or in an asm. block):\n' Assembling.why);
+			return false;
+		;;
+		built.bytes is Assembling.bytes;
+		built.size is Assembling.size;
+	[end: true]
+
+	[Sectors: int size: 0; : int]
+	[end: (size + SECTOR - 1) / SECTOR]
+
+	# ---------------------------------------------------------------- disk images
+
+	[Layout16: ref Compiled one; BuildWanted w; Built built;]
+		int os_: (one.Unit: UnitKind.OS);
+		ptr<u8> code: 0;
+		int size: 0;
+		if os_ >= 0
+			if not (Assemble: one os_ w.out_ '' 0 w.list built) return;
+			code is built.bytes;
+			size is built.size;
+		;;
+		int sectors: (Sectors: size);
+		if sectors > MOST_OS
+			built.errors++ ('the OS classes are ' size ' bytes, but at most ' (MOST_OS * SECTOR) ' can be loaded by a 16-bit program; a 32-bit kernel (phi.Name:Kernel) can be almost 1 MB');
+			return;
+		;;
+		if not (Assemble: one (one.Unit: UnitKind.BOOT) w.out_ 'PHI_KERNEL_SECTORS' sectors w.list built) return;
+		ptr<u8> image: new u8[FLOPPY];
+		call Mem.Fill: image 0 FLOPPY as u32;
+		call Mem.Copy: image built.bytes built.size as u32;
+		if size > 0 call Mem.Copy: (image + SECTOR) code size as u32;
+		call Write: built.image image FLOPPY;
+		free image;
+	[end]
+
+	[Layout32: ref Compiled one; int unit: 0; BuildWanted w; Built built;]
+		if not (Assemble: one unit w.out_ '' 0 w.list built) return;
+		ptr<u8> kernel: built.bytes;
+		int size: built.size;
+		int sectors: (Sectors: size);
+		if sectors < 1
+			sectors is 1;
+		;;
+		if sectors > MOST_KERNEL
+			built.errors++ ('the kernel is ' size ' bytes, but at most ' (MOST_KERNEL * SECTOR) ' fit on the disk before its file system');
+			return;
+		;;
+		if not (Stage: 'stage2' 'PHI_KERNEL_SECTORS' sectors w built) return;
+		ptr<u8> second: built.bytes;
+		int second_size: built.size;
+		if not (Stage: 'stage1' 'PHI_STAGE2_SECTORS' STAGE2 w built) return;
+		ptr<u8> first: built.bytes;
+		int first_size: built.size;
+		if second_size is not STAGE2 * SECTOR call Say.Fail: 'stage2 must be exactly 8 sectors';
+
+		ref DiskPrograms programs: new DiskPrograms;
+		programs.kernel is w.file;
+		programs.out_ is w.out_;
+		programs.list is w.list;
+		new FatMaker maker;
+		maker.programs is programs;
+		ref FatSpace partition: new FatSpace;
+		call maker.Make: (Rootfs: w.file) w.megabytes partition;
+		built.warnings++ programs.warnings;
+		built.errors++ programs.errors;
+		built.errors++ maker.errors;
+		if built.errors.len > 0 return;
+
+		# the first megabyte: the boot sector (with the partition table), the loader and the kernel
+		int head_size: Fat.START * SECTOR;
+		ptr<u8> head: new u8[head_size];
+		call Mem.Fill: head 0 head_size as u32;
+		call Mem.Copy: head first first_size as u32;
+		call Mem.Copy: (head + SECTOR) second second_size as u32;
+		call Mem.Copy: (head + (1 + STAGE2) * SECTOR) kernel size as u32;
+		call Fat.PutPartition: head (partition.length / SECTOR) as int maker.shape.fat32;
+
+		# (a FAT32 one's file is only what's been written, the rest of it left sparse: a disk of gigabytes takes the room of
+		# what's in it)
+		ptr<u8> file: (OwnSystem.Open: built.image);
+		if file is (-1) as ptr<u8> call Say.Fail: ('can\'t write ' built.image);
+		u8 zero: 0;
+		bln good: (OwnSystem.WriteAt: file head_size + partition.length - 1 addr zero 1);
+		if good
+			good is (OwnSystem.WriteAt: file 0 head head_size);
+		;;
+		if good
+			good is (partition.WriteTo: file head_size);
+		;;
+		call OwnSystem.Close: file;
+		if not good call Say.Fail: ('can\'t write ' built.image);
+		if partition.whole is not 0
+			free partition.whole;
+		;;
+		free head;
+	[end]
+
+	# one of the loader's two halves, the same for every kernel but for one number
+	[Stage: ptr<u8> name: ''; ptr<u8> number: ''; int value: 0; BuildWanted w; Built built; : bln]
+		int size: 0;
+		ptr<u8> its: (Standard.Text: ('boot/' name '.asm') addr size);
+		new Buffer text;
+		call text.AddBytes: its size;
+	[end: (AssembleText: text name UnitKind.BOOT w.out_ number value w.list built)]
+
+	# The folder copied into a kernel's file system: NAME.rootfs/ or rootfs/ next to the program. NAME.rootfs can also be a text
+	# file holding the path of a folder to use.
+	[Rootfs: ptr<u8> file: ''; : str]
+		str folder: (Paths.Folder: (Paths.Full: file));
+		str own: (Paths.Join: folder ((Paths.Stem: file) '.rootfs'));
+		if (Files.IsFolder: own) return own;
+		if (Files.IsFile: own)
+			new Buffer said;
+			if (Files.Read: own said)
+				str wanted: (Paths.Full: (Paths.Join: folder (Strings.Trim: (said.Text))));
+				if (Files.IsFolder: wanted) return wanted;
+			;;
+		;;
+		str shared: (Paths.Join: folder 'rootfs');
+		if (Files.IsFolder: shared) return shared;
+	[end: '']
+
+	# ---------------------------------------------------------------- a disk that's kept
+
+	# A copy of a kernel's disk image that keeps what the kernel saved, next to the new one as NAME.kept.img: the first time it
+	# is the new image; after that the boot sectors and kernel (everything before the partition) are replaced, and so are the
+	# programs (NAME.BIN) that changed or are new. Every other file in the partition is still there. A kept disk keeps its size:
+	# one made with another --disk-mb, or bigger by another tool, is brought up to date as it is.
+	# False: disk.errors say why.
+	[Keep: ptr<u8> image: ''; KeptDisk disk; ptr<bln> new_: 0; str kept; : bln]
+		kept is (Paths.WithExtension: image '.kept.img');
+		int head_size: Fat.START * SECTOR;
+		i64 image_size: (OS.FileSize: image);
+		new_:0 is (not (Files.IsFile: kept)) or image_size <= head_size;
+		if new_:0
+			if not (Files.Copy: image kept) call Say.Fail: ('can\'t write ' kept);
+			return true;
+		;;
+		i64 kept_size: (OS.FileSize: kept);
+		ptr<u8> old: new u8[head_size];
+		ptr<u8> head: new u8[head_size];
+		int had: (OS.ReadFileAt: kept 0 old head_size);
+		if (OS.ReadFileAt: image 0 head head_size) is not head_size call Say.Fail: ('can\'t read ' image);
+		i64 start: 0;
+		i64 sectors: 0;
+		if had > 512
+			start is (Fat.Get32: old 454);
+			sectors is (Fat.Get32: old 458);
+		;;
+		if start is not Fat.START or (start + sectors) * SECTOR > kept_size
+			disk.errors++ (kept ': its partition table doesn\'t have a FAT partition ' Fat.START ' sectors in, as phi\'s do; move it aside to have a new one made (what it holds stays in it)');
+			return false;
+		;;
+		bln fat32: old:450 is 0x0B or old:450 is 0x0C;
+
+		ref FatSpace built: new FatSpace;
+		built.path is image;
+		built.origin is head_size;
+		built.length is image_size - head_size;
+		ref FatSpace its: new FatSpace;
+		its.path is kept;
+		its.origin is head_size;
+		its.length is sectors * SECTOR;
+		call Fat.PutPartition: head sectors as int fat32;           # (the kept partition's own entry)
+		if fat32
+			# too big to read whole: brought up to date where it is, in its file
+			its.file is (OwnSystem.Open: kept false);
+			if its.file is (-1) as ptr<u8> call Say.Fail: ('can\'t write ' kept);
+			bln good: (disk.RefreshInPlace: its built);
+			if good
+				good is (OwnSystem.WriteAt: its.file 0 head head_size);
+			;;
+			call OwnSystem.Close: its.file;
+			return good;
+		;;
+		ref FatSpace merged: new FatSpace;
+		if not (disk.Refresh: its built merged) return false;
+		ptr<u8> file: (OwnSystem.Open: kept false);
+		if file is (-1) as ptr<u8> call Say.Fail: ('can\'t write ' kept);
+		bln good: (OwnSystem.WriteAt: file 0 head head_size) and (merged.WriteTo: file head_size);
+		call OwnSystem.Close: file;
+		if not good call Say.Fail: ('can\'t write ' kept);
+	[end: true]
+}

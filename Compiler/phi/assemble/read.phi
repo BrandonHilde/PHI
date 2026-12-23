@@ -21,7 +21,7 @@ enum.ArmPart
 }
 
 # what a number is the address of, or how much of it is wanted
-enum.AsmHow
+enum.ArmHow
 {
 	WHOLE: 0
 	PAGE                        # @PAGE: the 4 KB page it's in, from the instruction's own
@@ -34,12 +34,12 @@ enum.AsmHow
 }
 
 # a number: value, plus where one name is, less where another is
-struct.AsmSum
+struct.ArmSum
 {
 	i64 value;
 	int plus;                       # a name, or -1
 	int minus;
-	AsmHow how;
+	ArmHow how;
 }
 
 struct.ArmGiven
@@ -51,7 +51,7 @@ struct.ArmGiven
 	int lane;                       # the [1] after it, or -1
 	int count;                      # VECTORS: how many
 	int gap;                        # and from each to the next (1)
-	AsmSum number;                  # NUMBER's, MOVED's, a MEMORY's offset
+	ArmSum number;                  # NUMBER's, MOVED's, a MEMORY's offset
 	f64 real;
 	bln said;                       # MOVED, and a MEMORY's register or index: a number is written after it
 	int moved;                      # how it's moved: ArmRead.LSL and the rest, and UXTB + 0 to 7
@@ -173,7 +173,7 @@ phi.ArmRead:Library
 	# ---------------------------------------------------------------- numbers
 
 	# past a #, and the number after it
-	[NumberAt: AsmSum of;]
+	[NumberAt: ArmSum of;]
 		call Skip;
 		if t:p is '#'
 			p++;
@@ -193,13 +193,13 @@ phi.ArmRead:Library
 				of.value is n;
 				of.plus is -1;
 				of.minus is -1;
-				of.how is AsmHow.WHOLE;
+				of.how is ArmHow.WHOLE;
 				p is i;
 				return;
 			;;
 		;;
 		call Sum: of 1;
-		if t:p is '@' and of.plus >= 0 and of.how is AsmHow.WHOLE
+		if t:p is '@' and of.plus >= 0 and of.how is ArmHow.WHOLE
 			call HowAt: of;
 		;;
 	[end]
@@ -231,7 +231,7 @@ phi.ArmRead:Library
 		if c is '|' or c is '^' or c is '&' return 2;
 	[end: 0]
 
-	[Sum: AsmSum of; int level: 0;]
+	[Sum: ArmSum of; int level: 0;]
 		call One: of;
 		while true
 			call Skip;
@@ -241,7 +241,7 @@ phi.ArmRead:Library
 			u8 c: t:p;
 			u8 d: t:(p + 1);
 			p++ length;
-			AsmSum other;
+			ArmSum other;
 			call Sum: other (holds + 1);
 			if why is not 0 return;
 			if c is '+'
@@ -344,27 +344,27 @@ phi.ArmRead:Library
 	[end: 0]
 
 	# two places in one section, both met already: how far apart they are is a number from here on
-	[Settle: AsmSum of;]
-		if of.plus < 0 or of.minus < 0 or of.how is not AsmHow.WHOLE return;
+	[Settle: ArmSum of;]
+		if of.plus < 0 or of.minus < 0 or of.how is not ArmHow.WHOLE return;
 		if of.plus is of.minus
 			of.plus is -1;
 			of.minus is -1;
 			return;
 		;;
-		int section: AsmNames.all:(of.plus).section;
-		if section < 0 or section is not AsmNames.all:(of.minus).section or AsmNames.all:(of.plus).before is not AsmNames.all:(of.minus).before return;
-		of.value is of.value + AsmNames.all:(of.plus).value - AsmNames.all:(of.minus).value;
+		int section: ArmNames.all:(of.plus).section;
+		if section < 0 or section is not ArmNames.all:(of.minus).section or ArmNames.all:(of.plus).before is not ArmNames.all:(of.minus).before return;
+		of.value is of.value + ArmNames.all:(of.plus).value - ArmNames.all:(of.minus).value;
 		of.plus is -1;
 		of.minus is -1;
 	[end]
 
 	# a number, a name, or one with a sign or in parentheses
-	[One: AsmSum of;]
+	[One: ArmSum of;]
 		call Skip;
 		of.value is 0;
 		of.plus is -1;
 		of.minus is -1;
-		of.how is AsmHow.WHOLE;
+		of.how is ArmHow.WHOLE;
 		u8 c: t:p;
 		if (kinds:c & DIGIT) is not 0
 			call Digits: of;
@@ -432,7 +432,7 @@ phi.ArmRead:Library
 			return;
 		;;
 		if stop - start is 1 and t:start is '.'
-			of.plus is (AsmNames.Unnamed);
+			of.plus is (ArmNames.Unnamed);
 			here_wanted is of.plus;
 			return;
 		;;
@@ -442,14 +442,14 @@ phi.ArmRead:Library
 	int here_wanted: -1;            # . is where the line starts: whoever reads it puts this name there
 
 	# the name from start up to stop, and @PAGE or the like after it
-	[NameIn: AsmSum of; int start: 0; int stop: 0;]
-		int name: (AsmNames.Of: (t + start) (stop - start));
+	[NameIn: ArmSum of; int start: 0; int stop: 0;]
+		int name: (ArmNames.Of: (t + start) (stop - start));
 		of.value is 0;
 		of.plus is name;
 		of.minus is -1;
-		of.how is AsmHow.WHOLE;
-		if AsmNames.all:name.section is AsmNames.NUMBER
-			of.value is AsmNames.all:name.value;
+		of.how is ArmHow.WHOLE;
+		if ArmNames.all:name.section is ArmNames.NUMBER
+			of.value is ArmNames.all:name.value;
 			of.plus is -1;
 			return;
 		;;
@@ -458,13 +458,13 @@ phi.ArmRead:Library
 		;;
 	[end]
 
-	[HowAt: AsmSum of;]
+	[HowAt: ArmSum of;]
 		int from: p + 1;
 		p is (NameEnd: from);
 		str names: 'page' 'pageoff' 'gotpage' 'gotpageoff' 'tlvppage' 'tlvppageoff' 'got';
 		while int k: 0; k < names.len; k++;
 			if (Reads: from p names:k)
-				of.how is (k + 1) as AsmHow;
+				of.how is (k + 1) as ArmHow;
 				return;
 			;;
 		;;
@@ -472,7 +472,7 @@ phi.ArmRead:Library
 	[end]
 
 	# digits: a number, or 1b and 1f, the 1: behind and ahead
-	[Digits: AsmSum of;]
+	[Digits: ArmSum of;]
 		ptr<u8> s: t;
 		int i: p;
 		int i0: p;
@@ -532,11 +532,11 @@ phi.ArmRead:Library
 		;;
 	[end: n]
 
-	[Near: AsmSum of; int which: 0; bln ahead: false;]
+	[Near: ArmSum of; int which: 0; bln ahead: false;]
 		p++;
 		if ahead
 			if next_ones:which < 0
-				next_ones:which is (AsmNames.Unnamed);
+				next_ones:which is (ArmNames.Unnamed);
 			;;
 			of.plus is next_ones:which;
 		;;
@@ -743,7 +743,7 @@ phi.ArmRead:Library
 	[Lane: : int]
 		if t:p is not '[' return -1;
 		p++;
-		AsmSum which;
+		ArmSum which;
 		call NumberAt: which;
 		call Skip;
 		if t:p is not ']' or which.plus >= 0 or which.value < 0 or which.value > 15
@@ -906,7 +906,7 @@ phi.ArmRead:Library
 		given:at_.number.value is 0;
 		given:at_.number.plus is -1;
 		given:at_.number.minus is -1;
-		given:at_.number.how is AsmHow.WHOLE;
+		given:at_.number.how is ArmHow.WHOLE;
 		given:at_.index is -1;
 		given:at_.first is false;
 		given:at_.said is false;

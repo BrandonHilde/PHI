@@ -1,0 +1,262 @@
+# Where a FAT partition's bytes are kept, and the shape its boot sector says it has (Compiler/Phi.Cli/FatImage.cs).
+use command.own_linux;
+use command.own_macos;
+use command.own_windows;
+use memory.mem;
+use user.files;
+
+struct.FatPiece
+{
+	i64 place;
+	ptr<u8> bytes;
+	int count;
+}
+
+# A partition's bytes: in memory (a FAT16 one's), only what's written (a new FAT32 one, too big to hold), or in a disk
+# image's file.
+struct.FatSpace
+{
+	i64 length;
+	ptr<u8> whole;
+	FatPiece pieces[];
+	new str path;
+	i64 origin;                     # in the file
+	ptr<u8> file;                   # open, to write to
+
+	# all of it in memory, zeros
+	[Hold: int bytes: 0;]
+		length is bytes;
+		whole is new u8[bytes];
+		int at_: 0;
+		while at_ < bytes
+			int n: bytes - at_;
+			if n > 0x1000000
+				n is 0x1000000;
+			;;
+			call Mem.Fill: (whole + at_) 0 n as u32;
+			at_ is at_ + n;
+		;;
+	[end]
+
+	[Write: i64 place: 0; ptr<u8> bytes: 0; int count: 0; : bln]
+		if whole is not 0
+			call Mem.Copy: (whole + (place as int)) bytes count as u32;
+			return true;
+		;;
+		if path.len > 0
+			return (OwnSystem.WriteAt: file origin + place bytes count);
+		;;
+		# (each write is a cluster, a sector or a table: none overlaps another but by being the same place again, and the
+		# later one is written over the first)
+		FatPiece one;
+		one.place is place;
+		one.count is count;
+		one.bytes is new u8[count + 1];
+		call Mem.Copy: one.bytes bytes count as u32;
+		pieces++ one;
+	[end: true]
+
+	# false when they can't be read
+	[Read: i64 place: 0; ptr<u8> into_: 0; int count: 0; : bln]
+		if whole is not 0
+			call Mem.Copy: into_ (whole + (place as int)) count as u32;
+			return true;
+		;;
+	[end: (OS.ReadFileAt: path origin + place into_ count) is count throws false]
+
+	# into a file, from here on: every byte, or only what's been written (the rest reads as zeros)
+	[WriteTo: ptr<u8> into_: 0; i64 from: 0; : bln]
+		if whole is not 0 return (OwnSystem.WriteAt: into_ from whole length as int);
+		while each one in pieces
+			if not (OwnSystem.WriteAt: into_ from + one.place one.bytes one.count) return false;
+		;;
+	[end: true]
+}
+
+# A FAT partition's shape: phi's own for a size (For), or what a kept disk has (Of), which may be another size, or made by
+# another tool.
+struct.FatLayout
+{
+	int sectors;
+	int per_cluster;
+	int reserved;
+	int fats;
+	int per_fat;
+	int roots;                      # entries in the root folder: FAT16's
+	bln fat32;
+	int root_cluster;               # and where it is on FAT32
+	int info;
+
+	[ClusterBytes: : int]
+	[end: per_cluster * 512]
+
+	[RootStart: : int]
+	[end: reserved + fats * per_fat]
+
+	[DataStart: : int]
+	[end: (RootStart) + (roots * 32 + 511) / 512]
+
+	[Clusters: : int]
+	[end: (sectors - (DataStart)) / per_cluster]
+
+	[Megabytes: : int]
+	[end: sectors / 2048]
+
+	[EndOfChain: : u32]
+		if fat32 return 0x0FFFFFFF;
+	[end: 0xFFFF]
+
+	# where a cluster's bytes are
+	[PlaceOf: int cluster: 0; : i64]
+		i64 sector: cluster - 2;
+	[end: (sector * per_cluster + (DataStart)) * 512]
+
+	# phi's own for a partition of megabytes. FAT16 up to 2047 MB: 2 KB clusters (and twice, four times ... as big where FAT16's
+	# 65,524 clusters would be too few), 512 root entries, two FATs. FAT32 past that: Windows' cluster sizes (4 KB to 8 GB, then
+	# 8, 16 and 32 KB), 32 reserved sectors, two FATs, the root folder at cluster 2.
+	[For: int megabytes: 16;]
+		sectors is megabytes * 2048;
+		fats is 2;
+		if megabytes > Fat.MOST_16
+			fat32 is true;
+			per_cluster is 64;
+			if megabytes <= 8192
+				per_cluster is 8;
+			;;
+			elif megabytes <= 16384
+				per_cluster is 16;
+			;;
+			elif megabytes <= 32768
+				per_cluster is 32;
+			;;
+			reserved is 32;
+			# (the FATs' size from the clusters there would be without them: a few more than there are)
+			int guess: (sectors - reserved) / per_cluster;
+			per_fat is ((guess + 2) * 4 + 511) / 512;
+			roots is 0;
+			root_cluster is 2;
+			info is 1;
+			return;
+		;;
+		fat32 is false;
+		reserved is 1;
+		roots is 512;
+		per_cluster is 4;
+		while (sectors - 33) / per_cluster > Fat.MOST_CLUSTERS
+			per_cluster is per_cluster * 2;
+		;;
+		per_fat is (((sectors - 33) / per_cluster + 2) * 2 + 511) / 512;
+	[end]
+
+	# what a partition's boot sector says; or why it isn't FAT16 or FAT32 as PHI reads it
+	[Of: FatSpace space; : str]
+		u8 b[512];
+		if space.length < 512 return 'it has no FAT boot sector';
+		if not (space.Read: 0 addr b 512) return 'it has no FAT boot sector';
+		if b:510 is not 0x55 or b:511 is not 0xAA return 'it has no FAT boot sector';
+		int sector: (Fat.Get16: addr b 0x0B);
+		i64 all: (Fat.Get16: addr b 0x13);
+		if all is 0
+			all is (Fat.Get32: addr b 0x20);
+		;;
+		i64 table: (Fat.Get16: addr b 0x16);
+		fat32 is table is 0;
+		if fat32
+			table is (Fat.Get32: addr b 0x24);
+			if table > 0x7FFFFFFF
+				table is 0x7FFFFFFF;
+			;;
+		;;
+		if all > 0x7FFFFFFF or b:0x0D is 0 return 'its boot sector doesn\'t describe a FAT partition that fits it';
+		sectors is all as int;
+		per_fat is table as int;
+		per_cluster is b:0x0D;
+		reserved is (Fat.Get16: addr b 0x0E);
+		fats is b:0x10;
+		roots is (Fat.Get16: addr b 0x11);
+		root_cluster is 0;
+		info is 0;
+		if fat32
+			root_cluster is (Fat.Get32: addr b 0x2C) as int;
+			info is (Fat.Get16: addr b 0x30);
+		;;
+		str not_: 'its boot sector doesn\'t describe a FAT16 or FAT32 partition that fits it';
+		if sector is not 512 or fats is 0 or per_fat <= 0 return not_;
+		# (worked out in 64 bits: a table that says it's huge is one that doesn't fit)
+		i64 data: reserved + (fats as i64) * per_fat + (roots * 32 + 511) / 512;
+		if data >= all or all * 512 > space.length return not_;
+		i64 clusters: (all - data) / per_cluster;
+		if fat32
+			if roots is not 0 or clusters < 65525 or (per_fat as i64) * 512 < (clusters + 2) * 4 return not_;
+			if root_cluster < 2 or root_cluster >= clusters + 2 return not_;
+		;;
+		elif clusters < 4085 or clusters > Fat.MOST_CLUSTERS or (per_fat as i64) * 512 < (clusters + 2) * 2
+			return not_;
+		;;
+	[end: '']
+}
+
+phi.Fat:Library
+{
+	# The sizes a partition can be: from 16 MB (FAT16 needs 4,085 clusters, and smaller would be FAT12's) to 2047 MB (65,524
+	# clusters of 32 KB, FAT16's most), FAT16; and past that FAT32, to 128 GB less the megabyte before the partition (the most
+	# the IDE driver's 28-bit sector numbers reach).
+	const int USUAL: 16;
+	const int MOST_16: 2047;
+	const int MOST_32: 131071;
+	const int MOST_CLUSTERS: 65524;
+	const int START: 2048;                  # where the partition starts on the disk, in sectors: 1 MB in
+
+	const u8 FOLDER: 0x10;
+	const u8 ARCHIVE: 0x20;
+	const u8 LABEL: 0x08;
+
+	[Get16: ptr<u8> b: 0; int k: 0; : int]
+	[end: b:k | (b:(k + 1) << 8)]
+
+	[Get32: ptr<u8> b: 0; int k: 0; : i64]
+		u32 n: (b:k as u32) | ((b:(k + 1) as u32) << 8) | ((b:(k + 2) as u32) << 16) | ((b:(k + 3) as u32) << 24);
+	[end: n as i64]
+
+	[Put16: ptr<u8> b: 0; int k: 0; int n: 0;]
+		b:k is n as u8;
+		b:(k + 1) is (n >> 8) as u8;
+	[end]
+
+	[Put32: ptr<u8> b: 0; int k: 0; u32 n: 0;]
+		b:k is n as u8;
+		b:(k + 1) is (n >> 8) as u8;
+		b:(k + 2) is (n >> 16) as u8;
+		b:(k + 3) is (n >> 24) as u8;
+	[end]
+
+	# letters and all, with no zero after them
+	[PutText: ptr<u8> b: 0; int k: 0; ptr<u8> text: '';]
+		while int i: 0; text:i is not 0; i++;
+			b:(k + i) is text:i;
+		;;
+	[end]
+
+	# The partition table's first entry, in the disk's first sector, for a partition of sectors: type 0x04 (FAT16 under 32 MB)
+	# or 0x06 (FAT16 from 32 MB), or 0x0C (FAT32, by LBA), which PHI's driver all reads.
+	[PutPartition: ptr<u8> image: 0; int sectors: 0; bln fat32: false;]
+		ptr<u8> e: image + 446;
+		u8 kind: 0x06;
+		if fat32
+			kind is 0x0C;
+		;;
+		elif sectors < 65536
+			kind is 0x04;
+		;;
+		e:0 is 0;                                # not the boot partition (it's booted from the disk itself)
+		e:1 is 0xFE;                             # where it starts and ends by cylinder and head: "use the sector"
+		e:2 is 0xFF;
+		e:3 is 0xFF;
+		e:4 is kind;
+		e:5 is 0xFE;
+		e:6 is 0xFF;
+		e:7 is 0xFF;
+		call Put32: e 8 START as u32;
+		call Put32: e 12 sectors as u32;
+	[end]
+}

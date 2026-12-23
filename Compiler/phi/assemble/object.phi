@@ -1,4 +1,4 @@
-# An assembled ARM program (AsmLines) as an object file for macOS: a Mach-O one, the same bytes as Apple's clang writes.
+# An assembled ARM program (ArmLines) as an object file for macOS: a Mach-O one, the same bytes as Apple's clang writes.
 #
 # What's in it: the sections one after another, those that are only a size at the end; each section's list of the places
 # the linker fills in; the names, the file's own first, then those it gives others, then those it wants; and their text.
@@ -9,14 +9,14 @@ use memory.mem;
 use user.strings;
 
 # a place for the linker, as it's in the file
-struct.AsmMove
+struct.ArmMove
 {
 	u32 at_;
 	u32 rest;                       # which name (or section), whether it's counted from there, its size, and what kind it is
 	int name;                       # the name, until its number is known; or -1
 }
 
-phi.AsmObject:Library
+phi.ArmObject:Library
 {
 	const u32 UNSIGNED: 0;
 	const u32 SUBTRACTOR: 1;
@@ -33,18 +33,18 @@ phi.AsmObject:Library
 	ptr<u8> bytes: 0;               # the file
 	int size: 0;
 	int p: 0;
-	AsmMove moves[];
+	ArmMove moves[];
 	int locals[];
 	int given[];
 	int wanted[];
-	new AsmTexts texts;
+	new ArmTexts texts;
 
-	# the file, for macOS from this version on (0x000B0000: 11.0). False: AsmLines.errors says why.
+	# the file, for macOS from this version on (0x000B0000: 11.0). False: ArmLines.errors says why.
 	[Make: u32 oldest: 0; : bln]
 		moves.len is 0;
 		call Addresses;
 		call Moves;
-		if AsmLines.wrong > 0 return false;
+		if ArmLines.wrong > 0 return false;
 		call Names;
 		call Write: oldest;
 	[end: true]
@@ -58,12 +58,12 @@ phi.AsmObject:Library
 		whole is 0;
 		stored is 0;
 		while int pass: 0; pass < 2; pass++;
-			while int k: 0; k < AsmLines.sections.len; k++;
-				if AsmLines.sections:k.zero is not (pass is 1) continue;
-				u64 unit: (1 as u64) << AsmLines.sections:k.align;
+			while int k: 0; k < ArmLines.sections.len; k++;
+				if ArmLines.sections:k.zero is not (pass is 1) continue;
+				u64 unit: (1 as u64) << ArmLines.sections:k.align;
 				whole is (whole + unit - 1) & ~(unit - 1);
-				AsmLines.sections:k.address is whole;
-				whole is whole + AsmLines.sections:k.size as u64;
+				ArmLines.sections:k.address is whole;
+				whole is whole + ArmLines.sections:k.size as u64;
 				if pass is 0
 					stored is whole;
 				;;
@@ -74,49 +74,49 @@ phi.AsmObject:Library
 	# ---------------------------------------------------------------- what the linker fills in
 
 	[Address: int name: 0; : i64]
-		int section: AsmNames.all:name.section;
-		if section < 0 return AsmNames.all:name.value;
-	[end: AsmLines.sections:section.address as i64 + AsmNames.all:name.value]
+		int section: ArmNames.all:name.section;
+		if section < 0 return ArmNames.all:name.value;
+	[end: ArmLines.sections:section.address as i64 + ArmNames.all:name.value]
 
 	# The name in the list that a place is counted from: itself, or the last before it. -1: there's none, so it's counted from
 	# its section.
 	[Base: int name: 0; : int]
-		if AsmNames.all:name.section < 0 or not (AsmNames.IsOwn: name) or AsmNames.all:name.kept return name;
-		if (AsmLines.Loose: AsmNames.all:name.section) return -1;
-	[end: AsmNames.all:name.before]
+		if ArmNames.all:name.section < 0 or not (ArmNames.IsOwn: name) or ArmNames.all:name.kept return name;
+		if (ArmLines.Loose: ArmNames.all:name.section) return -1;
+	[end: ArmNames.all:name.before]
 
 	# each section's, the last first
 	[Moves]
-		int count: AsmLines.later.len;
+		int count: ArmLines.later.len;
 		# (own names that are in the list after all, before any is counted from another)
 		while int k: 0; k < count; k++;
-			int name: AsmLines.later:k.sum.plus;
-			if name < 0 or AsmLines.later:k.sum.minus >= 0 continue;
-			if AsmNames.all:name.section < 0 or not (AsmNames.IsOwn: name) continue;
+			int name: ArmLines.later:k.sum.plus;
+			if name < 0 or ArmLines.later:k.sum.minus >= 0 continue;
+			if ArmNames.all:name.section < 0 or not (ArmNames.IsOwn: name) continue;
 			bln own: (Alone: k);
-			if (AsmLines.later:k.sum.value is not 0 or not own) and (AsmLines.Loose: AsmNames.all:name.section)
-				AsmNames.all:name.kept is true;
+			if (ArmLines.later:k.sum.value is not 0 or not own) and (ArmLines.Loose: ArmNames.all:name.section)
+				ArmNames.all:name.kept is true;
 			;;
 		;;
-		while int s: 0; s < AsmLines.sections.len; s++;
-			AsmLines.sections:s.first_move is moves.len;
+		while int s: 0; s < ArmLines.sections.len; s++;
+			ArmLines.sections:s.first_move is moves.len;
 			while int k: count - 1; k >= 0; k--;
-				if AsmLines.later:k.section is s
+				if ArmLines.later:k.section is s
 					call Move: k;
 				;;
 			;;
-			AsmLines.sections:s.moves is moves.len - AsmLines.sections:s.first_move;
+			ArmLines.sections:s.moves is moves.len - ArmLines.sections:s.first_move;
 		;;
 	[end]
 
 	# whether one can be counted from a section and not a name: a whole address, not of a text
 	[Alone: int k: 0; : bln]
-		if AsmLines.later:k.fix is not AsmFix.DATA8 return false;
-		int section: AsmNames.all:(AsmLines.later:k.sum.plus).section;
-	[end: (AsmLines.sections:section.flags & 0xFF) is not 2]
+		if ArmLines.later:k.fix is not ArmFix.DATA8 return false;
+		int section: ArmNames.all:(ArmLines.later:k.sum.plus).section;
+	[end: (ArmLines.sections:section.flags & 0xFF) is not 2]
 
 	[Add: u32 at_: 0; int name: 0; u32 low: 0; bln from_here: false; u32 power: 2; u32 kind: 0;]
-		AsmMove one;
+		ArmMove one;
 		one.at_ is at_;
 		one.name is name;
 		one.rest is low | (power << 25) | (kind << 28);
@@ -127,22 +127,22 @@ phi.AsmObject:Library
 	[end]
 
 	[Move: int k: 0;]
-		AsmLater one;
-		one is AsmLines.later:k;
-		AsmLines.line is one.line;
+		ArmLater one;
+		one is ArmLines.later:k;
+		ArmLines.line is one.line;
 		int s: one.section;
-		ptr<u8> bytes_: AsmLines.sections:s.bytes + one.at_;
+		ptr<u8> bytes_: ArmLines.sections:s.bytes + one.at_;
 		int plus: one.sum.plus;
 		int minus: one.sum.minus;
 		i64 value: one.sum.value;
-		if (one.fix as int) >= (AsmFix.DATA1 as int) and (one.fix as int) <= (AsmFix.DATA8 as int)
-			u32 power: (one.fix as int - AsmFix.DATA1 as int) as u32;
-			if one.sum.how is AsmHow.GOT
+		if (one.fix as int) >= (ArmFix.DATA1 as int) and (one.fix as int) <= (ArmFix.DATA8 as int)
+			u32 power: (one.fix as int - ArmFix.DATA1 as int) as u32;
+			if one.sum.how is ArmHow.GOT
 				bln here: minus >= 0;
 				if minus >= 0
 					# (name@GOT - . only)
-					if AsmNames.all:minus.section is not s or AsmNames.all:minus.value is not one.at_ as i64 or value is not 0
-						call AsmLines.Error: 'only name@GOT, or name@GOT - ., is something the linker can fill in';
+					if ArmNames.all:minus.section is not s or ArmNames.all:minus.value is not one.at_ as i64 or value is not 0
+						call ArmLines.Error: 'only name@GOT, or name@GOT - ., is something the linker can fill in';
 						return;
 					;;
 					# (what's there already is nothing to the linker, but clang leaves it like this)
@@ -155,13 +155,13 @@ phi.AsmObject:Library
 			;;
 			if minus >= 0
 				if plus < 0
-					call AsmLines.Error: 'a number less a place isn\'t something the linker can fill in';
+					call ArmLines.Error: 'a number less a place isn\'t something the linker can fill in';
 					return;
 				;;
 				int first: (Base: plus);
 				int second: (Base: minus);
-				if first < 0 or second < 0 or first is second or AsmNames.all:minus.section is AsmNames.NOWHERE
-					call AsmLines.Error: 'the linker can\'t fill in how far apart these two places are';
+				if first < 0 or second < 0 or first is second or ArmNames.all:minus.section is ArmNames.NOWHERE
+					call ArmLines.Error: 'the linker can\'t fill in how far apart these two places are';
 					return;
 				;;
 				value is value + (Address: plus) - (Address: first) - (Address: minus) + (Address: second);
@@ -172,11 +172,11 @@ phi.AsmObject:Library
 				int base: (Base: plus);
 				if base < 0
 					if power is not 3
-						call AsmLines.Error: 'an address is 8 bytes (.quad)';
+						call ArmLines.Error: 'an address is 8 bytes (.quad)';
 						return;
 					;;
 					value is value + (Address: plus);
-					call Add: one.at_ (-1) (AsmNames.all:plus.section + 1) as u32 false power UNSIGNED;
+					call Add: one.at_ (-1) (ArmNames.all:plus.section + 1) as u32 false power UNSIGNED;
 				;;
 				else
 					if base is not plus
@@ -192,44 +192,44 @@ phi.AsmObject:Library
 			return;
 		;;
 		if minus >= 0
-			call AsmLines.Error: 'an instruction can\'t look at how far apart two places are';
+			call ArmLines.Error: 'an instruction can\'t look at how far apart two places are';
 			return;
 		;;
 		u32 kind: BRANCH26;
 		bln from_here: true;
 		when one.fix
-			is AsmFix.B26
+			is ArmFix.B26
 				kind is BRANCH26;
 			;;
-			is AsmFix.PAGE
+			is ArmFix.PAGE
 				kind is PAGE21;
 			;;
-			is AsmFix.OFFSET_ADD AsmFix.OFFSET_LOAD
+			is ArmFix.OFFSET_ADD ArmFix.OFFSET_LOAD
 				kind is PAGEOFF12;
 				from_here is false;
 			;;
-			is AsmFix.GOT_PAGE
+			is ArmFix.GOT_PAGE
 				kind is GOT_PAGE21;
 			;;
-			is AsmFix.GOT_OFFSET
+			is ArmFix.GOT_OFFSET
 				kind is GOT_PAGEOFF12;
 				from_here is false;
 			;;
-			is AsmFix.THREAD_PAGE
+			is ArmFix.THREAD_PAGE
 				kind is THREAD_PAGE21;
 			;;
-			is AsmFix.THREAD_OFFSET
+			is ArmFix.THREAD_OFFSET
 				kind is THREAD_PAGEOFF12;
 				from_here is false;
 			;;
 			else
-				call AsmLines.Error: 'the linker can\'t fill this in';
+				call ArmLines.Error: 'the linker can\'t fill this in';
 				return;
 			;;
 		;;
 		int base: (Base: plus);
 		if base < 0
-			call AsmLines.Error: 'the linker can\'t find this place: no name is before it';
+			call ArmLines.Error: 'the linker can\'t find this place: no name is before it';
 			return;
 		;;
 		if base is not plus
@@ -237,11 +237,11 @@ phi.AsmObject:Library
 		;;
 		if value is not 0
 			if kind > PAGEOFF12
-				call AsmLines.Error: 'nothing can be added to an @GOT or @TLVP place';
+				call ArmLines.Error: 'nothing can be added to an @GOT or @TLVP place';
 				return;
 			;;
 			if value < -8388608 or value > 8388607
-				call AsmLines.Error: 'a place too far from any name for the linker';
+				call ArmLines.Error: 'a place too far from any name for the linker';
 				return;
 			;;
 			call Add: one.at_ (-1) ((value as u32) & 0xFFFFFF) false 2 ADDEND;
@@ -256,13 +256,13 @@ phi.AsmObject:Library
 		given.len is 0;
 		wanted.len is 0;
 		call texts.Clear;
-		while int k: 0; k < AsmNames.all.len; k++;
-			if not (AsmNames.IsListed: k) continue;
-			call texts.Add: AsmNames.all:k.text AsmNames.all:k.size k;
-			if AsmNames.all:k.section is AsmNames.NOWHERE
+		while int k: 0; k < ArmNames.all.len; k++;
+			if not (ArmNames.IsListed: k) continue;
+			call texts.Add: ArmNames.all:k.text ArmNames.all:k.size k;
+			if ArmNames.all:k.section is ArmNames.NOWHERE
 				wanted++ k;
 			;;
-			elif AsmNames.all:k.global
+			elif ArmNames.all:k.global
 				given++ k;
 			;;
 			else
@@ -273,15 +273,15 @@ phi.AsmObject:Library
 		call Sort: wanted;
 		int number: 0;
 		while each k in locals
-			AsmNames.all:k.number is number;
+			ArmNames.all:k.number is number;
 			number++;
 		;;
 		while each k in given
-			AsmNames.all:k.number is number;
+			ArmNames.all:k.number is number;
 			number++;
 		;;
 		while each k in wanted
-			AsmNames.all:k.number is number;
+			ArmNames.all:k.number is number;
 			number++;
 		;;
 		call texts.Settle;
@@ -306,11 +306,11 @@ phi.AsmObject:Library
 		while at_ * 2 + 1 < count
 			int child: at_ * 2 + 1;
 			if child + 1 < count
-				if (AsmNames.Before: list:child list:(child + 1))
+				if (ArmNames.Before: list:child list:(child + 1))
 					child++;
 				;;
 			;;
-			if not (AsmNames.Before: list:at_ list:child) return;
+			if not (ArmNames.Before: list:at_ list:child) return;
 			int one: list:at_;
 			list:at_ is list:child;
 			list:child is one;
@@ -343,7 +343,7 @@ phi.AsmObject:Library
 	[end]
 
 	[Write: u32 oldest: 0;]
-		int count: AsmLines.sections.len;
+		int count: ArmLines.sections.len;
 		int commands: 72 + 80 * count + 24 + 24 + 80;
 		int start: 32 + commands;
 		int lists: (start + stored as int + 7) & ~7;
@@ -377,25 +377,25 @@ phi.AsmObject:Library
 		call U32: count as u32;
 		call U32: 0;
 		while int k: 0; k < count; k++;
-			call Name16: AsmLines.sections:k.name;
-			call Name16: AsmLines.sections:k.segment;
-			call U64: AsmLines.sections:k.address;
-			call U64: AsmLines.sections:k.size as u64;
-			if AsmLines.sections:k.zero
+			call Name16: ArmLines.sections:k.name;
+			call Name16: ArmLines.sections:k.segment;
+			call U64: ArmLines.sections:k.address;
+			call U64: ArmLines.sections:k.size as u64;
+			if ArmLines.sections:k.zero
 				call U32: 0;
 			;;
 			else
-				call U32: start as u32 + AsmLines.sections:k.address as u32;
+				call U32: start as u32 + ArmLines.sections:k.address as u32;
 			;;
-			call U32: AsmLines.sections:k.align as u32;
-			if AsmLines.sections:k.moves is 0
+			call U32: ArmLines.sections:k.align as u32;
+			if ArmLines.sections:k.moves is 0
 				call U32: 0;
 			;;
 			else
-				call U32: (lists + AsmLines.sections:k.first_move * 8) as u32;
+				call U32: (lists + ArmLines.sections:k.first_move * 8) as u32;
 			;;
-			call U32: AsmLines.sections:k.moves as u32;
-			call U32: AsmLines.sections:k.flags;
+			call U32: ArmLines.sections:k.moves as u32;
+			call U32: ArmLines.sections:k.flags;
 			call U32: 0;
 			call U64: 0;
 		;;
@@ -420,14 +420,14 @@ phi.AsmObject:Library
 		call U32: (locals.len + given.len) as u32;
 		call U32: wanted.len as u32;
 		while int k: 0; k < count; k++;
-			if AsmLines.sections:k.zero or AsmLines.sections:k.size is 0 continue;
-			call Mem.Copy: (bytes + start + AsmLines.sections:k.address as int) AsmLines.sections:k.bytes AsmLines.sections:k.size as u32;
+			if ArmLines.sections:k.zero or ArmLines.sections:k.size is 0 continue;
+			call Mem.Copy: (bytes + start + ArmLines.sections:k.address as int) ArmLines.sections:k.bytes ArmLines.sections:k.size as u32;
 		;;
 		p is lists;
 		while int k: 0; k < moves.len; k++;
 			call U32: moves:k.at_;
 			if moves:k.name >= 0
-				call U32: moves:k.rest | 0x8000000 | AsmNames.all:(moves:k.name).number as u32;
+				call U32: moves:k.rest | 0x8000000 | ArmNames.all:(moves:k.name).number as u32;
 			;;
 			else
 				call U32: moves:k.rest;
@@ -448,30 +448,30 @@ phi.AsmObject:Library
 	[Listed: int k: 0;]
 		u32 kind: 0;
 		u32 where: 0;
-		int section: AsmNames.all:k.section;
-		if section is AsmNames.NUMBER
+		int section: ArmNames.all:k.section;
+		if section is ArmNames.NUMBER
 			kind is 2;
 		;;
 		elif section >= 0
 			kind is 14;
 			where is section as u32 + 1;
 		;;
-		if AsmNames.all:k.private_
+		if ArmNames.all:k.private_
 			kind is kind | 16;
 		;;
-		if AsmNames.all:k.global or section is AsmNames.NOWHERE
+		if ArmNames.all:k.global or section is ArmNames.NOWHERE
 			kind is kind | 1;
 		;;
 		u32 more: 0;
-		if AsmNames.all:k.weak
+		if ArmNames.all:k.weak
 			more is 0x80;
-			if section is AsmNames.NOWHERE
+			if section is ArmNames.NOWHERE
 				more is 0x40;
 			;;
 		;;
-		call U32: texts.places:(AsmNames.all:k.number) as u32;
+		call U32: texts.places:(ArmNames.all:k.number) as u32;
 		call U32: kind | (where << 8) | (more << 16);
-		if section is AsmNames.NOWHERE
+		if section is ArmNames.NOWHERE
 			call U64: 0;
 		;;
 		else

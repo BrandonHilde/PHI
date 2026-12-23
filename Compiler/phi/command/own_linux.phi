@@ -1,4 +1,4 @@
-# What the language server needs of Linux that the library has no call for.
+# What phi needs of Linux that the library has no call for.
 use host.linux32;
 use host.linux64;
 
@@ -11,5 +11,30 @@ phi.OwnSystem:Linux
 	# a file nobody can write to from now on
 	[Protect: ptr<u8> path: '';]
 		call sys.ChangeMode: path 0x124;
+	[end]
+
+	# a file to write to anywhere in it (new_, or as it is); -1 if it can't be
+	[Open: ptr<u8> path: ''; bln new_: true; : ptr<u8>]
+		int how: 0x41 | LinuxLayout.LARGE_FILE;       # to write, and made when it isn't there
+		if new_
+			how is how | 0x200;                         # (and emptied)
+		;;
+		int fd: (sys.Open: path how 420);
+		if fd < 0 return (-1) as ptr<u8>;
+	[end: fd as ptr<u8>]
+
+	[WriteAt: ptr<u8> file: 0; i64 place: 0; ptr<u8> bytes: 0; int count: 0; : bln]
+		int fd: file as int;
+		if not (LinuxLayout.SeekTo: fd place as u64) return false;
+		int done: 0;
+		while done < count
+			int n: (sys.Write: fd (bytes + done) (count - done));
+			if n <= 0 return false;
+			done is done + n;
+		;;
+	[end: true]
+
+	[Close: ptr<u8> file: 0;]
+		call sys.Close: file as int;
 	[end]
 }

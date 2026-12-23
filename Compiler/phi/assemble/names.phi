@@ -1,7 +1,7 @@
 # The names in a program's assembly (labels, and names given a value), each kept once and known by a number. A name is
 # where it's first written in the text, which stays there for as long as it's being assembled.
 
-struct.AsmName
+struct.ArmName
 {
 	ptr<u8> text;                   # not ended by a zero: it's in the middle of a line
 	int size;                       # 0: it has no name (1: and the like, which 1b and 1f go to)
@@ -18,12 +18,12 @@ struct.AsmName
 	int before;                     # the last name before it in its section that's in the list: what it's counted from
 }
 
-phi.AsmNames:Library
+phi.ArmNames:Library
 {
 	const int NOWHERE: -1;          # not in this file (yet)
 	const int NUMBER: -2;           # .set: a number, not a place
 
-	AsmName all[];
+	ArmName all[];
 	ptr<int> slots: 0;              # by hash: which it is, and 1
 	u32 mask: 0;
 
@@ -55,7 +55,7 @@ phi.AsmNames:Library
 			;;
 			at_ is (at_ + 1) & mask;
 		;;
-		AsmName one;
+		ArmName one;
 		one.text is text;
 		one.size is size;
 		one.hash is hash;
@@ -71,7 +71,7 @@ phi.AsmNames:Library
 
 	# one that's not looked for among the others, nor found by them
 	[Alone: ptr<u8> text: 0; int size: 0; : int]
-		AsmName one;
+		ArmName one;
 		one.text is text;
 		one.size is size;
 		one.section is NOWHERE;
@@ -95,7 +95,7 @@ phi.AsmNames:Library
 
 	# a label with no name
 	[Unnamed: : int]
-		AsmName one;
+		ArmName one;
 		one.section is NOWHERE;
 		one.before is -1;
 		all++ one;

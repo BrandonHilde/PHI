@@ -1,0 +1,1593 @@
+# x86 instructions: the operands as they're read, the row of the table that takes them, and the
+# bytes. Nothing here knows how the text was written, but for the operands' AsmValues.
+
+use asm.values;
+use asm.words;
+use asm.table;
+
+struct.AsmOperand
+{
+	int kind;                # REG, MEM, IMM or SEGMENTED
+	int reg;                 # AsmWords' number for it
+	int size;                # the bytes it was said to be (dword), or 0
+	int how;                 # SHORT, NEAR, FAR, TO, or 0
+	bln strict;
+	AsmValue value;          # a number, or what's added to an address
+	AsmValue segment;        # of a SEGMENTED one, segment:offset
+	int base;                # an address's registers, 0 for none
+	int index;
+	int scale;
+	int override;            # fs: and the like: that register
+	bln rel;
+	bln absolute;
+	int reach;               # the bytes its offset was said to be, inside the brackets, or 0
+	int state;               # KNOWN, LABEL or OPEN: what its value is
+	i64 number;              # when it's KNOWN
+	u64 can;                 # a bit for each operand type of the table's it can be
+}
+
+struct.AsmForm
+{
+	int next;                # the instruction's next row, or 0
+	u64 needs[4];
+	u8 count;
+	u8 osize;                # 16, 32, 64, or 0
+	bln default64;
+	u8 only;                 # NO64, ONLY64, ONLY16, or 0
+	u8 asize;
+	u8 pre;
+	bln waits;               # a 9B first
+	u8 code[4];
+	u8 length;
+	u8 plus;                 # 1 + the operand whose register is added to the last byte
+	u8 how;                  # RM_REG and the rest: what the ModRM byte is made of
+	u8 digit;
+	u8 numbers[2];           # what follows: IB, IW ... for each number
+	int last;                # a last byte of its own, or -1
+	bln default_size;
+	bln moves_address;       # offs: the address alone, with no ModRM byte
+	u8 jump;                 # JUMPS, CALLS or LOOPS
+	bln pointer;             # segment:offset follows
+	u8 memory;               # the size of the memory it takes, when that needs saying
+	u8 vex;                  # 0, or 1 for a VEX prefix, and 2 for one that says 256 bits
+	bln wide;                # VEX.W
+	u8 as_reg;               # 1 + the operand in the ModRM byte's reg, or 0: how says it
+	u8 as_rm;                # and in its r/m
+	u8 as_extra;             # and in the VEX prefix
+	u8 as_last;              # and in the top half of a last byte
+}
+
+# an instruction whose length depends on a label: kept as it was read
+struct.AsmLate
+{
+	int mode;
+	int name;
+	int count;
+	int prefixes;
+	int segment;
+	bln default_rel;
+	AsmOperand operands[4];
+}
+
+# a number in buf that waits for a label
+struct.AsmHole
+{
+	int first;
+	int width;
+	int operand;
+	bln relative;
+	bln segment;
+	bln signed;
+}
+
+phi.AsmX86:Library
+{
+	const int REG: 1;
+	const int MEM: 2;
+	const int IMM: 3;
+	const int SEGMENTED: 4;
+
+	const int KNOWN: 0;
+	const int LABEL: 1;
+	const int OPEN: 2;
+	const int GUESS: 3;              # OPEN, and its names aren't known yet in the layout's first pass
+
+	const int NO64: 1;
+	const int ONLY64: 2;
+	const int ONLY16: 3;
+
+	const int RM_REG: 1;             # what the ModRM byte is made of: memory or a register first
+	const int REG_RM: 2;             # the register first
+	const int TWICE: 3;              # one register, in both places
+	const int DIGIT: 4;              # one operand, and a digit
+
+	const int IB: 1;
+	const int IW: 2;
+	const int ID: 3;
+	const int IQ: 4;
+	const int IBS: 5;
+	const int IDS: 6;
+
+	const int JUMPS: 1;
+	const int CALLS: 2;
+	const int LOOPS: 3;
+
+	str types: 'r8' 'r16' 'r32' 'r64' 'rm8' 'rm16' 'rm32' 'rm64' 'm8' 'm16' 'm32' 'm64' 'm80' 'm128' 'm'
+		'al' 'ax' 'eax' 'rax' 'cl' 'dx' 'sreg' 'es' 'cs' 'ss' 'ds' 'fs' 'gs' 'cr' 'dr' 'st0' 'sti' 'stito'
+		'xmm' 'xm16' 'xm32' 'xm64' 'xm128' 'xmm0' 'imm' 'one' 'ibs16' 'ibs32' 'ibs64' 'ibs16w' 'ibs32d'
+		'immw' 'immd' 'ids' 'idu' 'rel' 'far' 'mfar' 'offs' 'r32m8' 'r32m16' 'mu'
+		'ymm' 'ym256' 'm256' 'x32' 'x64' 'y32' 'y64';
+	# (their places in that list)
+	const int T_R8: 0;
+	const int T_RM8: 4;
+	const int T_M8: 8;
+	const int T_M: 14;
+	const int T_AL: 15;
+	const int T_CL: 19;
+	const int T_DX: 20;
+	const int T_SREG: 21;
+	const int T_ES: 22;
+	const int T_CR: 28;
+	const int T_DR: 29;
+	const int T_ST0: 30;
+	const int T_STI: 31;
+	const int T_STITO: 32;
+	const int T_XMM: 33;
+	const int T_XM16: 34;
+	const int T_XMM0: 38;
+	const int T_IMM: 39;
+	const int T_ONE: 40;
+	const int T_IBS16: 41;
+	const int T_IBS16W: 44;
+	const int T_IBS32D: 45;
+	const int T_IMMW: 46;
+	const int T_IMMD: 47;
+	const int T_IDS: 48;
+	const int T_IDU: 49;
+	const int T_REL: 50;
+	const int T_FAR: 51;
+	const int T_MFAR: 52;
+	const int T_OFFS: 53;
+	const int T_R32M8: 54;
+	const int T_R32M16: 55;
+	const int T_MU: 56;
+	const int T_YMM: 57;
+	const int T_YM256: 58;
+	const int T_M256: 59;
+	const int T_X32: 60;             # (and x64, y32, y64. That's all 64 of them.)
+
+	AsmForm forms[];
+	int first_form[];                # by the instruction's number
+	int last_form[];
+	int name_count: 0;
+
+	int mode: 16;                    # bits
+	bln default_rel: false;
+
+	AsmOperand operands[4];
+	int count: 0;
+	int segment: 0;                  # a segment register before the instruction (fs lodsb)
+	int prefixes: 0;                 # a bit for each of AsmWords' prefixes (1 << LOCK ...)
+
+	u8 buf[64];
+	int n: 0;
+	AsmHole holes[atmost 4];
+
+	AsmLate lates[];
+
+	# ---------------------------------------------------------------- the table
+
+	bln started: false;
+
+	[Start]
+		mode is 16;
+		default_rel is false;
+		lates.len is 0;
+		if started return;
+		started is true;
+		forms++;                     # 0 is no form
+		while each a in AsmTable.general
+			call Row: a;
+		;;
+		while each b in AsmTable.floating
+			call Row: b;
+		;;
+		while each c in AsmTable.vectors
+			call Row: c;
+		;;
+		while each d in AsmTable.vex
+			call Row: d;
+		;;
+		while each e in AsmTable.absent
+			first_form++ 0;
+			last_form++ 0;
+			str word: e;
+			call AsmWords.Add: word AsmWords.INSTRUCTION name_count;
+			name_count++;
+		;;
+	[end]
+
+	[Hex: chr c: 0;]
+		int k: c as int;
+		if k >= '0' and k <= '9' return k - '0';
+		if k >= 'A' and k <= 'F' return k - 'A' + 10;
+	[end: -1]
+
+	# one row: its names and their numbers, its operands, its code
+	[Row: str row;]
+		str part: '';
+		str names[];
+		str kinds[];
+		str code[];
+		int which: 0;
+		int length: row.len;
+		while int i: 0; i <= length; i++;
+			chr c: ' ';
+			if i < length
+				c is row:i;
+			;;
+			if c is not ' '
+				part++ c;
+				continue;
+			;;
+			if part is ':'
+				which++;
+			;;
+			elif part is not ''
+				if which is 0
+					names++ part;
+				;;
+				elif which is 1
+					kinds++ part;
+				;;
+				else
+					code++ part;
+				;;
+			;;
+			part is '';
+		;;
+
+		# a v is three rows, and a vec two
+		bln three: false;
+		bln two: false;
+		while each k in kinds
+			if k is 'rv' or k is 'rmv' or k is 'mv' or k is 'av' or k is 'ibsv'
+				three is true;
+			;;
+			if k is 'vec' or k is 'vecm' or k is 'mvec'
+				two is true;
+			;;
+		;;
+		if three
+			call Made: names kinds code 16;
+			call Made: names kinds code 32;
+			call Made: names kinds code 64;
+			return;
+		;;
+		if two
+			call Made: names kinds code 128;
+			call Made: names kinds code 256;
+			return;
+		;;
+		call Made: names kinds code 0;
+	[end]
+
+	# xmm? may be left out
+	[Optional: str kind; : bln]
+		int length: kind.len;
+	[end: kind:(length - 1) is '?']
+
+	[Type: str kind; int bits: 0;]
+		str whole: '';
+		int length: kind.len;
+		if kind:(length - 1) is '?'
+			while int j: 0; j < length - 1; j++;
+				whole++ kind:j;
+			;;
+			if whole is not 'vec' return (Type: whole bits);
+		;;
+		if kind is 'vec' or kind is 'vecm' or kind is 'mvec' or kind is 'vec?'
+			int class: 0;
+			if kind is 'vecm'
+				class is 1;
+			;;
+			elif kind is 'mvec'
+				class is 2;
+			;;
+			if bits is 256 return T_YMM + class;
+			if class is 0 return T_XMM;
+			if class is 1 return T_XMM0 - 1;
+			return T_M - 1;
+		;;
+		if bits is not 0 and kind:(length - 1) is 'v'
+			if kind is 'av'
+				if bits is 16 return T_AL + 1;
+				if bits is 32 return T_AL + 2;
+				return T_AL + 3;
+			;;
+			while int i: 0; i < length - 1; i++;
+				whole++ kind:i;
+			;;
+			whole++ bits;
+		;;
+		else
+			whole is kind;
+		;;
+		while int t: 0; t < types.len; t++;
+			if types:t is whole return t;
+		;;
+		throw 'the instruction table has an operand it doesn\'t explain: ' whole;
+	[end: -1]
+
+	# (the names of a row differ in one number: the row is worked out for the first, and copied)
+	[Made: str names[]; str kinds[]; str code[]; int bits: 0;]
+		int first: forms.len;
+		forms++;
+		call Fill: first kinds code bits;
+		while int k: 0; k < kinds.len; k++;
+			if (Optional: kinds:k)
+				forms++;
+				call Fill: forms.len - 1 kinds code bits k;
+			;;
+		;;
+		int each_has: forms.len - first;
+		bln is_first: true;
+		while each name in names
+			str word: '';
+			int number: 0;
+			bln in_number: false;
+			int length: name.len;
+			while int i: 0; i < length; i++;
+				chr c: name:i;
+				if c is '*'
+					in_number is true;
+				;;
+				elif in_number
+					number is number * 16 + (Hex: c);
+				;;
+				else
+					word++ c;
+				;;
+			;;
+			int to: first;
+			if not is_first
+				to is forms.len;
+			;;
+			while int m: 0; m < each_has; m++;
+				if not is_first
+					forms++;
+					forms:(to + m) is forms:(first + m);
+				;;
+				call Numbered: addr forms:(to + m) number;
+			;;
+			while int b: 0; b < each_has; b++;
+				call Belongs: word to + b;
+			;;
+			is_first is false;
+		;;
+	[end]
+
+	int star_at: 0;                  # where the name's number goes in the row: 1 + the byte of its code,
+	int star_base: 0;                # and what it's added to
+	int star_times: 1;
+	bln star_last: false;            # or in a last byte
+	bln star_digit: false;           # or in the ModRM byte
+
+	[Numbered: ptr<AsmForm> f: 0; int number: 0;]
+		f.next is 0;
+		if star_at is not 0
+			f.code:(star_at - 1) is (star_base + number * star_times) as u8;
+		;;
+		if star_last
+			f.last is number;
+		;;
+		if star_digit
+			f.digit is number as u8;
+		;;
+	[end]
+
+	# the form is one of this instruction's
+	[Belongs: str word; int f: 0;]
+		int number: -1;
+		int length: word.len;
+		str kept: word;
+		u32 hash: (AsmLex.Hash: kept length);
+		int what: (AsmWords.Look: kept length hash);
+		if (what >> 16) is AsmWords.INSTRUCTION
+			number is what & 0xFFFF;
+			forms:(last_form:number).next is f;
+			last_form:number is f;
+			return;
+		;;
+		if what is not 0
+			throw 'the instruction table names a word that\'s something else: ' word;
+		;;
+		first_form++ f;
+		last_form++ f;
+		call AsmWords.Add: word AsmWords.INSTRUCTION name_count;
+		name_count++;
+	[end]
+
+	# without is the operand that's left out, and is then the first one again
+	[Fill: int f: 0; str kinds[]; str code[]; int bits: 0; int without: -1;]
+		ptr<AsmForm> to: addr forms:f;
+		star_at is 0;
+		star_last is false;
+		star_digit is false;
+		to.last is -1;
+		if bits <= 64
+			to.osize is bits as u8;
+		;;
+		if bits is 64
+			to.only is ONLY64;
+		;;
+		int first_memory: -1;
+		while int k: 0; k < kinds.len; k++;
+			if k is without
+				continue;
+			;;
+			int type: (Type: kinds:k bits);
+			to.needs:(to.count) is (1 as u64) << type;
+			to.count++;
+			if first_memory < 0 and (type is T_YM256 or type is T_M256 or (type >= T_RM8 and type <= T_M) or type is T_OFFS or type is T_MFAR or type is T_R32M8 or type is T_R32M16 or type is T_MU
+				or (type >= T_XM16 and type < T_XMM0))
+				first_memory is k;
+			;;
+			# (only these can be mistaken for another size when none is said)
+			if type >= T_RM8 and type < T_M
+				int sizes: 1 2 4 8 1 2 4 8 10 16;
+				to.memory is sizes:(type - T_RM8) as u8;
+			;;
+		;;
+		int numbers: 0;
+		while each part in code
+			chr c: part:0;
+			if part.len is 2 and (Hex: c) >= 0 and (Hex: part:1) >= 0
+				to.code:(to.length) is ((Hex: c) * 16 + (Hex: part:1)) as u8;
+				to.length++;
+			;;
+			elif part is '*'
+				to.length++;
+				star_at is to.length;
+				star_base is 0;
+				star_times is 1;
+			;;
+			elif part.len is 5 and part:2 is '+'                 # 40+8*
+				to.length++;
+				star_at is to.length;
+				star_base is (Hex: c) * 16 + (Hex: part:1);
+				star_times is 8;
+			;;
+			elif c is 'p' and part.len is 3
+				to.pre is ((Hex: part:1) * 16 + (Hex: part:2)) as u8;
+			;;
+			elif c is '='
+				star_last is true;
+			;;
+			elif part is 'vex' or part is 'vex256'
+				to.vex is 1;
+				if part is 'vex256' or bits is 256
+					to.vex is 2;
+				;;
+			;;
+			elif c is '@'
+				while int at_letter: 1; at_letter < part.len; at_letter++;
+					int which: at_letter;                # 1 + the operand
+					if without >= 0 and which > without
+						which--;
+						if at_letter is without + 1
+							which is 1;
+						;;
+					;;
+					when part:at_letter
+						is 'r'
+							to.as_reg is which as u8;
+						;;
+						is 'm'
+							to.as_rm is which as u8;
+						;;
+						is 'v'
+							to.as_extra is which as u8;
+						;;
+						else
+							to.as_last is which as u8;
+						;;
+					;;
+				;;
+			;;
+			elif c is '/'
+				to.how is DIGIT;
+				if part is '/r'
+					to.how is REG_RM;
+					if first_memory is 0
+						to.how is RM_REG;
+					;;
+				;;
+				elif part is '/mr'
+					to.how is RM_REG;
+				;;
+				elif part is '/rr'
+					to.how is TWICE;
+				;;
+				elif part is '/*'
+					star_digit is true;
+				;;
+				else
+					to.digit is (Hex: part:1) as u8;
+				;;
+			;;
+			else
+				call Fact: to part numbers;
+				if c is 'i' and part is not 'is16'
+					numbers++;
+				;;
+			;;
+		;;
+	[end]
+
+	[Fact: ptr<AsmForm> to: 0; str part; int numbers: 0;]
+		when part
+			is '+r'
+				to.plus is 1;
+			;;
+			is '+r2'
+				to.plus is 2;
+			;;
+			is 'o16'
+				to.osize is 16;
+			;;
+			is 'o32'
+				to.osize is 32;
+			;;
+			is 'o64'
+				to.osize is 64;
+				to.only is ONLY64;
+			;;
+			is 'd64'
+				to.default64 is true;
+				to.only is ONLY64;
+			;;
+			is 'a16'
+				to.asize is 2;
+			;;
+			is 'a32'
+				to.asize is 4;
+			;;
+			is 'w1'
+				to.wide is true;
+			;;
+			is 'no64'
+				to.only is NO64;
+			;;
+			is 'only64'
+				to.only is ONLY64;
+			;;
+			is 'is16'
+				to.only is ONLY16;
+			;;
+			is 'wait'
+				to.waits is true;
+			;;
+			is 'dflt'
+				to.default_size is true;
+			;;
+			is 'ib'
+				to.numbers:numbers is IB;
+			;;
+			is 'iw'
+				to.numbers:numbers is IW;
+			;;
+			is 'id'
+				to.numbers:numbers is ID;
+			;;
+			is 'iq'
+				to.numbers:numbers is IQ;
+			;;
+			is 'ibs'
+				to.numbers:numbers is IBS;
+			;;
+			is 'ids'
+				to.numbers:numbers is IDS;
+			;;
+			is 'iv'
+				to.numbers:numbers is ID;
+				if to.osize is 16
+					to.numbers:numbers is IW;
+				;;
+				if to.osize is 64
+					to.numbers:numbers is IDS;
+				;;
+			;;
+			is 'rel'
+				to.jump is CALLS;
+			;;
+			is 'rel8'
+				to.jump is LOOPS;
+			;;
+			is 'jump'
+				to.jump is JUMPS;
+			;;
+			is 'farptr'
+				to.pointer is true;
+			;;
+			is 'offset'
+				to.moves_address is true;
+			;;
+			else
+				throw 'the instruction table has a code it doesn\'t explain: ' part;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what an operand can be
+
+	[Bit: int type: 0; : u64]
+	[end: (1 as u64) << type]
+
+	[SizeAt: int size: 0;]           # 1 2 4 8 10 16 to 0 to 5
+		if size is 1 return 0;
+		if size is 2 return 1;
+		if size is 4 return 2;
+		if size is 8 return 3;
+		if size is 10 return 4;
+		if size is 16 return 5;
+	[end: 6]
+
+	# xmm3 or ymm3
+	[Vector: int reg: 0; : bln]
+	[end: (reg >> 8) is AsmWords.XMM or (reg >> 8) is AsmWords.YMM]
+
+	[Can: ptr<AsmOperand> o: 0;]
+		if o.kind is REG
+			int class: o.reg >> 8;
+			int which: o.reg & 31;
+			if class <= AsmWords.R64
+				int s: class - 1;
+				o.can is (Bit: T_R8 + s) | (Bit: T_RM8 + s);
+				if which is 0 and (o.reg & AsmWords.HIGH) is 0
+					o.can is o.can | (Bit: T_AL + s);
+				;;
+				if class is AsmWords.R8 and which is 1
+					o.can is o.can | (Bit: T_CL);
+				;;
+				if class is AsmWords.R16 and which is 2
+					o.can is o.can | (Bit: T_DX);
+				;;
+				if class is AsmWords.R32
+					o.can is o.can | (Bit: T_R32M8) | (Bit: T_R32M16);
+				;;
+				return;
+			;;
+			when class
+				is AsmWords.SEGMENT
+					o.can is (Bit: T_SREG) | (Bit: T_ES + which);
+				;;
+				is AsmWords.CONTROL
+					o.can is (Bit: T_CR);
+				;;
+				is AsmWords.DEBUG_REGISTER
+					o.can is (Bit: T_DR);
+				;;
+				is AsmWords.FLOATING
+					o.can is (Bit: T_STI);
+					if which is 0
+						o.can is o.can | (Bit: T_ST0);
+					;;
+					if o.how is AsmWords.TO
+						o.can is (Bit: T_STITO);
+					;;
+				;;
+				is AsmWords.XMM
+					o.can is (Bit: T_XMM) | ((15 as u64) << T_XM16);
+					if which is 0
+						o.can is o.can | (Bit: T_XMM0);
+					;;
+				;;
+				is AsmWords.YMM
+					o.can is (Bit: T_YMM) | (Bit: T_YM256);
+				;;
+				else
+					o.can is 0;
+				;;
+			;;
+			return;
+		;;
+		if o.kind is MEM
+			if o.how is AsmWords.FAR
+				o.can is (Bit: T_MFAR);
+				return;
+			;;
+			if (Vector: o.index)                         # (what a gather reads: a place for each number)
+				int first: T_X32;
+				if (o.index >> 8) is AsmWords.YMM
+					first is T_X32 + 2;
+				;;
+				o.can is 0;
+				if o.size is 0 or o.size is 4
+					o.can is (Bit: first);
+				;;
+				if o.size is 0 or o.size is 8
+					o.can is o.can | (Bit: first + 1);
+				;;
+				return;
+			;;
+			u64 can: (Bit: T_M);
+			if o.size is 0
+				can is can | ((0x3FF as u64) << T_RM8) | ((15 as u64) << T_XM16) | (Bit: T_R32M8) | (Bit: T_R32M16) | (Bit: T_MU) | (Bit: T_YM256) | (Bit: T_M256);
+			;;
+			elif o.size is 32
+				can is can | (Bit: T_YM256) | (Bit: T_M256);
+			;;
+			else
+				int at_size: (SizeAt: o.size);
+				if at_size < 4
+					can is can | (Bit: T_RM8 + at_size);
+				;;
+				if at_size < 6
+					can is can | (Bit: T_M8 + at_size);
+				;;
+				if at_size is 0
+					can is can | (Bit: T_R32M8);
+				;;
+				if at_size is 1
+					can is can | (Bit: T_XM16) | (Bit: T_R32M16);
+				;;
+				if at_size is 2
+					can is can | (Bit: T_XM16 + 1);
+				;;
+				if at_size is 3
+					can is can | (Bit: T_XM16 + 2);
+				;;
+				if at_size is 5
+					can is can | (Bit: T_XM16 + 3);
+				;;
+			;;
+			if o.base is 0 and o.index is 0
+				# (64-bit code has it for all 8 bytes, or for 4 after a32: [5] alone is the other form)
+				if mode is not 64 or ((o.reach is 8 or (ToldAddress) is 4) and not (Relative: o))
+					can is can | (Bit: T_OFFS);
+				;;
+			;;
+			o.can is can;
+			return;
+		;;
+		if o.kind is SEGMENTED
+			o.can is (Bit: T_FAR);
+			return;
+		;;
+		u64 all: (Bit: T_IMM) | (Bit: T_REL);
+		bln small16: false;
+		bln small32: false;
+		if o.state is GUESS and not o.strict
+			small16 is true;
+			small32 is true;
+			all is all | (Bit: T_ONE) | (Bit: T_IBS16) | (Bit: T_IBS16 + 1) | (Bit: T_IDU) | (Bit: T_IDS);
+			if o.size is not 4
+				all is all | (Bit: T_IBS16 + 2);
+			;;
+		;;
+		if o.state is KNOWN and not o.strict
+			i64 v: o.number;
+			if v is 1
+				all is all | (Bit: T_ONE);
+			;;
+			small16 is ((v + 128) & 0xFFFF) <= 255;              # (what's above the width is cut off)
+			small32 is ((v + 128) & 0xFFFFFFFF) <= 255;
+			if small16
+				all is all | (Bit: T_IBS16);
+			;;
+			if small32
+				all is all | (Bit: T_IBS16 + 1);
+			;;
+			if small32 and o.size is not 4               # (sub rsp, dword 5 has all four bytes)
+				all is all | (Bit: T_IBS16 + 2);
+			;;
+			if v >= 0 and v <= 4294967295
+				all is all | (Bit: T_IDU);
+			;;
+			if v >= -2147483648 and v <= 2147483647
+				all is all | (Bit: T_IDS);
+			;;
+		;;
+		if o.size is 2
+			all is all | (Bit: T_IMMW);
+			if small16
+				all is all | (Bit: T_IBS16W);
+			;;
+		;;
+		if o.size is 4
+			all is all | (Bit: T_IMMD);
+			if small32
+				all is all | (Bit: T_IBS32D);
+			;;
+			if o.state is LABEL or o.strict
+				all is all | (Bit: T_IDS);           # mov rax, dword label
+			;;
+		;;
+		o.can is all;
+	[end]
+
+	# ---------------------------------------------------------------- the row that takes them
+
+	str complaint: '';               # why there's none
+
+	[Allowed: ptr<AsmForm> f: 0;]
+		if f.only is 0 return true;
+		if f.only is NO64 return mode is not 64;
+		if f.only is ONLY64 return mode is 64;
+	[end: mode is 16]
+
+	[Fits: ptr<AsmForm> f: 0;]
+		if f.count is not count return false;
+		while int i: 0; i < count; i++;
+			if (operands:i.can & f.needs:i) is 0 return false;
+		;;
+	[end: true]
+
+	# the row for the instruction and the operands there are, or 0 and why in complaint
+	[Choose: int name: 0;]
+		# mov [ebx], dword 5: the number's size is the memory's
+		if count is 2 and operands:0.kind is MEM and operands:0.size is 0 and operands:1.kind is IMM and operands:1.size is not 0 and operands:0.how is 0
+			operands:0.size is operands:1.size;
+			call Can: addr operands:0;
+		;;
+		int f: first_form:name;
+		if f is 0
+			complaint is 'this is an instruction that phiasm doesn\'t have';
+			return 0;
+		;;
+		bln sizeless: false;         # there's memory nobody said the size of
+		while int i: 0; i < count; i++;
+			if operands:i.kind is MEM and operands:i.size is 0
+				sizeless is true;
+			;;
+		;;
+		bln other_mode: false;
+		while f is not 0
+			ptr<AsmForm> form: addr forms:f;
+			if (Fits: form)
+				if (Allowed: form)
+					if not sizeless or form.memory is 0 return f;
+					if form.default_size
+						int normal: mode;
+						int its: form.osize;
+						if form.default64
+							its is 64;
+						;;
+						if its is normal return f;
+					;;
+					elif (SizeIsSaid: form)
+						return f;
+					;;
+					elif not (Ambiguous: form)
+						return f;
+					;;
+					else
+						complaint is 'the size of the memory has to be said (byte, word, dword or qword before the bracket)';
+						return 0;
+					;;
+				;;
+				else
+					other_mode is true;
+				;;
+			;;
+			f is form.next;
+		;;
+		if other_mode
+			complaint is 'this isn\'t in ' mode '-bit code';
+			return 0;
+		;;
+		complaint is 'the instruction doesn\'t take these operands';
+		while int k: 0; k < count; k++;
+			if operands:k.kind is REG and (operands:k.reg >> 8) is AsmWords.AVX512
+				complaint is 'this needs AVX-512 (its registers are zmm, k, and those from xmm16 and ymm16 up), which phiasm doesn\'t have yet';
+			;;
+		;;
+	[end: 0]
+
+	# Would the instruction be another one of the rows if the numbers in it that aren't known were
+	# small ones? If not, it's this one whatever they turn out to be.
+	[Varies: int name: 0; int f: 0;]
+		bln was[4];
+		while int i: 0; i < count; i++;
+			was:i is operands:i.kind is IMM and operands:i.state is LABEL;
+			if was:i
+				operands:i.state is GUESS;
+				call Can: addr operands:i;
+			;;
+		;;
+		int other: (Choose: name);
+		while int k: 0; k < count; k++;
+			if was:k
+				operands:k.state is LABEL;
+				call Can: addr operands:k;
+			;;
+		;;
+	[end: other is not f]
+
+	# a register of the row's operand size says how big the memory is
+	[SizeIsSaid: ptr<AsmForm> f: 0;]
+		while int i: 0; i < count; i++;
+			if operands:i.kind is REG
+				int class: operands:i.reg >> 8;
+				if class > AsmWords.R64 return true;
+				if f.memory is ((1 << (class - 1)) as u8) return true;
+			;;
+		;;
+	[end: false]
+
+	# does a later row take the same operands with memory of another size?
+	[Ambiguous: ptr<AsmForm> f: 0;]
+		int other: f.next;
+		while other is not 0
+			ptr<AsmForm> o: addr forms:other;
+			if o.memory is not f.memory and o.memory is not 0 and (Allowed: o) and (Fits: o) return true;
+			other is o.next;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- the bytes
+
+	[B: int byte: 0;]
+		buf:n is (byte & 0xFF) as u8;
+		n++;
+	[end]
+
+	[Number: i64 number: 0; int width: 0;]
+		u64 rest: number as u64;
+		while int i: 0; i < width; i++;
+			buf:n is (rest & 0xFF) as u8;
+			n++;
+			rest is rest >> 8;
+		;;
+	[end]
+
+	# operand i's value, in so many bytes: written if it's known, and a hole if it isn't
+	[Value: int i: 0; int width: 0; bln relative: false; bln signed: false;]
+		if operands:i.state is KNOWN and not relative
+			call Number: operands:i.number width;
+			return;
+		;;
+		holes++;
+		int h: holes.len - 1;
+		holes:h.first is n;
+		holes:h.width is width;
+		holes:h.operand is i;
+		holes:h.relative is relative;
+		holes:h.segment is false;
+		holes:h.signed is signed;
+		call Number: 0 width;
+	[end]
+
+	# The bytes that come before an instruction, always in this order: wait, a segment, the
+	# addresses' size, lock, the operands' size, rep. asize is 2, 4, 8 or 0, and osize 16, 32, 64 or 0,
+	# for what the instruction is, whatever the mode's own size is.
+	[Prefixes: int override: 0; int asize: 0; int osize: 0;]
+		if prefixes is not 0 and (prefixes & (1 << AsmWords.WAIT)) is not 0
+			call B: 0x9B;
+		;;
+		if override is not 0
+			int segments: 0x26 0x2E 0x36 0x3E 0x64 0x65;
+			call B: segments:(override & 7);
+		;;
+		if asize is not 0 and asize is not mode / 8
+			call B: 0x67;
+		;;
+		if prefixes is not 0 and (prefixes & (1 << AsmWords.LOCK)) is not 0
+			call B: 0xF0;
+		;;
+		if osize is not 0 and osize is not 64 and (osize is 16) is not (mode is 16)
+			call B: 0x66;
+		;;
+		if prefixes is 0 return;
+		if (prefixes & (1 << AsmWords.REP)) is not 0
+			call B: 0xF3;
+		;;
+		if (prefixes & (1 << AsmWords.REPNE)) is not 0
+			call B: 0xF2;
+		;;
+	[end]
+
+	# the sizes the line's own prefixes ask for (a32, o16), or 0
+	[ToldAddress]
+		if (prefixes & (1 << AsmWords.A32)) is not 0 return 4;
+		if (prefixes & (1 << AsmWords.A16)) is not 0 return 2;
+	[end: 0]
+
+	[ToldSize]
+		if (prefixes & (1 << AsmWords.O32)) is not 0 return 32;
+		if (prefixes & (1 << AsmWords.O16)) is not 0 return 16;
+	[end: 0]
+
+	int memory_at: -1;               # which operand is memory, or -1
+	int address: 0;                  # and its registers' size: 2, 4 or 8
+
+	[AddressSize: ptr<AsmOperand> o: 0;]
+		int reg: o.base;
+		if reg is 0 and not (Vector: o.index)
+			reg is o.index;
+		;;
+		if reg is not 0
+			int class: reg >> 8;
+			if class is AsmWords.R16 return 2;
+			if class is AsmWords.R32 return 4;
+			return 8;
+		;;
+		int told: (ToldAddress);
+		if told is not 0 return told;
+	[end: mode / 8]
+
+	const int FORBIDDEN: 62;         # lock, rep, repne, o16 and o32, as bits of prefixes
+
+	bln high: false;                 # ah, ch, dh or bh is in it
+	int rex: 0;
+
+	[RexOf: int reg: 0; int bit: 0;]
+		if (reg & AsmWords.HIGH) is not 0
+			high is true;
+		;;
+		if (reg & AsmWords.LOW) is not 0
+			rex is rex | 0x40;
+		;;
+		if (reg & 31) >= 8 and (reg >> 8) is not AsmWords.FLOATING
+			rex is rex | 0x40 | bit;
+		;;
+	[end]
+
+	# The VEX prefix: rex's bits, W, the opcode's map, a register, the size and the 66, F3 or F2, most
+	# of them upside down. It's two bytes when there's nothing in the third that matters.
+	[Vex: ptr<AsmForm> form: 0; int extra: 0;]
+		int low: ((15 - extra) << 3) | ((form.vex - 1) << 2);
+		if form.pre is 0x66
+			low is low | 1;
+		;;
+		elif form.pre is 0xF3
+			low is low | 2;
+		;;
+		elif form.pre is 0xF2
+			low is low | 3;
+		;;
+		int upside: 7 - (rex & 7);
+		bln wide: form.wide or form.osize is 64;
+		if form.length is 2 and (upside & 3) is 3 and not wide
+			call B: 0xC5;
+			call B: ((upside & 4) << 5) | low;
+			return;
+		;;
+		int map: 1;
+		if form.length is 3
+			map is 2;
+			if form.code:1 is 0x3A
+				map is 3;
+			;;
+		;;
+		if wide
+			low is low | 0x80;
+		;;
+		call B: 0xC4;
+		call B: (upside << 5) | map;
+		call B: low;
+	[end]
+
+	# the instruction, as the row has it, in buf. False, and complaint, if it can't be.
+	[Encode: int f: 0;]
+		n is 0;
+		holes.len is 0;
+		ptr<AsmForm> form: addr forms:f;
+		memory_at is -1;
+		while int m: 0; m < count; m++;
+			if operands:m.kind is MEM
+				memory_at is m;
+			;;
+		;;
+		int asize: form.asize;
+		if asize is 0 and prefixes is not 0
+			asize is (ToldAddress);
+		;;
+		int override: segment;
+		if memory_at >= 0
+			ptr<AsmOperand> mem: addr operands:memory_at;
+			if mem.override is not 0
+				override is mem.override;
+			;;
+			address is (AddressSize: mem);
+			asize is address;
+			if not (Address: mem) return false;
+		;;
+		if mode is 64 and asize is 2
+			complaint is '16-bit addresses aren\'t in 64-bit code';
+			return false;
+		;;
+		int osize: form.osize;
+		if osize is 0 and prefixes is not 0
+			osize is (ToldSize);
+		;;
+		if form.jump is CALLS and mode is not 64 and operands:0.size is not 0
+			osize is operands:0.size * 8;
+		;;
+		if form.waits
+			call B: 0x9B;
+		;;
+		if form.vex is not 0 and (prefixes & FORBIDDEN) is not 0
+			complaint is 'lock, rep, o16 and o32 can\'t go before an instruction with a VEX prefix';
+			return false;
+		;;
+		call Prefixes: override asize osize;
+		if form.pre is not 0 and form.vex is 0
+			call B: form.pre;
+		;;
+
+		# which operand is where
+		int reg: -1;
+		int rm: -1;
+		if form.how is REG_RM
+			reg is 0;
+			rm is 1;
+		;;
+		elif form.how is RM_REG
+			rm is 0;
+			reg is 1;
+		;;
+		elif form.how is TWICE
+			reg is 0;
+			rm is 0;
+		;;
+		elif form.how is DIGIT
+			rm is 0;
+		;;
+		int extra: -1;
+		int in_last: -1;
+		if form.vex is not 0
+			if form.as_rm is not 0
+				reg is form.as_reg - 1;
+				rm is form.as_rm - 1;
+			;;
+			extra is form.as_extra - 1;
+			in_last is form.as_last - 1;
+		;;
+
+		high is false;
+		rex is 0;
+		if form.osize is 64 and form.vex is 0
+			rex is 0x48;
+		;;
+		if extra >= 0
+			call RexOf: operands:extra.reg 0;
+		;;
+		if in_last >= 0
+			call RexOf: operands:in_last.reg 0;
+		;;
+		if reg >= 0
+			call RexOf: operands:reg.reg 4;
+		;;
+		if rm >= 0
+			if operands:rm.kind is REG
+				call RexOf: operands:rm.reg 1;
+			;;
+			else
+				if operands:rm.base is not 0
+					call RexOf: ea_base 1;
+				;;
+				if operands:rm.index is not 0
+					call RexOf: ea_index 2;
+				;;
+			;;
+		;;
+		if form.plus is not 0
+			call RexOf: operands:(form.plus - 1).reg 1;
+		;;
+		if rex is not 0
+			if mode is not 64
+				complaint is 'a register of that name is only in 64-bit code';
+				return false;
+			;;
+			if high
+				complaint is 'ah, bh, ch and dh can\'t be used with a register or a size that\'s only in 64-bit code';
+				return false;
+			;;
+			if form.vex is 0
+				call B: rex;
+			;;
+		;;
+
+		if form.vex is not 0
+			if high
+				complaint is 'ah, bh, ch and dh can\'t be used with this instruction';
+				return false;
+			;;
+			int in_vex: 0;
+			if extra >= 0
+				in_vex is operands:extra.reg & 15;
+			;;
+			call Vex: form in_vex;
+		;;
+		elif form.length > 1
+			while int c: 0; c < form.length - 1; c++;
+				call B: form.code:c;
+			;;
+		;;
+		int last_byte: form.code:(form.length - 1);
+		if form.plus is not 0
+			last_byte is last_byte + (operands:(form.plus - 1).reg & 7);
+		;;
+		if form.jump is not 0
+			call B: last_byte;
+			int width: 1;
+			if form.jump is CALLS
+				width is 4;
+				if osize is 16 or (osize is 0 and mode is 16)
+					width is 2;
+				;;
+			;;
+			call Value: 0 width true;
+			return true;
+		;;
+		call B: last_byte;
+
+		if form.moves_address
+			call Value: memory_at address false;
+			return true;
+		;;
+		if form.pointer
+			int offset_size: mode / 8;
+			if operands:0.size is not 0
+				offset_size is operands:0.size;
+			;;
+			if offset_size is not mode / 8
+				# (the size of the offset is the instruction's)
+				buf:n is buf:(n - 1);
+				buf:(n - 1) is 0x66;
+				n++;
+			;;
+			call Value: 0 offset_size false;
+			if (AsmValues.Known: operands:0.segment)
+				call Number: operands:0.segment.c 2;
+			;;
+			else
+				call Value: 0 2 false;
+				holes:(holes.len - 1).segment is true;
+			;;
+			return true;
+		;;
+
+		if rm >= 0
+			int middle: form.digit;
+			if reg >= 0
+				middle is operands:reg.reg & 7;
+			;;
+			if operands:rm.kind is REG
+				call B: 0xC0 | (middle << 3) | (operands:rm.reg & 7);
+			;;
+			else
+				call B: (ea_mod << 6) | (middle << 3) | ea_rm;
+				if ea_sib >= 0
+					call B: ea_sib;
+				;;
+				if ea_width is not 0
+					call Value: memory_at ea_width ea_relative address is 8;
+				;;
+			;;
+		;;
+
+		if form.last >= 0
+			call B: form.last;
+		;;
+		if in_last >= 0
+			call B: (operands:in_last.reg & 15) << 4;
+		;;
+		int numbers: 0;
+		while int k: 0; k < count and numbers < 2; k++;
+			if operands:k.kind is not IMM
+				continue;
+			;;
+			int what: form.numbers:numbers;
+			numbers++;
+			when what
+				is IB IBS
+					call Value: k 1 false;
+				;;
+				is IW
+					call Value: k 2 false;
+				;;
+				is ID
+					call Value: k 4 false;
+				;;
+				is IDS
+					call Value: k 4 false true;
+				;;
+				is IQ
+					call Value: k 8 false;
+				;;
+			;;
+		;;
+	[end: true]
+
+	# ---------------------------------------------------------------- an address
+
+	int ea_mod: 0;
+	int ea_rm: 0;
+	int ea_sib: -1;
+	int ea_width: 0;                 # the bytes of the number after it
+	bln ea_relative: false;
+	int ea_base: 0;
+	int ea_index: 0;
+
+	# is an address with no registers said to be so far from the instruction?
+	[Relative: ptr<AsmOperand> o: 0;]
+		if mode is not 64 return false;
+	[end: o.rel or (default_rel and not o.absolute and (o.override & 31) < 4)]
+
+	# what goes in the ModRM and SIB bytes for it: false, and complaint, if it can't be addressed
+	[Address: ptr<AsmOperand> o: 0;]
+		ea_sib is -1;
+		ea_width is 0;
+		ea_relative is false;
+		int base: o.base;
+		int index: o.index;
+		int scale: o.scale;
+		ea_base is base;
+		ea_index is index;
+		bln gathers: (Vector: index);
+		if gathers and address is 2
+			complaint is 'an xmm or ymm register in an address can\'t go with 16-bit ones';
+			return false;
+		;;
+		if base is not 0 and index is not 0 and (base >> 8) is not (index >> 8) and not gathers
+			complaint is 'an address\'s registers have to be the same size';
+			return false;
+		;;
+
+		if address is 2
+			if base is 0 and index is 0
+				ea_mod is 0;
+				ea_rm is 6;
+				ea_width is 2;
+				return true;
+			;;
+			if index is not 0 and scale is not 1
+				complaint is 'a 16-bit address can\'t multiply a register';
+				return false;
+			;;
+			int b: base & 31;
+			int x: index & 31;
+			int rm: -1;
+			if index is 0
+				if b is 6
+					rm is 4;
+				;;
+				elif b is 7
+					rm is 5;
+				;;
+				elif b is 5
+					rm is 6;
+				;;
+				elif b is 3
+					rm is 7;
+				;;
+			;;
+			else
+				if x is 3 or x is 5                     # (the pair in either order)
+					int swap: b;
+					b is x;
+					x is swap;
+				;;
+				if (b is 3 or b is 5) and (x is 6 or x is 7)
+					rm is x - 6;
+					if b is 5
+						rm is rm + 2;
+					;;
+				;;
+			;;
+			if rm < 0
+				complaint is 'a 16-bit address is bx or bp, si or di, or one of each';
+				return false;
+			;;
+			ea_rm is rm;
+			i64 near: o.number;
+			if o.state is KNOWN
+				near is near & 0xFFFF;
+				if near >= 0x8000
+					near is near - 0x10000;
+				;;
+			;;
+			if not (Distance: o near (rm is 6) 2) return false;
+			return true;
+		;;
+
+		if base is 0 and index is 0
+			ea_mod is 0;
+			ea_width is 4;
+			if mode is not 64
+				ea_rm is 5;
+				return true;
+			;;
+			# (a plain number has no place to be so far from: only NASM's first pass takes it for one)
+			if (Relative: o) and (o.state is not KNOWN or AsmValues.first_pass)
+				ea_rm is 5;
+				ea_relative is true;
+				return true;
+			;;
+			ea_rm is 4;
+			ea_sib is 0x25;
+			return true;
+		;;
+
+		if base is 0 and scale is 1 and not gathers
+			base is index;
+			index is 0;
+		;;
+		if base is 0 and not gathers and (scale is 2 or scale is 3 or scale is 5 or scale is 9)
+			base is index;                          # [eax*2] is [eax+eax]: no four bytes of nothing
+			scale is scale - 1;
+		;;
+		if index is not 0 and (index & 31) is 4 and scale is 1 and not gathers
+			int swapped: base;
+			base is index;
+			index is swapped;
+		;;
+		if index is not 0
+			if (index & 31) is 4 and not gathers
+				complaint is 'esp and rsp can\'t be multiplied in an address';
+				return false;
+			;;
+			if scale is not 1 and scale is not 2 and scale is not 4 and scale is not 8
+				complaint is 'a register in an address can be multiplied by 1, 2, 4 or 8';
+				return false;
+			;;
+		;;
+		ea_base is base;
+		ea_index is index;
+		o.base is base;
+		o.index is index;
+		o.scale is scale;
+		int power: 0;
+		if scale is 2
+			power is 1;
+		;;
+		elif scale is 4
+			power is 2;
+		;;
+		elif scale is 8
+			power is 3;
+		;;
+		if base is 0
+			ea_mod is 0;
+			ea_rm is 4;
+			ea_sib is (power << 6) | ((index & 7) << 3) | 5;
+			ea_width is 4;
+			return true;
+		;;
+		if index is not 0
+			ea_rm is 4;
+			ea_sib is (power << 6) | ((index & 7) << 3) | (base & 7);
+		;;
+		else
+			ea_rm is base & 7;
+			if ea_rm is 4
+				ea_sib is 0x24;
+			;;
+		;;
+		i64 more: o.number;
+		if o.state is KNOWN and address is 4
+			more is more & 0xFFFFFFFF;
+			if more >= 0x80000000
+				more is more - 0x100000000;
+			;;
+		;;
+		if not (Distance: o more ((base & 7) is 5) 4) return false;
+	[end: true]
+
+	# no number after the registers, one byte, or all of it
+	[Distance: ptr<AsmOperand> o: 0; i64 number: 0; bln needs_one: false; int whole: 0;]
+		if o.reach is 1                          # [byte ebx + 5]: that size and no other
+			if o.state is LABEL or (o.state is KNOWN and (number < -128 or number > 127))
+				complaint is 'the number in the address doesn\'t fit in the byte it\'s said to be';
+				return false;
+			;;
+			ea_mod is 1;
+			ea_width is 1;
+			return true;
+		;;
+		if o.reach is not 0
+			ea_mod is 2;
+			ea_width is whole;
+			return true;
+		;;
+		if o.state is KNOWN and number is 0 and not needs_one
+			ea_mod is 0;
+			return true;
+		;;
+		if o.state is KNOWN and number >= -128 and number <= 127
+			ea_mod is 1;
+			ea_width is 1;
+			return true;
+		;;
+		ea_mod is 2;
+		ea_width is whole;
+	[end: true]
+
+	# ---------------------------------------------------------------- instructions that wait
+
+	[Keep: int name: 0;]
+		lates++;
+		int l: lates.len - 1;
+		lates:l.mode is mode;
+		lates:l.name is name;
+		lates:l.count is count;
+		lates:l.prefixes is prefixes;
+		lates:l.segment is segment;
+		lates:l.default_rel is default_rel;
+		while int i: 0; i < count; i++;
+			lates:l.operands:i is operands:i;
+		;;
+	[end: l]
+
+	# the kept instruction back, with its numbers as the labels are now
+	[Again: int l: 0;]
+		mode is lates:l.mode;
+		count is lates:l.count;
+		prefixes is lates:l.prefixes;
+		segment is lates:l.segment;
+		default_rel is lates:l.default_rel;
+		while int i: 0; i < count; i++;
+			operands:i is lates:l.operands:i;
+			ptr<AsmOperand> o: addr operands:i;
+			if o.kind is REG
+				continue;
+			;;
+			call AsmValues.Work: o.value;
+			o.number is AsmValues.c;
+			o.state is KNOWN;
+			if AsmValues.place is not 0 or AsmValues.less is not 0
+				o.state is LABEL;
+			;;
+			# What NASM's first pass makes of a name it doesn't know (its jumps show which:
+			# tools/firstpass.py): in an address all the bytes there are, and else as few as there can be.
+			if not AsmValues.known
+				o.state is LABEL;
+				if o.kind is not MEM
+					o.state is GUESS;
+				;;
+			;;
+			call Can: o;
+		;;
+		int f: (Choose: lates:l.name);
+		if f is 0 return false;
+	[end: (Encode: f)]
+
+	[LateSize: int l: 0;]
+		int was: mode;
+		bln worked: (Again: l);
+		mode is was;
+		if not worked return 0;
+	[end: n]
+
+	# its bytes, at `to` in the finished ones; off and before are its place, for its labels
+	[LateWrite: int l: 0; int off: 0; int before: 0; int to: 0;]
+		int was: mode;
+		if not (Again: l)
+			call AsmReport.Error: AsmLex.line complaint;
+			mode is was;
+			return;
+		;;
+		mode is was;
+		while int i: 0; i < n; i++;
+			AsmCode.image:(to + i) is buf:i;
+		;;
+		call Holes: off before;
+	[end]
+
+	# fixups for the numbers in buf that wait, with buf's bytes `off` into the section
+	[Holes: int off: 0; int before: 0;]
+		while int h: 0; h < holes.len; h++;
+			ptr<AsmHole> hole: addr holes:h;
+			int tail: n - hole.first - hole.width;
+			if hole.segment
+				call AsmCode.Fixup: operands:(hole.operand).segment off + hole.first before hole.width false tail;
+			;;
+			else
+				call AsmCode.Fixup: operands:(hole.operand).value off + hole.first before hole.width hole.relative tail hole.signed;
+			;;
+		;;
+	[end]
+}

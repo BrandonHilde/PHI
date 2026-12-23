@@ -3,7 +3,7 @@
 # everything goes); assemble/object.phi writes those as an object file.
 #
 # A place that's in the same section is filled in here. What's in another, or in no section of this file, is left to the
-# linker (AsmLines.later).
+# linker (ArmLines.later).
 use assemble.code;
 use assemble.names;
 use assemble.read;
@@ -13,17 +13,17 @@ use memory.mem;
 use user.strings;
 
 # what's to be filled in: at at_ in a section
-struct.AsmLater
+struct.ArmLater
 {
 	int section;
 	u32 at_;
 	int line;
-	AsmFix fix;
+	ArmFix fix;
 	int scale;
-	AsmSum sum;
+	ArmSum sum;
 }
 
-struct.AsmSection
+struct.ArmSection
 {
 	ptr<u8> segment;
 	ptr<u8> name;
@@ -40,7 +40,7 @@ struct.AsmSection
 	int first_move;
 }
 
-struct.AsmMacro
+struct.ArmMacro
 {
 	new str name;
 	str parts[];                    # what it's given is called, and what each is when it isn't given
@@ -50,24 +50,24 @@ struct.AsmMacro
 	int stop;
 }
 
-struct.AsmInside
+struct.ArmInside
 {
 	bln taken;                      # .if: its lines count
 	bln done;                       # and one of its branches has
 	bln outer;                      # and the .if it's in does
 }
 
-phi.AsmLines:Library
+phi.ArmLines:Library
 {
 	const u32 CODE: 0x80000400;     # a section of nothing but instructions
 	const u32 SOME: 0x400;          # some instructions are in it
 
-	AsmSection sections[];
+	ArmSection sections[];
 	int current: 0;                 # the section being written
 	int before_: 0;                 # and the one before it (.previous)
-	AsmLater later[];
-	new AsmMacro macros[];
-	AsmInside inside[];
+	ArmLater later[];
+	new ArmMacro macros[];
+	ArmInside inside[];
 	int starts: 0;                  # how many sections have been written to: each starts with a name, ltmp0 on
 	int calls: 0;                   # how many macros have been called: \@
 	int line: 0;
@@ -87,7 +87,7 @@ phi.AsmLines:Library
 
 	[Begin: ptr<u8> text: 0; ptr<u8> name: '';]
 		call ArmCode.Start;
-		call AsmNames.Start;
+		call ArmNames.Start;
 		call ArmRead.Start: text;
 		file is name;
 		sections.len is 0;
@@ -135,7 +135,7 @@ phi.AsmLines:Library
 		while int k: 0; k < sections.len; k++;
 			if (Strings.Same: sections:k.name name) and (Strings.Same: sections:k.segment segment) return k;
 		;;
-		AsmSection one;
+		ArmSection one;
 		one.segment is (Kept: segment);
 		one.name is (Kept: name);
 		one.flags is flags;
@@ -304,7 +304,7 @@ phi.AsmLines:Library
 				;;
 				if t:stop is '"' and t:(stop + 1) is ':'
 					if (Counts)
-						call Label: (AsmNames.Of: (t + i + 1) (stop - i - 1));
+						call Label: (ArmNames.Of: (t + i + 1) (stop - i - 1));
 					;;
 					i is stop + 2;
 					continue;
@@ -334,7 +334,7 @@ phi.AsmLines:Library
 			;;
 			if t:stop is ':'
 				if (Counts)
-					call Label: (AsmNames.Of: (t + i) (stop - i));
+					call Label: (ArmNames.Of: (t + i) (stop - i));
 				;;
 				i is stop + 1;
 				continue;
@@ -348,7 +348,7 @@ phi.AsmLines:Library
 			if (Assigned: stop)
 				call ArmRead.Skip;
 				ArmRead.p++;
-				call Set: (AsmNames.Of: (t + i) (stop - i));
+				call Set: (ArmNames.Of: (t + i) (stop - i));
 				return;
 			;;
 			if macros.len > 0
@@ -378,23 +378,23 @@ phi.AsmLines:Library
 	[end: inside:(inside.len - 1).taken]
 
 	[Label: int name: 0;]
-		if AsmNames.all:name.section is not AsmNames.NOWHERE
+		if ArmNames.all:name.section is not ArmNames.NOWHERE
 			str text: (NameOf: name);
 			call Error: ('\'' text '\' is a label already');
 			return;
 		;;
-		AsmNames.all:name.section is current;
-		AsmNames.all:name.value is sections:current.size as i64;
-		if not (AsmNames.IsOwn: name)
+		ArmNames.all:name.section is current;
+		ArmNames.all:name.value is sections:current.size as i64;
+		if not (ArmNames.IsOwn: name)
 			sections:current.last is name;
 		;;
-		AsmNames.all:name.before is sections:current.last;
+		ArmNames.all:name.before is sections:current.last;
 	[end]
 
 	[NameOf: int name: 0; : str]
 		str text: '';
-		while int i: 0; i < AsmNames.all:name.size; i++;
-			text++ AsmNames.all:name.text:i as chr;
+		while int i: 0; i < ArmNames.all:name.size; i++;
+			text++ ArmNames.all:name.text:i as chr;
 		;;
 	[end: text]
 
@@ -402,7 +402,7 @@ phi.AsmLines:Library
 	[Numbered: int which: 0;]
 		int name: ArmRead.next_ones:which;
 		if name < 0
-			name is (AsmNames.Unnamed);
+			name is (ArmNames.Unnamed);
 		;;
 		ArmRead.next_ones:which is -1;
 		ArmRead.last_ones:which is name;
@@ -410,7 +410,7 @@ phi.AsmLines:Library
 	[end]
 
 	[Set: int name: 0;]
-		AsmSum value;
+		ArmSum value;
 		call Certain: value;
 		if ArmRead.why is not 0
 			call Error: ArmRead.why;
@@ -418,38 +418,38 @@ phi.AsmLines:Library
 			return;
 		;;
 		if value.plus >= 0 or value.minus >= 0
-			if value.minus < 0 and AsmNames.all:(value.plus).section >= 0
+			if value.minus < 0 and ArmNames.all:(value.plus).section >= 0
 				# (another name for a place)
-				AsmNames.all:name.section is AsmNames.all:(value.plus).section;
-				AsmNames.all:name.value is AsmNames.all:(value.plus).value + value.value;
+				ArmNames.all:name.section is ArmNames.all:(value.plus).section;
+				ArmNames.all:name.value is ArmNames.all:(value.plus).value + value.value;
 				return;
 			;;
 			call Error: 'a name is given a value that isn\'t known here';
 			return;
 		;;
-		AsmNames.all:name.section is AsmNames.NUMBER;
-		AsmNames.all:name.value is value.value;
+		ArmNames.all:name.section is ArmNames.NUMBER;
+		ArmNames.all:name.value is value.value;
 	[end]
 
 	# a number at p; a . in it is where the line's first byte goes
-	[Number: AsmSum value;]
+	[Number: ArmSum value;]
 		ArmRead.here_wanted is -1;
 		call ArmRead.NumberAt: value;
 		if ArmRead.here_wanted >= 0
-			AsmNames.all:(ArmRead.here_wanted).section is current;
-			AsmNames.all:(ArmRead.here_wanted).value is sections:current.size as i64;
-			AsmNames.all:(ArmRead.here_wanted).before is sections:current.last;
+			ArmNames.all:(ArmRead.here_wanted).section is current;
+			ArmNames.all:(ArmRead.here_wanted).value is sections:current.size as i64;
+			ArmNames.all:(ArmRead.here_wanted).before is sections:current.last;
 			call ArmRead.Settle: value;
 		;;
 	[end]
 
 	# a number that's needed here and now: how far apart two places of a section are is one
-	[Certain: AsmSum value;]
+	[Certain: ArmSum value;]
 		call Number: value;
-		if value.plus < 0 or value.minus < 0 or value.how is not AsmHow.WHOLE return;
-		int section: AsmNames.all:(value.plus).section;
-		if section < 0 or section is not AsmNames.all:(value.minus).section return;
-		value.value is value.value + AsmNames.all:(value.plus).value - AsmNames.all:(value.minus).value;
+		if value.plus < 0 or value.minus < 0 or value.how is not ArmHow.WHOLE return;
+		int section: ArmNames.all:(value.plus).section;
+		if section < 0 or section is not ArmNames.all:(value.minus).section return;
+		value.value is value.value + ArmNames.all:(value.plus).value - ArmNames.all:(value.minus).value;
 		value.plus is -1;
 		value.minus is -1;
 	[end]
@@ -485,9 +485,9 @@ phi.AsmLines:Library
 			return;
 		;;
 		if ArmRead.here_wanted >= 0
-			AsmNames.all:(ArmRead.here_wanted).section is current;
-			AsmNames.all:(ArmRead.here_wanted).value is sections:current.size as i64;
-			AsmNames.all:(ArmRead.here_wanted).before is sections:current.last;
+			ArmNames.all:(ArmRead.here_wanted).section is current;
+			ArmNames.all:(ArmRead.here_wanted).value is sections:current.size as i64;
+			ArmNames.all:(ArmRead.here_wanted).before is sections:current.last;
 		;;
 		if not (ArmCode.Fit: first suffix)
 			call Error: ('this ARM instruction doesn\'t take these operands: ' (Shown: start));
@@ -501,7 +501,7 @@ phi.AsmLines:Library
 		if (sections:current.flags & SOME) is 0
 			sections:current.flags is sections:current.flags | SOME;
 		;;
-		if ArmCode.fix is not AsmFix.NONE
+		if ArmCode.fix is not ArmFix.NONE
 			call Fix;
 		;;
 		call Word32: ArmCode.word;
@@ -509,16 +509,16 @@ phi.AsmLines:Library
 
 	# what the instruction goes to or looks at: in it now if it's behind here in this section, or later
 	[Fix]
-		AsmLater one;
+		ArmLater one;
 		one.section is current;
 		one.at_ is sections:current.size as u32;
 		one.line is line;
 		one.fix is ArmCode.fix;
 		one.scale is ArmCode.fix_scale;
 		one.sum is ArmCode.fixed;
-		if (one.fix as int) <= (AsmFix.ADR as int) and one.sum.minus < 0
-			if AsmNames.all:(one.sum.plus).section is current
-				i64 far: AsmNames.all:(one.sum.plus).value + one.sum.value - one.at_ as i64;
+		if (one.fix as int) <= (ArmFix.ADR as int) and one.sum.minus < 0
+			if ArmNames.all:(one.sum.plus).section is current
+				i64 far: ArmNames.all:(one.sum.plus).value + one.sum.value - one.at_ as i64;
 				ArmCode.word is ArmCode.word | (Bits: one.fix far);
 				return;
 			;;
@@ -527,18 +527,18 @@ phi.AsmLines:Library
 	[end]
 
 	# how far a branch goes, or what's to be adr's, as it's in the instruction
-	[Bits: AsmFix fix: AsmFix.NONE; i64 far: 0; : u32]
+	[Bits: ArmFix fix: ArmFix.NONE; i64 far: 0; : u32]
 		int bits: 26;
 		int at_: 0;
-		if fix is AsmFix.B19
+		if fix is ArmFix.B19
 			bits is 19;
 			at_ is 5;
 		;;
-		elif fix is AsmFix.B14
+		elif fix is ArmFix.B14
 			bits is 14;
 			at_ is 5;
 		;;
-		elif fix is AsmFix.ADR
+		elif fix is ArmFix.ADR
 			if far < -1048576 or far > 1048575
 				call Error: 'adr can\'t look that far';
 				return 0;
@@ -562,7 +562,7 @@ phi.AsmLines:Library
 	[FillIn]
 		int kept: 0;
 		while int k: 0; k < later.len; k++;
-			AsmLater one;
+			ArmLater one;
 			one is later:k;
 			line is one.line;
 			if (Known: one) continue;
@@ -576,8 +576,8 @@ phi.AsmLines:Library
 			kept++;
 		;;
 		later.len is kept;
-		while int k: 0; k < AsmNames.all.len; k++;
-			if AsmNames.all:k.size is 0 and AsmNames.all:k.section is AsmNames.NOWHERE and AsmNames.all:k.listed
+		while int k: 0; k < ArmNames.all.len; k++;
+			if ArmNames.all:k.size is 0 and ArmNames.all:k.section is ArmNames.NOWHERE and ArmNames.all:k.listed
 				call Error: 'a 1f or the like goes to a label that isn\'t there';
 				return;
 			;;
@@ -585,46 +585,46 @@ phi.AsmLines:Library
 	[end]
 
 	[Listed: int name: 0;]
-		if AsmNames.all:name.section is AsmNames.NOWHERE and (AsmNames.IsOwn: name) and AsmNames.all:name.size > 0
+		if ArmNames.all:name.section is ArmNames.NOWHERE and (ArmNames.IsOwn: name) and ArmNames.all:name.size > 0
 			str text: (NameOf: name);
 			call Error: ('there\'s no label \'' text '\'');
 			return;
 		;;
-		AsmNames.all:name.listed is true;
+		ArmNames.all:name.listed is true;
 	[end]
 
 	# whether one can be filled in already, and it is
-	[Known: AsmLater one; : bln]
+	[Known: ArmLater one; : bln]
 		ptr<u8> at_: sections:(one.section).bytes + one.at_;
 		ptr<u32> word: at_ as ptr<u32>;
 		int plus: one.sum.plus;
 		int minus: one.sum.minus;
-		if one.sum.how is AsmHow.WHOLE
+		if one.sum.how is ArmHow.WHOLE
 			if plus >= 0 and minus >= 0
-				if AsmNames.all:plus.section >= 0 and AsmNames.all:plus.section is AsmNames.all:minus.section and AsmNames.all:plus.before is AsmNames.all:minus.before
-					one.sum.value is one.sum.value + AsmNames.all:plus.value - AsmNames.all:minus.value;
+				if ArmNames.all:plus.section >= 0 and ArmNames.all:plus.section is ArmNames.all:minus.section and ArmNames.all:plus.before is ArmNames.all:minus.before
+					one.sum.value is one.sum.value + ArmNames.all:plus.value - ArmNames.all:minus.value;
 					one.sum.plus is -1;
 					one.sum.minus is -1;
 				;;
 			;;
-			elif plus >= 0 and AsmNames.all:plus.section is AsmNames.NUMBER
-				one.sum.value is one.sum.value + AsmNames.all:plus.value;
+			elif plus >= 0 and ArmNames.all:plus.section is ArmNames.NUMBER
+				one.sum.value is one.sum.value + ArmNames.all:plus.value;
 				one.sum.plus is -1;
 			;;
 		;;
 		plus is one.sum.plus;
 		minus is one.sum.minus;
-		AsmFix fix: one.fix;
-		if (fix as int) >= (AsmFix.DATA1 as int) and (fix as int) <= (AsmFix.DATA8 as int)
+		ArmFix fix: one.fix;
+		if (fix as int) >= (ArmFix.DATA1 as int) and (fix as int) <= (ArmFix.DATA8 as int)
 			if plus >= 0 or minus >= 0 return false;
-			int count: 1 << (fix as int - AsmFix.DATA1 as int);
+			int count: 1 << (fix as int - ArmFix.DATA1 as int);
 			u64 value: one.sum.value as u64;
 			while int i: 0; i < count; i++;
 				at_:i is (value >> (i * 8)) as u8;
 			;;
 			return true;
 		;;
-		if fix is AsmFix.MOVE
+		if fix is ArmFix.MOVE
 			if plus >= 0 or minus >= 0 or one.sum.value < 0 or one.sum.value > 65535
 				call Error: 'mov\'s number isn\'t known, or is more than 16 bits';
 				return true;
@@ -632,7 +632,7 @@ phi.AsmLines:Library
 			word:0 is word:0 | (one.sum.value as u32 << 5);
 			return true;
 		;;
-		if (fix as int) > (AsmFix.ADR as int) return false;
+		if (fix as int) > (ArmFix.ADR as int) return false;
 		if minus >= 0
 			call Error: 'a branch to how far apart two places are';
 			return true;
@@ -641,10 +641,10 @@ phi.AsmLines:Library
 		if plus < 0
 			far is one.sum.value;
 		;;
-		elif AsmNames.all:plus.section is one.section
-			far is AsmNames.all:plus.value + one.sum.value - one.at_ as i64;
+		elif ArmNames.all:plus.section is one.section
+			far is ArmNames.all:plus.value + one.sum.value - one.at_ as i64;
 		;;
-		elif fix is AsmFix.B26
+		elif fix is ArmFix.B26
 			return false;
 		;;
 		else
@@ -754,7 +754,7 @@ phi.AsmLines:Library
 				return;
 			;;
 			ArmRead.p++;
-			call Set: (AsmNames.Of: (ArmRead.t + from) (end_ - from));
+			call Set: (ArmNames.Of: (ArmRead.t + from) (end_ - from));
 			return;
 		;;
 		if (Is: start stop '.macro')
@@ -787,7 +787,7 @@ phi.AsmLines:Library
 		str text: ('ltmp' starts);
 		starts++;
 		ptr<u8> kept: (Kept: text);
-		call Label: (AsmNames.Of: kept (Strings.Length: kept));
+		call Label: (ArmNames.Of: kept (Strings.Length: kept));
 	[end]
 
 	# at a , past it: there's another
@@ -812,7 +812,7 @@ phi.AsmLines:Library
 	[Data: int count: 0;]
 		if (ArmRead.AtEnd) return;
 		while true
-			AsmSum value;
+			ArmSum value;
 			call Number: value;
 			if ArmRead.why is not 0 break;
 			if value.plus < 0 and value.minus < 0
@@ -824,19 +824,19 @@ phi.AsmLines:Library
 				;;
 			;;
 			else
-				AsmLater one;
+				ArmLater one;
 				one.section is current;
 				one.at_ is sections:current.size as u32;
 				one.line is line;
-				one.fix is AsmFix.DATA4;
+				one.fix is ArmFix.DATA4;
 				if count is 8
-					one.fix is AsmFix.DATA8;
+					one.fix is ArmFix.DATA8;
 				;;
 				elif count is 1
-					one.fix is AsmFix.DATA1;
+					one.fix is ArmFix.DATA1;
 				;;
 				elif count is 2
-					one.fix is AsmFix.DATA2;
+					one.fix is ArmFix.DATA2;
 				;;
 				one.sum is value;
 				later++ one;
@@ -848,19 +848,19 @@ phi.AsmLines:Library
 	[end]
 
 	[Aligned: bln bytes: false;]
-		AsmSum value;
+		ArmSum value;
 		call Certain: value;
 		int fill: -1;
 		int most: 0;
 		if (More)
 			call ArmRead.Skip;
 			if ArmRead.t:(ArmRead.p) is not ','
-				AsmSum other;
+				ArmSum other;
 				call Number: other;
 				fill is other.value as int & 255;
 			;;
 			if (More)
-				AsmSum last;
+				ArmSum last;
 				call Number: last;
 				most is last.value as int;
 			;;
@@ -906,11 +906,11 @@ phi.AsmLines:Library
 	[end]
 
 	[Space]
-		AsmSum count;
+		ArmSum count;
 		call Certain: count;
 		int fill: 0;
 		if (More)
-			AsmSum other;
+			ArmSum other;
 			call Certain: other;
 			fill is other.value as int & 255;
 		;;
@@ -930,9 +930,9 @@ phi.AsmLines:Library
 
 	# .fill how many, how big, what
 	[Fill_]
-		AsmSum count;
-		AsmSum size;
-		AsmSum value;
+		ArmSum count;
+		ArmSum size;
+		ArmSum value;
 		size.value is 1;
 		call Certain: count;
 		if (More)
@@ -1061,8 +1061,8 @@ phi.AsmLines:Library
 		int start: ArmRead.p;
 		int stop: (ArmRead.NameEnd: start);
 		ArmRead.p is stop;
-		AsmSum size;
-		AsmSum align;
+		ArmSum size;
+		ArmSum align;
 		align.plus is -1;
 		if not (More)
 			call Error: '.zerofill takes a segment, a section, a name and a size';
@@ -1075,7 +1075,7 @@ phi.AsmLines:Library
 		if not (Ended) return;
 		call Enter: section;
 		call Align: align.value as int (-1) 0;
-		call Label: (AsmNames.Of: (ArmRead.t + start) (stop - start));
+		call Label: (ArmNames.Of: (ArmRead.t + start) (stop - start));
 		sections:current.size++ size.value as int;
 		current is was;
 		before_ is was_before;
@@ -1091,15 +1091,15 @@ phi.AsmLines:Library
 				call Error: 'a name is missing';
 				return;
 			;;
-			int name: (AsmNames.Of: (ArmRead.t + from) (to - from));
-			AsmNames.all:name.listed is true;
+			int name: (ArmNames.Of: (ArmRead.t + from) (to - from));
+			ArmNames.all:name.listed is true;
 			if (Is: start stop '.weak_definition') or (Is: start stop '.weak_reference')
-				AsmNames.all:name.weak is true;
+				ArmNames.all:name.weak is true;
 			;;
 			else
-				AsmNames.all:name.global is true;
+				ArmNames.all:name.global is true;
 				if (Is: start stop '.private_extern')
-					AsmNames.all:name.private_ is true;
+					ArmNames.all:name.private_ is true;
 				;;
 			;;
 			if not (More) break;
@@ -1132,7 +1132,7 @@ phi.AsmLines:Library
 			inside:at_.done is inside:at_.done or so;
 			return;
 		;;
-		AsmInside one;
+		ArmInside one;
 		one.outer is (Counts);
 		if one.outer
 			if (Is: start stop '.if')
@@ -1143,8 +1143,8 @@ phi.AsmLines:Library
 				int from: ArmRead.p;
 				int to: (ArmRead.NameEnd: from);
 				ArmRead.p is to;
-				int name: (AsmNames.Of: (ArmRead.t + from) (to - from));
-				bln there: AsmNames.all:name.section is not AsmNames.NOWHERE;
+				int name: (ArmNames.Of: (ArmRead.t + from) (to - from));
+				bln there: ArmNames.all:name.section is not ArmNames.NOWHERE;
 				one.taken is (there is (Is: start stop '.ifdef'));
 			;;
 		;;
@@ -1153,7 +1153,7 @@ phi.AsmLines:Library
 	[end]
 
 	[Condition_: : bln]
-		AsmSum value;
+		ArmSum value;
 		call Certain: value;
 		if not (Ended) return false;
 		if value.plus >= 0 or value.minus >= 0
@@ -1208,7 +1208,7 @@ phi.AsmLines:Library
 	[end: false]
 
 	[Macro]
-		new AsmMacro one;
+		new ArmMacro one;
 		one.name is (WordAt);
 		bln comma: (More);
 		while not (ArmRead.AtEnd)
@@ -1340,7 +1340,7 @@ phi.AsmLines:Library
 	[end]
 
 	[Repeated]
-		AsmSum count;
+		ArmSum count;
 		call Certain: count;
 		if not (Ended) return;
 		if not (Body: '.rept' '.endr' '.endrept') return;

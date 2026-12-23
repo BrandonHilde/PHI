@@ -67,6 +67,41 @@ phi.Tools:Library
 		why is 'Could not find \'clang\'. Install it and add it to PATH, or set PHI_CLANG to its full path.';
 	[end: false]
 
+	[Nasm: str path; : bln]
+		str usual[];
+		usual++ 'C:\\Program Files\\NASM\\nasm.exe' 'C:\\Program Files (x86)\\NASM\\nasm.exe';
+		# (where NASM's installer puts it for one user, with no administrator: not on the PATH)
+		ptr<u8> local: (Environment.Find: 'LOCALAPPDATA');
+		if local is not 0
+			usual++ (Paths.Join: local 'bin\\NASM\\nasm.exe');
+		;;
+	[end: (Found: 'PHI_NASM' 'nasm' usual path)]
+
+	[Qemu: str path; : bln]
+		str usual[];
+		usual++ 'C:\\Program Files\\qemu\\qemu-system-i386.exe';
+	[end: (Found: 'PHI_QEMU' 'qemu-system-i386' usual path)]
+
+	# a tool where a variable of the environment says it is, or on the PATH, or in one of its usual places; false (and why)
+	# when it's in none
+	[Found: ptr<u8> variable: ''; ptr<u8> name: ''; str usual[]; str path; : bln]
+		ptr<u8> named: (Environment.Find: variable);
+		if named is not 0
+			if (Strings.Trim: named).len > 0
+				path is named;
+				return true;
+			;;
+		;;
+		if (Environment.Where: name path) return true;
+		while each one in usual
+			if (Files.IsFile: one)
+				path is one;
+				return true;
+			;;
+		;;
+		why is ('Could not find \'' name '\'. Install it and add it to PATH, or set ' variable ' to its full path.');
+	[end: false]
+
 	# runs one to its end, what it writes going into output: its exit code, or -1 if it couldn't be started
 	[Run: Command tool; : int]
 		tool.keep is true;

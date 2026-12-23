@@ -1,0 +1,50 @@
+# What went wrong, kept as text for whoever asked for the assembly: nothing here prints.
+# Each message is a line as NASM writes them, FILE:LINE: error: what, so what reads NASM's reads these.
+
+phi.AsmReport:Library
+{
+	int most: 50;                   # messages kept: past these, one mistake is making the rest
+
+	str file: '';                   # the file's name as it was given
+	u8 text[];                       # the messages (an array: see docs/phi-notes.md, "A class's str")
+	int errors: 0;
+	int warnings: 0;
+
+	[Say: str words;]
+		int length: words.len;
+		while int i: 0; i < length; i++;
+			text++ words:i as u8;
+		;;
+	[end]
+
+	[Clear: ptr<u8> name: 0;]
+		file is name;
+		text.len is 0;
+		errors is 0;
+		warnings is 0;
+	[end]
+
+	# something that's probably a mistake, and is taken as it was written
+	[Warn: int line: 0; str what;]
+		warnings++;
+		if warnings > most return;
+		call Say: file;
+		call Say: (':' line ': warning: ');
+		call Say: what;
+		call Say: '\n';
+	[end]
+
+	[Error: int line: 0; str what;]
+		errors++;
+		if errors <= most
+			call Say: file;
+			call Say: (':' line ': error: ');
+			call Say: what;
+			call Say: '\n';
+		;;
+		if errors is most + 1
+			call Say: file;
+			call Say: (': more errors than these ' most '\n');
+		;;
+	[end]
+}

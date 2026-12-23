@@ -1,0 +1,483 @@
+# An ELF object file, 32 or 64-bit: the sections, a symbol for every label, and a relocation for each
+# number that depends on where a section, or a name from outside, ends up. Laid out as NASM lays it
+# out, to the byte: the section headers come first, and everything after starts on 16 bytes.
+
+use asm.code;
+
+struct.AsmRelocation
+{
+	int section;
+	int spot;                # where in it
+	int symbol;              # the ELF symbol's number
+	int type;
+	i64 add;
+}
+
+phi.AsmElf:Library
+{
+	const int PROGBITS: 1;
+	const int SYMTAB: 2;
+	const int STRTAB: 3;
+	const int RELA: 4;
+	const int NOBITS: 8;
+	const int REL: 9;
+
+	bln wide: false;                 # elf64
+	AsmRelocation relocations[];
+	int order[];                     # relocations by section and place
+	int spare[];
+	u8 made[];
+	u8 names[];                      # the sections' names, and then
+	u8 strings[];                    # the symbols'
+
+	[Byte: int byte: 0;]
+		made++ (byte & 0xFF) as u8;
+	[end]
+
+	[Number: i64 number: 0; int width: 0;]
+		u64 n: number as u64;
+		while int i: 0; i < width; i++;
+			made++ (n & 0xFF) as u8;
+			n is n >> 8;
+		;;
+	[end]
+
+	# a number as wide as an address
+	[Word: i64 number: 0;]
+		call Number: number (Size: 4 8);
+	[end]
+
+	[Size: int narrow: 0; int full: 0;]
+		if wide return full;
+	[end: narrow]
+
+	[To16]
+		while (made.len & 15) is not 0
+			made++ 0;
+		;;
+	[end]
+
+	# where each section's bytes are among the image's
+	[Place]
+		int spot: 0;
+		while int s: 1; s < AsmCode.sections.len; s++;
+			spot is (spot + 15) & -16;
+			AsmCode.sections:s.image is spot;
+			spot is spot + AsmCode.sections:s.total;
+		;;
+	[end]
+
+	[Write: ptr<u8> file: 0; bln sixty_four: false;]
+		wide is sixty_four;
+		relocations.len is 0;
+		made.len is 0;
+		names.len is 0;
+		strings.len is 0;
+		int count: AsmCode.sections.len - 1;
+
+		call Symbols: file count;
+		while int f: 0; f < AsmCode.fixups.len; f++;
+			call Fill: addr AsmCode.fixups:f;
+		;;
+		call Sort;
+
+		# which sections have relocations, and how many
+		int needs[];
+		while needs.len <= count
+			needs++ 0;
+		;;
+		int with_some: 0;
+		while each r in relocations
+			if needs:(r.section) is 0
+				with_some++;
+			;;
+			needs:(r.section) is needs:(r.section) + 1;
+		;;
+
+		int headers: 1 + count + 3 + with_some;
+		call Header: headers count + 1;
+		int at_file: (0x40 + headers * (Size: 40 64) + 15) & -16;
+		int entry: (Size: 16 24);
+		int relocation: (Size: 8 24);
+
+		# the section headers
+		names++ 0;
+		call SectionHeader: 0 0 0 0 0 0 0 0 0;
+		int places[];                            # where each is in the file
+		places++ 0;
+		while int k: 1; k <= count; k++;
+			ptr<AsmSection> n: addr AsmCode.sections:k;
+			int type: PROGBITS;
+			int length: n.total;
+			int flags: 2;
+			if n.unloaded
+				flags is 0;
+			;;
+			if n.writes
+				flags is flags | 1;
+			;;
+			if n.code
+				flags is flags | 4;
+			;;
+			if n.room
+				type is NOBITS;
+			;;
+			call SectionHeader: (Named: n.name n.len) type flags at_file length 0 0 n.align 0;
+			places++ at_file;
+			if not n.room
+				at_file is (at_file + length + 15) & -16;
+			;;
+		;;
+		int own: (Named: '.shstrtab' 9);
+		int symtab: (Named: '.symtab' 7);
+		int strtab: (Named: '.strtab' 7);
+		int names_of[];
+		str start: '.rel';
+		if wide
+			start is '.rela';
+		;;
+		names_of++ 0;
+		while int m: 1; m <= count; m++;
+			names_of++ names.len;
+			if needs:m is not 0
+				int letters: start.len;
+				while int c: 0; c < letters; c++;
+					names++ start:c as u8;
+				;;
+				int rest: (Named: AsmCode.sections:m.name AsmCode.sections:m.len);
+			;;
+		;;
+		call SectionHeader: own STRTAB 0 at_file names.len 0 0 1 0;
+		at_file is (at_file + names.len + 15) & -16;
+		call SectionHeader: symtab SYMTAB 0 at_file symbols * entry count + 3 locals (Size: 4 8) entry;
+		at_file is (at_file + symbols * entry + 15) & -16;
+		call SectionHeader: strtab STRTAB 0 at_file strings.len 0 0 1 0;
+		at_file is (at_file + strings.len + 15) & -16;
+		while int h: 1; h <= count; h++;
+			if needs:h is not 0
+				call SectionHeader: names_of:h (Size: REL RELA) 0 at_file needs:h * relocation count + 2 h (Size: 4 8) relocation;
+				at_file is (at_file + needs:h * relocation + 15) & -16;
+			;;
+		;;
+
+		# and what they're of
+		while int b: 1; b <= count; b++;
+			if not AsmCode.sections:b.room
+				call To16;
+				int from: AsmCode.sections:b.image;
+				int stop: from + AsmCode.sections:b.total;
+				while int i: from; i < stop; i++;
+					made++ AsmCode.image:i;
+				;;
+			;;
+		;;
+		call To16;
+		while each byte in names
+			made++ byte;
+		;;
+		call To16;
+		call SymbolTable: count;
+		call To16;
+		while each letter in strings
+			made++ letter;
+		;;
+		int section: 0;
+		while each o in order
+			ptr<AsmRelocation> x: addr relocations:o;
+			if x.section is not section
+				call To16;
+				section is x.section;
+			;;
+			call Word: x.spot;
+			if wide
+				call Number: x.type 4;
+				call Number: x.symbol 4;
+				call Number: x.add 8;
+			;;
+			else
+				call Number: (x.symbol << 8) | x.type 4;
+			;;
+		;;
+		call To16;
+		AsmCode.image is made;
+	[end]
+
+	[Header: int headers: 0; int names_section: 0;]
+		call Number: 0x464C457F 4;               # .ELF
+		call Byte: (Size: 1 2);
+		call Number: 0x0101 2;
+		call Number: 0 1;
+		call Number: 0 8;
+		call Number: 1 2;                        # an object
+		call Number: (Size: 3 0x3E) 2;           # for a 386, or an x86-64
+		call Number: 1 4;
+		call Word: 0;
+		call Word: 0;
+		call Word: 0x40;                         # the section headers
+		call Number: 0 4;
+		call Number: (Size: 0x34 0x40) 2;
+		call Number: 0 4;
+		call Number: (Size: 40 64) 2;
+		call Number: headers 2;
+		call Number: names_section 2;
+		call To16;
+	[end]
+
+	[SectionHeader: int name: 0; int type: 0; int flags: 0; int spot: 0; int length: 0; int link: 0; int info: 0; int align: 0; int entry: 0;]
+		call Number: name 4;
+		call Number: type 4;
+		call Word: flags;
+		call Word: 0;
+		call Word: spot;
+		call Word: length;
+		call Number: link 4;
+		call Number: info 4;
+		call Word: align;
+		call Word: entry;
+	[end]
+
+	# a name added to the sections' names: where it starts
+	[Named: ptr<u8> name: 0; int length: 0;]
+		int start: names.len;
+		while int i: 0; i < length; i++;
+			names++ name:i;
+		;;
+		names++ 0;
+	[end: start]
+
+	# ---------------------------------------------------------------- symbols
+
+	int symbols: 0;                  # how many ELF symbols there are
+	int locals: 0;                   # and how many of them, the first ones, nobody outside sees
+
+	# each symbol's number, and the strings: the file's name, and then every name as it was defined
+	[Symbols: ptr<u8> file: 0; int count: 0;]
+		strings++ 0;
+		int c: 0;
+		while file:c is not 0
+			strings++ file:c;
+			c++;
+		;;
+		strings++ 0;
+		int number: 2 + count;
+		while each s in AsmValues.defined
+			ptr<AsmSymbol> n: addr AsmValues.symbols:s;
+			if n.kind is AsmValues.OUTSIDE and not n.used
+				continue;                        # (NASM leaves these out)
+			;;
+			n.string is strings.len;
+			while int i: 0; i < n.len; i++;
+				strings++ n.name:i;
+			;;
+			strings++ 0;
+			if not n.shared
+				n.number is number;
+				number++;
+			;;
+		;;
+		locals is number;
+		while each g in AsmValues.defined
+			ptr<AsmSymbol> m: addr AsmValues.symbols:g;
+			if m.shared and (m.used or m.kind is not AsmValues.OUTSIDE)
+				m.number is number;
+				number++;
+			;;
+		;;
+		symbols is number;
+	[end]
+
+	[Symbol: int name: 0; i64 value: 0; int info: 0; int section: 0;]
+		call Number: name 4;
+		if wide
+			call Number: info 2;
+			call Number: section 2;
+			call Number: value 8;
+			call Number: 0 8;
+			return;
+		;;
+		call Number: value 4;
+		call Number: 0 4;
+		call Number: info 2;
+		call Number: section 2;
+	[end]
+
+	[SymbolTable: int count: 0;]
+		call Symbol: 0 0 0 0;
+		call Symbol: 1 0 4 0xFFF1;               # the file
+		while int s: 1; s <= count; s++;
+			call Symbol: 0 0 3 s;
+		;;
+		while int pass: 0; pass < 2; pass++;
+			while each d in AsmValues.defined
+				ptr<AsmSymbol> n: addr AsmValues.symbols:d;
+				if n.shared is not (pass is 1) or (n.kind is AsmValues.OUTSIDE and not n.used)
+					continue;
+				;;
+				int info: 0;
+				if n.shared
+					info is 0x10;
+				;;
+				if n.kind is AsmValues.OUTSIDE
+					call Symbol: n.string 0 info 0;
+					continue;
+				;;
+				AsmValue v;
+				call AsmValues.Clear: v;
+				v.plus is d;
+				call AsmValues.Work: v;
+				int section: AsmValues.place;
+				if section <= 0
+					section is 0xFFF1;           # a number
+				;;
+				call Symbol: n.string AsmValues.c info section;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- relocations
+
+	[Fill: ptr<AsmFixup> f: 0;]
+		AsmValue v;
+		call AsmCode.FixupValue: f v;
+		call AsmValues.Work: v;
+		i64 number: AsmValues.c;
+		int place: AsmValues.place;
+		int less: AsmValues.less;
+		int spot: f.off + (AsmCode.Moved: f.before);
+		int image: AsmCode.sections:(f.section).image + spot;
+		bln relative: f.relative;
+		if relative
+			number is number - (f.width + f.tail);
+			if place is f.section and less is 0
+				number is number - spot;
+				if not (AsmCode.Fits: number f.width true)
+					if f.width is 1
+						call AsmReport.Error: f.line 'short jump is out of range';
+					;;
+					else
+						call AsmReport.Error: f.line 'that\'s too far away';
+					;;
+					return;
+				;;
+				call AsmCode.Put: image f.width number;
+				return;
+			;;
+		;;
+		elif less is not 0 and less is f.section
+			relative is true;                    # less a place in this section is so far from here
+			number is number + spot;
+			less is 0;
+		;;
+		if less is not 0 or (place is 0 and not AsmValues.sound) or (place is 0 and relative)
+			call AsmReport.Error: f.line 'an object file has no way to say this number';
+			return;
+		;;
+		if place is 0
+			call AsmCode.Put: image f.width number;
+			return;
+		;;
+
+		int type: 0;
+		int width: f.width;
+		if wide
+			if width is 8
+				type is 1;
+				if relative
+					type is 24;
+				;;
+			;;
+			elif width is 4
+				type is 10;
+				if relative
+					type is 2;
+				;;
+				elif f.signed
+					type is 11;
+				;;
+			;;
+			elif width is 2
+				type is 12;
+			;;
+			else
+				type is 14;
+			;;
+		;;
+		else
+			if width is 4
+				type is 1;
+			;;
+			elif width is 2
+				type is 20;
+			;;
+			elif width is 1
+				type is 22;
+			;;
+			else
+				call AsmReport.Error: f.line 'a 32-bit object file can\'t have 8 bytes that depend on a label';
+				return;
+			;;
+		;;
+		if relative and width <= 2 or relative and not wide
+			type++;
+		;;
+		relocations++;
+		ptr<AsmRelocation> r: addr relocations:(relocations.len - 1);
+		r.section is f.section;
+		r.spot is spot;
+		r.type is type;
+		r.add is number;
+		r.symbol is place + 1;
+		if place < 0
+			r.symbol is AsmValues.symbols:(-place).number;
+		;;
+		if not wide
+			call AsmCode.Put: image width number;
+		;;
+	[end]
+
+	[Before: int a: 0; int b: 0;]
+		if relocations:a.section is not relocations:b.section return relocations:a.section < relocations:b.section;
+	[end: relocations:a.spot <= relocations:b.spot]
+
+	# by section and place: runs that are in order already are merged, two and two
+	[Sort]
+		order.len is 0;
+		spare.len is 0;
+		int count: relocations.len;
+		while int i: 0; i < count; i++;
+			order++ i;
+			spare++ 0;
+		;;
+		int size: 1;
+		while size < count
+			int start: 0;
+			while start < count
+				int middle: start + size;
+				int stop: middle + size;
+				if middle > count
+					middle is count;
+				;;
+				if stop > count
+					stop is count;
+				;;
+				int a: start;
+				int b: middle;
+				while int to: start; to < stop; to++;
+					if b >= stop or (a < middle and (Before: order:a order:b))
+						spare:to is order:a;
+						a++;
+					;;
+					else
+						spare:to is order:b;
+						b++;
+					;;
+				;;
+				start is stop;
+			;;
+			while int k: 0; k < count; k++;
+				order:k is spare:k;
+			;;
+			size is size * 2;
+		;;
+	[end]
+}

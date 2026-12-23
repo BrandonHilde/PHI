@@ -139,7 +139,7 @@ enum.ArmAsk
 }
 
 # where in the program an instruction goes or looks, which is filled in when that's known
-enum.AsmFix
+enum.ArmFix
 {
 	NONE: 0
 	B26
@@ -419,9 +419,9 @@ phi.ArmCode:Library
 	# ---------------------------------------------------------------- an instruction
 
 	u32 word: 0;                    # the instruction, once it fits
-	AsmFix fix: AsmFix.NONE;        # what's to be filled in, and what with
+	ArmFix fix: ArmFix.NONE;        # what's to be filled in, and what with
 	int fix_scale: 0;               # OFFSET_LOAD: the bytes read are 1 << this
-	AsmSum fixed;
+	ArmSum fixed;
 
 	int g: 0;                       # the operand being looked at
 	int wide_: -1;                  # 1: the r registers are x ones, 0: w ones
@@ -503,7 +503,7 @@ phi.ArmCode:Library
 		int r: entries:which.row;
 		if ArmRead.count < rows:r.least return false;
 		word is rows:r.base | (entries:which.number << rows:r.up);
-		fix is AsmFix.NONE;
+		fix is ArmFix.NONE;
 		g is 0;
 		wide_ is -1;
 		size_ is -1;
@@ -618,13 +618,13 @@ phi.ArmCode:Library
 				return (Added);
 			;;
 			is ArmAsk.LAB26
-				return (Place: AsmFix.B26 26 0);
+				return (Place: ArmFix.B26 26 0);
 			;;
 			is ArmAsk.LAB19
-				return (Place: AsmFix.B19 19 5);
+				return (Place: ArmFix.B19 19 5);
 			;;
 			is ArmAsk.LAB14
-				return (Place: AsmFix.B14 14 5);
+				return (Place: ArmFix.B14 14 5);
 			;;
 			is ArmAsk.ADRP
 				return (Page);
@@ -1024,14 +1024,14 @@ phi.ArmCode:Library
 	# add and sub: 12 bits, or 12 more above them; one below 0 is the other instruction's. Or a place's offset in its page.
 	[Added: : bln]
 		if ArmRead.given:g.kind is not ArmPart.NUMBER return false;
-		AsmSum n;
+		ArmSum n;
 		n is ArmRead.given:g.number;
 		if n.plus >= 0
-			if n.how is AsmHow.OFFSET
-				fix is AsmFix.OFFSET_ADD;
+			if n.how is ArmHow.OFFSET
+				fix is ArmFix.OFFSET_ADD;
 			;;
-			elif n.how is AsmHow.THREAD_OFFSET
-				fix is AsmFix.THREAD_OFFSET;
+			elif n.how is ArmHow.THREAD_OFFSET
+				fix is ArmFix.THREAD_OFFSET;
 			;;
 			else
 				return false;
@@ -1111,8 +1111,8 @@ phi.ArmCode:Library
 	[Moved16: : bln]
 		if ArmRead.given:g.kind is not ArmPart.NUMBER return false;
 		if ArmRead.given:g.number.plus >= 0 or ArmRead.given:g.number.minus >= 0
-			if ArmRead.given:g.number.how is not AsmHow.WHOLE return false;
-			fix is AsmFix.MOVE;
+			if ArmRead.given:g.number.how is not ArmHow.WHOLE return false;
+			fix is ArmFix.MOVE;
 			fixed is ArmRead.given:g.number;
 			g++;
 			word is word | 0x52800000;
@@ -1223,13 +1223,13 @@ phi.ArmCode:Library
 	# ---------------------------------------------------------------- places
 
 	# a branch: to a name, or so many bytes on
-	[Place: AsmFix how: AsmFix.NONE; int bits: 0; int at_: 0; : bln]
+	[Place: ArmFix how: ArmFix.NONE; int bits: 0; int at_: 0; : bln]
 		if ArmRead.given:g.kind is ArmPart.NAME
 			call Named_: g;
 		;;
 		if ArmRead.given:g.kind is not ArmPart.NUMBER return false;
 		if ArmRead.given:g.number.plus >= 0
-			if ArmRead.given:g.number.how is not AsmHow.WHOLE return false;
+			if ArmRead.given:g.number.how is not ArmHow.WHOLE return false;
 			fix is how;
 			fixed is ArmRead.given:g.number;
 			g++;
@@ -1253,8 +1253,8 @@ phi.ArmCode:Library
 		;;
 		if ArmRead.given:g.kind is not ArmPart.NUMBER return false;
 		if ArmRead.given:g.number.plus >= 0
-			if ArmRead.given:g.number.how is not AsmHow.WHOLE return false;
-			fix is AsmFix.ADR;
+			if ArmRead.given:g.number.how is not ArmHow.WHOLE return false;
+			fix is ArmFix.ADR;
 			fixed is ArmRead.given:g.number;
 			g++;
 			return true;
@@ -1267,15 +1267,15 @@ phi.ArmCode:Library
 	[Page: : bln]
 		if ArmRead.given:g.kind is not ArmPart.NUMBER return false;
 		if ArmRead.given:g.number.plus >= 0
-			AsmHow how: ArmRead.given:g.number.how;
-			if how is AsmHow.PAGE
-				fix is AsmFix.PAGE;
+			ArmHow how: ArmRead.given:g.number.how;
+			if how is ArmHow.PAGE
+				fix is ArmFix.PAGE;
 			;;
-			elif how is AsmHow.GOT_PAGE
-				fix is AsmFix.GOT_PAGE;
+			elif how is ArmHow.GOT_PAGE
+				fix is ArmFix.GOT_PAGE;
 			;;
-			elif how is AsmHow.THREAD_PAGE
-				fix is AsmFix.THREAD_PAGE;
+			elif how is ArmHow.THREAD_PAGE
+				fix is ArmFix.THREAD_PAGE;
 			;;
 			else
 				return false;
@@ -1328,15 +1328,15 @@ phi.ArmCode:Library
 		;;
 		if ArmRead.given:g.number.plus >= 0
 			if ArmRead.given:g.first return false;
-			AsmHow what: ArmRead.given:g.number.how;
-			if what is AsmHow.OFFSET
-				fix is AsmFix.OFFSET_LOAD;
+			ArmHow what: ArmRead.given:g.number.how;
+			if what is ArmHow.OFFSET
+				fix is ArmFix.OFFSET_LOAD;
 			;;
-			elif what is AsmHow.GOT_OFFSET
-				fix is AsmFix.GOT_OFFSET;
+			elif what is ArmHow.GOT_OFFSET
+				fix is ArmFix.GOT_OFFSET;
 			;;
-			elif what is AsmHow.THREAD_OFFSET
-				fix is AsmFix.THREAD_OFFSET;
+			elif what is ArmHow.THREAD_OFFSET
+				fix is ArmFix.THREAD_OFFSET;
 			;;
 			else
 				return false;

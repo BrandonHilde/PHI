@@ -2,15 +2,15 @@
 # that. In the order Apple's tools have them: by their last letters, and the longer first.
 use assemble.names;
 
-struct.AsmText
+struct.ArmText
 {
 	u64 key;                        # its last 8 letters, the last one highest
 	int name;
 }
 
-struct.AsmTexts
+struct.ArmTexts
 {
-	AsmText all[];
+	ArmText all[];
 	ptr<u8> bytes;
 	int size;
 	ptr<int> places;                # where each starts, by its number in the list
@@ -29,7 +29,7 @@ struct.AsmTexts
 	[end]
 
 	[Add: ptr<u8> text: 0; int length: 0; int name: 0;]
-		AsmText one;
+		ArmText one;
 		one.name is name;
 		u64 key: 0;
 		int i: 0;
@@ -48,10 +48,10 @@ struct.AsmTexts
 	# whether a goes before b
 	[First: u64 a: 0; int one: 0; u64 b: 0; int two: 0; : bln]
 		if a is not b return a > b;
-		ptr<u8> its: AsmNames.all:one.text;
-		ptr<u8> other: AsmNames.all:two.text;
-		int i: AsmNames.all:one.size - 9;
-		int j: AsmNames.all:two.size - 9;
+		ptr<u8> its: ArmNames.all:one.text;
+		ptr<u8> other: ArmNames.all:two.text;
+		int i: ArmNames.all:one.size - 9;
+		int j: ArmNames.all:two.size - 9;
 		while i >= 0 and j >= 0
 			if its:i is not other:j return its:i > other:j;
 			i--;
@@ -59,11 +59,11 @@ struct.AsmTexts
 		;;
 	[end: i > j]
 
-	# their order, and where each is. (AsmNames has their numbers.)
+	# their order, and where each is. (ArmNames has their numbers.)
 	[Settle]
 		int n: all.len;
-		ptr<AsmText> from: new AsmText[n + 1];
-		ptr<AsmText> to: new AsmText[n + 1];
+		ptr<ArmText> from: new ArmText[n + 1];
+		ptr<ArmText> to: new ArmText[n + 1];
 		while int i: 0; i < n; i++;
 			from:i.key is all:i.key;
 			from:i.name is all:i.name;
@@ -102,7 +102,7 @@ struct.AsmTexts
 				;;
 				start is stop;
 			;;
-			ptr<AsmText> other: from;
+			ptr<ArmText> other: from;
 			from is to;
 			to is other;
 			run is run * 2;
@@ -113,15 +113,15 @@ struct.AsmTexts
 		int before: -1;
 		while int i: 0; i < n; i++;
 			int name: from:i.name;
-			ptr<u8> text: AsmNames.all:name.text;
-			int length: AsmNames.all:name.size;
+			ptr<u8> text: ArmNames.all:name.text;
+			int length: ArmNames.all:name.size;
 			if before >= 0
 				if (IsEnd: text length before)
-					places:(AsmNames.all:name.number) is size - length - 1;
+					places:(ArmNames.all:name.number) is size - length - 1;
 					continue;
 				;;
 			;;
-			places:(AsmNames.all:name.number) is size;
+			places:(ArmNames.all:name.number) is size;
 			while int j: 0; j < length; j++;
 				bytes:(size + j) is text:j;
 			;;
@@ -134,9 +134,9 @@ struct.AsmTexts
 	[end]
 
 	[IsEnd: ptr<u8> text: 0; int length: 0; int of: 0; : bln]
-		int more: AsmNames.all:of.size - length;
+		int more: ArmNames.all:of.size - length;
 		if more < 0 return false;
-		ptr<u8> its: AsmNames.all:of.text;
+		ptr<u8> its: ArmNames.all:of.text;
 		while int i: 0; i < length; i++;
 			if its:(more + i) is not text:i return false;
 		;;

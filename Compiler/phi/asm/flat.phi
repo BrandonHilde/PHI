@@ -1,0 +1,165 @@
+# A flat file: the sections one after another, with nothing said about them. A label is an address,
+# from org on.
+
+use asm.code;
+
+phi.AsmFlat:Library
+{
+	int order[];                     # the sections, as they come in the file
+
+	# is this text at that place in the name?
+	[Has: ptr<AsmSymbol> n: 0; int start: 0; str text;]
+		int length: text.len;
+		if start < 0 or start + length > n.len return false;
+		while int i: 0; i < length; i++;
+			if n.name:(start + i) is not text:i as u8 return false;
+		;;
+	[end: true]
+
+	# section.NAME.start and .vstart are labels every flat file has, at each section's start
+	[Names]
+		while int i: 1; i < AsmValues.symbols.len; i++;
+			ptr<AsmSymbol> n: addr AsmValues.symbols:i;
+			if n.kind is not AsmValues.UNKNOWN or not n.used or not (Has: n 0 'section.')
+				continue;
+			;;
+			int stop: n.len - 6;
+			if (Has: n n.len - 7 '.vstart')
+				stop is n.len - 7;
+			;;
+			elif not (Has: n n.len - 6 '.start')
+				continue;
+			;;
+			int s: 0;
+			if stop > 8
+				s is (AsmCode.FindSection: n.name + 8 stop - 8);
+			;;
+			if s is not 0
+				n.kind is AsmValues.START as u8;
+				n.section is s;
+				n.before is -1;
+				n.order is AsmCode.pieces.len;       # (NASM doesn't know it either until its second pass)
+			;;
+		;;
+	[end]
+
+	[At: int section: 0;]
+		while int i: 0; i < order.len; i++;
+			if order:i is section return i;
+		;;
+	[end: -1]
+
+	# follows=: the section, and all those after it, go straight behind the one it names, as in NASM
+	[Follow]
+		int taken[];                             # the ones something follows already
+		while int s: 1; s < AsmCode.sections.len; s++;
+			int target: AsmCode.sections:s.follows;
+			if target is 0
+				continue;
+			;;
+			if taken has target
+				call AsmReport.Error: 1 'two sections can\'t both follow the same one';
+				return;
+			;;
+			taken++ target;
+			int from: (At: s);
+			int to: (At: target) + 1;
+			if to <= 0 or from <= to
+				continue;
+			;;
+			int moved[];
+			moved.len is 0;
+			while int a: 0; a < to; a++;
+				moved++ order:a;
+			;;
+			while int b: from; b < order.len; b++;
+				moved++ order:b;
+			;;
+			while int c: to; c < from; c++;
+				moved++ order:c;
+			;;
+			order is moved;
+		;;
+	[end]
+
+	int size: 0;                     # the file's
+
+	# an address for every section, and its place in the file
+	[Place]
+		order.len is 0;
+		int text: (AsmCode.FindSection: '.text' 5);
+		if text is not 0
+			order++ text;
+		;;
+		while int s: 1; s < AsmCode.sections.len; s++;
+			if s is not text and not AsmCode.sections:s.room
+				order++ s;
+			;;
+		;;
+		call Follow;
+		while int e: 1; e < AsmCode.sections.len; e++;       # (addresses for them, and no bytes)
+			if AsmCode.sections:e.room
+				order++ e;
+			;;
+		;;
+		size is 0;
+		i64 address: AsmCode.origin;
+		while int i: 0; i < order.len; i++;
+			ptr<AsmSection> n: addr AsmCode.sections:(order:i);
+			int align: n.align;
+			if not n.told and align < 4
+				align is 4;
+			;;
+			if i is not 0 and n.total > 0
+				address is (address + align - 1) & -(align as i64);
+			;;
+			n.address is address;
+			n.image is (address - AsmCode.origin) as int;
+			address is address + n.total;
+			if not n.room and n.total > 0
+				size is n.image + n.total;
+			;;
+		;;
+	[end]
+
+	# the numbers filled in
+	[Write]
+		AsmValues.with_addresses is true;        # (after Compose: until then a label isn't a number)
+		while int f: 0; f < AsmCode.fixups.len; f++;
+			call Fill: addr AsmCode.fixups:f;
+		;;
+		AsmValues.with_addresses is false;
+		AsmCode.image.len is size;
+	[end]
+
+	[Fill: ptr<AsmFixup> f: 0;]
+		AsmValue v;
+		call AsmCode.FixupValue: f v;
+		call AsmValues.Work: v;
+		i64 number: AsmValues.c;
+		int spot: f.off + (AsmCode.Moved: f.before);
+		if f.relative
+			number is number - (AsmCode.sections:(f.section).address + spot + f.width + f.tail);
+			if f.wraps is 2                      # (addresses go round at the end of the 64 KB, or 4 GB)
+				number is ((number & 0xFFFF) ^ 0x8000) - 0x8000;
+			;;
+			elif f.wraps is 4
+				number is ((number & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000;
+			;;
+			if not (AsmCode.Fits: number f.width true)
+				if f.width is 1
+					call AsmReport.Error: f.line 'short jump is out of range';
+				;;
+				else
+					call AsmReport.Error: f.line 'that\'s too far away';
+				;;
+				return;
+			;;
+		;;
+		if AsmValues.place < 0
+			call AsmReport.Error: f.line 'a flat file can\'t use a label that\'s outside it (extern)';
+			return;
+		;;
+		call AsmCode.Put: AsmCode.sections:(f.section).image + spot f.width number;
+	[end]
+}

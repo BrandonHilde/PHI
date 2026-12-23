@@ -1,0 +1,128 @@
+# The assembler: text in, bytes or messages out. It opens no files and prints nothing.
+#
+#   use asm.asm;
+#   call Asm.Clear;
+#   call Asm.Define: 'SECTORS' '5';                    # as -d SECTORS=5
+#   if (Asm.Assemble: text length 'boot.asm' Asm.FLAT)
+#       ... AsmCode.image                              # the bytes
+#   ;;
+#   else
+#       ... AsmReport.text[]                           # what's wrong, a line each
+#   ;;
+#
+# The text has to have a zero after its last byte. One assembly at a time: everything's in classes.
+
+use asm.report;
+use asm.lex;
+use asm.words;
+use asm.values;
+use asm.macros;
+use asm.lines;
+use asm.code;
+use asm.x86;
+use asm.float;
+use asm.flat;
+use asm.elf;
+use asm.listing;
+use asm.map;
+
+struct.AsmGiven
+{
+	new str name;
+	new str value;
+}
+
+phi.Asm:Library
+{
+	str VERSION: '0.1';
+
+	const int FLAT: 0;
+	const int ELF32: 1;
+	const int ELF64: 2;
+
+	new AsmGiven given[];
+	int readings: 0;                 # how many times the text was read: see AsmValues.late_names
+
+	[Clear]
+		given.len is 0;
+	[end]
+
+	[Define: str name; str value;]
+		given++;
+		given:(given.len - 1).name is name;
+		given:(given.len - 1).value is value;
+	[end]
+
+	[Assemble: ptr<u8> text: 0; int length: 0; ptr<u8> name: 0; int format: 0;]
+		call AsmLex.Start;
+		call AsmWords.Start;
+		readings is 0;
+		while true
+			call AsmReport.Clear: name;
+			call AsmValues.Start: readings > 0;
+			call AsmCode.Start;
+			call AsmX86.Start;
+			if format is ELF32
+				AsmX86.mode is 32;
+			;;
+			if format is ELF64
+				AsmX86.mode is 64;
+			;;
+			call AsmLines.Start;
+			call AsmMacros.Start;
+			AsmLines.flat is (format is FLAT);
+			call AsmListing.Start;
+			while int i: 0; i < given.len; i++;
+				call AsmMacros.Given: given:i.name given:i.name.len given:i.value given:i.value.len;
+			;;
+			int late: AsmValues.late_names.len;
+			readings++;
+			call AsmMacros.Read: text length;
+			while (AsmMacros.Next)
+				if AsmListing.wanted
+					call AsmListing.Before: AsmMacros.inputs.len - 1;
+					call AsmLines.One;
+					call AsmListing.After;
+					continue;
+				;;
+				call AsmLines.One;
+			;;
+			if AsmValues.late_names.len is late or readings > 10 break;
+		;;
+		if format is FLAT
+			call AsmFlat.Names;
+		;;
+		call Undefined;
+		if AsmReport.errors > 0 return false;
+		call AsmCode.Settle;
+		if AsmReport.errors > 0 return false;
+		if format is FLAT
+			call AsmFlat.Place;
+		;;
+		else
+			call AsmElf.Place;
+		;;
+		call AsmCode.Compose;
+		if AsmListing.wanted
+			call AsmListing.Write: text length;
+		;;
+		if format is FLAT
+			call AsmFlat.Write;
+		;;
+		else
+			call AsmElf.Write: name format is ELF64;
+		;;
+	[end: AsmReport.errors is 0]
+
+	# names that were used and are nowhere
+	[Undefined]
+		while int s: 1; s < AsmValues.symbols.len; s++;
+			ptr<AsmSymbol> n: addr AsmValues.symbols:s;
+			if n.kind is AsmValues.UNKNOWN and n.used
+				str word: '';
+				call AsmValues.NameOf: s word;
+				call AsmReport.Error: n.line ('symbol \'' word '\' isn\'t defined');
+			;;
+		;;
+	[end]
+}

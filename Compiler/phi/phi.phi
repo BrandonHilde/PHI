@@ -12,6 +12,7 @@ use command.comparing;
 use command.formatting;
 use fuzz.fuzzing;
 use command.helper;
+use command.images;
 use command.loading;
 use command.options;
 use command.say;
@@ -22,6 +23,8 @@ use command.tools;
 use command.usage;
 use command.vendoring;
 use data.numbers;
+use disk.kept;
+use disk.space;
 use user.environment;
 use user.files;
 use user.paths;
@@ -456,6 +459,62 @@ phi.Phi:Program
 		;;
 	[end: 'tests']
 
+	# phi build and phi run, for every system but macOS
+	[Made: BuildWanted wanted; bln runs: false; bln keeps: false;]
+		new Built built;
+		call Images.Build: wanted built;
+		call built.Show;
+		if not (built.Good)
+			exit 1;
+		;;
+		if wanted.checks return;
+		if wanted.host is not Host.PHI_OS
+			if runs call Say.Fail: 'this phi, the one written in PHI, doesn\'t run programs of other systems yet';
+			log 'built the ' (Hosts.Name: wanted.host) ' program ' (Building.Short: built.executable) '\n';
+			return;
+		;;
+		if built.is_program
+			log 'built the program ' (Building.Short: built.program) ' (programs run inside a kernel: put the .phi file in a kernel\'s rootfs folder, or build it with --target linux or windows)\n';
+			if runs
+				call Say.Error: 'a user program can\'t boot by itself; run a kernel whose rootfs has it, or run it here with --target linux or windows';
+				exit 1;
+			;;
+			return;
+		;;
+		log 'built ' (Building.Short: built.image) '\n';
+		# (build --keep-disk makes or brings up to date the kept disk too, for whoever starts QEMU themselves)
+		if keeps
+			new KeptDisk disk;
+			bln new_: false;
+			str kept: '';
+			bln good: (Images.Keep: built.image disk addr new_ kept);
+			if not good
+				while each one in disk.errors
+					call Say.Error: one;
+				;;
+				exit 1;
+			;;
+			kept is (Building.Short: kept);
+			if new_
+				log 'made a disk that keeps its files between runs: ' kept '\n';
+			;;
+			elif runs
+				log 'booting the kept disk ' kept ' with the new kernel (delete it to start again)\n';
+			;;
+			else
+				log 'the kept disk ' kept ' has the new kernel (delete it to start again)\n';
+			;;
+			if disk.refreshed.len > 0
+				log 'updated programs on it:';
+				while each one in disk.refreshed
+					log ' ' one;
+				;;
+				log '\n';
+			;;
+		;;
+		if runs call Say.Fail: 'this phi, the one written in PHI, doesn\'t start QEMU yet';
+	[end]
+
 	# phi build and phi run
 	[Build: bln runs: false;]
 		str out_: '';
@@ -517,16 +576,28 @@ phi.Phi:Program
 			log 'built the library ' (Building.Short: its.executable) ' for macOS (Apple Silicon)\n';
 			return;
 		;;
-		if host is not Host.MACOS
-			if not (Files.IsFile: file)
-				call Say.Error: ('File not found: ' file);
-				exit 1;
-			;;
-			call Say.Fail: 'this phi, the one written in PHI, builds macOS programs and libraries so far (--target macos)';
+		if library
+			call Say.Fail: 'this phi, the one written in PHI, builds libraries for macOS so far (--target macos)';
 		;;
 
 		if not has_out
 			out_ is (Paths.Join: (Paths.Join: (Building.Home: file) 'build') (Paths.Stem: file));
+		;;
+		if host is not Host.MACOS
+			new BuildWanted wanted;
+			wanted.file is file;
+			wanted.out_ is out_;
+			wanted.added is (added.Text);
+			wanted.host is host;
+			wanted.debugs is debugs;
+			wanted.v2 is newer;
+			wanted.checks is dry;
+			wanted.megabytes is Fat.USUAL;
+			if disk > 0
+				wanted.megabytes is disk;
+			;;
+			call Made: wanted runs keeps;
+			return;
 		;;
 		new Built built;
 		call Building.Mac: file out_ (added.Text) debugs app dry built;

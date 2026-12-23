@@ -664,7 +664,7 @@ phi.ArmBuild:Library
 			int to: close;
 			call A64.Trimmed: text addr from addr to;
 			Word name: (Words.OfBytes: (text + from) (to - from));
-			if not (AsmName: name)
+			if not (ArmName: name)
 				failed is true;
 				str quoted: ('{' (Words.Text: name) '}');
 				call bag.Error: raw.file k (close + 1) ('arm.' (Words.Text: raw.name) ' uses ' quoted ', but there is no class variable or constant named \'' (Words.Text: name) '\'');
@@ -685,7 +685,7 @@ phi.ArmBuild:Library
 
 	# {name} in an arm. block: a class variable's label (a field's: label + offset), or a constant's value; false when it's
 	# neither
-	[AsmName: Word name: Word.NONE; : bln]
+	[ArmName: Word name: Word.NONE; : bln]
 		new Pieces parts;
 		call parts.Split: (Words.Text: name) '.';
 		ref Symbol symbol;

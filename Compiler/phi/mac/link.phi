@@ -130,7 +130,7 @@ phi.MacLink:Library
 	u64 private_: 0;                # the word the system's stub helper keeps its own in
 
 	[Begin]
-		call AsmNames.Start;
+		call ArmNames.Start;
 		parts.len is 0;
 		pieces.len is 0;
 		sections.len is 0;
@@ -188,7 +188,7 @@ phi.MacLink:Library
 	[end]
 
 	[NameOf: ptr<u8> text: 0; int length: 0; : int]
-		int which: (AsmNames.Of: text length);
+		int which: (ArmNames.Of: text length);
 		while names.len <= which
 			LinkName one;
 			one.symbol is -1;
@@ -200,8 +200,8 @@ phi.MacLink:Library
 
 	[TextOf: int name: 0; : str]
 		str text: '';
-		while int i: 0; i < AsmNames.all:name.size; i++;
-			text++ AsmNames.all:name.text:i as chr;
+		while int i: 0; i < ArmNames.all:name.size; i++;
+			text++ ArmNames.all:name.text:i as chr;
 		;;
 	[end: text]
 
@@ -349,8 +349,8 @@ phi.MacLink:Library
 				;;
 			;;
 			else
-				# (no other file can say it, so it's not looked up: AsmNames only keeps where its text is)
-				one.name is (AsmNames.Alone: name size_);
+				# (no other file can say it, so it's not looked up: ArmNames only keeps where its text is)
+				one.name is (ArmNames.Alone: name size_);
 				while names.len <= one.name
 					LinkName other;
 					other.symbol is -1;
@@ -1199,7 +1199,7 @@ phi.MacLink:Library
 	[end]
 
 	[AddName: Buffer to; int name: 0;]
-		call to.AddBytes: AsmNames.all:name.text AsmNames.all:name.size;
+		call to.AddBytes: ArmNames.all:name.text ArmNames.all:name.size;
 		call to.AddByte: 0;
 	[end]
 
@@ -1212,7 +1212,7 @@ phi.MacLink:Library
 	# how long outside routine i's part of the lazy bindings is
 	[LazySize: int i: 0; : u32]
 		int name: called:i;
-		int size_: 1 + (UlebSize: (sections:lazy.address - (SegmentStart: lazy)) + i as u64 * 8) + 1 + 1 + AsmNames.all:name.size + 1 + 2;
+		int size_: 1 + (UlebSize: (sections:lazy.address - (SegmentStart: lazy)) + i as u64 * 8) + 1 + 1 + ArmNames.all:name.size + 1 + 2;
 		if names:name.library > 15
 			size_++ (UlebSize: names:name.library as u64);
 		;;
@@ -1511,7 +1511,7 @@ phi.MacLink:Library
 			int stop: (Alike: order i 0);
 			int shared: (Shared: order i stop 0);
 			int at_: (Branch: order i stop shared);
-			call first.AddBytes: AsmNames.all:(order:i).text shared;
+			call first.AddBytes: ArmNames.all:(order:i).text shared;
 			call first.AddByte: 0;
 			call Uleb: first at_ as u64;
 			i is stop;
@@ -1528,11 +1528,11 @@ phi.MacLink:Library
 		if end_ < 0
 			end_ is order.len;
 		;;
-		u8 c: AsmNames.all:(order:i).text:from;
+		u8 c: ArmNames.all:(order:i).text:from;
 		int stop: i + 1;
 		while stop < end_
-			if AsmNames.all:(order:stop).size <= from return stop;
-			if AsmNames.all:(order:stop).text:from is not c return stop;
+			if ArmNames.all:(order:stop).size <= from return stop;
+			if ArmNames.all:(order:stop).text:from is not c return stop;
 			stop++;
 		;;
 	[end: stop]
@@ -1543,8 +1543,8 @@ phi.MacLink:Library
 		int one: order:i;
 		int two: order:(stop - 1);
 		int n: from;
-		while n < AsmNames.all:one.size and n < AsmNames.all:two.size
-			if AsmNames.all:one.text:n is not AsmNames.all:two.text:n break;
+		while n < ArmNames.all:one.size and n < ArmNames.all:two.size
+			if ArmNames.all:one.text:n is not ArmNames.all:two.text:n break;
 			n++;
 		;;
 	[end: n - from]
@@ -1553,7 +1553,7 @@ phi.MacLink:Library
 	[Branch: int order[]; int i: 0; int stop: 0; int depth: 0; : int]
 		int first: i;
 		int own: -1;
-		if AsmNames.all:(order:i).size is depth
+		if ArmNames.all:(order:i).size is depth
 			own is order:i;
 			first++;
 		;;
@@ -1586,7 +1586,7 @@ phi.MacLink:Library
 		;;
 		call exports.AddByte: places.len as u8;
 		while int w: 0; w < places.len; w++;
-			call exports.AddBytes: (AsmNames.all:(order:(starts_:w)).text + depth) lengths:w;
+			call exports.AddBytes: (ArmNames.all:(order:(starts_:w)).text + depth) lengths:w;
 			call exports.AddByte: 0;
 			call Uleb: exports places:w as u64;
 		;;
@@ -1611,8 +1611,8 @@ phi.MacLink:Library
 				continue;
 			;;
 			u8 c: 0;
-			if AsmNames.all:name.size > 0
-				c is AsmNames.all:name.text:0;
+			if ArmNames.all:name.size > 0
+				c is ArmNames.all:name.text:0;
 			;;
 			# (l and L: the assembler's own)
 			if c is 'l' or c is 'L' continue;
@@ -1639,7 +1639,7 @@ phi.MacLink:Library
 			int j: i;
 			while j > 0
 				if keys:(j - 1).key is not keys:j.key break;
-				if not (AsmNames.Before: symbols:(keys:(j - 1).which).name symbols:(keys:j.which).name) break;
+				if not (ArmNames.Before: symbols:(keys:(j - 1).which).name symbols:(keys:j.which).name) break;
 				int which: keys:j.which;
 				keys:j.which is keys:(j - 1).which;
 				keys:(j - 1).which is which;
@@ -1648,7 +1648,7 @@ phi.MacLink:Library
 		;;
 		while each one in keys
 			locals++ one.which;
-			names_size++ AsmNames.all:(symbols:(one.which).name).size + 1;
+			names_size++ ArmNames.all:(symbols:(one.which).name).size + 1;
 		;;
 		LinkSymbol start;
 		start.name is (NameOf: '__mh_execute_header' 19);
@@ -1662,7 +1662,7 @@ phi.MacLink:Library
 		while each k in given
 			order++ symbols:k.name;
 			names:(symbols:k.name).symbol is k;
-			names_size++ AsmNames.all:(symbols:k.name).size + 1;
+			names_size++ ArmNames.all:(symbols:k.name).size + 1;
 		;;
 		call ByName: order;
 		while int i: 0; i < order.len; i++;
@@ -1673,7 +1673,7 @@ phi.MacLink:Library
 			if names:n.symbol >= 0 continue;
 			names:n.number is number;
 			number++;
-			names_size++ AsmNames.all:n.size + 1;
+			names_size++ ArmNames.all:n.size + 1;
 		;;
 	[end]
 
@@ -1893,11 +1893,11 @@ phi.MacLink:Library
 		# (their text: those others may use, those it wants, its own)
 		int own: text_at;
 		while each s in given
-			own++ AsmNames.all:(symbols:s.name).size + 1;
+			own++ ArmNames.all:(symbols:s.name).size + 1;
 		;;
 		while each n in wanted
 			if names:n.symbol < 0
-				own++ AsmNames.all:n.size + 1;
+				own++ ArmNames.all:n.size + 1;
 			;;
 		;;
 		int others: text_at;
@@ -1938,8 +1938,8 @@ phi.MacLink:Library
 	int text_at: 0;
 
 	[Text_: int name: 0;]
-		call Mem.Copy: (bytes + text_at) AsmNames.all:name.text AsmNames.all:name.size as u32;
-		text_at is text_at + AsmNames.all:name.size + 1;
+		call Mem.Copy: (bytes + text_at) ArmNames.all:name.text ArmNames.all:name.size as u32;
+		text_at is text_at + ArmNames.all:name.size + 1;
 	[end]
 
 	[Where: int offset: 0; int length: 0;]
@@ -2097,7 +2097,7 @@ phi.MacLink:Library
 				int one: list:i;
 				int j: i;
 				while j >= gap
-					if not (AsmNames.Before: one list:(j - gap)) break;
+					if not (ArmNames.Before: one list:(j - gap)) break;
 					list:j is list:(j - gap);
 					j is j - gap;
 				;;
