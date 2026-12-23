@@ -1,0 +1,1283 @@
+# Arrays that grow or fill, copied, compared and added to, in the intermediate form
+# (Compiler/Phi.Compiler/CodeGen/Ir/IrBuilder.Arrays.cs).
+use ir.ir;
+use ir.put;
+use ir.form;
+use ir.values;
+use ir.places;
+use ir.objects;
+use ir.text;
+use ir.vecs;
+use ir.calls;
+use syntax.tree;
+use semantics.binder;
+use semantics.convert;
+use semantics.types;
+use semantics.symbols;
+
+phi.FormArrays:Library
+{
+	# ---------------------------------------------------------------- which arrays
+
+	# An array a struct keeps without a size: its field is where its elements are, how many and the room there is
+	# (Binder.IsFieldView).
+	[FieldView: ref Expr e; : bln]
+		if not ((Binder.TypeOf: e).open) return false;
+		if e is MemberExpr m return m.call_ is empty;
+		if e is NameExpr n
+			if n.symbol is empty return false;
+			when n.symbol
+				is FieldPathSymbol f
+					return true;
+				;;
+				is PathSymbol p
+					return true;
+				;;
+				is SelfFieldSymbol s
+					return true;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+
+	# an array that grows kept by name: a class's, or the method's own (of numbers or structs, in its frame)
+	[GrowingView: ref VariableSymbol g; : bln]
+		if not g.growing_array return false;
+		if Form.facts:(Form.FactsOf: g).local_view is not Word.NONE return true;
+	[end: not (Form.Ours: g) and (Form.AnyGlobal: g)]
+
+	# where its view is (its elements' address, how many, its room)
+	[ViewHome: ref VariableSymbol g; : Word]
+		Word home: Form.facts:(Form.FactsOf: g).local_view;
+		if home is Word.NONE return g.label;
+	[end: home]
+
+	# is e one of those, by its name?
+	[NamesView: ref Expr e; : bln]
+		ref VariableSymbol v;
+		if not (Form.IsVariable: e v) return false;
+	[end: (GrowingView: v)]
+
+	# an array that's added to where it's kept: a struct's field, or one that grows by name
+	[Grows: ref Expr e; : bln]
+		if not ((Binder.TypeOf: e).open) return false;
+		if (FieldView: e) and (FormPlaces.CanAddress: e) return true;
+	[end: (NamesView: e)]
+
+	# The method's own arrays that grow: each one's view in its frame (empty to start; its elements freed at its end
+	# and by a throw going past).
+	[LocalView: ref VariableSymbol v; : bln]
+		if not v.growing_array or not v.is_local return false;
+		if (v.type.IsTextTable) return true;
+		if v.type.kind is TypeKind.STR return false;
+		ptr<PhiType> element: (Types.Element: v.type);
+		if (element.IsObject) return element.struct_ exists;
+	[end: (Form.Supported: element) and (Form.IsPower: (element.ElementSize)) or (Form.InPlaceStruct: element)]
+
+	# a method's own array that grows whose elements have something to give back: objects, or texts
+	[OwnsElements: ref VariableSymbol v; : bln]
+		if (v.type.IsTextTable) return true;
+	[end: ((Types.Element: v.type).IsObject)]
+
+	# its objects or texts given back, then its elements' room (what the generator's EmitGrowingArrayFree does)
+	[FreeView: ref VariableSymbol v;]
+		ref Expr list;
+		call FormValues.NameOf: v list;
+		VReg zero: (Put.Address);
+		call Put.Const: zero 0;
+		if (v.type.IsTextTable)
+			call FreeTextsFrom: list zero;
+		;;
+		elif ((Types.Element: v.type).IsObject)
+			call FreeFrom: list zero;
+		;;
+		call Put.FreeText: (ViewHome: v);
+	[end]
+
+	# an array parameter (int list[]) of numbers, structs or objects: a view the caller pushes
+	[ArrayParameter: ref VariableSymbol p; : bln]
+		if not p.type.open return false;
+		if (p.type.IsTextTable) return true;
+	[end: p.type.kind is not TypeKind.STR and (Form.Reachable: (Types.Element: p.type))]
+
+	# an array this form adds to and cuts short: of numbers, an [atmost N] one or one that grows
+	[Resizable: ref Expr array; : bln]
+		ptr<PhiType> of: (Binder.TypeOf: array);
+		ptr<PhiType> e: (Types.Element: of);
+		if not (Form.Supported: e) or (e.IsObject) or (e.IsString) or not (Form.IsPower: (e.ElementSize)) return false;
+	[end: (Fills: array of) or (Grows: array)]
+
+	[Fills: ref Expr array; ptr<PhiType> of: 0; : bln]
+	[end: of.filled and not of.open and (FormPlaces.CanAddress: array)]
+
+	[Addable: ref Expr array; : bln]
+		ptr<PhiType> of: (Binder.TypeOf: array);
+		ptr<PhiType> e: (Types.Element: of);
+		bln kept: (Form.InPlaceStruct: e);
+		if not kept and (e.IsObject)
+			kept is (e.struct_ exists);
+		;;
+		if not kept return (Resizable: array);
+	[end: (Fills: array of) or (Grows: array)]
+
+	# a str array without a most that grows (a struct's, or a class's): texts added to its end
+	[TextsAddable: ref Expr array; : bln]
+	[end: ((Binder.TypeOf: array).IsTextTable) and (Grows: array)]
+
+	# ---------------------------------------------------------------- where the elements are
+
+	# where an array that grows keeps its elements' address, count and room
+	[ViewOf: ref Expr array; : VReg]
+		ref VariableSymbol v;
+		if (Form.IsVariable: array v)
+			if (GrowingView: v) return (Put.AddressOf: (ViewHome: v));
+		;;
+	[end: (FormPlaces.AddressOf: array)]
+
+	# where an array's first element is: in place, or where one that grows keeps them
+	[CanElements: ref Expr array; : bln]
+		if not ((Binder.TypeOf: array).open) return (FormPlaces.CanAddress: array);
+		if (Grows: array) return true;
+		# (for ARM: an array parameter's view too, its elements' address first, as a field's)
+		ref VariableSymbol v;
+		if not Form.on_arm or not (Form.IsVariable: array v) return false;
+	[end: Form.facts:(Form.FactsOf: v).param_view is not Word.NONE]
+
+	[ElementsOf: ref Expr array; : VReg]
+		ptr<PhiType> of: (Binder.TypeOf: array);
+		if not of.open return (FormPlaces.AddressOf: array);
+	[end: (Put.LoadAt: (ViewOf: array) 0 (Types.PointerTo: (Types.Element: of)))]
+
+	# where element k is
+	[SlotAt: VReg elements; VReg k; int size: 0; : VReg]
+	[end: (FormPlaces.Offset: elements (Ir.Of: k) size (Put.Address))]
+
+	# what element k of an array holds: an object's address, or a text's
+	[Held: ref Expr array; VReg k; int size: 0; ptr<PhiType> t: 0; : VReg]
+	[end: (Put.LoadAt: (SlotAt: (ElementsOf: array) k size) 0 t)]
+
+	# how many an array has, and the same made as wide as an address
+	[CountOf: ref Expr array; : VReg]
+	[end: (FormValues.InReg: (FormPlaces.ArrayCount: array) false)]
+
+	[Wide: VReg count; : VReg]
+		VReg wide: (Put.Address);
+		call Put.Extend: wide count;
+	[end: wide]
+
+	# a count put where an array keeps it
+	[StoreCount: VReg place; int at_: 0; VReg count;]
+		call Put.StoreOffset: place at_ (Ir.Of: count) MemKind.D32;
+	[end]
+
+	# one more than a count, in a value of its own
+	[OneMore: VReg count; : VReg]
+		VReg more: (Put.Number);
+		call Put.Add: more count 1;
+	[end: more]
+
+	# The same number of elements: no more (wide below have + 1) and no fewer.
+	[AsMany: VReg have; VReg wide; int at_: 0;]
+		VReg have_more: (Put.Address);
+		VReg count_more: (Put.Address);
+		call Put.Add: have_more have 1;
+		call Put.Add: count_more wide 1;
+		call Put.CheckValue: wide have_more at_;
+		call Put.CheckValue: have count_more at_;
+	[end]
+
+	[AsManyAs: int length: 0; VReg wide; int at_: 0;]
+		VReg have: (Put.Address);
+		call Put.Const: have length;
+		call AsMany: have wide at_;
+	[end]
+
+	# round again for the next one
+	[Next: VReg k; ref Block test;]
+		call Put.Add: k k 1;
+		call Put.Jump: test;
+	[end]
+
+	# ---------------------------------------------------------------- has
+
+	# list has x: 1 when an element is x, compared as the generator's EmitHas does: x worked out first, then each
+	# element in turn while the index is under how many it has now (numbers in 32 bits, each widened by its own
+	# sign, or all 64 of an 8-byte one; texts as is does; objects and structs by their struct's equal); text has x
+	# or a character, by the library.
+	[Has: HasExpr has_; : VReg]
+		HasKind kind: has_.kind;
+		if kind is HasKind.TEXT or kind is HasKind.CHARACTER
+			ref HasTextI one: new HasTextI;
+			one.character is kind is HasKind.CHARACTER;
+			if one.character
+				one.value is (Ir.Of: (FormValues.InReg: (FormValues.Value: has_.value) false));
+			;;
+			else
+				one.value is (Ir.Of: (FormText.Value: has_.value));
+			;;
+			one.text is (FormText.Value: has_.collection);
+			one.dst is (Put.Number);
+			call Form.Emit: one;
+			return one.dst;
+		;;
+		ref Expr list: has_.collection;
+		ptr<PhiType> element: (Types.Element: (Binder.TypeOf: list));
+		int size: (element.ElementSize);
+		bln numbers: kind is HasKind.NUMBERS;
+		bln is_float: (element.IsFloat);
+		if numbers and is_float and not Form.on_arm call Form.Refuse: 'has on floats';
+		bln floats: numbers and is_float;
+		if not (FormPlaces.CanCount: list) or not (CanElements: list) call Form.Refuse: ('has on ' (FormValues.Unknown: list));
+		VReg value;
+		if kind is HasKind.TEXTS
+			value is (FormText.Value: has_.value);
+		;;
+		elif not numbers
+			value is (FormObjects.Address: has_.value);
+		;;
+		elif floats
+			# (as an f64: exact for every kind)
+			value is (Ir.Reg: (FormValues.Convert: (FormValues.Value: has_.value) (Form.Real: has_.value) Types.f64_));
+		;;
+		elif size is 8
+			value is (FormValues.InReg: (FormValues.Into: has_.value Types.i64_) true);
+		;;
+		else
+			value is (FormValues.InReg: (FormValues.Into: has_.value Types.int_) false);
+		;;
+		VReg d: (Put.Number);
+		call Put.Const: d 0;
+		VReg i: (Put.Address);
+		call Put.Const: i 0;
+		ref Block test;
+		ref Block body;
+		ref Block next;
+		ref Block yes;
+		ref Block done;
+		call Put.Block: test;
+		call Put.Block: body;
+		call Put.Block: next;
+		call Put.Block: yes;
+		call Put.Block: done;
+		call Form.StartBlock: test;
+		VReg wide_count: (Wide: (CountOf: list));
+		call Put.Branch: Cond.LT_U i (Ir.Of: wide_count) body done;
+		call Form.Enter: body;
+		VReg at_: (SlotAt: (ElementsOf: list) i size);
+		if floats
+			VReg e: (Put.Float);
+			call Put.LoadOffset: e at_ 0 (Form.KindOf: element);
+			call Put.BranchFloat: Cond.EQ e value yes next;
+		;;
+		elif numbers
+			MemKind how: MemKind.D32;
+			bln signed: (element.IsSigned);
+			when size
+				is 1
+					how is MemKind.U8;
+					if signed
+						how is MemKind.S8;
+					;;
+				;;
+				is 2
+					how is MemKind.U16;
+					if signed
+						how is MemKind.S16;
+					;;
+				;;
+				is 8
+					how is MemKind.Q64;
+				;;
+				else
+				;;
+			;;
+			VReg e: (Put.Number: size is 8);
+			call Put.LoadOffset: e at_ 0 how;
+			call Put.Branch: Cond.EQ e (Ir.Of: value) yes next;
+		;;
+		elif kind is HasKind.TEXTS
+			VReg text: at_;
+			if not (element.IsInlineText)
+				VReg slot: (Put.LoadAt: at_ 0 (Types.PointerTo: Types.u8_));
+				text is (Put.Address);
+				call Put.Text: TextOp.OR_EMPTY text slot VReg.NONE;
+			;;
+			VReg same: (Put.Number);
+			call Put.Text: TextOp.EQUAL same text value;
+			call Put.BranchZero: Cond.EQ same yes next;
+		;;
+		else
+			VReg object: at_;
+			if kind is HasKind.OBJECTS
+				object is (Put.LoadAt: at_ 0 element);
+			;;
+			VReg same: (Put.Number);
+			call Put.Object: 'equal' element.struct_ object value same;
+			call Put.BranchZero: Cond.NE same yes next;
+		;;
+		call Form.Enter: next;
+		call Next: i test;
+		call Form.Enter: yes;
+		call Put.Const: d 1;
+		call Put.Jump: done;
+		call Form.Enter: done;
+	[end: d]
+
+	# ---------------------------------------------------------------- one array copied into another
+
+	# b is a; for arrays: of numbers or structs that own nothing, its bytes; of objects (one not inside the other),
+	# each element set from the source's. The target fits the source's count first: one that grows grows to it
+	# (letting go of objects past it), an atmost one takes it (more than it holds an index error), any other must
+	# have that many (the generator's).
+	[Assign: ArrayAssignStmt copy;]
+		ref Expr target: copy.target;
+		ref Expr source: copy.source;
+		ptr<PhiType> t: (Binder.TypeOf: target);
+		ptr<PhiType> from: (Binder.TypeOf: source);
+		ptr<PhiType> element: (Types.Element: t);
+		int at_: copy.head.start;
+		call Form.Mark: at_;
+		ref VariableSymbol its;
+		ref VariableSymbol other;
+		bln named: (Form.IsVariable: target its);
+		if named and (Form.IsVariable: source other)
+			if its is other return;
+		;;
+		if copy.overlaps
+			call CopyOverlapping: copy;
+			return;
+		;;
+		if (t.IsTextTable)
+			call AssignTexts: copy;
+			return;
+		;;
+		bln objects: (element.IsObject);
+		if t.kind is TypeKind.STR call Form.Refuse: 'an array of texts in place copied';
+		bln taken: false;
+		if objects
+			taken is (element.struct_ exists);
+		;;
+		elif (Form.Reachable: element)
+			taken is true;
+			if (Form.InPlaceStruct: element)
+				taken is not (element.struct_.OwnsObjects);
+			;;
+		;;
+		if not taken call Form.Refuse: ('an array of ' (Types.Show: element) ' copied');
+		if not (FormPlaces.CanCount: source) or not (CanElements: source) or not (CanElements: target) call Form.Refuse: ((FormValues.Unknown: target) ' given ' (FormValues.Unknown: source));
+		bln grows: (Grows: target);
+		if not grows and t.open
+			bln view: false;
+			if named
+				view is Form.facts:(Form.FactsOf: its).param_view is not Word.NONE;
+			;;
+			if not view call Form.Refuse: ((FormValues.Unknown: target) ' given an array');
+		;;
+		int size: (element.ElementSize);
+		VReg count: (CountOf: source);
+		VReg wide: (Wide: count);
+		if grows
+			call Put.ObjectLine: at_;
+			call Put.ArrayGrow: (ViewOf: target) count size false;
+			if objects
+				call FreeFrom: target count;
+			;;
+			call StoreCount: (ViewOf: target) Form.view_count count;
+		;;
+		elif t.filled and not t.open
+			call Put.Check: wide t.length + 1 at_;
+			if objects
+				call FreeFrom: target count;
+			;;
+			call StoreCount: (FormPlaces.AddressOf: target) (t.CountOffset) count;
+		;;
+		elif t.open or from.open
+			VReg have: (Put.Address);
+			if t.open
+				VReg has_now: (Put.LoadAt: (ViewOf: target) Form.view_count Types.u32_);
+				call Put.Extend: have has_now;
+			;;
+			else
+				call Put.Const: have t.length;
+			;;
+			call AsMany: have wide at_;
+		;;
+		if not objects
+			VReg from_elements: (ElementsOf: source);
+			VReg to_elements: (ElementsOf: target);
+			VReg bytes: (Put.Address);
+			call Put.By: BinOp.MUL bytes wide size;
+			call Put.CopyBytes: to_elements from_elements bytes;
+			return;
+		;;
+		# each one: the target's object set from the source's (or emptied when that's empty)
+		VReg k: (Put.Address);
+		call Put.Const: k 0;
+		ref Block test;
+		ref Block body;
+		ref Block after;
+		call Put.Block: test;
+		call Put.Block: body;
+		call Put.Block: after;
+		call Form.StartBlock: test;
+		call Put.Branch: Cond.LT_U k (Ir.Of: wide) body after;
+		call Form.Enter: body;
+		VReg theirs: (Held: source k size element);
+		VReg slot: (SlotAt: (ElementsOf: target) k size);
+		call Put.Object: 'set' element.struct_ slot theirs VReg.NONE;
+		call Next: k test;
+		call Form.Enter: after;
+	[end]
+
+	# (a struct's str array too, as the generator's GrowingView: the routines copy and free its texts)
+	[GrowsWhole: ref Expr e; : bln]
+		ptr<PhiType> of: (Binder.TypeOf: e);
+		if not of.open return false;
+		if (FieldView: e) and (FormPlaces.CanAddress: e) return true;
+	[end: (NamesView: e) and not (of.IsTextTable)]
+
+	# b is a; when one may be inside the other (tree.kids:0.kids is tree.kids), as the generator: both arrays that
+	# grow, the whole copy made first (phi_array_clone into a view of its own), the target's let go, and the copy's
+	# its view; a target of objects of a size or atmost, a copy of each of the source's objects made first, the last
+	# first, then each slot given its copy and what it had freed.
+	[CopyOverlapping: ArrayAssignStmt copy;]
+		ref Expr target: copy.target;
+		ref Expr source: copy.source;
+		ptr<PhiType> t: (Binder.TypeOf: target);
+		ptr<PhiType> from: (Binder.TypeOf: source);
+		ptr<PhiType> element: (Types.Element: t);
+		int at_: copy.head.start;
+		int word: Form.word;
+		bln grows: (GrowsWhole: target);
+		if grows and (GrowsWhole: source)
+			call Put.ObjectLine: at_;
+			Word made_: (Form.Homes: 2);
+			VReg made_at: (Put.AddressOf: made_);
+			call Put.ArrayRoutine: 'clone' element (ViewOf: source) made_at;
+			call Put.ArrayRoutine: 'free' element (ViewOf: target) VReg.NONE;
+			# (the copy's view is the target's now: where its elements are, how many, its room)
+			if word is 8
+				VReg first: (Put.Address);
+				VReg second: (Put.Address);
+				call Put.Load: first made_ MemKind.Q64;
+				call Put.Load: second (Form.Within: made_ 8) MemKind.Q64;
+				VReg again: (ViewOf: target);
+				call Put.StoreOffset: again 0 (Ir.Of: first) MemKind.Q64;
+				call Put.StoreOffset: again 8 (Ir.Of: second) MemKind.Q64;
+				return;
+			;;
+			while int k: 0; k < 3; k++;
+				VReg part: (Put.Number);
+				call Put.Load: part (Form.Within: made_ 4 * k) MemKind.D32;
+				call Put.StoreOffset: (ViewOf: target) 4 * k (Ir.Of: part) MemKind.D32;
+			;;
+			return;
+		;;
+		# (one that grows grows to fit after the copies are made; otherwise how many there can be is the target's size,
+		# or the source's)
+		int most: t.length;
+		bln fits: (element.IsObject);
+		if fits
+			fits is (element.struct_ exists);
+		;;
+		if grows
+			most is from.length;
+			if from.open
+				fits is false;
+			;;
+		;;
+		elif t.open
+			fits is false;
+		;;
+		if not fits or most < 1 or most > 64 call Form.Refuse: ((FormValues.Unknown: target) ' given ' (FormValues.Unknown: source) ', which may be inside it');
+		if not (FormPlaces.CanCount: source) or not (CanElements: source) or not (CanElements: target) call Form.Refuse: ((FormValues.Unknown: target) ' given ' (FormValues.Unknown: source));
+		call Put.ObjectLine: at_;
+		VReg count: (CountOf: source);
+		VReg wide: (Wide: count);
+		# (only a check: nothing is copied if they don't fit)
+		if not grows and t.filled
+			call Put.Check: wide t.length + 1 at_;
+		;;
+		elif not grows
+			call AsManyAs: t.length wide at_;
+		;;
+		# the copies, the last first, into homes of their own
+		Word copies: (Form.Homes: most);
+		VReg k: (Put.Address);
+		call Put.Copy: k (Ir.Of: wide);
+		ref Block test;
+		ref Block body;
+		ref Block all_made;
+		call Put.Block: test;
+		call Put.Block: body;
+		call Put.Block: all_made;
+		call Form.StartBlock: test;
+		call Put.BranchZero: Cond.NE k body all_made;
+		call Form.Enter: body;
+		call Put.By: BinOp.SUB k k 1;
+		VReg theirs: (Held: source k word element);
+		VReg cloned: (Put.Address);
+		call Put.Object: 'clone' element.struct_ theirs VReg.NONE cloned;
+		VReg buffer: (Put.AddressOf: copies);
+		call Put.StoreIdx: buffer (Ir.Of: k) word (Ir.Of: cloned) Form.ptr_kind;
+		call Put.Jump: test;
+		call Form.Enter: all_made;
+		if grows
+			# it grows to fit, and has that many (letting go of objects past them)
+			call Put.ArrayGrow: (ViewOf: target) count word false;
+			call FreeFrom: target count;
+			call StoreCount: (ViewOf: target) Form.view_count count;
+		;;
+		elif t.filled
+			call FreeFrom: target count;
+			call StoreCount: (FormPlaces.AddressOf: target) (t.CountOffset) count;
+		;;
+		# each slot given its copy, and what it had freed
+		VReg j: (Put.Address);
+		call Put.Const: j 0;
+		ref Block put_;
+		ref Block put_body;
+		ref Block done;
+		call Put.Block: put_;
+		call Put.Block: put_body;
+		call Put.Block: done;
+		call Form.StartBlock: put_;
+		call Put.Branch: Cond.LT_U j (Ir.Of: wide) put_body done;
+		call Form.Enter: put_body;
+		VReg slot: (SlotAt: (ElementsOf: target) j word);
+		VReg had: (Put.LoadAt: slot 0 element);
+		VReg buffer2: (Put.Address);
+		VReg mine: (Put.Address);
+		call Put.Addr: buffer2 copies;
+		call Put.LoadIdx: mine buffer2 (Ir.Of: j) word Form.ptr_kind;
+		call Put.StoreOffset: slot 0 (Ir.Of: mine) Form.ptr_kind;
+		call Put.Free: element.struct_ had;
+		call Next: j put_;
+		call Form.Enter: done;
+	[end]
+
+	# b is a; for str arrays without a size: the target fits the source's count (one that grows gives back the texts
+	# past it, then grows to it; an atmost one takes it; any other must have as many), then each text is put in its
+	# element, growing it (the generator's).
+	[AssignTexts: ArrayAssignStmt copy;]
+		ref Expr target: copy.target;
+		ref Expr source: copy.source;
+		ptr<PhiType> t: (Binder.TypeOf: target);
+		ptr<PhiType> from: (Binder.TypeOf: source);
+		int at_: copy.head.start;
+		int word: Form.word;
+		if not (from.IsTextTable) call Form.Refuse: 'an array of text copied from texts in place';
+		if not (FormPlaces.CanCount: source) or not (CanElements: source) call Form.Refuse: ((FormValues.Unknown: target) ' given ' (FormValues.Unknown: source));
+		bln grows: (Grows: target);
+		ref VariableSymbol table;
+		bln in_table: false;
+		if not t.open and (Form.IsVariable: target table)
+			in_table is table.growing_elements and not (Form.Ours: table) and (Form.SimpleLabel: table.label);
+		;;
+		if not grows and not in_table call Form.Refuse: ((FormValues.Unknown: target) ' given an array of text');
+		VReg count: (CountOf: source);
+		VReg wide: (Wide: count);
+		if grows
+			call Put.ObjectLine: at_;
+			call FreeTextsFrom: target wide;
+			call Put.ArrayGrow: (ViewOf: target) count word true;
+			call StoreCount: (ViewOf: target) Form.view_count count;
+		;;
+		elif t.filled
+			call Put.Check: wide t.length + 1 at_;
+			call StoreCount: (FormPlaces.AddressOf: target) (t.CountOffset) count;
+		;;
+		elif from.open
+			call AsManyAs: t.length wide at_;
+		;;
+		VReg k: (Put.Address);
+		call Put.Const: k 0;
+		ref Block test;
+		ref Block body;
+		ref Block after;
+		call Put.Block: test;
+		call Put.Block: body;
+		call Put.Block: after;
+		call Form.StartBlock: test;
+		call Put.Branch: Cond.LT_U k (Ir.Of: wide) body after;
+		call Form.Enter: body;
+		TextPart text;
+		VReg raw: (Held: source k word (Types.PointerTo: Types.u8_));
+		VReg whole: (Put.Address);
+		call Put.Text: TextOp.OR_EMPTY whole raw VReg.NONE;
+		text.value is (Ir.Of: whole);
+		text.is_text is true;
+		VReg elements;
+		if grows
+			elements is (Put.LoadAt: (ViewOf: target) 0 (Types.PointerTo: Types.u8_));
+		;;
+		else
+			elements is (FormPlaces.AddressOf: target);
+		;;
+		VReg slot: (SlotAt: elements k word);
+		if grows
+			call GrowElement: slot (ViewOf: target) text;
+		;;
+		else
+			call TableStore: slot word * (table.Count) text;
+		;;
+		call Next: k test;
+		call Form.Enter: after;
+	[end]
+
+	# a text put in an element of a view, its room .max slots on
+	[GrowElement: VReg slot; VReg view; TextPart text;]
+		VReg most: (Put.LoadAt: view Form.view_max Types.u32_);
+		Word rooms: (Form.Homes: 1);
+		call Put.Store: rooms (Ir.Of: most) MemKind.D32;
+		ref GrowStoreI stored;
+		call Put.GrowStore: slot text stored;
+		stored.has_room_offset is true;
+		stored.rooms is rooms;
+	[end]
+
+	# a text put in an element of a table, its room so far on
+	[TableStore: VReg slot; int room_offset: 0; TextPart text;]
+		ref GrowStoreI stored;
+		call Put.GrowStore: slot text stored;
+		stored.has_room_offset is true;
+		stored.room_offset is room_offset;
+	[end]
+
+	# ---------------------------------------------------------------- compared
+
+	# a is b for arrays: 1 when they have as many and each element is the same (objects by their equal, texts as is
+	# compares them, anything else its bytes), as the generator's.
+	[Equal: BinaryExpr cmp; : VReg]
+		ref Expr left: cmp.left;
+		ref Expr right: cmp.right;
+		ptr<PhiType> of: (Binder.TypeOf: left);
+		ptr<PhiType> element: (Types.Element: of);
+		int word: Form.word;
+		if not (FormPlaces.CanCount: left) or not (FormPlaces.CanCount: right) or not (CanElements: left) or not (CanElements: right) call Form.Refuse: ((FormValues.Unknown: left) ' compared with ' (FormValues.Unknown: right));
+		bln texts: element.kind is TypeKind.STR;
+		if texts and (not (of.IsTextTable) or not ((Binder.TypeOf: right).IsTextTable)) call Form.Refuse: 'arrays of texts in place compared';
+		VReg d: (Put.Number);
+		call Put.Const: d 0;
+		VReg n: (CountOf: left);
+		VReg m: (CountOf: right);
+		ref Block same;
+		ref Block done;
+		call Put.Block: same;
+		call Put.Block: done;
+		call Form.Reach;
+		call Put.Branch: Cond.EQ n (Ir.Of: m) same done;
+		call Form.Enter: same;
+		VReg count: (Wide: n);
+		if not (element.IsObject) and not texts
+			VReg bytes: (Put.Address);
+			call Put.By: BinOp.MUL bytes count (element.ElementSize);
+			VReg right_at: (ElementsOf: right);
+			VReg left_at: (ElementsOf: left);
+			ref CompareBytesI one: new CompareBytesI;
+			one.dst is d;
+			one.a is left_at;
+			one.b is right_at;
+			one.count is bytes;
+			call Form.Emit: one;
+			call Put.Jump: done;
+			call Form.Enter: done;
+			return d;
+		;;
+		VReg k: (Put.Address);
+		call Put.Const: k 0;
+		ref Block test;
+		ref Block body;
+		ref Block next;
+		ref Block all_same;
+		call Put.Block: test;
+		call Put.Block: body;
+		call Put.Block: next;
+		call Put.Block: all_same;
+		call Form.StartBlock: test;
+		call Put.Branch: Cond.LT_U k (Ir.Of: count) body all_same;
+		call Form.Enter: body;
+		VReg theirs: (Held: right k word (Types.PointerTo: Types.u8_));
+		VReg ours: (Held: left k word (Types.PointerTo: Types.u8_));
+		VReg r: (Put.Number);
+		if (element.IsObject)
+			call Put.Object: 'equal' element.struct_ ours theirs r;
+			call Put.BranchZero: Cond.NE r next done;
+		;;
+		else
+			VReg a: (Put.Address);
+			VReg b: (Put.Address);
+			call Put.Text: TextOp.OR_EMPTY a ours VReg.NONE;
+			call Put.Text: TextOp.OR_EMPTY b theirs VReg.NONE;
+			call Put.Text: TextOp.EQUAL r a b;
+			call Put.BranchZero: Cond.EQ r next done;
+		;;
+		call Form.Enter: next;
+		call Next: k test;
+		call Form.Enter: all_same;
+		call Put.Const: d 1;
+		call Put.Jump: done;
+		call Form.Enter: done;
+	[end: d]
+
+	# ---------------------------------------------------------------- given to a method
+
+	# An array given for an array parameter: in 64-bit code how many it has and the most it holds as one value (the
+	# most above), and its elements' address, as the generator's PushArrayView64; in 32-bit code the most, how many,
+	# and its elements.
+	[Pass: CallI call_; ref Expr array;]
+		if Form.word is 4
+			call Pass32: call_ array;
+			return;
+		;;
+		MemKind kind: Form.ptr_kind;
+		if array is empty
+			call FormCalls.Argument: call_ Opnd.ZERO kind;
+			call FormCalls.Argument: call_ Opnd.ZERO kind;
+			return;
+		;;
+		if array is PointerViewExpr view
+			VReg n: (FormValues.InReg: (FormValues.Into: view.count Types.u32_) false);
+			VReg wide: (Put.Address);
+			VReg high: (Put.Address);
+			VReg both: (Put.Address);
+			call Put.Extend: wide n;
+			call Put.By: BinOp.SHL high wide 32;
+			call Put.Two: BinOp.OR both wide high;
+			call FormCalls.Argument: call_ (Ir.Of: both) kind;
+			call FormCalls.Argument: call_ (Ir.Of: (FormValues.InReg: (FormValues.Value: view.pointer) true)) kind;
+			return;
+		;;
+		ptr<PhiType> of: (Binder.TypeOf: array);
+		if of.open
+			call NeedsView: array;
+			VReg view: (ViewOf: array);
+			call FormCalls.Argument: call_ (Ir.Of: (Put.LoadAt: view Form.view_count Types.u64_)) kind;
+			call FormCalls.Argument: call_ (Ir.Of: (Put.LoadAt: view 0 (Types.PointerTo: (Types.Element: of)))) kind;
+			return;
+		;;
+		i64 length: of.length;
+		if (of.IsTextTable)
+			# a class's str array, or the method's own: its table of where each text is
+			Word table: (TableGiven: array);
+			VReg at_: (Put.Address);
+			VReg full: (Put.Address);
+			call Put.Addr: at_ table;
+			call Put.Const: full length << 32 | length;
+			call FormCalls.Argument: call_ (Ir.Of: full) kind;
+			call FormCalls.Argument: call_ (Ir.Of: at_) kind;
+			return;
+		;;
+		call NeedsPlace: array;
+		VReg count: (CountOf: array);
+		VReg low: (Put.Address);
+		VReg size: (Put.Address);
+		VReg most: (Put.Address);
+		call Put.Extend: low count;
+		call Put.Const: size length << 32;
+		call Put.Two: BinOp.OR most low size;
+		call FormCalls.Argument: call_ (Ir.Of: most) kind;
+		call FormCalls.Argument: call_ (Ir.Of: (FormPlaces.AddressOf: array)) kind;
+	[end]
+
+	[Pass32: CallI call_; ref Expr array;]
+		MemKind kind: MemKind.D32;
+		if array is empty
+			while int k: 0; k < 3; k++;
+				call FormCalls.Argument: call_ Opnd.ZERO kind;
+			;;
+			return;
+		;;
+		if array is PointerViewExpr view
+			VReg n: (FormValues.InReg: (FormValues.Into: view.count Types.u32_) false);
+			call FormCalls.Argument: call_ (Ir.Of: n) kind;
+			call FormCalls.Argument: call_ (Ir.Of: n) kind;
+			call FormCalls.Argument: call_ (Ir.Of: (FormValues.InReg: (FormValues.Value: view.pointer) false)) kind;
+			return;
+		;;
+		ptr<PhiType> of: (Binder.TypeOf: array);
+		if of.open
+			call NeedsView: array;
+			VReg view: (ViewOf: array);
+			call FormCalls.Argument: call_ (Ir.Of: (Put.LoadAt: view Form.view_max Types.u32_)) kind;
+			call FormCalls.Argument: call_ (Ir.Of: (Put.LoadAt: view Form.view_count Types.u32_)) kind;
+			call FormCalls.Argument: call_ (Ir.Of: (Put.LoadAt: view 0 (Types.PointerTo: (Types.Element: of)))) kind;
+			return;
+		;;
+		Opnd most: (Ir.Const: of.length);
+		if (of.IsTextTable)
+			VReg at_: (Put.AddressOf: (TableGiven: array));
+			call FormCalls.Argument: call_ most kind;
+			call FormCalls.Argument: call_ most kind;
+			call FormCalls.Argument: call_ (Ir.Of: at_) kind;
+			return;
+		;;
+		call NeedsPlace: array;
+		Opnd count: (FormPlaces.ArrayCount: array);
+		call FormCalls.Argument: call_ most kind;
+		call FormCalls.Argument: call_ count kind;
+		call FormCalls.Argument: call_ (Ir.Of: (FormPlaces.AddressOf: array)) kind;
+	[end]
+
+	[NeedsView: ref Expr array;]
+		if (Grows: array) return;
+		ref VariableSymbol v;
+		if (Form.IsVariable: array v)
+			if Form.facts:(Form.FactsOf: v).param_view is not Word.NONE return;
+		;;
+		call Form.Refuse: ((FormValues.Unknown: array) ' given as an array');
+	[end]
+
+	[NeedsPlace: ref Expr array;]
+		if (FormPlaces.CanCount: array) and (FormPlaces.CanAddress: array) return;
+		call Form.Refuse: ((FormValues.Unknown: array) ' given as an array');
+	[end]
+
+	# where the table of a str array given by name is
+	[TableGiven: ref Expr array; : Word]
+		ref VariableSymbol v;
+		if (Form.IsVariable: array v)
+			if not v.growing_array
+				if not (Form.Ours: v) and (Form.SimpleLabel: v.label) return v.label;
+				Word mine: Form.facts:(Form.FactsOf: v).local_table;
+				if mine is not Word.NONE return mine;
+			;;
+		;;
+		call Form.Refuse: ((FormValues.Unknown: array) ' given as an array of text');
+	[end: Word.NONE]
+
+	# ---------------------------------------------------------------- added to
+
+	# list++ x; (or list++; for a zero): at its end, with room made (or full an error), as the generator's
+	# EmitAppend. A struct is copied from where it is (from inside the array too, list++ list:0, found again after
+	# the array has moved); an object is cloned (a call's new one is taken), before the array changes, and none
+	# given is a zeroed one.
+	[Add: AppendStmt append;]
+		ref Expr array: append.target;
+		ptr<PhiType> of: (Binder.TypeOf: array);
+		int many: append.values.list.len;
+		if many is 0
+			many is 1;
+		;;
+		int how: 0;             # 0 for anything but texts, 1 a str array that grows, 2 one that fills
+		if (TextsAddable: array)
+			how is 1;
+		;;
+		elif Form.on_arm and ((of.IsTextTable) or ((Types.Element: of).IsInlineText)) and (Fills: array of)
+			how is 2;
+		;;
+		elif not (Addable: array)
+			call Form.Refuse: ('++ on ' (FormValues.Unknown: array));
+		;;
+		call Form.Mark: append.head.start;
+		while int k: 0; k < many; k++;
+			ref Expr value;
+			if k < append.values.list.len
+				value is append.values.list:k;
+			;;
+			when how
+				is 1
+					call AddText: array value append.head.start;
+				;;
+				is 2
+					call AddTextAtMost: array value append.head.start;
+				;;
+				else
+					call AddOne: array value append.head.start;
+				;;
+			;;
+		;;
+	[end]
+
+	# list++ text; on a str array that grows: the value worked out, room made for one more (phi_text_array_grow: a
+	# new element's text is the empty one), then the value put in it, its room .max slots on (or, given none, its
+	# text emptied), as the generator's.
+	[AddText: ref Expr array; ref Expr value; int at_: 0;]
+		int word: Form.word;
+		TextPart part;
+		if value exists
+			call FormText.PartValue: value part;
+		;;
+		call Put.ObjectLine: at_;
+		VReg view: (ViewOf: array);
+		VReg had: (Put.LoadAt: view Form.view_count Types.u32_);
+		call Put.ArrayGrow: view (OneMore: had) word true;
+		VReg now: (Put.LoadAt: view Form.view_count Types.u32_);
+		call StoreCount: view Form.view_count (OneMore: now);
+		VReg elements: (Put.LoadAt: view 0 (Types.PointerTo: Types.u8_));
+		VReg place: (Wide: now);
+		VReg slot: (SlotAt: elements place word);
+		if value is empty
+			call EmptyText: slot;
+			return;
+		;;
+		call GrowElement: slot view part;
+	[end]
+
+	# an element's text made the empty one: its first byte zero
+	[EmptyText: VReg slot;]
+		VReg text: (Put.LoadAt: slot 0 (Types.PointerTo: Types.u8_));
+		call Put.StoreOffset: text 0 Opnd.ZERO MemKind.U8;
+	[end]
+
+	# For ARM: list++ text; on a str array [atmost N]: the value worked out, an index error when it's full, then one
+	# more, the value put in the new element (its room N slots on, or a str with a size, in place), or none given,
+	# its text emptied: the generator's EmitAppend.
+	[AddTextAtMost: ref Expr array; ref Expr value; int at_: 0;]
+		ptr<PhiType> t: (Binder.TypeOf: array);
+		int word: Form.word;
+		TextPart part;
+		if value exists
+			call FormText.PartValue: value part;
+		;;
+		VReg place: (FormPlaces.AddressOf: array);
+		VReg had: (Put.LoadAt: place (t.CountOffset) Types.u32_);
+		VReg index: (Wide: had);
+		call Put.Check: index t.length at_;
+		call StoreCount: place (t.CountOffset) (OneMore: had);
+		if not (t.IsTextTable)
+			# (a str with a size, in place: the text where the element is; too long, an error)
+			ptr<PhiType> element: (Types.Element: t);
+			VReg in_place: (SlotAt: place index (element.ElementSize));
+			if value is empty
+				call Put.StoreOffset: in_place 0 Opnd.ZERO MemKind.U8;
+			;;
+			else
+				call Put.FixedStore: in_place element.room part false false;
+			;;
+			return;
+		;;
+		VReg slot: (SlotAt: place index word);
+		if value is empty
+			call EmptyText: slot;
+			return;
+		;;
+		call TableStore: slot word * t.length part;
+	[end]
+
+	[AddOne: ref Expr array; ref Expr value; int at_: 0;]
+		ptr<PhiType> of: (Binder.TypeOf: array);
+		ptr<PhiType> element: (Types.Element: of);
+		int size: (element.ElementSize);
+		bln grows: not of.filled or of.open;
+		bln objects: (element.IsObject);
+		bln in_place: not objects and (Form.InPlaceStruct: element);
+		# the value first, as the generator works it out
+		Opnd v: Opnd.ZERO;
+		VReg from;              # a struct's address, or the object that goes in
+		if objects
+			call Put.ObjectLine: at_;
+			if value exists
+				if (Converting.IsObjectCall: value)
+					from is (FormValues.InReg: (FormValues.Value: value) (Form.Addr));
+				;;
+				else
+					if not grows
+						# full: stop before anything is copied
+						VReg has_now: (Put.LoadAt: (FormPlaces.AddressOf: array) (of.CountOffset) Types.u32_);
+						call Put.Check: (Wide: has_now) of.length at_;
+					;;
+					VReg original: (FormObjects.Address: value);
+					from is (Put.Address);
+					call Put.Object: 'clone' element.struct_ original VReg.NONE from;
+				;;
+			;;
+		;;
+		elif in_place
+			if value exists
+				from is (FormObjects.Address: value);
+			;;
+		;;
+		else
+			if value exists
+				v is (FormValues.Into: value element);
+			;;
+			elif (element.IsVec)
+				v is (Ir.Of: (FormVecs.Zero));
+			;;
+			elif (Form.IsF: element)
+				v is (Ir.Of: (FormValues.Float: 0.0));
+			;;
+			v is (FormValues.Small: v (Form.Is64: element));
+		;;
+		VReg elements;
+		VReg count;
+		VReg before;            # where the elements were, before room was made
+		if not grows
+			elements is (FormPlaces.AddressOf: array);
+			VReg had: (Put.LoadAt: elements (of.CountOffset) Types.u32_);
+			count is (Wide: had);
+			# full: no room for another (the index error, as the generator's)
+			call Put.Check: count of.length at_;
+			call StoreCount: elements (of.CountOffset) (OneMore: had);
+		;;
+		else
+			# room for one more (its elements moved when there isn't), then at its end
+			call Put.ObjectLine: at_;
+			VReg view: (ViewOf: array);
+			if in_place
+				before is (Put.LoadAt: view 0 (Types.PointerTo: Types.u8_));
+			;;
+			VReg had: (Put.LoadAt: view Form.view_count Types.u32_);
+			call Put.ArrayGrow: view (OneMore: had) size false;
+			VReg now: (Put.LoadAt: view Form.view_count Types.u32_);
+			call StoreCount: view Form.view_count (OneMore: now);
+			elements is (Put.LoadAt: view 0 (Types.PointerTo: element));
+			count is (Wide: now);
+		;;
+		if objects
+			# the slot is empty: the copy (or the call's new object), or a zeroed object
+			if from is not VReg.NONE
+				call Put.StoreIdx: elements (Ir.Of: count) size (Ir.Of: from) Form.ptr_kind;
+			;;
+			else
+				call Put.Object: 'renew' element.struct_ (SlotAt: elements count size) VReg.NONE VReg.NONE;
+			;;
+			return;
+		;;
+		if not in_place
+			call Put.StoreIdx: elements (Ir.Of: count) size v (Form.KindOf: element);
+			return;
+		;;
+		VReg slot: (SlotAt: elements count size);
+		if from is VReg.NONE
+			# none given: every byte of it zero (one dropped earlier may have been here)
+			int k: 0;
+			while Form.word is 8 and k + 8 <= size
+				call Put.StoreOffset: slot k Opnd.ZERO MemKind.Q64;
+				k++ 8;
+			;;
+			while k + 4 <= size
+				call Put.StoreOffset: slot k Opnd.ZERO MemKind.D32;
+				k++ 4;
+			;;
+			while k < size
+				call Put.StoreOffset: slot k Opnd.ZERO MemKind.U8;
+				k++;
+			;;
+			return;
+		;;
+		VReg source: from;
+		if before is not VReg.NONE
+			# one that was among the elements is that far into where they are now
+			VReg moved: (Put.Address);
+			VReg apart: (Put.Address);
+			VReg bytes_before: (Put.Address);
+			call Put.Copy: moved (Ir.Of: from);
+			call Put.Two: BinOp.SUB apart from before;
+			call Put.By: BinOp.MUL bytes_before count size;
+			ref Block inside;
+			ref Block on;
+			call Put.Block: inside;
+			call Put.Block: on;
+			call Form.Reach;
+			call Put.Branch: Cond.LT_U apart (Ir.Of: bytes_before) inside on;
+			call Form.Enter: inside;
+			call Put.Two: BinOp.ADD moved elements apart;
+			call Put.Jump: on;
+			call Form.Enter: on;
+			source is moved;
+		;;
+		VReg bytes: (Put.Address);
+		call Put.Const: bytes size;
+		call Put.CopyBytes: slot source bytes;
+	[end]
+
+	# list++ other; of numbers: room made once for what list has and count more (an atmost list: an index error
+	# unless they fit), then count of other's elements copied to list's end, and list has that many more. Other's
+	# address is taken after the room is made, which may move list's elements (list++ list; too). The generator's
+	# EmitAppendArray.
+	[AddArray: AppendArrayStmt add;]
+		ref Expr target: add.target;
+		ptr<PhiType> of: (Binder.TypeOf: target);
+		ptr<PhiType> element: (Types.Element: of);
+		int at_: add.head.start;
+		bln taken: (Resizable: target);
+		if not taken and (Form.InPlaceStruct: element) and (Addable: target)
+			taken is not (element.struct_.OwnsObjects);
+		;;
+		int size: (element.ElementSize);
+		if not taken or size is not ((Types.Element: (Binder.TypeOf: add.source)).ElementSize) call Form.Refuse: ((FormValues.Unknown: target) ' added to');
+		if not (CanElements: add.source) call Form.Refuse: ((FormValues.Unknown: add.source) ' added');
+		call Form.Mark: at_;
+		VReg count: (FormValues.InReg: (FormValues.Into: add.count Types.u32_) false);
+		bln atmost_: of.filled and not of.open;
+		int count_at: Form.view_count;
+		if atmost_
+			count_at is (of.CountOffset);
+			VReg had: (Put.LoadAt: (FormPlaces.AddressOf: target) count_at Types.u32_);
+			VReg total: (Put.Number);
+			VReg wide: (Put.Address);
+			call Put.Two: BinOp.ADD total had count;
+			call Put.Extend: wide total;
+			call Put.Check: wide of.length + 1 at_;
+		;;
+		else
+			call Put.ObjectLine: at_;
+			VReg view: (ViewOf: target);
+			VReg had: (Put.LoadAt: view count_at Types.u32_);
+			VReg need: (Put.Number);
+			call Put.Two: BinOp.ADD need had count;
+			call Put.ArrayGrow: view need size false;
+		;;
+		# after the elements it has: the source's copied there
+		VReg has_now: (Put.LoadAt: (CounterOf: target atmost_) count_at Types.u32_);
+		VReg from: (ElementsOf: add.source);
+		VReg to: (ElementsOf: target);
+		VReg skip: (Put.Address);
+		VReg bytes: (Put.Address);
+		VReg finish: (Put.Address);
+		call Put.Extend: skip has_now;
+		if size is not 1
+			call Put.By: BinOp.MUL skip skip size;
+		;;
+		call Put.Two: BinOp.ADD finish to skip;
+		call Put.Extend: bytes count;
+		if size is not 1
+			call Put.By: BinOp.MUL bytes bytes size;
+		;;
+		call Put.CopyBytes: finish from bytes;
+		# and it has that many more
+		VReg place: (CounterOf: target atmost_);
+		VReg now: (Put.LoadAt: place count_at Types.u32_);
+		VReg more: (Put.Number);
+		call Put.Two: BinOp.ADD more now count;
+		call StoreCount: place count_at more;
+	[end]
+
+	# what an array's count is so far on from: itself, or its view
+	[CounterOf: ref Expr array; bln atmost_: false; : VReg]
+		if atmost_ return (FormPlaces.AddressOf: array);
+	[end: (ViewOf: array)]
+
+	# ---------------------------------------------------------------- cut short
+
+	# list.len is n; for an array that fills or grows: it keeps its first n (no more than it has: an index error).
+	# For a str array that grows, the texts of the ones dropped are given back (one in the program's data stays),
+	# each slot empty again ('' and its room marked as in data), then the count (the generator's EmitFreeTexts).
+	[SetLength: SetLengthStmt shrink;]
+		ref Expr array: shrink.array;
+		ptr<PhiType> of: (Binder.TypeOf: array);
+		int at_: shrink.head.start;
+		bln texts: (of.IsTextTable);
+		bln taken: false;
+		if texts
+			taken is (TextsAddable: array);
+		;;
+		else
+			taken is (Addable: array);
+		;;
+		if not taken call Form.Refuse: ('the length of ' (FormValues.Unknown: array) ' set');
+		call Form.Mark: at_;
+		bln fills: not texts and of.filled and not of.open;
+		VReg n: (FormValues.InReg: (FormValues.Into: shrink.value Types.u32_) false);
+		VReg place: (CounterOf: array fills);
+		int count_at: Form.view_count;
+		if fills
+			count_at is (of.CountOffset);
+		;;
+		VReg had: (Put.LoadAt: place count_at Types.u32_);
+		# n no more than it has: n below had + 1
+		VReg limit: (Put.Address);
+		VReg wide: (Put.Address);
+		call Put.Extend: limit had;
+		call Put.Add: limit limit 1;
+		call Put.Extend: wide n;
+		call Put.CheckValue: wide limit at_;
+		if texts
+			call FreeTextsFrom: array wide;
+			call StoreCount: (ViewOf: array) Form.view_count n;
+			return;
+		;;
+		call StoreCount: place count_at n;
+		if ((Types.Element: of).IsObject)
+			call FreeFrom: array n;
+		;;
+	[end]
+
+	# where a str array's rooms are: after its slots, as many as its room holds
+	[RoomsOf: VReg view; VReg texts; : VReg]
+		VReg most: (Put.LoadAt: view Form.view_max Types.u32_);
+		VReg wide: (Put.Address);
+		VReg rooms: (Put.Address);
+		call Put.Extend: wide most;
+		call Put.By: BinOp.MUL rooms wide Form.word;
+		call Put.Two: BinOp.ADD rooms rooms texts;
+	[end: rooms]
+
+	# The texts of a str array that grows from element from on given back (one in the program's data stays), each
+	# slot empty again.
+	[FreeTextsFrom: ref Expr array; VReg from;]
+		int word: Form.word;
+		VReg k: (Put.Address);
+		call Put.Copy: k (Ir.Of: from);
+		ref Block test;
+		ref Block body;
+		ref Block free_;
+		ref Block next;
+		ref Block after;
+		call Put.Block: test;
+		call Put.Block: body;
+		call Put.Block: free_;
+		call Put.Block: next;
+		call Put.Block: after;
+		call Form.StartBlock: test;
+		VReg view: (ViewOf: array);
+		VReg count: (Put.LoadAt: view Form.view_count Types.u32_);
+		VReg wide_count: (Wide: count);
+		call Put.Branch: Cond.LT_U k (Ir.Of: wide_count) body after;
+		call Form.Enter: body;
+		VReg view2: (ViewOf: array);
+		VReg texts: (Put.LoadAt: view2 0 (Types.PointerTo: Types.u8_));
+		VReg rooms: (RoomsOf: view2 texts);
+		VReg slot: (SlotAt: texts k word);
+		VReg room: (SlotAt: rooms k word);
+		VReg room_word: (Put.LoadAt: room 0 Types.u32_);
+		call Put.BranchBits: Cond.EQ room_word 0x80000000 free_ next;
+		call Form.Enter: free_;
+		VReg text: (Put.LoadAt: slot 0 (Types.PointerTo: Types.u8_));
+		call Put.FreeTextAt: text;
+		call Put.Jump: next;
+		call Form.Enter: next;
+		# (found again: the free was a call)
+		VReg view3: (ViewOf: array);
+		VReg texts3: (Put.LoadAt: view3 0 (Types.PointerTo: Types.u8_));
+		VReg rooms3: (RoomsOf: view3 texts3);
+		VReg empty_: (FormText.Empty);
+		call Put.StoreIdx: texts3 (Ir.Of: k) word (Ir.Of: empty_) Form.ptr_kind;
+		VReg in_data: (Put.Number);
+		call Put.Const: in_data -2147483648;
+		call Put.StoreIdx: rooms3 (Ir.Of: k) word (Ir.Of: in_data) MemKind.D32;
+		call Next: k test;
+		call Form.Enter: after;
+	[end]
+
+	# The objects of an array of them from element n on given back, each slot made empty: up to its room (past how
+	# many it has they're empty already), or its size (the generator's EmitFreeElements).
+	[FreeFrom: ref Expr array; VReg n;]
+		ptr<PhiType> of: (Binder.TypeOf: array);
+		ptr<PhiType> element: (Types.Element: of);
+		VReg k: (Wide: n);
+		ref Block test;
+		ref Block body;
+		ref Block after;
+		call Put.Block: test;
+		call Put.Block: body;
+		call Put.Block: after;
+		call Form.StartBlock: test;
+		Opnd limit: (Ir.Const: of.length);
+		if of.open
+			limit is (Ir.Of: (Wide: (Put.LoadAt: (ViewOf: array) Form.view_max Types.u32_)));
+		;;
+		call Put.Branch: Cond.LT_U k limit body after;
+		call Form.Enter: body;
+		VReg slot: (SlotAt: (ElementsOf: array) k Form.word);
+		VReg held: (Put.LoadAt: slot 0 element);
+		call Put.StoreOffset: slot 0 Opnd.ZERO Form.ptr_kind;
+		call Put.Free: element.struct_ held;
+		call Next: k test;
+		call Form.Enter: after;
+	[end]
+}

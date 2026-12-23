@@ -84,6 +84,18 @@ struct.VariableSymbol has Symbol
 	StaticValue static_values[];
 	bln needs_init_code;        # its declaration runs code where it appears
 
+	int built;                  # the method of those built (Form.built) that its facts are of,
+	int facts;                  # and their place in Form.facts
+
+	# What the whole program does with it (ir/lengths.phi): how many times its name is used, and in how many of
+	# those it's only read (or, for a str that grows, stored into by the method's own statements).
+	int uses;
+	int reads;
+	bln only_read;              # a ptr<u8> parameter its method only reads through
+	bln remembers;              # a method's own str whose length is kept beside it
+	bln reached;                # its address is taken, or something else may use it where it is: no loop holds it in a register
+	bln addressed;              # a method's own whose address it takes, so a call could change it
+
 	[SymbolName: : Word]
 	[end: name]
 
@@ -300,6 +312,9 @@ struct.MethodSymbol has Callee
 	bln is_held;                    # only ever called with a lock held,
 	int body_place;                 # and its code's place in Checks.bodies and 1
 	ref Diagnostic wrong[];         # for one of a struct made from a template: what's wrong in it, said only if anything uses it
+
+	bln looked_at;                  # its variables' addressed is worked out (ir/order.phi)
+	bln interrupts;                 # an interrupt handler calls it (or it's one)
 
 	[CalleeName: : Word]
 	[end: name]

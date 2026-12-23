@@ -1,0 +1,787 @@
+# made by genir.py: a function of the intermediate form as text, to compare with the C#'s
+use words;
+use source;
+use data.buffer;
+use ir.ir;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+
+phi.FormDump:Library
+{
+	new Buffer out_;
+	ref SourceFile file;            # whose places are being written, which the C# counts in UTF-16's units
+	ref SourceFile own;
+
+	[A: ptr<u8> text: 0;]
+		call out_.Add: text;
+	[end]
+
+	[S: Word word: Word.NONE;]
+		call A: ' \'';
+		ptr<u8> text: (Words.Text: word);
+		while int i: 0; i < (Words.Size: word); i++;
+			if text:i >= ' ' and text:i < 127
+				call out_.AddByte: text:i;
+			;;
+			else
+				call out_.AddByte: '%';
+				call out_.AddHex: text:i 2;
+			;;
+		;;
+		call out_.AddByte: '\'';
+	[end]
+
+	[W: Word word: Word.NONE;]
+		if word is Word.NONE
+			call A: ' -';
+			return;
+		;;
+		call out_.AddByte: ' ';
+		call A: (Words.Text: word);
+	[end]
+
+	[LIT: bln there: false; Word word: Word.NONE;]
+		if not there call A: ' -';
+		if there call S: word;
+	[end]
+
+	[V: VReg v;]
+		if v is VReg.NONE
+			call A: ' -';
+			return;
+		;;
+		call A: ' v';
+		call out_.AddNumber: (v as int) - 1;
+	[end]
+
+	[OP: Opnd v;]
+		if (Ir.IsImm: v)
+			call A: ' #';
+			call I64: (Ir.Imm: v);
+			return;
+		;;
+		call V: (Ir.Reg: v);
+	[end]
+
+	[QOP: bln there: false; Opnd v;]
+		if not there call A: ' -';
+		if there call OP: v;
+	[end]
+
+	[I64: i64 n: 0;]
+		str digits: n;
+		call A: digits;
+	[end]
+
+	[I: i64 n: 0;]
+		call out_.AddByte: ' ';
+		call I64: n;
+	[end]
+
+	[QI: bln there: false; i64 n: 0;]
+		if not there call A: ' -';
+		if there call I: n;
+	[end]
+
+	[B: bln b: false;]
+		if b call A: ' 1';
+		if not b call A: ' 0';
+	[end]
+
+	[QB: bln there: false; bln b: false;]
+		if not there call A: ' -';
+		if there call B: b;
+	[end]
+
+	[D: f64 d: 0.0;]
+		f64 kept: d;
+		ptr<i64> bits: (addr kept) as ptr<i64>;
+		call I: bits:0;
+	[end]
+
+	[BL: ref Block b;]
+		if b is empty
+			call A: ' -';
+			return;
+		;;
+		call A: ' b';
+		call out_.AddNumber: b.id;
+	[end]
+
+	[AT: int at_: 0;]
+		if at_ < 0
+			call A: ' -';
+			return;
+		;;
+		call I: (file.Units: at_);
+	[end]
+
+	[F: ref SourceFile f;]
+		if f is empty
+			call A: ' -';
+			return;
+		;;
+		call W: f.path;
+	[end]
+
+	[NAME: ref StructSymbol s;]
+		if s is empty
+			call A: ' -';
+			return;
+		;;
+		call W: s.name;
+	[end]
+
+	[TY: ptr<PhiType> t: 0;]
+		if t is 0
+			call A: ' -';
+			return;
+		;;
+		call out_.AddByte: ' ';
+		call A: (Types.Show: t);
+	[end]
+
+	[LO: Opnd all[];]
+		call A: ' [';
+		while each v in all
+			call OP: v;
+		;;
+		call out_.AddByte: ']';
+	[end]
+
+	[LI: int all[];]
+		call A: ' [';
+		while each n in all
+			call I: n;
+		;;
+		call out_.AddByte: ']';
+	[end]
+
+	[LK: MemKind all[];]
+		call A: ' [';
+		while each k in all
+			call I: k as int;
+		;;
+		call out_.AddByte: ']';
+	[end]
+
+	[HELD: ref HeldStores held;]
+		call A: ' [';
+		if held exists
+			while each s in held.stores
+				call W: s.place;
+				call OP: s.src;
+				call I: s.kind as int;
+			;;
+		;;
+		call out_.AddByte: ']';
+	[end]
+
+	[BYTES: bln there: false; ptr<u8> b: 0;]
+		if not there
+			call A: ' -';
+			return;
+		;;
+		call out_.AddByte: ' ';
+		while int k: 0; k < 16; k++;
+			call out_.AddHex: b:k 2;
+		;;
+	[end]
+
+	[Function: Word name: Word.NONE; ref SourceFile its; ref IrFunction fn; ptr<u8> why: 0;]
+		file is its;
+		own is its;
+		call A: 'fn ';
+		call A: (Words.Text: name);
+		if fn is empty
+			call A: ': ';
+			call A: why;
+			call A: '\n';
+			return;
+		;;
+		call A: ' homes';
+		call I: fn.homes;
+		call A: ' unwind';
+		call I: fn.unwind_record;
+		call A: ' scratch';
+		call W: fn.scratch;
+		call A: '\n';
+		while each t in fn.owned_texts
+			call A: ' text';
+			call W: t;
+			call A: '\n';
+		;;
+		while int k: 0; k < fn.owned_views.len; k++;
+			call A: ' view';
+			call W: fn.owned_views:k.home;
+			call NAME: fn.owned_views:k.objects;
+			call A: '\n';
+		;;
+		while each t in fn.owned_table_texts
+			call A: ' slot';
+			call W: t.slot;
+			call W: t.room;
+			call A: '\n';
+		;;
+		while int k: 0; k < fn.owned.len; k++;
+			call A: ' owns';
+			call W: fn.owned:k.home;
+			call NAME: fn.owned:k.of;
+			call A: '\n';
+		;;
+		while each s in fn.type_tables
+			call A: ' type';
+			call W: s.name;
+			call A: '\n';
+		;;
+		while each n in fn.notes
+			call A: ' note';
+			call AT: n.at_;
+			call W: n.note;
+			call A: '\n';
+		;;
+		call A: ' values ';
+		while int k: 1; k < fn.values.len; k++;
+			chr kind: 'n';
+			if fn.values:k.is_vec
+				kind is 'v';
+			;;
+			elif fn.values:k.is_float
+				kind is 'f';
+			;;
+			elif fn.values:k.wide
+				kind is 'w';
+			;;
+			call out_.AddByte: kind;
+			if fn.values:k.pinned
+				call out_.AddByte: '!';
+			;;
+		;;
+		call A: '\n';
+		while each b in fn.blocks
+			call A: 'b';
+			call out_.AddNumber: b.id;
+			call A: ':\n';
+			while each i in b.instrs
+				ref Instr one: i;
+				call One: one;
+			;;
+			call End_: b.finish;
+		;;
+	[end]
+
+	[One: ref Instr any;]
+		if any is empty
+			call A: '  -\n';
+			return;
+		;;
+		when any
+			is FConstI n
+				call A: '  FConstI';
+				call V: n.dst;
+				call D: n.value;
+			;;
+			is FBinI n
+				call A: '  FBinI';
+				call I: n.op as int;
+				call V: n.dst;
+				call V: n.a;
+				call V: n.b;
+			;;
+			is X87I n
+				call A: '  X87I';
+				call V: n.dst;
+				call V: n.a;
+				call V: n.b;
+				call W: n.instruction;
+				call I: n.rounding;
+			;;
+			is FNegI n
+				call A: '  FNegI';
+				call V: n.dst;
+				call V: n.a;
+			;;
+			is ToFloatI n
+				call A: '  ToFloatI';
+				call V: n.dst;
+				call V: n.src;
+				call B: n.signed;
+			;;
+			is ToWholeI n
+				call A: '  ToWholeI';
+				call V: n.dst;
+				call V: n.src;
+			;;
+			is VecI n
+				call A: '  VecI';
+				call I: n.op as int;
+				call V: n.dst;
+				call V: n.a;
+				call V: n.b;
+				call V: n.c;
+				call OP: n.count;
+				call I: n.lane as int;
+				call I: n.to as int;
+			;;
+			is VecMakeI n
+				call A: '  VecMakeI';
+				call V: n.dst;
+				call BYTES: n.has_bytes addr n.bytes;
+				call LO: n.lanes;
+				call I: n.lane as int;
+			;;
+			is VecGetI n
+				call A: '  VecGetI';
+				call V: n.dst;
+				call V: n.a;
+				call OP: n.index;
+				call I: n.lane as int;
+			;;
+			is VecSetI n
+				call A: '  VecSetI';
+				call V: n.dst;
+				call V: n.a;
+				call OP: n.index;
+				call OP: n.value;
+				call I: n.lane as int;
+			;;
+			is VecReduceI n
+				call A: '  VecReduceI';
+				call I: n.op as int;
+				call V: n.dst;
+				call V: n.a;
+				call V: n.b;
+				call I: n.lane as int;
+			;;
+			is RoundF32I n
+				call A: '  RoundF32I';
+				call V: n.dst;
+				call V: n.src;
+				call B: n.half;
+			;;
+			is TextI n
+				call A: '  TextI';
+				call I: n.op as int;
+				call V: n.dst;
+				call V: n.a;
+				call V: n.b;
+				call LIT: n.has_literal n.literal;
+				call W: n.place;
+				call I: n.room;
+				call HELD: n.held;
+			;;
+			is ArrayGrowI n
+				call A: '  ArrayGrowI';
+				call V: n.view;
+				call V: n.count;
+				call I: n.size;
+				call B: n.texts;
+			;;
+			is SysCallI n
+				call A: '  SysCallI';
+				call I: n.number;
+				call W: n.name;
+				call LO: n.args;
+				call V: n.dst;
+			;;
+			is AtomicI n
+				call A: '  AtomicI';
+				call I: n.op as int;
+				call V: n.address;
+				call OP: n.value;
+				call OP: n.expected;
+				call I: n.bytes;
+				call V: n.dst;
+			;;
+			is GrowStoreI n
+				call A: '  GrowStoreI';
+				call V: n.slot;
+				call OP: n.value;
+				call B: n.source_is_string;
+				call B: n.append;
+				call B: n.unsigned;
+				call QI: n.has_known n.known;
+				call B: n.may_cut;
+				call W: n.length;
+				call QI: n.has_room_offset n.room_offset;
+				call W: n.rooms;
+			;;
+			is TextReserveI n
+				call A: '  TextReserveI';
+				call V: n.dst;
+				call V: n.slot;
+				call I: n.room_offset;
+				call W: n.length;
+				call I: n.most;
+				call V: n.more;
+				call B: n.append;
+				call HELD: n.held;
+			;;
+			is TextBytesI n
+				call A: '  TextBytesI';
+				call V: n.at_;
+				call V: n.src;
+				call I: n.count;
+			;;
+			is TextIntI n
+				call A: '  TextIntI';
+				call V: n.dst;
+				call V: n.at_;
+				call OP: n.value;
+				call B: n.unsigned;
+			;;
+			is TextEndI n
+				call A: '  TextEndI';
+				call V: n.at_;
+				call V: n.slot;
+				call W: n.length;
+			;;
+			is FixedStoreI n
+				call A: '  FixedStoreI';
+				call V: n.dst;
+				call I: n.room;
+				call OP: n.value;
+				call B: n.source_is_string;
+				call B: n.append;
+				call B: n.unsigned;
+				call B: n.may_cut;
+				call HELD: n.held;
+			;;
+			is ResultTextI n
+				call A: '  ResultTextI';
+				call V: n.dst;
+				call V: n.value;
+				call B: n.grow;
+				call I: n.room;
+				call HELD: n.held;
+			;;
+			is CompareBytesI n
+				call A: '  CompareBytesI';
+				call V: n.dst;
+				call V: n.a;
+				call V: n.b;
+				call V: n.count;
+			;;
+			is CopyBytesI n
+				call A: '  CopyBytesI';
+				call V: n.dst;
+				call V: n.src;
+				call V: n.count;
+			;;
+			is AddrOfI n
+				call A: '  AddrOfI';
+				call V: n.dst;
+				call V: n.of;
+			;;
+			is InterfaceMethodI n
+				call A: '  InterfaceMethodI';
+				call V: n.dst;
+				call V: n.receiver;
+				call NAME: n.interface_;
+				call I: n.index;
+			;;
+			is HasTextI n
+				call A: '  HasTextI';
+				call V: n.dst;
+				call V: n.text;
+				call OP: n.value;
+				call B: n.character;
+			;;
+			is StopI n
+				call A: '  StopI';
+				call W: n.text;
+				call I: n.kind;
+				call AT: n.at_;
+				call HELD: n.held;
+			;;
+			is ArrayRoutineI n
+				call A: '  ArrayRoutineI';
+				call W: n.kind;
+				call TY: n.element;
+				call V: n.view;
+				call V: n.made;
+			;;
+			is ExitI n
+				call A: '  ExitI';
+				call OP: n.code;
+				call HELD: n.held;
+			;;
+			is NumberTextI n
+				call A: '  NumberTextI';
+				call V: n.dst;
+				call OP: n.value;
+				call I: n.kind as int;
+			;;
+			is FreeTextI n
+				call A: '  FreeTextI';
+				call W: n.place;
+				call V: n.value;
+			;;
+			is ThrowI n
+				call A: '  ThrowI';
+				call V: n.text;
+				call AT: n.at_;
+				call HELD: n.held;
+				call I: n.kind;
+			;;
+			is PrintI n
+				call A: '  PrintI';
+				call I: n.kind as int;
+				call OP: n.value;
+				call LIT: n.has_literal n.literal;
+				call W: n.label;
+				call B: n.serial;
+			;;
+			is RoutineI n
+				call A: '  RoutineI';
+				call W: n.label;
+			;;
+			is LineMark n
+				call A: '  LineMark';
+				file is own;
+				if n.file exists
+					file is n.file;
+				;;
+				call AT: n.node;
+				call F: n.file;
+			;;
+			is ConstI n
+				call A: '  ConstI';
+				call V: n.dst;
+				call I: n.value;
+			;;
+			is CopyI n
+				call A: '  CopyI';
+				call V: n.dst;
+				call OP: n.src;
+			;;
+			is BinI n
+				call A: '  BinI';
+				call I: n.op as int;
+				call V: n.dst;
+				call OP: n.a;
+				call OP: n.b;
+			;;
+			is UnI n
+				call A: '  UnI';
+				call I: n.op as int;
+				call V: n.dst;
+				call V: n.a;
+			;;
+			is ExtendI n
+				call A: '  ExtendI';
+				call V: n.dst;
+				call V: n.src;
+				call B: n.signed;
+			;;
+			is NarrowI n
+				call A: '  NarrowI';
+				call V: n.dst;
+				call V: n.src;
+				call I: n.kind as int;
+			;;
+			is SetCcI n
+				call A: '  SetCcI';
+				call B: n.is_float;
+				call I: n.cond as int;
+				call V: n.dst;
+				call V: n.a;
+				call OP: n.b;
+			;;
+			is SelectI n
+				call A: '  SelectI';
+				call V: n.dst;
+				call I: n.cond as int;
+				call V: n.a;
+				call OP: n.b;
+				call QI: n.has_test_mask n.test_mask;
+				call OP: n.if_true;
+				call OP: n.if_false;
+				call I: n.plus_true;
+				call I: n.plus_false;
+			;;
+			is LoadI n
+				call A: '  LoadI';
+				call V: n.dst;
+				call W: n.place;
+				call I: n.kind as int;
+			;;
+			is StoreI n
+				call A: '  StoreI';
+				call W: n.place;
+				call OP: n.src;
+				call I: n.kind as int;
+			;;
+			is ObjCallI n
+				call A: '  ObjCallI';
+				call W: n.kind;
+				call NAME: n.struct_;
+				call V: n.arg;
+				call W: n.home;
+				call V: n.second;
+				call V: n.dst;
+			;;
+			is ObjectLineI n
+				call A: '  ObjectLineI';
+				call AT: n.at_;
+			;;
+			is UnwindI n
+				call A: '  UnwindI';
+				call B: n.on;
+			;;
+			is RawCallI n
+				call A: '  RawCallI';
+				call W: n.label;
+				call V: n.dst;
+			;;
+			is LockI n
+				call A: '  LockI';
+				call W: n.label;
+				call V: n.at_;
+				call V: n.saved;
+			;;
+			is UnlockI n
+				call A: '  UnlockI';
+				call W: n.label;
+				call V: n.at_;
+				call V: n.saved;
+			;;
+			is LeaI n
+				call A: '  LeaI';
+				call V: n.dst;
+				call V: n.a;
+				call I: n.factor;
+				call I: n.add;
+			;;
+			is AddrI n
+				call A: '  AddrI';
+				call V: n.dst;
+				call W: n.label;
+			;;
+			is LoadIdxI n
+				call A: '  LoadIdxI';
+				call V: n.dst;
+				call V: n.base;
+				call OP: n.index;
+				call I: n.scale;
+				call I: n.kind as int;
+				call QB: n.has_index_signed n.index_signed;
+			;;
+			is StoreIdxI n
+				call A: '  StoreIdxI';
+				call V: n.base;
+				call OP: n.index;
+				call I: n.scale;
+				call OP: n.src;
+				call I: n.kind as int;
+				call QB: n.has_index_signed n.index_signed;
+			;;
+			is SignCheckI n
+				call A: '  SignCheckI';
+				call HELD: n.held;
+				call V: n.value;
+				call AT: n.at_;
+				call W: n.text;
+			;;
+			is CallI n
+				call A: '  CallI';
+				call W: n.label;
+				call B: n.routine;
+				call B: n.outside;
+				call QI: n.has_variadic_from n.variadic_from;
+				call I: n.result_kind as int;
+				call V: n.target;
+				call LO: n.args;
+				call LK: n.arg_kinds;
+				call V: n.dst;
+				call I: n.result as int;
+				call V: n.struct_into;
+				call LI: n.arg_copies;
+				call I: n.struct_kind;
+				call I: n.struct_size;
+			;;
+			is CheckI n
+				call A: '  CheckI';
+				call HELD: n.held;
+				call V: n.index;
+				call I: n.limit;
+				call V: n.limit_value;
+				call AT: n.at_;
+			;;
+			is CatchI n
+				call A: '  CatchI';
+				call W: n.record;
+				call BL: n.caught;
+			;;
+			is UncatchI n
+				call A: '  UncatchI';
+				call W: n.record;
+			;;
+			is CaughtI n
+				call A: '  CaughtI';
+				call W: n.place;
+			;;
+			is ZeroI n
+				call A: '  ZeroI';
+				call W: n.place;
+				call I: n.size;
+			;;
+			else
+				call A: '  ?';
+			;;
+		;;
+		call A: '\n';
+	[end]
+
+	[End_: ref Terminator any;]
+		if any is empty
+			call A: '  -\n';
+			return;
+		;;
+		when any
+			is TryT n
+				call A: '  TryT';
+				call BL: n.body;
+				call BL: n.caught;
+			;;
+			is SwitchT n
+				call A: '  SwitchT';
+				call V: n.value;
+				call A: ' [';
+				while int k: 0; k < n.case_values.len; k++;
+					call I: n.case_values:k;
+					call BL: n.case_targets:k;
+				;;
+				call out_.AddByte: ']';
+				call BL: n.default;
+			;;
+			is JumpT n
+				call A: '  JumpT';
+				call BL: n.target;
+			;;
+			is BranchT n
+				call A: '  BranchT';
+				call QI: n.has_test_mask n.test_mask;
+				call B: n.is_float;
+				call I: n.cond as int;
+				call V: n.a;
+				call OP: n.b;
+				call BL: n.then;
+				call BL: n.otherwise;
+			;;
+			is RetT n
+				call A: '  RetT';
+				call QOP: n.has_value n.value;
+				call B: n.wide;
+				call B: n.pointer;
+				call B: n.is_float;
+				call B: n.is_vec;
+			;;
+			else
+				call A: '  ?';
+			;;
+		;;
+		call A: '\n';
+	[end]
+}

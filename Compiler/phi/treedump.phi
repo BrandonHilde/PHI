@@ -21,10 +21,15 @@ use syntax.refpaths;
 use syntax.nodes;
 use semantics.folding;
 use semantics.structs;
+use semantics.declare;
 use semantics.systems;
 use semantics.binder;
 use semantics.bounddump;
 use syntax.dump;
+use a64.arm;
+use ir.form;
+use ir.formdump;
+use ir.ir;
 use user.console;
 use user.environment;
 use user.files;
@@ -253,12 +258,16 @@ phi.TreeDump:Program
 					call BoundDump.Names: tree;
 				;;
 			;;
-			elif (Strings.Same: stage 'all')
+			elif (Strings.Same: stage 'all') or (Strings.Starts: stage 'ir:')
 				if (Declaring.Program: program Binding.user_program Binding.protected_mode)
 					call Binding.Bodies: program;
 				;;
 				if (bag.HasErrors)
 					call tree.Said: bag;            # (what's said is all there is to compare)
+					return;
+				;;
+				if (Strings.Starts: stage 'ir:')
+					call FormOf: tree;
 					return;
 				;;
 				tree.bound is true;
@@ -268,6 +277,42 @@ phi.TreeDump:Program
 		;;
 		call tree.Program: program;
 		call tree.Said: bag;
+	[end]
+
+	# the intermediate form of each method of a macOS program
+	[FormOf: Dump tree;]
+		if not Binder.has_units:(UnitKind.PROGRAM as int) return;
+		ref BoundUnit unit: Binder.units:(UnitKind.PROGRAM as int);
+		while each b in unit.raw_blocks
+			# (an x86 assembly block is refused before anything's made)
+			if b.language is not Word.ARM return;
+		;;
+		call FormDump.out_.Clear;
+		call Arm.Start: unit;
+		while each c in unit.classes
+			ref ClassDecl class_: c;
+			ref MethodSymbol m;
+			if (Arm.OwnStatements: class_ m) call FormOne: m;
+		;;
+		while each one in unit.methods
+			if one.is_outside continue;
+			ref MethodSymbol m: one;
+			call FormOne: m;
+		;;
+		call tree.out_.Clear;
+		call tree.out_.AddAll: FormDump.out_.bytes;
+	[end]
+
+	[FormOne: ref MethodSymbol m;]
+		ref IrFunction made_;
+		ref SourceFile file: (Declaring.FileOf: m.decl);
+		str why: '';
+		if not (Arm.Make: m made_ why)
+			ref IrFunction none;
+			call FormDump.Function: m.name file none why;
+			return;
+		;;
+		call FormDump.Function: m.name file made_ why;
 	[end]
 
 	[Time: Pieces paths;]

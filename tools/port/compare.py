@@ -20,6 +20,7 @@ With no folder, it's the repository's own .phi files. It builds both sides first
 differs is listed, and `diff` of the two texts is one command away (it's shown). See SelfHostPlan.md.
 """
 import argparse, collections, os, random, re, shutil, subprocess, sys, time
+import makecode
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORK = os.path.join(ROOT, "build", "port")
@@ -360,6 +361,7 @@ def main():
     given.add_argument("--bent", type=int, default=0)
     given.add_argument("--declared", type=int, default=0)
     given.add_argument("--sums", type=int, default=0)
+    given.add_argument("--code", type=int, default=0)
     given.add_argument("--bound", default="")
     given.add_argument("--seed", type=int, default=1)
     given.add_argument("--time", action="store_true")
@@ -373,6 +375,8 @@ def main():
         files = declared(args.declared, args.seed)
     if args.sums:
         files = sums(args.sums, args.seed)
+    if args.code:
+        files = makecode.code(os.path.join(WORK, f"code{args.seed}"), args.code, args.seed, PORT)
     if args.bent:
         files = bent(files, args.bent, args.seed, args.systems.split(",")[0] or SYSTEM)
     if args.mixed:

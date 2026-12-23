@@ -1,0 +1,1152 @@
+# A method's checked syntax tree made the intermediate form (Compiler/Phi.Compiler/CodeGen/Ir/IrBuilder.cs):
+# what's known of the method being built, its frame, and where the instructions go. The rest is in the files
+# beside this one: statements, values, calls, text, arrays, vecs and loops (FormStatements, FormValues, ...).
+#
+# It takes only what it knows exactly. What it doesn't is thrown, as the reason why (the C#'s NotYet): for ARM
+# (a macOS program), where there's nothing else to compile the method, that's an error; x86's own generator
+# compiles it as it did before there was this form.
+use words;
+use ir.ir;
+use ir.put;
+use ir.statements;
+use ir.values;
+use ir.text;
+use ir.arrays;
+use ir.objects;
+use syntax.tree;
+use syntax.nodes;
+use semantics.binder;
+use semantics.convert;
+use semantics.types;
+use semantics.symbols;
+use semantics.declare;
+
+# What the method being built has made of a variable. One that isn't here has only nothings.
+struct.VariableFacts
+{
+	ref VariableSymbol of;
+	bln ours;                   # a parameter or variable of this method (not a class's)
+	VReg value;                 # its value, for one kept as a number, pointer, float or vec
+	VReg held;                  # a class's variable, while a loop holds it in a register: its value there
+	Word owned;                 # the method's own object: its home, never in a register
+	int frame;                  # a struct or an array of a size in the frame: how far below rbp it starts
+	int frame_text;             # a str with a size in the frame, the same
+	Word slot;                  # a str that grows: where its text's address and room are
+	Word length;                # ... and where its length is kept (plus 1; 0 for not known), if it is
+	VReg callers_text;          # a str parameter with no default: the address of the caller's slot
+	Word param_view;            # an array parameter's view: where it is, above rbp
+	Word local_view;            # the method's own array that grows: where its view is
+	Word local_table;           # the method's own table of texts: where its slots are (then its rooms)
+
+	# Its address is taken (addr n): pinned, in its own slot; or for an f32 (or f16), the home its bytes are in,
+	# read from there every time it's used and written there every time it's set, since what has its address may
+	# do either.
+	bln addressed;
+	Word float_home;
+}
+
+struct.LoopEnds
+{
+	ref Block again;            # where continue goes
+	ref Block after;            # and break
+}
+
+struct.LockTaken
+{
+	Word label;
+	VReg saved;                 # what catches errors outside it
+	int loops;                  # how many loops there were
+	VReg address;               # of a lock that isn't a class's variable (ARM's)
+}
+
+struct.FloatConstant
+{
+	u64 bits;
+	VReg value;
+}
+
+struct.HomeHeld
+{
+	Word home;
+	Opnd value;
+}
+
+# a value that an f32's home is written from each time it's set
+struct.HomeOfValue
+{
+	VReg value;
+	Word home;
+}
+
+# where an object is kept: a method's own one's home, or a field's base and offset
+struct.ObjectPlace
+{
+	Word home;
+	VReg base;
+	i64 offset;
+}
+
+phi.Form:Library
+{
+	const int ERROR_BYTES: 716;             # an Error (4 + 4 + 65 + 256 + 384, made a multiple of 4)
+
+	ref MethodSymbol method_;
+	ref IrFunction fn;
+	ref Block current;
+	ref Block entry;                        # the method's first block (what's zeroed when it starts goes at its top)
+	VariableFacts facts[];                  # the first is the one of a variable that has none
+	int built;                              # which method this is, of those built: a variable's facts are of one
+	LoopEnds loops[];
+	LockTaken locks[];
+	int locks_made;
+	ref VariableSymbol held[];              # the class variables the loop being built keeps in registers
+	ref VariableSymbol views[];             # the method's own arrays that grow, in order
+	FloatConstant float_constants[];
+	HomeOfValue homes_of_values[];
+	ref Block layout[];                     # the order blocks are first written in: the source's, which is how they're laid out
+
+	UnitKind unit;                          # which part of a program is being built
+	bln holds;                              # a loop may keep a class's variable in a register
+	bln catches;                            # the program catches errors: a throw going past frees the method's own objects
+	bln grow_results;                       # the program has a heap: text built where it's used goes in a slot that grows
+	bln program;                            # a program's method (exit is the program's end)
+
+	# For ARM (a macOS program, a64/), where every method and class's statements are this form's, with nothing
+	# else to fall back on: what only it needs is done when this is set, so x86's code stays as it is. An f16 is
+	# this form's too then: kept as an f64 as an f32 is, and rounded to one as it's set or written.
+	bln on_arm;
+	bln one_go;                             # text built in one go: ARM's and x64's, which have the instructions for it
+	bln held_in_memory;                     # a statement that needs the held class variables in memory is being built: they're there
+	int unsafe_depth;                       # inside unsafe: no index checked
+	bln text_may_cut;                       # a throw's text is being built: cut short, it's kept as far as it goes
+
+	# the statement whose code is being built (an error ARM gives names its line): where it is, or -1
+	int marked;
+
+	# What's known of the method's own objects, from one instruction to the next in a block (forgotten where
+	# blocks meet). Nothing but this method reaches its homes, so only what it stores there changes them; an
+	# object's fields, anything that may write memory.
+	HomeHeld home_holds[];                  # what a home holds, when it was stored by this block (0 after takes or empty)
+	Word fresh[];                           # homes whose object was just made (renew zeroes it): its object fields are empty
+	Word read_from[];                       # for each value, the home it was read from, which holds that object until it's stored to
+	VReg were_read[];                       # those that have one
+
+	# how many bytes an address is, where an array that grows keeps its count and its room after its elements'
+	# address, and how an address is kept in memory
+	int word: 8;
+	int view_count: 8;
+	int view_max: 12;
+	MemKind ptr_kind: MemKind.Q64;
+
+	# ---------------------------------------------------------------- types
+
+	# The kinds of value this form keeps: a whole number of any size, bln, chr, an enum, a pointer, an object's
+	# address, a method, a float, a vec.
+	[Supported: ptr<PhiType> t: 0; : bln]
+		if (t.IsArray) return false;
+		when t.kind
+			is TypeKind.F16
+				return on_arm;
+			;;
+			is TypeKind.ERROR TypeKind.VOID TypeKind.STR TypeKind.STRUCT TypeKind.LOCK
+				return false;
+			;;
+			else
+			;;
+		;;
+	[end: true]
+
+	# An f64 or f32, which this form keeps as an f64: one in memory is read as one and rounded as it's written,
+	# and an f32 variable is rounded as it's set.
+	[IsF: ptr<PhiType> t: 0; : bln]
+		if (t.IsArray) return false;
+	[end: t.kind is TypeKind.F64 or t.kind is TypeKind.F32 or on_arm and t.kind is TypeKind.F16]
+
+	# A value of type t takes 64 bits: an i64 or u64; and in 64-bit code an address (a pointer, an object, a
+	# method value, a str's text), which is 32 bits in 32-bit code.
+	[Is64: ptr<PhiType> t: 0; : bln]
+		if (t.IsWide) return true;
+	[end: word is 8 and (IsAddress: t)]
+
+	# a value that's an address: a pointer, an object, a method value, a str's text
+	[IsAddress: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsPointer) or (t.IsObject) or (t.IsMethod) or (t.IsString)]
+
+	# the type an index is made before it's added to an address: as wide as one, with its own sign
+	[IndexType: bln signed: false; : ptr<PhiType>]
+		if word is 8
+			if signed return Types.i64_;
+			return Types.u64_;
+		;;
+		if signed return Types.int_;
+	[end: Types.u32_]
+
+	# a value as wide as an address is 64 bits
+	[Addr: : bln]
+	[end: word is 8]
+
+	# how a value of type t is kept in memory
+	[KindOf: ptr<PhiType> t: 0; : MemKind]
+		when t.kind
+			is TypeKind.I8
+				return MemKind.S8;
+			;;
+			is TypeKind.U8 TypeKind.BOOL TypeKind.CHR
+				return MemKind.U8;
+			;;
+			is TypeKind.I16
+				return MemKind.S16;
+			;;
+			is TypeKind.U16
+				return MemKind.U16;
+			;;
+			is TypeKind.I64 TypeKind.U64
+				return MemKind.Q64;
+			;;
+			is TypeKind.POINTER TypeKind.OBJECT TypeKind.METHOD
+				return ptr_kind;
+			;;
+			is TypeKind.F64
+				return MemKind.F64;
+			;;
+			is TypeKind.F32
+				return MemKind.F32;
+			;;
+			is TypeKind.F16
+				if on_arm return MemKind.F16;
+			;;
+			is TypeKind.VEC
+				return MemKind.V128;
+			;;
+			else
+			;;
+		;;
+	[end: MemKind.D32]
+
+	# The type e's value really has. p + n and p - n on a pointer are a pointer, all 64 bits of it, though the
+	# binder gives them the type of the number math they'd be on 32 bits (it leaves keeping the whole pointer to
+	# the generator, as here).
+	[Real: ref Expr e; : ptr<PhiType>]
+		if (PointerMath: e)
+			if e is BinaryExpr b
+				if ((Binder.TypeOf: b.left).IsPointer) or (PointerMath: b.left) return (Real: b.left);
+				return (Real: b.right);
+			;;
+		;;
+	[end: (Binder.TypeOf: e)]
+
+	# p + n or p - n: a pointer moved (as the binder has it). p - q is a number.
+	[PointerMath: ref Expr e; : bln]
+		if e is BinaryExpr b
+			if b.op is not BinaryOp.ADD and b.op is not BinaryOp.SUBTRACT return false;
+			bln left: ((Binder.TypeOf: b.left).IsPointer) or (PointerMath: b.left);
+			bln right: ((Binder.TypeOf: b.right).IsPointer) or (PointerMath: b.right);
+			return left is not right;
+		;;
+	[end: false]
+
+	# a type with a or an before it, for saying what isn't taken
+	[A: ptr<PhiType> t: 0; : str]
+		ptr<u8> name: (Types.Show: t);
+		if name:0 is 'a' or name:0 is 'e' or name:0 is 'i' or name:0 is 'o' return ('an ' name);
+	[end: ('a ' name)]
+
+	# a method that gives str (a text, not an array of them): its caller says where it goes
+	[GivesText: ref MethodSymbol m; : bln]
+	[end: (IsText: m.return_type)]
+
+	[IsText: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsString) and not (t.IsArray)]
+
+	# a struct kept where it is (in an array, a frame, through a pointer): reached by its address, not a value
+	[InPlaceStruct: ptr<PhiType> t: 0; : bln]
+		if not (t.IsStruct) or (t.IsArray) or (t.IsObject) or t.struct_ is empty return false;
+	[end: t.struct_.size > 0]
+
+	# an element this form reads as a value or reaches by its address: a number (a vec, an object's address), a
+	# struct in place, or a text in place
+	[Reachable: ptr<PhiType> t: 0; : bln]
+		if (Supported: t) and (IsPower: (t.ElementSize)) return true;
+	[end: (InPlaceStruct: t) or (t.IsInlineText) and t.room > 0]
+
+	[IsPower: int size: 0; : bln]
+	[end: size is 1 or size is 2 or size is 4 or size is 8 or size is 16]
+
+	# ---------------------------------------------------------------- variables
+
+	# what's known of a variable: its place in facts, or 0
+	[FactsOf: ref VariableSymbol v; : int]
+		if v.built is not built return 0;
+	[end: v.facts]
+
+	# the same, for writing something down
+	[Track: ref VariableSymbol v; : int]
+		if v.built is not built
+			VariableFacts one;
+			one.of is v;
+			facts++ one;
+			v.built is built;
+			v.facts is facts.len - 1;
+		;;
+	[end: v.facts]
+
+	# a parameter or variable of this method (not a class's)
+	[Ours: ref VariableSymbol v; : bln]
+	[end: facts:(FactsOf: v).ours]
+
+	# the variable a name is, when that's what it stands for
+	[IsVariable: ref Expr e; ref VariableSymbol v; : bln]
+		if e is NameExpr n
+			if n.symbol is VariableSymbol found
+				v is found as ref;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# a class's variable of any kind, for addr
+	[AnyGlobal: ref VariableSymbol v; : bln]
+	[end: not v.is_local and not v.is_parameter and (SimpleLabel: v.label)]
+
+	# a class's variable this form can read and write where it is
+	[Global: ref VariableSymbol v; : bln]
+	[end: (AnyGlobal: v) and (Supported: v.type)]
+
+	# a class's struct variable, whose fields are at its label plus their offsets
+	[GlobalStruct: ref VariableSymbol v; : bln]
+	[end: (v.type.IsStruct) and not (v.type.IsArray) and (AnyGlobal: v)]
+
+	[SimpleLabel: Word label: Word.NONE; : bln]
+		ptr<u8> text: (Words.Text: label);
+		int size: (Words.Size: label);
+		if size is 0 return false;
+		unsafe
+			while int i: 0; i < size; i++;
+				u8 c: text:i;
+				# (a letter past ASCII is one here, as it is to char.IsLetterOrDigit)
+				if not (c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c >= '0' and c <= '9' or c is '_' or c >= 128) return false;
+			;;
+		;;
+	[end: true]
+
+	# label + offset, as an instruction names a place in a class's struct or array
+	[Within: Word label: Word.NONE; int offset: 0; : Word]
+	[end: (Words.Of: ((Words.Text: label) ' + ' offset))]
+
+	# where a field of a struct in the frame is
+	[FramePlace: ref VariableSymbol v; int offset: 0; : Word]
+	[end: (Ir.Below: facts:(FactsOf: v).frame - offset)]
+
+	[TextPlace: ref VariableSymbol v; : Word]
+	[end: (Ir.Below: facts:(FactsOf: v).frame_text)]
+
+	# n homes together: the place of the lowest, where what's kept in them starts
+	[Homes: int n: 0; : Word]
+		fn.homes++ n;
+	[end: (Ir.Below: 8 * fn.homes)]
+
+	# a new value for one of type t: an f64's, or a whole number's of its width
+	[New: ptr<PhiType> t: 0; Word name: Word.NONE; : VReg]
+		if (t.IsVec) return (Put.Vec: name);
+		if (IsF: t) return (Put.Float: name);
+	[end: (Put.Number: (Is64: t) name)]
+
+	# a variable's value, in its register
+	[Variable: ref VariableSymbol v; : VReg]
+		int at_: (Track: v);
+		# (a method's own object is read from its home each time: a call may have changed it)
+		Word home: facts:at_.owned;
+		if home is not Word.NONE
+			VReg loaded: (Put.Address: v.name);
+			call Put.Load: loaded home ptr_kind;
+			call ReadFrom: loaded home;
+			return loaded;
+		;;
+		VReg r: facts:at_.value;
+		if r is VReg.NONE
+			if not (Supported: v.type)
+				throw '\'' (Words.Text: v.name) '\', ' (A: v.type);
+			;;
+			r is (New: v.type v.name);
+			fn.values:(r as int).pinned is facts:at_.addressed;
+			facts:at_.value is r;
+			facts:at_.ours is true;
+		;;
+		Word bytes: facts:at_.float_home;
+		if bytes is not Word.NONE
+			bln there: false;
+			while each h in homes_of_values
+				if h.value is r
+					there is true;
+				;;
+			;;
+			if not there
+				HomeOfValue one;
+				one.value is r;
+				one.home is bytes;
+				homes_of_values++ one;
+			;;
+			call Put.Load: r bytes (KindOf: v.type);
+		;;
+	[end: r]
+
+	# a variable of type t (in its register) given a value: an f32 is rounded to one
+	[SetVariable: VReg dst; Opnd src; ptr<PhiType> t: 0;]
+		if t.kind is TypeKind.F32
+			call Put.RoundF32: dst (Ir.Reg: src);
+		;;
+		elif t.kind is TypeKind.F16 and on_arm
+			call Put.RoundF32: dst (Ir.Reg: src) true;
+		;;
+		else
+			call Put.Set: dst src;
+		;;
+		while each h in homes_of_values
+			if h.value is dst
+				call Put.Store: h.home (Ir.Of: dst) (KindOf: t);
+			;;
+		;;
+	[end]
+
+	# what isn't taken: the method isn't made, and this is why
+	[Refuse: ptr<u8> why: 0;]
+		throw why;
+	[end]
+
+	# ---------------------------------------------------------------- the method
+
+	# A method made the form; false, and why, when it can't be.
+	[Build: ref MethodSymbol m; ref IrFunction made_; str why; : bln]
+		why is '';
+		method_ is m;
+		fn is new IrFunction;
+		fn.name is m.name;
+		built++;
+		facts.len is 0;
+		facts++;
+		loops.len is 0;
+		locks.len is 0;
+		locks_made is 0;
+		held.len is 0;
+		views.len is 0;
+		float_constants.len is 0;
+		homes_of_values.len is 0;
+		layout.len is 0;
+		read_from.len is 0;
+		were_read.len is 0;
+		home_holds.len is 0;
+		fresh.len is 0;
+		held_in_memory is false;
+		unsafe_depth is 0;
+		text_may_cut is false;
+		marked is -1;
+		word is Types.address_size;
+		view_count is word;
+		view_max is word + 4;
+		ptr_kind is MemKind.D32;
+		if word is 8
+			ptr_kind is MemKind.Q64;
+		;;
+		if call Body throws err
+			why is err.message;             # (one of the form's own says why; any other, where too)
+			if err.kind is ErrorKind.THROWN
+				why is err.text;
+			;;
+			# (for ARM, where it's an error: on which line)
+			if on_arm and marked >= 0
+				ref SourceFile file: (Declaring.FileOf: m.decl);
+				why++ ' (line ' (file.Line: marked) ')';
+			;;
+			return false;
+		;;
+		made_ is fn;
+	[end: true]
+
+	[Body]
+		ref MethodSymbol m: method_;
+		while each p in m.parameters
+			ref VariableSymbol v: p;
+			facts:(Track: v).ours is true;
+		;;
+		while each l in m.locals
+			ref VariableSymbol v: l;
+			facts:(Track: v).ours is true;
+		;;
+		call Put.Block: current;
+		entry is current;
+		call LayOut: current;
+		if not ((m.return_type.IsVoid) or (Supported: m.return_type) or (GivesText: m))
+			throw 'it gives ' (Types.Show: m.return_type);
+		;;
+		if not on_arm and (m.return_type.IsObject) and m.return_type.struct_.is_interface
+			throw 'it gives an interface\'s object';
+		;;
+		if m.is_interrupt_handler or m.is_hook
+			throw 'an event or interrupt handler';
+		;;
+		while each p in m.parameters
+			ref VariableSymbol v: p;
+			if not (TakesParameter: v)
+				throw 'a parameter it doesn\'t take (\'' (Words.Text: v.name) '\', ' (Describe: v) ')';
+			;;
+		;;
+		while each l in m.locals
+			ref VariableSymbol v: l;
+			if not (TakesVariable: v)
+				throw 'a variable it doesn\'t take (\'' (Words.Text: v.name) '\', ' (Describe: v) ')';
+			;;
+		;;
+
+		# its own objects, each in a home of its own, empty to start with (as the generator's frame starts
+		# zeroed), and freed where it ends
+		while each l in m.locals
+			ref VariableSymbol v: l;
+			if not (OwnObject: v) continue;
+			Word home: (Homes: 1);
+			facts:(Track: v).owned is home;
+			call AddOwned: home v.type.struct_;
+			ObjectPlace there;
+			there.home is home;
+			call StoreObject: there Opnd.ZERO;
+		;;
+		call FormText.PlaceGrowingTexts;
+		call FormText.PlaceLocalTables;
+		while each l in m.locals
+			ref VariableSymbol v: l;
+			if not (FormArrays.LocalView: v) continue;
+			Word home: (Homes: 2);
+			facts:(Track: v).local_view is home;
+			views++ v;
+			# (its elements freed as a text is, Heap.Free of what's at its start: after its objects or texts,
+			# when it has some)
+			if (FormArrays.OwnsElements: v)
+				fn.owned_views++;
+				int last: fn.owned_views.len - 1;
+				fn.owned_views:last.home is home;
+				if not (v.type.IsTextTable)
+					fn.owned_views:last.objects is (Types.Element: v.type).struct_;
+				;;
+			;;
+			else
+				fn.owned_texts++ home;
+			;;
+			call Put.Zero: home 16;
+		;;
+		call FindAddressed;
+		if catches and (NeedsUnwinding)
+			# the record a throw looks at, three homes: the lowest is where it starts
+			fn.homes++ 3;
+			fn.unwind_record is 8 * fn.homes;
+			call Put.Unwind: true;
+		;;
+		call FormText.PlaceFrameTexts;
+
+		# a struct of the method's own (an err, say), in homes of its own
+		while each l in m.locals
+			ref VariableSymbol v: l;
+			if not (FrameStruct: v) continue;
+			int size: (FrameBytes: v);
+			fn.homes++ (size + 7) / 8;
+			facts:(Track: v).frame is 8 * fn.homes;
+			if not (OwnObjectArray: v) continue;
+			# empty to start with; each element's object freed where the method ends
+			call Put.Zero: (FramePlace: v 0) (size + 7) / 8 * 8;
+			while int k: 0; k < v.type.length; k++;
+				call AddOwned: (FramePlace: v word * k) (Types.Element: v.type).struct_;
+			;;
+		;;
+		call Parameters;
+		# (a variable is set where it's declared; one that could be read before that is given 0 at the start, by
+		# IrPeephole, which knows which)
+		while each l in m.locals
+			ref VariableSymbol v: l;
+			ptr<VariableFacts> its: addr facts:(Track: v);
+			if its.owned is not Word.NONE or its.frame is not 0 or its.frame_text is not 0 or its.slot is not Word.NONE continue;
+			if its.local_view is not Word.NONE or its.local_table is not Word.NONE continue;
+			VReg made_: (Variable: v);
+		;;
+
+		call FormStatements.All: m.decl.body;
+		if m.decl.result exists
+			call Mark: (m.decl.result.Head).start;
+			call Return: m.decl.result;
+		;;
+		else
+			if not (m.return_type.IsVoid)
+				throw 'a method that can end without its result';
+			;;
+			if current.finish is empty
+				call TidyUp;
+				call Put.Return;
+			;;
+		;;
+		# laid out in the order they were written, which keeps a loop's body together
+		while each b in fn.blocks
+			ref Block one: b;
+			call LayOut: one;
+		;;
+		fn.blocks.len is 0;
+		while each b in layout
+			fn.blocks++ b;
+		;;
+		call RemoveUnreachable: fn;
+	[end]
+
+	[AddOwned: Word home: Word.NONE; ref StructSymbol of;]
+		fn.owned++;
+		int last: fn.owned.len - 1;
+		fn.owned:last.home is home;
+		fn.owned:last.of is of;
+	[end]
+
+	[TakesParameter: ref VariableSymbol p; : bln]
+		if (FormText.FrameText: p) or (FormText.CallersText: p) or (FormText.GrowingText: p) or (FormArrays.ArrayParameter: p) return true;
+	[end: (Supported: p.type) and not p.grows and not p.text_ref and (p.ownership is Ownership.NONE or p.ownership is Ownership.BORROWED)]
+
+	[TakesVariable: ref VariableSymbol v; : bln]
+		if (OwnObject: v) or (FrameStruct: v) or (FormText.FrameText: v) or (FormText.GrowingText: v) or (FormArrays.LocalView: v) or (FormText.LocalTable: v) return true;
+		if (Supported: v.type) and not (v.type.IsObject) and v.ownership is Ownership.NONE and not v.grows and not v.growing_array and not v.growing_elements return true;
+		# (one that borrows an object: its address, nothing to give back)
+	[end: (v.type.IsObject) and not (v.type.IsArray) and v.ownership is Ownership.BORROWED and not v.grows]
+
+	# what a variable is, for saying why it isn't taken
+	[Describe: ref VariableSymbol v; : str]
+		if v.grows return 'a str that grows';
+		if v.growing_array return 'an array that grows';
+		if (v.type.IsArray) return ('an array of ' (Types.Show: (Types.Element: v.type)));
+	[end: (A: v.type)]
+
+	# The method's own variables whose address it takes, or that an atomic step is on (which is on memory).
+	[FindAddressed]
+		ref VariableSymbol found[];
+		new Nodes all;
+		call BodyNodes: all;
+		while (all.Next)
+			ref VariableSymbol v;
+			if all.statement is AtomicStmt a
+				if not (IsVariable: a.target v) continue;
+			;;
+			elif all.expression is AtomicExpr swap
+				if not (IsVariable: swap.target v) continue;
+			;;
+			elif all.expression is AddrExpr taken
+				if taken.of_object or taken.code_label is not Word.NONE continue;
+				if not (IsVariable: taken.operand v) continue;
+			;;
+			else
+				continue;
+			;;
+			if not (Ours: v) or not (Supported: v.type) or (v.type.IsVec) continue;
+			ptr<VariableFacts> its: addr facts:(Track: v);
+			if its.addressed or its.owned is not Word.NONE continue;
+			if (FormText.FrameText: v) or (FormText.GrowingText: v) or (FormText.CallersText: v) or (FormArrays.ArrayParameter: v) continue;
+			its.addressed is true;
+			found++ v;
+		;;
+		# An f32 whose address is taken: its 4 bytes in a home of its own, where a ptr<f32> finds an f32. (A value
+		# in the frame is an f64's 8 bytes whatever it was declared, so pinned like the others, addr mine pointed
+		# at half an f64: read through it was no number, and written through it changed nothing.)
+		while each f in found
+			ref VariableSymbol v: f;
+			if (v.type.IsArray) continue;
+			if v.type.kind is not TypeKind.F32 and not (on_arm and v.type.kind is TypeKind.F16) continue;
+			facts:(Track: v).addressed is false;
+			Word home: (Homes: 1);
+			call Put.Zero: home 8;
+			facts:(Track: v).float_home is home;
+		;;
+	[end]
+
+	# every node of the method's body (and its [end: result])
+	[BodyNodes: Nodes all;]
+		# (the last added comes out first)
+		call all.Expression: method_.decl.result;
+		call all.Body: method_.decl.body;
+	[end]
+
+	# Does it have something of its own that a throw going past must free?
+	[NeedsUnwinding: : bln]
+		if fn.owned.len > 0 or fn.owned_texts.len > 0 or fn.owned_views.len > 0 or fn.owned_table_texts.len > 0 return true;
+		while each l in method_.locals
+			ref VariableSymbol v: l;
+			if (OwnObjectArray: v) return true;
+		;;
+		new Nodes all;
+		call BodyNodes: all;
+		while (all.Next)
+			ref Callee callee;
+			if all.expression is CallExpr c
+				callee is c.resolved;
+			;;
+			elif all.statement is CallStmt s
+				callee is s.resolved;
+			;;
+			if callee is empty continue;
+			if callee is MethodSymbol m
+				ref MethodSymbol its: m as ref;
+				if grow_results and (GivesText: its) return true;
+			;;
+			elif callee is PointerCall p
+				if (IsText: p.signature.result) return true;
+			;;
+		;;
+	[end: false]
+
+	# The parameters, from their places in the frame: the last at rbp + 16, each 8 bytes (a vec's 16).
+	[Parameters]
+		# (a str result: where it goes is nearest; each argument a word, as the generator pushes them)
+		int above_: 2 * word;
+		if (GivesText: method_)
+			above_++ word;
+		;;
+		int i: method_.parameters.len;
+		while i > 0
+			i--;
+			ref VariableSymbol p: method_.parameters:i;
+			int at_: (Track: p);
+			Word from: (Words.Of: ('rbp + ' above_));
+			if facts:at_.slot is not Word.NONE
+				# a str parameter without a size: the text it's given, copied into its own slot
+				VReg given: (Put.Address);
+				call Put.Load: given from ptr_kind;
+				VReg slot: (Put.AddressOf: facts:at_.slot);
+				TextPart part;
+				part.value is (Ir.Of: given);
+				part.is_text is true;
+				ref GrowStoreI stored;
+				call Put.GrowStore: slot part stored;
+				above_++ word;
+				continue;
+			;;
+			if (FormArrays.ArrayParameter: p)
+				# an array: a view of it where the caller pushed it (its elements, how many, the most)
+				facts:at_.param_view is from;
+				if word is 8
+					above_++ 16;
+				;;
+				else
+					above_++ 12;
+				;;
+				continue;
+			;;
+			if (FormText.CallersText: p)
+				VReg slot: (Put.Address: p.name);
+				call Put.Load: slot from ptr_kind;
+				facts:at_.callers_text is slot;
+				above_++ word;
+				continue;
+			;;
+			if facts:at_.frame_text is not 0
+				# a str parameter: the text it's given, copied into its own buffer (too long an error)
+				VReg given: (Put.Address);
+				call Put.Load: given from ptr_kind;
+				call Put.TextCopy: given (TextPlace: p) p.capacity;
+				above_++ word;
+				continue;
+			;;
+			VReg v: (Variable: p);
+			call Put.Load: v from (KindOf: p.type);
+			if facts:at_.float_home is not Word.NONE
+				call Put.Store: facts:at_.float_home (Ir.Of: v) (KindOf: p.type);
+			;;
+			# (a vec takes 16; in 32-bit code an i64 or f64 takes 8, the rest 4)
+			if (p.type.IsVec)
+				above_++ 16;
+			;;
+			elif word is 8 or (p.type.IsWide) or p.type.kind is TypeKind.F64
+				above_++ 8;
+			;;
+			else
+				above_++ 4;
+			;;
+		;;
+	[end]
+
+	# blocks no jump reaches (after a return or a break) are left out
+	[RemoveUnreachable: ref IrFunction of;]
+		bln seen[];
+		call of.Number;
+		while int i: 0; i < of.blocks.len; i++;
+			seen++ false;
+		;;
+		new BlockList work;
+		new BlockList next;
+		work.list++ of.blocks:0;
+		while work.list.len > 0
+			ref Block b: work.list:(work.list.len - 1);
+			work.list.len is work.list.len - 1;
+			if seen:(b.place) continue;
+			seen:(b.place) is true;
+			call b.Successors: next;
+			while each n in next.list
+				work.list++ n;
+			;;
+		;;
+		int kept: 0;
+		while int i: 0; i < of.blocks.len; i++;
+			if not seen:i continue;
+			of.blocks:kept is of.blocks:i;
+			kept++;
+		;;
+		of.blocks.len is kept;
+	[end]
+
+	# ---------------------------------------------------------------- the frame
+
+	# A struct variable of the method's own, with no objects in it, or an array of a size: kept in the frame, its
+	# fields read and written there.
+	[FrameStruct: ref VariableSymbol v; : bln]
+		if (OwnObjectArray: v) return true;
+		if v.is_parameter or v.ownership is not Ownership.NONE or v.grows or v.growing_array or v.growing_elements return false;
+		if (v.type.IsStruct) and not (v.type.IsArray)
+			ref StructSymbol s: v.type.struct_;
+			if s.size > 0 and not (s.OwnsObjects) return true;
+		;;
+	[end: (FixedArray: v.type)]
+
+	# A method's own array of objects of a size (new Node list[3]): kept in its frame, each element's object its
+	# own (freed at the end and by a throw going past).
+	[OwnObjectArray: ref VariableSymbol v; : bln]
+		if v.is_parameter or v.ownership is not Ownership.OWNED or not (v.type.IsArray) or v.type.open or v.growing_array return false;
+		if v.type.length < 1 or v.type.length > 64 return false;
+		ptr<PhiType> element: (Types.Element: v.type);
+	[end: (element.IsObject) and element.struct_ exists]
+
+	# An array of a size, of numbers (or vecs), kept where it is: what this form reads and writes an element of in
+	# place. (An [atmost N] one too: its count after them.)
+	[FixedArray: ptr<PhiType> t: 0; : bln]
+		if not (t.IsArray) or t.open or (t.IsTextTable) or t.length <= 0 return false;
+		ptr<PhiType> element: (Types.Element: t);
+		if t.kind is not TypeKind.STR
+			# (objects: their addresses; kept by the object statements)
+			if (element.IsObject) and element.struct_ exists return true;
+			if (Supported: element) and not (element.IsObject) and (IsPower: (element.ElementSize)) return true;
+			if (InPlaceStruct: element)
+				if not (element.struct_.OwnsObjects) return true;
+			;;
+		;;
+		# (texts kept in place, each its room's bytes)
+	[end: (element.IsInlineText) and element.room > 0]
+
+	# the bytes a variable kept in the frame takes
+	[FrameBytes: ref VariableSymbol v; : int]
+		if (v.type.IsArray) return (v.type.ByteSize);
+	[end: v.type.struct_.size]
+
+	# a method's own object, new T x: kept in a home of the frame
+	[OwnObject: ref VariableSymbol v; : bln]
+	[end: v.ownership is Ownership.OWNED and (v.type.IsObject) and not (v.type.IsArray) and v.type.struct_ exists and not v.is_parameter]
+
+	# Before each return: off the list a throw looks at, and the method's own objects freed (the generator's
+	# EmitTidyUp: the result is worked out already, and stays).
+	[TidyUp]
+		if fn.unwind_record is not 0
+			call Put.Unwind: false;
+		;;
+		while each one in views
+			ref VariableSymbol v: one;
+			if (FormArrays.OwnsElements: v)
+				call FormArrays.FreeView: v;
+			;;
+		;;
+		while int i: 0; i < fn.owned_table_texts.len; i++;
+			OwnedTableText its: fn.owned_table_texts:i;
+			# an element that moved to the heap (one still in its own buffer stays)
+			VReg room: (Put.Number);
+			call Put.Load: room its.room MemKind.D32;
+			ref Block free_;
+			ref Block kept;
+			call Put.Block: free_;
+			call Put.Block: kept;
+			call Reach;
+			call Put.BranchBits: Cond.EQ room 0x80000000 free_ kept;
+			call Enter: free_;
+			call Put.FreeText: its.slot;
+			call Put.Jump: kept;
+			call Enter: kept;
+		;;
+		while int i: 0; i < fn.owned_texts.len; i++;
+			call Put.FreeText: fn.owned_texts:i;
+		;;
+		while int i: 0; i < fn.owned.len; i++;
+			VReg o: (Put.Address);
+			call Put.Load: o fn.owned:i.home ptr_kind;
+			call Put.Free: fn.owned:i.of o;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what's known of the method's own objects
+
+	[ReadFrom: VReg value; Word home: Word.NONE;]
+		while read_from.len <= value as int
+			read_from++ Word.NONE;
+		;;
+		read_from:(value as int) is home;
+		were_read++ value;
+	[end]
+
+	# the home a value was read from, which holds it still, or none
+	[HomeOf: VReg value; : Word]
+		if value as int >= read_from.len return Word.NONE;
+	[end: read_from:(value as int)]
+
+	[ForgetAllRead]
+		while each v in were_read
+			read_from:(v as int) is Word.NONE;
+		;;
+		were_read.len is 0;
+	[end]
+
+	[ForgetRead: Word home: Word.NONE;]
+		int kept: 0;
+		while int i: 0; i < were_read.len; i++;
+			VReg v: were_read:i;
+			if read_from:(v as int) is home
+				read_from:(v as int) is Word.NONE;
+				continue;
+			;;
+			were_read:kept is v;
+			kept++;
+		;;
+		were_read.len is kept;
+	[end]
+
+	[NotFresh: Word home: Word.NONE;]
+		int kept: 0;
+		while int i: 0; i < fresh.len; i++;
+			if fresh:i is home continue;
+			fresh:kept is fresh:i;
+			kept++;
+		;;
+		fresh.len is kept;
+	[end]
+
+	[Holds: Word home: Word.NONE; : int]
+		while int i: 0; i < home_holds.len; i++;
+			if home_holds:i.home is home return i;
+		;;
+	[end: -1]
+
+	# the object kept there: what's known of it (empty, mostly), or read
+	[LoadObject: ObjectPlace place; : Opnd]
+		if place.home is not Word.NONE
+			int known: (Holds: place.home);
+			if known >= 0 return home_holds:known.value;
+		;;
+		# (a field of an object just made is empty)
+		if place.base is not VReg.NONE
+			Word of: (HomeOf: place.base);
+			if of is not Word.NONE and fresh has of return Opnd.ZERO;
+		;;
+		VReg d: (Put.Address);
+		if place.home is not Word.NONE
+			call Put.Load: d place.home ptr_kind;
+			call ReadFrom: d place.home;
+		;;
+		else
+			call Put.LoadOffset: d place.base place.offset ptr_kind;
+		;;
+	[end: (Ir.Of: d)]
+
+	[StoreObject: ObjectPlace place; Opnd value;]
+		if place.home is not Word.NONE
+			call Put.Store: place.home value ptr_kind;
+			# another object there now: what was known of the one before goes
+			call ForgetRead: place.home;
+			call NotFresh: place.home;
+			int at_: (Holds: place.home);
+			if at_ < 0
+				HomeHeld one;
+				one.home is place.home;
+				home_holds++ one;
+				at_ is home_holds.len - 1;
+			;;
+			home_holds:at_.value is value;
+			return;
+		;;
+		call Put.StoreOffset: place.base place.offset value ptr_kind;
+		# (one of its object fields isn't empty now)
+		Word of: (HomeOf: place.base);
+		if of is not Word.NONE
+			call NotFresh: of;
+		;;
+	[end]
+
+	# what an instruction makes no longer known
+	[Forget: ref Instr i;]
+		if i is StoreIdxI st
+			# through a pointer that might be to one of them
+			if (HomeOf: st.base) is Word.NONE
+				fresh.len is 0;
+			;;
+			return;
+		;;
+		if i is ObjCallI o
+			fresh.len is 0;
+			if o.kind is Word.RENEW and o.home is not Word.NONE
+				# the object there is new, or the old one emptied: all of it zero
+				int at_: (Holds: o.home);
+				if at_ >= 0
+					home_holds:at_ is home_holds:(home_holds.len - 1);
+					home_holds.len is home_holds.len - 1;
+				;;
+				call ForgetRead: o.home;
+				fresh++ o.home;
+			;;
+			elif o.kind is Word.SET or o.kind is Word.ASSIGN or o.kind is Word.CLONE
+				# (what any home holds, or any object's fields, may be other now)
+				home_holds.len is 0;
+				call ForgetAllRead;
+			;;
+			return;
+		;;
+		# (a method may write any object's fields; none reaches the homes)
+		when i
+			is CallI c
+				fresh.len is 0;
+			;;
+			is RawCallI r
+				fresh.len is 0;
+			;;
+			is LockI l
+				fresh.len is 0;
+			;;
+			is UnlockI u
+				fresh.len is 0;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- blocks
+
+	[Emit: ref Instr i;]
+		# (code after a return or a break, which nothing reaches, goes in a block of its own)
+		call Reach;
+		current.instrs++ i;
+		call Forget: i;
+	[end]
+
+	# a block to go on in, when the one being built has ended
+	[Reach]
+		if current.finish is empty return;
+		ref Block next;
+		call Put.Block: next;
+		call Enter: next;
+	[end]
+
+	[Mark: int at_: 0;]
+		marked is at_;
+		ref LineMark one: new LineMark;
+		one.node is at_;
+		call Emit: one;
+	[end]
+
+	[StartBlock: ref Block b;]
+		if current.finish is empty
+			call Put.Jump: b;
+		;;
+		call Enter: b;
+	[end]
+
+	[Enter: ref Block b;]
+		# (where blocks meet, nothing is known of what came before)
+		home_holds.len is 0;
+		fresh.len is 0;
+		call ForgetAllRead;
+		current is b;
+		call LayOut: b;
+	[end]
+
+	[LayOut: ref Block b;]
+		if b.laid_out return;
+		b.laid_out is true;
+		layout++ b;
+	[end]
+
+	# an instruction at the method's very start, before what's there
+	[AtStart: ref Block b; ref Instr i;]
+		call b.Insert: 0 i;
+	[end]
+
+	# ---------------------------------------------------------------- a loop's class variables, and locks
+
+	# the held class variables written back, for an error that leaves the loop
+	[HeldStores: ref HeldStores stores;]
+		if held_in_memory or held.len is 0 return;
+		stores is new HeldStores;
+		while each h in held
+			ref VariableSymbol v: h;
+			ref StoreI one: new StoreI;
+			one.place is v.label;
+			one.src is (Ir.Of: facts:(FactsOf: v).held);
+			one.kind is (KindOf: v.type);
+			stores.stores++ one;
+		;;
+	[end]
+
+	# a class's variable a loop holds in a register now: its value, or none
+	[HeldValue: ref VariableSymbol v; : VReg]
+		if held_in_memory return VReg.NONE;
+	[end: facts:(FactsOf: v).held]
+
+	# The locks taken since there were this many loops given back, innermost first: before a break or continue
+	# (in the loop it's about), or a return (all of them).
+	[Unlock: int loops_before: 0;]
+		int k: locks.len - 1;
+		while k >= 0
+			if locks:k.loops < loops_before return;
+			call GiveBack: locks:k;
+			k--;
+		;;
+	[end]
+
+	[GiveBack: LockTaken lock_;]
+		ref UnlockI one: new UnlockI;
+		one.label is lock_.label;
+		one.saved is lock_.saved;
+		one.at_ is lock_.address;
+		call Emit: one;
+	[end]
+
+	# ---------------------------------------------------------------- the result
+
+	# Each return gives its value back where it is (no value carried to one exit, which would live across every call).
+	[Return: ref Expr value;]
+		ptr<PhiType> gives: method_.return_type;
+		if (gives.IsVoid)
+			throw 'a return with a value from a method that gives none';
+		;;
+		Opnd v;
+		if (gives.IsObject)
+			v is (FormObjects.Give: value);
+		;;
+		else
+			v is (FormValues.Into: value gives);
+		;;
+		bln text: (GivesText: method_);
+		if text
+			# copied where the caller said before what the method owns goes back
+			ref ResultTextI there: new ResultTextI;
+			there.dst is (Put.Address);
+			there.value is (FormValues.InReg: v (Addr));
+			there.grow is grow_results;
+			there.room is method_.result_capacity;
+			call HeldStores: there.held;
+			call Emit: there;
+			v is (Ir.Of: there.dst);
+		;;
+		call Unlock: 0;
+		call Reach;
+		call TidyUp;
+		ref RetT back: new RetT;
+		back.has_value is true;
+		back.value is v;
+		back.wide is (gives.IsWide);
+		back.pointer is (gives.IsPointer) or (gives.IsObject) or text;
+		back.is_float is (IsF: gives);
+		back.is_vec is (gives.IsVec);
+		current.finish is back;
+	[end]
+}

@@ -344,18 +344,27 @@ namespace Phi.Compiler.CodeGen.A64
 
         static readonly int IrTrace = int.TryParse(Environment.GetEnvironmentVariable("PHI_IR_TRACE"), out int trace) ? trace : 0;
 
+        /// <summary>
+        /// Given each method's form as it's built ("built") and after each step over it, with why it
+        /// has none if it hasn't: what tools/port/dump writes, to compare with the port's.
+        /// </summary>
+        public static Action<string, MethodSymbol, IrFunction?, string>? Watch;
+
         /// <summary>One method, from the intermediate form; false (and an error) when it can't be.</summary>
         bool EmitMethod(MethodSymbol m, string what, bool hold = true)
         {
             // (a method's own str that grows keeps its length beside it, as x86's does: an append starts at its end)
             IrFunction? fn = IrBuilder.Build(m, v => hold && Holdable(v), Catches, GrowResults, true, (lengths ??= new RememberedLengths(unit)).Remembers, out string why, arm: true);
+            Watch?.Invoke("built", m, fn, why);
             if (fn == null)
             {
                 NotYet(m.Decl.File, m.Decl.Span, why, m);
                 return false;
             }
             Inline(fn, m);
+            Watch?.Invoke("inlined", m, fn, "");
             IrPeephole.Run(fn, foldOffsets: true, optimise: true, reuseLoads: !program.Volatiles, hoistMost: 6);
+            Watch?.Invoke("peephole", m, fn, "");
             // (an index check the form shows can't fail, with the methods put in: left out, as x64's;
             // then what only the checks read, an index made 64 bits or a big limit given a value)
             if (IrRanges.Run(fn) is > 0 and int proved)
@@ -365,11 +374,16 @@ namespace Phi.Compiler.CodeGen.A64
             }
             // (a when's dispatch written again where each case jumps back to it; a loop's test not,
             // which measured slower on an M1)
+            Watch?.Invoke("ranges", m, fn, "");
             IrTails.Run(fn, tests: false);
+            Watch?.Invoke("tails", m, fn, "");
             // (after the peephole, which makes a test of x & mask one instruction)
             Selects(fn);
+            Watch?.Invoke("selects", m, fn, "");
             IrUnroll.Run(fn);
+            Watch?.Invoke("unrolled", m, fn, "");
             FoldIndexExtends(fn);
+            Watch?.Invoke("extends", m, fn, "");
             foreach (StructSymbol tested in fn.TypeTables) TypeTable(tested);
             if (Unsupported(fn) is string not)
             {

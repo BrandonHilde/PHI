@@ -1,0 +1,239 @@
+# PHI works an operator's left side out before its right, and a call's arguments first to last (a store works
+# its value out first, then where it goes). Code that works the right side out first, because that's quicker or
+# needs fewer registers, is only used where no one can tell: LeftFirst says when someone could
+# (Compiler/Phi.Compiler/CodeGen/EvaluationOrder.cs). And which statements need a class's variables in memory
+# (X86Generator's NeedsMemory).
+use syntax.tree;
+use syntax.nodes;
+use semantics.binder;
+use semantics.convert;
+use semantics.folding;
+use semantics.types;
+use semantics.symbols;
+
+phi.Order:Library
+{
+	# True when working out the right side first could be seen: one side calls something (which may print, change
+	# what the other side reads, or stop the program) and the other isn't one that nothing can change, or stop.
+	[LeftFirst: ref Expr left; ref Expr right; ref MethodSymbol m; : bln]
+		if (HasEffect: right)
+			if not (Steady: left m) return true;
+		;;
+		if not (HasEffect: left) return false;
+	[end: not (Steady: right m)]
+
+	# True when working the expression out may do something: call a method, make an object, swap in one step, or
+	# read a port.
+	[HasEffect: ref Expr e; : bln]
+		new Nodes all;
+		call all.Expression: e;
+		while (all.Next)
+			if all.expression is empty continue;
+			when all.expression
+				is CallExpr c
+					return true;
+				;;
+				is NewExpr n
+					return true;
+				;;
+				is AtomicExpr a
+					return true;
+				;;
+				is InExpr i
+					return true;
+				;;
+				is NameExpr name
+					if name.call_ exists return true;
+				;;
+				is MemberExpr m
+					if m.call_ exists return true;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+
+	# True when nothing done in between can change the value, or make working it out stop the program: a
+	# constant, or a method's own number, character, bln, enum, pointer or float that it never takes the address
+	# of, and arithmetic on those (but not division, which stops the program on a zero).
+	[Steady: ref Expr e; ref MethodSymbol m; : bln]
+		i64 known: 0;
+		when e
+			is NumberExpr n
+				return true;
+			;;
+			is BoolExpr b
+				return true;
+			;;
+			is DecimalExpr d
+				return true;
+			;;
+			is StringExpr s
+				return true;
+			;;
+			is EmptyExpr x
+				return true;
+			;;
+			is SizeofExpr z
+				return true;
+			;;
+			is NameExpr name
+				if name.call_ exists or name.symbol is empty return false;
+				when name.symbol
+					is ConstantSymbol c
+						return true;
+					;;
+					is FloatConstantSymbol f
+						return true;
+					;;
+					is VariableSymbol v
+						if not v.is_local or m is empty or not (Plain: v.type) return false;
+						call LookAt: m;
+						return not v.addressed;
+					;;
+					else
+					;;
+				;;
+			;;
+			is UnaryExpr u
+				if (Folding.Evaluate: e addr known) return true;
+				return (Steady: u.operand m);
+			;;
+			is CastExpr c
+				if (Folding.Evaluate: e addr known) return true;
+				return (Steady: c.operand m);
+			;;
+			is BinaryExpr b
+				if (Folding.Evaluate: e addr known) return true;
+				if b.object_compare exists or b.array_compare or b.op is BinaryOp.DIVIDE or b.op is BinaryOp.MODULO return false;
+				if not (Plain: (Binder.TypeOf: b.left)) or not (Plain: (Binder.TypeOf: b.right)) return false;
+				return (Steady: b.left m) and (Steady: b.right m);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a value held whole in the variable: a number, chr, bln, enum, pointer, float or method
+	[Plain: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsNumeric) or (t.IsWide) or (t.IsFloat) or (t.IsMethod)]
+
+	# The method's variables whose address it takes (so a call could change them).
+	[LookAt: ref MethodSymbol m;]
+		if m.looked_at return;
+		m.looked_at is true;
+		new Nodes all;
+		call all.Expression: m.decl.result;
+		call all.Body: m.decl.body;
+		while each p in m.decl.parameters
+			ref Stmt one: p;
+			call all.Statement: one;
+		;;
+		while (all.Next)
+			if all.expression is empty continue;
+			if all.expression is AddrExpr a
+				call Taken: a.operand;
+			;;
+			elif all.expression is PointerViewExpr view
+				call Taken: view.pointer;
+			;;
+		;;
+	[end]
+
+	[Taken: ref Expr e;]
+		new Nodes all;
+		call all.Expression: e;
+		while (all.Next)
+			if all.expression is empty continue;
+			if all.expression is NameExpr n
+				if n.symbol is VariableSymbol v
+					v.addressed is true;
+				;;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what needs memory
+
+	# True for a statement that needs the class variables a loop holds to be in memory: it calls something (in
+	# its own values, or in what it tests), or it leaves the method.
+	[NeedsMemory: ref Stmt s; : bln]
+		when s
+			is ReturnStmt r
+				return true;
+			;;
+			is UnsafeStmt u
+				return false;
+			;;
+			is LockedStmt l
+				return true;
+			;;
+			is IfStmt i
+				return (Leaves: i.condition);
+			;;
+			is WhileStmt w
+				if w.init exists
+					ref Stmt first: w.init;
+					if (NeedsMemory: first) return true;
+				;;
+				if (Leaves: w.condition) return true;
+				if w.step is empty return false;
+				return (NeedsMemory: w.step);
+			;;
+			is WhenStmt w
+				if (Leaves: w.subject) return true;
+				while each b in w.branches
+					while each v in b.values.list
+						if (Leaves: v) return true;
+					;;
+				;;
+				return false;
+			;;
+			is AssignStmt a
+				if a.op is AssignOp.DIVIDE or a.op is AssignOp.MODULO return true;
+			;;
+			else
+			;;
+		;;
+		new Nodes all;
+		call all.Statement: s;
+	[end: (AnyLeaves: all)]
+
+	[Leaves: ref Expr e; : bln]
+		new Nodes all;
+		call all.Expression: e;
+	[end: (AnyLeaves: all)]
+
+	# Where control may go somewhere else: a call, or a division, which stops with an error when it's by zero (by
+	# a constant that isn't zero it can't).
+	[AnyLeaves: Nodes all; : bln]
+		while (all.Next)
+			if all.expression is empty
+				if all.statement is CallStmt c return true;
+				continue;
+			;;
+			when all.expression
+				is CallExpr c
+					return true;
+				;;
+				is NewExpr n
+					return true;
+				;;
+				is NameExpr name
+					if name.call_ exists return true;
+				;;
+				is MemberExpr m
+					if m.call_ exists return true;
+				;;
+				is BinaryExpr b
+					if b.op is not BinaryOp.DIVIDE and b.op is not BinaryOp.MODULO continue;
+					i64 by: 0;
+					if not (Folding.Evaluate: b.right addr by) or by is 0 return true;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+}

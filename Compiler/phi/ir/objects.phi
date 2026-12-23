@@ -1,0 +1,138 @@
+# Objects, in the intermediate form (Compiler/Phi.Compiler/CodeGen/Ir/IrBuilder.Objects.cs): where one is, where
+# its owner keeps it, and one given to another.
+use ir.ir;
+use ir.put;
+use ir.form;
+use ir.values;
+use ir.places;
+use syntax.tree;
+use semantics.binder;
+use semantics.convert;
+use semantics.types;
+use semantics.symbols;
+
+phi.FormObjects:Library
+{
+	# where an object is: what an object variable or field holds, or where a struct kept in place is
+	[Address: ref Expr e; : VReg]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsObject) return (FormValues.InReg: (FormValues.Value: e) (Form.Addr));
+		if not (type.IsStruct) or not (FormPlaces.CanAddress: e) call Form.Refuse: ('the object ' (FormValues.Unknown: e));
+	[end: (FormPlaces.AddressOf: e)]
+
+	# the home of the method's own object that e names, or none
+	[HomeOf: ref Expr e; : Word]
+		ref VariableSymbol v;
+		if not (Form.IsVariable: e v) return Word.NONE;
+	[end: Form.facts:(Form.FactsOf: v).owned]
+
+	# where an owner keeps its object's address: a method's own object's home, or an owning field's place
+	[OwnerPlace: ref Expr target; : VReg]
+		Word home: (HomeOf: target);
+		if home is not Word.NONE return (Put.AddressOf: home);
+		if not (FormPlaces.CanAddress: target) call Form.Refuse: ('an object kept in ' (FormValues.Unknown: target));
+	[end: (FormPlaces.AddressOf: target)]
+
+	# where an object is kept: a method's own one's home, or a field's base and offset
+	[Place: ref Expr e; ObjectPlace there;]
+		there.home is (HomeOf: e);
+		there.base is VReg.NONE;
+		there.offset is 0;
+		if there.home is not Word.NONE return;
+		# a class's object, or an element of an array of them: by its address, read each time (a call may change a
+		# class's: it isn't a home only this method reaches)
+		ref VariableSymbol g;
+		if (Form.IsVariable: e g)
+			if not (Form.Ours: g) and (g.type.IsObject) and not (g.type.IsArray) and (Form.Global: g)
+				if Form.facts:(Form.FactsOf: g).held is not VReg.NONE call Form.Refuse: 'an object of a class\'s kept while a loop holds it';
+				there.base is (Put.AddressOf: g.label);
+				return;
+			;;
+		;;
+		if e is IndexExpr ix
+			if (ix.head.type.IsObject) and (FormPlaces.CanAddress: e)
+				there.base is (FormPlaces.AddressOf: e);
+				return;
+			;;
+		;;
+		FieldAt field;
+		bln taken: (FormPlaces.Field: e field);
+		if taken
+			taken is (field.type.IsObject);
+		;;
+		if not taken call Form.Refuse: ('an object kept in a ' (FormValues.NodeKind: e) ' it doesn\'t take');
+		there.base is field.base;
+		there.offset is field.offset;
+	[end]
+
+	# where an object place is: its home's address, or its base and offset added
+	[PlaceAddress: ObjectPlace place; : VReg]
+		VReg d: (Put.Address);
+		if place.home is not Word.NONE
+			call Put.Addr: d place.home;
+			return d;
+		;;
+		call Put.Bin: BinOp.ADD d (Ir.Of: place.base) (FormValues.Small: (Ir.Const: place.offset) true);
+	[end: d]
+
+	# The object at source given to target: an owner (a method's own object, a new field) gets a copy (set), or
+	# takes a call's new object over and frees what it had; anything else is given its values (assign), and a new
+	# object is freed after.
+	[Take: ref Expr target; ref StructSymbol s; VReg source; bln move: false;]
+		if move
+			Word home: (HomeOf: target);
+			if home is not Word.NONE
+				# (a method's own object: through what's known of its home)
+				ObjectPlace there;
+				there.home is home;
+				Opnd was: (Form.LoadObject: there);
+				call Form.StoreObject: there (Ir.Of: source);
+				call FreeKnown: s was;
+				return;
+			;;
+		;;
+		if (Converting.IsOwnedPlace: target)
+			VReg place: (OwnerPlace: target);
+			if not move
+				call Put.Object: 'set' s place source VReg.NONE;
+				return;
+			;;
+			VReg had: (Put.LoadAt: place 0 (Types.ObjectOf: s));
+			call Put.StoreOffset: place 0 (Ir.Of: source) Form.ptr_kind;
+			call Put.Free: s had;
+			return;
+		;;
+		VReg given: (Address: target);
+		call Put.Object: 'assign' s given source VReg.NONE;
+		if move
+			call Put.Free: s source;
+		;;
+	[end]
+
+	# an object given back, unless it's known there's none
+	[FreeKnown: ref StructSymbol s; Opnd was;]
+		if (Ir.IsImm: was) and (Ir.Imm: was) is 0 return;
+		call Put.Free: s (FormValues.InReg: was (Form.Addr));
+	[end]
+
+	# What a method that gives an object gives: its own object handed over (its home emptied, so its end doesn't
+	# free it), or a copy of any other (the caller's to free).
+	[Give: ref Expr value; : Opnd]
+		Word home: (HomeOf: value);
+		if home is not Word.NONE
+			ObjectPlace there;
+			there.home is home;
+			Opnd mine: (Form.LoadObject: there);
+			call Form.StoreObject: there Opnd.ZERO;
+			return mine;
+		;;
+		if (Converting.IsEmpty: value) or (Converting.IsZero: value) return Opnd.ZERO;
+		# a call's new object is the caller's as it is
+		if (Converting.IsObjectCall: value) return (Ir.Of: (FormValues.InReg: (FormValues.Value: value) (Form.Addr)));
+		VReg from: (Address: value);
+		VReg copy: (Put.Address);
+		ptr<ExprHead> head: (value.Head);
+		call Put.ObjectLine: head.start;
+		call Put.Object: 'clone' Form.method_.return_type.struct_ from VReg.NONE copy;
+	[end: (Ir.Of: copy)]
+}

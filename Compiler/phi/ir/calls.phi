@@ -1,0 +1,387 @@
+# Calls, in the intermediate form (the end of Compiler/Phi.Compiler/CodeGen/Ir/IrBuilder.cs). Each works its
+# arguments out first to last (a built-in's from the last) and gives the value of what it gave, or none when
+# that isn't wanted.
+use words;
+use ir.ir;
+use ir.put;
+use ir.form;
+use ir.values;
+use ir.text;
+use ir.arrays;
+use ir.vecs;
+use syntax.tree;
+use semantics.binder;
+use semantics.builtins;
+use semantics.callees;
+use semantics.results;
+use semantics.types;
+use semantics.symbols;
+use user.strings;
+
+phi.FormCalls:Library
+{
+	const int COUNT_ERROR: 6;               # the kind of a count's error (X86Generator's ErrorCountKind)
+
+	# what a call gives
+	[Value: CallExpr c; : VReg]
+		if c.resolved is empty call Form.Refuse: 'a call of nothing';
+		when c.resolved
+			is SysCallDecl system
+				return (System: system c.arguments true);
+			;;
+			is VecMethod vm
+				return (FormVecs.Call: c vm);
+			;;
+			is BuiltinCallee b
+				return (Builtin: b c.arguments true);
+			;;
+			is OutsideFunctionDecl f
+				if Form.on_arm return (Outside: f c.arguments true);
+			;;
+			is PointerCall p
+				return (Through: p c.arguments true);
+			;;
+			is MethodSymbol m
+				# (a struct's method has the struct it's called on among its arguments already: self)
+				if c.callee_target is empty or m.decl.owner.for_struct exists
+					ref MethodSymbol callee: m as ref;
+					return (Call: callee c.arguments true);
+				;;
+			;;
+			else
+			;;
+		;;
+		throw 'a call of a built-in or a method value';
+	[end: VReg.NONE]
+
+	# where a call's answer comes back
+	[ResultIn: ptr<PhiType> t: 0; : CallResult]
+		if (t.IsVoid) return CallResult.NONE;
+		if (t.IsWide) return CallResult.EDX_EAX;
+		if (t.IsVec) return CallResult.XMM0;
+		if (Form.IsF: t) return CallResult.ST0;
+		if (Form.Is64: t) return CallResult.RAX;
+	[end: CallResult.EAX]
+
+	[Argument: CallI call_; Opnd value; MemKind kind;]
+		call_.args++ value;
+		call_.arg_kinds++ kind;
+	[end]
+
+	# how a value of type t is passed
+	[PassedAs: ptr<PhiType> t: 0; : MemKind]
+		if (t.IsString) return Form.ptr_kind;
+	[end: (Form.KindOf: t)]
+
+	# ---------------------------------------------------------------- the system, and outside libraries
+
+	# sys.Name: a system call, its arguments worked out first to last
+	[System: SysCallDecl system; Exprs arguments; bln want: false; : VReg]
+		if arguments.list.len > 6 call Form.Refuse: 'a system call with more than six arguments';
+		ref SysCallI one: new SysCallI;
+		one.number is system.number;
+		one.name is system.name;
+		if want
+			one.dst is (Form.New: (GivenBy: system.result_type));
+		;;
+		while int k: 0; k < arguments.list.len; k++;
+			ref Expr a: arguments.list:k;
+			ptr<PhiType> real: (Form.Real: a);
+			ptr<PhiType> t: real;
+			if k < system.parameter_types.len
+				t is system.parameter_types:k;
+			;;
+			bln number: (Form.Supported: real) and not (Form.IsF: t) and not (t.IsVec) and not (t.IsObject);
+			if not number and not ((Binder.TypeOf: a).IsString) call Form.Refuse: ('a system call given ' (Form.A: real));
+			if not (t.IsString) and not (Form.Supported: t)
+				t is real;
+			;;
+			one.args++ (FormValues.Into: a t);
+		;;
+		call Form.Emit: one;
+	[end: one.dst]
+
+	# what an outside function or a system call gives: an int when it doesn't say
+	[GivenBy: ptr<PhiType> t: 0; : ptr<PhiType>]
+		if t is 0 return Types.int_;
+	[end: t]
+
+	# A function of an outside library, for ARM (called as C does): each value as the binder made it the
+	# parameter's type, worked out first to last.
+	[Outside: OutsideFunctionDecl f; Exprs arguments; bln want: false; : VReg]
+		ptr<PhiType> result: (GivenBy: f.result_type);
+		ref CallI one: new CallI;
+		one.label is (Words.Of: ('_' (Words.Text: (f.CName))));
+		one.outside is true;
+		one.has_variadic_from is f.variadic_from >= 0;
+		if one.has_variadic_from
+			one.variadic_from is f.variadic_from;
+		;;
+		if want
+			one.dst is (Form.New: result);
+		;;
+		one.result is CallResult.EAX;
+		if (Form.IsF: result)
+			one.result is CallResult.ST0;
+		;;
+		elif (Form.Is64: result)
+			one.result is CallResult.RAX;
+		;;
+		one.result_kind is (Form.KindOf: result);
+		one.struct_kind is f.arm_struct_kind;
+		one.struct_size is f.arm_struct_size;
+		while int i: 0; i < arguments.list.len; i++;
+			ref Expr a: arguments.list:i;
+			ptr<PhiType> t: (Form.Real: a);
+			ptr<PhiType> given: (Binder.TypeOf: a);
+			if i is 0 and f.arm_struct_kind is not 0
+				# (where the struct it gives back goes: not one of C's values, see CallI.struct_into)
+				Opnd where: (FormValues.Into: a (Types.PointerTo: Types.u8_));
+				if (Ir.IsImm: where) call Form.Refuse: ((Words.Text: f.library) '.' (Words.Text: f.name) '\'s struct given back to a fixed address');
+				one.struct_into is (Ir.Reg: where);
+				continue;
+			;;
+			bln text: (given.IsString);
+			bln number: (Form.Supported: t) and not (t.IsVec) and not (t.IsObject);
+			if not number and not text call Form.Refuse: ((Words.Text: f.library) '.' (Words.Text: f.name) ' given ' (Form.A: t));
+			if text
+				call Argument: one (Ir.Of: (FormText.Value: a)) Form.ptr_kind;
+			;;
+			else
+				# (as the declaration says: an f32's value goes as an f32, a number to an i64 whole)
+				ptr<PhiType> to: given;
+				if i < f.parameter_types.len
+					to is f.parameter_types:i;
+				;;
+				call Argument: one (FormValues.Small: (FormValues.Into: a to) (Form.Is64: to)) (Form.KindOf: to);
+			;;
+			int copied: 0;
+			if i < f.copied.len
+				copied is f.copied:i;
+			;;
+			one.arg_copies++ copied;
+		;;
+		call Form.Emit: one;
+	[end: one.dst]
+
+	# ---------------------------------------------------------------- a method value, and a built-in
+
+	# A call through a method value (handler: x;): the arguments pushed as for a call by name, then the address the
+	# value holds worked out, and called (the generator's order).
+	[Through: PointerCall through; Exprs arguments; bln want: false; : VReg]
+		int pending: FormText.write_backs.len;
+		ref MethodSignature s: through.signature;
+		# (an object is given as its address, as the generator pushes it)
+		while each p in s.parameters
+			if not (Form.Supported: p) and not (Form.IsText: p) call Form.Refuse: 'a call through a method value that takes what this form doesn\'t';
+		;;
+		bln gives_text: (Form.IsText: s.result);
+		bln nothing: (s.result.IsVoid);
+		bln number: (Form.Supported: s.result) and not (s.result.IsObject);
+		if not nothing and not number and not gives_text call Form.Refuse: 'a call through a method value that gives what this form doesn\'t';
+		if arguments.list.len is not s.parameters.len call Form.Refuse: 'a call through a method value that leaves out arguments';
+		ref CallI one: new CallI;
+		# (a str to write, str x;: where the caller's str is, as a call by name gives it)
+		while int i: 0; i < arguments.list.len; i++;
+			Opnd value;
+			if s.lent:i
+				value is (Ir.Of: (FormText.RefArg: arguments.list:i));
+			;;
+			else
+				value is (FormValues.Into: arguments.list:i s.parameters:i);
+			;;
+			call Argument: one value (PassedAs: s.parameters:i);
+		;;
+		one.target is (FormValues.InReg: (FormValues.Value: through.target) (Form.Addr));
+		if want and not nothing
+			one.dst is (Form.New: s.result);
+		;;
+		one.result is (ResultIn: s.result);
+		one.result_kind is MemKind.D32;
+		if gives_text
+			# where its str goes, pushed last: a slot of this method's that grows, as the generator's
+			call Argument: one (Ir.Of: (Put.AddressOf: (ResultSlot))) Form.ptr_kind;
+		;;
+		if want and one.dst is VReg.NONE call Form.Refuse: 'a method value that gives nothing, used for a value';
+		call Form.Emit: one;
+		call FormText.WriteBackTexts: pending;
+	[end: one.dst]
+
+	# a slot of this method's that grows for a text a call gives, empty to start with and freed at its end
+	[ResultSlot: : Word]
+		Word place: (FormText.NewSlot);
+		ref ZeroI empty_: new ZeroI;
+		empty_.place is place;
+		empty_.size is 16;
+		call Form.AtStart: Form.entry empty_;
+	[end: place]
+
+	# A built-in that's one of the library's routines (OS.Grow): as the generator calls one, its arguments worked
+	# out and pushed from the last to the first, 8 bytes each, and what it gives in eax (rax for an address).
+	[Builtin: BuiltinCallee callee; Exprs arguments; bln want: false; : VReg]
+		ptr<Builtin> b: addr Builtins.all:(callee.place);
+		ptr<u8> name: (Words.Text: b.name);
+		if b.x87 is not Word.NONE
+			# Float.Sqrt and the rest: the FPU's own instruction, as the generator has it
+			if arguments.list.len is not 1 call Form.Refuse: ('a call of ' name ' without its value');
+			VReg x: (Ir.Reg: (FormValues.Convert: (FormValues.Value: arguments.list:0) (Form.Real: arguments.list:0) Types.f64_));
+			VReg r: (Put.Float);
+			call Put.X87: r x VReg.NONE b.x87 b.rounding;
+			if want return r;
+			return VReg.NONE;
+		;;
+		ref CallI one: new CallI;
+		int k: arguments.list.len;
+		while k > 0
+			k--;
+			ref Expr a: arguments.list:k;
+			ptr<PhiType> t: (Form.Real: a);
+			if not (Form.Supported: t) or (Form.IsF: t) or (t.IsVec) or (t.IsObject) call Form.Refuse: ('a call of ' name ' given ' (Form.A: t));
+			call Argument: one (FormValues.Small: (FormValues.Value: a) true) Form.ptr_kind;
+		;;
+		one.label is b.label;
+		one.routine is true;
+		one.result is CallResult.NONE;
+		one.result_kind is MemKind.D32;
+		if b.gives is not BuiltinGives.NOTHING
+			ptr<PhiType> result: (Results.OfBuiltin: callee);
+			if want
+				one.dst is (Form.New: result);
+			;;
+			one.result is CallResult.EAX;
+			if (Form.Is64: result)
+				one.result is CallResult.RAX;
+			;;
+		;;
+		if want and one.dst is VReg.NONE call Form.Refuse: (name ' gives nothing to use');
+		call Form.Emit: one;
+	[end: one.dst]
+
+	# ---------------------------------------------------------------- a method
+
+	[Takes: ref VariableSymbol p; : bln]
+		if (Form.IsText: p.type) or (FormArrays.ArrayParameter: p) return true;
+		if not (Form.Supported: p.type) or p.grows or p.text_ref return false;
+	[end: not (p.type.IsObject) or p.ownership is not Ownership.OWNED]
+
+	# Mem's calls that copy or fill a count of bytes (X86Generator's TakesAMemCount): their last parameter
+	[TakesACount: MethodSymbol m; : bln]
+		ptr<u8> name: (Words.Text: m.decl.name);
+		if not (Strings.Same: name 'Copy') and not (Strings.Same: name 'Move') and not (Strings.Same: name 'Fill') and not (Strings.Same: name 'Fill32') return false;
+	[end: (Strings.Same: (Words.Text: m.decl.owner.file.path) 'lib/phi/memory/mem.phi')]
+
+	[Call: ref MethodSymbol callee; Exprs arguments; bln want: false; : VReg]
+		int pending: FormText.write_backs.len;
+		ptr<u8> name: (Words.Text: callee.name);
+		if callee.is_hook or callee.is_interrupt_handler call Form.Refuse: 'a call of an event';
+		while each p in callee.parameters
+			ref VariableSymbol one_: p;
+			if not (Takes: one_) call Form.Refuse: ('a call of ' name ', which takes what this form doesn\'t');
+		;;
+		ptr<PhiType> gives: callee.return_type;
+		bln nothing: (gives.IsVoid);
+		bln gives_text: (Form.GivesText: callee);
+		if not nothing and not gives_text and not (Form.Supported: gives) call Form.Refuse: ('a call of ' name ', which gives a ' (Types.Show: gives));
+		int given_count: arguments.list.len;
+		if given_count > callee.parameters.len call Form.Refuse: ('a call of ' name ' with more arguments than it takes');
+		ref CallI one: new CallI;
+		one.label is callee.label;
+		one.result_kind is MemKind.D32;
+		if want and not nothing
+			one.dst is (Form.New: gives);
+		;;
+		one.result is (ResultIn: gives);
+		# (one left out is the parameter's default, worked out here, or zero, as the generator does)
+		while int i: 0; i < callee.parameters.len; i++;
+			ref VariableSymbol p: callee.parameters:i;
+			ref Expr given;
+			if i < given_count
+				given is arguments.list:i;
+			;;
+			elif p.decl.values.list.len > 0
+				given is p.decl.values.list:0;
+			;;
+			call Pass: one p given name;
+		;;
+		if given_count > 0 and given_count is callee.parameters.len
+			if (TakesACount: callee)
+				call CheckCount: one callee.decl.name arguments.list:(given_count - 1);
+			;;
+		;;
+		if gives_text
+			# where it puts its result, pushed last: a slot of this method's that grows (the same one each time this
+			# call runs), or a buffer as big as its result can be
+			Word place;
+			if Form.grow_results
+				place is (ResultSlot);
+			;;
+			else
+				place is (Form.Homes: (callee.result_capacity + 7) / 8);
+			;;
+			call Argument: one (Ir.Of: (Put.AddressOf: place)) Form.ptr_kind;
+		;;
+		if want and one.dst is VReg.NONE call Form.Refuse: (name ' gives nothing to use');
+		if not want and (gives.IsObject)
+			# a new object nothing takes: it goes back at once
+			one.dst is (Put.Address);
+			one.result is CallResult.RAX;
+			call Form.Emit: one;
+			call FormText.WriteBackTexts: pending;
+			call Put.Free: gives.struct_ one.dst;
+			return VReg.NONE;
+		;;
+		call Form.Emit: one;
+		call FormText.WriteBackTexts: pending;
+	[end: one.dst]
+
+	# one of a call's arguments (none given: the parameter's zero)
+	[Pass: CallI one; ref VariableSymbol p; ref Expr given; ptr<u8> name: 0;]
+		ptr<PhiType> t: p.type;
+		if (FormArrays.ArrayParameter: p)
+			call FormArrays.Pass: one given;
+			return;
+		;;
+		if p.text_ref
+			# where the caller's str is (it may be written)
+			if given is empty call Form.Refuse: ('a call of ' name ' without its str');
+			call Argument: one (Ir.Of: (FormText.RefArg: given)) Form.ptr_kind;
+			return;
+		;;
+		Opnd value: Opnd.ZERO;
+		if given exists
+			value is (FormValues.Into: given t);
+		;;
+		elif (t.IsString)
+			value is (Ir.Of: (FormText.Empty));
+		;;
+		elif (t.IsVec)
+			value is (Ir.Of: (FormVecs.Zero));
+		;;
+		elif (Form.IsF: t)
+			value is (Ir.Of: (FormValues.Float: 0.0));
+		;;
+		call Argument: one value (PassedAs: t);
+	[end]
+
+	# The generator's EmitMemCountCheck: a count of 2 billion or more (a negative number, or a subtraction below 0)
+	# stops with its error, which names the call's line.
+	[CheckCount: CallI one; Word name: Word.NONE; ref Expr given;]
+		int last: one.args.len - 1;
+		if (Ir.IsImm: one.args:last)
+			i64 known: (Ir.Imm: one.args:last);
+			if known >= 0 and known <= 2147483647 return;
+		;;
+		VReg count: (FormValues.InReg: one.args:last false);
+		one.args:last is (Ir.Of: count);
+		ref Block stop;
+		ref Block go;
+		call Put.Block: stop;
+		call Put.Block: go;
+		call Put.BranchZero: Cond.LT_S count stop go;
+		call Form.Enter: stop;
+		ptr<ExprHead> head: (given.Head);
+		call Put.Stop: ('a count of 2 billion or more for Mem.' (Words.Text: name) ' (a negative number, or a subtraction below 0)') COUNT_ERROR head.start;
+		call Put.Jump: go;
+		call Form.Enter: go;
+	[end]
+}

@@ -1,0 +1,1582 @@
+# Statements, in the intermediate form (the first half of Compiler/Phi.Compiler/CodeGen/Ir/IrBuilder.cs).
+use words;
+use ir.ir;
+use ir.put;
+use ir.form;
+use ir.values;
+use ir.places;
+use ir.objects;
+use ir.calls;
+use ir.text;
+use ir.arrays;
+use ir.vecs;
+use ir.loops;
+use ir.order;
+use ir.lengths;
+use syntax.tree;
+use syntax.nodes;
+use semantics.binder;
+use semantics.builtins;
+use semantics.callees;
+use semantics.convert;
+use semantics.folding;
+use semantics.results;
+use semantics.types;
+use semantics.symbols;
+use user.strings;
+
+# values worked out, first to last
+struct.Values
+{
+	Opnd list[];
+}
+
+phi.FormStatements:Library
+{
+	const int HIERARCHY_ERROR: 10;          # the kind of an object owning itself (X86Generator's ErrorHierarchyKind)
+
+	[All: Stmts body;]
+		call AllFrom: body 0;
+	[end]
+
+	[AllFrom: Stmts body; int first: 0;]
+		while int k: first; k < body.list.len; k++;
+			call One: body.list:k;
+		;;
+	[end]
+
+	# those of a branch, which goes on at after
+	[Branch: ref Block b; Stmts body; ref Block after;]
+		call Form.Enter: b;
+		call All: body;
+		call Put.JumpOn: after;
+	[end]
+
+	[One: ref Stmt s;]
+		# a call, a return or a division that may stop, in a loop holding class variables in registers: they're
+		# written back first and read again after (the generator's fence)
+		if Form.held.len > 0 and not Form.held_in_memory
+			if (Order.NeedsMemory: s)
+				call Fenced: s;
+				return;
+			;;
+		;;
+		when s
+			is VarDecl d
+				call Declaration: d;
+			;;
+			is AssignStmt a
+				call Assignment: a;
+			;;
+			is ObjectAssignStmt o
+				call ObjectGiven: o;
+			;;
+			is TakesStmt t
+				call Takes: t;
+			;;
+			is IfStmt i
+				call If: i;
+			;;
+			is WhileStmt w
+				call While: w s;
+			;;
+			is WhileEachStmt w
+				call Each: w;
+			;;
+			is WhenStmt w
+				call When: w;
+			;;
+			is ConstDecl c
+				# (a constant is its value where it's used)
+			;;
+			is BreakStmt b
+				if Form.loops.len is 0 call Form.Refuse: 'a break outside a loop';
+				call Form.Mark: b.head.start;
+				call Form.Unlock: Form.loops.len;
+				call Put.JumpOn: Form.loops:(Form.loops.len - 1).after;
+			;;
+			is ContinueStmt c
+				if Form.loops.len is 0 call Form.Refuse: 'a continue outside a loop';
+				call Form.Mark: c.head.start;
+				call Form.Unlock: Form.loops.len;
+				call Put.JumpOn: Form.loops:(Form.loops.len - 1).again;
+			;;
+			is ReturnStmt r
+				call Returned: r;
+			;;
+			is UnsafeStmt u
+				# (unsafe leaves out index checks, which the binder has already left out of what's inside, and those
+				# known only when it runs, here)
+				Form.unsafe_depth++;
+				call All: u.body;
+				Form.unsafe_depth--;
+			;;
+			is LockedStmt l
+				call Locked: l;
+			;;
+			is LogStmt l
+				call FormVecs.Log: l;
+			;;
+			is AppendStmt a
+				call FormArrays.Add: a;
+			;;
+			is StringBuildStmt b
+				call Form.Mark: b.head.start;
+				call FormText.Build: b;
+			;;
+			is AppendArrayStmt a
+				call FormArrays.AddArray: a;
+			;;
+			is ArrayAssignStmt a
+				call FormArrays.Assign: a;
+			;;
+			is SetLengthStmt l
+				call FormArrays.SetLength: l;
+			;;
+			is ExitStmt e
+				if not Form.program call Form.Refuse: 'an exit outside a program';
+				call Form.Mark: e.head.start;
+				ref ExitI one: new ExitI;
+				one.code is Opnd.ZERO;
+				if e.code exists
+					one.code is (FormValues.Into: e.code Types.int_);
+				;;
+				call Form.HeldStores: one.held;
+				call Form.Emit: one;
+				call Put.Return;
+			;;
+			is ThrowStmt t
+				if t.text is empty call Form.Refuse: 'a throw without its text';
+				call Form.Mark: t.head.start;
+				Form.text_may_cut is true;
+				ref ThrowI one: new ThrowI;
+				one.text is (FormText.Value: t.text);
+				Form.text_may_cut is false;
+				one.at_ is t.head.start;
+				call Form.HeldStores: one.held;
+				one.kind is t.kind;
+				call Form.Emit: one;
+				# (it never comes back: what follows is reached by nothing)
+				call Put.Return;
+			;;
+			is AtomicStmt a
+				call Atomic: a;
+			;;
+			is FreeStmt f
+				call Free: f;
+			;;
+			is AskStmt a
+				call Ask: a;
+			;;
+			is CallStmt c
+				call Called: c;
+			;;
+			else
+				throw 'a statement it doesn\'t take';
+			;;
+		;;
+	[end]
+
+	[Fenced: ref Stmt s;]
+		while each h in Form.held
+			ref VariableSymbol v: h;
+			call Put.Store: v.label (Ir.Of: Form.facts:(Form.FactsOf: v).held) (Form.KindOf: v.type);
+		;;
+		Form.held_in_memory is true;
+		call One: s;
+		Form.held_in_memory is false;
+		if s is ReturnStmt r return;
+		while each h in Form.held
+			ref VariableSymbol v: h;
+			call Put.Load: Form.facts:(Form.FactsOf: v).held v.label (Form.KindOf: v.type);
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- declarations
+
+	# a name of v where it's declared, for giving it its text
+	[NameAt: ref VariableSymbol v; int start: 0; int stop: 0; ref Expr made_;]
+		call FormValues.NameOf: v made_;
+		ptr<ExprHead> head: (made_.Head);
+		head.start is start;
+		head.stop is stop;
+	[end]
+
+	# text put in what a name stands for
+	[PutIn: ref Expr target; ref Expr value; ptr<u8> why: 0;]
+		if (FormText.Set: target value) return;
+		if why is not 0 call Form.Refuse: why;
+		call Form.Refuse: ('text put in ' (FormValues.Unknown: target));
+	[end]
+
+	[Declaration: VarDecl d;]
+		if d.symbol is empty call Form.Refuse: 'a declaration it doesn\'t take (not a variable)';
+		ref VariableSymbol v: d.symbol;
+		int at_: (Form.FactsOf: v);
+		int start: d.head.start;
+		int given: d.values.list.len;
+
+		if d.is_new and Form.facts:at_.owned is not Word.NONE
+			call NewObject: d v;
+			return;
+		;;
+		if Form.facts:at_.local_table is not Word.NONE
+			# its values put in, one an element (as list:i is v); none: each text empty, where its slot says
+			call Form.Mark: start;
+			if given > 0
+				call TableTexts: d v;
+				return;
+			;;
+			Word table: Form.facts:at_.local_table;
+			while int k: 0; k < v.type.length; k++;
+				VReg text: (Put.Address);
+				call Put.Load: text (Form.Within: table Form.word * k) Form.ptr_kind;
+				call Put.StoreIdx: text Opnd.ZERO 1 Opnd.ZERO MemKind.U8;
+			;;
+			return;
+		;;
+		if Form.facts:at_.local_view is not Word.NONE
+			# empty again each time it runs: its elements let go, its view zero
+			if given > 0 call Form.Refuse: 'an array that grows given values where it\'s declared';
+			call Form.Mark: start;
+			call EmptyView: v Form.facts:at_.local_view;
+			return;
+		;;
+		if Form.facts:at_.slot is not Word.NONE
+			call GrowingText: d v Form.facts:at_.length;
+			return;
+		;;
+		if Form.facts:at_.frame_text is not 0
+			if given > 1 or d.text_size exists call Form.Refuse: 'a str given more than one value where it\'s declared';
+			call Form.Mark: start;
+			if given is 1
+				ref Expr name;
+				call FormValues.NameOf: v name;
+				call PutIn: name d.values.list:0 'a str given what isn\'t text';
+				return;
+			;;
+			# (empty: its first byte the zero that ends it)
+			call Put.Store: (Form.TextPlace: v) Opnd.ZERO MemKind.U8;
+			return;
+		;;
+		if Form.facts:at_.frame is not 0
+			if (Form.OwnObjectArray: v)
+				if given > 0 or d.field_values.list.len > 0 or d.source exists call Form.Refuse: 'an array of objects given values where it\'s declared';
+				call Form.Mark: start;
+				call Put.ObjectLine: start;
+				call NewArray: v (Form.FramePlace: v 0) true;
+				return;
+			;;
+			call Framed: d v;
+			return;
+		;;
+		bln classes: Form.on_arm and not Form.facts:at_.ours;
+		if classes and v.growing_array and (Form.AnyGlobal: v)
+			# (for ARM: a class's array that grows, empty again each time its declaration runs, as the generator's
+			# EmitGrowingArrayEmpty: its elements let go, its view zero)
+			if given > 0 call Form.Refuse: 'an array that grows given values where it\'s declared';
+			call Form.Mark: start;
+			call EmptyView: v v.label;
+			return;
+		;;
+		if Form.on_arm and d.narrows exists
+			# (for ARM: the object an if or when found to be this struct, borrowed)
+			call Form.Mark: start;
+			call Assign: v d.narrows;
+			return;
+		;;
+		if classes
+			if (OfClass: d v) return;
+		;;
+		if not Form.facts:at_.ours and (Form.Global: v)
+			# (a class's own statement, made a method: its variable is the class's, set where it's kept)
+			if given > 1 or d.is_new or d.at_address exists or d.each_of exists and (not Form.on_arm or given > 0) call NotTaken: d v;
+			call Form.Mark: start;
+			Opnd value;
+			if given is 1
+				value is (FormValues.Into: d.values.list:0 v.type);
+			;;
+			else
+				value is (Nothing: v.type);
+			;;
+			# (one a loop round this holds in a register is set there, as an assignment sets it)
+			VReg holds: (Form.HeldValue: v);
+			if holds is not VReg.NONE
+				call Put.Set: holds value;
+				return;
+			;;
+			call Put.Store: v.label (FormValues.Small: value (Form.Is64: v.type)) (Form.KindOf: v.type);
+			return;
+		;;
+		bln plain: given <= 1 and not d.is_new and d.at_address is empty and d.buffer_size is empty and d.more_sizes.list.len is 0 and not d.unsized;
+		if not plain or d.text_size exists or d.each_of exists and given > 0 or d.narrows exists call NotTaken: d v;
+		call Form.Mark: start;
+		ref Expr value;
+		if given is 1
+			value is d.values.list:0;
+		;;
+		call Assign: v value;
+	[end]
+
+	[NotTaken: VarDecl d; ref VariableSymbol v;]
+		call Form.Refuse: ('a declaration it doesn\'t take (' (Shape: d v) ')');
+	[end]
+
+	[Shape: VarDecl d; ref VariableSymbol v; : str]
+		ptr<u8> type: (Types.Show: v.type);
+		if d.is_new return ('new ' type);
+		if d.at_address exists return 'at an address';
+		if d.buffer_size exists return 'a buffer\'s size';
+		if d.more_sizes.list.len > 0 return 'an array of arrays';
+		if d.unsized return 'an array without a size';
+		if d.text_size exists return 'a str\'s size';
+		if d.each_of exists return 'each of';
+		if d.narrows exists return 'a narrowing';
+		if d.values.list.len > 1 return ((d.values.list.len) ' values for a ' type);
+		if v.is_local return ('a ' type ', the method\'s');
+	[end: ('a ' type ', a class\'s')]
+
+	# what a variable with no value is given
+	[Nothing: ptr<PhiType> t: 0; : Opnd]
+		if (t.IsVec) return (Ir.Of: (FormVecs.Zero));
+		if (Form.IsF: t) return (Ir.Of: (FormValues.Float: 0.0));
+	[end: Opnd.ZERO]
+
+	[Assign: ref VariableSymbol v; ref Expr value;]
+		if Form.facts:(Form.FactsOf: v).owned is not Word.NONE call Form.Refuse: 'an object given a value as a number is';
+		VReg dst: (Form.Variable: v);
+		Opnd src;
+		if value exists
+			src is (FormValues.Into: value v.type);
+		;;
+		else
+			src is (Nothing: v.type);
+		;;
+		call Form.SetVariable: dst src v.type;
+	[end]
+
+	# new T x: empty, or from another object
+	[NewObject: VarDecl d; ref VariableSymbol v;]
+		if d.narrows exists or d.at_address exists or d.buffer_size exists or d.more_sizes.list.len > 0 call Form.Refuse: 'a new object it doesn\'t take';
+		if d.source exists
+			ref Stmt source: d.source;
+			call One: source;
+			return;
+		;;
+		# a zeroed object (the first time; after that the old one emptied and used again), then its fields from the
+		# values, in order
+		call Form.Mark: d.head.start;
+		call Put.ObjectLine: d.head.start;
+		call Put.RenewHome: v.type.struct_ Form.facts:(Form.FactsOf: v).owned;
+		call All: d.field_values;
+	[end]
+
+	# a str table's values put in, one an element (as list:i is v)
+	[TableTexts: VarDecl d; ref VariableSymbol v;]
+		ref Expr table;
+		call FormValues.NameOf: v table;
+		while int k: 0; k < d.values.list.len; k++;
+			ref NumberExpr number: new NumberExpr;
+			number.value is k;
+			number.head.type is Types.int_;
+			ref IndexExpr element: new IndexExpr;
+			element.target is table;
+			element.index is number;
+			element.head.type is (Types.Element: v.type);
+			element.head.start is d.head.start;
+			element.head.stop is d.head.stop;
+			ref Expr place: element;
+			call PutIn: place d.values.list:k 'a str table given what isn\'t text';
+		;;
+	[end]
+
+	# an array that grows made empty: its elements let go, its view zero
+	[EmptyView: ref VariableSymbol v; Word home: Word.NONE;]
+		if (FormArrays.OwnsElements: v)
+			call FormArrays.FreeView: v;
+		;;
+		else
+			call Put.FreeText: home;
+		;;
+		call Put.Zero: home 16;
+	[end]
+
+	# a method's own str that grows: its value (or no text), each time the declaration runs; the room it has stays
+	[GrowingText: VarDecl d; ref VariableSymbol v; Word length: Word.NONE;]
+		int given: d.values.list.len;
+		if given > 1 or d.text_size exists call Form.Refuse: 'a str given more than one value where it\'s declared';
+		call Form.Mark: d.head.start;
+		ref Expr name;
+		call FormValues.NameOf: v name;
+		# (a text built where it's declared, str line: ('tick ' t ...): its values put in the str one by one, as
+		# FormText.Inline puts them in a slot of its own, so it isn't built aside and copied, and how long it is
+		# stays known; not when a value names it)
+		if given is 1 and length is not Word.NONE
+			if d.values.list:0 is TextExpr joined
+				if joined.parts.list.len > 0 and not (FormText.Mentions: d.values.list:0 v)
+					call Put.Store: length Opnd.ZERO MemKind.D32;
+					if (FormText.InOneGo: name joined.parts false) return;
+					while int k: 0; k < joined.parts.list.len; k++;
+						call FormText.PutText: name joined.parts.list:k k > 0;
+					;;
+					return;
+				;;
+			;;
+		;;
+		if given is 1
+			call FormText.PutText: name d.values.list:0 false;
+		;;
+		else
+			ref Expr nothing;
+			call NoText: d nothing;
+			call FormText.PutText: name nothing false;
+		;;
+		# (how long it is isn't known yet: it's measured the first time it's added to)
+		if length is not Word.NONE
+			call Put.Store: length Opnd.ZERO MemKind.D32;
+		;;
+	[end]
+
+	# '' where a declaration without a value is
+	[NoText: VarDecl d; ref Expr made_;]
+		ref StringExpr one: new StringExpr;
+		one.head.type is Types.str_;
+		one.head.start is d.head.start;
+		one.head.stop is d.head.stop;
+		made_ is one;
+	[end]
+
+	# new T list[n]: a zeroed object in each (renew: one already there is made zero); an [atmost n] one: what it
+	# held let go, and none in it (the generator's EmitNewArray). Where it is: a place in the frame, or a label.
+	[NewArray: ref VariableSymbol v; Word place: Word.NONE; bln framed: false;]
+		if v.type.filled
+			ref Expr list;
+			call FormValues.NameOf: v list;
+			VReg none: (Put.Number);
+			call Put.Const: none 0;
+			call FormArrays.FreeFrom: list none;
+			call Put.Store: (Part: v place framed (v.type.CountOffset)) Opnd.ZERO MemKind.D32;
+			return;
+		;;
+		while int k: 0; k < v.type.length; k++;
+			VReg slot: (Put.AddressOf: (Part: v place framed Form.word * k));
+			call Put.Object: 'renew' (Types.Element: v.type).struct_ slot VReg.NONE VReg.NONE;
+		;;
+	[end]
+
+	# a part of an array: so many bytes on from its start, which has a name of its own
+	[Part: ref VariableSymbol v; Word place: Word.NONE; bln framed: false; int offset: 0; : Word]
+		if framed return (Form.FramePlace: v offset);
+		if offset is 0 return place;
+	[end: (Form.Within: place offset)]
+
+	# a struct or an array of a size in the frame: zeros, then an array's values in order (the values first, as
+	# they're worked out)
+	[Framed: VarDecl d; ref VariableSymbol v;]
+		ptr<PhiType> t: v.type;
+		int given: d.values.list.len;
+		bln taken: d.field_values.list.len is 0 and d.source is empty;
+		if taken and given > 0
+			taken is (t.IsArray) and not t.filled and given <= t.length;
+			if taken
+				taken is (Form.Supported: (Types.Element: t));
+			;;
+		;;
+		if not taken call Form.Refuse: 'a struct of a method\'s own given its values where it\'s declared';
+		call Form.Mark: d.head.start;
+		new Values its;
+		ptr<PhiType> element: t;
+		if given > 0
+			element is (Types.Element: t);
+			call ValuesOf: d element its;
+		;;
+		call Put.Zero: (Form.FramePlace: v 0) (Form.FrameBytes: v);
+		while int k: 0; k < given; k++;
+			call Put.Store: (Form.FramePlace: v k * (element.ElementSize)) its.list:k (Form.KindOf: element);
+		;;
+	[end]
+
+	# a declaration's values, worked out first to last
+	[ValuesOf: VarDecl d; ptr<PhiType> element: 0; Values its;]
+		while each x in d.values.list
+			ref Expr e: x;
+			its.list++ (FormValues.Small: (FormValues.Into: e element) (Form.Is64: element));
+		;;
+	[end]
+
+	# For ARM, where a class's own statements are a method: a class's variable declared, when it's anything but a
+	# number set where it's kept. False when it's that.
+	[OfClass: VarDecl d; ref VariableSymbol v; : bln]
+		ptr<PhiType> t: v.type;
+		int start: d.head.start;
+		int given: d.values.list.len;
+		bln table: (t.IsTextTable);
+		bln array: (t.IsArray);
+		if d.is_new and (Form.AnyGlobal: v)
+			bln objects: not array or (Form.OwnObjectArray: v);
+			if not objects and t.filled and not t.open and not v.growing_array and v.ownership is Ownership.OWNED
+				# (an [atmost N] one of any size: what it has freed, its count 0)
+				ptr<PhiType> element: (Types.Element: t);
+				objects is (element.IsObject) and element.struct_ exists;
+			;;
+			if objects
+				call NewOfClass: d v;
+				return true;
+			;;
+		;;
+		if v.needs_init_code and table and given > 0 and not d.is_new and d.each_of is empty
+			# (a class's str array given texts worked out as it runs: each put in, as list:i is v)
+			call Form.Mark: start;
+			call TableTexts: d v;
+			return true;
+		;;
+		if v.needs_init_code and array and given > 1 and not d.is_new and d.each_of is empty
+			if (FormPlaces.GlobalArray: v)
+				# a class's array given values worked out as it runs: each in its place, zeros after
+				call Form.Mark: start;
+				ptr<PhiType> element: (Types.Element: t);
+				new Values its;
+				call ValuesOf: d element its;
+				while int k: 0; k < t.length; k++;
+					Opnd value: Opnd.ZERO;
+					if k < given
+						value is its.list:k;
+					;;
+					call Put.Store: (Part: v v.label false k * (element.ElementSize)) value (Form.KindOf: element);
+				;;
+				return true;
+			;;
+		;;
+		if v.needs_init_code and (Form.IsText: t) and not d.is_new and (given is 1 or given is 0 and d.at_address is empty)
+			# (a class's str declared without a value, a while each's character too: empty, as is '' gives it; or
+			# given text worked out as it runs, as an assignment would give it)
+			call Form.Mark: start;
+			ref Expr name;
+			call NameAt: v start d.head.stop name;
+			ref Expr value;
+			if given is 1
+				value is d.values.list:0;
+			;;
+			else
+				call NoText: d value;
+			;;
+			call PutIn: name value 0;
+			return true;
+		;;
+		# (a class's variable with constant values: they're in the program's data already, as x86's generator has it)
+		if not v.needs_init_code return true;
+		if given > 0 or d.field_values.list.len > 0 or d.source exists or d.is_new or d.at_address exists return false;
+		if (Form.GlobalStruct: v)
+			# (a class's struct declared in a loop or a branch: zeros again each time it's reached)
+			call Form.Mark: start;
+			call Put.Zero: v.label t.struct_.size;
+			return true;
+		;;
+		if not array or d.each_of exists or v.growing_array or v.grows or t.filled return false;
+		if not (Form.AnyGlobal: v) or not (Form.FixedArray: t) return false;
+		ptr<PhiType> of: (Types.Element: t);
+		if (of.IsObject) or (of.IsInlineText) return false;
+		# (and a class's array of a size, of numbers or plain structs, declared there: the same)
+		call Form.Mark: start;
+		call Put.Zero: v.label (t.ByteSize);
+	[end: true]
+
+	# a class's object, or its array of them, as the generator's EmitNewDecl makes it, by where it's kept
+	[NewOfClass: VarDecl d; ref VariableSymbol v;]
+		bln array: (v.type.IsArray);
+		if d.narrows exists or d.at_address exists or d.more_sizes.list.len > 0 or d.buffer_size exists and not array call Form.Refuse: 'a new object it doesn\'t take';
+		if d.source exists
+			ref Stmt source: d.source;
+			call One: source;
+			return;
+		;;
+		call Form.Mark: d.head.start;
+		call Put.ObjectLine: d.head.start;
+		if array
+			if d.values.list.len > 0 or d.field_values.list.len > 0 call Form.Refuse: 'an array of objects given values where it\'s declared';
+			call NewArray: v v.label false;
+			return;
+		;;
+		VReg slot: (Put.AddressOf: v.label);
+		call Put.Object: 'renew' v.type.struct_ slot VReg.NONE VReg.NONE;
+		call All: d.field_values;
+	[end]
+
+	# ---------------------------------------------------------------- assignments
+
+	[Assignment: AssignStmt a;]
+		ptr<PhiType> t: (Binder.TypeOf: a.target);
+		bln set: a.op is AssignOp.SET and not a.has_values;
+		if set and (Form.IsText: t)
+			call Form.Mark: a.head.start;
+			call PutIn: a.target a.value 0;
+			return;
+		;;
+		if not set or (t.IsObject) call Form.Refuse: 'an assignment it doesn\'t take';
+		call Form.Mark: a.head.start;
+		ref VariableSymbol v;
+		if (Form.IsVariable: a.target v)
+			if (Form.Ours: v)
+				call Assign: v a.value;
+				return;
+			;;
+		;;
+		if a.target is IndexExpr lane
+			if ((Binder.TypeOf: lane.target).IsVec)
+				call FormVecs.SetLane: lane a.value;
+				return;
+			;;
+		;;
+		if v exists
+			VReg holds: (Form.HeldValue: v);
+			if holds is not VReg.NONE
+				call Put.Set: holds (FormValues.Into: a.value v.type);
+				return;
+			;;
+			if (Form.Global: v)
+				call Put.Store: v.label (FormValues.Into: a.value v.type) (Form.KindOf: v.type);
+				return;
+			;;
+		;;
+		if (FormPlaces.IsField: a.target)
+			# (the value first, then where it goes: the field's pointer is read after it)
+			Opnd value: (FormValues.Into: a.value t);
+			FieldAt there;
+			bln found: (FormPlaces.Field: a.target there);
+			call Put.StoreOffset: there.base there.offset (FormValues.Small: value (Form.Is64: there.type)) (Form.KindOf: there.type);
+			return;
+		;;
+		if a.target is NameExpr n
+			if n.symbol exists
+				if n.symbol is FieldPathSymbol f
+					if (Form.Supported: f.type) and not (f.type.IsObject)
+						if (Form.GlobalStruct: f.root)
+							call Put.Store: (Form.Within: f.root.label f.offset) (FormValues.Into: a.value f.type) (Form.KindOf: f.type);
+							return;
+						;;
+						if (FormPlaces.InFrame: f.root)
+							call Put.Store: (Form.FramePlace: f.root f.offset) (FormValues.Into: a.value f.type) (Form.KindOf: f.type);
+							return;
+						;;
+					;;
+				;;
+			;;
+		;;
+		if a.target is IndexExpr ix
+			ref VariableSymbol array;
+			ElementAt there;
+			Opnd value;
+			if (FormPlaces.InClassArray: ix array)
+				value is (FormValues.Into: a.value t);
+				call FormPlaces.ArrayElement: ix array there;
+			;;
+			elif (Form.IsText: (Binder.TypeOf: ix.target)) and (FormPlaces.IsCharacter: ix) and (Form.Supported: t)
+				# a character of a str: the value, then where (checked), as the generator
+				value is (FormValues.Into: a.value t);
+				call FormPlaces.Character: ix there;
+				call Put.StoreIdx: there.base there.index 1 (FormValues.Small: value false) MemKind.U8;
+				return;
+			;;
+			elif (FormPlaces.InView: ix)
+				value is (FormValues.Into: a.value t);
+				call FormPlaces.ViewElement: ix there;
+			;;
+			elif (FormPlaces.InPlace: ix)
+				value is (FormValues.Into: a.value t);
+				call FormPlaces.PlacedElement: ix there;
+			;;
+			elif ((Binder.TypeOf: ix.target).IsPointer)
+				# (the value first, then where it goes, as the generator works them out)
+				value is (FormValues.Into: a.value t);
+				call FormPlaces.Element: ix there;
+			;;
+			else
+				throw 'an assignment to IndexExpr';
+			;;
+			call Put.StoreIdx: there.base there.index there.scale (FormValues.Small: value (Form.Is64: t)) (Form.KindOf: t);
+			return;
+		;;
+		call Form.Refuse: ('an assignment to ' (FormValues.NodeKind: a.target));
+	[end]
+
+	[ObjectGiven: ObjectAssignStmt given;]
+		if given.kind is ObjectAssignKind.CLEAR
+			# x is empty: what it had is freed
+			call Form.Mark: given.head.start;
+			ObjectPlace place;
+			call FormObjects.Place: given.target place;
+			Opnd had: (Form.LoadObject: place);
+			call Form.StoreObject: place Opnd.ZERO;
+			call FormObjects.FreeKnown: given.of had;
+			return;
+		;;
+		if given.kind is not ObjectAssignKind.COPY and given.kind is not ObjectAssignKind.MOVE call Form.Refuse: 'an ObjectAssignStmt';
+		# the generator's EmitObjectAssign: a copy of the value's object (set into an owner's place, assign into a
+		# borrowed one), or a call's new object taken over
+		call Form.Mark: given.head.start;
+		call Put.ObjectLine: given.head.start;
+		VReg source;
+		bln move: given.kind is ObjectAssignKind.MOVE;
+		if move
+			source is (FormValues.InReg: (FormValues.Value: given.value) (Form.Addr));
+		;;
+		else
+			source is (FormObjects.Address: given.value);
+		;;
+		call FormObjects.Take: given.target given.of source move;
+	[end]
+
+	# The generator's EmitTakes: the source's place, then the target's; the object moves, the source is left empty,
+	# and what the target had is freed (unless it was nothing, or the same object).
+	[Takes: TakesStmt t;]
+		if t.of is empty call Form.Refuse: 'a takes it doesn\'t take';
+		call Form.Mark: t.head.start;
+		ObjectPlace from;
+		call FormObjects.Place: t.source from;
+		if t.inside exists
+			# nodes:a.left takes nodes:b; when a is b, it would own itself: an error then
+			VReg source: (FormObjects.PlaceAddress: from);
+			ObjectPlace inside;
+			call FormObjects.Place: t.inside inside;
+			VReg inside_at: (FormObjects.PlaceAddress: inside);
+			ref Block stop;
+			ref Block apart;
+			call Put.Block: stop;
+			call Put.Block: apart;
+			call Form.Reach;
+			call Put.Branch: Cond.EQ inside_at (Ir.Of: source) stop apart;
+			call Form.Enter: stop;
+			call Put.Stop: 'an object can\'t take the object it\'s inside of (it would own itself)' HIERARCHY_ERROR t.head.start;
+			call Put.Return;
+			call Form.Enter: apart;
+		;;
+		ObjectPlace to;
+		call FormObjects.Place: t.target to;
+		Opnd moved: (Form.LoadObject: from);
+		call Form.StoreObject: from Opnd.ZERO;
+		Opnd had: (Form.LoadObject: to);
+		call Form.StoreObject: to moved;
+		# (a target known to be empty, as a list's new node's next one is, frees nothing)
+		if (Ir.IsImm: had)
+			if (Ir.Imm: had) is 0 return;
+		;;
+		VReg its: (FormValues.InReg: had (Form.Addr));
+		ref Block check;
+		ref Block free_;
+		ref Block after;
+		call Put.Block: check;
+		call Put.Block: free_;
+		call Put.Block: after;
+		call Put.BranchZero: Cond.EQ its after check;
+		call Form.Enter: check;
+		call Put.Branch: Cond.EQ its moved after free_;
+		call Form.Enter: free_;
+		call Put.Free: t.of its;
+		call Form.StartBlock: after;
+	[end]
+
+	# ---------------------------------------------------------------- if and when
+
+	[If: IfStmt i;]
+		if i.condition is ThrowsExpr throws_
+			call Guarded: i throws_;
+			return;
+		;;
+		if i.condition is HasWhenExpr h call Form.Refuse: 'an if it doesn\'t take';
+		if not Form.on_arm
+			if i.condition is IsTypeExpr t call Form.Refuse: 'an if it doesn\'t take';
+		;;
+		call Form.Mark: i.head.start;
+		ref Block then;
+		ref Block after;
+		ref Block otherwise;
+		call Put.Block: then;
+		call Put.Block: after;
+		otherwise is after;
+		if i.has_else
+			call Put.Block: otherwise;
+		;;
+		call FormValues.Condition: i.condition then otherwise;
+		# laid out then, else, after: the else runs on into what follows
+		call Branch: then i.then after;
+		if i.has_else
+			call Branch: otherwise i.otherwise after;
+		;;
+		call Form.Enter: after;
+	[end]
+
+	# The generator's EmitIfThrows: a catch record, the call, the record off again; a throw comes to caught instead,
+	# where err is given the error (a struct of the method's own; or, for ARM, where a class's own statements are a
+	# method too, the class's).
+	[Guarded: IfStmt tried; ThrowsExpr throws_;]
+		Word place: Word.NONE;
+		if tried.then.list.len > 0
+			if tried.then.list:0 is VarDecl d
+				if d.symbol exists
+					ref VariableSymbol v: d.symbol;
+					bln in_frame: Form.facts:(Form.FactsOf: v).frame is not 0;
+					bln kept: in_frame;
+					if not kept and Form.on_arm
+						kept is (Form.GlobalStruct: v);
+					;;
+					if kept
+						if v.type.struct_.size is Form.ERROR_BYTES
+							place is (Part: v v.label in_frame 0);
+						;;
+					;;
+				;;
+			;;
+		;;
+		if place is Word.NONE call Form.Refuse: 'a catch whose err isn\'t an Error';
+		if Form.locks.len > 0 call Form.Refuse: 'a catch inside a locked block';
+		call Form.Mark: tried.head.start;
+		Word record: (Form.Homes: 6);
+		ref Block body;
+		ref Block caught;
+		ref Block after;
+		ref Block otherwise;
+		call Put.Block: body;
+		call Put.Block: caught;
+		call Put.Block: after;
+		otherwise is after;
+		if tried.has_else
+			call Put.Block: otherwise;
+		;;
+		ref CatchI catch_: new CatchI;
+		catch_.record is record;
+		catch_.caught is caught;
+		call Form.Emit: catch_;
+		ref TryT try_: new TryT;
+		try_.body is body;
+		try_.caught is caught;
+		Form.current.finish is try_;
+		call Form.Enter: body;
+		ref Stmt guarded: throws_.guarded;
+		call One: guarded;
+		# (and the look at an answer that can say it failed, inside the guard)
+		call All: throws_.after;
+		if Form.current.finish exists call Form.Refuse: 'a guard whose call\'s answer always fails';
+		ref UncatchI off: new UncatchI;
+		off.record is record;
+		call Form.Emit: off;
+		call Put.JumpOn: otherwise;
+		call Form.Enter: caught;
+		ref CaughtI error: new CaughtI;
+		error.place is place;
+		call Form.Emit: error;
+		call AllFrom: tried.then 1;
+		call Put.JumpOn: after;
+		if tried.has_else
+			call Branch: otherwise tried.otherwise after;
+		;;
+		call Form.Enter: after;
+	[end]
+
+	[When: WhenStmt w;]
+		bln types: false;
+		while each b in w.branches
+			if b.type_name is not Word.NONE
+				types is true;
+			;;
+		;;
+		ptr<PhiType> subject: (Form.Real: w.subject);
+		if not types and ((Form.IsText: subject) or (subject.IsTextPointer))
+			call WhenText: w;
+			return;
+		;;
+		if Form.on_arm and types
+			call WhenType: w;
+			return;
+		;;
+		if types or not (Form.Supported: subject) or (Form.IsF: subject) or (subject.IsPointer) or (subject.IsObject) call Form.Refuse: 'a when it doesn\'t take';
+		call Form.Mark: w.head.start;
+		VReg value: (FormValues.InReg: (FormValues.Value: w.subject) (Form.Is64: subject));
+		ref Block after;
+		ref Block otherwise;
+		call Put.Block: after;
+		otherwise is after;
+		if w.has_else
+			call Put.Block: otherwise;
+		;;
+		ref SwitchT one: new SwitchT;
+		one.value is value;
+		one.default is otherwise;
+		new BlockList bodies;
+		while each b in w.branches
+			ref Block body;
+			call Put.Block: body;
+			while each x in b.values.list
+				i64 k: 0;
+				ref Expr e: x;
+				if not (CaseOf: e addr k) call Form.Refuse: 'a when whose values aren\'t numbers known when it\'s built';
+				one.case_values++ k;
+				one.case_targets++ body;
+			;;
+			bodies.list++ body;
+		;;
+		call Form.Reach;
+		Form.current.finish is one;
+		call Bodies: w bodies otherwise after;
+	[end]
+
+	# each branch's statements in its block, and the else's
+	[Bodies: WhenStmt w; BlockList bodies; ref Block otherwise; ref Block after;]
+		while int k: 0; k < w.branches.len; k++;
+			call Branch: bodies.list:k w.branches:k.body after;
+		;;
+		if w.has_else
+			call Branch: otherwise w.otherwise after;
+		;;
+		call Form.Enter: after;
+	[end]
+
+	# the number a branch's value is
+	[CaseOf: ref Expr e; ptr<i64> value: 0; : bln]
+		if e is StringExpr s
+			int c: (Converting.CharacterOf: e);
+			if c >= 0
+				value:0 is c;
+				return true;
+			;;
+		;;
+	[end: (Folding.Evaluate: e value)]
+
+	# where the text of a when's subject or value is
+	[TextAt: ref Expr e; : VReg]
+		if ((Form.Real: e).IsTextPointer) return (FormValues.InReg: (FormValues.Value: e) (Form.Addr));
+	[end: (FormText.Value: e)]
+
+	# the subject's text once, then each value compared with it in turn (phi_strcmp), the first that's the same taken
+	[WhenText: WhenStmt w;]
+		call Form.Mark: w.head.start;
+		VReg subject: (TextAt: w.subject);
+		ref Block after;
+		ref Block otherwise;
+		call Put.Block: after;
+		otherwise is after;
+		if w.has_else
+			call Put.Block: otherwise;
+		;;
+		new BlockList bodies;
+		while each b in w.branches
+			ref Block body;
+			call Put.Block: body;
+			bodies.list++ body;
+		;;
+		while int k: 0; k < w.branches.len; k++;
+			while int j: 0; j < w.branches:k.values.list.len; j++;
+				VReg other: (TextAt: w.branches:k.values.list:j);
+				VReg differs: (Put.Number);
+				call Put.Text: TextOp.EQUAL differs subject other;
+				ref Block next;
+				call Put.Block: next;
+				call Form.Reach;
+				call Put.BranchZero: Cond.EQ differs bodies.list:k next;
+				call Form.Enter: next;
+			;;
+		;;
+		call Put.JumpOn: otherwise;
+		call Bodies: w bodies otherwise after;
+	[end]
+
+	# (for ARM: which struct an interface value holds: its type table, the 8 bytes before it, read once and compared
+	# with each struct's)
+	[WhenType: WhenStmt w;]
+		call Form.Mark: w.head.start;
+		VReg object: (FormValues.InReg: (FormValues.Value: w.subject) (Form.Addr));
+		ref Block after;
+		ref Block otherwise;
+		ref Block some;
+		call Put.Block: after;
+		otherwise is after;
+		if w.has_else
+			call Put.Block: otherwise;
+		;;
+		call Put.Block: some;
+		new BlockList bodies;
+		while each b in w.branches
+			ref Block body;
+			call Put.Block: body;
+			bodies.list++ body;
+		;;
+		call Form.Reach;
+		call Put.BranchZero: Cond.EQ object otherwise some;
+		call Form.Enter: some;
+		VReg table: (FormValues.TypeTableIn: object);
+		while int k: 0; k < w.branches.len; k++;
+			ref Block next: otherwise;
+			bln last: k is w.branches.len - 1;
+			if not last
+				call Put.Block: next;
+			;;
+			call Put.Branch: Cond.EQ table (Ir.Of: (FormValues.TypeTableOf: w.branches:k.of)) bodies.list:k next;
+			if not last
+				call Form.Enter: next;
+			;;
+		;;
+		call Bodies: w bodies otherwise after;
+	[end]
+
+	# ---------------------------------------------------------------- loops
+
+	# Tested before the first time round, then at the bottom: one jump each time round, back to the top while it
+	# holds (the generator's loops are the same).
+	[While: WhileStmt loop; ref Stmt itself;]
+		if loop.init exists
+			ref Stmt init: loop.init;
+			call One: init;
+		;;
+		# (a simple loop done a vec at a time first, where it can be)
+		call FormLoops.Vectorize: loop itself;
+		# the class variables the loop changes, in registers through it, as the generator keeps them (read before it,
+		# written back after it and before an error it stops with), when it calls nothing and nothing else reaches
+		# them
+		int holding: 0;
+		if Form.held.len is 0
+			if (Fenceable: itself)
+				call Hold: itself;
+				holding is Form.held.len;
+			;;
+		;;
+		ref Block body;
+		ref Block step;
+		ref Block after;
+		call Put.Block: body;
+		call Put.Block: step;
+		call Put.Block: after;
+		call Form.Mark: loop.head.start;
+		call FormValues.Condition: loop.condition body after;
+		call Form.Enter: body;
+		call Inside: loop.body step after;
+		call Form.StartBlock: step;
+		if loop.step exists
+			call One: loop.step;
+		;;
+		call Form.Mark: loop.head.start;
+		call FormValues.Condition: loop.condition body after;
+		call Form.Enter: after;
+		# (only the loop that holds them writes them back and lets them go: a loop inside it holds nothing of its own)
+		if holding is 0 return;
+		while int k: 0; k < holding; k++;
+			ref VariableSymbol v: Form.held:k;
+			call Put.Store: v.label (Ir.Of: Form.facts:(Form.FactsOf: v).held) (Form.KindOf: v.type);
+		;;
+		while int k: 0; k < holding; k++;
+			ref VariableSymbol v: Form.held:k;
+			Form.facts:(Form.FactsOf: v).held is VReg.NONE;
+		;;
+		Form.held.len is 0;
+	[end]
+
+	# a loop's statements, where a continue goes to step and a break to after
+	[Inside: Stmts body; ref Block step; ref Block after;]
+		LoopEnds ends;
+		ends.again is step;
+		ends.after is after;
+		Form.loops++ ends;
+		call All: body;
+		Form.loops.len is Form.loops.len - 1;
+	[end]
+
+	# May a loop hold class variables? A statement in it that needs them in memory, a call or a return, has them
+	# written back before it and read again after, as the generator does: unless it has a break or continue, which
+	# would leave with them in neither; then none is held. Nor in a loop with a locked block: what's under a lock is
+	# shared with other threads, and a value kept in a register would be written back outside the lock, over theirs.
+	[Fenceable: ref Stmt loop; : bln]
+		if (Order.NeedsMemory: loop) return false;
+		new Nodes all;
+		call all.Statement: loop;
+		while (all.Next)
+			if all.expression exists
+				if all.expression is AtomicExpr a return false;
+				continue;
+			;;
+			ref Stmt s: all.statement;
+			when s
+				is FreeStmt f
+					return false;
+				;;
+				is LockedStmt l
+					return false;
+				;;
+				is AtomicStmt a
+					return false;
+				;;
+				is StringBuildStmt b
+					return false;
+				;;
+				is AssignStmt set
+					if ((Binder.TypeOf: set.target).IsString) return false;
+				;;
+				else
+				;;
+			;;
+			if s is loop continue;
+			if (Order.NeedsMemory: s)
+				if (Jumps: s) return false;
+			;;
+		;;
+	[end: true]
+
+	# a break or a continue anywhere in it?
+	[Jumps: ref Stmt s; : bln]
+		new Nodes all;
+		call all.Statement: s;
+		while (all.Next)
+			if all.statement is empty continue;
+			if all.statement is BreakStmt b return true;
+			if all.statement is ContinueStmt c return true;
+		;;
+	[end: false]
+
+	# the class variables a loop assigns, which may be kept in registers through it, each read into one (by name)
+	[Hold: ref Stmt loop;]
+		if not Form.holds return;
+		new Nodes all;
+		call all.Statement: loop;
+		while (all.Next)
+			if all.statement is empty continue;
+			if all.statement is AssignStmt a
+				ref VariableSymbol v;
+				if not (Form.IsVariable: a.target v) continue;
+				if (Form.Ours: v) or not (Form.Global: v) or not (Lengths.Holdable: v Form.unit) continue;
+				call HoldOne: v;
+			;;
+		;;
+		while int k: 0; k < Form.held.len; k++;
+			ref VariableSymbol v: Form.held:k;
+			VReg its: (Form.New: v.type v.name);
+			call Put.Load: its v.label (Form.KindOf: v.type);
+			Form.facts:(Form.Track: v).held is its;
+		;;
+	[end]
+
+	# one more of them, in its place by name
+	[HoldOne: ref VariableSymbol v;]
+		while each h in Form.held
+			if h is v return;
+		;;
+		Form.held++ v;
+		int k: Form.held.len - 1;
+		while k > 0
+			if (Before: Form.held:(k - 1).name v.name) or Form.held:(k - 1).name is v.name break;
+			Form.held:k is Form.held:(k - 1);
+			k--;
+		;;
+		Form.held:k is v;
+	[end]
+
+	# does one name come before another, letter by letter as numbers?
+	[Before: Word first: Word.NONE; Word second: Word.NONE; : bln]
+		ptr<u8> a: (Words.Text: first);
+		ptr<u8> b: (Words.Text: second);
+		int k: 0;
+		unsafe
+			while a:k is b:k and a:k is not 0
+				k++;
+			;;
+		;;
+	[end: a:k < b:k]
+
+	# the generator's: the index from 0, while it's under how many the array has now (read each time: the body may
+	# add to it), the element fetched each time round
+	[Each: WhileEachStmt each_;]
+		if each_.current is empty call Form.Refuse: 'a WhileEachStmt';
+		ptr<PhiType> gives: (Binder.TypeOf: each_.current);
+		bln object: (gives.IsObject);
+		if each_.fetch is empty and not object
+			if not (Form.InPlaceStruct: gives) or not (FormPlaces.CanAddress: each_.current) call Form.Refuse: 'a while each over structs where they are';
+		;;
+		if not (FormPlaces.CanCount: each_.array) call Form.Refuse: ('a while each over ' (FormValues.Unknown: each_.array));
+		call Form.Mark: each_.head.start;
+		ref VariableSymbol counter: each_.index.symbol;
+		if not (Form.Supported: counter.type) or (Form.Is64: counter.type) call Form.Refuse: 'a while each with a wide index';
+		VReg i: (Form.Variable: counter);
+		call Form.SetVariable: i Opnd.ZERO counter.type;
+		ref Block body;
+		ref Block step;
+		ref Block after;
+		call Put.Block: body;
+		call Put.Block: step;
+		call Put.Block: after;
+		call FormPlaces.EachTest: each_.array i body after;
+		call Form.Enter: body;
+		if each_.fetch exists
+			call One: each_.fetch;
+		;;
+		else
+			ref VariableSymbol element: each_.element.symbol;
+			if not (Form.Supported: element.type) or Form.facts:(Form.FactsOf: element).owned is not Word.NONE call Form.Refuse: 'a while each\'s element it doesn\'t take';
+			# an object's address, or where a struct is in the array (the element itself)
+			VReg its: (Form.Variable: element);
+			Opnd value;
+			if object
+				value is (FormValues.Value: each_.current);
+			;;
+			else
+				value is (Ir.Of: (FormPlaces.AddressOf: each_.current));
+			;;
+			call Form.SetVariable: its value element.type;
+		;;
+		call Inside: each_.body step after;
+		call Form.StartBlock: step;
+		call Put.Add: i i 1;
+		call Form.Mark: each_.head.start;
+		call FormPlaces.EachTest: each_.array i body after;
+		call Form.Enter: after;
+	[end]
+
+	# ---------------------------------------------------------------- return, locks, atomic, free, ask
+
+	[Returned: ReturnStmt r;]
+		call Form.Mark: r.head.start;
+		if r.value exists
+			if Form.locks.len > 0
+				if (Calls: r.value) call Form.Refuse: 'a return from inside a lock whose value calls a method';
+			;;
+			call Form.Return: r.value;
+			return;
+		;;
+		call Form.Unlock: 0;
+		if Form.current.finish exists return;
+		call Form.TidyUp;
+		call Put.Return;
+	[end]
+
+	# does a value call anything?
+	[Calls: ref Expr e; : bln]
+		new Nodes all;
+		call all.Expression: e;
+		while (all.Next)
+			if all.expression is empty continue;
+			when all.expression
+				is CallExpr c
+					return true;
+				;;
+				is NameExpr n
+					if n.call_ exists return true;
+				;;
+				is MemberExpr m
+					if m.call_ exists return true;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+
+	[Locked: LockedStmt l;]
+		ref VariableSymbol v;
+		LockTaken taken;
+		if (Form.IsVariable: l.guard v)
+			if v.type.kind is TypeKind.LOCK and (Form.AnyGlobal: v)
+				taken.label is v.label;
+			;;
+		;;
+		if taken.label is Word.NONE
+			# (for ARM, a lock anywhere: a struct's, an element's, by its address)
+			bln there: Form.on_arm and (Binder.TypeOf: l.guard).kind is TypeKind.LOCK;
+			if there
+				there is (FormPlaces.CanAddress: l.guard);
+			;;
+			if not there call Form.Refuse: 'a lock that isn\'t a class\'s variable';
+		;;
+		call Form.Mark: l.head.start;
+		if taken.label is Word.NONE
+			taken.label is (Words.Of: ('@lock' Form.locks_made));
+			Form.locks_made++;
+			taken.address is (FormPlaces.AddressOf: l.guard);
+		;;
+		taken.saved is (Put.Address: (Words.Of: 'catch'));
+		taken.loops is Form.loops.len;
+		ref LockI one: new LockI;
+		one.label is taken.label;
+		one.saved is taken.saved;
+		one.at_ is taken.address;
+		call Form.Emit: one;
+		Form.locks++ taken;
+		call All: l.body;
+		Form.locks.len is Form.locks.len - 1;
+		call Form.GiveBack: taken;
+	[end]
+
+	# the value, then where (the generator's order), then the one step
+	[Atomic: AtomicStmt a;]
+		call Form.Mark: a.head.start;
+		ptr<PhiType> t: (Binder.TypeOf: a.target);
+		int size: (t.ElementSize);
+		if not (FormPlaces.CanAddress: a.target) or size is 16 or not (Form.IsPower: size) call Form.Refuse: ('atomic on ' (FormValues.Unknown: a.target));
+		bln wide: (Form.Is64: t);
+		ref AtomicI one: new AtomicI;
+		one.op is a.op;
+		one.bytes is size;
+		if a.op is AtomicOp.COMPARE_SWAP
+			one.value is (FormValues.Small: (FormValues.Into: a.value t) wide);
+			one.expected is (FormValues.Small: (FormValues.Into: a.expected t) wide);
+			one.address is (FormPlaces.AddressOf: a.target);
+			one.dst is (Put.Number);
+			call Form.Emit: one;
+			return;
+		;;
+		ptr<PhiType> as_: Types.int_;
+		if a.op is AtomicOp.SWAP
+			as_ is t;
+		;;
+		elif wide
+			as_ is Types.i64_;
+		;;
+		one.value is (FormValues.Small: (FormValues.Into: a.value as_) wide);
+		one.address is (FormPlaces.AddressOf: a.target);
+		call Form.Emit: one;
+	[end]
+
+	[Free: FreeStmt f;]
+		if f.of exists
+			# free p;  where p points at a struct that owns objects: they go with it, as an object's do when its owner
+			# lets go (the routine that frees one of that struct)
+			call Form.Mark: f.head.start;
+			call Put.Free: f.of (FormValues.InReg: (FormValues.Value: f.pointer) (Form.Addr));
+			return;
+		;;
+		if f.releaser is empty call Form.Refuse: 'a FreeStmt';
+		call Form.Mark: f.head.start;
+		new Exprs given;
+		given.list++ f.pointer;
+		VReg nothing: (FormCalls.Call: f.releaser given false);
+	[end]
+
+	# A line of input into a str (the runtime's phi_ask: up to its room; one that grows, phi_ask_grows: up to 255
+	# characters), as the generator's AskStmt.
+	[Ask: AskStmt a;]
+		ref VariableSymbol v;
+		ref Expr target: a.target;
+		bln taken: Form.on_arm and (Form.IsVariable: target v);
+		if taken
+			taken is not v.text_ref;
+		;;
+		if not taken call Form.Refuse: 'an AskStmt';
+		call Form.Mark: a.head.start;
+		int at_: (Form.FactsOf: v);
+		Word place: Form.facts:at_.slot;
+		if place is Word.NONE and Form.facts:at_.frame_text is not 0
+			place is (Form.TextPlace: v);
+		;;
+		elif place is Word.NONE and not Form.facts:at_.ours and (Form.AnyGlobal: v)
+			place is v.label;
+		;;
+		if place is Word.NONE or not (Form.IsText: v.type) call Form.Refuse: 'ask into what it doesn\'t take';
+		VReg where: (Put.AddressOf: place);
+		ref CallI read: new CallI;
+		read.label is (Words.Of: 'phi_ask');
+		if v.grows
+			read.label is (Words.Of: 'phi_ask_grows');
+		;;
+		read.routine is true;
+		read.result is CallResult.NONE;
+		read.result_kind is MemKind.D32;
+		call FormCalls.Argument: read (Ir.Of: where) Form.ptr_kind;
+		if not v.grows
+			call FormCalls.Argument: read (Ir.Const: v.capacity - 1) Form.ptr_kind;
+		;;
+		call Form.Emit: read;
+	[end]
+
+	# ---------------------------------------------------------------- calls
+
+	# a call statement's call, as a value of this type
+	[AsValue: CallStmt c; ptr<PhiType> gives: 0; bln target: false; ref Expr made_;]
+		ref CallExpr one: new CallExpr;
+		one.callee is c.callee;
+		one.callee_start is c.callee_start;
+		one.callee_stop is c.callee_stop;
+		one.resolved is c.resolved;
+		one.head.type is gives;
+		one.head.start is c.head.start;
+		one.head.stop is c.head.stop;
+		if target
+			one.callee_target is c.callee_target;
+		;;
+		while each a in c.arguments.list
+			one.arguments.list++ a;
+		;;
+		made_ is one;
+	[end]
+
+	# call x is F: ...;  as x is (F: ...); is
+	[Kept: CallStmt c; ref Expr call_;]
+		ref AssignStmt one: new AssignStmt;
+		one.target is c.result_target;
+		one.op is AssignOp.SET;
+		one.value is call_;
+		one.head.start is c.head.start;
+		one.head.stop is c.head.stop;
+		ref Stmt whole: one;
+		call One: whole;
+	[end]
+
+	# the method's own variable a call's result is kept in (not an object)
+	[OwnTarget: CallStmt c; ref VariableSymbol v; : bln]
+		if not (Form.IsVariable: c.result_target v) return false;
+	[end: not (v.type.IsObject) and (Form.Ours: v)]
+
+	[NeedsOwn: CallStmt c; ref VariableSymbol v;]
+		if (OwnTarget: c v) return;
+		throw 'a call\'s result kept somewhere it doesn\'t take';
+	[end]
+
+	# what a call gave, put in the variable that keeps it
+	[KeepIn: ref VariableSymbol v; VReg gave; ptr<PhiType> gives: 0;]
+		call Form.SetVariable: (Form.Variable: v) (FormValues.Convert: (Ir.Of: gave) gives v.type) v.type;
+	[end]
+
+	# (for ARM: call x is F: ...; with x not the method's own, as x is (F: ...); is)
+	[KeptElsewhere: CallStmt c; ptr<PhiType> gives: 0; : bln]
+		if not Form.on_arm or c.result_target is empty or c.callee_target exists or (gives.IsObject) return false;
+		ref VariableSymbol v;
+		if (Form.IsVariable: c.result_target v)
+			if (Form.Ours: v) return false;
+		;;
+		ref Expr call_;
+		call AsValue: c gives false call_;
+		call Kept: c call_;
+	[end: true]
+
+	[Called: CallStmt c;]
+		if c.resolved is empty call Form.Refuse: 'a call of nothing';
+		when c.resolved
+			is RawBlockDecl raw
+				call Raw: c raw;
+			;;
+			is SysCallDecl system
+				call Form.Mark: c.head.start;
+				if c.result_target is empty
+					VReg nothing: (FormCalls.System: system c.arguments false);
+					return;
+				;;
+				ref VariableSymbol v;
+				call NeedsOwn: c v;
+				VReg came: (FormCalls.System: system c.arguments true);
+				call KeepIn: v came (FormCalls.GivenBy: system.result_type);
+			;;
+			is BuiltinCallee b
+				if c.callee_target exists call Form.Refuse: 'a call of a built-in or a method value';
+				call Form.Mark: c.head.start;
+				if c.result_target is empty
+					VReg nothing: (FormCalls.Builtin: b c.arguments false);
+					return;
+				;;
+				ref VariableSymbol v;
+				call NeedsOwn: c v;
+				VReg gave: (FormCalls.Builtin: b c.arguments true);
+				call KeepIn: v gave (Results.OfBuiltin: b);
+			;;
+			is OutsideFunctionDecl f
+				if not Form.on_arm call Form.Refuse: 'a call of a built-in or a method value';
+				call Form.Mark: c.head.start;
+				if c.result_target is empty
+					VReg nothing: (FormCalls.Outside: f c.arguments false);
+					return;
+				;;
+				ref Expr call_;
+				call AsValue: c (FormCalls.GivenBy: f.result_type) false call_;
+				call Kept: c call_;
+			;;
+			is PointerCall p
+				if (KeptElsewhere: c p.signature.result) return;
+				call Form.Mark: c.head.start;
+				if c.result_target is empty
+					VReg nothing: (FormCalls.Through: p c.arguments false);
+					return;
+				;;
+				ref VariableSymbol v;
+				call NeedsOwn: c v;
+				VReg came: (FormCalls.Through: p c.arguments true);
+				call KeepIn: v came p.signature.result;
+			;;
+			is MethodSymbol m
+				if (KeptElsewhere: c m.return_type) return;
+				ref MethodSymbol callee: m as ref;
+				call OfMethod: c callee;
+			;;
+			else
+				throw 'a call of a built-in or a method value';
+			;;
+		;;
+	[end]
+
+	# an assembly block: what it leaves in eax, an int, kept as a call's result is
+	[Raw: CallStmt c; RawBlockDecl raw;]
+		if c.arguments.list.len > 0 or c.callee_target exists call Form.Refuse: 'an assembly block given arguments';
+		call Form.Mark: c.head.start;
+		ref RawCallI one: new RawCallI;
+		one.label is raw.name;
+		if c.result_target is empty
+			call Form.Emit: one;
+			return;
+		;;
+		ref VariableSymbol v;
+		bln taken: (Form.IsVariable: c.result_target v);
+		if taken
+			taken is (Form.Supported: v.type) and not (v.type.IsObject) and ((Form.Ours: v) or (Form.Global: v));
+		;;
+		if not taken call Form.Refuse: 'an assembly block\'s result kept somewhere it doesn\'t take';
+		one.dst is (Put.Number);
+		call Form.Emit: one;
+		Opnd value: (FormValues.Convert: (Ir.Of: one.dst) Types.int_ v.type);
+		if (Form.Ours: v)
+			call Form.SetVariable: (Form.Variable: v) value v.type;
+			return;
+		;;
+		call Put.Store: v.label value (Form.KindOf: v.type);
+	[end]
+
+	[OfMethod: CallStmt c; ref MethodSymbol callee;]
+		if c.callee_target exists and callee.decl.owner.for_struct is empty call Form.Refuse: 'a call of a built-in or a method value';
+		call Form.Mark: c.head.start;
+		if c.result_target is empty
+			VReg nothing: (FormCalls.Call: callee c.arguments false);
+			return;
+		;;
+		ptr<PhiType> gives: callee.return_type;
+		ptr<PhiType> kept: (Binder.TypeOf: c.result_target);
+		if (gives.IsObject)
+			# a call's new object: the target takes it over (the generator's EmitTakeOver)
+			call Put.ObjectLine: c.head.start;
+			VReg made_: (FormCalls.Call: callee c.arguments true);
+			# (the target's struct, which may be an interface the result's struct has)
+			ref StructSymbol of: kept.struct_;
+			if of is empty
+				of is gives.struct_;
+			;;
+			call FormObjects.Take: c.result_target of made_ true;
+			return;
+		;;
+		if (Form.GivesText: callee)
+			# its text put in the target, as an assignment of the call would
+			ref Expr call_;
+			call AsValue: c gives true call_;
+			if (Form.IsText: kept)
+				if (FormText.Set: c.result_target call_) return;
+			;;
+			call Form.Refuse: ('a call\'s text kept in ' (FormValues.Unknown: c.result_target));
+		;;
+		ref VariableSymbol v;
+		bln named: (Form.IsVariable: c.result_target v);
+		if not named and not (kept.IsObject)
+			# kept somewhere else (an element, a field): as an assignment of the call, which works out its value (the
+			# call) before where it goes, as the generator does
+			ref Expr call_;
+			call AsValue: c gives true call_;
+			call Kept: c call_;
+			return;
+		;;
+		if not named or (kept.IsObject) call Form.Refuse: 'a call\'s result kept somewhere it doesn\'t take';
+		VReg got: (FormCalls.Call: callee c.arguments true);
+		if (Form.Global: v) and not (Form.Ours: v)
+			call Put.Store: v.label (FormValues.Convert: (Ir.Of: got) gives v.type) (Form.KindOf: v.type);
+			return;
+		;;
+		Opnd converted: (FormValues.Convert: (Ir.Of: got) gives v.type);
+		call Form.SetVariable: (Form.Variable: v) converted v.type;
+	[end]
+}

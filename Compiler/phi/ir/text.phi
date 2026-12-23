@@ -1,0 +1,1145 @@
+# Text, in the intermediate form (Compiler/Phi.Compiler/CodeGen/Ir/IrBuilder.Text.cs): a text's value is its
+# address. A method's own str with a size (a parameter, which it copies what it's given into when it starts,
+# or a variable) is a buffer in its frame; a class's is at its label; a struct's is where the field is (or,
+# for one that grows, where its slot says).
+use words;
+use ir.ir;
+use ir.put;
+use ir.form;
+use ir.values;
+use ir.arrays;
+use ir.order;
+use ir.lengths;
+use syntax.tree;
+use syntax.nodes;
+use semantics.binder;
+use semantics.convert;
+use semantics.folding;
+use semantics.types;
+use semantics.symbols;
+
+# a value put in text, worked out: a text's address, or a number (written out as text, or a whole one the
+# store writes)
+struct.TextPart
+{
+	Opnd value;
+	bln is_text;
+	bln unsigned;
+	bln has_known;
+	int known;                  # a text written in the program: how long
+}
+
+# a str with a size to build in: its address and its room (or none)
+struct.FixedAt
+{
+	VReg at_;
+	int room;
+}
+
+# an element of a str array that's written: its slot, and where its room is: .max slots on (kept in a home for
+# the store), or the table's size on
+struct.TableSlot
+{
+	VReg slot;
+	int room_offset;
+	Word rooms;
+}
+
+# a text to be written in one go, measured: where it is, and how long
+struct.MeasuredText
+{
+	VReg at_;
+	VReg count;
+}
+
+# The values of a text that can be written in one go: the bytes the ones written in the program and the numbers
+# can take, the strs among them, and what those come to when it runs.
+struct.OneGo
+{
+	int most;
+	Exprs named;
+	MeasuredText texts[];
+	VReg more;
+}
+
+# For ARM: a str array element given to a call's writable str (RefArg): a slot of this method's for the call
+# (the element's text and room together, as the callee wants them), and where the element's text and room are,
+# to put back after it.
+struct.WriteBack
+{
+	Word temp;
+	VReg slot;
+	VReg room;
+}
+
+phi.FormText:Library
+{
+	const int FIXED: 0x40000000;            # the bit of a room that says the str has a size
+	const int ROOM: 0x3FFFFFFF;             # and the rest of it
+
+	WriteBack write_backs[];
+
+	# ---------------------------------------------------------------- where a str is kept
+
+	# A str this form keeps in the method's frame: a parameter (not the caller's own, str into) or a variable,
+	# with a size.
+	[FrameText: ref VariableSymbol v; : bln]
+	[end: (Form.IsText: v.type) and not v.grows and not v.text_ref and v.capacity > 0 and not (v.type.IsInlineText)]
+
+	# A str parameter with no default (str target;) that the method only reads: the caller's own text, through
+	# the address of its slot (where the text is, then its room).
+	[CallersText: ref VariableSymbol p; : bln]
+	[end: p.is_parameter and p.text_ref and (Form.IsText: p.type)]
+
+	# a method's own str that grows (a variable, or a parameter without a size): its slot in the frame
+	[GrowingText: ref VariableSymbol v; : bln]
+	[end: v.grows and not v.text_ref and (Form.IsText: v.type)]
+
+	# Slots, two homes each, empty to start with, freed at the method's end: one for each text built where it's
+	# used (with a heap), and each of its own strs that grow.
+	[PlaceGrowingTexts]
+		# (text built from its own elements is built aside first when they're the same: that text too)
+		ref TextExpr asides[];
+		new Nodes all;
+		call Form.BodyNodes: all;
+		while (all.Next)
+			if all.statement is StringBuildStmt build
+				if build.aside_when.list.len is 0 continue;
+				ref TextExpr whole: new TextExpr;
+				whole.head.start is build.head.start;
+				whole.head.stop is build.head.stop;
+				whole.head.type is Types.str_;
+				while each p in build.parts.list
+					whole.parts.list++ p;
+				;;
+				build.aside is whole;
+				asides++ whole;
+			;;
+		;;
+		if Form.grow_results
+			call Form.BodyNodes: all;
+			while (all.Next)
+				if all.expression is TextExpr built
+					call PlaceInline: built;
+				;;
+			;;
+			while each a in asides
+				ref TextExpr one: a;
+				call PlaceInline: one;
+			;;
+		;;
+		while each p in Form.method_.parameters
+			ref VariableSymbol v: p;
+			call PlaceGrowing: v;
+		;;
+		while each l in Form.method_.locals
+			ref VariableSymbol v: l;
+			call PlaceGrowing: v;
+		;;
+	[end]
+
+	[NewSlot: : Word]
+		Word slot: (Form.Homes: 2);
+		Form.fn.owned_texts++ slot;
+	[end: slot]
+
+	[PlaceInline: TextExpr text;]
+		if text.built is Form.built return;
+		text.built is Form.built;
+		text.slot is (NewSlot);
+		call Put.Zero: text.slot 16;
+		# (only it builds it, so it keeps how long it is, as a method's own str can)
+		text.length_home is (Form.Homes: 1);
+	[end]
+
+	[PlaceGrowing: ref VariableSymbol v;]
+		if not (GrowingText: v) return;
+		Word slot: (NewSlot);
+		int at_: (Form.Track: v);
+		Form.facts:at_.slot is slot;
+		call Put.Zero: slot 16;
+		if not v.is_parameter and (Lengths.Remembers: v)
+			Word length: (Form.Homes: 1);
+			Form.facts:at_.length is length;
+			call Put.Store: length Opnd.ZERO MemKind.D32;
+		;;
+	[end]
+
+	# its buffer in the frame (the parameters' and variables' together, before anything else is built)
+	[PlaceFrameTexts]
+		while each p in Form.method_.parameters
+			ref VariableSymbol v: p;
+			call PlaceFrame: v;
+		;;
+		while each l in Form.method_.locals
+			ref VariableSymbol v: l;
+			call PlaceFrame: v;
+		;;
+	[end]
+
+	[PlaceFrame: ref VariableSymbol v;]
+		if not (FrameText: v) return;
+		Form.fn.homes++ (v.capacity + 7) / 8;
+		Form.facts:(Form.Track: v).frame_text is 8 * Form.fn.homes;
+	[end]
+
+	# A method's own table of texts (str names: 'a' 'b';, str list[3];): each element its own buffer in the
+	# frame, its text growing out of it when it must.
+	[LocalTable: ref VariableSymbol v; : bln]
+		if not v.is_local or not (v.type.IsTextTable) or v.type.open or v.growing_array return false;
+	[end: v.type.length > 0 and v.type.length <= 64 and v.capacity > 0]
+
+	# The frame for each: the table, then each element's buffer; each slot set to its buffer (its room, its size,
+	# in data), as the generator's frame start. An [atmost N] one keeps its rooms and then its count after the
+	# table, where the type says (CountOffset), so it can be added to and its count read as a class's is.
+	[PlaceLocalTables]
+		int word: Form.word;
+		while each l in Form.method_.locals
+			ref VariableSymbol v: l;
+			if not (LocalTable: v) continue;
+			int count: v.type.length;
+			int room: (v.capacity + 7) / 8 * 8;
+			int table_bytes: word * count;
+			if v.type.filled
+				table_bytes is ((v.type.CountOffset) + 4 + 7) / 8 * 8;
+			;;
+			elif v.growing_elements
+				table_bytes is table_bytes * 2;
+			;;
+			Form.fn.homes++ (table_bytes + count * room) / 8;
+			int top: 8 * Form.fn.homes;
+			Word table: (Ir.Below: top);
+			Form.facts:(Form.Track: v).local_table is table;
+			call Put.Zero: table table_bytes + count * room;
+			while int k: 0; k < count; k++;
+				Word slot: (Ir.Below: top - word * k);
+				VReg at_: (Put.AddressOf: (Ir.Below: top - table_bytes - room * k));
+				call Put.Store: slot (Ir.Of: at_) Form.ptr_kind;
+				if v.growing_elements
+					Word room_place: (Ir.Below: top - word * (count + k));
+					VReg mark: (Put.Number);
+					u32 its: 0x80000000 | v.capacity as u32;
+					call Put.Const: mark its as int;
+					call Put.Store: room_place (Ir.Of: mark) MemKind.D32;
+					OwnedTableText one;
+					one.slot is slot;
+					one.room is room_place;
+					Form.fn.owned_table_texts++ one;
+				;;
+			;;
+		;;
+	[end]
+
+	# a class's str with a size, by name
+	[ClassFixed: ref VariableSymbol g; : bln]
+	[end: not g.grows and not g.text_ref and not (Form.Ours: g) and not (g.type.IsArray) and g.capacity > 0 and (Form.SimpleLabel: g.label)]
+
+	# a class's str that grows, by name
+	[ClassGrowing: ref VariableSymbol g; : bln]
+	[end: g.grows and not (Form.Ours: g) and (Form.SimpleLabel: g.label)]
+
+	# ---------------------------------------------------------------- slots
+
+	# where a str that grows keeps its slot (its text's address, then its room)
+	[SlotOf: ref Expr target; : VReg]
+		ref VariableSymbol v;
+		if (Form.IsVariable: target v)
+			int at_: (Form.FactsOf: v);
+			if Form.facts:at_.slot is not Word.NONE return (Put.AddressOf: Form.facts:at_.slot);
+			if Form.facts:at_.callers_text is not VReg.NONE return Form.facts:at_.callers_text;
+			if (ClassGrowing: v) return (Put.AddressOf: v.label);
+		;;
+	[end: (FormPlaces.AddressOf: target)]
+
+	[CanSlot: ref Expr target; : bln]
+		ref VariableSymbol v;
+		if (Form.IsVariable: target v)
+			int at_: (Form.FactsOf: v);
+			if Form.facts:at_.slot is not Word.NONE or Form.facts:at_.callers_text is not VReg.NONE return true;
+			if (ClassGrowing: v) return true;
+		;;
+	[end: ((Binder.TypeOf: target).IsHeapText) and (FormPlaces.CanAddress: target)]
+
+	# where a text is kept, as the generator's EmitPlaceAddress has it: an element's slot, or where it is
+	[PlaceAddress: ref Expr e; : VReg]
+		if e is IndexExpr ix
+			if (TableElement: ix) return (ElementSlot: ix);
+		;;
+	[end: (FormPlaces.AddressOf: e)]
+
+	[CanPlace: ref Expr e; : bln]
+		if e is IndexExpr ix
+			if (TableElement: ix) return true;
+		;;
+	[end: (FormPlaces.CanAddress: e)]
+
+	# An element of an array of str without a size (a table of where each text is, 0 for none): of a view (a
+	# struct's, a class's that grows, a parameter), or a class's table.
+	[TableElement: IndexExpr e; : bln]
+		ptr<PhiType> of: (Binder.TypeOf: e.target);
+		if not (of.IsTextTable) or not (Form.IsText: e.head.type) return false;
+		ref VariableSymbol v;
+		bln named: (Form.IsVariable: e.target v);
+		if of.open
+			if (FormArrays.FieldView: e.target) and (FormPlaces.CanAddress: e.target) return true;
+			if not named return false;
+			return Form.facts:(Form.FactsOf: v).param_view is not Word.NONE or (FormArrays.GrowingView: v);
+		;;
+		if not named or v.growing_array return false;
+		bln kept: not (Form.Ours: v) and (Form.SimpleLabel: v.label) or Form.facts:(Form.FactsOf: v).local_table is not Word.NONE;
+		if not kept return false;
+		if e.checked or Form.unsafe_depth > 0 return true;
+		i64 known: 0;
+	[end: (Folding.Evaluate: e.index addr known)]
+
+	# An element of a str array written (its text grows): a struct's or a class's that grows, or a class's table
+	# of texts that grow (not a parameter's).
+	[IsTableSlot: ref Expr target; : bln]
+		if target is IndexExpr ix
+			if not (TableElement: ix) return false;
+			if ((Binder.TypeOf: ix.target).open) return true;
+			ref VariableSymbol v;
+			if (Form.IsVariable: ix.target v) return v.growing_elements;
+		;;
+	[end: false]
+
+	# the variable an array is by name, which it's known to be
+	[TableOf: IndexExpr ix; ref VariableSymbol v;]
+		if not (Form.IsVariable: ix.target v)
+			throw 'a table of texts without a name';
+		;;
+	[end]
+
+	[TableSlotOf: IndexExpr ix; TableSlot there;]
+		there.slot is (ElementSlot: ix);
+		there.room_offset is 0;
+		there.rooms is Word.NONE;
+		if not ((Binder.TypeOf: ix.target).open)
+			ref VariableSymbol v;
+			call TableOf: ix v;
+			there.room_offset is Form.word * (v.Count);
+			return;
+		;;
+		VReg most: (Put.LoadAt: (FormArrays.ViewOf: ix.target) Form.view_max Types.u32_);
+		there.rooms is (Form.Homes: 1);
+		call Put.Store: there.rooms (Ir.Of: most) MemKind.D32;
+	[end]
+
+	# where a table of texts is: the method's own, or a class's
+	[TableLabel: ref VariableSymbol v; : Word]
+		Word mine: Form.facts:(Form.FactsOf: v).local_table;
+		if mine is Word.NONE return v.label;
+	[end: mine]
+
+	# where an element's text pointer is, the index checked: against how many a view has, or the table's size
+	[ElementSlot: IndexExpr e; : VReg]
+		Opnd index: (FormPlaces.IndexValue: e);
+		VReg elements;
+		if ((Binder.TypeOf: e.target).open)
+			VReg view: (FormArrays.ViewOf: e.target);
+			if Form.unsafe_depth is 0
+				index is (FormPlaces.UnderCount: view Form.view_count index e.head.start);
+			;;
+			elements is (Put.LoadAt: view 0 (Types.PointerTo: Types.u8_));
+		;;
+		else
+			if Form.unsafe_depth is 0
+				index is (FormPlaces.Limited: e index false);
+			;;
+			ref VariableSymbol v;
+			call TableOf: e v;
+			elements is (Put.AddressOf: (TableLabel: v));
+		;;
+		VReg its: (FormValues.InReg: index (Form.Addr));
+	[end: (FormPlaces.Offset: elements (Ir.Of: its) Form.word (Put.Address))]
+
+	# ---------------------------------------------------------------- text built
+
+	# s is a b c; (or s++ ...): each value in turn, a text or a number written out, into a str that grows, the
+	# first in place of what it had unless it's added to.
+	[Build: StringBuildStmt build;]
+		ref Expr target: build.target;
+		if build.aside_when.list.len > 0
+			# texts:i++ texts:j; when i is j as it runs, the values are built into a text of their own first, so
+			# each is read as it was; otherwise straight into it (the generator's)
+			bln can: (CanPlace: target);
+			while each a in build.aside_when.list
+				if not (CanPlace: a)
+					can is false;
+				;;
+			;;
+			if not can call Form.Refuse: 'text built from its own elements';
+			ref Block aside;
+			ref Block done;
+			call Put.Block: aside;
+			call Put.Block: done;
+			while each place in build.aside_when.list
+				VReg one: (PlaceAddress: place);
+				VReg its: (PlaceAddress: target);
+				ref Block next;
+				call Put.Block: next;
+				call Form.Reach;
+				call Put.Branch: Cond.EQ one (Ir.Of: its) aside next;
+				call Form.Enter: next;
+			;;
+			call Parts: target build.parts build.append;
+			call Put.JumpOn: done;
+			call Form.Enter: aside;
+			new Exprs whole;
+			whole.list++ build.aside;
+			call Parts: target whole build.append;
+			call Put.JumpOn: done;
+			call Form.Enter: done;
+			return;
+		;;
+		call Parts: target build.parts build.append;
+	[end]
+
+	[Parts: ref Expr target; Exprs given; bln append: false;]
+		if not (CanSlot: target) and not (IsTableSlot: target) and not (CanFix: target) call Form.Refuse: ('text built in ' (FormValues.Unknown: target));
+		new Exprs parts;
+		call Flattened: target given parts;
+		if (InOneGo: target parts append) return;
+		while int k: 0; k < parts.list.len; k++;
+			call PutText: target parts.list:k append or k > 0;
+		;;
+	[end]
+
+	# A build's values, with a text built where it's used ('tick ' t ': ' ...) given as its own values: put in
+	# the str one by one, not built in a slot of its own and then copied (and the str keeps how long it is, which
+	# the copy lost). Only into a method's own str that keeps its length (nothing else can read it while it's
+	# made) and that no value names.
+	[Flattened: ref Expr target; Exprs given; Exprs parts;]
+		ref VariableSymbol v;
+		bln keeps: false;
+		if (Form.IsVariable: target v)
+			keeps is Form.facts:(Form.FactsOf: v).length is not Word.NONE;
+		;;
+		while each part in given.list
+			if part is TextExpr joined
+				if keeps and joined.parts.list.len > 0 and not (Mentions: part v)
+					while each p in joined.parts.list
+						parts.list++ p;
+					;;
+					continue;
+				;;
+			;;
+			parts.list++ part;
+		;;
+	[end]
+
+	# does e name v anywhere in it?
+	[Mentions: ref Expr e; ref VariableSymbol v; : bln]
+		new Nodes all;
+		call all.Expression: e;
+		while (all.Next)
+			if all.expression is empty continue;
+			ref VariableSymbol named;
+			if (Form.IsVariable: all.expression named)
+				if named is v return true;
+			;;
+		;;
+	[end: false]
+
+	# (ARM and x64) Text built in one go in a method's own str that keeps its length: room made once for the most
+	# its values can take, then each written where the last ended (a text written in the program copied as it is,
+	# a whole number written out there), and its zero and length after them: one call to make room, not one a
+	# value that makes room, copies and measures each time. Only for values that are texts written in the
+	# program (128 bytes at most), whole numbers of 32 bits or less, and other strs by name (measured first:
+	# their lengths added to the room wanted, their bytes copied), that call nothing and don't name the str, and
+	# not where a text that doesn't fit is to be cut (text_may_cut). False: built a value at a time.
+	[InOneGo: ref Expr target; Exprs parts; bln append: false; : bln]
+		if not Form.one_go or Form.text_may_cut or parts.list.len < 2 return false;
+		ref VariableSymbol v;
+		if not (Form.IsVariable: target v) return false;
+		int at_: (Form.FactsOf: v);
+		Word length: Form.facts:at_.length;
+		if Form.facts:at_.slot is Word.NONE or length is Word.NONE return (FixedInOneGo: target v parts append);
+		new OneGo go;
+		if not (TakesOneGo: parts v go) return false;
+		call Measure: go;
+		VReg slot: (SlotOf: target);
+		VReg there: (Put.Address);
+		ref TextReserveI reserve: new TextReserveI;
+		reserve.dst is there;
+		reserve.slot is slot;
+		reserve.room_offset is 8;
+		reserve.length is length;
+		reserve.most is go.most;
+		reserve.more is go.more;
+		reserve.append is append;
+		call Form.HeldStores: reserve.held;
+		call Form.Emit: reserve;
+		there is (WriteInOneGo: parts go there);
+		call TextEnd: there slot length;
+	[end: true]
+
+	[TextEnd: VReg at_; VReg slot; Word length: Word.NONE;]
+		ref TextEndI one: new TextEndI;
+		one.at_ is at_;
+		one.slot is slot;
+		one.length is length;
+		call Form.Emit: one;
+	[end]
+
+	# how many bytes a text written in the program has, up to its first zero
+	[LiteralSize: Word text: Word.NONE; : int]
+		ptr<u8> its: (Words.Text: text);
+		int size: 0;
+		while its:size is not 0
+			size++;
+		;;
+	[end: size]
+
+	# Whether a text's values can be written in one go: texts written in the program (128 bytes at most), whole
+	# numbers of 32 bits or less, and other strs by name; none calling, none naming v.
+	[TakesOneGo: Exprs parts; ref VariableSymbol v; OneGo go; : bln]
+		while each part in parts.list
+			new Nodes all;
+			call all.Expression: part;
+			while (all.Next)
+				if all.expression is empty continue;
+				if all.expression is CallExpr c return false;
+				if all.expression is NameExpr n
+					if n.call_ exists return false;
+				;;
+			;;
+			if (Mentions: part v) return false;
+			ptr<PhiType> t: (Form.Real: part);
+			bln text: (Form.IsText: t);
+			if part is StringExpr literal
+				if text
+					int bytes: (LiteralSize: literal.value);
+					if bytes > 128 return false;
+					go.most++ bytes;
+					continue;
+				;;
+			;;
+			ref VariableSymbol named;
+			if text and (Form.IsVariable: part named) and (CanText: part)
+				go.named.list++ part;
+				continue;
+			;;
+			bln number: (t.IsNumeric) and not (t.IsPointer) and not (t.IsArray) and not (t.IsString) and not (t.IsTextPointer);
+			if not number or (t.IsWide) or (Form.IsF: t) or (t.IsChar) or not (Form.Supported: t) return false;
+			go.most++ 11;         # (-2147483648)
+		;;
+	[end: true]
+
+	# the strs among the values, first: where each is and how long; what they come to (none for none)
+	[Measure: OneGo go;]
+		while each part in go.named.list
+			MeasuredText one;
+			one.at_ is (Value: part);
+			VReg count: (Length: part);
+			one.count is (Put.Address);
+			call Put.Extend: one.count count;
+			go.texts++ one;
+			if go.more is VReg.NONE
+				go.more is count;
+				continue;
+			;;
+			VReg sum: (Put.Number);
+			call Put.Two: BinOp.ADD sum go.more count;
+			go.more is sum;
+		;;
+	[end]
+
+	# each value written from a place, where the one before ended: where the last ends
+	[WriteInOneGo: Exprs parts; OneGo go; VReg from; : VReg]
+		VReg at_: from;
+		int next: 0;            # which of the strs among them is the next
+		while each part in parts.list
+			if part is StringExpr literal
+				int bytes: (LiteralSize: literal.value);
+				if bytes is 0 continue;
+				ref TextBytesI copied: new TextBytesI;
+				copied.at_ is at_;
+				copied.src is (Address: part);
+				copied.count is bytes;
+				call Form.Emit: copied;
+				VReg after: (Put.Address);
+				call Put.Add: after at_ bytes;
+				at_ is after;
+				continue;
+			;;
+			if next < go.named.list.len and part is go.named.list:next
+				MeasuredText text: go.texts:next;
+				next++;
+				call Put.CopyBytes: at_ text.at_ text.count;
+				VReg after: (Put.Address);
+				call Put.Two: BinOp.ADD after at_ text.count;
+				at_ is after;
+				continue;
+			;;
+			ptr<PhiType> t: (Form.Real: part);
+			ref TextIntI number: new TextIntI;
+			number.unsigned is (t.IsUnsigned32);
+			number.value is (FormValues.Small: (FormValues.Into: part (WholeType: t)) true);
+			number.dst is (Put.Address);
+			number.at_ is at_;
+			call Form.Emit: number;
+			at_ is number.dst;
+		;;
+	[end: at_]
+
+	# the type a whole number is written out as
+	[WholeType: ptr<PhiType> t: 0; : ptr<PhiType>]
+		if (t.IsUnsigned32) return Types.u32_;
+	[end: Types.int_]
+
+	# (ARM and x64) InOneGo for a str with a size: when the most its values can take (and what's there, when added
+	# to) fits its room, they're written in one go; when it may not, a value at a time as before, which stops with
+	# the text's error where one doesn't fit, as now.
+	[FixedInOneGo: ref Expr target; ref VariableSymbol v; Exprs parts; bln append: false; : bln]
+		if (CanSlot: target) or not (CanFix: target) return false;
+		new OneGo go;
+		if not (TakesOneGo: parts v go) return false;
+		FixedAt place;
+		call FixedPlace: target place;
+		if place.at_ is VReg.NONE return false;
+		call Measure: go;
+		# (where the values start: after what's there, or at its start)
+		VReg need: (Put.Number);
+		VReg had;
+		if append
+			had is (Put.Number);
+			call Put.Text: TextOp.LENGTH had place.at_ VReg.NONE;
+			call Put.Add: need had go.most + 1;
+		;;
+		else
+			call Put.Const: need go.most + 1;
+		;;
+		if go.more is not VReg.NONE
+			VReg sum: (Put.Number);
+			call Put.Two: BinOp.ADD sum need go.more;
+			need is sum;
+		;;
+		ref Block fast;
+		ref Block slow;
+		ref Block done;
+		call Put.Block: fast;
+		call Put.Block: slow;
+		call Put.Block: done;
+		call Put.Branch: Cond.LE_U need (Ir.Const: place.room) fast slow;
+		call Form.Enter: fast;
+		VReg at_: place.at_;
+		if had is not VReg.NONE
+			VReg wide_start: (Put.Address);
+			call Put.Extend: wide_start had;
+			VReg from: (Put.Address);
+			call Put.Two: BinOp.ADD from place.at_ wide_start;
+			at_ is from;
+		;;
+		at_ is (WriteInOneGo: parts go at_);
+		call TextEnd: at_ VReg.NONE Word.NONE;
+		call Put.Jump: done;
+		call Form.Enter: slow;
+		while int k: 0; k < parts.list.len; k++;
+			call PutAt: parts.list:k append or k > 0 place;
+		;;
+		call Put.Jump: done;
+		call Form.Enter: done;
+	[end: true]
+
+	# One value put in a str (where it goes found after the value, as the generator does).
+	[PutText: ref Expr target; ref Expr part; bln append: false;]
+		TextPart value;
+		call PartValue: part value;
+		if not (CanSlot: target) and not (IsTableSlot: target)
+			FixedAt place;
+			call FixedPlace: target place;
+			if place.at_ is VReg.NONE call Form.Refuse: 'no place for the text';
+			call Put.FixedStore: place.at_ place.room value append Form.text_may_cut;
+			return;
+		;;
+		TableSlot there;
+		bln in_table: (IsTableSlot: target);
+		if in_table
+			if target is IndexExpr ix
+				call TableSlotOf: ix there;
+			;;
+		;;
+		else
+			there.slot is (SlotOf: target);
+		;;
+		ref GrowStoreI stored: new GrowStoreI;
+		call Grown: stored there.slot value append;
+		stored.has_room_offset is in_table;
+		stored.room_offset is there.room_offset;
+		stored.rooms is there.rooms;
+		# (a method's own str that keeps how long it is: the store uses it and keeps it)
+		ref VariableSymbol v;
+		if (Form.IsVariable: target v)
+			stored.length is Form.facts:(Form.FactsOf: v).length;
+		;;
+		call Form.Emit: stored;
+	[end]
+
+	[Grown: GrowStoreI stored; VReg slot; TextPart value; bln append: false;]
+		stored.slot is slot;
+		stored.value is value.value;
+		stored.source_is_string is value.is_text;
+		stored.append is append;
+		stored.unsigned is value.unsigned;
+		stored.has_known is value.has_known;
+		stored.known is value.known;
+		stored.may_cut is Form.text_may_cut;
+	[end]
+
+	# one value into a str with a size, at a place that's known
+	[PutAt: ref Expr part; bln append: false; FixedAt place;]
+		TextPart value;
+		call PartValue: part value;
+		call Put.FixedStore: place.at_ place.room value append Form.text_may_cut;
+	[end]
+
+	# One value into a text built where it's used: into its slot, which grows.
+	[PutInline: ref Expr part; bln append: false; TextExpr text;]
+		TextPart value;
+		call PartValue: part value;
+		VReg slot: (Put.AddressOf: text.slot);
+		ref GrowStoreI stored: new GrowStoreI;
+		call Grown: stored slot value append;
+		stored.length is text.length_home;
+		call Form.Emit: stored;
+	[end]
+
+	[PartValue: ref Expr part; TextPart value;]
+		ptr<PhiType> t: (Form.Real: part);
+		value.is_text is true;
+		value.unsigned is false;
+		value.has_known is false;
+		value.known is 0;
+		if (Form.IsText: t)
+			value.value is (Ir.Of: (Value: part));
+			if part is StringExpr s
+				value.has_known is true;
+				value.known is (LiteralSize: s.value);
+			;;
+		;;
+		elif (t.IsTextPointer)
+			# (a ptr<u8>: the text it points at)
+			value.value is (Ir.Of: (FormValues.InReg: (FormValues.Value: part) (Form.Addr)));
+		;;
+		elif (t.IsWide) or (Form.IsF: t) or (t.IsChar)
+			if not (Form.Supported: t) call Form.Refuse: ((Form.A: t) ' written out as text');
+			VReg written: (Put.Address);
+			Word scratch: (Form.fn.NeedScratch);
+			ref NumberTextI out_: new NumberTextI;
+			out_.dst is written;
+			out_.kind is PrintKind.INT64;
+			if (t.IsChar)
+				out_.kind is PrintKind.CHAR;
+			;;
+			elif (Form.IsF: t)
+				out_.kind is PrintKind.FLOAT;
+			;;
+			elif t.kind is TypeKind.U64
+				out_.kind is PrintKind.UINT64;
+			;;
+			out_.value is (FormValues.Value: part);
+			call Form.Emit: out_;
+			value.value is (Ir.Of: written);
+		;;
+		else
+			if not (t.IsNumeric) or (t.IsPointer) call Form.Refuse: ((Form.A: t) ' written out as text');
+			value.value is (FormValues.Into: part (WholeType: t));
+			value.is_text is false;
+			value.unsigned is (t.IsUnsigned32);
+		;;
+		value.value is (FormValues.Small: value.value true);
+	[end]
+
+	# ---------------------------------------------------------------- what's taken
+
+	# true when Address takes the text (asking only, with nothing built)
+	[CanText: ref Expr e; : bln]
+		if e is StringExpr s return true;
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		ref VariableSymbol v;
+		if (Form.IsVariable: e v)
+			int at_: (Form.FactsOf: v);
+			if Form.facts:at_.frame_text is not 0 or Form.facts:at_.callers_text is not VReg.NONE or Form.facts:at_.slot is not Word.NONE return true;
+			if not v.text_ref and not (Form.Ours: v) and not (v.type.IsArray) and (Form.SimpleLabel: v.label) return true;
+		;;
+		if (type.IsInlineText) or (type.IsHeapText) return (FormPlaces.CanAddress: e);
+		if e is TextExpr t
+			while each part in t.parts.list
+				if not (CanPart: part) return false;
+			;;
+			return true;
+		;;
+		if e is IndexExpr element
+			if (TableElement: element) return true;
+		;;
+	[end: (Converting.IsCall: e) and not (type.IsArray)]
+
+	# a value that can be put in text: a text, or a number written out
+	[CanPart: ref Expr part; : bln]
+		ptr<PhiType> t: (Form.Real: part);
+		if (Form.IsText: t) return (CanText: part);
+		if (t.IsTextPointer) return true;
+	[end: ((t.IsNumeric) or (t.IsWide) or (Form.IsF: t) or (t.IsChar)) and not (t.IsPointer)]
+
+	# For a str parameter with no default (str into;): the address of a slot, its text and room, as the
+	# generator's PushTextRef. A str that grows gives its own (the method can make it bigger); anything else a
+	# slot of this call's, with its room and the Fixed bit: a str with a size, its size; text only read (a
+	# literal, a ptr<u8>, a number written out), its length and 1.
+	[RefArg: ref Expr value; : VReg]
+		if (CanSlot: value) return (SlotOf: value);
+		ptr<PhiType> its_type: (Binder.TypeOf: value);
+		if value is IndexExpr element
+			if Form.on_arm and (IsTableSlot: value)
+				# (for ARM, as the generator's PushTextRef: the element's text and room in a slot of this call's,
+				# put back after it: WriteBackTexts)
+				TableSlot there;
+				call TableSlotOf: element there;
+				WriteBack back;
+				back.slot is there.slot;
+				back.room is (Put.Address);
+				if there.rooms is Word.NONE
+					call Put.Add: back.room there.slot there.room_offset;
+				;;
+				else
+					VReg most: (Put.Number);
+					VReg most_wide: (Put.Address);
+					VReg across: (Put.Address);
+					call Put.Load: most there.rooms MemKind.D32;
+					call Put.Extend: most_wide most;
+					call Put.By: BinOp.SHL across most_wide 3;
+					call Put.Two: BinOp.ADD back.room there.slot across;
+				;;
+				back.temp is (Form.Homes: 2);
+				VReg its_text: (Put.LoadAt: there.slot 0 (Types.PointerTo: Types.u8_));
+				call Put.Store: back.temp (Ir.Of: its_text) Form.ptr_kind;
+				VReg its_room: (Put.LoadAt: back.room 0 Types.u32_);
+				call Put.Store: (Form.Within: back.temp Form.word) (Ir.Of: its_room) MemKind.D32;
+				write_backs++ back;
+				return (Put.AddressOf: back.temp);
+			;;
+			if (its_type.IsString) call Form.Refuse: 'an element of a str array given for a str to write';
+		;;
+		int room: 0;
+		ref VariableSymbol sized;
+		if (its_type.IsInlineText)
+			room is its_type.room;
+		;;
+		elif (Form.IsVariable: value sized)
+			if (Form.IsText: sized.type)
+				room is sized.capacity;
+			;;
+		;;
+		Word slot: (Form.Homes: 2);
+		VReg text;
+		ptr<PhiType> t: (Form.Real: value);
+		if (Form.IsText: t)
+			text is (Value: value);
+		;;
+		elif (t.IsTextPointer)
+			text is (FormValues.InReg: (FormValues.Value: value) (Form.Addr));
+		;;
+		else
+			# a number, written out as text first (in 16 bytes of its own)
+			if not (CanPart: value) call Form.Refuse: ((Form.A: t) ' given for a str');
+			Word written: (Form.Homes: 2);
+			FixedAt place;
+			place.at_ is (Put.AddressOf: written);
+			place.room is 12;
+			call PutAt: value false place;
+			text is (Put.AddressOf: written);
+		;;
+		call Put.Store: slot (Ir.Of: text) Form.ptr_kind;
+		Word room_place: (Form.Within: slot Form.word);
+		if room > 0
+			call Put.Store: room_place (Ir.Const: room | FIXED) MemKind.D32;
+		;;
+		else
+			# read only: its room is what it has, so .max is its length
+			VReg length: (Put.Number);
+			VReg roomed: (Put.Number);
+			VReg marked: (Put.Number);
+			call Put.Text: TextOp.LENGTH length text VReg.NONE;
+			call Put.Add: roomed length 1;
+			call Put.By: BinOp.OR marked roomed FIXED;
+			call Put.Store: room_place (Ir.Of: marked) MemKind.D32;
+		;;
+	[end: (Put.AddressOf: slot)]
+
+	# after a call: each element given since there were this many, its text and room as the call left them
+	[WriteBackTexts: int count: 0;]
+		while write_backs.len > count
+			WriteBack back: write_backs:(write_backs.len - 1);
+			write_backs.len is write_backs.len - 1;
+			VReg text: (Put.Address);
+			VReg room_now: (Put.Number);
+			call Put.Load: text back.temp Form.ptr_kind;
+			call Put.StoreOffset: back.slot 0 (Ir.Of: text) Form.ptr_kind;
+			call Put.Load: room_now (Form.Within: back.temp Form.word) MemKind.D32;
+			call Put.StoreOffset: back.room 0 (Ir.Of: room_now) MemKind.D32;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- strs with a size
+
+	# a str with a size to build in: its address and its room, or none
+	[FixedPlace: ref Expr target; FixedAt place;]
+		place.at_ is VReg.NONE;
+		place.room is 0;
+		ref VariableSymbol v;
+		if (Form.IsVariable: target v)
+			if Form.facts:(Form.FactsOf: v).frame_text is not 0
+				place.at_ is (Put.AddressOf: (Form.TextPlace: v));
+				place.room is v.capacity;
+				return;
+			;;
+			if (ClassFixed: v)
+				place.at_ is (Put.AddressOf: v.label);
+				place.room is v.capacity;
+				return;
+			;;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: target);
+		if (type.IsInlineText) and type.room > 0 and (FormPlaces.CanAddress: target)
+			place.at_ is (FormPlaces.AddressOf: target);
+			place.room is type.room;
+			return;
+		;;
+		if target is IndexExpr ix
+			if (FixedElement: ix v)
+				place.at_ is (Put.LoadAt: (ElementSlot: ix) 0 (Types.PointerTo: Types.u8_));
+				place.room is v.capacity;
+			;;
+		;;
+	[end]
+
+	# an element of a table of texts that each have a size
+	[FixedElement: IndexExpr ix; ref VariableSymbol sized; : bln]
+		if not (TableElement: ix) or not (Form.IsVariable: ix.target sized) return false;
+	[end: not sized.growing_elements and sized.capacity > 0]
+
+	[CanFix: ref Expr target; : bln]
+		ref VariableSymbol v;
+		if (Form.IsVariable: target v)
+			if Form.facts:(Form.FactsOf: v).frame_text is not 0 or (ClassFixed: v) return true;
+		;;
+		if target is IndexExpr ix
+			if (FixedElement: ix v) return true;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: target);
+	[end: (type.IsInlineText) and type.room > 0 and (FormPlaces.CanAddress: target)]
+
+	# ---------------------------------------------------------------- a text's value
+
+	# text built where it's used ('a' n 'b'): in a slot of its own that grows, or 256 bytes of the frame
+	[Inline: TextExpr text; : VReg]
+		if text.built is Form.built and text.slot is not Word.NONE
+			call Put.Store: text.length_home Opnd.ZERO MemKind.D32;
+			# into its own slot, which grows; its value is the text there ('' for none)
+			while int k: 0; k < text.parts.list.len; k++;
+				call PutInline: text.parts.list:k k > 0 text;
+			;;
+			if text.parts.list.len is 0
+				ref GrowStoreI stored: new GrowStoreI;
+				stored.slot is (Put.AddressOf: text.slot);
+				stored.value is (Ir.Of: (Empty));
+				stored.source_is_string is true;
+				stored.may_cut is Form.text_may_cut;
+				call Form.Emit: stored;
+			;;
+			VReg at_: (Put.Address);
+			VReg value: (Put.Address);
+			call Put.Load: at_ text.slot Form.ptr_kind;
+			call Put.Text: TextOp.OR_EMPTY value at_ VReg.NONE;
+			return value;
+		;;
+		Word place: (Form.Homes: 32);
+		while int k: 0; k < text.parts.list.len; k++;
+			FixedAt there;
+			there.at_ is (Put.AddressOf: place);
+			there.room is 256;
+			call PutAt: text.parts.list:k k > 0 there;
+		;;
+		if text.parts.list.len is 0
+			call Put.Store: place Opnd.ZERO MemKind.U8;
+		;;
+	[end: (Put.AddressOf: place)]
+
+	# where the text with nothing in it is
+	[Empty: : VReg]
+		VReg d: (Put.Address);
+		call Put.Literal: d Word.NONE;
+	[end: d]
+
+	# Where a text is: written in the program, a method's own, a class's, a struct's field ('' for one that grows
+	# and has none yet).
+	[Address: ref Expr e; : VReg]
+		VReg d: (Put.Address);
+		if e is StringExpr s
+			call Put.Literal: d s.value;
+			return d;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		ref VariableSymbol v;
+		bln named: (Form.IsVariable: e v);
+		int at_: 0;
+		if named
+			at_ is (Form.FactsOf: v);
+			if Form.facts:at_.frame_text is not 0
+				call Put.Addr: d (Form.TextPlace: v);
+				return d;
+			;;
+		;;
+		if e is TextExpr built return (Inline: built);
+		if e is IndexExpr element
+			if (TableElement: element)
+				VReg slot: (ElementSlot: element);
+				VReg text: (Put.LoadAt: slot 0 (Types.PointerTo: Types.u8_));
+				call Put.Text: TextOp.OR_EMPTY d text VReg.NONE;
+				return d;
+			;;
+		;;
+		if (Converting.IsCall: e) return (FormValues.InReg: (FormValues.Value: e) (Form.Addr));
+		if named
+			Word slot: Form.facts:at_.slot;
+			if slot is not Word.NONE
+				VReg text: (Put.Address);
+				call Put.Load: text slot Form.ptr_kind;
+				call Put.Text: TextOp.OR_EMPTY d text VReg.NONE;
+				return d;
+			;;
+			if Form.facts:at_.callers_text is not VReg.NONE
+				# (the caller's text: where its slot says, '' while it has none)
+				VReg text: (Put.LoadAt: Form.facts:at_.callers_text 0 (Types.PointerTo: Types.u8_));
+				call Put.Text: TextOp.OR_EMPTY d text VReg.NONE;
+				return d;
+			;;
+			if v.grows
+				VReg text: (Put.Address);
+				call Put.Load: text v.label Form.ptr_kind;
+				call Put.Text: TextOp.OR_EMPTY d text VReg.NONE;
+				return d;
+			;;
+			call Put.Addr: d v.label;
+			return d;
+		;;
+		if (type.IsInlineText) return (FormPlaces.AddressOf: e);
+		if not (type.IsHeapText) call Form.Refuse: ('text that\'s ' (FormValues.Unknown: e));
+		VReg text: (Put.LoadAt: (FormPlaces.AddressOf: e) 0 (Types.PointerTo: Types.u8_));
+		call Put.Text: TextOp.OR_EMPTY d text VReg.NONE;
+	[end: d]
+
+	# a text's value, for where text goes: its address
+	[Value: ref Expr e; : VReg]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if not (type.IsString) call Form.Refuse: ('a ' (Types.Show: type) ' written out as text');
+		if not (CanText: e) call Form.Refuse: ('text that\'s ' (FormValues.Unknown: e));
+	[end: (Address: e)]
+
+	# Two texts compared: the right side's address first, unless the left calls something (as the generator's
+	# EmitTextPair); 0 when they're the same text (is, is not), or -1, 0 or 1 for their order.
+	[Compare: BinaryExpr cmp; Compared how;]
+		VReg left;
+		VReg right;
+		if (Order.HasEffect: cmp.left)
+			left is (Value: cmp.left);
+			right is (Value: cmp.right);
+		;;
+		else
+			right is (Value: cmp.right);
+			left is (Value: cmp.left);
+		;;
+		TextOp op: TextOp.ORDER;
+		if cmp.op is BinaryOp.EQUAL or cmp.op is BinaryOp.NOT_EQUAL
+			op is TextOp.EQUAL;
+		;;
+		how.a is (Put.Number);
+		how.b is Opnd.ZERO;
+		how.is_float is false;
+		how.cond is (FormValues.CondOf: cmp.op false);
+		call Put.Text: op how.a left right;
+	[end]
+
+	[IsCompare: BinaryExpr b; : bln]
+	[end: (FormValues.IsComparison: b.op) and (Form.IsText: (Binder.TypeOf: b.left)) and (Form.IsText: (Binder.TypeOf: b.right))]
+
+	# How long a text is, measured; for a method's own str that keeps how long it is, what it keeps, measured (and
+	# kept) only when that isn't known: s.len in a loop's test isn't all of s read each time round.
+	[Length: ref Expr text; : VReg]
+		VReg at_: (Value: text);
+		VReg d: (Put.Number);
+		ref VariableSymbol v;
+		Word home;
+		if (Form.IsVariable: text v)
+			home is Form.facts:(Form.FactsOf: v).length;
+		;;
+		if home is Word.NONE
+			call Put.Text: TextOp.LENGTH d at_ VReg.NONE;
+			return d;
+		;;
+		VReg plus_one: (Put.Number);
+		call Put.Load: plus_one home MemKind.D32;
+		ref Block measure;
+		ref Block known;
+		ref Block done;
+		call Put.Block: measure;
+		call Put.Block: known;
+		call Put.Block: done;
+		call Put.BranchZero: Cond.EQ plus_one measure known;
+		call Form.Enter: known;
+		call Put.By: BinOp.SUB d plus_one 1;
+		call Put.Jump: done;
+		call Form.Enter: measure;
+		call Put.Text: TextOp.LENGTH d at_ VReg.NONE;
+		VReg keep: (Put.Number);
+		call Put.Add: keep d 1;
+		call Put.Store: home (Ir.Of: keep) MemKind.D32;
+		call Put.Jump: done;
+		call Form.Enter: done;
+	[end: d]
+
+	# A str of the method's own, or a class's with a size, given a text: copied in, too long an error. False when
+	# it isn't taken.
+	[Set: ref Expr target; ref Expr value; : bln]
+		ptr<PhiType> given: (Binder.TypeOf: value);
+		bln text: (given.IsString) and (CanText: value);
+		if (IsTableSlot: target)
+			if not text and not (CanPart: value) return false;
+			call PutText: target value false;
+			return true;
+		;;
+		bln slot: (CanSlot: target);
+		bln fixed: (CanFix: target);
+		if (slot or fixed) and ((Form.Real: value).IsTextPointer)
+			call PutText: target value false;
+			return true;
+		;;
+		if slot
+			if not text and not (given.IsNumeric) and not (given.IsWide) and not (given.IsFloat) return false;
+			call PutText: target value false;
+			return true;
+		;;
+		if fixed and not (given.IsString) and (CanPart: value)
+			call PutText: target value false;
+			return true;
+		;;
+		Word place;
+		ref VariableSymbol v;
+		if (Form.IsVariable: target v)
+			if Form.facts:(Form.FactsOf: v).frame_text is not 0
+				place is (Form.TextPlace: v);
+			;;
+			elif (ClassFixed: v)
+				place is v.label;
+			;;
+		;;
+		if place is Word.NONE and fixed and (CanPart: value)
+			# a str field with a size (through an object, a pointer, self): the fixed store
+			call PutText: target value false;
+			return true;
+		;;
+		if place is Word.NONE or not text return false;
+		VReg from: (Address: value);
+		call Put.TextCopy: from place v.capacity true;
+	[end: true]
+}

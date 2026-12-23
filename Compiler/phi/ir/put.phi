@@ -1,0 +1,481 @@
+# Each kind of instruction put at the end of the block being built (Form.current), so that code which builds
+# the intermediate form reads as what it does:
+#
+#   VReg count: (Put.LoadAt: view Form.view_count Types.u32_);
+#   call Put.Add: more count 1;
+#
+# (In the C# each is `Emit(new LoadIdxI { ... })`.)
+use ir.ir;
+use ir.form;
+use semantics.types;
+use semantics.symbols;
+
+phi.Put:Library
+{
+	# ---------------------------------------------------------------- values and blocks
+
+	# a new value: as wide as an address, 32 bits (or 64), an f64, a vec
+	[Address: Word name: Word.NONE; : VReg]
+	[end: (Form.fn.NewAddress: name)]
+
+	[Number: bln wide: false; Word name: Word.NONE; : VReg]
+	[end: (Form.fn.NewValue: wide name)]
+
+	[Float: Word name: Word.NONE; : VReg]
+	[end: (Form.fn.NewFloat: name)]
+
+	[Vec: Word name: Word.NONE; : VReg]
+	[end: (Form.fn.NewVec: name)]
+
+	[Block: ref Block made_;]
+		call Form.fn.NewBlock: made_;
+	[end]
+
+	# ---------------------------------------------------------------- numbers
+
+	[Const: VReg dst; i64 value: 0;]
+		ref ConstI one: new ConstI;
+		one.dst is dst;
+		one.value is value;
+		call Form.Emit: one;
+	[end]
+
+	[Copy: VReg dst; Opnd src;]
+		ref CopyI one: new CopyI;
+		one.dst is dst;
+		one.src is src;
+		call Form.Emit: one;
+	[end]
+
+	# dst = src: a number written in, or a copy
+	[Set: VReg dst; Opnd src;]
+		if (Ir.IsImm: src)
+			call Const: dst (Ir.Imm: src);
+		;;
+		else
+			call Copy: dst src;
+		;;
+	[end]
+
+	[Bin: BinOp op; VReg dst; Opnd a; Opnd b;]
+		ref BinI one: new BinI;
+		one.op is op;
+		one.dst is dst;
+		one.a is a;
+		one.b is b;
+		call Form.Emit: one;
+	[end]
+
+	# dst = a op b, two values
+	[Two: BinOp op; VReg dst; VReg a; VReg b;]
+		call Bin: op dst (Ir.Of: a) (Ir.Of: b);
+	[end]
+
+	# dst = a op n, a number written in
+	[By: BinOp op; VReg dst; VReg a; i64 n: 0;]
+		call Bin: op dst (Ir.Of: a) (Ir.Const: n);
+	[end]
+
+	[Add: VReg dst; VReg a; i64 n: 0;]
+		call By: BinOp.ADD dst a n;
+	[end]
+
+	[Un: UnOp op; VReg dst; VReg a;]
+		ref UnI one: new UnI;
+		one.op is op;
+		one.dst is dst;
+		one.a is a;
+		call Form.Emit: one;
+	[end]
+
+	[Extend: VReg dst; VReg src; bln signed: false;]
+		ref ExtendI one: new ExtendI;
+		one.dst is dst;
+		one.src is src;
+		one.signed is signed;
+		call Form.Emit: one;
+	[end]
+
+	[Narrow: VReg dst; VReg src; MemKind kind;]
+		ref NarrowI one: new NarrowI;
+		one.dst is dst;
+		one.src is src;
+		one.kind is kind;
+		call Form.Emit: one;
+	[end]
+
+	# dst = a cond b, 1 or 0
+	[SetCc: Cond cond; VReg dst; VReg a; Opnd b; bln is_float: false;]
+		ref SetCcI one: new SetCcI;
+		one.cond is cond;
+		one.dst is dst;
+		one.a is a;
+		one.b is b;
+		one.is_float is is_float;
+		call Form.Emit: one;
+	[end]
+
+	# ---------------------------------------------------------------- floats
+
+	[FBin: FOp op; VReg dst; VReg a; VReg b;]
+		ref FBinI one: new FBinI;
+		one.op is op;
+		one.dst is dst;
+		one.a is a;
+		one.b is b;
+		call Form.Emit: one;
+	[end]
+
+	[FNeg: VReg dst; VReg a;]
+		ref FNegI one: new FNegI;
+		one.dst is dst;
+		one.a is a;
+		call Form.Emit: one;
+	[end]
+
+	[ToFloat: VReg dst; VReg src; bln signed: false;]
+		ref ToFloatI one: new ToFloatI;
+		one.dst is dst;
+		one.src is src;
+		one.signed is signed;
+		call Form.Emit: one;
+	[end]
+
+	[ToWhole: VReg dst; VReg src;]
+		ref ToWholeI one: new ToWholeI;
+		one.dst is dst;
+		one.src is src;
+		call Form.Emit: one;
+	[end]
+
+	[RoundF32: VReg dst; VReg src; bln half: false;]
+		ref RoundF32I one: new RoundF32I;
+		one.dst is dst;
+		one.src is src;
+		one.half is half;
+		call Form.Emit: one;
+	[end]
+
+	# the FPU's own instruction on a, or (b given) what's left of a over b
+	[X87: VReg dst; VReg a; VReg b; Word instruction: Word.NONE; int rounding: -1;]
+		ref X87I one: new X87I;
+		one.dst is dst;
+		one.a is a;
+		one.b is b;
+		one.instruction is instruction;
+		one.rounding is rounding;
+		call Form.Emit: one;
+	[end]
+
+	# ---------------------------------------------------------------- memory
+
+	[Load: VReg dst; Word place: Word.NONE; MemKind kind;]
+		ref LoadI one: new LoadI;
+		one.dst is dst;
+		one.place is place;
+		one.kind is kind;
+		call Form.Emit: one;
+	[end]
+
+	[Store: Word place: Word.NONE; Opnd src; MemKind kind;]
+		ref StoreI one: new StoreI;
+		one.place is place;
+		one.src is src;
+		one.kind is kind;
+		call Form.Emit: one;
+	[end]
+
+	[LoadIdx: VReg dst; VReg base; Opnd index; int scale: 1; MemKind kind;]
+		ref LoadIdxI one: new LoadIdxI;
+		one.dst is dst;
+		one.base is base;
+		one.index is index;
+		one.scale is scale;
+		one.kind is kind;
+		call Form.Emit: one;
+	[end]
+
+	[StoreIdx: VReg base; Opnd index; int scale: 1; Opnd src; MemKind kind;]
+		ref StoreIdxI one: new StoreIdxI;
+		one.base is base;
+		one.index is index;
+		one.scale is scale;
+		one.src is src;
+		one.kind is kind;
+		call Form.Emit: one;
+	[end]
+
+	# what's at an address plus an offset, read into dst; and written
+	[LoadOffset: VReg dst; VReg base; i64 offset: 0; MemKind kind;]
+		call LoadIdx: dst base (Ir.Const: offset) 1 kind;
+	[end]
+
+	[StoreOffset: VReg base; i64 offset: 0; Opnd src; MemKind kind;]
+		call StoreIdx: base (Ir.Const: offset) 1 src kind;
+	[end]
+
+	# a number of type t at an address plus an offset
+	[LoadAt: VReg address; int offset: 0; ptr<PhiType> t: 0; : VReg]
+		VReg d: (Form.New: t);
+		call LoadOffset: d address offset (Form.KindOf: t);
+	[end: d]
+
+	[Addr: VReg dst; Word label: Word.NONE;]
+		ref AddrI one: new AddrI;
+		one.dst is dst;
+		one.label is label;
+		call Form.Emit: one;
+	[end]
+
+	# a new value: the address of a place in the frame, or of a class's variable
+	[AddressOf: Word label: Word.NONE; : VReg]
+		VReg d: (Address);
+		call Addr: d label;
+	[end: d]
+
+	[AddrOf: VReg dst; VReg of;]
+		ref AddrOfI one: new AddrOfI;
+		one.dst is dst;
+		one.of is of;
+		call Form.Emit: one;
+	[end]
+
+	[Zero: Word place: Word.NONE; int size: 0;]
+		ref ZeroI one: new ZeroI;
+		one.place is place;
+		one.size is size;
+		call Form.Emit: one;
+	[end]
+
+	[CopyBytes: VReg dst; VReg src; VReg count;]
+		ref CopyBytesI one: new CopyBytesI;
+		one.dst is dst;
+		one.src is src;
+		one.count is count;
+		call Form.Emit: one;
+	[end]
+
+	# ---------------------------------------------------------------- checks
+
+	# index below limit, a number; or below a value
+	[Check: VReg index; i64 limit: 0; int at_: 0;]
+		call Checked: index limit VReg.NONE at_;
+	[end]
+
+	[CheckValue: VReg index; VReg limit; int at_: 0;]
+		call Checked: index 0 limit at_;
+	[end]
+
+	[Checked: VReg index; i64 limit: 0; VReg limit_value; int at_: 0;]
+		ref CheckI one: new CheckI;
+		one.index is index;
+		one.limit is limit;
+		one.limit_value is limit_value;
+		one.at_ is at_;
+		call Form.HeldStores: one.held;
+		call Form.Emit: one;
+	[end]
+
+	[Stop: ptr<u8> text: 0; int kind: 0; int at_: 0;]
+		ref StopI one: new StopI;
+		one.text is (Words.Of: text);
+		one.kind is kind;
+		one.at_ is at_;
+		call Form.HeldStores: one.held;
+		call Form.Emit: one;
+	[end]
+
+	# ---------------------------------------------------------------- objects
+
+	# a struct's own routine (free, renew, set, assign, clone, equal, make), given an object or the address of
+	# where one is kept
+	[Object: ptr<u8> kind: 0; ref StructSymbol of; VReg arg; VReg second; VReg dst;]
+		ref ObjCallI one: new ObjCallI;
+		one.kind is (Words.Of: kind);
+		one.struct_ is of;
+		one.arg is arg;
+		one.second is second;
+		one.dst is dst;
+		call Form.Emit: one;
+	[end]
+
+	[Free: ref StructSymbol of; VReg object;]
+		call Object: 'free' of object VReg.NONE VReg.NONE;
+	[end]
+
+	# a method's own object made (or emptied) in its home
+	[RenewHome: ref StructSymbol of; Word home: Word.NONE;]
+		ref ObjCallI one: new ObjCallI;
+		one.kind is (Words.Of: 'renew');
+		one.struct_ is of;
+		one.home is home;
+		call Form.Emit: one;
+	[end]
+
+	[ObjectLine: int at_: 0;]
+		ref ObjectLineI one: new ObjectLineI;
+		one.at_ is at_;
+		call Form.Emit: one;
+	[end]
+
+	[Unwind: bln on: false;]
+		ref UnwindI one: new UnwindI;
+		one.on is on;
+		call Form.Emit: one;
+	[end]
+
+	[ArrayGrow: VReg view; VReg count; int size: 0; bln texts: false;]
+		ref ArrayGrowI one: new ArrayGrowI;
+		one.view is view;
+		one.count is count;
+		one.size is size;
+		one.texts is texts;
+		call Form.Emit: one;
+	[end]
+
+	[ArrayRoutine: ptr<u8> kind: 0; ptr<PhiType> element: 0; VReg view; VReg made_;]
+		ref ArrayRoutineI one: new ArrayRoutineI;
+		one.kind is (Words.Of: kind);
+		one.element is element;
+		one.view is view;
+		one.made is made_;
+		call Form.Emit: one;
+	[end]
+
+	# ---------------------------------------------------------------- text
+
+	[Text: TextOp op; VReg dst; VReg a; VReg b;]
+		ref TextI one: new TextI;
+		one.op is op;
+		one.dst is dst;
+		one.a is a;
+		one.b is b;
+		call Form.Emit: one;
+	[end]
+
+	# where a text written in the program is
+	[Literal: VReg dst; Word text: Word.NONE;]
+		ref TextI one: new TextI;
+		one.op is TextOp.LITERAL;
+		one.dst is dst;
+		one.has_literal is true;
+		one.literal is text;
+		call Form.Emit: one;
+	[end]
+
+	# the text at a copied into a place that has room for so many bytes
+	[TextCopy: VReg a; Word place: Word.NONE; int room: 0; bln held: false;]
+		ref TextI one: new TextI;
+		one.op is TextOp.COPY;
+		one.a is a;
+		one.place is place;
+		one.room is room;
+		if held
+			call Form.HeldStores: one.held;
+		;;
+		call Form.Emit: one;
+	[end]
+
+	# A text (or a whole number) put in a str with a size.
+	[FixedStore: VReg dst; int room: 0; TextPart part; bln append: false; bln may_cut: false;]
+		ref FixedStoreI one: new FixedStoreI;
+		one.dst is dst;
+		one.room is room;
+		one.value is part.value;
+		one.source_is_string is part.is_text;
+		one.append is append;
+		one.unsigned is part.unsigned;
+		one.may_cut is may_cut;
+		call Form.HeldStores: one.held;
+		call Form.Emit: one;
+	[end]
+
+	# A text (or a whole number) put in a str that grows, with nothing more said of it: what else there is to
+	# say is set on what it gives.
+	[GrowStore: VReg slot; TextPart part; ref GrowStoreI made_;]
+		made_ is new GrowStoreI;
+		made_.slot is slot;
+		made_.value is part.value;
+		made_.source_is_string is part.is_text;
+		made_.unsigned is part.unsigned;
+		made_.has_known is part.has_known;
+		made_.known is part.known;
+		call Form.Emit: made_;
+	[end]
+
+	[FreeText: Word place: Word.NONE;]
+		ref FreeTextI one: new FreeTextI;
+		one.place is place;
+		call Form.Emit: one;
+	[end]
+
+	[FreeTextAt: VReg value;]
+		ref FreeTextI one: new FreeTextI;
+		one.value is value;
+		call Form.Emit: one;
+	[end]
+
+	[Routine: ptr<u8> label: 0;]
+		ref RoutineI one: new RoutineI;
+		one.label is (Words.Of: label);
+		call Form.Emit: one;
+	[end]
+
+	# ---------------------------------------------------------------- how a block ends
+
+	[Jump: ref Block target;]
+		ref JumpT one: new JumpT;
+		one.target is target;
+		Form.current.finish is one;
+	[end]
+
+	# ... unless it has ended already
+	[JumpOn: ref Block target;]
+		if Form.current.finish exists return;
+		call Jump: target;
+	[end]
+
+	[Branch: Cond cond; VReg a; Opnd b; ref Block then; ref Block otherwise;]
+		ref BranchT one: new BranchT;
+		one.cond is cond;
+		one.a is a;
+		one.b is b;
+		one.then is then;
+		one.otherwise is otherwise;
+		Form.current.finish is one;
+	[end]
+
+	# whether a is 0 (or isn't)
+	[BranchZero: Cond cond; VReg a; ref Block then; ref Block otherwise;]
+		call Branch: cond a Opnd.ZERO then otherwise;
+	[end]
+
+	# whether a has any of these bits: cond EQ for none
+	[BranchBits: Cond cond; VReg a; i64 mask: 0; ref Block then; ref Block otherwise;]
+		ref BranchT one: new BranchT;
+		one.cond is cond;
+		one.a is a;
+		one.has_test_mask is true;
+		one.test_mask is mask;
+		one.then is then;
+		one.otherwise is otherwise;
+		Form.current.finish is one;
+	[end]
+
+	[BranchFloat: Cond cond; VReg a; VReg b; ref Block then; ref Block otherwise;]
+		ref BranchT one: new BranchT;
+		one.is_float is true;
+		one.cond is cond;
+		one.a is a;
+		one.b is (Ir.Of: b);
+		one.then is then;
+		one.otherwise is otherwise;
+		Form.current.finish is one;
+	[end]
+
+	# back to the caller with nothing
+	[Return]
+		ref RetT one: new RetT;
+		Form.current.finish is one;
+	[end]
+}

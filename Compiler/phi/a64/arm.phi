@@ -1,0 +1,88 @@
+# ARM (a macOS program): each method made the intermediate form, and that made Apple's assembly
+# (Compiler/Phi.Compiler/CodeGen/A64/A64Generator*.cs).
+use words;
+use ir.ir;
+use ir.form;
+use ir.lengths;
+use ir.loops;
+use syntax.tree;
+use syntax.nodes;
+use semantics.binder;
+use semantics.types;
+use semantics.symbols;
+use user.strings;
+use user.environment;
+
+phi.Arm:Library
+{
+	ref BoundUnit unit;
+	int starts;                             # how many classes' own statements have been made methods
+
+	# A program's unit, before its methods are made.
+	[Start: ref BoundUnit of;]
+		unit is of;
+		starts is 0;
+		Form.on_arm is true;
+		Form.one_go is true;
+		Form.program is true;
+		Form.unit is of.kind;
+		Form.catches is (Catches);
+		Form.grow_results is false;
+		while each m in of.methods
+			if (Strings.Same: (Words.Text: m.name) 'Heap.Alloc')
+				Form.grow_results is true;
+			;;
+		;;
+		ptr<u8> vectorize: (Environment.Find: 'PHI_VECTORIZE');
+		FormLoops.off is false;
+		if vectorize is not 0
+			FormLoops.off is (Strings.Same: vectorize '0') or (Strings.Same: vectorize 'off');
+		;;
+		call Lengths.Start: of;
+	[end]
+
+	# a program that catches errors (if call ... throws): what it means is the library's catch records
+	[Catches: : bln]
+		new Nodes all;
+		while each c in unit.classes
+			call all.Body: c.body;
+			if (AnyGuard: all) return true;
+		;;
+		while each m in unit.methods
+			call all.Body: m.decl.body;
+			if (AnyGuard: all) return true;
+		;;
+	[end: false]
+
+	[AnyGuard: Nodes all; : bln]
+		while (all.Next)
+			if all.expression is empty continue;
+			if all.expression is ThrowsExpr t return true;
+		;;
+	[end: false]
+
+	# a class's own statements, a method of their own (called in order from _main), or none when it has none
+	[OwnStatements: ref ClassDecl c; ref MethodSymbol m; : bln]
+		if c.body.list.len is 0 return false;
+		ref MethodDecl decl: new MethodDecl;
+		decl.name is c.name;
+		decl.owner is c;
+		decl.start is c.start;
+		decl.stop is c.stop;
+		while each s in c.body.list
+			decl.body.list++ s;
+		;;
+		m is new MethodSymbol;
+		m.name is (Words.Of: ((Words.Text: c.name) ' (its own statements)'));
+		m.label is (Words.Of: ('phi_class_' starts));
+		m.decl is decl;
+		m.unit is unit.kind;
+		m.return_type is Types.void_;
+		starts++;
+	[end: true]
+
+	# A method made the form. (Its class's variables may be held in registers by its loops: Form.holds.)
+	[Make: ref MethodSymbol m; ref IrFunction made_; str why; : bln]
+		Form.holds is true;
+	[end: (Form.Build: m made_ why)]
+}

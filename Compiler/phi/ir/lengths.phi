@@ -1,0 +1,421 @@
+# What the whole program does with its variables, worked out once before any method's code is made: the strs that
+# keep how long they are beside them (Compiler/Phi.Compiler/CodeGen/RememberedLengths.cs), and the class
+# variables something may reach by their address, which no loop holds in a register (X86Generator's
+# ReachedByAddress).
+use words;
+use source;
+use syntax.tree;
+use syntax.nodes;
+use semantics.state;
+use semantics.types;
+use semantics.symbols;
+use user.strings;
+
+# a method gives one of its variables, by its name, to a parameter of another
+struct.NameGiven
+{
+	ref VariableSymbol from;
+	ref VariableSymbol to;
+	bln done;                   # it isn't counted as a read any more
+}
+
+phi.Lengths:Library
+{
+	NameGiven given[];
+
+	[Start: ref BoundUnit unit;]
+		given.len is 0;
+		while each m in unit.methods
+			ref MethodSymbol one: m;
+			if not m.decl.is_compiled
+				call Count: one;
+			;;
+		;;
+		call Settle: unit;
+		call Reached: unit;
+	[end]
+
+	# every node of a method's code (its parameters' defaults too, when they're asked for)
+	[NodesOf: ref MethodSymbol m; Nodes all; bln defaults: false;]
+		call all.Expression: m.decl.result;
+		call all.Body: m.decl.body;
+		if not defaults return;
+		int k: m.decl.parameters.len;
+		while k > 0
+			k--;
+			ref Stmt one: m.decl.parameters:k;
+			call all.Statement: one;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- lengths
+
+	# How many times each of the method's names is used, and in how many of those it's only read: a character
+	# read (s:i), its length (s.len), a value of a log or of a str, a store into it, or giving it to a method's
+	# parameter that's only read through.
+	[Count: ref MethodSymbol m;]
+		bln raw: false;
+		new Nodes all;
+		call NodesOf: m all false;
+		while (all.Next)
+			# the targets that statements write: an element that's one, or whose address is taken, isn't a read
+			if all.statement exists
+				call Written: all.statement;
+				if all.statement is CallStmt c
+					if c.resolved is RawBlockDecl r
+						raw is true;
+					;;
+				;;
+				continue;
+			;;
+			if all.expression is AddrExpr a
+				call IsWritten: a.operand;
+			;;
+			elif all.expression is CallExpr c
+				if c.resolved is RawBlockDecl r
+					raw is true;
+				;;
+			;;
+		;;
+		# (a method with an assembly block has no parameter known to be only read through)
+		if not raw
+			while each p in m.parameters
+				if (p.type.IsTextPointer) and not (p.type.IsArray)
+					p.only_read is true;
+				;;
+			;;
+		;;
+		call NodesOf: m all false;
+		while (all.Next)
+			if all.statement exists
+				call InStatement: all.statement;
+			;;
+			else
+				call InExpression: all.expression;
+			;;
+		;;
+		if m.decl.result is empty return;
+		call Text: m.decl.result;
+	[end]
+
+	[IsWritten: ref Expr e;]
+		if e is empty return;
+		ptr<ExprHead> head: (e.Head);
+		head.written is true;
+	[end]
+
+	[Written: ref Stmt s;]
+		when s
+			is AssignStmt a
+				call IsWritten: a.target;
+			;;
+			is AtomicStmt a
+				call IsWritten: a.target;
+			;;
+			is AppendStmt a
+				call IsWritten: a.target;
+			;;
+			is StringBuildStmt b
+				call IsWritten: b.target;
+			;;
+			is ArrayAssignStmt c
+				call IsWritten: c.target;
+			;;
+			is ObjectAssignStmt o
+				call IsWritten: o.target;
+			;;
+			is SetLengthStmt l
+				call IsWritten: l.array;
+			;;
+			is CallStmt c
+				call IsWritten: c.result_target;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# a read of the variable e is by name; of a str that grows only, with Text
+	[Read: ref Expr e;]
+		if e is NameExpr n
+			if n.symbol is VariableSymbol v
+				v.reads++;
+			;;
+		;;
+	[end]
+
+	[Text: ref Expr e;]
+		if e is NameExpr n
+			if n.symbol is VariableSymbol v
+				if v.grows
+					v.reads++;
+				;;
+			;;
+		;;
+	[end]
+
+	[InStatement: ref Stmt s;]
+		when s
+			is StringBuildStmt b
+				call Text: b.target;
+				while each p in b.parts.list
+					call Read: p;
+				;;
+			;;
+			is LogStmt l
+				while each v in l.values.list
+					call Read: v;
+				;;
+			;;
+			is AssignStmt a
+				# s is value; and other is s; between strs
+				ptr<PhiType> type: (Binder.TypeOf: a.target);
+				if a.op is not AssignOp.SET or not (type.IsString) or (type.IsArray) return;
+				call Text: a.target;
+				call Text: a.value;
+			;;
+			is CallStmt c
+				if c.resolved is MethodSymbol m
+					call Given: m c.arguments;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	[InExpression: ref Expr e;]
+		when e
+			is NameExpr n
+				if n.symbol is VariableSymbol v
+					v.uses++;
+				;;
+			;;
+			is IndexExpr ix
+				if not ix.head.written
+					call Read: ix.target;
+				;;
+			;;
+			is MemberExpr m
+				if m.text_length and not m.head.written
+					call Text: m.target;
+				;;
+			;;
+			is TextExpr t
+				while each p in t.parts.list
+					call Read: p;
+				;;
+			;;
+			is CallExpr c
+				if c.resolved is MethodSymbol m
+					call Given: m c.arguments;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	[Given: MethodSymbol callee; Exprs arguments;]
+		while int i: 0; i < arguments.list.len and i < callee.parameters.len; i++;
+			if arguments.list:i is NameExpr n
+				if n.symbol is VariableSymbol v
+					NameGiven one;
+					one.from is v as ref;
+					one.to is callee.parameters:i;
+					given++ one;
+					v.reads++;
+				;;
+			;;
+		;;
+	[end]
+
+	# A pointer that isn't only read through leaves the ones given to it not only read, until nothing changes.
+	[Settle: ref BoundUnit unit;]
+		bln changed: true;
+		while changed
+			changed is false;
+			while int i: 0; i < given.len; i++;
+				if given:i.done or given:i.to.only_read continue;
+				given:i.done is true;
+				given:i.from.reads--;
+			;;
+			while each m in unit.methods
+				while each p in m.parameters
+					if p.only_read and p.reads is not p.uses
+						p.only_read is false;
+						changed is true;
+					;;
+				;;
+			;;
+		;;
+		while each m in unit.methods
+			if m.decl.is_compiled continue;
+			while each l in m.locals
+				if l.grows and not l.is_parameter
+					l.remembers is (l.reads is l.uses);
+				;;
+			;;
+		;;
+	[end]
+
+	# true for a method's own str that grows and that only the method's statements change
+	[Remembers: ref VariableSymbol v; : bln]
+		if not v.grows or not v.is_local or v.is_parameter or v.text_ref or not (v.type.IsString) or (v.type.IsArray) return false;
+	[end: v.remembers]
+
+	# ---------------------------------------------------------------- what's reached by its address
+
+	# A class's variable a loop that changes it may keep in a register. (Whether it's volatile is known once a
+	# method that names it is bound.)
+	[Holdable: ref VariableSymbol v; UnitKind kind; : bln]
+		if v.is_local or v.is_parameter or v.is_outside or v.unit is not kind or v.reached return false;
+	[end: not v.decl.is_volatile]
+
+	[Reach: ref Symbol s;]
+		if s is empty return;
+		when s
+			is VariableSymbol v
+				v.reached is true;
+			;;
+			is FieldPathSymbol f
+				f.root.reached is true;
+			;;
+			is SelfFieldSymbol f
+				f.self_.reached is true;
+			;;
+			is PathSymbol p
+				p.root.reached is true;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	[ReachNamed: ref Expr e;]
+		if e is NameExpr n
+			call Reach: n.symbol;
+		;;
+	[end]
+
+	[Reached: ref BoundUnit unit;]
+		new Nodes all;
+		while each c in unit.classes
+			call all.Body: c.body;
+			call ReachedIn: all;
+		;;
+		while each m in unit.methods
+			ref MethodSymbol one: m;
+			call NodesOf: one all true;
+			call ReachedIn: all;
+		;;
+		while each m in unit.foreign_entries
+			if m.decl is empty continue;
+			ref MethodSymbol one: m;
+			call NodesOf: one all true;
+			call ReachedIn: all;
+		;;
+		while each r in unit.raw_blocks
+			ref RawBlockDecl raw: r;
+			call InAssembly: raw unit;
+		;;
+		# and what an interrupt handler names, itself or in the methods it calls: it runs in the middle of
+		# anything, called by nothing
+		while each m in unit.methods
+			ref MethodSymbol one: m;
+			if m.is_interrupt_handler
+				call Interrupting: one;
+			;;
+		;;
+	[end]
+
+	[ReachedIn: Nodes all;]
+		while (all.Next)
+			if all.expression exists
+				if all.expression is AddrExpr a
+					call ReachNamed: a.operand;
+				;;
+				elif all.expression is AtomicExpr swap
+					call ReachNamed: swap.target;
+				;;
+				continue;
+			;;
+			if all.statement is AtomicStmt step
+				call ReachNamed: step.target;
+			;;
+			elif all.statement is WhileEachStmt each_
+				if each_.index.symbol exists
+					each_.index.symbol.reached is true;
+				;;
+				if each_.element.symbol exists
+					each_.element.symbol.reached is true;
+				;;
+			;;
+		;;
+	[end]
+
+	[Interrupting: ref MethodSymbol m;]
+		if m.decl is empty or m.interrupts return;
+		m.interrupts is true;
+		new Nodes all;
+		call NodesOf: m all true;
+		while (all.Next)
+			ref Callee callee;
+			if all.expression exists
+				if all.expression is NameExpr n
+					call Reach: n.symbol;
+				;;
+				elif all.expression is CallExpr c
+					callee is c.resolved;
+				;;
+			;;
+			elif all.statement is CallStmt c
+				callee is c.resolved;
+			;;
+			if callee is empty continue;
+			if callee is MethodSymbol called
+				ref MethodSymbol its: called as ref;
+				call Interrupting: its;
+			;;
+		;;
+	[end]
+
+	# the variables an assembly block names: {name}, or a label written out
+	[InAssembly: ref RawBlockDecl raw; ref BoundUnit unit;]
+		str text: '';
+		ptr<u8> from: raw.file.text;
+		while int i: raw.text_start; i < raw.text_stop; i++;
+			text++ from:i as chr;
+		;;
+		new ByWord named;
+		int size: raw.text_stop - raw.text_start;
+		ptr<u8> its: addr text;
+		while int i: 0; i < size; i++;
+			if its:i is not '{' continue;
+			int at_: i + 1;
+			while its:at_ is ' ' or its:at_ >= 9 and its:at_ <= 13
+				at_++;
+			;;
+			int first: at_;
+			while (InName: its:at_) and (at_ > first or its:at_ > '9')
+				at_++;
+			;;
+			if at_ > first
+				call named.Set: (Words.OfBytes: its + first at_ - first) 1;
+			;;
+		;;
+		while each v in unit.variables
+			if (named.Get: v.name) is 1
+				v.reached is true;
+			;;
+			elif v.label is not Word.NONE
+				if (Strings.Contains: text (Words.Text: v.label))
+					v.reached is true;
+				;;
+			;;
+		;;
+	[end]
+
+	[InName: u8 c: 0; : bln]
+	[end: c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c >= '0' and c <= '9' or c is '_']
+}

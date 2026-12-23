@@ -1,0 +1,1319 @@
+# PHI's intermediate form (Compiler/Phi.Compiler/CodeGen/Ir/Ir.cs): a method as blocks of three-address
+# instructions over values that live in registers, made from the checked syntax tree (IrBuilder), given
+# registers (RegisterAllocator), and written as assembly by a generator (a64/, and later x86's).
+#
+# A value is a VReg: a number, whose size and kind its function has (fn.values:(v as int)). An operand is an
+# Opnd: a value, or a number written into the instruction, which is in Ir.constants. Both are typed numbers, so
+# they're compared, copied and used as keys as numbers are. What makes an instruction is `new`, and which one a
+# ref Instr is, `if i is BinI b` says.
+#
+# (In the C# a VReg is an object and an Opnd a struct of one and a number.)
+use words;
+use source;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+
+# A value an instruction gives: a register to the allocator, or a place in the frame if there aren't enough.
+# A method's variable is one too, written again whenever it's assigned (the form isn't SSA). Written v0 where
+# it's 1 here: 0 is none.
+enum.VReg
+{
+	NONE: 0
+}
+
+# An instruction's operand: a value (above 0, the VReg's own number), or a number written into the
+# instruction (0 and below: where it is in Ir.constants, which starts with 0).
+enum.Opnd
+{
+	ZERO: 0
+}
+
+# What a function knows of a value. Wide: 64 bits; otherwise 32 (the upper half is zero).
+struct.ValueInfo
+{
+	bln wide;
+	bln is_float;               # an f64, in a register for floats (or its slot in the frame)
+	bln is_vec;                 # a vec: all 16 bytes of one (or two slots in the frame)
+
+	# Kept in its own slot in the frame the whole method, never a register: a variable whose address is taken
+	# (addr n), which what it's given to may read and write at any time.
+	bln pinned;
+	Word name;
+
+	# an i64 or u64 (wide, and not a float's or vec's register)
+	[Int64: : bln]
+	[end: wide and not is_float and not is_vec]
+}
+
+interface.Instr
+{
+	[Name: : ptr<u8>]           # the kind of instruction, as KindName says it
+}
+
+interface.Terminator
+{
+	[Name: : ptr<u8>]
+}
+
+# The class variables a loop holds in registers, written back before an error an instruction may stop with.
+struct.HeldStores
+{
+	ref StoreI stores[];
+}
+
+enum.BinOp
+{
+	ADD
+	SUB
+	MUL
+	AND
+	OR
+	XOR
+	SHL
+	SHR
+	SAR
+	DIV_S
+	DIV_U
+	REM_S
+	REM_U
+}
+
+enum.UnOp
+{
+	NEG
+	NOT
+}
+
+# A comparison: S for signed numbers, U for unsigned ones.
+enum.Cond
+{
+	EQ
+	NE
+	LT_S
+	LE_S
+	GT_S
+	GE_S
+	LT_U
+	LE_U
+	GT_U
+	GE_U
+}
+
+# How a number is kept in memory: its bytes, and whether a smaller one is signed. F32: an f32 in memory, an
+# f64 in a register (read, it's made one; written, rounded). V128: a vec's 16 bytes. What a load or store
+# moves: a whole number of 1, 2, 4 or 8 bytes (with its sign or without), a float, or a vec; V32 and V64 are a
+# vec's first 4 or 8 bytes, read from memory with the rest zeros (a vector loop's narrow elements, widened
+# after).
+enum.MemKind
+{
+	U8
+	S8
+	U16
+	S16
+	D32
+	Q64
+	F64
+	F32
+	V128
+	F16
+	V32
+	V64
+}
+
+# What a call gives back: nothing, 32 bits in eax, 64 in edx:eax (a 64-bit number), a pointer in rax, an f64
+# in st0, or a vec in xmm0.
+enum.CallResult
+{
+	NONE
+	EAX
+	EDX_EAX
+	RAX
+	ST0
+	XMM0
+}
+
+enum.FOp
+{
+	ADD
+	SUB
+	MUL
+	DIV
+}
+
+# Dst = an f64 written in the program.
+struct.FConstI has Instr
+{
+	VReg dst;
+	f64 value;
+
+	[Name: : ptr<u8>]
+	[end: 'FConstI']
+}
+
+# Dst = A op B, f64s (each rounded as an f64, as the generator's x87 code, set to double precision, does).
+struct.FBinI has Instr
+{
+	FOp op;
+	VReg dst;
+	VReg a;
+	VReg b;
+
+	[Name: : ptr<u8>]
+	[end: 'FBinI']
+}
+
+# The FPU's own, as the generator works it out: an instruction on A (fsqrt, fabs, fsin, fcos), frndint with a
+# rounding (0 nearest, 1 down, 2 up, 3 toward zero), or (B given) what's left of A over B with A's sign, fprem
+# until it's done. Dst is the f64 it comes to.
+struct.X87I has Instr
+{
+	VReg dst;
+	VReg a;
+	VReg b;
+	Word instruction;
+	int rounding;
+
+	[Name: : ptr<u8>]
+	[end: 'X87I']
+}
+
+struct.FNegI has Instr
+{
+	VReg dst;
+	VReg a;
+
+	[Name: : ptr<u8>]
+	[end: 'FNegI']
+}
+
+# A whole number made an f64 (the nearest one): Kind is how Src is kept (D32 signed, U32 as Q64 zero-
+# extended...).
+struct.ToFloatI has Instr
+{
+	VReg dst;
+	VReg src;
+	bln signed;
+
+	[Name: : ptr<u8>]
+	[end: 'ToFloatI']
+}
+
+# An f64 made a whole number toward zero, all 64 bits of it (as the generator's fistp qword), Dst keeping what
+# fits.
+struct.ToWholeI has Instr
+{
+	VReg dst;
+	VReg src;
+
+	[Name: : ptr<u8>]
+	[end: 'ToWholeI']
+}
+
+# What a vec instruction does to each lane (or across them).
+enum.VOp
+{
+	ADD
+	SUB
+	MUL
+	DIV
+	AND
+	OR
+	XOR
+	NEG
+	NOT
+	SHL
+	SHR
+	MIN
+	MAX
+	ABS
+	SQRT
+	ADD_SAT
+	SUB_SAT
+	AVERAGE
+	LESS
+	EQUAL
+	GREATER
+	PICK
+	WIDEN
+	WIDEN_HIGH
+	NARROW
+	CONVERT
+}
+
+# Dst = Op of A (and B, and C for Pick: A the mask, B where it's set, C where it isn't), lane by lane, the
+# lanes Lane's kind; a shift's count is Count; Widen, Narrow and Convert make lanes of To's kind.
+struct.VecI has Instr
+{
+	VOp op;
+	VReg dst;
+	VReg a;
+	VReg b;
+	VReg c;
+	Opnd count;
+	TypeKind lane;
+	TypeKind to;
+
+	[Name: : ptr<u8>]
+	[end: 'VecI']
+}
+
+# Dst = a vec: Bytes when every lane is known when it's built, zeros when there are no lanes, one value in
+# every lane, or a value for each (whole numbers in a register or written in, floats in an f64 register,
+# rounded for f32 lanes).
+struct.VecMakeI has Instr
+{
+	VReg dst;
+	bln has_bytes;
+	u8 bytes[16];
+	Opnd lanes[];
+	TypeKind lane;
+
+	[Name: : ptr<u8>]
+	[end: 'VecMakeI']
+}
+
+# Dst = lane Index of A (a whole number, or an f64 for float lanes).
+struct.VecGetI has Instr
+{
+	VReg dst;
+	VReg a;
+	Opnd index;
+	TypeKind lane;
+
+	[Name: : ptr<u8>]
+	[end: 'VecGetI']
+}
+
+# Dst = A with lane Index made Value.
+struct.VecSetI has Instr
+{
+	VReg dst;
+	VReg a;
+	Opnd index;
+	Opnd value;
+	TypeKind lane;
+
+	[Name: : ptr<u8>]
+	[end: 'VecSetI']
+}
+
+enum.VReduce
+{
+	SUM
+	SMALLEST
+	LARGEST
+	ANY
+	ALL
+	SAME
+}
+
+# Dst = one value from A's lanes: their sum, the smallest or largest, whether any or all are set (a mask's),
+# or whether A is B lane for lane (Same).
+struct.VecReduceI has Instr
+{
+	VReduce op;
+	VReg dst;
+	VReg a;
+	VReg b;
+	TypeKind lane;
+
+	[Name: : ptr<u8>]
+	[end: 'VecReduceI']
+}
+
+# Dst = an f64 rounded to the f32 nearest it (what an f32 variable holds).
+struct.RoundF32I has Instr
+{
+	VReg dst;
+	VReg src;
+	bln half;                    # To an f16 (ARM's): rounded to an f32, then to an f16 as x86 rounds one.
+
+	[Name: : ptr<u8>]
+	[end: 'RoundF32I']
+}
+
+enum.TextOp
+{
+	LITERAL
+	OR_EMPTY
+	COPY
+	LENGTH
+	EQUAL
+	ORDER
+}
+
+# Text, as the generator has it (the address of zero-terminated bytes): Dst = where text written in the
+# program is (Literal); A, or '' when A is 0 (OrEmpty); the text at A copied into Place, which has Room bytes,
+# too long an error (Copy); Dst = how long A is (Length); 0 when A and B are the same text, 1 when not
+# (Equal); -1, 0 or 1 as A comes before B, is it, or after (Order). Copy, Length, Equal and Order call the
+# library.
+struct.TextI has Instr
+{
+	TextOp op;
+	VReg dst;
+	VReg a;
+	VReg b;
+	bln has_literal;
+	Word literal;
+	Word place;
+	int room;
+	# The class variables a loop holds in registers, written back before the error a Copy may stop with.
+	ref HeldStores held;
+
+	[Name: : ptr<u8>]
+	[end: 'TextI']
+}
+
+# An array that grows (or a struct's without a size) given room for Count elements of Size bytes, its elements
+# moved when there isn't: the generator's phi_array_grow, with the array's place (its elements' address, then
+# how many, then its room) at View.
+struct.ArrayGrowI has Instr
+{
+	VReg view;
+	VReg count;
+	int size;
+	# A str array without a most: phi_text_array_grow, which moves the rooms after the texts too.
+	bln texts;
+
+	[Name: : ptr<u8>]
+	[end: 'ArrayGrowI']
+}
+
+# A Linux system call (sys.Read: ...): Number in eax, the arguments in rdi, rsi, rdx, r10, r8 and r9, the
+# answer in rax.
+struct.SysCallI has Instr
+{
+	i64 number;
+	Word name;
+	Opnd args[];
+	VReg dst;
+
+	[Name: : ptr<u8>]
+	[end: 'SysCallI']
+}
+
+# One step no other core can come between, on the Bytes at Address: Value added, taken away, or swapped in; or
+# (CompareSwap) Value put there when it holds Expected, Dst 1 if it was.
+struct.AtomicI has Instr
+{
+	AtomicOp op;
+	VReg address;
+	Opnd value;
+	Opnd expected;
+	int bytes;
+	VReg dst;
+
+	[Name: : ptr<u8>]
+	[end: 'AtomicI']
+}
+
+# A text put in a str that grows, through its slot (its text's address, then its room): the generator's
+# EmitGrowStoreAt, which makes room and copies it in (Value a text's address, or a number written out as
+# text), after what's there (Append) or in its place.
+struct.GrowStoreI has Instr
+{
+	VReg slot;
+	Opnd value;
+	bln source_is_string;
+	bln append;
+	bln unsigned;
+	bln has_known;
+	int known;
+	bln may_cut;
+	# Where the method keeps this str's length (plus 1, 0 for not known), for one that remembers it (the
+	# generator's lengthOf).
+	Word length;
+	# Where the room is after the slot (null: a str's own, just after its address).
+	bln has_room_offset;
+	int room_offset;
+	# An element of a str array without a most: a frame place holding its .max, its room that many slots
+	# on.
+	Word rooms;
+
+	[Name: : ptr<u8>]
+	[end: 'GrowStoreI']
+}
+
+# Text built in one go in a str that grows (IrBuilder.BuildInOneGo): room made once for Most bytes more than
+# it has (after what's there when Append, as long as the method keeps it at Length), Dst = where the values
+# go; 0 when the heap had no more (stopping with the text's error, as GrowStoreI cut short does). Its room's
+# word is at RoomOffset from Slot.
+struct.TextReserveI has Instr
+{
+	VReg dst;
+	VReg slot;
+	int room_offset;
+	Word length;
+	int most;
+	# A count added to Most as it runs (the lengths of the strs among the values), or null.
+	VReg more;
+	bln append;
+	ref HeldStores held;
+
+	[Name: : ptr<u8>]
+	[end: 'TextReserveI']
+}
+
+# Count bytes of a text written in the program (at Src) put at At, with no zero after (TextReserveI made the
+# room).
+struct.TextBytesI has Instr
+{
+	VReg at_;
+	VReg src;
+	int count;
+
+	[Name: : ptr<u8>]
+	[end: 'TextBytesI']
+}
+
+# A whole number (32 bits) written out at At, in decimal, with no zero after: Dst = where it ends.
+struct.TextIntI has Instr
+{
+	VReg dst;
+	VReg at_;
+	Opnd value;
+	bln unsigned;
+
+	[Name: : ptr<u8>]
+	[end: 'TextIntI']
+}
+
+# A text built in one go ends at At: its zero written, and how long it is kept (at Length, plus 1) when it's a
+# str that grows (Slot; null for one with a size).
+struct.TextEndI has Instr
+{
+	VReg at_;
+	VReg slot;
+	Word length;
+
+	[Name: : ptr<u8>]
+	[end: 'TextEndI']
+}
+
+# A text (or a whole number written out) put in a str with a size at Dst, Room bytes: after what's there
+# (Append) or in its place; cut short, an error, unless MayCut.
+struct.FixedStoreI has Instr
+{
+	VReg dst;
+	int room;
+	Opnd value;
+	bln source_is_string;
+	bln append;
+	bln unsigned;
+	bln may_cut;
+	ref HeldStores held;
+
+	[Name: : ptr<u8>]
+	[end: 'FixedStoreI']
+}
+
+# A method's str result put where its caller said ([rbp + 16]) before its frame goes: a slot that grows
+# (Grow), or a buffer of Room bytes (cut short, an error); Dst is the text there.
+struct.ResultTextI has Instr
+{
+	VReg dst;
+	VReg value;
+	bln grow;
+	int room;
+	ref HeldStores held;
+
+	[Name: : ptr<u8>]
+	[end: 'ResultTextI']
+}
+
+# Dst = 1 when Count bytes at A and B are the same (repe cmpsb; none are the same).
+struct.CompareBytesI has Instr
+{
+	VReg dst;
+	VReg a;
+	VReg b;
+	VReg count;
+
+	[Name: : ptr<u8>]
+	[end: 'CompareBytesI']
+}
+
+# Count bytes copied from Src to Dst, the first first (rep movsb).
+struct.CopyBytesI has Instr
+{
+	VReg dst;
+	VReg src;
+	VReg count;
+
+	[Name: : ptr<u8>]
+	[end: 'CopyBytesI']
+}
+
+# Dst = where a pinned value's slot is (addr n of a method's own variable).
+struct.AddrOfI has Instr
+{
+	VReg dst;
+	VReg of;
+
+	[Name: : ptr<u8>]
+	[end: 'AddrOfI']
+}
+
+# An interface's method of an object: from its type table, just before it (the generator's).
+struct.InterfaceMethodI has Instr
+{
+	VReg dst;
+	VReg receiver;
+	ref StructSymbol interface_;
+	int index;
+
+	[Name: : ptr<u8>]
+	[end: 'InterfaceMethodI']
+}
+
+# text has x (or a character): phi_str_has, or phi_str_has_char; Dst is 1 when it does.
+struct.HasTextI has Instr
+{
+	VReg dst;
+	VReg text;
+	Opnd value;
+	bln character;
+
+	[Name: : ptr<u8>]
+	[end: 'HasTextI']
+}
+
+# An error the program stops with here (the generator's EmitStop): its text and kind; never comes back.
+struct.StopI has Instr
+{
+	Word text;
+	int kind;
+	int at_;
+	ref HeldStores held;
+
+	[Name: : ptr<u8>]
+	[end: 'StopI']
+}
+
+# The generator's routine for an array's elements (phi_array_clone_..., phi_array_free_...): rax the view, rdx
+# where a clone goes.
+struct.ArrayRoutineI has Instr
+{
+	Word kind;
+	ptr<PhiType> element;
+	VReg view;
+	VReg made;
+
+	[Name: : ptr<u8>]
+	[end: 'ArrayRoutineI']
+}
+
+# exit code; in a program: phi_exit with the code (the generator's), which never comes back.
+struct.ExitI has Instr
+{
+	Opnd code;
+	ref HeldStores held;
+
+	[Name: : ptr<u8>]
+	[end: 'ExitI']
+}
+
+# A number written out as text into the method's scratch bytes (an i64, a u64, a float, a chr): Dst is where.
+struct.NumberTextI has Instr
+{
+	VReg dst;
+	Opnd value;
+	PrintKind kind;
+
+	[Name: : ptr<u8>]
+	[end: 'NumberTextI']
+}
+
+# A text that grows given back to the heap: the one whose address is at Place (a slot in the frame).
+struct.FreeTextI has Instr
+{
+	Word place;
+	VReg value;                  # Or the text's address itself, in a value.
+
+	[Name: : ptr<u8>]
+	[end: 'FreeTextI']
+}
+
+# throw text;: the generator's (phi_throw, with the text, the line and the file), which never comes back.
+struct.ThrowI has Instr
+{
+	VReg text;
+	int at_;
+	ref HeldStores held;
+	# The error's ErrorKind: THROWN (0), or what a guard's throw of a failing answer says.
+	int kind;
+
+	[Name: : ptr<u8>]
+	[end: 'ThrowI']
+}
+
+enum.PrintKind
+{
+	TEXT
+	INT
+	UINT
+	INT64
+	UINT64
+	FLOAT
+	CHAR
+}
+
+# One value of a log written out, as the generator's EmitLog writes it (to the screen, or with Serial to COM1
+# or standard error): text at a label or an address, a number, a character. A call of the library, which may
+# change what any call changes.
+struct.PrintI has Instr
+{
+	PrintKind kind;
+	Opnd value;
+	# Text written in the program (Kind Text): printed from the generator's label for it.
+	bln has_literal;
+	Word literal;
+	Word label;                  # A class's str (Kind Text): its label, where its text is.
+	bln serial;
+
+	[Name: : ptr<u8>]
+	[end: 'PrintI']
+}
+
+# A call of one of the library's routines that takes nothing (phi_log_take, phi_log_give, phi_flush).
+struct.RoutineI has Instr
+{
+	Word label;
+
+	[Name: : ptr<u8>]
+	[end: 'RoutineI']
+}
+
+# The code of a new line of the source starts here (its label, for errors and the profiler).
+struct.LineMark has Instr
+{
+	int node;
+	# The file the line is in, when it isn't the method's own (a method put in where it's called:
+	# CodeGen/A64's Inline).
+	ref SourceFile file;
+
+	[Name: : ptr<u8>]
+	[end: 'LineMark']
+}
+
+struct.ConstI has Instr
+{
+	VReg dst;
+	i64 value;
+
+	[Name: : ptr<u8>]
+	[end: 'ConstI']
+}
+
+struct.CopyI has Instr
+{
+	VReg dst;
+	Opnd src;
+
+	[Name: : ptr<u8>]
+	[end: 'CopyI']
+}
+
+# Dst = A op B, at Dst's width. A shift's B is a count (its low bits).
+struct.BinI has Instr
+{
+	BinOp op;
+	VReg dst;
+	Opnd a;
+	Opnd b;
+
+	[Name: : ptr<u8>]
+	[end: 'BinI']
+}
+
+struct.UnI has Instr
+{
+	UnOp op;
+	VReg dst;
+	VReg a;
+
+	[Name: : ptr<u8>]
+	[end: 'UnI']
+}
+
+# A 32-bit value made 64 bits: with its sign (Signed) or with zeros.
+struct.ExtendI has Instr
+{
+	VReg dst;
+	VReg src;
+	bln signed;
+
+	[Name: : ptr<u8>]
+	[end: 'ExtendI']
+}
+
+# The low part of Src, as Kind keeps it, made 32 bits again (cutting a 64-bit value, or a u8's low byte).
+struct.NarrowI has Instr
+{
+	VReg dst;
+	VReg src;
+	MemKind kind;
+
+	[Name: : ptr<u8>]
+	[end: 'NarrowI']
+}
+
+# Dst = 1 if A cond B, else 0 (A and B at A's width).
+struct.SetCcI has Instr
+{
+	# A and B are f64s (B a value): not a number makes every comparison false but !=.
+	bln is_float;
+	Cond cond;
+	VReg dst;
+	VReg a;
+	Opnd b;
+
+	[Name: : ptr<u8>]
+	[end: 'SetCcI']
+}
+
+# Dst = A Cond B (or A has any of TestMask's bits, as BranchT's) ? IfTrue : IfFalse, with no jump (for ARM,
+# its csel: CodeGen/A64's Selects makes these of a short if).
+struct.SelectI has Instr
+{
+	VReg dst;
+	Cond cond;
+	VReg a;
+	Opnd b;
+	bln has_test_mask;
+	i64 test_mask;
+	Opnd if_true;
+	Opnd if_false;
+	# 1 when the choice is IfTrue + 1 (or IfFalse + 1): the choice adds it itself (csinc). Only one of
+	# them.
+	int plus_true;
+	int plus_false;
+
+	[Name: : ptr<u8>]
+	[end: 'SelectI']
+}
+
+# A class's variable (or a parameter, at its place in the frame) read into a value.
+struct.LoadI has Instr
+{
+	VReg dst;
+	Word place;
+	MemKind kind;
+
+	[Name: : ptr<u8>]
+	[end: 'LoadI']
+}
+
+struct.StoreI has Instr
+{
+	Word place;
+	Opnd src;
+	MemKind kind;
+
+	[Name: : ptr<u8>]
+	[end: 'StoreI']
+}
+
+# A call of one of the generator's routines for a struct's objects (phi_free_T with the object in rax,
+# phi_renew_T with the address of where it's kept), which changes what a call may change, as a method does:
+# what lives across it is in r12 to r15.
+struct.ObjCallI has Instr
+{
+	Word kind;
+	ref StructSymbol struct_;
+	VReg arg;                    # The object, for free.
+	Word home;                   # Where a method's own object is kept in its frame, for renew.
+	VReg second;                 # The object copied from (set, assign), in rdx.
+	VReg dst;                    # What it gives back (clone: the copy), in rax.
+
+	[Name: : ptr<u8>]
+	[end: 'ObjCallI']
+}
+
+# The line an object is made on, for the message if the heap runs out (the generator's ObjectLine).
+struct.ObjectLineI has Instr
+{
+	int at_;
+
+	[Name: : ptr<u8>]
+	[end: 'ObjectLineI']
+}
+
+# The method onto (On) or off the list a throw looks at as it goes past, in a program that catches errors:
+# then a throw frees the method's own objects (see IrFunction.UnwindRecord).
+struct.UnwindI has Instr
+{
+	bln on;
+
+	[Name: : ptr<u8>]
+	[end: 'UnwindI']
+}
+
+# A call of an assembly block (call asm.Name;), which may change every register: nothing lives in one across
+# it.
+struct.RawCallI has Instr
+{
+	Word label;
+	VReg dst;                    # Where its result goes (what it leaves in eax), when it's kept.
+
+	[Name: : ptr<u8>]
+	[end: 'RawCallI']
+}
+
+# locked: the lock at a class's variable taken, as the generator takes it (a plain store while the program has
+# one thread, xchg after); in a program that catches errors, what catches them is kept in Saved and none is
+# caught until the lock is given back.
+struct.LockI has Instr
+{
+	Word label;
+	VReg at_;                    # Or the lock's address, worked out (a lock in a struct: ARM's), in place of Label.
+	VReg saved;
+
+	[Name: : ptr<u8>]
+	[end: 'LockI']
+}
+
+# The lock given back (and what catches errors put back): at the block's end, and before a return or break out
+# of it.
+struct.UnlockI has Instr
+{
+	Word label;
+	VReg at_;
+	VReg saved;
+
+	[Name: : ptr<u8>]
+	[end: 'UnlockI']
+}
+
+# Dst = A * Factor + Add, with Factor 3, 5 or 9: one lea (A + A * 2, 4 or 8, plus a number), at Dst's width.
+struct.LeaI has Instr
+{
+	VReg dst;
+	VReg a;
+	int factor;
+	i64 add;
+
+	[Name: : ptr<u8>]
+	[end: 'LeaI']
+}
+
+# Dst = the address of a class's variable (addr x).
+struct.AddrI has Instr
+{
+	VReg dst;
+	Word label;
+
+	[Name: : ptr<u8>]
+	[end: 'AddrI']
+}
+
+# Dst = the element at Base + Index * Scale (a pointer's: p:i). Index is 64 bits, or a number.
+struct.LoadIdxI has Instr
+{
+	VReg dst;
+	VReg base;
+	Opnd index;
+	int scale;
+	MemKind kind;
+	# Set when Index is a 32-bit value made 64 bits here, with its sign or without (for ARM, whose [base,
+	# w1, uxtw #2] does it as it reads: CodeGen/A64's FoldIndexExtends).
+	bln has_index_signed;
+	bln index_signed;
+
+	[Name: : ptr<u8>]
+	[end: 'LoadIdxI']
+}
+
+# The element at Base + Index * Scale = Src.
+struct.StoreIdxI has Instr
+{
+	VReg base;
+	Opnd index;
+	int scale;
+	Opnd src;
+	MemKind kind;
+	bln has_index_signed;        # As LoadIdxI's.
+	bln index_signed;
+
+	[Name: : ptr<u8>]
+	[end: 'StoreIdxI']
+}
+
+# The check a number gets going between int and u32 (the binder's CheckedNumberExpr): its top bit set
+# (negative, or 2 billion or more) stops with the error the generator gives.
+struct.SignCheckI has Instr
+{
+	# The class variables a loop holds in registers, written back before the error (as the generator's
+	# StoreLoopHeld).
+	ref HeldStores held;
+	VReg value;
+	int at_;
+	Word text;
+
+	[Name: : ptr<u8>]
+	[end: 'SignCheckI']
+}
+
+# A call of a method: its arguments pushed first to last, 8 bytes each, as the generator does.
+struct.CallI has Instr
+{
+	Word label;
+	# A routine of the library's (a built-in's), which the program must be given: Label is its name.
+	bln routine;
+	# A function of an outside library (ARM's: libSystem's, a framework's), called as C calls it, in place
+	# of PHI's way: Label is its symbol; the values from VariadicFrom on are C's variadic part; ResultKind
+	# is how what it gives is kept (a byte's or a half's upper bits aren't its own).
+	bln outside;
+	bln has_variadic_from;
+	int variadic_from;
+	MemKind result_kind;
+	# A call through a method value: the address it holds (worked out after the arguments, as the
+	# generator does), in place of Label.
+	VReg target;
+	Opnd args[];
+	# How each argument is kept: an f32's is rounded into the low half of its 8 bytes, a vec's takes 16.
+	MemKind arg_kinds[];
+	VReg dst;
+	CallResult result;
+	# An outside function that gives a struct back by value (ARM): where it's to go, and how it comes
+	# (OutsideFunctionDecl.ArmStructKind: 1 in x0 and x1, StructSize bytes; 2 StructSize f32s from s0; 3
+	# f64s from d0; 4 the function writes it where x8 says).
+	VReg struct_into;
+	# For each of an outside call's values: the bytes of the struct it's the address of, which the call
+	# copies and passes the copy's address (C's by value), else 0.
+	int arg_copies[];
+	int struct_kind;
+	int struct_size;
+
+	[Name: : ptr<u8>]
+	[end: 'CallI']
+}
+
+# An index checked against an array's size (unsigned, so a negative one fails too): out of range stops with
+# the generator's error for the line, which if call ... throws catches.
+struct.CheckI has Instr
+{
+	# The class variables a loop holds in registers, written back before the error (as the generator's
+	# StoreLoopHeld).
+	ref HeldStores held;
+	VReg index;
+	i64 limit;
+	# A limit known only when it runs (how many an array has), 64 bits, in place of Limit.
+	VReg limit_value;
+	int at_;
+
+	[Name: : ptr<u8>]
+	[end: 'CheckI']
+}
+
+# if call ... throws err: Body (the call, with its catch record set by the CatchI before this) runs next;
+# Caught is where a throw comes to, with nothing in a register.
+struct.TryT has Terminator
+{
+	ref Block body;
+	ref Block caught;
+
+	[Name: : ptr<u8>]
+	[end: 'TryT']
+}
+
+# A catch record put on the list a throw looks at (the generator's EmitIfThrows): the one around it, rsp and
+# rbp, the methods' records, where Caught is, and how deep in the log's lock. A call of the library
+# (phi_log_held), so it changes what a call does.
+struct.CatchI has Instr
+{
+	Word record;
+	ref Block caught;
+
+	[Name: : ptr<u8>]
+	[end: 'CatchI']
+}
+
+# The call came back: the catch record comes off the list.
+struct.UncatchI has Instr
+{
+	Word record;
+
+	[Name: : ptr<u8>]
+	[end: 'UncatchI']
+}
+
+# Where a throw came to: the error copied into err, a struct in the frame at Place.
+struct.CaughtI has Instr
+{
+	Word place;
+
+	[Name: : ptr<u8>]
+	[end: 'CaughtI']
+}
+
+# A struct kept in the frame at Place, all Size bytes of it made zero.
+struct.ZeroI has Instr
+{
+	Word place;
+	int size;
+
+	[Name: : ptr<u8>]
+	[end: 'ZeroI']
+}
+
+# when: the branch for Value's case, or Default (a table of jumps when the cases are close together).
+struct.SwitchT has Terminator
+{
+	VReg value;
+	i64 case_values[];
+	ref Block case_targets[];
+	ref Block default;
+
+	[Name: : ptr<u8>]
+	[end: 'SwitchT']
+}
+
+struct.JumpT has Terminator
+{
+	ref Block target;
+
+	[Name: : ptr<u8>]
+	[end: 'JumpT']
+}
+
+struct.BranchT has Terminator
+{
+	# Set when the branch asks whether A has any of these bits (A & mask is or isn't 0): one test
+	# instruction, with Cond Eq or Ne and B 0.
+	bln has_test_mask;
+	i64 test_mask;
+	bln is_float;                # A and B are f64s (B a value), compared as IEEE has it.
+	Cond cond;
+	VReg a;
+	Opnd b;
+	ref Block then;
+	ref Block otherwise;
+
+	[Name: : ptr<u8>]
+	[end: 'BranchT']
+}
+
+struct.RetT has Terminator
+{
+	bln has_value;
+	Opnd value;
+	bln wide;                    # A 64-bit number, given back in edx:eax.
+	bln pointer;                 # A pointer, given back whole in rax.
+	bln is_float;                # An f64, given back in st0 (as the generator gives one).
+	bln is_vec;                  # A vec, given back in xmm0.
+
+	[Name: : ptr<u8>]
+	[end: 'RetT']
+}
+
+# ---------------------------------------------------------------- blocks and functions
+
+# some blocks, in order
+struct.BlockList
+{
+	ref Block list[];
+}
+
+struct.Block
+{
+	int id;                     # as it's written (b3); two can have one, made after others were left out
+	ref Instr instrs[];
+	ref Terminator finish;
+	int place;                  # where it is in its function's blocks, while a pass that asks keeps it (Number)
+	bln laid_out;               # it has its place in the order blocks are written in (Form.LayOut)
+
+	[Insert: int at_: 0; ref Instr one;]
+		instrs++ one;
+		int i: instrs.len - 1;
+		while i > at_
+			instrs:i is instrs:(i - 1);
+			i--;
+		;;
+		instrs:at_ is one;
+	[end]
+
+	[Remove: int at_: 0;]
+		while int i: at_; i + 1 < instrs.len; i++;
+			instrs:i is instrs:(i + 1);
+		;;
+		instrs.len is instrs.len - 1;
+	[end]
+
+	# the blocks it may go to, in the order the C# has them
+	[Successors: BlockList found;]
+		found.list.len is 0;
+		if finish is empty return;
+		ref Terminator last: finish;
+		when last
+			is JumpT j
+				found.list++ j.target;
+			;;
+			is BranchT b
+				found.list++ b.then;
+				found.list++ b.otherwise;
+			;;
+			is SwitchT s
+				while each c in s.case_targets
+					found.list++ c;
+				;;
+				found.list++ s.default;
+			;;
+			is TryT t
+				found.list++ t.body;
+				found.list++ t.caught;
+			;;
+			else
+			;;
+		;;
+	[end]
+}
+
+# a view of the method's own array that grows, whose objects (the struct) or texts (none) are freed
+struct.OwnedView
+{
+	Word home;
+	ref StructSymbol objects;
+}
+
+# an element of the method's own str table whose text grows: its slot and its room
+struct.OwnedTableText
+{
+	Word slot;
+	Word room;
+}
+
+# one of the method's own objects: where it's kept, and its struct
+struct.OwnedObject
+{
+	Word home;
+	ref StructSymbol of;
+}
+
+# What the optimiser did with a loop, and why not more, for PHI_IR_TRACE: at_ is where the loop's statement
+# is, or -1 when a step doesn't know it (a note then says "a loop").
+struct.LoopNote
+{
+	int at_;
+	Word note;
+}
+
+struct.IrFunction
+{
+	Word name;
+	ref Block blocks[];
+	ValueInfo values[];             # each VReg's, by its number; the first is none's
+
+	# 48 bytes in the frame for what's worked out a part at a time (a vec's lanes one by one, a number written
+	# out as text), within one instruction; none until one needs it.
+	Word scratch;
+	LoopNote notes[];
+
+	# the structs whose type tables the code names (ARM's: an is Struct test), which the generator writes
+	ref StructSymbol type_tables[];
+
+	# The 8-byte places at the top of the frame (rbp - 8, - 16, ...) the method keeps things in that must be in
+	# memory: its own objects, which are freed from there at its end and by a throw going past. The values the
+	# allocator finds no register for come after.
+	int homes;
+
+	# the slots of the method's own strs that grow: each one's text is freed at its end, and by a throw going past
+	Word owned_texts[];
+	new OwnedView owned_views[];
+	OwnedTableText owned_table_texts[];     # (freed when not in their own buffer)
+	new OwnedObject owned[];                # (freed at the end, in this order)
+
+	# In a program that catches errors, with objects of its own: how far below rbp the record the throw looks at
+	# is (the record before, the routine that frees the objects, and rbp, 8 bytes each), or 0.
+	int unwind_record;
+
+	[NewFloat: Word name: Word.NONE; : VReg]
+	[end: (Made: true true false name)]
+
+	[NewVec: Word name: Word.NONE; : VReg]
+	[end: (Made: true false true name)]
+
+	[NewValue: bln wide: false; Word name: Word.NONE; : VReg]
+	[end: (Made: wide false false name)]
+
+	# a value as wide as an address: 64 bits in 64-bit code, 32 in 32-bit
+	[NewAddress: Word name: Word.NONE; : VReg]
+	[end: (Made: Types.address_size is 8 false false name)]
+
+	[Made: bln wide: false; bln is_float: false; bln is_vec: false; Word name: Word.NONE; : VReg]
+		if values.len is 0
+			values++;
+		;;
+		values++;
+		int at_: values.len - 1;
+		values:at_.wide is wide;
+		values:at_.is_float is is_float;
+		values:at_.is_vec is is_vec;
+		values:at_.name is name;
+	[end: at_ as VReg]
+
+	[NeedScratch: : Word]
+		if scratch is Word.NONE
+			homes++ 6;
+			scratch is (Ir.Below: 8 * homes);
+		;;
+	[end: scratch]
+
+	[NewHome: : Word]
+		homes++;
+	[end: (Ir.Below: 8 * homes)]
+
+	[NewBlock: ref Block made_;]
+		made_ is new Block;
+		made_.id is blocks.len;
+		blocks++ made_;
+	[end]
+
+	# each block's place in the list, for what a pass keeps for each
+	[Number]
+		while int i: 0; i < blocks.len; i++;
+			ref Block b: blocks:i;
+			b.place is i;
+		;;
+	[end]
+}
+
+phi.Ir:Library
+{
+	i64 constants[];            # the numbers written into instructions; the first is 0
+	Word homes[];               # rbp - 8, rbp - 16, ...
+
+	[Of: VReg v; : Opnd]
+	[end: v as int as Opnd]
+
+	[Const: i64 value: 0; : Opnd]
+		if value is 0 return Opnd.ZERO;
+		if constants.len is 0
+			constants++ 0 as i64;
+		;;
+		constants++ value;
+	[end: (1 - constants.len) as Opnd]
+
+	[IsImm: Opnd o; : bln]
+	[end: o as int <= 0]
+
+	# its value, or none for a number
+	[Reg: Opnd o; : VReg]
+		if o as int <= 0 return VReg.NONE;
+	[end: o as int as VReg]
+
+	# its number (0 for a value)
+	[Imm: Opnd o; : i64]
+		int at_: o as int;
+		if at_ >= 0 return 0;
+	[end: constants:(-at_)]
+
+	# rbp - n: a place in the frame, as an instruction names it
+	[Below: int n: 0; : Word]
+		if n < 8 or n % 8 is not 0 return (Words.Of: ('rbp - ' n));
+		while homes.len * 8 < n
+			homes++ (Words.Of: ('rbp - ' homes.len * 8 + 8));
+		;;
+	[end: homes:(n / 8 - 1)]
+}

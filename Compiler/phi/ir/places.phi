@@ -1,0 +1,580 @@
+# Where things are kept, for the intermediate form: fields, elements, and the address of any place
+# (the middle of Compiler/Phi.Compiler/CodeGen/Ir/IrBuilder.cs).
+use ir.ir;
+use ir.put;
+use ir.form;
+use ir.values;
+use ir.text;
+use ir.arrays;
+use ir.vecs;
+use syntax.tree;
+use semantics.binder;
+use semantics.folding;
+use semantics.types;
+use semantics.symbols;
+
+# a field read and written where it is: an address, how far from there, and its type
+struct.FieldAt
+{
+	VReg base;
+	i64 offset;
+	ptr<PhiType> type;
+}
+
+# an element: base + index * scale
+struct.ElementAt
+{
+	VReg base;
+	Opnd index;
+	int scale;
+}
+
+# how a field is reached
+enum.FieldKind
+{
+	NONE
+	OF_SELF                     # self's, by its name
+	THROUGH                     # through a pointer or an object
+	POINTED                     # p:i.field
+	PLACED                      # of a struct kept where it is
+	PATH                        # through objects (a.next.value)
+}
+
+phi.FormPlaces:Library
+{
+	# ---------------------------------------------------------------- fields
+
+	[KindOf: ref Expr e; : FieldKind]
+		if e is NameExpr n
+			if n.symbol is empty return FieldKind.NONE;
+			if n.symbol is SelfFieldSymbol f
+				if (Form.Ours: f.self_) and (Form.Supported: f.type) return FieldKind.OF_SELF;
+			;;
+			elif n.symbol is PathSymbol p
+				if (PathRoot: p) and p.hops.len > 0 and (Form.Supported: p.type) return FieldKind.PATH;
+			;;
+			return FieldKind.NONE;
+		;;
+		if e is MemberExpr m
+			if m.field is empty or m.call_ exists return FieldKind.NONE;
+			if not (Form.Supported: m.field.type) return FieldKind.NONE;
+			ptr<PhiType> holder: (Form.Real: m.target);
+			if (Form.IsAddress: holder) and (Form.Supported: holder) return FieldKind.THROUGH;
+			ptr<PhiType> its: (Binder.TypeOf: m.target);
+			if m.target is IndexExpr element
+				if ((Binder.TypeOf: element.target).IsPointer) and (its.IsStruct) and not (its.IsArray)
+					if its.struct_.size > 0 return FieldKind.POINTED;
+				;;
+			;;
+			if (Form.InPlaceStruct: its) and (CanAddress: m.target) return FieldKind.PLACED;
+		;;
+	[end: FieldKind.NONE]
+
+	# true when Field takes the expression (asking only, with nothing built)
+	[IsField: ref Expr e; : bln]
+	[end: (KindOf: e) is not FieldKind.NONE]
+
+	# A field this form reads and writes where it is. One that's an object is its address, read as a pointer is
+	# (what's put there is the object statements' business: an assignment of one isn't taken). False for anything
+	# else, with nothing built.
+	[Field: ref Expr e; FieldAt there; : bln]
+		FieldKind kind: (KindOf: e);
+		if kind is FieldKind.NONE return false;
+		if e is NameExpr n
+			if n.symbol is SelfFieldSymbol f
+				there.base is (Form.Variable: f.self_);
+				there.offset is f.offset;
+				there.type is f.type;
+			;;
+			elif n.symbol is PathSymbol p
+				there.base is (PathEnd: p);
+				there.offset is p.hops:(p.hops.len - 1);
+				there.type is p.type;
+			;;
+			return true;
+		;;
+		if e is MemberExpr m
+			there.offset is m.field.offset;
+			there.type is m.field.type;
+			when kind
+				is FieldKind.THROUGH
+					there.base is (FormValues.InReg: (FormValues.Value: m.target) (Form.Addr));
+				;;
+				is FieldKind.POINTED
+					if m.target is IndexExpr element
+						call Pointed: element there;
+					;;
+				;;
+				else
+					# list:i.field (an element in place, a struct's struct): where the struct is, and the field in it
+					there.base is (AddressOf: m.target);
+				;;
+			;;
+		;;
+	[end: true]
+
+	# p:i.field: the struct at p + i * its size, and the field in it (the index first, as an element's)
+	[Pointed: IndexExpr element; FieldAt there;]
+		i64 size: element.head.type.struct_.size;
+		Opnd index: (IndexValue: element);
+		VReg p: (FormValues.InReg: (FormValues.Value: element.target) (Form.Addr));
+		if (Ir.IsImm: index)
+			i64 offset: (Ir.Imm: index) * size + there.offset;
+			if (FormValues.Is32: offset)
+				there.base is p;
+				there.offset is offset;
+				return;
+			;;
+			index is (Ir.Of: (FormValues.InReg: index (Form.Addr)));
+		;;
+		VReg scaled: (Put.Address);
+		call Put.By: BinOp.MUL scaled (Ir.Reg: index) size;
+		there.base is (Put.Address);
+		call Put.Two: BinOp.ADD there.base p scaled;
+	[end]
+
+	# ---------------------------------------------------------------- paths
+
+	# a path's start (a.b.c's a): the method's own, or a class's variable (read where it is, or where a loop
+	# holds it)
+	[RootReachable: ref VariableSymbol root; : bln]
+	[end: (Form.Ours: root) or (Form.Global: root)]
+
+	[InFrame: ref VariableSymbol v; : bln]
+	[end: Form.facts:(Form.FactsOf: v).frame is not 0]
+
+	# A path (a.b.c) this form follows: from a pointer or object (the method's own, or a class's), or from a struct
+	# kept in memory (a class's, or in the frame) whose field at base_offset is the first address.
+	[PathRoot: PathSymbol p; : bln]
+		if p.base_offset is 0 return (RootReachable: p.root) and (Form.IsAddress: p.root.type);
+	[end: (InFrame: p.root) or not (Form.Ours: p.root) and (Form.AnyGlobal: p.root)]
+
+	# the path's first address: the root's value, or what's at the root's place + base_offset (the generator's)
+	[PathStart: PathSymbol p; : VReg]
+		if p.base_offset is 0 and (RootReachable: p.root) and (Form.IsAddress: p.root.type)
+			if (Form.Ours: p.root) return (Form.Variable: p.root);
+			ref Expr name;
+			call FormValues.NameOf: p.root name;
+			return (FormValues.InReg: (FormValues.Value: name) (Form.Addr));
+		;;
+		VReg place: (Put.AddressOf: (RootPlace: p.root));
+	[end: (Put.LoadAt: place p.base_offset (Types.PointerTo: Types.u8_))]
+
+	[RootPlace: ref VariableSymbol root; : Word]
+		if (InFrame: root) return (Form.FramePlace: root 0);
+	[end: root.label]
+
+	# each address on the way read from the one before, up to the last hop's
+	[PathEnd: PathSymbol p; : VReg]
+		VReg at_: (PathStart: p);
+		while int k: 0; k + 1 < p.hops.len; k++;
+			VReg next: (Put.Address);
+			call Put.LoadOffset: next at_ p.hops:k Form.ptr_kind;
+			at_ is next;
+		;;
+	[end: at_]
+
+	# ---------------------------------------------------------------- indexes
+
+	# an index's value, made as wide as an address with its own sign
+	[IndexValue: IndexExpr e; : Opnd]
+		ptr<PhiType> it: (Form.Real: e.index);
+		if not (Form.Supported: it) or (it.IsPointer) or (Form.IsF: it) call Form.Refuse: ('an index that\'s a ' (Types.Show: it));
+	[end: (FormValues.Convert: (FormValues.Value: e.index) it (Form.IndexType: (it.IsSigned)))]
+
+	# An index checked against a number of elements, unless it's known to be under it: a number written in, or
+	# (with masks) one that's a mask smaller than the size, as (x & 0xFF) of 256.
+	[Limited: IndexExpr e; Opnd index; bln masks: false; : Opnd]
+		if not e.checked or e.proved return index;
+		if (Ir.IsImm: index)
+			i64 known: (Ir.Imm: index);
+			if known >= 0 and known < e.check_limit return index;
+		;;
+		if masks and (MaskedBelow: e.index e.check_limit) return index;
+		VReg checked: (FormValues.InReg: index (Form.Addr));
+		call Put.Check: checked e.check_limit e.head.start;
+	[end: (Ir.Of: checked)]
+
+	# x & mask, with mask a number less than limit: never out of an array of limit
+	[MaskedBelow: ref Expr index; int limit: 0; : bln]
+		if index is BinaryExpr b
+			if b.op is not BinaryOp.BIT_AND return false;
+			i64 mask: 0;
+			if (Folding.Evaluate: b.right addr mask) or (Folding.Evaluate: b.left addr mask) return mask >= 0 and mask < limit;
+		;;
+	[end: false]
+
+	# An index checked against a count kept at an address plus an offset, when it runs.
+	[UnderCount: VReg array; int offset: 0; Opnd index; int at_: 0; : Opnd]
+		VReg count: (Put.LoadAt: array offset Types.u32_);
+		VReg limit: (Put.Address);
+		call Put.Extend: limit count;
+		VReg checked: (FormValues.InReg: index (Form.Addr));
+		call Put.CheckValue: checked limit at_;
+	[end: (Ir.Of: checked)]
+
+	# (a number goes in the address itself: it must fit 32 bits there, times the size)
+	[Fitting: ElementAt there;]
+		if not (Ir.IsImm: there.index) return;
+		if (FormValues.Is32: (Ir.Imm: there.index) * there.scale) return;
+		there.index is (Ir.Of: (FormValues.InReg: there.index (Form.Addr)));
+	[end]
+
+	# d = base + index * scale
+	[Offset: VReg base; Opnd index; int scale: 0; VReg d; : VReg]
+		if (Ir.IsImm: index)
+			i64 far: (Ir.Imm: index) * scale;
+			call Put.Bin: BinOp.ADD d (Ir.Of: base) (FormValues.Small: (Ir.Const: far) true);
+			return d;
+		;;
+		VReg moved: (Put.Address);
+		call Put.By: BinOp.MUL moved (Ir.Reg: index) scale;
+		call Put.Two: BinOp.ADD d base moved;
+	[end: d]
+
+	# ---------------------------------------------------------------- elements
+
+	# an array of a size kept where its label is, by name
+	[SizedArray: VariableSymbol v; : bln]
+		if v.is_local or v.is_parameter or not (v.type.IsArray) or v.type.open or (v.type.IsTextTable) or v.type.length <= 0 return false;
+	[end: not v.growing_array and not v.growing_elements and (Form.SimpleLabel: v.label)]
+
+	# A class's array whose elements are read and reached (objects' addresses and structs in place too), not only
+	# those written as numbers.
+	[ClassArray: ref VariableSymbol v; : bln]
+	[end: (SizedArray: v) and (Form.Reachable: (Types.Element: v.type))]
+
+	# (an [atmost N] one too: its N in place, its count after them)
+	[GlobalArray: ref VariableSymbol v; : bln]
+		if not (SizedArray: v) return false;
+		ptr<PhiType> element: (Types.Element: v.type);
+	[end: (Form.Supported: element) and not (element.IsObject)]
+
+	# is e an element of a class's array, by name? Which array
+	[InClassArray: IndexExpr e; ref VariableSymbol array; : bln]
+		if not (Form.IsVariable: e.target array) return false;
+	[end: (ClassArray: array)]
+
+	# list:i of a class's array: its address, the index made 64 bits, the element's size, with the index checked
+	# against the array's size as the generator checks it.
+	[ArrayElement: IndexExpr e; ref VariableSymbol array; ElementAt there;]
+		ptr<PhiType> element: e.head.type;
+		if not (Form.Reachable: element) call Form.Refuse: ('an array of ' (Types.Show: element));
+		there.scale is (element.ElementSize);
+		there.index is (IndexValue: e);
+		there.base is (Put.Address);
+		if array.type.filled and Form.unsafe_depth is 0
+			call Put.Addr: there.base array.label;
+			there.index is (UnderCount: there.base (array.type.CountOffset) there.index e.head.start);
+		;;
+		else
+			there.index is (Limited: e there.index true);
+			call Put.Addr: there.base array.label;
+		;;
+		call Fitting: there;
+	[end]
+
+	# items:i of a struct's array without a size (a container's elements), or of any other view: its index checked
+	# against how many it has, when it runs, and the element where its elements' address says.
+	[InView: IndexExpr e; : bln]
+		ptr<PhiType> of: (Binder.TypeOf: e.target);
+		if not of.open or (of.IsTextTable) or of.kind is TypeKind.STR return false;
+		bln can: (FormArrays.FieldView: e.target) and (CanAddress: e.target);
+		if not can
+			ref VariableSymbol v;
+			if not (Form.IsVariable: e.target v) return false;
+			if not (FormArrays.GrowingView: v) and Form.facts:(Form.FactsOf: v).param_view is Word.NONE return false;
+		;;
+	[end: (Form.Reachable: e.head.type)]
+
+	[ViewElement: IndexExpr e; ElementAt there;]
+		there.scale is (e.head.type.ElementSize);
+		there.index is (IndexValue: e);
+		VReg view: (FormArrays.ViewOf: e.target);
+		if Form.unsafe_depth is 0
+			there.index is (UnderCount: view Form.view_count there.index e.head.start);
+		;;
+		there.base is (Put.LoadAt: view 0 (Types.PointerTo: e.head.type));
+		call Fitting: there;
+	[end]
+
+	# list:i of an array of a size kept somewhere this form reaches (the frame, a field through an object, self or
+	# a pointer, a class's struct), not a class's own array (ArrayElement's)
+	[InPlace: IndexExpr e; : bln]
+		if not (Form.FixedArray: (Binder.TypeOf: e.target)) return false;
+		ref VariableSymbol v;
+		if (Form.IsVariable: e.target v)
+			if not v.is_local and not v.is_parameter return false;
+		;;
+	[end: (CanAddress: e.target)]
+
+	[PlacedElement: IndexExpr e; ElementAt there;]
+		there.scale is (e.head.type.ElementSize);
+		there.index is (IndexValue: e);
+		ptr<PhiType> of: (Binder.TypeOf: e.target);
+		if of.filled and Form.unsafe_depth is 0
+			there.base is (AddressOf: e.target);
+			there.index is (UnderCount: there.base (of.CountOffset) there.index e.head.start);
+		;;
+		else
+			there.index is (Limited: e there.index true);
+			there.base is (AddressOf: e.target);
+		;;
+		call Fitting: there;
+	[end]
+
+	# p:i on a pointer: its address, the index made 64 bits with its own sign, and the element's size
+	[Element: IndexExpr e; ElementAt there;]
+		ptr<PhiType> element: e.head.type;
+		if not (Form.Reachable: element) call Form.Refuse: ('a pointer to a ' (Types.Show: element));
+		there.scale is (element.ElementSize);
+		there.base is (FormValues.InReg: (FormValues.Value: e.target) (Form.Addr));
+		there.index is (IndexValue: e);
+		call Fitting: there;
+	[end]
+
+	# ---------------------------------------------------------------- a str's characters
+
+	# For ARM: a character of a str table's element (words:1:i), checked against the element's room, the table's
+	# size of slots on.
+	[TableCharacter: IndexExpr c; : bln]
+		if not Form.on_arm return false;
+		if c.target is IndexExpr te return (FormText.TableElement: te) and not ((Binder.TypeOf: te.target).open);
+	[end: false]
+
+	# A character of a str this form reads (and whose address it works out): one that grows, or with a room it's
+	# checked against.
+	[IsCharacter: IndexExpr c; : bln]
+		ptr<PhiType> of: (Binder.TypeOf: c.target);
+		if not (Form.IsText: of) return false;
+		if (FormText.CanSlot: c.target) or (TableCharacter: c) return true;
+		if not c.checked and Form.unsafe_depth is 0
+			i64 known: 0;
+			if not (Folding.Evaluate: c.index addr known) or (of.IsHeapText) return false;
+			ref VariableSymbol v;
+			if (Form.IsVariable: c.target v)
+				if v.grows return false;
+			;;
+		;;
+	[end: (FormText.CanText: c.target)]
+
+	# A character's text and index, the index checked: against the room of a str that grows (which changes, so read
+	# from its slot), or the room a str with a size has.
+	[Character: IndexExpr c; ElementAt there;]
+		there.scale is 1;
+		if (TableCharacter: c)
+			TableSlot slot;
+			if c.target is IndexExpr te
+				call FormText.TableSlotOf: te slot;
+			;;
+			there.index is (Ir.Of: (FormValues.InReg: (IndexValue: c) (Form.Addr)));
+			if Form.unsafe_depth is 0
+				call UnderRoom: slot.slot slot.room_offset there.index c.head.start;
+			;;
+			there.base is (Put.LoadAt: slot.slot 0 (Types.PointerTo: Types.u8_));
+			return;
+		;;
+		if (FormText.CanSlot: c.target)
+			there.index is (Ir.Of: (FormValues.InReg: (IndexValue: c) (Form.Addr)));
+			VReg slot: (FormText.SlotOf: c.target);
+			if Form.unsafe_depth is 0 and not c.proved
+				call UnderRoom: slot Form.word there.index c.head.start;
+			;;
+			there.base is (Put.LoadAt: slot 0 (Types.PointerTo: Types.u8_));
+			return;
+		;;
+		there.index is (Limited: c (IndexValue: c) false);
+		there.base is (FormText.Address: c.target);
+	[end]
+
+	[UnderRoom: VReg slot; int offset: 0; Opnd index; int at_: 0;]
+		VReg room: (Put.LoadAt: slot offset Types.u32_);
+		VReg masked: (Put.Number);
+		VReg limit: (Put.Address);
+		call Put.By: BinOp.AND masked room FormText.ROOM;
+		call Put.Extend: limit masked;
+		call Put.CheckValue: (Ir.Reg: index) limit at_;
+	[end]
+
+	# ---------------------------------------------------------------- the address of a place
+
+	# true when AddressOf takes the place (asking only, with nothing built)
+	[CanAddress: ref Expr e; : bln]
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				when n.symbol
+					is VariableSymbol named
+						ref VariableSymbol v: named as ref;
+						ptr<VariableFacts> its: addr Form.facts:(Form.FactsOf: v);
+						if its.param_view is not Word.NONE or its.local_view is not Word.NONE or its.frame is not 0 return true;
+						if its.local_table is not Word.NONE and v.type.filled return true;
+						if its.addressed or its.float_home is not Word.NONE return true;
+						return not (Form.Ours: v) and not v.grows and not v.text_ref and not v.type.open and (Form.AnyGlobal: v);
+					;;
+					is FieldPathSymbol f
+						if (OwnTable: f) or (InFrame: f.root) or (Form.GlobalStruct: f.root) return true;
+						return not (Form.Ours: f.root) and not f.root.grows and not f.root.type.open and (Form.AnyGlobal: f.root);
+					;;
+					is PathSymbol p
+						return (PathRoot: p) and p.hops.len > 0;
+					;;
+					is SelfFieldSymbol f
+						return (Form.Ours: f.self_);
+					;;
+					else
+					;;
+				;;
+			;;
+			is MemberExpr m
+				if m.field is empty or m.call_ exists return false;
+				ptr<PhiType> holder: (Form.Real: m.target);
+				if (Form.IsAddress: holder) and (Form.Supported: holder) return true;
+				return (Form.InPlaceStruct: (Binder.TypeOf: m.target)) and (CanAddress: m.target);
+			;;
+			is IndexExpr ix
+				ref VariableSymbol array;
+				if (InClassArray: ix array) or (InPlace: ix) or (InView: ix) return true;
+				ptr<PhiType> of: (Binder.TypeOf: ix.target);
+				if (Form.IsText: of) return (IsCharacter: ix);
+				if (of.IsPointer) return (Form.Reachable: ix.head.type);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# where an [atmost N] table of the method's own is, for its count: the table itself
+	[OwnTable: FieldPathSymbol f; : bln]
+	[end: f.offset is 0 and f.root.type.filled and Form.facts:(Form.FactsOf: f.root).local_table is not Word.NONE]
+
+	# Where a place is, all 64 bits of it: a class's variable, a struct in the frame or a field of one, a field
+	# reached through objects, self or a pointer, an element of a class's array or through a pointer. Only for what
+	# CanAddress takes.
+	[AddressOf: ref Expr e; : VReg]
+		VReg d: (Put.Address);
+		when e
+			is NameExpr n
+				if n.symbol exists
+					when n.symbol
+						is VariableSymbol named
+							ref VariableSymbol v: named as ref;
+							call VariableAddress: v d;
+							return d;
+						;;
+						is FieldPathSymbol f
+							if (InFrame: f.root)
+								call Put.Addr: d (Form.FramePlace: f.root f.offset);
+							;;
+							elif (OwnTable: f)
+								call Put.Addr: d Form.facts:(Form.FactsOf: f.root).local_table;
+							;;
+							else
+								call Put.Addr: d (Form.Within: f.root.label f.offset);
+							;;
+							return d;
+						;;
+						is PathSymbol p
+							VReg last: (PathEnd: p);
+							call Put.Add: d last p.hops:(p.hops.len - 1);
+							return d;
+						;;
+						is SelfFieldSymbol f
+							call Put.Add: d (Form.Variable: f.self_) f.offset;
+							return d;
+						;;
+						else
+						;;
+					;;
+				;;
+			;;
+			is MemberExpr m
+				if m.field exists
+					# through the object or pointer it is, or where the struct it's in is
+					ptr<PhiType> through: (Form.Real: m.target);
+					VReg holder;
+					if (Form.IsAddress: through) and (Form.Supported: through)
+						holder is (FormValues.InReg: (FormValues.Value: m.target) (Form.Addr));
+					;;
+					else
+						holder is (AddressOf: m.target);
+					;;
+					call Put.Add: d holder m.field.offset;
+					return d;
+				;;
+			;;
+			is IndexExpr ix
+				ElementAt there;
+				ref VariableSymbol array;
+				if (Form.IsText: (Binder.TypeOf: ix.target))
+					call Character: ix there;
+				;;
+				elif (InClassArray: ix array)
+					call ArrayElement: ix array there;
+				;;
+				elif (InPlace: ix)
+					call PlacedElement: ix there;
+				;;
+				elif (InView: ix)
+					call ViewElement: ix there;
+				;;
+				else
+					call Element: ix there;
+				;;
+				return (Offset: there.base there.index there.scale d);
+			;;
+			else
+			;;
+		;;
+		call Form.Refuse: ('the address of ' (FormValues.Unknown: e));
+	[end: d]
+
+	[VariableAddress: ref VariableSymbol v; VReg d;]
+		int at_: (Form.FactsOf: v);
+		if Form.facts:at_.frame is not 0
+			call Put.Addr: d (Form.FramePlace: v 0);
+		;;
+		elif Form.facts:at_.float_home is not Word.NONE
+			call Put.Addr: d Form.facts:at_.float_home;
+		;;
+		elif Form.facts:at_.addressed
+			call Put.AddrOf: d (Form.Variable: v);
+		;;
+		elif Form.facts:at_.local_view is not Word.NONE
+			call Put.Addr: d Form.facts:at_.local_view;
+		;;
+		elif v.type.filled and Form.facts:at_.local_table is not Word.NONE
+			call Put.Addr: d Form.facts:at_.local_table;
+		;;
+		elif Form.facts:at_.param_view is not Word.NONE
+			call Put.Addr: d Form.facts:at_.param_view;
+		;;
+		else
+			call Put.Addr: d v.label;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- how many an array has
+
+	# as the generator's EmitArrayCount: its size, or the count it keeps
+	[CanCount: ref Expr array; : bln]
+		ptr<PhiType> of: (Binder.TypeOf: array);
+		if not of.open and not of.filled return true;
+		if (CanAddress: array) return true;
+		ref VariableSymbol v;
+		if not of.open or not (Form.IsVariable: array v) return false;
+	[end: (FormArrays.GrowingView: v)]
+
+	[ArrayCount: ref Expr array; : Opnd]
+		ptr<PhiType> of: (Binder.TypeOf: array);
+		if of.open return (Ir.Of: (Put.LoadAt: (FormArrays.ViewOf: array) Form.view_count Types.int_));
+		if not of.filled return (Ir.Const: of.length);
+	[end: (Ir.Of: (Put.LoadAt: (AddressOf: array) (of.CountOffset) Types.int_))]
+
+	# while each's test: on to body while i is under the count, else after
+	[EachTest: ref Expr array; VReg i; ref Block body; ref Block after;]
+		Opnd count: (ArrayCount: array);
+		call Form.Reach;
+		call Put.Branch: Cond.LT_U i count body after;
+	[end]
+}

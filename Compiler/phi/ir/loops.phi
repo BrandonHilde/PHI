@@ -1,0 +1,1393 @@
+# Simple loops made vector code by the optimiser itself (Compiler/Phi.Compiler/CodeGen/Ir/IrBuilder.Loops.cs and
+# IrBuilder.Outer.cs). A loop
+#
+#     while int i: start; i < n; i++;
+#         p:i is q:i * 3 + r:i;
+#     ;;
+#
+# whose body only sets elements at i from elements at i, numbers that don't change in it and arithmetic that gives
+# the same on lanes as on whole numbers, is done a vec at a time first, then the loop as written goes on from where
+# that stopped (the elements left over, or all of them when the vector part can't be sure). Nothing it writes may be
+# anything it reads unless they're the very same elements, and a class's arrays are checked first, so the loop as
+# written runs into their ends with the error it always gave. The function's notes say which loops it took, and why
+# not the others.
+#
+# A loop whose body sums in a loop of its own is done a lane for each of its steps. A matrix's product:
+#
+#     while int j: 0; j < n; j++;
+#         f64 cell: 0.0;
+#         while int k: 0; k < n; k++;
+#             cell++ a:(i * n + k) * b:(k * n + j);
+#         ;;
+#         c:(i * n + j) is cell;
+#     ;;
+#
+# is worked out for j, j + 1 ... at once: each lane's cell its own, added up in the order it's written (so floats
+# give the same answer, as gcc does it), b:(k * n + j) the lanes' neighbouring elements, and a:(i * n + k), which j
+# doesn't change, in every lane. What's written has to be what the method made with new and doesn't change, and
+# what's read anything else: memory made then is nothing that was there before, so nothing else overlaps it (no
+# check is needed when it runs).
+use words;
+use ir.ir;
+use ir.put;
+use ir.form;
+use ir.values;
+use ir.places;
+use ir.text;
+use ir.vecs;
+use syntax.tree;
+use syntax.nodes;
+use semantics.binder;
+use semantics.folding;
+use semantics.types;
+use semantics.symbols;
+
+struct.VectorStore
+{
+	ref Expr target;
+	ref Expr value;
+}
+
+# a sum of whole numbers the loop keeps (total is total + ..., or -): each lane keeps its part, added in after
+struct.VectorSum
+{
+	ref VariableSymbol sum;
+	BinaryOp op;
+	ref Expr value;
+	VReg partial;
+}
+
+# an array or pointer the loop reaches: written, or only read
+struct.VectorBase
+{
+	ref VariableSymbol of;
+	bln written;
+	VReg start;
+}
+
+# what a part that doesn't change is worth, in every lane (or a shift's count)
+struct.VectorPart
+{
+	ref Expr of;
+	VReg value;
+}
+
+struct.VectorLoop
+{
+	ref VariableSymbol counter;
+	ref Expr bound;
+	ptr<PhiType> lane;
+	VectorStore stores[];
+	VectorSum sums[];
+	VectorBase bases[];
+	VectorPart splats[];
+	VectorPart counts[];
+	VReg at_;                       # the counter, 64 bits
+}
+
+struct.OuterLoop
+{
+	ref VariableSymbol counter;
+	ref Expr bound;
+	ptr<PhiType> lane;
+	ref VariableSymbol sum;
+	ref Expr start;
+	ref VarDecl inner_init;
+	ref Expr inner_condition;
+	ref VariableSymbol inner_counter;
+	BinaryOp op;
+	ref Expr term;
+	ref Expr target;
+	ref Expr value;
+	VReg lanes;                     # the sum's
+}
+
+# where a lane's own element is: its base, and the index lane 0's is at (the lanes' are the ones after it)
+struct.LanePlace
+{
+	VReg base;
+	VReg index;
+}
+
+phi.FormLoops:Library
+{
+	bln off;                        # PHI_VECTORIZE=0
+
+	# The loop done a vec at a time when it's one of the simple ones, before the loop as written, whose counter it
+	# leaves where it got to (its init has run).
+	[Vectorize: WhileStmt loop; ref Stmt itself;]
+		if off return;
+		new VectorLoop plan;
+		plan.lane is Types.error;
+		Word why: (Plan: loop itself plan);
+		if why is Word.NONE
+			call Note: loop (Words.Of: ('is vector code too, ' (FormVecs.BYTES / (plan.lane.ElementSize)) ' ' (Types.Show: plan.lane) 's at a time'));
+			call Emit: plan itself;
+			return;
+		;;
+		# a loop whose body sums in a loop of its own, a lane for each of its own steps
+		new OuterLoop outer;
+		Word why_outer: (PlanOuter: loop itself outer);
+		if why_outer is Word.NONE
+			call Note: loop (Words.Of: ('is vector code too, ' (FormVecs.BYTES / (outer.lane.ElementSize)) ' ' (Types.Show: outer.lane) 's at a time (each a sum of its own, in order)'));
+			call EmitOuter: outer itself;
+			return;
+		;;
+		while each s in loop.body.list
+			if s is WhileStmt inner
+				why is why_outer;
+			;;
+		;;
+		call Note: loop (Words.Of: ('isn\'t vector code: ' (Words.Text: why)));
+	[end]
+
+	[Note: WhileStmt loop; Word note: Word.NONE;]
+		LoopNote one;
+		one.at_ is loop.head.start;
+		one.note is note;
+		Form.fn.notes++ one;
+	[end]
+
+	# a reason a loop isn't one, kept as a Word (none when it is)
+	[Why: ptr<u8> text: 0; : Word]
+	[end: (Words.Of: text)]
+
+	[Named: ref VariableSymbol v; : ptr<u8>]
+	[end: (Words.Text: v.name)]
+
+	# ---------------------------------------------------------------- is it one?
+
+	# does a loop count with an int or u32 of its own? Its variable
+	[Counts: WhileStmt loop; ref VariableSymbol i; : bln]
+		if loop.init is empty return false;
+		if loop.init.symbol is empty or loop.init.values.list.len > 1 return false;
+		i is loop.init.symbol;
+		if not (Form.Ours: i) return false;
+	[end: i.type.kind is TypeKind.I32 or i.type.kind is TypeKind.U32]
+
+	# while i < bound
+	[Tests: WhileStmt loop; ref VariableSymbol i; ref Expr bound; : bln]
+		if loop.condition is BinaryExpr test
+			ref VariableSymbol c;
+			if test.op is not BinaryOp.LESS or not (Form.IsVariable: test.left c) return false;
+			bound is test.right;
+			return c is i;
+		;;
+	[end: false]
+
+	# i++
+	[CountsUp: WhileStmt loop; ref VariableSymbol i; : bln]
+		if loop.step is empty return false;
+		if loop.step is AssignStmt step
+			ref VariableSymbol t;
+			if not (Form.IsVariable: step.target t) return false;
+			if t is not i return false;
+			i64 by: 0;
+			if step.op is AssignOp.ADD
+				if step.value is empty return false;
+				if not (Folding.Evaluate: step.value addr by) return false;
+				return by is 1;
+			;;
+			if step.op is not AssignOp.SET or step.value is empty return false;
+			if step.value is BinaryExpr b
+				ref VariableSymbol l;
+				if b.op is not BinaryOp.ADD or not (Form.IsVariable: b.left l) return false;
+				if l is not i or not (Folding.Evaluate: b.right addr by) return false;
+				return by is 1;
+			;;
+		;;
+	[end: false]
+
+	# what a loop goes up to: a whole number of 32 bits that stays the same
+	[Bounds: ref Expr bound; ref Stmt loop; ref VariableSymbol i; : bln]
+		if not (Unchanging: bound loop i) return false;
+		ptr<PhiType> t: (Form.Real: bound);
+	[end: not (t.IsWide) and not (t.IsFloat) and not (t.IsPointer)]
+
+	# compared with its own sign, or a number written in that's 0 or more
+	[SameSign: ref Expr bound; ref VariableSymbol i; : bln]
+		bln its: ((Form.Real: bound).IsSigned);
+		bln counts: (i.type.IsSigned);
+		if its is counts return true;
+		i64 k: 0;
+	[end: (Folding.Evaluate: bound addr k) and k >= 0]
+
+	# sum is sum + value (or -): what's added
+	[Adds: ref Stmt s; ref VariableSymbol sum; ref Expr value; : bln]
+		if s is AssignStmt a
+			if a.op is not AssignOp.SET or a.has_values or a.value is empty return false;
+			if a.value is BinaryExpr b
+				if b.op is not BinaryOp.ADD and b.op is not BinaryOp.SUBTRACT return false;
+				ref VariableSymbol same;
+				if not (Form.IsVariable: a.target sum) or not (Form.IsVariable: b.left same) return false;
+				value is b.right;
+				return sum is same;
+			;;
+		;;
+	[end: false]
+
+	[AddsWith: ref Stmt s; : BinaryOp]
+		if s is AssignStmt a
+			if a.value is BinaryExpr b return b.op;
+		;;
+	[end: BinaryOp.ADD]
+
+	# an object of the method's own, or a struct or array in its frame
+	[KeptWhole: ref VariableSymbol v; : bln]
+		int at_: (Form.FactsOf: v);
+	[end: Form.facts:at_.owned is not Word.NONE or Form.facts:at_.frame is not 0]
+
+	[Plan: WhileStmt loop; ref Stmt itself; VectorLoop v; : Word]
+		ref VariableSymbol i;
+		if not (Counts: loop i) return (Why: 'it doesn\'t count with an int or u32 of its own (while int i: 0; ...)');
+		ptr<u8> name: (Named: i);
+		if not (Tests: loop i v.bound) return (Why: ('it doesn\'t go while ' name ' < something'));
+		if not (CountsUp: loop i) return (Why: ('its step isn\'t ' name '++'));
+		v.counter is i;
+		if not (Bounds: v.bound itself i) return (Why: ('what ' name ' goes up to isn\'t a number that stays the same (a constant, or a variable of the method\'s own the loop doesn\'t set)'));
+		if not (SameSign: v.bound i) return (Why: 'it compares a signed number with an unsigned one');
+		if loop.body.list.len is 0 return (Why: 'it does nothing');
+		while int k: 0; k < loop.body.list.len; k++;
+			ref Stmt s: loop.body.list:k;
+			ref VariableSymbol sum;
+			ref Expr added;
+			# total++ a:i * b:i: a whole number's sum, in lanes (any order, as it wraps, is the same)
+			bln adds: (Adds: s sum added);
+			if adds
+				adds is sum is not i and (Form.Ours: sum);
+			;;
+			if adds
+				Word not_sum: (PlanSum: s itself v sum added);
+				if not_sum is not Word.NONE return not_sum;
+				continue;
+			;;
+			bln sets: false;
+			VectorStore store;
+			if s is AssignStmt a
+				if a.op is AssignOp.SET and not a.has_values
+					if a.target is IndexExpr target
+						sets is true;
+						store.target is a.target;
+						store.value is a.value;
+						Word not_element: (Element: target itself v true);
+						if not_element is not Word.NONE return not_element;
+					;;
+				;;
+			;;
+			if not sets return (Why: ('its body does more than set elements at ' name ' and add up whole numbers (a ' (KindOf: s) ')'));
+			ptr<PhiType> t: (Binder.TypeOf: store.target);
+			if (v.lane.IsError)
+				v.lane is t;
+			;;
+			elif v.lane is not t
+				return (Why: ('it works on ' (Types.Show: v.lane) 's and ' (Types.Show: t) 's together'));
+			;;
+			Word not_lanes: (Lanes: store.value itself v);
+			if not_lanes is not Word.NONE return not_lanes;
+			if t.kind is TypeKind.F32
+				Word not_exact: (Exactly: store.value itself i);
+				if not_exact is not Word.NONE return not_exact;
+			;;
+			v.stores++ store;
+		;;
+		if not (v.lane.CanBeLane) return (Why: ('its elements are ' (Types.Show: v.lane) 's'));
+		# a sum's variable read anywhere else in the loop would see it part made
+		while each s in v.sums
+			bln read: (FormText.Mentions: loop.condition s.sum);
+			while each st in v.stores
+				if (FormText.Mentions: st.value s.sum) or (FormText.Mentions: st.target s.sum)
+					read is true;
+				;;
+			;;
+			if read return (Why: ('\'' (Named: s.sum) '\' is read in the loop as well as added to'));
+		;;
+	[end: Word.NONE]
+
+	[PlanSum: ref Stmt s; ref Stmt loop; VectorLoop v; ref VariableSymbol sum; ref Expr added; : Word]
+		ptr<PhiType> t: sum.type;
+		if (t.IsFloat) return (Why: ('it adds up ' (Types.Show: t) 's, whose sum in another order (a lane at a time) is another answer'));
+		if not (t.CanBeLane) or (KeptWhole: sum) return (Why: ('it adds up into ' (Form.A: t)));
+		if (v.lane.IsError)
+			v.lane is t;
+		;;
+		elif (v.lane.ElementSize) is not (t.ElementSize) or (v.lane.IsFloat)
+			return (Why: ('it works on ' (Types.Show: v.lane) 's and adds up ' (Types.Show: t) 's'));
+		;;
+		bln more: (FormText.Mentions: added sum);
+		while each x in v.sums
+			if x.sum is sum
+				more is true;
+			;;
+		;;
+		if more return (Why: ('\'' (Named: sum) '\' is used for more than its sum'));
+		Word not_sum: (Lanes: added loop v);
+		if not_sum is not Word.NONE return not_sum;
+		VectorSum one;
+		one.sum is sum;
+		one.op is (AddsWith: s);
+		one.value is added;
+		v.sums++ one;
+	[end: Word.NONE]
+
+	# an element read into wider lanes: 8- and 16-bit whole numbers into 32-bit ones, as PHI widens them (by their
+	# sign)
+	[Widens: ptr<PhiType> element: 0; ptr<PhiType> lane: 0; : bln]
+		if lane.kind is not TypeKind.I32 and lane.kind is not TypeKind.U32 return false;
+	[end: element.kind is TypeKind.U8 or element.kind is TypeKind.I8 or element.kind is TypeKind.U16 or element.kind is TypeKind.I16]
+
+	# what a statement is called where a loop isn't taken
+	[KindOf: ref Stmt s; : ptr<u8>]
+		when s
+			is AssignStmt a
+				return 'different assignment';
+			;;
+			is IfStmt i
+				return 'if';
+			;;
+			is WhileStmt w
+				return 'loop';
+			;;
+			is CallStmt c
+				return 'call';
+			;;
+			is LogStmt l
+				return 'log';
+			;;
+			is VarDecl d
+				return 'vardecl';
+			;;
+			is ConstDecl c
+				return 'constdecl';
+			;;
+			is AskStmt a
+				return 'ask';
+			;;
+			is ExitStmt e
+				return 'exit';
+			;;
+			is ThrowStmt t
+				return 'throw';
+			;;
+			is OutStmt o
+				return 'out';
+			;;
+			is FreeStmt f
+				return 'free';
+			;;
+			is UnsafeStmt u
+				return 'unsafe';
+			;;
+			is LockedStmt l
+				return 'locked';
+			;;
+			is AtomicStmt a
+				return 'atomic';
+			;;
+			is BreakStmt b
+				return 'break';
+			;;
+			is ContinueStmt c
+				return 'continue';
+			;;
+			is ReturnStmt r
+				return 'return';
+			;;
+			is WhileEachStmt w
+				return 'whileeach';
+			;;
+			is TakesStmt t
+				return 'takes';
+			;;
+			is WhenStmt w
+				return 'when';
+			;;
+			is ObjectAssignStmt o
+				return 'objectassign';
+			;;
+			is StringBuildStmt b
+				return 'stringbuild';
+			;;
+			is AppendStmt a
+				return 'append';
+			;;
+			is AppendArrayStmt a
+				return 'appendarray';
+			;;
+			is ArrayAssignStmt a
+				return 'arrayassign';
+			;;
+			is SetLengthStmt l
+				return 'setlength';
+			;;
+			else
+			;;
+		;;
+	[end: 'statement']
+
+	# what an expression is called there: its kind's name in small letters, without the Expr
+	[Called: ref Expr e; : str]
+		ptr<u8> kind: (FormValues.NodeKind: e);
+		str name: '';
+		int k: 0;
+		while kind:k is not 0 and kind:(k + 4) is not 0
+			chr c: kind:k as chr;
+			if c >= 'A' and c <= 'Z'
+				c is (kind:k + 32) as chr;
+			;;
+			name++ c;
+			k++;
+		;;
+	[end: name]
+
+	[OpName: BinaryOp op; : ptr<u8>]
+		when op
+			is BinaryOp.ADD
+				return 'Add';
+			;;
+			is BinaryOp.SUBTRACT
+				return 'Subtract';
+			;;
+			is BinaryOp.MULTIPLY
+				return 'Multiply';
+			;;
+			is BinaryOp.DIVIDE
+				return 'Divide';
+			;;
+			is BinaryOp.MODULO
+				return 'Modulo';
+			;;
+			is BinaryOp.POWER
+				return 'Power';
+			;;
+			is BinaryOp.BIT_AND
+				return 'BitAnd';
+			;;
+			is BinaryOp.BIT_OR
+				return 'BitOr';
+			;;
+			is BinaryOp.BIT_XOR
+				return 'BitXor';
+			;;
+			is BinaryOp.SHIFT_LEFT
+				return 'ShiftLeft';
+			;;
+			is BinaryOp.SHIFT_RIGHT
+				return 'ShiftRight';
+			;;
+			is BinaryOp.EQUAL
+				return 'Equal';
+			;;
+			is BinaryOp.NOT_EQUAL
+				return 'NotEqual';
+			;;
+			is BinaryOp.LESS
+				return 'Less';
+			;;
+			is BinaryOp.LESS_EQUAL
+				return 'LessEqual';
+			;;
+			is BinaryOp.GREATER
+				return 'Greater';
+			;;
+			is BinaryOp.GREATER_EQUAL
+				return 'GreaterEqual';
+			;;
+			is BinaryOp.AND
+				return 'And';
+			;;
+			else
+			;;
+		;;
+	[end: 'Or']
+
+	# a variable the loop never sets (its own, or a parameter): what it has before, it has all through
+	[Unchanging: ref Expr e; ref Stmt loop; ref VariableSymbol counter; : bln]
+		i64 k: 0;
+		if (Folding.Evaluate: e addr k) return true;
+		if e is DecimalExpr d return true;
+		ref VariableSymbol v;
+		if not (Form.IsVariable: e v)
+			if e is NameExpr n
+				return (IsConstant: n);
+			;;
+			return false;
+		;;
+		if v is counter or not (Form.Ours: v) or (KeptWhole: v) return false;
+		new Nodes all;
+		call all.Statement: loop;
+		while (all.Next)
+			ref VariableSymbol named;
+			if all.statement exists
+				if all.statement is AssignStmt a
+					if (Form.IsVariable: a.target named)
+						if named is v return false;
+					;;
+				;;
+				elif all.statement is VarDecl d
+					if d.symbol exists
+						if d.symbol is v return false;
+					;;
+				;;
+				continue;
+			;;
+			if all.expression is AddrExpr taken
+				if taken.operand exists
+					if (Form.IsVariable: taken.operand named)
+						if named is v return false;
+					;;
+				;;
+			;;
+		;;
+	[end: true]
+
+	# p:i or list:i: an element at the counter, of a pointer the loop doesn't change or a class's array; why not
+	[Element: IndexExpr e; ref Stmt loop; VectorLoop v; bln written: false; : Word]
+		ref VariableSymbol at_;
+		bln same: (Form.IsVariable: e.index at_);
+		if same
+			same is (at_ is v.counter);
+		;;
+		if not same return (Why: ('an element is reached at something other than ' (Named: v.counter) ' itself'));
+		ref VariableSymbol b;
+		if not (Form.IsVariable: e.target b) return (Why: 'an element isn\'t of a variable');
+		bln pointer: (b.type.IsPointer);
+		if pointer
+			pointer is (Unchanging: e.target loop v.counter);
+		;;
+		if not pointer and not (FormPlaces.GlobalArray: b) return (Why: ('\'' (Named: b) '\' isn\'t a pointer the loop leaves as it is, or a class\'s array'));
+		int k: (BaseOf: v b);
+		if k < 0
+			VectorBase one;
+			one.of is b;
+			one.written is written;
+			v.bases++ one;
+		;;
+		elif written
+			v.bases:k.written is true;
+		;;
+	[end: Word.NONE]
+
+	[BaseOf: VectorLoop v; ref VariableSymbol b; : int]
+		while int k: 0; k < v.bases.len; k++;
+			if v.bases:k.of is b return k;
+		;;
+	[end: -1]
+
+	# Whether a value works out lane by lane to what it is a number at a time (stored as the lane's type): why not, or
+	# none. A part that doesn't change in the loop is worked out once, as it is; the rest are elements (in 32-bit
+	# lanes, 8- and 16-bit ones too, widened as PHI widens them), + - * & | ^ ~ and -, << and >> by a number written in
+	# or one the loop doesn't change (taken as the CPU takes it, below the shift's width), >> of an element, or in 32-
+	# and 64-bit lanes of anything worked out in the lane's own type (in narrower lanes, the bits above the lane's that
+	# PHI's 32 bits keep would come in), / of floats, and `as` the lane's own type.
+	[Lanes: ref Expr e; ref Stmt loop; VectorLoop v; : Word]
+		if (Invariant: e loop v.counter) return Word.NONE;
+		ptr<PhiType> lane: v.lane;
+		bln is_float: (lane.IsFloat);
+		int bits: 8 * (lane.ElementSize);
+		when e
+			is IndexExpr element
+				ptr<PhiType> t: element.head.type;
+				if t is not lane and not (Widens: t lane) return (Why: ('it reads ' (Types.Show: t) 's into ' (Types.Show: lane) 's'));
+				return (Element: element loop v false);
+			;;
+			is CastExpr cast
+				if cast.head.type is lane and not is_float and not ((Binder.TypeOf: cast.operand).IsFloat) return (Lanes: cast.operand loop v);
+			;;
+			is UnaryExpr u
+				if u.op is UnaryOp.NEGATE or u.op is UnaryOp.BIT_NOT and not is_float return (Lanes: u.operand loop v);
+			;;
+			is BinaryExpr b
+				bln floats: (b.head.type.IsFloat);
+				if floats is is_float and not (b.head.type.IsPointer)
+					if b.op is BinaryOp.SHIFT_LEFT or b.op is BinaryOp.SHIFT_RIGHT
+						if not is_float return (Shifted: b loop v);
+					;;
+					if not (LanesDo: b.op is_float bits) return (Why: ('it has ' (OpName: b.op) ' on ' (Types.Show: lane) 's, which lanes don\'t do the same'));
+					Word left: (Lanes: b.left loop v);
+					if left is not Word.NONE return left;
+					return (Lanes: b.right loop v);
+				;;
+			;;
+			else
+			;;
+		;;
+		ref VariableSymbol named;
+		if (Form.IsVariable: e named)
+			if named is v.counter return (Why: ('it has ' (Named: named) ' as a number in what it works out'));
+		;;
+	[end: (Why: ('it has a ' (Called: e) ' in what it works out'))]
+
+	# + - * / and the bits' that give the same in lanes
+	[LanesDo: BinaryOp op; bln is_float: false; int bits: 0; : bln]
+		when op
+			is BinaryOp.ADD BinaryOp.SUBTRACT
+				return true;
+			;;
+			is BinaryOp.MULTIPLY
+				return is_float or bits < 64;
+			;;
+			is BinaryOp.DIVIDE
+				return is_float;
+			;;
+			is BinaryOp.BIT_AND BinaryOp.BIT_OR BinaryOp.BIT_XOR
+				return not is_float;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[Shifted: BinaryExpr b; ref Stmt loop; VectorLoop v; : Word]
+		ptr<PhiType> lane: v.lane;
+		int bits: 8 * (lane.ElementSize);
+		int most: 32;
+		if bits is 64
+			most is 64;
+		;;
+		i64 by: 0;
+		if (Folding.Evaluate: b.right addr by)
+			if by < 0 or by >= most return (Why: 'a shift\'s count isn\'t below its width');
+		;;
+		else
+			ptr<PhiType> t: (Binder.TypeOf: b.right);
+			if not (Invariant: b.right loop v.counter) or (t.IsFloat) or (t.IsWide) or (t.IsPointer) return (Why: 'a shift isn\'t by a number written in, or by a whole number the loop doesn\'t change');
+		;;
+		if b.op is BinaryOp.SHIFT_RIGHT
+			bln element: false;
+			if b.left is IndexExpr ix
+				element is true;
+			;;
+			ptr<PhiType> of: (Binder.TypeOf: b.left);
+			if not element and bits < 32 return (Why: ('>> is of something worked out in ' (Types.Show: lane) 's (its bits above a lane\'s would come in), not of an element'));
+			if not element and of.kind is not lane.kind return (Why: ('>> is of something worked out as ' (Form.A: of) ', not as ' (Form.A: lane)));
+		;;
+	[end: (Lanes: b.left loop v)]
+
+	# f32s are worked out in f64s, as PHI does them, and rounded where they're kept: f32 lanes give the same for one
+	# operation at a time (an f64 has room for its exact answer's rounding) of f32s, but not for more, so a loop of
+	# more is left as written (in f64s, two lanes at a time, it's no faster). Why not, or none.
+	[Exactly: ref Expr value; ref Stmt loop; ref VariableSymbol i; : Word]
+		int operations: 0;
+		if not (Operations: value loop i addr operations) return (Why: 'a number it works with isn\'t an f32 (it would be one in f64s, as PHI works them out)');
+		if operations > 1 return (Why: 'its f32s are worked out in f64s, as PHI does them, which f32 lanes do the same only one operation at a time');
+	[end: Word.NONE]
+
+	# how many operations a value is worked out in; false when a number in it isn't an f32
+	[Operations: ref Expr e; ref Stmt loop; ref VariableSymbol i; ptr<int> count: 0; : bln]
+		if (Invariant: e loop i)
+			# (worked out once, in f64s: it has to be an f32 already)
+			if (Binder.TypeOf: e).kind is TypeKind.F32
+				if e is NameExpr n return true;
+			;;
+			f64 value: 0.0;
+			if not (FormVecs.KnownFloat: e addr value) return false;
+			f32 single: value;
+			return single as f64 is value;
+		;;
+		bln all: true;
+		when e
+			is BinaryExpr b
+				count:0++;                      # (- is exact, in any width)
+				all is (Operations: b.left loop i count);
+				bln right: (Operations: b.right loop i count);
+				return all and right;
+			;;
+			is UnaryExpr u
+				return (Operations: u.operand loop i count);
+			;;
+			is CastExpr c
+				return (Operations: c.operand loop i count);
+			;;
+			else
+			;;
+		;;
+	[end: true]
+
+	# a part of a value the loop doesn't change: worked out once, before it
+	[Invariant: ref Expr e; ref Stmt loop; ref VariableSymbol counter; : bln]
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if (t.IsPointer) or (t.IsVec) or not ((t.IsNumeric) or (t.IsFloat) or (t.IsWide)) return false;
+		new Nodes all;
+		call all.Expression: e;
+		while (all.Next)
+			if all.expression is empty return false;
+			when all.expression
+				is NumberExpr n
+				;;
+				is DecimalExpr d
+				;;
+				is BoolExpr b
+				;;
+				is NameExpr n
+					if not (IsKnown: n)
+						if not (Unchanging: all.expression loop counter) return false;
+					;;
+				;;
+				is BinaryExpr b
+					if b.op is BinaryOp.DIVIDE or b.op is BinaryOp.MODULO or b.op is BinaryOp.AND or b.op is BinaryOp.OR return false;
+				;;
+				is UnaryExpr u
+					if u.op is UnaryOp.NOT return false;
+				;;
+				is CastExpr c
+				;;
+				else
+					return false;
+				;;
+			;;
+		;;
+	[end: true]
+
+	# a constant's name, or an array's length that's known
+	[IsKnown: NameExpr n; : bln]
+		if n.symbol is empty return false;
+		if n.symbol is LengthSymbol l return l.has_count;
+	[end: (IsConstant: n)]
+
+	[IsConstant: NameExpr n; : bln]
+		if n.symbol is empty return false;
+		when n.symbol
+			is ConstantSymbol c
+				return true;
+			;;
+			is FloatConstantSymbol f
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- the code
+
+	# x made 64 bits
+	[Wide: VReg x; bln signed: false; : VReg]
+		VReg w: (Put.Address);
+		call Put.Extend: w x signed;
+	[end: w]
+
+	# on to the next check when a cond b holds; to the loop as written when it doesn't
+	[Unless: Cond cond; VReg a; Opnd b; ref Block scalar;]
+		ref Block next;
+		call Put.Block: next;
+		call Form.Reach;
+		call Put.Branch: cond a (FormValues.Small: b true) next scalar;
+		call Form.Enter: next;
+	[end]
+
+	[Emit: VectorLoop v; ref Stmt loop;]
+		call Form.fn.NeedScratch;
+		ref VariableSymbol i: v.counter;
+		bln signed: (i.type.IsSigned);
+		int size: (v.lane.ElementSize);
+		int step: FormVecs.BYTES / size;
+		ref Block scalar;
+		call Put.Block: scalar;
+
+		# what it goes up to, and where it starts, as 64-bit numbers
+		VReg counter: (Form.Variable: i);
+		VReg finish: (Wide: (FormValues.InReg: (FormValues.Into: v.bound i.type) false) signed);
+
+		# each sum's lanes, zeros from the start (so wherever the vec part stops, they're right)
+		while int k: 0; k < v.sums.len; k++;
+			v.sums:k.partial is (FormVecs.Zero);
+		;;
+		VReg start: (Wide: counter signed);
+
+		# nothing to do a vec at a time
+		VReg first_end: (Put.Address);
+		call Put.Add: first_end start step;
+		call Unless: Cond.LE_S first_end (Ir.Of: finish) scalar;
+
+		# the bases: a pointer's value, a class array's address (that array's ends checked)
+		while int k: 0; k < v.bases.len; k++;
+			ref VariableSymbol b: v.bases:k.of;
+			if (b.type.IsPointer)
+				ref Expr name;
+				call FormValues.NameOf: b name;
+				v.bases:k.start is (FormValues.InReg: (FormValues.Value: name) (Form.Addr));
+				continue;
+			;;
+			v.bases:k.start is (Put.AddressOf: b.label);
+			call Unless: Cond.GE_S start Opnd.ZERO scalar;
+			call Unless: Cond.LE_S finish (Ir.Const: b.type.length) scalar;
+		;;
+
+		# what's written is nothing else that's reached, unless it's the very same elements
+		VReg bytes: (Put.Address);
+		call Put.Two: BinOp.SUB bytes finish start;
+		call Put.By: BinOp.MUL bytes bytes size;
+		while int w: 0; w < v.bases.len; w++;
+			if not v.bases:w.written continue;
+			while int o: 0; o < v.bases.len; o++;
+				if o is w continue;
+				# (two class arrays never overlap, and each pair once)
+				if not (v.bases:w.of.type.IsPointer) and not (v.bases:o.of.type.IsPointer) continue;
+				if v.bases:o.written and o < w continue;
+				call Apart: v.bases:w.start v.bases:o.start bytes scalar;
+			;;
+		;;
+
+		# what doesn't change, once: each part in every lane
+		while each s in v.stores
+			ref Expr value: s.value;
+			call Hoist: value v loop;
+		;;
+		while each s in v.sums
+			ref Expr value: s.value;
+			call Hoist: value v loop;
+		;;
+
+		# the loop: while i + step <= end
+		VReg last: (Put.Address);
+		call Put.By: BinOp.SUB last finish step;
+		ref Block head;
+		ref Block body;
+		call Put.Block: head;
+		call Put.Block: body;
+		call Form.StartBlock: head;
+		v.at_ is (Wide: counter signed);
+		call Put.Branch: Cond.LE_S v.at_ (Ir.Of: last) body scalar;
+		call Form.Enter: body;
+		while each s in v.stores
+			ref Expr value: s.value;
+			ref Expr target: s.target;
+			VReg result: (Worked: value v);
+			call Put.StoreIdx: (BaseAt: target v) (Ir.Of: v.at_) size (Ir.Of: result) MemKind.V128;
+		;;
+		while int k: 0; k < v.sums.len; k++;
+			VReg more: (Worked: v.sums:k.value v);
+			VOp op: VOp.SUB;
+			if v.sums:k.op is BinaryOp.ADD
+				op is VOp.ADD;
+			;;
+			VReg now: (FormVecs.One: op v.sums:k.partial more v.lane.kind);
+			call Put.Copy: v.sums:k.partial (Ir.Of: now);
+		;;
+		call Put.Add: counter counter step;
+		call Put.Jump: head;
+		call Form.Enter: scalar;
+		# each sum's lanes added into it, before the loop as written goes on with the rest
+		while int k: 0; k < v.sums.len; k++;
+			ref VecReduceI one: new VecReduceI;
+			one.op is VReduce.SUM;
+			one.dst is (Form.New: v.sums:k.sum.type);
+			one.a is v.sums:k.partial;
+			one.lane is v.lane.kind;
+			call Form.Emit: one;
+			VReg total: (Form.Variable: v.sums:k.sum);
+			call Put.Two: BinOp.ADD total total one.dst;
+		;;
+	[end]
+
+	# two pieces of memory of so many bytes: the very same, or apart, or the loop goes as it's written
+	[Apart: VReg a; VReg o; VReg bytes; ref Block scalar;]
+		ref Block apart;
+		ref Block check;
+		ref Block second;
+		call Put.Block: apart;
+		call Put.Block: check;
+		call Put.Block: second;
+		call Form.Reach;
+		call Put.Branch: Cond.EQ a (Ir.Of: o) apart check;
+		call Form.Enter: check;
+		VReg a_end: (Put.Address);
+		VReg o_end: (Put.Address);
+		call Put.Two: BinOp.ADD a_end a bytes;
+		call Put.Branch: Cond.LE_U a_end (Ir.Of: o) apart second;
+		call Form.Enter: second;
+		call Put.Two: BinOp.ADD o_end o bytes;
+		call Put.Branch: Cond.LE_U o_end (Ir.Of: a) apart scalar;
+		call Form.Enter: apart;
+	[end]
+
+	# where the array or pointer an element is of starts
+	[BaseAt: ref Expr e; VectorLoop v; : VReg]
+		if e is IndexExpr ix
+			ref VariableSymbol b;
+			if (Form.IsVariable: ix.target b) return v.bases:(BaseOf: v b).start;
+		;;
+		throw 'an element of nothing in a loop made vector code';
+	[end: VReg.NONE]
+
+	[Hoist: ref Expr e; VectorLoop v; ref Stmt loop;]
+		bln invariant: (Invariant: e loop v.counter);
+		if invariant
+			VectorPart part;
+			part.of is e;
+			part.value is (FormVecs.Every: e v.lane);
+			v.splats++ part;
+			return;
+		;;
+		when e
+			is BinaryExpr b
+				i64 by: 0;
+				if (b.op is BinaryOp.SHIFT_LEFT or b.op is BinaryOp.SHIFT_RIGHT) and not (Folding.Evaluate: b.right addr by)
+					# a count the loop doesn't change: once, below the shift's width as the CPU takes a count (a lane's
+					# shift by its width or more would leave 0)
+					VectorPart part;
+					part.of is e;
+					part.value is (Put.Number);
+					int mask: 31;
+					if (v.lane.ElementSize) is 8
+						mask is 63;
+					;;
+					VReg count: (FormValues.InReg: (FormValues.Into: b.right Types.int_) false);
+					call Put.By: BinOp.AND part.value count mask;
+					v.counts++ part;
+					call Hoist: b.left v loop;
+					return;
+				;;
+				call Hoist: b.left v loop;
+				call Hoist: b.right v loop;
+			;;
+			is UnaryExpr u
+				call Hoist: u.operand v loop;
+			;;
+			is CastExpr c
+				call Hoist: c.operand v loop;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# a value's lanes
+	[Worked: ref Expr e; VectorLoop v; : VReg]
+		while each s in v.splats
+			if s.of is e return s.value;
+		;;
+		TypeKind lane: v.lane.kind;
+		when e
+			is IndexExpr element
+				return (LoadLanes: element e v);
+			;;
+			is CastExpr cast
+				return (Worked: cast.operand v);
+			;;
+			is UnaryExpr u
+				VReg a: (Worked: u.operand v);
+				return (FormVecs.One: (UnaryOf: u.op) a VReg.NONE lane);
+			;;
+			is BinaryExpr b
+				if b.op is BinaryOp.SHIFT_LEFT or b.op is BinaryOp.SHIFT_RIGHT
+					Opnd by: Opnd.ZERO;
+					bln found: false;
+					while each c in v.counts
+						if c.of is e
+							by is (Ir.Of: c.value);
+							found is true;
+						;;
+					;;
+					if not found
+						i64 k: 0;
+						bln known: (Folding.Evaluate: b.right addr k);
+						by is (Ir.Const: k);
+					;;
+					VOp shift: VOp.SHR;
+					if b.op is BinaryOp.SHIFT_LEFT
+						shift is VOp.SHL;
+					;;
+					VReg of: (Worked: b.left v);
+					return (FormVecs.OneBy: shift of VReg.NONE by lane);
+				;;
+				VReg left: (Worked: b.left v);
+				VReg right: (Worked: b.right v);
+				return (FormVecs.One: (FormVecs.OpOf: b.op) left right lane);
+			;;
+			else
+			;;
+		;;
+		call Form.Refuse: ('a ' (FormValues.NodeKind: e) ' in a loop made vector code');
+	[end: VReg.NONE]
+
+	[UnaryOf: UnaryOp op; : VOp]
+		if op is UnaryOp.NEGATE return VOp.NEG;
+	[end: VOp.NOT]
+
+	[LoadLanes: IndexExpr element; ref Expr e; VectorLoop v; : VReg]
+		int size: (v.lane.ElementSize);
+		VReg loaded: (Put.Vec);
+		VReg from: (BaseAt: e v);
+		int has_: (element.head.type.ElementSize);
+		if has_ is size
+			call Put.LoadIdx: loaded from (Ir.Of: v.at_) size MemKind.V128;
+			return loaded;
+		;;
+		# narrower elements, as many as the lanes: their bytes, then each widened (twice for bytes), with its sign or
+		# without as PHI widens it
+		MemKind bytes: MemKind.V64;
+		if has_ is 1
+			bytes is MemKind.V32;
+		;;
+		call Put.LoadIdx: loaded from (Ir.Of: v.at_) has_ bytes;
+		TypeKind kind: element.head.type.kind;
+		bln signed: kind is TypeKind.I8 or kind is TypeKind.I16;
+		while has_ < size
+			TypeKind to: TypeKind.U32;
+			if has_ is 1
+				to is TypeKind.U16;
+				if signed
+					to is TypeKind.I16;
+				;;
+			;;
+			elif signed
+				to is TypeKind.I32;
+			;;
+			ref VecI one: new VecI;
+			one.op is VOp.WIDEN;
+			one.dst is (Put.Vec);
+			one.a is loaded;
+			one.lane is kind;
+			one.to is to;
+			call Form.Emit: one;
+			loaded is one.dst;
+			kind is to;
+			has_ is has_ * 2;
+		;;
+	[end: loaded]
+
+	# ---------------------------------------------------------------- a sum in a loop of its own
+
+	[PlanOuter: WhileStmt loop; ref Stmt itself; OuterLoop v; : Word]
+		ref VariableSymbol j;
+		if not (Counts: loop j) return (Why: 'it doesn\'t count with an int or u32 of its own');
+		ptr<u8> name: (Named: j);
+		if not (Tests: loop j v.bound) or not (CountsUp: loop j) return (Why: ('it isn\'t while ' name ' < n; ' name '++'));
+		if not (Bounds: v.bound itself j) or not (SameSign: v.bound j) return (Why: ('what ' name ' goes up to isn\'t a number that stays the same, of its kind'));
+		v.counter is j;
+		# a sum's start, the loop that adds to it, and where it goes
+		if loop.body.list.len is 3
+			if loop.body.list:0 is VarDecl start
+				if loop.body.list:1 is WhileStmt inner
+					if loop.body.list:2 is AssignStmt set
+						bln taken: start.symbol exists and start.values.list.len <= 1 and set.op is AssignOp.SET and not set.has_values;
+						if taken
+							if set.target is IndexExpr target return (PlanInner: loop itself v start inner set target);
+						;;
+					;;
+				;;
+			;;
+		;;
+	[end: (Why: 'its body isn\'t a sum\'s start, a loop that adds to it, and an element given it')]
+
+	[PlanInner: WhileStmt loop; ref Stmt itself; OuterLoop v; VarDecl start; WhileStmt inner; AssignStmt set; IndexExpr target; : Word]
+		ref VariableSymbol sum: start.symbol;
+		ptr<PhiType> t: sum.type;
+		if not (Form.Ours: sum) or not (t.CanBeLane) or (KeptWhole: sum) return (Why: ('its sum is ' (Form.A: t)));
+		v.lane is t;
+		v.sum is sum;
+		if start.values.list.len > 0
+			v.start is start.values.list:0;
+		;;
+		v.target is set.target;
+		v.value is set.value;
+		if v.start exists
+			if not (Uniform: v.start itself v) return (Why: 'its sum starts as something each step works out differently');
+		;;
+		# the inner loop: while int k: from; k < to; k++; sum is sum + term;
+		ref VariableSymbol k;
+		if not (Counts: inner k) return (Why: 'its inner loop doesn\'t count with an int or u32 of its own');
+		v.inner_counter is k;
+		v.inner_init is inner.init;
+		v.inner_condition is inner.condition;
+		ref Expr to;
+		if not (Tests: inner k to) or not (CountsUp: inner k) return (Why: ('its inner loop isn\'t while ' (Named: k) ' < n; ' (Named: k) '++'));
+		bln same: (Uniform: to itself v) and not (FormText.Mentions: to k);
+		if same and inner.init.values.list.len is 1
+			same is (Uniform: inner.init.values.list:0 itself v);
+		;;
+		if not same return (Why: 'its inner loop\'s range isn\'t the same for every step');
+		ref VariableSymbol into_;
+		bln adds: inner.body.list.len is 1;
+		if adds
+			adds is (Adds: inner.body.list:0 into_ v.term);
+		;;
+		if adds
+			adds is (into_ is sum);
+		;;
+		if not adds return (Why: ('its inner loop does more than add to \'' (Named: sum) '\''));
+		v.op is (AddsWith: inner.body.list:0);
+		if (FormText.Mentions: v.term sum) return (Why: ('what\'s added to \'' (Named: sum) '\' reads it'));
+		# f32s are added in f64s, as PHI works them out: f32 lanes give the same only when nothing else is worked out
+		if t.kind is TypeKind.F32 return (Why: 'its sum is of f32s, which PHI works out in f64s (a lane of f32s rounds where it doesn\'t)');
+		Word not_term: (OuterLanes: v.term itself v);
+		if not_term is not Word.NONE return not_term;
+		# the element it's given: at j's own place, of memory the method made
+		if target.head.type is not t return (Why: ('it puts ' (Form.A: t) ' into ' (Form.A: target.head.type)));
+		if not (Affine: target.index itself v) return (Why: ('what it sets isn\'t at an index of ' (Named: v.counter) ' itself (x + ' (Named: v.counter) ')'));
+		ref VariableSymbol written;
+		bln fresh: (Form.IsVariable: target.target written);
+		if fresh
+			fresh is (Fresh: written);
+		;;
+		if not fresh return (Why: 'what it sets isn\'t memory the method made with new and doesn\'t change (so nothing it reads could be it)');
+		if (ReadsToo: itself set.target written) return (Why: ('it reads \'' (Named: written) '\' as well as setting it'));
+	[end: (OuterLanes: v.value itself v)]
+
+	# is there an element of written in the loop besides the one it sets?
+	[ReadsToo: ref Stmt loop; ref Expr target; ref VariableSymbol written; : bln]
+		new Nodes all;
+		call all.Statement: loop;
+		while (all.Next)
+			if all.expression is empty continue;
+			if all.expression is target continue;
+			if all.expression is IndexExpr ix
+				ref VariableSymbol r;
+				if (Form.IsVariable: ix.target r)
+					if r is written return true;
+				;;
+			;;
+		;;
+	[end: false]
+
+	# a pointer the method made with new where it's declared, and never sets, or takes the address of, again
+	[Fresh: ref VariableSymbol p; : bln]
+		if not (p.type.IsPointer) or not (Form.Ours: p) or p.is_parameter return false;
+		if p.decl.values.list.len is not 1 return false;
+		bln made_: false;
+		if p.decl.values.list:0 is NewExpr n
+			made_ is true;
+		;;
+		if not made_ return false;
+		int declared: 0;
+		new Nodes all;
+		call all.Body: Form.method_.decl.body;
+		while (all.Next)
+			ref VariableSymbol named;
+			if all.statement exists
+				if all.statement is AssignStmt a
+					if (Form.IsVariable: a.target named)
+						if named is p return false;
+					;;
+				;;
+				elif all.statement is VarDecl d
+					if d.symbol exists
+						if d.symbol is p and d.head.start is not p.decl.head.start return false;
+					;;
+				;;
+				continue;
+			;;
+			if all.expression is AddrExpr taken
+				if taken.operand exists
+					if (Form.IsVariable: taken.operand named)
+						if named is p return false;
+					;;
+				;;
+			;;
+		;;
+	[end: true]
+
+	# The same for every lane (what j doesn't change): numbers, the inner loop's counter, a variable the loop doesn't
+	# set, an element at such an index of a pointer it doesn't change, and what they work out (worked out once a step,
+	# as written, and put in every lane).
+	[Uniform: ref Expr e; ref Stmt loop; OuterLoop v; : bln]
+		if (FormText.Mentions: e v.counter) or (FormText.Mentions: e v.sum) or ((Binder.TypeOf: e).IsVec) return false;
+		new Nodes all;
+		call all.Expression: e;
+		while (all.Next)
+			if all.expression is empty return false;
+			when all.expression
+				is NumberExpr n
+				;;
+				is DecimalExpr d
+				;;
+				is BoolExpr b
+				;;
+				is NameExpr n
+					ref VariableSymbol x;
+					if not (IsKnown: n)
+						if not (Form.IsVariable: all.expression x) return false;
+						bln inner: false;
+						if v.inner_counter exists
+							inner is (x is v.inner_counter);
+						;;
+						if not inner and not (Unchanging: all.expression loop v.counter) return false;
+					;;
+				;;
+				is IndexExpr ix
+					ref VariableSymbol p;
+					if not (Form.IsVariable: ix.target p) return false;
+					if not (p.type.IsPointer) return false;
+				;;
+				is BinaryExpr b
+					if b.op is BinaryOp.AND or b.op is BinaryOp.OR return false;
+				;;
+				is UnaryExpr u
+					if u.op is UnaryOp.NOT return false;
+				;;
+				is CastExpr c
+				;;
+				else
+					return false;
+				;;
+			;;
+		;;
+	[end: true]
+
+	# x + j (or j, or j + x, or x + j - y), with x and y the same for every lane: the lanes' neighbouring indexes
+	[Affine: ref Expr index; ref Stmt loop; OuterLoop v; : bln]
+		ref VariableSymbol c;
+		if (Form.IsVariable: index c) return c is v.counter;
+		if index is BinaryExpr b
+			if b.op is BinaryOp.ADD
+				if (Affine: b.left loop v) and (Uniform: b.right loop v) return true;
+				return (Uniform: b.left loop v) and (Affine: b.right loop v);
+			;;
+			if b.op is BinaryOp.SUBTRACT return (Affine: b.left loop v) and (Uniform: b.right loop v);
+		;;
+	[end: false]
+
+	# Whether e is lanes: the sum, an element at a lane's own index, what's the same for every lane, and + - * / and
+	# the rest as the simple loops have them; why not, or none.
+	[OuterLanes: ref Expr e; ref Stmt loop; OuterLoop v; : Word]
+		ref VariableSymbol named;
+		if (Form.IsVariable: e named)
+			if named is v.sum return Word.NONE;
+		;;
+		if (Uniform: e loop v) return Word.NONE;
+		ptr<PhiType> lane: v.lane;
+		bln is_float: (lane.IsFloat);
+		when e
+			is IndexExpr element
+				if element.head.type is not lane return (Why: ('it reads ' (Types.Show: element.head.type) 's into ' (Types.Show: lane) 's'));
+				ref VariableSymbol p;
+				bln left_alone: (Form.IsVariable: element.target p);
+				if left_alone
+					left_alone is (p.type.IsPointer) and (Unchanging: element.target loop v.counter);
+				;;
+				if not left_alone return (Why: 'an element isn\'t of a pointer the loop leaves as it is');
+				if not p.is_parameter and (Form.Ours: p) and not (Fresh: p) return (Why: ('\'' (Named: p) '\' may be what\'s written (a pointer of the method\'s own it didn\'t make with new)'));
+				if (Affine: element.index loop v) return Word.NONE;
+				return (Why: ('an element is at neither ' (Named: v.counter) '\'s own place nor one the same for every lane'));
+			;;
+			is CastExpr cast
+				if cast.head.type is lane and not is_float and not ((Binder.TypeOf: cast.operand).IsFloat) return (OuterLanes: cast.operand loop v);
+			;;
+			is UnaryExpr u
+				if u.op is UnaryOp.NEGATE or u.op is UnaryOp.BIT_NOT and not is_float return (OuterLanes: u.operand loop v);
+			;;
+			is BinaryExpr b
+				bln floats: (b.head.type.IsFloat);
+				if floats is is_float and not (b.head.type.IsPointer)
+					if not (LanesDo: b.op is_float 8 * (lane.ElementSize)) return (Why: ('it has ' (OpName: b.op) ' on ' (Types.Show: lane) 's, which lanes don\'t do the same'));
+					Word left: (OuterLanes: b.left loop v);
+					if left is not Word.NONE return left;
+					return (OuterLanes: b.right loop v);
+				;;
+			;;
+			else
+			;;
+		;;
+	[end: (Why: ('it has a ' (Called: e) ' in what it works out'))]
+
+	[EmitOuter: OuterLoop v; ref Stmt loop;]
+		call Form.fn.NeedScratch;
+		ref VariableSymbol j: v.counter;
+		bln signed: (j.type.IsSigned);
+		int size: (v.lane.ElementSize);
+		int step: FormVecs.BYTES / size;
+		ref Block scalar;
+		call Put.Block: scalar;
+		VReg counter: (Form.Variable: j);
+		VReg finish: (Wide: (FormValues.InReg: (FormValues.Into: v.bound j.type) false) signed);
+		VReg last: (Put.Address);
+		call Put.By: BinOp.SUB last finish step;
+
+		# while j + step <= end
+		ref Block head;
+		ref Block body;
+		call Put.Block: head;
+		call Put.Block: body;
+		call Form.StartBlock: head;
+		VReg at_: (Wide: counter signed);
+		call Put.Branch: Cond.LE_S at_ (Ir.Of: last) body scalar;
+		call Form.Enter: body;
+
+		# the sum's lanes, from its start
+		if v.start exists
+			v.lanes is (FormVecs.Every: v.start v.lane);
+		;;
+		else
+			v.lanes is (FormVecs.Zero);
+		;;
+		# the inner loop, as written but with the sum in lanes
+		ref VariableSymbol inner: v.inner_counter;
+		VReg k: (Form.Variable: inner);
+		if v.inner_init.values.list.len is 1
+			call Form.SetVariable: k (FormValues.Into: v.inner_init.values.list:0 inner.type) inner.type;
+		;;
+		else
+			call Put.Const: k 0;
+		;;
+		ref Block inner_body;
+		ref Block inner_step;
+		ref Block inner_after;
+		call Put.Block: inner_body;
+		call Put.Block: inner_step;
+		call Put.Block: inner_after;
+		call FormValues.Condition: v.inner_condition inner_body inner_after;
+		call Form.Enter: inner_body;
+		VReg term: (OuterWorked: v.term loop v);
+		VOp op: VOp.SUB;
+		if v.op is BinaryOp.ADD
+			op is VOp.ADD;
+		;;
+		VReg added: (FormVecs.One: op v.lanes term v.lane.kind);
+		call Put.Copy: v.lanes (Ir.Of: added);
+		call Form.StartBlock: inner_step;
+		call Put.Add: k k 1;
+		call FormValues.Condition: v.inner_condition inner_body inner_after;
+		call Form.Enter: inner_after;
+
+		# the element each lane's sum goes to
+		VReg result: (OuterWorked: v.value loop v);
+		LanePlace place;
+		call LaneZero: v.target place;
+		call Put.StoreIdx: place.base (Ir.Of: place.index) size (Ir.Of: result) MemKind.V128;
+		call Put.Add: counter counter step;
+		call Put.Jump: head;
+		call Form.Enter: scalar;
+	[end]
+
+	[LaneZero: ref Expr e; LanePlace place;]
+		if e is IndexExpr element
+			place.base is (FormValues.InReg: (FormValues.Value: element.target) (Form.Addr));
+			ptr<PhiType> it: (Form.Real: element.index);
+			place.index is (FormValues.InReg: (FormValues.Convert: (FormValues.Value: element.index) it (Form.IndexType: (it.IsSigned))) (Form.Addr));
+		;;
+	[end]
+
+	[OuterWorked: ref Expr e; ref Stmt loop; OuterLoop v; : VReg]
+		ref VariableSymbol named;
+		if (Form.IsVariable: e named)
+			if named is v.sum return v.lanes;
+		;;
+		if (Uniform: e loop v) return (FormVecs.Every: e v.lane);
+		TypeKind lane: v.lane.kind;
+		when e
+			is IndexExpr element
+				LanePlace place;
+				call LaneZero: e place;
+				VReg loaded: (Put.Vec);
+				call Put.LoadIdx: loaded place.base (Ir.Of: place.index) (v.lane.ElementSize) MemKind.V128;
+				return loaded;
+			;;
+			is CastExpr cast
+				return (OuterWorked: cast.operand loop v);
+			;;
+			is UnaryExpr u
+				VReg a: (OuterWorked: u.operand loop v);
+				return (FormVecs.One: (UnaryOf: u.op) a VReg.NONE lane);
+			;;
+			is BinaryExpr b
+				VReg left: (OuterWorked: b.left loop v);
+				VReg right: (OuterWorked: b.right loop v);
+				return (FormVecs.One: (FormVecs.OpOf: b.op) left right lane);
+			;;
+			else
+			;;
+		;;
+		call Form.Refuse: ('a ' (FormValues.NodeKind: e) ' in a loop made vector code');
+	[end: VReg.NONE]
+}

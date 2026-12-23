@@ -1,0 +1,1493 @@
+# What expressions are worth, for the intermediate form: values, conditions, comparisons, arithmetic, and the
+# changes from one type to another (the middle of Compiler/Phi.Compiler/CodeGen/Ir/IrBuilder.cs).
+#
+# (The left side is worked out first, then the right, as PHI says, which a program sees when a side calls a
+# method that changes what the other reads.)
+use words;
+use ir.ir;
+use ir.put;
+use ir.form;
+use ir.places;
+use ir.objects;
+use ir.calls;
+use ir.text;
+use ir.arrays;
+use ir.vecs;
+use ir.order;
+use syntax.tree;
+use semantics.state;
+use semantics.binder;
+use semantics.convert;
+use semantics.folding;
+use semantics.types;
+use semantics.symbols;
+
+# two values compared, made the same width, and how
+struct.Compared
+{
+	VReg a;
+	Opnd b;
+	Cond cond;
+	bln is_float;
+}
+
+phi.FormValues:Library
+{
+	# e's value made the type it goes into (a variable's, a parameter's, a result's)
+	[Into: ref Expr e; ptr<PhiType> wanted: 0; : Opnd]
+		if (Form.IsText: wanted)
+			bln given: ((Binder.TypeOf: e).IsString);
+			# (for ARM: a ptr<u8>, the text it points at)
+			if Form.on_arm and not given
+				ptr<PhiType> t: (Form.Real: e);
+				if (t.IsTextPointer) return (Ir.Of: (InReg: (Value: e) (Form.Addr)));
+				if (FormText.CanPart: e)
+					# a number, written out as text in bytes of its own (48 for an f64 or i64's)
+					int bytes: 16;
+					if (t.IsWide) or (Form.IsF: t)
+						bytes is 48;
+					;;
+					Word written: (Form.Homes: bytes / 8);
+					FixedAt there;
+					there.at_ is (Put.AddressOf: written);
+					there.room is bytes - 4;
+					call FormText.PutAt: e false there;
+					return (Ir.Of: (Put.AddressOf: written));
+				;;
+			;;
+			return (Ir.Of: (FormText.Value: e));
+		;;
+		if not (Form.Supported: wanted) call Form.Refuse: ('a value going into a ' (Types.Show: wanted));
+	[end: (Convert: (Value: e) (Form.Real: e) wanted)]
+
+	# e's value as its own type has it
+	[Value: ref Expr e; : Opnd]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		bln text: (Form.IsText: type);
+		if text and not (Converting.IsCall: e) return (Ir.Of: (FormText.Value: e));
+		when e
+			is BinaryExpr b
+				if (FormText.IsCompare: b)
+					Compared how;
+					call FormText.Compare: b how;
+					VReg holds: (Put.Number);
+					call Put.SetCc: how.cond holds how.a Opnd.ZERO false;
+					return (Ir.Of: holds);
+				;;
+			;;
+			is NameExpr n
+				if n.symbol exists
+					if n.symbol is LengthSymbol l
+						VReg measured: (TextLength: l);
+						if measured is not VReg.NONE return (Ir.Of: measured);
+					;;
+				;;
+			;;
+			is MemberExpr m
+				if m.text_length and m.call_ is empty return (Ir.Of: (FormText.Length: m.target));
+			;;
+			is IndexExpr ix
+				if (Form.IsText: (Binder.TypeOf: ix.target)) and (FormPlaces.IsCharacter: ix)
+					ElementAt there;
+					call FormPlaces.Character: ix there;
+					VReg d: (Form.New: type);
+					call Put.LoadIdx: d there.base there.index 1 MemKind.U8;
+					return (Ir.Of: d);
+				;;
+			;;
+			else
+			;;
+		;;
+		# a call that gives text: the address of what it gave
+		if text return (Ir.Of: (CallIn: e));
+		ptr<PhiType> real: (Form.Real: e);
+		if not (Form.Supported: real) call Form.Refuse: ('a value that\'s a ' (Types.Show: real));
+		if e is BinaryExpr moved
+			if (Form.PointerMath: e) return (Ir.Of: (MovePointer: moved));
+		;;
+		if (FormVecs.Is: e) return (FormVecs.Value: e);
+		when e
+			is AtomicExpr swap
+				return (Ir.Of: (Swap: swap));
+			;;
+			is NumberExpr n
+				return (Ir.Const: n.value);
+			;;
+			is BoolExpr b
+				if b.value return (Ir.Const: 1);
+				return Opnd.ZERO;
+			;;
+			is StringExpr s
+				int c: (Converting.CharacterOf: e);
+				if c >= 0 and ((type.IsChar) or (type.IsNumeric)) return (Ir.Const: c);
+			;;
+			is SizeofExpr size
+				return (Ir.Const: size.value);
+			;;
+			is DecimalExpr d
+				if (Form.IsF: type) return (Ir.Of: (FloatBits: d.bits));
+			;;
+			is NameExpr n
+				Opnd named;
+				if (OfName: n e addr named) return named;
+			;;
+			is MemberExpr m
+				Opnd its;
+				if (OfMember: m e addr its) return its;
+			;;
+			is CallExpr c
+				return (Ir.Of: (FormCalls.Value: c));
+			;;
+			is HasExpr h
+				return (Ir.Of: (FormArrays.Has: h));
+			;;
+			is InterfaceMethodExpr i
+				ref InterfaceMethodI one: new InterfaceMethodI;
+				one.dst is (Put.Address);
+				one.receiver is (InReg: (Value: i.receiver) (Form.Addr));
+				one.interface_ is i.of;
+				one.index is i.index;
+				call Form.Emit: one;
+				return (Ir.Of: one.dst);
+			;;
+			is CastExpr cast
+				ptr<PhiType> from: (Form.Real: cast.operand);
+				if not (Form.Supported: from) call Form.Refuse: ('a cast from ' (Types.Show: from));
+				return (Cast: (Value: cast.operand) from type);
+			;;
+			is AddrExpr a
+				VReg where: (OfAddr: a);
+				if where is not VReg.NONE return (Ir.Of: where);
+			;;
+			is IndexExpr ix
+				VReg element: (OfElement: ix);
+				if element is not VReg.NONE return (Ir.Of: element);
+			;;
+			is NewExpr n
+				return (Ir.Of: (Make: n));
+			;;
+			is CheckedNumberExpr check
+				return (Ir.Of: (CheckedNumber: check));
+			;;
+			is UnaryExpr u
+				return (Unary: u);
+			;;
+			is BinaryExpr b
+				if (IsComparison: b.op)
+					Compared how;
+					call Compare: b how;
+					VReg d: (Put.Number);
+					call Put.SetCc: how.cond d how.a how.b how.is_float;
+					return (Ir.Of: d);
+				;;
+				if b.op is BinaryOp.AND or b.op is BinaryOp.OR return (Ir.Of: (Logic: e));
+				return (Arithmetic: b);
+			;;
+			else
+			;;
+		;;
+		call Form.Refuse: (Unknown: e);
+	[end: Opnd.ZERO]
+
+	# a name of a variable, as an expression, for what's asked of one
+	[NameOf: ref VariableSymbol v; ref Expr made_;]
+		ref NameExpr one: new NameExpr;
+		one.name is v.name;
+		one.symbol is v;
+		one.head.type is v.type;
+		made_ is one;
+	[end]
+
+	# the call an expression is: by a name, a member or as itself
+	[CallIn: ref Expr e; : VReg]
+		if e is CallExpr c return (FormCalls.Value: c);
+		if e is NameExpr n return (FormCalls.Value: n.call_);
+		if e is MemberExpr m return (FormCalls.Value: m.call_);
+		throw 'a text that isn\'t a call';
+	[end: VReg.NONE]
+
+	# .len of a str, measured, and .max of a caller's; none for any other
+	[TextLength: LengthSymbol l; : VReg]
+		if l.text_ref exists
+			VReg given: Form.facts:(Form.FactsOf: l.text_ref).callers_text;
+			if given is not VReg.NONE
+				# .max of the caller's str: its room less the zero when it has a size (the Fixed bit), or the most a
+				# str grows to (the generator's)
+				VReg room: (Put.LoadAt: given Form.word Types.u32_);
+				VReg most: (Put.Number);
+				call Put.Const: most Binder.STR_MAX;
+				ref Block sized;
+				ref Block known;
+				call Put.Block: sized;
+				call Put.Block: known;
+				call Form.Reach;
+				call Put.BranchBits: Cond.NE room FormText.FIXED sized known;
+				call Form.Enter: sized;
+				VReg masked: (Put.Number);
+				call Put.By: BinOp.AND masked room FormText.ROOM;
+				call Put.By: BinOp.SUB most masked 1;
+				call Put.Jump: known;
+				call Form.Enter: known;
+				return most;
+			;;
+		;;
+		if l.text_of exists and not l.max and not l.has_count
+			ref Expr name;
+			call NameOf: l.text_of name;
+			return (FormText.Length: name);
+		;;
+		if l.text exists return (FormText.Length: l.text);
+	[end: VReg.NONE]
+
+	# atomic x is v when old: 1 if it held old (and holds v now)
+	[Swap: AtomicExpr swap; : VReg]
+		ptr<PhiType> t: (Binder.TypeOf: swap.target);
+		int size: (t.ElementSize);
+		if not (FormPlaces.CanAddress: swap.target) or size is 16 or not (Form.IsPower: size) call Form.Refuse: ('atomic on ' (Unknown: swap.target));
+		bln wide: (Form.Is64: t);
+		ref AtomicI one: new AtomicI;
+		one.op is AtomicOp.COMPARE_SWAP;
+		one.value is (Small: (Into: swap.value t) wide);
+		one.expected is (Small: (Into: swap.expected t) wide);
+		one.dst is (Put.Number);
+		one.address is (FormPlaces.AddressOf: swap.target);
+		one.bytes is size;
+		call Form.Emit: one;
+	[end: one.dst]
+
+	# what a name is worth; false when it isn't taken
+	[OfName: NameExpr n; ref Expr e; ptr<Opnd> value: 0; : bln]
+		ptr<PhiType> type: n.head.type;
+		if n.symbol exists
+			if n.symbol is LengthSymbol l
+				if (HowMany: l value) return true;
+			;;
+		;;
+		if n.call_ exists
+			value:0 is (Ir.Of: (FormCalls.Value: n.call_));
+			return true;
+		;;
+		if n.symbol is empty return false;
+		when n.symbol
+			is ConstantSymbol k
+				value:0 is (Ir.Const: k.value);
+				return true;
+			;;
+			is FloatConstantSymbol f
+				if not (Form.IsF: type) return false;
+				value:0 is (Ir.Of: (Float: f.value));
+				return true;
+			;;
+			is VariableSymbol named
+				ref VariableSymbol v: named as ref;
+				if (Form.Ours: v)
+					value:0 is (Ir.Of: (Form.Variable: v));
+					return true;
+				;;
+				VReg held: (Form.HeldValue: v);
+				if held is not VReg.NONE
+					value:0 is (Ir.Of: held);
+					return true;
+				;;
+				if not (Form.Global: v) return false;
+				VReg loaded: (Form.New: v.type v.name);
+				call Put.Load: loaded v.label (Form.KindOf: v.type);
+				value:0 is (Ir.Of: loaded);
+				return true;
+			;;
+			is FieldPathSymbol f
+				if (FormPlaces.InFrame: f.root)
+					Word place: (Form.FramePlace: f.root f.offset);
+					if (f.type.IsInlineText)
+						# text kept in place: its value is where it is
+						value:0 is (Ir.Of: (Put.AddressOf: place));
+						return true;
+					;;
+					if (Form.Supported: f.type) and not (f.type.IsObject)
+						value:0 is (Ir.Of: (LoadPlace: place f.type));
+						return true;
+					;;
+				;;
+				if not (Form.GlobalStruct: f.root) or not (Form.Supported: f.type) or (f.type.IsObject) return false;
+				value:0 is (Ir.Of: (LoadPlace: (Form.Within: f.root.label f.offset) f.type));
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: (OfField: e value)]
+
+	[LoadPlace: Word place: Word.NONE; ptr<PhiType> t: 0; : VReg]
+		VReg d: (Form.New: t);
+		call Put.Load: d place (Form.KindOf: t);
+	[end: d]
+
+	[OfField: ref Expr e; ptr<Opnd> value: 0; : bln]
+		FieldAt there;
+		if not (FormPlaces.Field: e there) return false;
+		VReg d: (Form.New: there.type);
+		call Put.LoadOffset: d there.base there.offset (Form.KindOf: there.type);
+		value:0 is (Ir.Of: d);
+	[end: true]
+
+	# How many an array has, read where it keeps it: an array field without a size (its count and room after its
+	# address), an [atmost N] one (after its elements).
+	[HowMany: LengthSymbol l; ptr<Opnd> value: 0; : bln]
+		if l.has_count
+			value:0 is (Ir.Const: l.count);
+			return true;
+		;;
+		int at_: Form.view_count;
+		if l.max
+			at_ is Form.view_max;
+		;;
+		if l.view exists
+			if (FormPlaces.CanAddress: l.view)
+				value:0 is (Ir.Of: (Put.LoadAt: (FormPlaces.AddressOf: l.view) at_ Types.int_));
+				return true;
+			;;
+		;;
+		if l.filled exists
+			if (FormPlaces.CanAddress: l.filled)
+				value:0 is (Ir.Of: (Put.LoadAt: (FormPlaces.AddressOf: l.filled) ((Binder.TypeOf: l.filled).CountOffset) Types.int_));
+				return true;
+			;;
+		;;
+		if l.open_ is empty return false;
+		Word home: Form.facts:(Form.FactsOf: l.open_).param_view;
+		if home is Word.NONE and (FormArrays.GrowingView: l.open_)
+			home is (FormArrays.ViewHome: l.open_);
+		;;
+		if home is Word.NONE return false;
+		value:0 is (Ir.Of: (Put.LoadAt: (Put.AddressOf: home) at_ Types.int_));
+	[end: true]
+
+	[OfMember: MemberExpr m; ref Expr e; ptr<Opnd> value: 0; : bln]
+		if m.call_ exists
+			value:0 is (Ir.Of: (FormCalls.Value: m.call_));
+			return true;
+		;;
+		if m.has_count
+			value:0 is (Ir.Const: m.count);
+			return true;
+		;;
+		if m.filled_length
+			ref VariableSymbol v;
+			if (Form.IsVariable: m.target v)
+				if (FormArrays.GrowingView: v)
+					value:0 is (Ir.Of: (Put.LoadAt: (FormArrays.ViewOf: m.target) Form.view_count Types.int_));
+					return true;
+				;;
+			;;
+			if (FormPlaces.CanAddress: m.target)
+				ptr<PhiType> of: (Binder.TypeOf: m.target);
+				VReg array: (FormPlaces.AddressOf: m.target);
+				int at_: Form.view_count;
+				if not of.open
+					at_ is (of.CountOffset);
+				;;
+				value:0 is (Ir.Of: (Put.LoadAt: array at_ Types.int_));
+				return true;
+			;;
+		;;
+	[end: (OfField: e value)]
+
+	# an element's value, or none when it isn't taken
+	[OfElement: IndexExpr ix; : VReg]
+		ptr<PhiType> type: ix.head.type;
+		ElementAt there;
+		ref VariableSymbol array;
+		if (FormPlaces.InClassArray: ix array) and (Form.Supported: type)
+			call FormPlaces.ArrayElement: ix array there;
+		;;
+		elif (FormPlaces.InView: ix)
+			call FormPlaces.ViewElement: ix there;
+		;;
+		elif (FormPlaces.InPlace: ix)
+			call FormPlaces.PlacedElement: ix there;
+		;;
+		elif ((Binder.TypeOf: ix.target).IsPointer)
+			call FormPlaces.Element: ix there;
+		;;
+		else
+			return VReg.NONE;
+		;;
+		VReg d: (Form.New: type);
+		call Put.LoadIdx: d there.base there.index there.scale (Form.KindOf: type);
+	[end: d]
+
+	# addr of something, or none when it isn't taken
+	[OfAddr: AddrExpr a; : VReg]
+		if a.code_label is not Word.NONE
+			# addr Method: where its code is, a method value; and addr foreign Method: where the entry outside
+			# code calls it through is (ARM's)
+			bln method_value: a.of_method exists and not a.foreign_call and (a.head.type.IsMethod);
+			if method_value or a.foreign_call and Form.on_arm return (Put.AddressOf: a.code_label);
+			return VReg.NONE;
+		;;
+		if a.of_object
+			# (an object is at the address it holds: a struct method's self, called on one)
+			ptr<PhiType> holds: (Form.Real: a.operand);
+			if not (Form.IsAddress: holds) or not (Form.Supported: holds) return VReg.NONE;
+			return (InReg: (Value: a.operand) (Form.Addr));
+		;;
+		ref VariableSymbol v;
+		bln named: (Form.IsVariable: a.operand v);
+		ptr<PhiType> of: (Binder.TypeOf: a.operand);
+		# addr s: where its text is (now, for one that grows: '' while it has none)
+		if named and (Form.IsText: v.type)
+			if (FormText.CanText: a.operand) return (FormText.Address: a.operand);
+		;;
+		if of.open
+			bln view: false;
+			if named
+				view is Form.facts:(Form.FactsOf: v).param_view is not Word.NONE or (FormArrays.GrowingView: v);
+			;;
+			if view or (FormArrays.FieldView: a.operand) and (FormPlaces.CanAddress: a.operand)
+				# addr list: where its elements are
+				return (Put.LoadAt: (FormArrays.ViewOf: a.operand) 0 (Types.PointerTo: (Types.Element: of)));
+			;;
+		;;
+		if named
+			int at_: (Form.FactsOf: v);
+			if Form.facts:at_.float_home is not Word.NONE return (Put.AddressOf: Form.facts:at_.float_home);
+			if Form.facts:at_.addressed
+				# where the variable's slot is: it lives there the whole method
+				VReg d: (Put.Address);
+				call Put.AddrOf: d (Form.Variable: v);
+				return d;
+			;;
+			if Form.facts:at_.frame is not 0 return (Put.AddressOf: (Form.FramePlace: v 0));
+			if (a.head.type.IsPointer) and not v.grows and not v.text_ref and not v.type.open and (Form.AnyGlobal: v) return (Put.AddressOf: v.label);
+			return VReg.NONE;
+		;;
+		# addr of a field (through objects, a pointer, self, a class's struct) or an element
+		if (a.head.type.IsPointer) and not a.foreign_call and (FormPlaces.CanAddress: a.operand) return (FormPlaces.AddressOf: a.operand);
+		if a.operand is IndexExpr ix
+			ref VariableSymbol array;
+			if (FormPlaces.InClassArray: ix array)
+				# addr list:i: where the element is (checked as reading it would be)
+				ElementAt there;
+				call FormPlaces.ArrayElement: ix array there;
+				return (FormPlaces.Offset: there.base there.index there.scale (Put.Address));
+			;;
+		;;
+	[end: VReg.NONE]
+
+	# the heap's Alloc, given the bytes: what it gives is the address (0 if there's no room)
+	[Make: NewExpr n; : VReg]
+		if n.allocator is empty call Form.Refuse: 'a new with no allocator';
+		if n.typed exists
+			# (a struct that has an interface: its routine puts what it is before it)
+			VReg made_: (Put.Address);
+			VReg bytes: (InReg: (Convert: (Value: n.bytes) Types.u32_ Types.u64_) (Form.Addr));
+			call Put.Object: 'make' n.typed bytes VReg.NONE made_;
+			return made_;
+		;;
+		new Exprs given;
+		given.list++ n.bytes;
+	[end: (FormCalls.Call: n.allocator given true)]
+
+	# a change of sign (the binder has made sure nothing else can change the number): a signed number going to an
+	# unsigned type changes if it's negative, and an unsigned one going to a signed type if it comes out negative
+	# there
+	[CheckedNumber: CheckedNumberExpr check; : VReg]
+		ptr<PhiType> from: (Form.Real: check.operand);
+		ptr<PhiType> to: check.head.type;
+		Opnd source: (Value: check.operand);
+		VReg v: (InReg: (Convert: source from to) (Form.Is64: to));
+		VReg tested: v;
+		if (from.IsSigned)
+			ptr<PhiType> whole: Types.int_;
+			if (Form.Is64: from)
+				whole is Types.i64_;
+			;;
+			tested is (InReg: (Convert: source from whole) (Form.Is64: from));
+		;;
+		ref SignCheckI one: new SignCheckI;
+		one.value is tested;
+		one.at_ is check.head.start;
+		call Form.HeldStores: one.held;
+		one.text is (CheckedNumberText: check);
+		call Form.Emit: one;
+	[end: v]
+
+	# what's said when a number changes sign (X86Generator's CheckedNumberText)
+	[CheckedNumberText: CheckedNumberExpr check; : Word]
+		ptr<PhiType> from: (Binder.TypeOf: check.operand);
+		ptr<PhiType> to: check.head.type;
+		str text: '';
+		if not (to.IsSigned)
+			text is 'a negative number can\'t be ' (An: to);
+		;;
+		elif from.kind is TypeKind.U32 and to.kind is TypeKind.I32 and not (from.IsArray) and not (to.IsArray)
+			text is 'a u32 of 2 billion or more can\'t be an int';
+		;;
+		else
+			ptr<u8> most: '9223372036854775808';
+			if not (to.IsWide)
+				when (to.ElementSize)
+					is 1
+						most is '128';
+					;;
+					is 2
+						most is '32768';
+					;;
+					else
+						most is '2147483648';
+					;;
+				;;
+			;;
+			text is (An: from) ' of ' most ' or more can\'t be ' (An: to);
+		;;
+		if check.what is not Word.NONE
+			text++ ' (' (Words.Text: check.what) ')';
+		;;
+	[end: (Words.Of: text)]
+
+	[An: ptr<PhiType> t: 0; : str]
+		ptr<u8> name: (Types.Show: t);
+		if name:0 is 'i' return ('an ' name);
+	[end: ('a ' name)]
+
+	[Unary: UnaryExpr u; : Opnd]
+		ptr<PhiType> type: u.head.type;
+		ptr<PhiType> t: (Form.Real: u.operand);
+		if u.op is UnaryOp.NOT
+			VReg d;
+			if (Form.IsF: t)
+				d is (Put.Number);
+				VReg fv: (Ir.Reg: (Value: u.operand));
+				call Put.SetCc: Cond.EQ d fv (Ir.Of: (Float: 0.0)) true;
+				return (Ir.Of: d);
+			;;
+			VReg a: (InReg: (Value: u.operand) (Form.Is64: t));
+			d is (Put.Number);
+			call Put.SetCc: Cond.EQ d a Opnd.ZERO false;
+			return (Ir.Of: d);
+		;;
+		if u.op is UnaryOp.NEGATE and (Form.IsF: type)
+			VReg fa: (Ir.Reg: (Convert: (Value: u.operand) t Types.f64_));
+			VReg fd: (Put.Float);
+			call Put.FNeg: fd fa;
+			return (Ir.Of: fd);
+		;;
+		if (type.IsPointer) call Form.Refuse: 'a pointer negated';
+		# (the operand worked out once; a number is negated or turned over now, as the instruction would at the
+		# width of the type)
+		ptr<PhiType> in_: (Arith: type);
+		bln wide: (type.IsWide);
+		Opnd operand: (Convert: (Value: u.operand) t in_);
+		if (Ir.IsImm: operand)
+			i64 r: ~(Ir.Imm: operand);
+			if u.op is UnaryOp.NEGATE
+				r++;
+			;;
+			if not wide
+				r is (Fit: r in_);
+			;;
+			return (Convert: (Ir.Const: r) in_ type);
+		;;
+		VReg a: (InReg: operand wide);
+		VReg d: (Put.Number: wide);
+		UnOp op: UnOp.NOT;
+		if u.op is UnaryOp.NEGATE
+			op is UnOp.NEG;
+		;;
+		call Put.Un: op d a;
+	[end: (Convert: (Ir.Of: d) in_ type)]
+
+	# and, or: 1 or 0, by the jumps a condition makes
+	[Logic: ref Expr e; : VReg]
+		VReg d: (Put.Number);
+		ref Block yes;
+		ref Block no;
+		ref Block after;
+		call Put.Block: yes;
+		call Put.Block: no;
+		call Put.Block: after;
+		call Condition: e yes no;
+		call Form.Enter: yes;
+		call Put.Const: d 1;
+		call Form.StartBlock: after;
+		call Form.Enter: no;
+		call Put.Const: d 0;
+		call Form.StartBlock: after;
+		call Form.Enter: after;
+	[end: d]
+
+	# ---------------------------------------------------------------- conditions
+
+	# where a struct's type table is, which an object of it has the address of before it
+	[TypeTableOf: ref StructSymbol s; : VReg]
+		VReg table: (Put.AddressOf: (Words.Of: ('phi_type_' (Words.Text: (Naming.Label: s.name)))));
+		while each t in Form.fn.type_tables
+			if t is s return table;
+		;;
+		Form.fn.type_tables++ s;
+	[end: table]
+
+	# what an object's type table is: the 8 bytes before it (ARM's)
+	[TypeTableIn: VReg object; : VReg]
+		VReg table: (Put.Address);
+		call Put.LoadOffset: table object -8 MemKind.Q64;
+	[end: table]
+
+	# jumps to yes when e holds (a number not 0), and to no when it doesn't
+	[Condition: ref Expr e; ref Block yes; ref Block no;]
+		if e is IsTypeExpr test
+			if Form.on_arm and test.of exists
+				# (for ARM: x is Struct: an object, whose type table is the struct's)
+				VReg object: (InReg: (Value: test.value) (Form.Addr));
+				ref Block some;
+				call Put.Block: some;
+				call Put.BranchZero: Cond.EQ object no some;
+				call Form.Enter: some;
+				VReg table: (TypeTableIn: object);
+				call Put.Branch: Cond.EQ table (Ir.Of: (TypeTableOf: test.of)) yes no;
+				return;
+			;;
+		;;
+		if e is UnaryExpr u
+			if u.op is UnaryOp.NOT
+				call Condition: u.operand no yes;
+				return;
+			;;
+		;;
+		if e is BinaryExpr b
+			if b.op is BinaryOp.AND or b.op is BinaryOp.OR
+				ref Block right;
+				call Put.Block: right;
+				if b.op is BinaryOp.AND
+					call Condition: b.left right no;
+				;;
+				else
+					call Condition: b.left yes right;
+				;;
+				call Form.Enter: right;
+				call Condition: b.right yes no;
+				return;
+			;;
+			Compared how;
+			if (FormText.IsCompare: b)
+				call FormText.Compare: b how;
+				call Form.Reach;
+				call Put.BranchZero: how.cond how.a yes no;
+				return;
+			;;
+			if Form.word is 4 and not Form.on_arm
+				if (MixedSigns: b yes no) return;
+			;;
+			if (IsComparison: b.op)
+				call Compare: b how;
+				call Form.Reach;
+				if how.is_float
+					call Put.BranchFloat: how.cond how.a (Ir.Reg: how.b) yes no;
+				;;
+				else
+					call Put.Branch: how.cond how.a how.b yes no;
+				;;
+				return;
+			;;
+		;;
+		ptr<PhiType> t: (Form.Real: e);
+		if not (Form.Supported: t) call Form.Refuse: ('a condition that\'s a ' (Types.Show: t));
+		if (Form.IsF: t)
+			VReg fv: (Ir.Reg: (Into: e t));
+			VReg zero: (Float: 0.0);
+			call Form.Reach;
+			call Put.BranchFloat: Cond.NE fv zero yes no;
+			return;
+		;;
+		VReg v: (InReg: (Into: e t) (Form.Is64: t));
+		call Form.Reach;
+		call Put.BranchZero: Cond.NE v yes no;
+	[end]
+
+	# (32-bit x86) an int and a u32 compared, each made an i64: the int below 0 is the less, and otherwise they
+	# compare as u32s, with no 64-bit work; the left is worked out first. False when it isn't that.
+	[MixedSigns: BinaryExpr b; ref Block yes; ref Block no; : bln]
+		if not (IsComparison: b.op) or b.array_compare or b.object_compare exists return false;
+		ref Expr first;
+		ref Expr second;
+		if not (MadeWide: b.left first) or not (MadeWide: b.right second) return false;
+		ptr<PhiType> l: (Binder.TypeOf: first);
+		ptr<PhiType> r: (Binder.TypeOf: second);
+		bln signed_left: (IsSmallSigned: l);
+		if signed_left
+			if (r.IsArray) or r.kind is not TypeKind.U32 return false;
+		;;
+		elif (l.IsArray) or l.kind is not TypeKind.U32 or not (IsSmallSigned: r)
+			return false;
+		;;
+		VReg a: (InReg: (Convert: (Into: first l) l Types.int_) false);
+		VReg other: (InReg: (Convert: (Into: second r) r Types.int_) false);
+		VReg s: other;
+		if signed_left
+			s is a;
+		;;
+		ref Block both_unsigned;
+		call Put.Block: both_unsigned;
+		call Form.Reach;
+		# (what it gives when its int is below 0, and so the less of the two)
+		bln holds: not signed_left;
+		if b.op is BinaryOp.EQUAL
+			holds is false;
+		;;
+		elif b.op is BinaryOp.NOT_EQUAL
+			holds is true;
+		;;
+		elif b.op is BinaryOp.LESS or b.op is BinaryOp.LESS_EQUAL
+			holds is signed_left;
+		;;
+		if holds
+			call Put.BranchZero: Cond.LT_S s yes both_unsigned;
+		;;
+		else
+			call Put.BranchZero: Cond.LT_S s no both_unsigned;
+		;;
+		call Form.Enter: both_unsigned;
+		call Put.Branch: (CondOf: b.op true) a (Ir.Of: other) yes no;
+	[end: true]
+
+	# e as i64: what it was made one from
+	[MadeWide: ref Expr e; ref Expr operand; : bln]
+		if e is CastExpr c
+			if c.head.type.kind is not TypeKind.I64 or (c.head.type.IsArray) return false;
+			operand is c.operand;
+			return true;
+		;;
+	[end: false]
+
+	[IsSmallSigned: ptr<PhiType> t: 0; : bln]
+	[end: not (t.IsArray) and (t.kind is TypeKind.I8 or t.kind is TypeKind.I16 or t.kind is TypeKind.I32)]
+
+	[IsComparison: BinaryOp op; : bln]
+	[end: op >= BinaryOp.EQUAL and op <= BinaryOp.GREATER_EQUAL]
+
+	[CondOf: BinaryOp op; bln unsigned: false; : Cond]
+		when op
+			is BinaryOp.EQUAL
+				return Cond.EQ;
+			;;
+			is BinaryOp.NOT_EQUAL
+				return Cond.NE;
+			;;
+			is BinaryOp.LESS
+				if unsigned return Cond.LT_U;
+				return Cond.LT_S;
+			;;
+			is BinaryOp.LESS_EQUAL
+				if unsigned return Cond.LE_U;
+				return Cond.LE_S;
+			;;
+			is BinaryOp.GREATER
+				if unsigned return Cond.GT_U;
+				return Cond.GT_S;
+			;;
+			else
+			;;
+		;;
+		if unsigned return Cond.GE_U;
+	[end: Cond.GE_S]
+
+	# a comparison's two sides, made the same width, and how they compare (as the generator does)
+	[Compare: BinaryExpr cmp; Compared how;]
+		how.is_float is false;
+		how.b is Opnd.ZERO;
+		bln equal: cmp.op is BinaryOp.EQUAL;
+		bln same: equal or cmp.op is BinaryOp.NOT_EQUAL;
+		# (for what's compared by a routine: 1 when they match)
+		how.cond is Cond.EQ;
+		if equal
+			how.cond is Cond.NE;
+		;;
+		if cmp.array_compare and same
+			how.a is (FormArrays.Equal: cmp);
+			return;
+		;;
+		if cmp.object_compare exists and same
+			bln left_empty: (Converting.IsEmpty: cmp.left);
+			if left_empty or (Converting.IsEmpty: cmp.right)
+				# is (or isn't) empty: its address 0
+				how.cond is (CondOf: cmp.op false);
+				if left_empty
+					how.a is (InReg: (Value: cmp.right) (Form.Addr));
+				;;
+				else
+					how.a is (InReg: (Value: cmp.left) (Form.Addr));
+				;;
+				return;
+			;;
+			# their values compared by the struct's routine; the left's address first only when it calls something
+			# (the generator's LeftAddressFirst)
+			VReg left;
+			VReg right;
+			if (Order.LeftFirst: cmp.left cmp.right Form.method_) and (Order.HasEffect: cmp.left)
+				left is (FormObjects.Address: cmp.left);
+				right is (FormObjects.Address: cmp.right);
+			;;
+			else
+				right is (FormObjects.Address: cmp.right);
+				left is (FormObjects.Address: cmp.left);
+			;;
+			how.a is (Put.Number);
+			call Put.Object: 'equal' cmp.object_compare left right how.a;
+			return;
+		;;
+		ptr<PhiType> l: (Form.Real: cmp.left);
+		ptr<PhiType> r: (Form.Real: cmp.right);
+		if not (Form.Supported: l) or not (Form.Supported: r) call Form.Refuse: ('a comparison of ' (Types.Show: l) ' and ' (Types.Show: r));
+		if cmp.object_compare exists or (l.IsObject) or (r.IsObject) call Form.Refuse: 'a comparison of objects';
+		if (Form.IsF: l) or (Form.IsF: r)
+			# both made f64s, the left first; the condition is the signed one's, read as IEEE
+			if (l.IsPointer) or (r.IsPointer) call Form.Refuse: 'a pointer compared with a float';
+			how.a is (Ir.Reg: (Convert: (Value: cmp.left) l Types.f64_));
+			how.b is (Convert: (Value: cmp.right) r Types.f64_);
+			how.cond is (CondOf: cmp.op false);
+			how.is_float is true;
+			return;
+		;;
+		# (a pointer, or a method value, is compared as an unsigned 64-bit number, with 0 or another)
+		bln pointers: (l.IsPointer) or (r.IsPointer) or (l.IsMethod) or (r.IsMethod);
+		bln wide: (l.IsWide) or (r.IsWide) or pointers;
+		bln unsigned: pointers;
+		ptr<PhiType> as_: Types.int_;
+		if pointers
+			as_ is r;
+			if (l.IsPointer) or (l.IsMethod)
+				as_ is l;
+			;;
+		;;
+		elif wide
+			unsigned is l.kind is TypeKind.U64 or r.kind is TypeKind.U64;
+			as_ is Types.i64_;
+			if unsigned
+				as_ is Types.u64_;
+			;;
+		;;
+		else
+			unsigned is (l.IsUnsigned32) or (r.IsUnsigned32);
+			if unsigned
+				as_ is Types.u32_;
+			;;
+		;;
+		how.a is (InReg: (Convert: (Into: cmp.left l) l as_) wide);
+		how.b is (Small: (Convert: (Into: cmp.right r) r as_) wide);
+		how.cond is (CondOf: cmp.op unsigned);
+	[end]
+
+	# ---------------------------------------------------------------- arithmetic
+
+	# the type arithmetic on t is done in: 32 bits (an int) for what's smaller
+	[Arith: ptr<PhiType> t: 0; : ptr<PhiType>]
+		if (t.IsWide) return t;
+		if (t.IsUnsigned32) or t.kind is TypeKind.U32 return Types.u32_;
+	[end: Types.int_]
+
+	[Arithmetic: BinaryExpr b; : Opnd]
+		ptr<PhiType> t: b.head.type;
+		bln floats: (Form.IsF: t);
+		if b.op is BinaryOp.POWER
+			if not Form.on_arm or floats or (t.IsWide) call Form.Refuse: 'a power';
+			return (Ir.Of: (Power: b));
+		;;
+		if floats return (Ir.Of: (Floats: b));
+		ptr<PhiType> l: (Form.Real: b.left);
+		ptr<PhiType> r: (Form.Real: b.right);
+		if b.op is BinaryOp.SUBTRACT and (l.IsPointer) and (r.IsPointer)
+			# p - q: how far apart they are, a number (the binder's type), from all 64 bits of each
+			VReg pd: (Put.Address);
+			VReg pl: (InReg: (Value: b.left) (Form.Addr));
+			Opnd q: (Value: b.right);
+			call Put.Bin: BinOp.SUB pd (Ir.Of: pl) q;
+			return (Convert: (Ir.Of: pd) Types.i64_ t);
+		;;
+		if (l.IsPointer) or (r.IsPointer) call Form.Refuse: 'arithmetic on a pointer that isn\'t moving it';
+		bln wide: (t.IsWide);
+		bln unsigned: (t.IsUnsigned32);
+		if wide
+			unsigned is t.kind is TypeKind.U64;
+		;;
+		BinOp op: (OpOf: b.op unsigned);
+		bln shift: op is BinOp.SHL or op is BinOp.SHR or op is BinOp.SAR;
+		# (a shift's count is a number of places, at whatever width it's written)
+		ptr<PhiType> right_type: t;
+		if shift
+			right_type is (Binder.TypeOf: b.right);
+			if not (right_type.IsWide)
+				right_type is Types.int_;
+			;;
+		;;
+		Opnd left: (Convert: (Value: b.left) l t);
+		Opnd right: (Convert: (Value: b.right) r right_type);
+		if (Ir.IsImm: left) and (Ir.IsImm: right)
+			i64 folded: 0;
+			if (Fold: op (Ir.Imm: left) (Ir.Imm: right) wide unsigned addr folded) return (Ir.Const: folded);
+		;;
+		if shift and not (Ir.IsImm: right)
+			VReg count: (Ir.Reg: right);
+			if Form.fn.values:(count as int).wide
+				VReg low: (Put.Number);
+				call Put.Narrow: low count MemKind.D32;
+				right is (Ir.Of: low);
+			;;
+		;;
+		VReg d: (Put.Number: wide);
+		VReg a: (InReg: left wide);
+		call Put.Bin: op d (Ir.Of: a) (Small: right wide);
+	[end: (Ir.Of: d)]
+
+	[OpOf: BinaryOp op; bln unsigned: false; : BinOp]
+		when op
+			is BinaryOp.ADD
+				return BinOp.ADD;
+			;;
+			is BinaryOp.SUBTRACT
+				return BinOp.SUB;
+			;;
+			is BinaryOp.MULTIPLY
+				return BinOp.MUL;
+			;;
+			is BinaryOp.BIT_AND
+				return BinOp.AND;
+			;;
+			is BinaryOp.BIT_OR
+				return BinOp.OR;
+			;;
+			is BinaryOp.BIT_XOR
+				return BinOp.XOR;
+			;;
+			is BinaryOp.SHIFT_LEFT
+				return BinOp.SHL;
+			;;
+			is BinaryOp.SHIFT_RIGHT
+				if unsigned return BinOp.SHR;
+				return BinOp.SAR;
+			;;
+			is BinaryOp.DIVIDE
+				if unsigned return BinOp.DIV_U;
+				return BinOp.DIV_S;
+			;;
+			is BinaryOp.MODULO
+				if unsigned return BinOp.REM_U;
+				return BinOp.REM_S;
+			;;
+			else
+			;;
+		;;
+		throw 'an operator that isn\'t arithmetic';
+	[end: BinOp.ADD]
+
+	[Floats: BinaryExpr b; : VReg]
+		FOp op: FOp.ADD;
+		when b.op
+			is BinaryOp.SUBTRACT
+				op is FOp.SUB;
+			;;
+			is BinaryOp.MULTIPLY
+				op is FOp.MUL;
+			;;
+			is BinaryOp.DIVIDE
+				op is FOp.DIV;
+			;;
+			is BinaryOp.ADD BinaryOp.MODULO
+			;;
+			else
+				throw 'an operator that isn\'t for floats';
+			;;
+		;;
+		VReg fa: (Ir.Reg: (Convert: (Value: b.left) (Form.Real: b.left) Types.f64_));
+		VReg fb: (Ir.Reg: (Convert: (Value: b.right) (Form.Real: b.right) Types.f64_));
+		VReg fd: (Put.Float);
+		if b.op is BinaryOp.MODULO
+			# what's left over, with the left's sign (like C's fmod), as the generator: fprem
+			call Put.X87: fd fa fb Word.NONE -1;
+			return fd;
+		;;
+		call Put.FBin: op fd fa fb;
+	[end: fd]
+
+	# x ^ y of 32-bit whole numbers, as the generator works it out: the base squared again and again, multiplied in
+	# for each bit of the power; a power below 0 is 0.
+	[Power: BinaryExpr b; : VReg]
+		Opnd left: (Convert: (Value: b.left) (Form.Real: b.left) Types.int_);
+		Opnd right: (Convert: (Value: b.right) (Form.Real: b.right) Types.int_);
+		VReg base: (Put.Number);
+		VReg power: (Put.Number);
+		VReg result: (Put.Number);
+		call Put.Set: base left;
+		call Put.Set: power right;
+		call Put.Const: result 1;
+		ref Block negative;
+		ref Block next;
+		ref Block bit;
+		ref Block multiply;
+		ref Block square;
+		ref Block done;
+		call Put.Block: negative;
+		call Put.Block: next;
+		call Put.Block: bit;
+		call Put.Block: multiply;
+		call Put.Block: square;
+		call Put.Block: done;
+		call Put.BranchZero: Cond.LT_S power negative next;
+		call Form.Enter: negative;
+		call Put.Const: result 0;
+		call Put.Jump: done;
+		call Form.Enter: next;
+		call Put.BranchZero: Cond.EQ power done bit;
+		call Form.Enter: bit;
+		call Put.BranchBits: Cond.EQ power 1 square multiply;
+		call Form.Enter: multiply;
+		call Put.Two: BinOp.MUL result result base;
+		call Put.Jump: square;
+		call Form.Enter: square;
+		call Put.Two: BinOp.MUL base base base;
+		call Put.By: BinOp.SHR power power 1;
+		call Put.Jump: next;
+		call Form.Enter: done;
+	[end: result]
+
+	# a op b with both known when it's built: worked out as the instruction would work it out (32 bits wrap, a
+	# shift's count is cut to 5 or 6 bits), or false to leave it to the program (a division by zero is the CPU's
+	# error when it runs, as the generator's is).
+	[Fold: BinOp op; i64 a: 0; i64 b: 0; bln wide: false; bln unsigned: false; ptr<i64> result: 0; : bln]
+		i64 r: 0;
+		if wide
+			u64 ua: a as u64;
+			u64 ub: b as u64;
+			bln divides: b is not 0 and not (b is -1 and a < 0 and a is 0 - a);
+			when op
+				is BinOp.ADD
+					r is a + b;
+				;;
+				is BinOp.SUB
+					r is a - b;
+				;;
+				is BinOp.MUL
+					r is a * b;
+				;;
+				is BinOp.AND
+					r is a & b;
+				;;
+				is BinOp.OR
+					r is a | b;
+				;;
+				is BinOp.XOR
+					r is a ^ b;
+				;;
+				is BinOp.SHL
+					r is a << (b & 63) as int;
+				;;
+				is BinOp.SHR
+					r is (ua >> (b & 63) as int) as i64;
+				;;
+				is BinOp.SAR
+					r is a >> (b & 63) as int;
+				;;
+				is BinOp.DIV_S
+					if not divides return false;
+					r is a / b;
+				;;
+				is BinOp.REM_S
+					if not divides return false;
+					r is a % b;
+				;;
+				is BinOp.DIV_U
+					if b is 0 return false;
+					r is (ua / ub) as i64;
+				;;
+				else
+					if b is 0 return false;
+					r is (ua % ub) as i64;
+				;;
+			;;
+			result:0 is r;
+			return true;
+		;;
+		int x: a as int;
+		int y: b as int;
+		u32 ux: a as u32;
+		u32 uy: b as u32;
+		bln divides: y is not 0 and not (y is -1 and x < 0 and x is 0 - x);
+		int s: 0;
+		when op
+			is BinOp.ADD
+				s is x + y;
+			;;
+			is BinOp.SUB
+				s is x - y;
+			;;
+			is BinOp.MUL
+				s is x * y;
+			;;
+			is BinOp.AND
+				s is x & y;
+			;;
+			is BinOp.OR
+				s is x | y;
+			;;
+			is BinOp.XOR
+				s is x ^ y;
+			;;
+			is BinOp.SHL
+				s is x << (y & 31);
+			;;
+			is BinOp.SHR
+				s is (ux >> (y & 31)) as int;
+			;;
+			is BinOp.SAR
+				s is x >> (y & 31);
+			;;
+			is BinOp.DIV_S
+				if not divides return false;
+				s is x / y;
+			;;
+			is BinOp.REM_S
+				if not divides return false;
+				s is x % y;
+			;;
+			is BinOp.DIV_U
+				if uy is 0 return false;
+				s is (ux / uy) as int;
+			;;
+			else
+				if uy is 0 return false;
+				s is (ux % uy) as int;
+			;;
+		;;
+		# (kept as the type keeps it: an unsigned 32-bit number is never negative)
+		r is s;
+		if unsigned
+			r is s as u32 as i64;
+		;;
+		result:0 is r;
+	[end: true]
+
+	# p + n or p - n: the pointer moved by n bytes (n with its own sign), all 64 bits
+	[MovePointer: BinaryExpr b; : VReg]
+		bln left_is_pointer: ((Form.Real: b.left).IsPointer);
+		VReg p;
+		Opnd n;
+		if left_is_pointer
+			call Moves: b.right;
+			p is (InReg: (Value: b.left) (Form.Addr));
+			n is (Moved: b.right);
+		;;
+		else
+			call Moves: b.left;
+			if b.op is not BinaryOp.ADD call Form.Refuse: 'a number minus a pointer';
+			n is (Moved: b.left);
+			p is (InReg: (Value: b.right) (Form.Addr));
+		;;
+		VReg d: (Put.Address);
+		BinOp op: BinOp.SUB;
+		if b.op is BinaryOp.ADD
+			op is BinOp.ADD;
+		;;
+		call Put.Bin: op d (Ir.Of: p) n;
+	[end: d]
+
+	[Moves: ref Expr number;]
+		ptr<PhiType> t: (Form.Real: number);
+		if not (Form.Supported: t) call Form.Refuse: ('a pointer moved by a ' (Types.Show: t));
+	[end]
+
+	[Moved: ref Expr number; : Opnd]
+		ptr<PhiType> t: (Form.Real: number);
+	[end: (Small: (Convert: (Value: number) t (Form.IndexType: (t.IsSigned))) true)]
+
+	# ---------------------------------------------------------------- from one type to another
+
+	# x as T: made wider with its own sign, or cut to T's bits
+	[Cast: Opnd v; ptr<PhiType> from: 0; ptr<PhiType> to: 0; : Opnd]
+		if not (Form.Supported: to) call Form.Refuse: ('a cast to ' (Types.Show: to));
+		if (Form.IsF: to) return (Convert: v from to);
+		if (Form.IsF: from)
+			# toward zero, all 64 bits (as the generator's fistp qword), then what fits
+			if (to.IsPointer) or (to.IsObject) or to.kind is TypeKind.BOOL call Form.Refuse: ('a float made a ' (Types.Show: to));
+			VReg whole: (Put.Number: true);
+			call Put.ToWhole: whole (Ir.Reg: v);
+			if (to.IsWide) return (Ir.Of: whole);
+			return (Convert: (Cast: (Ir.Of: whole) Types.i64_ Types.int_) Types.int_ to);
+		;;
+		if to.kind is TypeKind.BOOL and from.kind is not TypeKind.BOOL call Form.Refuse: 'a cast to bln';
+		if (Form.Is64: from) and not (Form.Is64: to)
+			if (Ir.IsImm: v) return (Ir.Const: (Fit: (Ir.Imm: v) to));
+			VReg low: (Put.Number);
+			call Put.Narrow: low (Ir.Reg: v) MemKind.D32;
+			return (Convert: (Ir.Of: low) Types.u32_ to);
+		;;
+	[end: (Convert: v from to)]
+
+	# A value of type from as one of type to: made 64 bits with its sign (or zeros), cut to 32, or to a small
+	# type's bits, as storing it in a variable of that type would.
+	[Convert: Opnd given; ptr<PhiType> given_type: 0; ptr<PhiType> to: 0; : Opnd]
+		Opnd v: given;
+		ptr<PhiType> from: given_type;
+		if (Form.IsF: to)
+			if (Form.IsF: from) return v;
+			if (from.IsPointer) or (from.IsObject) or not (Form.Supported: from) call Form.Refuse: ('a ' (Types.Show: from) ' made a float');
+			bln big: from.kind is TypeKind.U64;
+			if (Ir.IsImm: v)
+				i64 known: (Ir.Imm: v);
+				if big return (Ir.Of: (Float: known as u64 as f64));
+				return (Ir.Of: (Float: known as f64));
+			;;
+			# (a small number is an int already; a u32 is made 64 bits with zeros first)
+			VReg src: (Ir.Reg: v);
+			if not (from.IsWide) and (from.IsUnsigned32)
+				VReg wide: (Put.Number: true);     # (all 64 bits: the f64 is of the u32's value)
+				call Put.Extend: wide src;
+				src is wide;
+			;;
+			VReg fd: (Put.Float);
+			call Put.ToFloat: fd src not big;
+			return (Ir.Of: fd);
+		;;
+		if (Form.IsF: from) call Form.Refuse: ('an f64 made a ' (Types.Show: to) ' without `as`');
+		bln from64: (Form.Is64: from);
+		if (Form.Is64: to)
+			if from64 or (Ir.IsImm: v) return v;
+			# (a number put in a pointer keeps its 32 bits as they are, as the generator's does; one made 64 bits
+			# keeps its sign. An i64 is all 64 bits; a pointer as wide as one)
+			VReg d;
+			if (to.IsWide)
+				d is (Put.Number: true);
+			;;
+			else
+				d is (Put.Address);
+			;;
+			call Put.Extend: d (Ir.Reg: v) (from.IsSigned) and not (to.IsPointer);
+			return (Ir.Of: d);
+		;;
+		if from64
+			if (Ir.IsImm: v) return (Ir.Const: (Fit: (Ir.Imm: v) to));
+			VReg low: (Put.Number);
+			call Put.Narrow: low (Ir.Reg: v) MemKind.D32;
+			v is (Ir.Of: low);
+			from is Types.u32_;
+		;;
+		if (Ir.IsImm: v) return (Ir.Const: (Fit: (Ir.Imm: v) to));
+		MemKind kind: (Form.KindOf: to);
+		MemKind its: (Form.KindOf: from);
+		if kind is MemKind.D32 or its is kind or (Fits: its kind) return v;
+		VReg n: (Put.Number);
+		call Put.Narrow: n (Ir.Reg: v) kind;
+	[end: (Ir.Of: n)]
+
+	# is every value of from already as kind keeps it (a u8 is a u16 as it is)?
+	[Fits: MemKind from; MemKind kind; : bln]
+		if from is MemKind.U8 return kind is MemKind.U16 or kind is MemKind.S16;
+	[end: from is MemKind.S8 and kind is MemKind.S16]
+
+	# a number as a value of type t would hold it
+	[Fit: i64 value: 0; ptr<PhiType> t: 0; : i64]
+		when (Form.KindOf: t)
+			is MemKind.U8
+				return value as u8;
+			;;
+			is MemKind.S8
+				return value as i8;
+			;;
+			is MemKind.U16
+				return value as u16;
+			;;
+			is MemKind.S16
+				return value as i16;
+			;;
+			is MemKind.D32
+				if (t.IsSigned) return value as int;
+				return value as u32;
+			;;
+			else
+			;;
+		;;
+	[end: value]
+
+	# An f64 written in the program: made once, where the method starts (so a loop doesn't make it each time round),
+	# and the same value for each place it's written.
+	[Float: f64 value: 0.0; : VReg]
+		f64 kept: value;
+		ptr<u64> bits: (addr kept) as ptr<u64>;
+	[end: (FloatBits: bits:0)]
+
+	[FloatBits: u64 bits: 0; : VReg]
+		while each c in Form.float_constants
+			if c.bits is bits return c.value;
+		;;
+		u64 kept: bits;
+		ptr<f64> its: (addr kept) as ptr<f64>;
+		FloatConstant one;
+		one.bits is bits;
+		one.value is (Put.Float);
+		Form.float_constants++ one;
+		ref FConstI made_: new FConstI;
+		made_.dst is one.value;
+		made_.value is its:0;
+		call Form.AtStart: Form.entry made_;
+	[end: one.value]
+
+	# v in a register: a number written into the instruction is put in one first
+	[InReg: Opnd v; bln wide: false; : VReg]
+		if not (Ir.IsImm: v) return (Ir.Reg: v);
+		VReg d: (Put.Number: wide);
+		call Put.Const: d (Ir.Imm: v);
+	[end: d]
+
+	# does a number fit 32 bits with its sign?
+	[Is32: i64 n: 0; : bln]
+	[end: n >= -2147483648 and n <= 2147483647]
+
+	# v as an operand an instruction can have: a 64-bit number only if it fits 32 bits with its sign
+	[Small: Opnd v; bln wide: false; : Opnd]
+		if not wide or not (Ir.IsImm: v) return v;
+		if (Is32: (Ir.Imm: v)) return v;
+	[end: (Ir.Of: (InReg: v true))]
+
+	# ---------------------------------------------------------------- what isn't taken, in words
+
+	# what a value is, when it isn't taken: its kind, and what it names or reaches
+	[Unknown: ref Expr e; : str]
+		when e
+			is AddrExpr a
+				return ('addr of ' (Unknown: a.operand));
+			;;
+			is NameExpr n
+				if n.symbol exists return ('a NameExpr (' (SymbolKind: n.symbol) ' \'' (Words.Text: n.name) '\')');
+			;;
+			is MemberExpr m
+				str what: '';
+				if m.filled_length
+					what is ', an atmost array\'s count';
+				;;
+				elif m.text_length
+					what is ', text\'s length';
+				;;
+				return ('a MemberExpr (.' (Words.Text: m.member) ' of ' (Types.Show: (Binder.TypeOf: m.target)) what ')');
+			;;
+			is IndexExpr ix
+				return ('an IndexExpr (' (Types.Show: (Binder.TypeOf: ix.target)) ':' (Types.Show: (Binder.TypeOf: ix.index)) ', of a ' (NodeKind: ix.target) ')');
+			;;
+			else
+			;;
+		;;
+	[end: ('a ' (NodeKind: e))]
+
+	[SymbolKind: ref Symbol s; : str]
+		when s
+			is VariableSymbol v
+				if v.is_local or v.is_parameter return ('Variable, the method\'s ' (Types.Show: v.type));
+				return ('Variable, a class\'s ' (Types.Show: v.type));
+			;;
+			is LengthSymbol l
+				if l.filled exists return 'Length, an atmost array\'s count';
+				if l.text exists return 'Length, text\'s length';
+				if l.text_of exists return 'Length, a str\'s length';
+				if l.open_ exists return 'Length, an array parameter\'s';
+				return 'Length';
+			;;
+			is ConstantSymbol c
+				return 'Constant';
+			;;
+			is FloatConstantSymbol f
+				return 'FloatConstant';
+			;;
+			is FieldPathSymbol f
+				return 'FieldPath';
+			;;
+			is SelfFieldSymbol f
+				return 'SelfField';
+			;;
+			else
+			;;
+		;;
+	[end: 'Path']
+
+	# an expression's kind, as the C#'s class for it is called
+	[NodeKind: ref Expr e; : ptr<u8>]
+		when e
+			is NumberExpr n
+				return 'NumberExpr';
+			;;
+			is DecimalExpr d
+				return 'DecimalExpr';
+			;;
+			is StringExpr s
+				return 'StringExpr';
+			;;
+			is BoolExpr b
+				return 'BoolExpr';
+			;;
+			is EmptyExpr x
+				return 'EmptyExpr';
+			;;
+			is NameExpr n
+				return 'NameExpr';
+			;;
+			is CallExpr c
+				return 'CallExpr';
+			;;
+			is IndexExpr i
+				return 'IndexExpr';
+			;;
+			is MemberExpr m
+				return 'MemberExpr';
+			;;
+			is AddrExpr a
+				return 'AddrExpr';
+			;;
+			is CastExpr c
+				return 'CastExpr';
+			;;
+			is PointerViewExpr p
+				return 'PointerViewExpr';
+			;;
+			is SizeofExpr s
+				return 'SizeofExpr';
+			;;
+			is NewExpr n
+				return 'NewExpr';
+			;;
+			is InExpr i
+				return 'InExpr';
+			;;
+			is AtomicExpr a
+				return 'AtomicExpr';
+			;;
+			is TextExpr t
+				return 'TextExpr';
+			;;
+			is ThrowsExpr t
+				return 'ThrowsExpr';
+			;;
+			is HasWhenExpr h
+				return 'HasWhenExpr';
+			;;
+			is HasExpr h
+				return 'HasExpr';
+			;;
+			is IsTypeExpr i
+				return 'IsTypeExpr';
+			;;
+			is UnaryExpr u
+				return 'UnaryExpr';
+			;;
+			is BinaryExpr b
+				return 'BinaryExpr';
+			;;
+			is InterfaceMethodExpr i
+				return 'InterfaceMethodExpr';
+			;;
+			is VecExpr v
+				return 'VecExpr';
+			;;
+			is CheckedNumberExpr c
+				return 'CheckedNumberExpr';
+			;;
+			else
+			;;
+		;;
+	[end: 'Expr']
+}

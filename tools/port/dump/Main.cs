@@ -54,7 +54,8 @@ string Tree(string path)
     {
         dump.o.Clear();
         new Bound(program, bag, whole!.Value, stage, dump.o);
-        dump.bound = stage is "all" or "bound";
+        if (stage.StartsWith("ir:") && !bag.HasErrors) return dump.o.ToString();
+        dump.bound = stage is "all" or "bound" || stage.StartsWith("ir:");
         if (!dump.bound || !bag.HasErrors) dump.Program(program);
     }
     dump.Said(bag);

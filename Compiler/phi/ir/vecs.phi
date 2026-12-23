@@ -1,0 +1,562 @@
+# vec<T> in the intermediate form (semantics/vecs.phi says what each use means), and log, which a method that
+# uses a vec needs as much as any (Compiler/Phi.Compiler/CodeGen/Ir/IrBuilder.Vec.cs).
+use words;
+use ir.ir;
+use ir.put;
+use ir.form;
+use ir.values;
+use ir.places;
+use ir.text;
+use syntax.tree;
+use semantics.binder;
+use semantics.callees;
+use semantics.convert;
+use semantics.folding;
+use semantics.types;
+use semantics.symbols;
+use user.strings;
+
+phi.FormVecs:Library
+{
+	const int BYTES: 16;                    # a vec's
+
+	# does e work on a vec: give one, compare two, or take a lane of one?
+	[Is: ref Expr e; : bln]
+		when e
+			is VecExpr made
+				return true;
+			;;
+			is BinaryExpr b
+				if (FormValues.IsComparison: b.op) and ((Binder.TypeOf: b.left).IsVec) return true;
+				return (b.head.type.IsVec);
+			;;
+			is UnaryExpr u
+				return (u.head.type.IsVec);
+			;;
+			is IndexExpr ix
+				return ((Binder.TypeOf: ix.target).IsVec);
+			;;
+			is CastExpr c
+				return (c.head.type.IsVec);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# e's value, for one of those
+	[Value: ref Expr e; : Opnd]
+		when e
+			is VecExpr made
+				return (Ir.Of: (Make: made));
+			;;
+			is BinaryExpr b
+				if (FormValues.IsComparison: b.op) and ((Binder.TypeOf: b.left).IsVec) return (Ir.Of: (Same: b));
+				return (Ir.Of: (Worked: b));
+			;;
+			is UnaryExpr u
+				VReg a: (Of: u.operand);
+				VOp op: VOp.NOT;
+				if u.op is UnaryOp.NEGATE
+					op is VOp.NEG;
+				;;
+				return (Ir.Of: (One: op a VReg.NONE (LaneOf: u.head.type)));
+			;;
+			is IndexExpr ix
+				ref VecGetI one: new VecGetI;
+				one.a is (Of: ix.target);
+				one.index is (LaneIndex: ix);
+				one.dst is (Form.New: ix.head.type);
+				one.lane is (LaneOf: (Binder.TypeOf: ix.target));
+				call Form.Emit: one;
+				return (Ir.Of: one.dst);
+			;;
+			is CastExpr c
+				VReg a: (Of: c.operand);
+				ptr<PhiType> from: (Binder.TypeOf: c.operand).lane;
+				ptr<PhiType> to: c.head.type.lane;
+				# whole numbers to whole numbers are the same bytes; floats and whole numbers each lane's value
+				bln was_float: (from.IsFloat);
+				bln is_float: (to.IsFloat);
+				if was_float is is_float return (Ir.Of: a);
+				ref VecI one: new VecI;
+				one.op is VOp.CONVERT;
+				one.dst is (Put.Vec);
+				one.a is a;
+				one.lane is from.kind;
+				one.to is to.kind;
+				call Form.Emit: one;
+				return (Ir.Of: one.dst);
+			;;
+			else
+			;;
+		;;
+	[end: Opnd.ZERO]
+
+	# a vec's lanes' kind
+	[LaneOf: ptr<PhiType> t: 0; : TypeKind]
+	[end: t.lane.kind]
+
+	# d = a op b in every lane (b none for one of one value)
+	[One: VOp op; VReg a; VReg b; TypeKind lane; : VReg]
+	[end: (OneBy: op a b Opnd.ZERO lane)]
+
+	[OneBy: VOp op; VReg a; VReg b; Opnd count; TypeKind lane; : VReg]
+		ref VecI one: new VecI;
+		one.op is op;
+		one.dst is (Put.Vec);
+		one.a is a;
+		one.b is b;
+		one.count is count;
+		one.lane is lane;
+		call Form.Emit: one;
+	[end: one.dst]
+
+	# a is b: every lane the same (as the binder says, only is and is not)
+	[Same: BinaryExpr cmp; : VReg]
+		ref VecReduceI one: new VecReduceI;
+		one.op is VReduce.SAME;
+		one.a is (Of: cmp.left);
+		one.b is (Of: cmp.right);
+		one.dst is (Put.Number);
+		one.lane is (LaneOf: (Binder.TypeOf: cmp.left));
+		call Form.Emit: one;
+		if cmp.op is BinaryOp.EQUAL return one.dst;
+		VReg differ: (Put.Number);
+		call Put.By: BinOp.XOR differ one.dst 1;
+	[end: differ]
+
+	[Worked: BinaryExpr b; : VReg]
+		TypeKind lane: (LaneOf: b.head.type);
+		VReg left: (Of: b.left);
+		if b.op is BinaryOp.SHIFT_LEFT or b.op is BinaryOp.SHIFT_RIGHT
+			Opnd count: (FormValues.Small: (FormValues.Into: b.right Types.int_) false);
+			VOp shift: VOp.SHR;
+			if b.op is BinaryOp.SHIFT_LEFT
+				shift is VOp.SHL;
+			;;
+			return (OneBy: shift left VReg.NONE count lane);
+		;;
+		VReg right: (Of: b.right);
+	[end: (One: (OpOf: b.op) left right lane)]
+
+	# the lanes' operation for one of a program's
+	[OpOf: BinaryOp op; : VOp]
+		when op
+			is BinaryOp.ADD
+				return VOp.ADD;
+			;;
+			is BinaryOp.SUBTRACT
+				return VOp.SUB;
+			;;
+			is BinaryOp.MULTIPLY
+				return VOp.MUL;
+			;;
+			is BinaryOp.DIVIDE
+				return VOp.DIV;
+			;;
+			is BinaryOp.BIT_AND
+				return VOp.AND;
+			;;
+			is BinaryOp.BIT_OR
+				return VOp.OR;
+			;;
+			is BinaryOp.BIT_XOR
+				return VOp.XOR;
+			;;
+			else
+			;;
+		;;
+		throw 'an operator that isn\'t for a vec';
+	[end: VOp.ADD]
+
+	# a vec's value, in a value of its own
+	[Of: ref Expr e; : VReg]
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if not (t.IsVec) call Form.Refuse: ('a ' (Types.Show: t) ' where a vec goes');
+	[end: (Ir.Reg: (FormValues.Value: e))]
+
+	# a vec of zeros
+	[Zero: : VReg]
+		call Form.fn.NeedScratch;
+		ref VecMakeI one: new VecMakeI;
+		one.dst is (Put.Vec);
+		one.lane is TypeKind.U8;
+		call Form.Emit: one;
+	[end: one.dst]
+
+	# e in every lane (of lanes of this type)
+	[Every: ref Expr e; ptr<PhiType> lane: 0; : VReg]
+		ptr<ExprHead> head: (e.Head);
+		new VecExpr made;
+		made.head.type is (Types.VecOf: lane);
+		made.head.start is head.start;
+		made.head.stop is head.stop;
+		made.lanes.list++ e;
+	[end: (Make: made)]
+
+	# A vec from its lanes: zeros, one value in every lane, or one for each; when every lane is a number written
+	# in, its 16 bytes are made when the program is built.
+	[Make: VecExpr made; : VReg]
+		call Form.fn.NeedScratch;
+		ptr<PhiType> lane: made.head.type.lane;
+		int size: (lane.ElementSize);
+		int given: made.lanes.list.len;
+		ref VecMakeI one: new VecMakeI;
+		one.dst is (Put.Vec);
+		one.lane is lane.kind;
+		bln known: given > 0;
+		u64 bits[];
+		while int k: 0; known and k < given; k++;
+			u64 its: 0;
+			if (Known: made.lanes.list:k lane addr its)
+				bits++ its;
+			;;
+			else
+				known is false;
+			;;
+		;;
+		if known
+			one.has_bytes is true;
+			while int k: 0; k < BYTES / size; k++;
+				int from: k;
+				if given is 1
+					from is 0;
+				;;
+				u64 its: bits:from;
+				while int j: 0; j < size; j++;
+					one.bytes:(k * size + j) is (its & 255) as u8;
+					its is its >> 8;
+				;;
+			;;
+			call Form.Emit: one;
+			return one.dst;
+		;;
+		ptr<PhiType> as_: lane;
+		if (Form.IsF: lane)
+			as_ is Types.f64_;
+		;;
+		while each l in made.lanes.list
+			ref Expr e: l;
+			one.lanes++ (FormValues.Into: e as_);
+		;;
+		call Form.Emit: one;
+	[end: one.dst]
+
+	# a lane's bits, when it's a number written in (or a constant)
+	[Known: ref Expr e; ptr<PhiType> lane: 0; ptr<u64> bits: 0; : bln]
+		if (lane.IsFloat)
+			f64 value: 0.0;
+			if not (KnownFloat: e addr value) return false;
+			if lane.kind is TypeKind.F32
+				f32 single: value;
+				ptr<u32> its: (addr single) as ptr<u32>;
+				bits:0 is its:0;
+				return true;
+			;;
+			ptr<u64> its: (addr value) as ptr<u64>;
+			bits:0 is its:0;
+			return true;
+		;;
+		i64 n: 0;
+		if not (Folding.Evaluate: e addr n) return false;
+		bits:0 is n as u64;
+	[end: true]
+
+	[KnownFloat: ref Expr e; ptr<f64> value: 0; : bln]
+		when e
+			is DecimalExpr d
+				ptr<u64> bits: value as ptr<u64>;
+				bits:0 is d.bits;
+				return true;
+			;;
+			is NameExpr n
+				if n.symbol exists
+					if n.symbol is FloatConstantSymbol k
+						value:0 is k.value;
+						return true;
+					;;
+				;;
+			;;
+			is UnaryExpr u
+				if u.op is UnaryOp.NEGATE
+					if not (KnownFloat: u.operand value) return false;
+					value:0 is -(value:0);
+					return true;
+				;;
+			;;
+			else
+			;;
+		;;
+		if ((Binder.TypeOf: e).IsFloat) return false;
+		i64 n: 0;
+		if not (Folding.Evaluate: e addr n) return false;
+		value:0 is n as f64;
+	[end: true]
+
+	# v:i's index: checked against the lanes (as an array's is), made 64 bits
+	[LaneIndex: IndexExpr e; : Opnd]
+		call Form.fn.NeedScratch;
+	[end: (FormPlaces.Limited: e (FormPlaces.IndexValue: e) true)]
+
+	# v:i is x: the lane given a value (in a method's own vec, or a class's)
+	[SetLane: IndexExpr lane; ref Expr value;]
+		ref VariableSymbol v;
+		if not (Form.IsVariable: lane.target v) call Form.Refuse: 'a lane of a vec that isn\'t a variable';
+		ptr<PhiType> lt: (Binder.TypeOf: lane.target).lane;
+		# (the value first, then where it goes, as an element's)
+		ptr<PhiType> as_: lt;
+		if (Form.IsF: lt)
+			as_ is Types.f64_;
+		;;
+		Opnd x: (FormValues.Into: value as_);
+		Opnd index: (LaneIndex: lane);
+		ref VecSetI one: new VecSetI;
+		one.index is index;
+		one.value is x;
+		one.lane is lt.kind;
+		if (Form.Ours: v)
+			one.dst is (Form.Variable: v);
+			one.a is one.dst;
+			call Form.Emit: one;
+			return;
+		;;
+		if not (Form.Global: v) call Form.Refuse: ('a lane of \'' (Words.Text: v.name) '\'');
+		one.a is (Put.Vec);
+		call Put.Load: one.a v.label MemKind.V128;
+		one.dst is (Put.Vec);
+		call Form.Emit: one;
+		call Put.Store: v.label (Ir.Of: one.dst) MemKind.V128;
+	[end]
+
+	# (a.Min: b), (v.Sum), (mask.Pick: x y): a vec's own methods
+	[Call: CallExpr call_; VecMethod vm; : VReg]
+		call Form.fn.NeedScratch;
+		TypeKind lane: (LaneOf: vm.vec_);
+		ptr<u8> name: (Words.Text: vm.name);
+		VReg a: (Of: call_.arguments.list:0);
+		int reduce: (ReduceOf: name);
+		if reduce >= 0
+			ref VecReduceI one: new VecReduceI;
+			one.dst is (Form.New: vm.result);
+			one.op is reduce as VReduce;
+			one.a is a;
+			one.lane is lane;
+			call Form.Emit: one;
+			return one.dst;
+		;;
+		ref VecI made_: new VecI;
+		made_.a is a;
+		if (Strings.Same: name 'Pick')
+			made_.op is VOp.PICK;
+			made_.b is (Of: call_.arguments.list:1);
+			made_.c is (Of: call_.arguments.list:2);
+			made_.dst is (Put.Vec);
+			made_.lane is (LaneOf: vm.result);
+			call Form.Emit: made_;
+			return made_.dst;
+		;;
+		if call_.arguments.list.len > 1
+			made_.b is (Of: call_.arguments.list:1);
+		;;
+		made_.op is (MethodOp: name);
+		made_.dst is (Put.Vec);
+		made_.lane is lane;
+		made_.to is lane;
+		if (vm.result.IsVec)
+			made_.to is (LaneOf: vm.result);
+		;;
+		call Form.Emit: made_;
+	[end: made_.dst]
+
+	# which way of making one number of a vec's lanes a method is, or -1
+	[ReduceOf: ptr<u8> name: 0; : int]
+		when name
+			is 'Sum'
+				return VReduce.SUM as int;
+			;;
+			is 'Smallest'
+				return VReduce.SMALLEST as int;
+			;;
+			is 'Largest'
+				return VReduce.LARGEST as int;
+			;;
+			is 'Any'
+				return VReduce.ANY as int;
+			;;
+			is 'All'
+				return VReduce.ALL as int;
+			;;
+			else
+			;;
+		;;
+	[end: -1]
+
+	[MethodOp: ptr<u8> name: 0; : VOp]
+		when name
+			is 'Min'
+				return VOp.MIN;
+			;;
+			is 'Max'
+				return VOp.MAX;
+			;;
+			is 'Abs'
+				return VOp.ABS;
+			;;
+			is 'Sqrt'
+				return VOp.SQRT;
+			;;
+			is 'AddSat'
+				return VOp.ADD_SAT;
+			;;
+			is 'SubSat'
+				return VOp.SUB_SAT;
+			;;
+			is 'Average'
+				return VOp.AVERAGE;
+			;;
+			is 'Less'
+				return VOp.LESS;
+			;;
+			is 'Equal'
+				return VOp.EQUAL;
+			;;
+			is 'Greater'
+				return VOp.GREATER;
+			;;
+			is 'Widen'
+				return VOp.WIDEN;
+			;;
+			is 'WidenHigh'
+				return VOp.WIDEN_HIGH;
+			;;
+			is 'Narrow'
+				return VOp.NARROW;
+			;;
+			else
+			;;
+		;;
+		throw 'a vec\'s ' name;
+	[end: VOp.ADD]
+
+	# ---------------------------------------------------------------- log
+
+	# log a b c; (and debug): as the generator's EmitLog, a whole log at a time across the program's threads, each
+	# value written out as text, a vec's lanes with a space between.
+	[Log: LogStmt log_;]
+		bln serial: log_.serial_only;
+		call Form.Mark: log_.head.start;
+		call Put.Routine: 'phi_log_take';
+		while each v in log_.values.list
+			ref Expr value: v;
+			call Print: value serial;
+		;;
+		# (a whole log reaches the screen at once, even with other programs running)
+		if not serial
+			call Put.Routine: 'phi_flush';
+		;;
+		call Put.Routine: 'phi_log_give';
+	[end]
+
+	[PrintLiteral: Word text: Word.NONE; bln serial: false;]
+		ref PrintI one: new PrintI;
+		one.kind is PrintKind.TEXT;
+		one.has_literal is true;
+		one.literal is text;
+		one.serial is serial;
+		call Form.Emit: one;
+	[end]
+
+	[PrintText: VReg text; bln serial: false;]
+		ref PrintI one: new PrintI;
+		one.kind is PrintKind.TEXT;
+		one.value is (Ir.Of: text);
+		one.serial is serial;
+		call Form.Emit: one;
+	[end]
+
+	[Print: ref Expr value; bln serial: false;]
+		ptr<PhiType> t: (Form.Real: value);
+		bln text: (Form.IsText: t);
+		if value is StringExpr s
+			if (t.IsString)
+				call PrintLiteral: s.value serial;
+				return;
+			;;
+		;;
+		if text and (FormText.CanText: value)
+			call PrintText: (FormText.Address: value) serial;
+			return;
+		;;
+		if value is NameExpr n
+			if n.symbol exists
+				if n.symbol is VariableSymbol v
+					if (Form.IsText: v.type) and not v.grows and not v.text_ref and not v.is_local and not v.is_parameter and (Form.SimpleLabel: v.label)
+						ref PrintI one: new PrintI;
+						one.kind is PrintKind.TEXT;
+						one.label is v.label;
+						one.serial is serial;
+						call Form.Emit: one;
+						return;
+					;;
+				;;
+				if n.symbol is FieldPathSymbol in_place
+					# (err.message: text kept in a struct in the frame)
+					if (in_place.type.IsInlineText) and (FormPlaces.InFrame: in_place.root)
+						call PrintText: (Put.AddressOf: (Form.FramePlace: in_place.root in_place.offset)) serial;
+						return;
+					;;
+				;;
+			;;
+		;;
+		if not (Form.Supported: t) or (t.IsObject) call Form.Refuse: ('a log of ' (Form.A: t));
+		if (t.IsVec)
+			call Form.fn.NeedScratch;
+			VReg v: (Of: value);
+			ptr<PhiType> lane: t.lane;
+			while int k: 0; k < (t.Lanes); k++;
+				if k > 0
+					call PrintLiteral: (Words.Of: ' ') serial;
+				;;
+				ref VecGetI one: new VecGetI;
+				one.dst is (Form.New: lane);
+				one.a is v;
+				one.index is (Ir.Const: k);
+				one.lane is lane.kind;
+				call Form.Emit: one;
+				call PrintNumber: (Ir.Of: one.dst) lane serial;
+			;;
+			return;
+		;;
+		if (t.IsTextPointer)
+			call PrintText: (FormValues.InReg: (FormValues.Value: value) (Form.Addr)) serial;
+			return;
+		;;
+		if (t.IsPointer) call Form.Refuse: 'a log of a pointer that isn\'t text';
+		call PrintNumber: (FormValues.Value: value) t serial;
+	[end]
+
+	[PrintNumber: Opnd v; ptr<PhiType> t: 0; bln serial: false;]
+		call Form.fn.NeedScratch;
+		ref PrintI one: new PrintI;
+		one.kind is PrintKind.INT;
+		if (t.IsChar)
+			one.kind is PrintKind.CHAR;
+		;;
+		elif (Form.IsF: t)
+			one.kind is PrintKind.FLOAT;
+		;;
+		elif (t.IsWide)
+			one.kind is PrintKind.INT64;
+			if t.kind is TypeKind.U64
+				one.kind is PrintKind.UINT64;
+			;;
+		;;
+		elif (t.IsUnsigned32)
+			one.kind is PrintKind.UINT;
+		;;
+		one.value is v;
+		one.serial is serial;
+		call Form.Emit: one;
+	[end]
+}

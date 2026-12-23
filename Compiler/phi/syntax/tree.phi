@@ -23,6 +23,7 @@ struct.ExprHead
 	ptr<PhiType> type;          # what the binder found it is; 0 until then (Binder.TypeOf reads that as an error's)
 	bln said_store_first;       # a call's new object, used without a place of its own, which has been said
 	bln guarded;                # in a locked block (Checks finds out)
+	bln written;                # a statement writes it, or its address is taken (ir/lengths.phi)
 }
 
 interface.Stmt
@@ -1040,6 +1041,10 @@ struct.TextExpr has Expr
 	ExprHead head;
 	Exprs parts;
 
+	int built;                  # the method of those built (Form.built) that these are of: the slot it's built in,
+	Word slot;                  # and where its length is kept (none without a heap)
+	Word length_home;
+
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
 }
@@ -1181,6 +1186,7 @@ struct.StringBuildStmt has Stmt
 	# that is stored, so each is read as it was. (When the binder can tell that one is, parts is already
 	# that one text: a TextExpr.)
 	Exprs aside_when;
+	ref TextExpr aside;         # all of its values as one text, for when they're the same element (made by FormText)
 
 	[Head: : ptr<StmtHead>]
 	[end: addr head]
