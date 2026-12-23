@@ -271,6 +271,7 @@ programs made at random that bind, `--broken 8000 --seed 5` for broken files, `-
   variables were taken for code;
 - a kept disk (`--keep-disk`) with a folder that's inside itself, as a kernel under development can leave one, ended `phi`
   with a stack overflow;
+- every program on a kept FAT32 disk was written again at each build, and said to be, whether it had changed or not;
 - `phi load` of a kernel's own program (`server.rootfs/world.phi`) put what it built inside the kernel's folder, and the kernel
   couldn't be built any more;
 - `phi fuzz` took a program that prints what it must and then ends badly as right; `phi serve --https` didn't work on a Mac.

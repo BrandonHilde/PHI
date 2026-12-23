@@ -543,7 +543,7 @@ namespace Phi.Cli
                 }
                 else if (item.IsProgram)
                 {
-                    if (entry != null && ReadChain(state.Partition, l, state.Fat, EntryCluster(entry, 0, l), item.Data.Length + 1)
+                    if (entry != null && ReadChain(state.Partition, l, state.Fat, EntryCluster(entry, 0, l), item.Data.Length)
                                              .AsSpan().SequenceEqual(item.Data)
                                      && BitConverter.ToUInt32(entry, 28) == item.Data.Length)
                         continue;
