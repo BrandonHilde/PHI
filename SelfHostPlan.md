@@ -191,8 +191,8 @@ broken files, `--time`). `tools/port/gen.py` makes both sides' dumpers from one 
 
 **Mistakes in the C# that the port has found**, all of them in 1.2.1 as well, each fixed on this branch with a test:
 
-- a program with a mistake in it could end `phi` with a .NET exception: a use of a struct that takes types and has an
-  error of syntax, and `ask who.name;` with `who` a `ref`;
+- `phi` ended with a .NET exception at a use of a struct that takes types and has an error of syntax, at `ask who.name;`
+  with `who` a `ref`, and at a constant that divides the least `int` by -1;
 - `while each x in r.list` with `r` a `ref`, and one over what a method declared later gives, were refused;
 - a `while each` or a name with a `ref` in it could take the wrong one of two variables of one name;
 - a `ref` given to a `ptr` parameter pointed at the `ref` itself, with only a warning;
@@ -204,6 +204,9 @@ At each gate, time and memory are no more than the C#'s on the same work (today:
 **Then the release:** `phiasm` and the PHI `phi` in every `.zip`, used for all real work (PHI OS, the libraries, PHI Media)
 before it's called 1.5. The C# is tagged, stays in the repository, and is compared with until 1.6. **It's released when**
 the four promises pass on three real computers, one of each system, that have had nothing installed.
+
+**Left as it is, for 1.6:** the least `i64` divided by -1 is itself when it's worked out while building, and stops the
+program when it runs.
 
 ## Building itself
 

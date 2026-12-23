@@ -16,6 +16,17 @@ namespace Phi.Compiler.Tests
             Assert.Contains(result.Diagnostics, d => d.Message.Contains(message));
         }
 
+        [Theory]
+        [InlineData("/")]
+        [InlineData("%")]
+        public void TheLeastIntDividedByMinusOneIsLeftForWhenItRuns(string op)
+        {
+            // (worked out while building, it ended phi with a .NET overflow; the code stops there, as at a division by 0)
+            string text = $"phi.T:Program\n{{\n\tint x: (0 - 2147483647 - 1) {op} (0 - 1);\n\tlog x;\n}}\n";
+            CompileResult result = PhiCompiler.Compile(new SourceFile(Path.GetFullPath("least.phi"), text), host: Host.Linux64);
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        }
+
         [Fact]
         public void ParsesTheMainStatementForms()
         {

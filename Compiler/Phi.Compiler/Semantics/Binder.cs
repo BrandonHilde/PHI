@@ -8554,8 +8554,9 @@ namespace Phi.Compiler.Semantics
                         BinaryOp.Add => Wrap((long)x + y),
                         BinaryOp.Subtract => Wrap((long)x - y),
                         BinaryOp.Multiply => Wrap((long)x * y),
-                        BinaryOp.Divide => y == 0 ? null : unsigned ? Wrap(ux / uy) : Wrap(x / y),
-                        BinaryOp.Modulo => y == 0 ? null : unsigned ? Wrap(ux % uy) : Wrap(x % y),
+                        // (the least int by -1 has no answer in an int: the code stops there, as at a division by 0)
+                        BinaryOp.Divide => y == 0 || !unsigned && x == int.MinValue && y == -1 ? null : unsigned ? Wrap(ux / uy) : Wrap(x / y),
+                        BinaryOp.Modulo => y == 0 || !unsigned && x == int.MinValue && y == -1 ? null : unsigned ? Wrap(ux % uy) : Wrap(x % y),
                         BinaryOp.Power => Power(x, y),
                         BinaryOp.BitAnd => x & y,
                         BinaryOp.BitOr => x | y,
