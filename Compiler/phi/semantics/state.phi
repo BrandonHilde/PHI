@@ -275,6 +275,7 @@ phi.Binder:Library
 	ref Scope scopes[];         # each class's that has a unit, in order
 
 	new MethodTable methods;
+	bln declaring;                  # every class's names are being declared: some may still be to come
 	new MethodTable to_come;        # while the classes are being declared: the methods still to be
 
 	# The structs and enums, in order, and each name's place in its list and 1; a struct's other names

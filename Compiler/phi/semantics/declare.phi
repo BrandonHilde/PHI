@@ -347,6 +347,7 @@ phi.Declaring:Library
 				call Binder.to_come.Add: one;
 			;;
 		;;
+		Binder.declaring is true;
 		while int i: 0; i < Binder.scopes.len; i++;
 			ref Scope scope: Binder.scopes:i;
 			call Body: scope;
@@ -356,6 +357,7 @@ phi.Declaring:Library
 				call MethodOf: scope m;
 			;;
 		;;
+		Binder.declaring is false;
 		call Binder.to_come.Clear;
 		call Labels;
 	[end: true]

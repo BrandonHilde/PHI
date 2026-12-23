@@ -6,6 +6,7 @@ use semantics.types;
 use semantics.symbols;
 use semantics.state;
 use semantics.builtins;
+use semantics.declare;
 
 # The fields on the way to one that's in an object: at each, the address there is read (a hop).
 struct.Hops
@@ -158,7 +159,16 @@ phi.Lookup:Library
 
 		# ClassName.name
 		while each s in Binder.scopes
-			if s.class_.name is before and s.unit is scope.unit return (s.names.Get: after found);
+			if s.class_.name is not before or s.unit is not scope.unit continue;
+			# (while the classes are being declared, one that's still to come is declared here, when it's asked for:
+			# while each n in Later.list, whichever class comes first)
+			if Binder.declaring and not s.class_.body_declared
+				ref SourceFile was: Binder.file;
+				ref Scope later: s;
+				call Declaring.Body: later;
+				Binder.file is was;
+			;;
+			return (s.names.Get: after found);
 		;;
 	[end: false]
 

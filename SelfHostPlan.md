@@ -188,8 +188,9 @@ that use one (14 of the 936, 149 of the other projects') aren't compared yet. Un
 `phi`.
 
 `python3 tools/port/compare.py` compares the two (`--as macos,phios` for whole programs, `--bound all` for what
-the binder makes of them, `--broken 8000 --seed 5` for broken files, `--bent` for programs with something in them changed,
-`--time`). `tools/port/gen.py` makes both sides' dumpers from one table of the nodes' fields.
+the binder makes of them, `--bound ir:built` for each method's intermediate form (`ir:` and a step over it), `--code 300` for
+programs made at random that bind, `--broken 8000 --seed 5` for broken files, `--bent` for programs with something in them changed,
+`--time`). `tools/port/gen.py` makes both sides' dumpers from one table of the nodes' fields, `genir.py` those of the form.
 
 **Mistakes in the C# that the port has found**, all of them in 1.2.1 as well, each fixed on this branch with a test:
 
@@ -206,7 +207,8 @@ the binder makes of them, `--broken 8000 --seed 5` for broken files, `--bent` fo
 - an error in a struct, after a field whose struct is another file's, named that other file;
 - `phi check` of a program that its own module uses back said there were no errors, whatever was wrong in the module;
 - `if walk.inner.held is Square s` through more than one `ref`, and `to is walk.child` with `child` a `ref`, were refused;
-- `while each n in shelves:i.nodes`, with `shelves` an array of `ref`s and `nodes` too, was refused.
+- `while each n in shelves:i.nodes`, with `shelves` an array of `ref`s and `nodes` too, was refused;
+- `while each n in Later.list`, with `Later` a class declared after it (or in a module that uses this one back), was refused.
 
 At each gate, time and memory are no more than the C#'s on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and
 260 MB to read and check PHI Media, on the M1 Mac; both to be measured again at the freeze).

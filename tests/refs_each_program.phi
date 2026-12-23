@@ -89,6 +89,10 @@ phi.RefEach:Program
 	call Which: shelf;
 	ref Node top: root as ref;
 	call Which: top;
+	# (until 1.5: unknown name 'After.shelves')
+	Sooner.numbers++ 1 2;
+	After.shelves++ shelf;
+	log (Sooner.Later) ' ' (After.Sooner) '\n';
 	exit 0;
 
 	[Marks: ref Shelf s;]
@@ -151,6 +155,31 @@ struct.Pot
 phi.Kept:Library
 {
 	ref Pot pot;
+}
+
+# an array of a class declared after the method that goes through it, whose own method goes through this one's
+phi.Sooner:Library
+{
+	int numbers[];
+
+	[Later: : int]
+		int sum: 0;
+		while each s in After.shelves
+			sum++ s.nodes.len;
+		;;
+	[end: sum]
+}
+
+phi.After:Library
+{
+	ref Shelf shelves[];
+
+	[Sooner: : int]
+		int sum: 0;
+		while each n in Sooner.numbers
+			sum++ n;
+		;;
+	[end: sum]
 }
 
 phi.Library:Library

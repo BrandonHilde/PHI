@@ -464,12 +464,14 @@ namespace Phi.Compiler.Semantics
             foreach (var (cls, scope) in classScopes)
                 foreach (MethodDecl m in cls.Methods)
                     if (!m.Name.Contains('.')) methodsToCome.TryAdd((scope.Unit, $"{cls.Name}.{m.Name}"), (scope, m));
+            declaring = true;
             foreach (var (cls, scope) in classScopes)
             {
                 DeclareBody(scope);
                 foreach (MethodDecl m in cls.Methods)
                     if (m.Symbol == null) DeclareMethodOf(scope, m);   // (or it was needed already)
             }
+            declaring = false;
             methodsToCome.Clear();
 
             AssignVariableLabels();
@@ -1265,6 +1267,9 @@ namespace Phi.Compiler.Semantics
                 MethodNamed(of, full, out _);
             return methodsByFullName.Where(p => p.Key.Item1 == unit && p.Key.Item2.EndsWith("." + name)).ToList();
         }
+
+        /// <summary>Every class's names are being declared: some may still be to come.</summary>
+        bool declaring;
 
         /// <summary>Declares a class's own variables, once.</summary>
         void DeclareBody(Scope scope)
@@ -3751,6 +3756,14 @@ namespace Phi.Compiler.Semantics
             if (dot > 0)
             {
                 ClassDecl? cls = classScopes.Keys.FirstOrDefault(c => c.Name == name[..dot] && classScopes[c].Unit == scope.Unit);
+                // (while the classes are being declared, one that's still to come is declared here, when
+                // it's asked for: while each n in Later.list, whichever class comes first)
+                if (cls != null && declaring && !bodiesDeclared.Contains(cls))
+                {
+                    SourceFile was = file;
+                    DeclareBody(classScopes[cls]);
+                    file = was;
+                }
                 if (cls != null && classScopes[cls].Names.TryGetValue(name[(dot + 1)..], out Symbol? qualified))
                     return qualified;
             }
