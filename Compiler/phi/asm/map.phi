@@ -78,7 +78,7 @@ phi.AsmMap:Library
 			;;
 		;;
 		if any
-			call Say: '\n';
+			call Say: '\n\n';
 		;;
 		while int o: 0; o < AsmFlat.order.len; o++;
 			call Labels: AsmFlat.order:o;
@@ -102,7 +102,6 @@ phi.AsmMap:Library
 			;;
 			if not any
 				any is true;
-				call Say: '\n';
 				call Heading: '---- Section ' n.name n.len;
 				call Say: 'Real              Virtual           Name\n';
 			;;
@@ -110,6 +109,9 @@ phi.AsmMap:Library
 			call Hex: n.address + AsmValues.c 1 18;
 			call Say: '  ';
 			call Name: y.name y.len;
+			call Say: '\n';
+		;;
+		if any
 			call Say: '\n';
 		;;
 	[end]

@@ -1,0 +1,921 @@
+# Writes the .pdb of a --debug build of a Windows program, which is how a debugger there knows PHI's lines, methods and
+# variables. PHI has no linker, so nothing else would write one (Compiler/Phi.Cli/Pdb.cs).
+#
+# A .pdb is a small file system (MSF): numbered streams, each in blocks anywhere in the file. A program needs these: 1 says
+# which build it goes with; 2 has the types; 3 lists the modules and sections; /names has the source files' names; the
+# module's stream has its procedures, their variables and which code each line became (CodeView records). PHI's whole program
+# is one module, of two sections, code and variables.
+use command.pdb_types;
+use command.say;
+use program;
+use source;
+use words;
+use crypto.md5;
+use data.buffer;
+use memory.mem;
+use user.files;
+use user.paths;
+use user.strings;
+use x86.debug;
+
+struct.PdbStream
+{
+	Buffer data;
+}
+
+# a record a debugger looks up by its name, without knowing which module to look in
+struct.PdbName
+{
+	Word name;
+	u32 at_;                        # where it is in the records
+	u32 offset;                     # (a public's) in the code
+}
+
+struct.PdbNames
+{
+	PdbName list[];
+}
+
+struct.PdbPatch
+{
+	int at_;
+	u32 value;
+}
+
+struct.PdbNumbers
+{
+	int list[];
+}
+
+phi.Pdb:Library
+{
+	const int BLOCK: 4096;
+	const int BUCKETS: 4096;
+	const u32 WINDOWS: 0x400000;    # where a Windows program is in memory
+	const u32 FLAGS: 0xE0000060;    # a section's: code and data, run, read, write
+
+	bln bits64;
+	str folder: '';                 # what's built goes here
+	new ByWord places;              # each label's place in addresses, and 1
+	u32 addresses[];
+	u32 code_start;
+	u32 data_start;
+	new Buffer records;             # the names' records
+	new PdbNames globals;
+	new PdbNames publics;
+	new Buffer file_text;           # the source files' names (/names),
+	Word file_names[];              # each,
+	u32 file_places[];              # and where it is in them
+	new Buffer file_table;          # the module's source files:
+	Word files[];                   # their names,
+	ref SourceFile known_files[];   # which each is, and where it is in the table
+	u32 known_entries[];
+	new Buffer symbols;             # the module's procedures and variables,
+	new Buffer lines;               # and its lines
+	PdbPatch patches[];
+	int symbol_bytes;
+	int line_bytes;
+
+	# ---------------------------------------------------------------- numbers
+
+	[U16: Buffer b; int n: 0;]
+		call b.AddByte: n as u8;
+		call b.AddByte: (n >> 8) as u8;
+	[end]
+
+	[U32: Buffer b; u32 n: 0;]
+		call U16: b (n & 0xFFFF) as int;
+		call U16: b (n >> 16) as int;
+	[end]
+
+	[Text: Buffer b; ptr<u8> text: '';]
+		call b.Add: text;
+		call b.AddByte: 0;
+	[end]
+
+	[Align: Buffer b; int to: 4;]
+		while b.bytes.len % to is not 0
+			call b.AddByte: 0;
+		;;
+	[end]
+
+	# the hash a .pdb uses for names
+	[Hash: ptr<u8> text: ''; : u32]
+		int size: (Strings.Length: text);
+		u32 result: 0;
+		int i: 0;
+		while i + 4 <= size
+			result is result ^ (text:i as u32 | text:(i + 1) as u32 << 8 | text:(i + 2) as u32 << 16 | text:(i + 3) as u32 << 24);
+			i is i + 4;
+		;;
+		if size - i >= 2
+			result is result ^ (text:i as u32 | text:(i + 1) as u32 << 8);
+			i is i + 2;
+		;;
+		if size - i is 1
+			result is result ^ text:i;
+		;;
+		result is result | 0x20202020;
+		result is result ^ (result >> 11);
+	[end: result ^ (result >> 16)]
+
+	# ---------------------------------------------------------------- all of it
+
+	# The .pdb of a program just built, whose bytes are given the record of which .pdb is theirs. work is the folder with the
+	# assembler's map, which has the address of every label.
+	[Write: ptr<u8> out_: ''; ptr<u8> name: ''; Host host; ptr<u8> work: ''; ptr<u8> bytes: 0; int size: 0;]
+		bits64 is (Hosts.Is64: host);
+		folder is out_;
+		call ReadMap: (Paths.Join: work 'program.map');
+		str path: (Paths.Full: (Paths.Join: out_ (name '.pdb')));
+		code_start is (At: 'phi_pe_code');
+		data_start is (At: 'phi_pe_data');
+		u32 finish: (At: 'phi_image_end');
+		u32 starts[2];
+		u32 sizes[2];
+		starts:0 is code_start;
+		sizes:0 is data_start - code_start;
+		starts:1 is data_start;
+		sizes:1 is finish - data_start;
+
+		call PdbTypes.Start: bits64;
+		call records.Clear;
+		globals.list.len is 0;
+		publics.list.len is 0;
+		call file_text.Clear;
+		call file_text.AddByte: 0;                      # (place 0 is no name)
+		file_names.len is 0;
+		file_places.len is 0;
+		call file_table.Clear;
+		files.len is 0;
+		known_files.len is 0;
+		known_entries.len is 0;
+		new Buffer module_;
+		call Module: module_;
+
+		# this build, and its .pdb, are told apart by a number made from the program and what its .pdb says of it: a comment moves
+		# its lines, while its code stays the same, and a debugger keeps the .pdbs it has seen by this number
+		new Buffer both;
+		call both.AddBytes: bytes size;
+		call both.AddAll: module_.bytes;
+		u8 guid[16];
+		call Md5.Hash: (both.Text) both.bytes.len as u32 addr guid;
+		call Record: (bytes + ((At: 'phi_debug_record') - WINDOWS) as int) addr guid path;
+
+		ref PdbStream streams[];
+		while int i: 0; i < 13; i++;
+			ref PdbStream one: new PdbStream;
+			streams++ one;
+		;;
+		# (0, the old directory, isn't used)
+		call PdbTypes.Stream: streams:4.data 0x1000 -1 0 0 false;           # type ids, of which there are none
+		call Names: streams:5.data;
+		streams:6.data.bytes is module_.bytes;
+		call Sections: streams:7.data starts sizes;
+		streams:8.data.bytes is records.bytes;
+		call HashTable: globals streams:9.data;
+		call Publics: streams:10.data;
+		int offsets: (PdbTypes.Hashes: streams:11.data);
+		call PdbTypes.Stream: streams:2.data (PdbTypes.next_index) 11 (PdbTypes.hashes.len * 4) offsets true;
+		call Info: streams:1.data addr guid 5;
+		call Modules: streams:3.data host name sizes;
+		streams.len is 12;
+
+		new Buffer whole;
+		call Msf: streams whole;
+		if call Files.Write: path whole throws err
+			call Say.Fail: ('can\'t write ' path ': ' err.text);
+		;;
+	[end]
+
+	# the addresses of the labels, from the assembler's map: lines of two addresses and a name
+	[ReadMap: ptr<u8> path: '';]
+		call places.Clear;
+		addresses.len is 0;
+		new Buffer text;
+		if not (Files.Read: path text) call Say.Fail: ('can\'t read ' path);
+		ptr<u8> t: (text.Text);
+		int k: 0;
+		while t:k is not 0
+			int starts[4];
+			int stops[4];
+			int words: 0;
+			while t:k is not 0 and t:k is not '\n'
+				if t:k is ' ' or t:k is '\r'
+					k++;
+					continue;
+				;;
+				int start: k;
+				while t:k is not 0 and t:k is not '\n' and t:k is not ' ' and t:k is not '\r'
+					k++;
+				;;
+				if words < 4
+					starts:words is start;
+					stops:words is k;
+				;;
+				words++;
+			;;
+			if t:k is '\n'
+				k++;
+			;;
+			if words is not 3 continue;
+			u32 address: 0;
+			bln hex: true;
+			while int i: starts:1; i < stops:1; i++;
+				int digit: (Digit: t:i);
+				if digit < 0
+					hex is false;
+					break;
+				;;
+				address is address << 4 | digit as u32;
+			;;
+			if not hex continue;
+			addresses++ address;
+			call places.Set: (Words.OfBytes: (t + starts:2) (stops:2 - starts:2)) addresses.len;
+		;;
+	[end]
+
+	[Digit: u8 c: 0; : int]
+		if c >= '0' and c <= '9' return c - '0';
+		if c >= 'A' and c <= 'F' return c - 'A' + 10;
+		if c >= 'a' and c <= 'f' return c - 'a' + 10;
+	[end: -1]
+
+	[At: ptr<u8> label: ''; : u32]
+	[end: (Address: (Words.Of: label))]
+
+	[Address: Word label: Word.NONE; : u32]
+		int place: (places.Get: label);
+		if place is 0
+			throw 'the assembler\'s map has no label ' (Words.Text: label);
+		;;
+	[end: addresses:(place - 1)]
+
+	# a label's place in the code's section
+	[Offset: Word label: Word.NONE; : u32]
+	[end: (Address: label) - code_start]
+
+	# the program's record of which .pdb goes with it: RSDS, the number, the age, the path
+	[Record: ptr<u8> at_: 0; ptr<u8> guid: 0; ptr<u8> path: '';]
+		ptr<u8> said: path;
+		if (Strings.Length: path) + 25 > X86Debug.RECORD
+			said is (Words.Text: (Words.Of: (Paths.Name: path)));
+		;;
+		call Mem.Copy: at_ 'RSDS' 4;
+		call Mem.Copy: (at_ + 4) guid 16;
+		at_:20 is 1;
+		at_:21 is 0;
+		at_:22 is 0;
+		at_:23 is 0;
+		call Mem.Copy: (at_ + 24) said (Strings.Length: said) as u32;
+	[end]
+
+	# ---------------------------------------------------------------- the file system
+
+	# room for a stream's bytes, a block at a time: blocks 1 and 2 of every 4096 say which are free
+	[Take: int next: 0; : int]
+		int at_: next;
+		while at_ % BLOCK is 1 or at_ % BLOCK is 2
+			at_++;
+		;;
+	[end: at_]
+
+	[Msf: ref PdbStream streams[]; Buffer out_;]
+		int next: 3;
+		new PdbNumbers blocks;                          # every stream's, one after another
+		while each s in streams
+			while int done: 0; done < s.data.bytes.len; done is done + BLOCK;
+				next is (Take: next);
+				blocks.list++ next;
+				next++;
+			;;
+		;;
+		new Buffer directory;
+		call U32: directory streams.len as u32;
+		while each s in streams
+			call U32: directory s.data.bytes.len as u32;
+		;;
+		while each b in blocks.list
+			call U32: directory b as u32;
+		;;
+		new PdbNumbers its;
+		while int done: 0; done < directory.bytes.len; done is done + BLOCK;
+			next is (Take: next);
+			its.list++ next;
+			next++;
+		;;
+		next is (Take: next);
+		int map_at: next;
+		next++;
+		int total: next;
+
+		call out_.Clear;
+		call out_.AddRepeated: 0 (total * BLOCK);
+		int used: 0;
+		while each s in streams
+			used is (Place: s.data blocks used out_);
+		;;
+		used is (Place: directory its 0 out_);
+		new Buffer map;
+		while each b in its.list
+			call U32: map b as u32;
+		;;
+		its.list.len is 0;
+		its.list++ map_at;
+		used is (Place: map its 0 out_);
+
+		new Buffer header;
+		call header.Add: 'Microsoft C/C++ MSF 7.00\r\n';
+		call header.AddByte: 0x1A;
+		call header.Add: 'DS';
+		call header.AddRepeated: 0 3;
+		call U32: header BLOCK as u32;
+		call U32: header 1;                             # which of the free block maps is in use
+		call U32: header total as u32;
+		call U32: header directory.bytes.len as u32;
+		call U32: header 0;
+		call U32: header map_at as u32;
+		call Mem.Copy: (out_.Text) (header.Text) header.bytes.len as u32;
+
+		# the free block maps: a bit for each block, 1 if it's free. None is, and those past the end are, as far as the map's own
+		# block goes.
+		while int b: 1; b < total; b is b + BLOCK;
+			while int copy_: 0; copy_ < 2; copy_++;
+				if b + copy_ >= total continue;
+				int at_: (b + copy_) * BLOCK;
+				while int i: 0; i < BLOCK; i++;
+					out_.bytes:(at_ + i) is 0xFF;
+				;;
+				int first: b - 1;
+				while int block_: first; block_ < total and block_ < first + BLOCK * 8; block_++;
+					int spot: at_ + (block_ - first) / 8;
+					out_.bytes:spot is (out_.bytes:spot & ~(1 << ((block_ - first) % 8))) as u8;
+				;;
+			;;
+		;;
+	[end]
+
+	# a stream's bytes, in its blocks: how many of those listed are used by now
+	[Place: Buffer data; PdbNumbers blocks; int used: 0; Buffer out_; : int]
+		int k: used;
+		while int done: 0; done < data.bytes.len; done is done + BLOCK;
+			int some: data.bytes.len - done;
+			if some > BLOCK
+				some is BLOCK;
+			;;
+			call Mem.Copy: ((out_.Text) + blocks.list:k * BLOCK) ((data.Text) + done) some as u32;
+			k++;
+		;;
+	[end: k]
+
+	# ---------------------------------------------------------------- the streams
+
+	# stream 1: which build this is, and the numbers of the streams that have names
+	[Info: Buffer b; ptr<u8> guid: 0; int names: 0;]
+		call U32: b 20000404;                           # the version
+		call U32: b 0;                                  # a time (unused: the number below says which build)
+		call U32: b 1;                                  # the age
+		call b.AddBytes: guid 16;
+		call U32: b 7;
+		call Text: b '/names';
+		# a hash table of one, with room for two
+		u32 slot: ((Hash: '/names') & 0xFFFF) % 2;
+		call U32: b 1;                                  # how many
+		call U32: b 2;                                  # room
+		call U32: b 1;                                  # which are in use: one word
+		call U32: b ((1 as u32) << (slot as int));
+		call U32: b 0;                                  # which have been deleted: no words
+		call U32: b 0;                                  # the name's place
+		call U32: b names as u32;
+		call U32: b 0;
+		call U32: b 20140508;                           # 'VC140': it has the type id stream
+	[end]
+
+	[Sections: Buffer b; u32 starts[]; u32 sizes[];]
+		while int i: 0; i < 2; i++;
+			str name: '.text';
+			if i is 1
+				name is '.data';
+			;;
+			call b.Add: name;
+			call b.AddRepeated: 0 3;
+			call U32: b sizes:i;
+			call U32: b (starts:i - WINDOWS);
+			call U32: b sizes:i;
+			call U32: b (starts:i - WINDOWS);             # in the file it's where it is in memory
+			call U32: b 0;
+			call U32: b 0;
+			call U32: b 0;
+			call U32: b FLAGS;
+		;;
+	[end]
+
+	[Contribution: Buffer b; int section: 0; u32 sizes[];]
+		call U16: b (section + 1);
+		call U16: b 0;
+		call U32: b 0;                                  # where in the section
+		call U32: b sizes:section;
+		call U32: b FLAGS;
+		call U32: b 0;                                  # the module
+		call U32: b 0;
+		call U32: b 0;
+	[end]
+
+	# stream 3: the modules (one), the sections and the source files
+	[Modules: Buffer b; Host host; ptr<u8> name: ''; u32 sizes[];]
+		new Buffer modules;
+		call U32: modules 0;
+		call Contribution: modules 0 sizes;
+		call U16: modules 0;                            # flags
+		call U16: modules 6;                            # its stream
+		call U32: modules symbol_bytes as u32;
+		call U32: modules 0;                            # C11 lines: none
+		call U32: modules line_bytes as u32;
+		call U16: modules files.len;
+		call U16: modules 0;
+		call U32: modules 0;
+		call U32: modules 0;
+		call U32: modules 0;
+		call Text: modules (name '.phi');
+		call Text: modules (name '.phi');
+		call Align: modules 4;
+
+		new Buffer contributions;
+		call U32: contributions 0xF12EBA2D;             # the version
+		call Contribution: contributions 0 sizes;
+		call Contribution: contributions 1 sizes;
+
+		new Buffer sections;
+		call U16: sections 3;
+		call U16: sections 3;
+		while int i: 0; i < 2; i++;
+			call U16: sections 0x010F;                  # read, write, run, a 32-bit address, a selector
+			call U16: sections 0;
+			call U16: sections 0;
+			call U16: sections (i + 1);
+			call U16: sections 0xFFFF;
+			call U16: sections 0xFFFF;
+			call U32: sections 0;
+			call U32: sections sizes:i;
+		;;
+		# then one that stands for addresses that aren't in any
+		call U16: sections 0x0208;                      # absolute, a 32-bit address
+		call U16: sections 0;
+		call U16: sections 0;
+		call U16: sections 3;
+		call U16: sections 0xFFFF;
+		call U16: sections 0xFFFF;
+		call U32: sections 0;
+		call U32: sections 0xFFFFFFFF;
+
+		new Buffer sources;
+		call U16: sources 1;
+		call U16: sources files.len;
+		call U16: sources 0;
+		call U16: sources files.len;
+		new Buffer names;
+		while each f in files
+			call U32: sources names.bytes.len as u32;
+			call Text: names (Words.Text: f);
+		;;
+		call sources.AddAll: names.bytes;
+		call Align: sources 4;
+
+		call U32: b 0xFFFFFFFF;
+		call U32: b 19990903;                           # the version
+		call U32: b 1;                                  # the age
+		call U16: b 9;                                  # the globals' stream
+		call U16: b 0x8E00;                             # made in the style of a version 14 tool
+		call U16: b 10;                                 # the publics'
+		call U16: b 0;
+		call U16: b 8;                                  # the records'
+		call U16: b 0;
+		call U32: b modules.bytes.len as u32;
+		call U32: b contributions.bytes.len as u32;
+		call U32: b sections.bytes.len as u32;
+		call U32: b sources.bytes.len as u32;
+		call U32: b 0;                                  # no type servers
+		call U32: b 0;
+		call U32: b 22;
+		call U32: b 0;                                  # no names of edit-and-continue's
+		call U16: b 0;
+		int cpu: 0x014C;
+		if (Hosts.Is64: host)
+			cpu is 0x8664;
+		;;
+		call U16: b cpu;
+		call U32: b 0;
+		call b.AddAll: modules.bytes;
+		call b.AddAll: contributions.bytes;
+		call b.AddAll: sections.bytes;
+		call b.AddAll: sources.bytes;
+		while int i: 0; i < 11; i++;
+			int stream: 0xFFFF;
+			if i is 5
+				stream is 7;                            # the section headers
+			;;
+			call U16: b stream;
+		;;
+	[end]
+
+	# the /names stream: texts that are referred to by where they are in it
+	[Names: Buffer b;]
+		call U32: b 0xEFFEEFFE;
+		call U32: b 1;                                  # hash version
+		call U32: b file_text.bytes.len as u32;
+		call b.AddAll: file_text.bytes;
+		int count: file_names.len * 2;
+		if count < 1
+			count is 1;
+		;;
+		u32 buckets[];
+		while buckets.len < count
+			buckets++ 0;
+		;;
+		while int i: 0; i < file_names.len; i++;
+			int at_: ((Hash: (Words.Text: file_names:i)) % count as u32) as int;
+			while buckets:at_ is not 0
+				at_ is (at_ + 1) % count;
+			;;
+			buckets:at_ is file_places:i;
+		;;
+		call U32: b count as u32;
+		while each one in buckets
+			call U32: b one;
+		;;
+		call U32: b file_names.len as u32;
+	[end]
+
+	[FileName: Word name: Word.NONE; : u32]
+		while int i: 0; i < file_names.len; i++;
+			if file_names:i is name return file_places:i;
+		;;
+		u32 at_: file_text.bytes.len as u32;
+		call Text: file_text (Words.Text: name);
+		file_names++ name;
+		file_places++ at_;
+	[end: at_]
+
+	# ---------------------------------------------------------------- the names a debugger looks up
+
+	# a record, on 4 bytes: where it is
+	[Put: Buffer b; int kind: 0; Buffer body; : u32]
+		u32 at_: b.bytes.len as u32;
+		int padding: (4 - (body.bytes.len + 4) % 4) % 4;
+		call U16: b (body.bytes.len + 2 + padding);
+		call U16: b kind;
+		call b.AddAll: body.bytes;
+		call b.AddRepeated: 0 padding;
+	[end: at_]
+
+	[Global: Word name: Word.NONE; int kind: 0; Buffer body;]
+		PdbName one;
+		one.name is name;
+		one.at_ is (Put: records kind body);
+		one.offset is 0;
+		globals.list++ one;
+	[end]
+
+	# a procedure: found through the place in the module's stream that its record is
+	[Procedure: Word name: Word.NONE; u32 module_at: 0; u32 code_at: 0;]
+		new Buffer reference;
+		call U32: reference 0;
+		call U32: reference module_at;
+		call U16: reference 1;                          # the first module (they're counted from 1 here)
+		call Text: reference (Words.Text: name);
+		call Global: name 0x1125 reference;
+
+		new Buffer public_;
+		call U32: public_ 2;                            # it's code
+		call U32: public_ code_at;
+		call U16: public_ 1;
+		call Text: public_ (Words.Text: name);
+		PdbName one;
+		one.name is name;
+		one.at_ is (Put: records 0x110E public_);
+		one.offset is code_at;
+		publics.list++ one;
+	[end]
+
+	[Publics: Buffer b;]
+		new Buffer hash;
+		call HashTable: publics hash;
+		call U32: b hash.bytes.len as u32;
+		call U32: b (publics.list.len * 4) as u32;
+		call U32: b 0;                                  # no thunks
+		call U32: b 0;
+		call U32: b 0;
+		call U32: b 0;
+		call U32: b 0;
+		call b.AddAll: hash.bytes;
+		# (the methods were added in the order they're in in the code)
+		while each p in publics.list
+			call U32: b p.at_;
+		;;
+	[end]
+
+	# how many UTF-16 units a name takes, which is what its length is here
+	[Units: ptr<u8> text: ''; : int]
+		int count: 0;
+		while int i: 0; text:i is not 0; i++;
+			if (text:i & 0xC0) is not 0x80
+				count++;
+			;;
+			if text:i >= 0xF0
+				count++;
+			;;
+		;;
+	[end: count]
+
+	# whether a name comes before another among those with one hash: the shortest first, then as they're spelled, whatever the
+	# letters' case
+	[Before: Word a: Word.NONE; Word b: Word.NONE; : bln]
+		ptr<u8> x: (Words.Text: a);
+		ptr<u8> y: (Words.Text: b);
+		int longer: (Units: x) - (Units: y);
+		if longer is not 0 return longer < 0;
+		int i: 0;
+		while x:i is not 0 and (Upper: x:i) is (Upper: y:i)
+			i++;
+		;;
+	[end: (Upper: x:i) < (Upper: y:i)]
+
+	[Upper: u8 c: 0; : int]
+		if c >= 'a' and c <= 'z' return c - 32;
+	[end: c]
+
+	# records by the hash of their names
+	[HashTable: PdbNames names; Buffer b;]
+		# (each bucket's, one after another)
+		int counts[];
+		while counts.len <= BUCKETS
+			counts++ 0;
+		;;
+		int buckets[];
+		while each n in names.list
+			int bucket: ((Hash: (Words.Text: n.name)) % BUCKETS as u32) as int;
+			buckets++ bucket;
+			counts:(bucket + 1) is counts:(bucket + 1) + 1;
+		;;
+		while int k: 1; k < counts.len; k++;
+			counts:k is counts:k + counts:(k - 1);
+		;;
+		int filled[];
+		filled is counts;
+		int order[];
+		while order.len < names.list.len
+			order++ 0;
+		;;
+		while int i: 0; i < names.list.len; i++;
+			int bucket: buckets:i;
+			int j: filled:bucket;
+			while j > counts:bucket
+				if not (Before: names.list:i.name names.list:(order:(j - 1)).name) break;
+				order:j is order:(j - 1);
+				j--;
+			;;
+			order:j is i;
+			filled:bucket is filled:bucket + 1;
+		;;
+		u32 bits[];
+		while bits.len < (BUCKETS + 32) / 32
+			bits++ 0;
+		;;
+		new Buffer starts;
+		while int k: 0; k < BUCKETS; k++;
+			if counts:(k + 1) is counts:k continue;
+			bits:(k / 32) is bits:(k / 32) | (1 as u32) << (k % 32);
+			call U32: starts (counts:k * 12) as u32;    # as far on as they are in memory, at 12 bytes each
+		;;
+		call U32: b 0xFFFFFFFF;
+		call U32: b 0xF12F091A;                         # the version
+		call U32: b (order.len * 8) as u32;
+		call U32: b (bits.len * 4 + starts.bytes.len) as u32;
+		while each i in order
+			call U32: b (names.list:i.at_ + 1);
+			call U32: b 1;
+		;;
+		while each word in bits
+			call U32: b word;
+		;;
+		call b.AddAll: starts.bytes;
+	[end]
+
+	# ---------------------------------------------------------------- the module
+
+	# its procedures, their variables, and which code each line became
+	[Module: Buffer out_;]
+		call symbols.Clear;
+		call lines.Clear;
+		patches.len is 0;
+		call U32: symbols 4;                            # CodeView's newest kind
+		new Buffer body;
+		call U32: body 0;
+		call Text: body 'phi';
+		call Put: symbols 0x1101 body;                  # OBJNAME
+		call body.Clear;
+		call U32: body 1;                               # the language: as C++, for how a debugger reads names
+		int cpu: 0x07;
+		if bits64
+			cpu is 0xD0;
+		;;
+		call U16: body cpu;
+		call body.AddRepeated: 0 16;
+		call Text: body 'phi';
+		call Put: symbols 0x113C body;                  # COMPILE3
+
+		u32 marks[];
+		while int k: 0; k < X86Debug.marks.len; k++;
+			marks++ (Offset: (Words.Of: ('phi_debug_' k)));
+		;;
+		# the methods in the order they're in in the code
+		int order[];
+		u32 starts[];
+		while int k: 0; k < X86Debug.routines.len; k++;
+			u32 start: (Offset: X86Debug.routines:k.label);
+			starts++ start;
+			order++ k;
+			int j: k;
+			while j > 0
+				if starts:(order:(j - 1)) <= start break;
+				order:j is order:(j - 1);
+				j--;
+			;;
+			order:j is k;
+		;;
+		while each k in order
+			ref DebugRoutine one: X86Debug.routines:k;
+			call Routine: one marks;
+		;;
+
+		while int k: 0; k < PdbTypes.structs.len; k++;
+			call body.Clear;
+			call U32: body PdbTypes.struct_types:k;
+			call Text: body (Words.Text: PdbTypes.structs:k.name);
+			call Global: PdbTypes.structs:k.name 0x1108 body;           # UDT
+		;;
+
+		ptr<u8> text: (symbols.Text);
+		while each p in patches
+			call Mem.Copy: (text + p.at_) (addr p.value) as ptr<u8> 4;
+		;;
+		call out_.AddAll: symbols.bytes;
+		symbol_bytes is out_.bytes.len;
+		call U32: out_ 0xF4;                            # the files' checksums
+		call U32: out_ file_table.bytes.len as u32;
+		call out_.AddAll: file_table.bytes;
+		call Align: out_ 4;
+		call out_.AddAll: lines.bytes;
+		line_bytes is out_.bytes.len - symbol_bytes;
+		call U32: out_ 0;                               # no global references
+	[end]
+
+	[Routine: ref DebugRoutine m; u32 marks[];]
+		u32 start: (Offset: m.label);
+		u32 stop: (Offset: m.after);
+		new PdbNumbers its;
+		while int k: 0; k < marks.len; k++;
+			if marks:k >= start and marks:k < stop
+				its.list++ k;
+			;;
+		;;
+		# past its start: where it's set up its frame, which is its second line's
+		u32 body_at: 0;
+		if its.list.len > 1
+			body_at is marks:(its.list:1) - start;
+		;;
+		Word name: (Words.Of: m.name);
+		new Buffer body;
+		call U32: body 0;
+		call U32: body 0;                               # where its end is: below
+		call U32: body 0;
+		call U32: body (stop - start);
+		call U32: body body_at;
+		call U32: body (stop - start - 1);
+		call U32: body 0;                               # no type of its own
+		call U32: body start;
+		call U16: body 1;
+		call body.AddByte: 0;
+		call Text: body m.name;
+		u32 routine_at: (Put: symbols 0x1110 body);     # GPROC32
+		call Procedure: name routine_at start;
+
+		call body.Clear;
+		call body.AddRepeated: 0 22;
+		call U32: body (2 << 14 | 2 << 16) as u32;      # locals and parameters by the frame pointer
+		call Put: symbols 0x1012 body;                  # FRAMEPROC
+
+		while each v in m.variables
+			call Variable: v;
+		;;
+		call body.Clear;
+		PdbPatch patch;
+		patch.at_ is routine_at as int + 8;
+		patch.value is (Put: symbols 0x0006 body);      # END
+		patches++ patch;
+		call Lines: its marks start stop;
+	[end]
+
+	[Variable: DebugVariable v;]
+		ptr<u8> place: (Words.Text: v.place);
+		u32 type: (PdbTypes.OfVariable: v);
+		new Buffer body;
+		if (Strings.Starts: place 'ebp')
+			# 'ebp - 4'
+			int offset: 0;
+			while int i: 3; place:i is not 0; i++;
+				if place:i >= '0' and place:i <= '9'
+					offset is offset * 10 + (place:i - '0');
+				;;
+			;;
+			if (Strings.Contains: place '-')
+				offset is -offset;
+			;;
+			call U32: body offset as u32;
+			call U32: body type;
+			int register: 22;
+			if bits64
+				register is 334;
+			;;
+			call U16: body register;
+			call Text: body (Words.Text: v.name);
+			call Put: symbols 0x1111 body;              # REGREL32
+			return;
+		;;
+		if (places.Get: v.place) is 0 return;
+		u32 address: (Address: v.place);
+		int section: 1;
+		u32 at_: address - code_start;
+		if address >= data_start
+			section is 2;
+			at_ is address - data_start;
+		;;
+		call U32: body type;
+		call U32: body at_;
+		call U16: body section;
+		call Text: body (Words.Text: v.name);
+		call Global: v.name 0x110D body;                # GDATA32
+		if not v.library call Put: symbols 0x110C body;         # LDATA32
+	[end]
+
+	# a method's lines, in a block for each run of them from one file
+	[Lines: PdbNumbers its; u32 marks[]; u32 start: 0; u32 stop: 0;]
+		if its.list.len is 0 return;
+		new Buffer body;
+		call U32: body start;
+		call U16: body 1;
+		call U16: body 0;
+		call U32: body (stop - start);
+		int i: 0;
+		while i < its.list.len
+			ref SourceFile file: X86Debug.marks:(its.list:i).file;
+			int j: i;
+			while j < its.list.len
+				if X86Debug.marks:(its.list:j).file is not file break;
+				j++;
+			;;
+			call U32: body (Entry: file);
+			call U32: body (j - i) as u32;
+			call U32: body (12 + (j - i) * 8) as u32;
+			while i < j
+				int k: its.list:i;
+				call U32: body (marks:k - start);
+				call U32: body (X86Debug.marks:k.line as u32 | 0x80000000);       # a statement
+				i++;
+			;;
+		;;
+		call U32: lines 0xF2;                           # LINES
+		call U32: lines body.bytes.len as u32;
+		call lines.AddAll: body.bytes;
+		call Align: lines 4;
+	[end]
+
+	# A source file's place in the table of them. A library's own modules are inside phi itself, so a copy goes next to the
+	# .pdb, for a debugger to show.
+	[Entry: ref SourceFile file; : u32]
+		while int i: 0; i < known_files.len; i++;
+			if known_files:i is file return known_entries:i;
+		;;
+		ref SourceFile whole: file;
+		if file.real exists
+			whole is file.real;
+		;;
+		str path: (Paths.Full: (Words.Text: file.path));
+		if not (Files.IsFile: path)
+			path is (Paths.Full: (Paths.Join: (Paths.Join: folder 'source') (Words.Text: file.path)));
+			call Say.MakeFolder: (Paths.Folder: path);
+			new Buffer text;
+			call text.AddBytes: whole.text whole.size;
+			if call Files.Write: path text throws err
+				call Say.Fail: ('can\'t write ' path ': ' err.text);
+			;;
+		;;
+		Word name: (Words.Of: path);
+		u32 entry: file_table.bytes.len as u32;
+		call U32: file_table (FileName: name);
+		call file_table.AddRepeated: 0 4;               # no checksum
+		files++ name;
+		known_files++ file;
+		known_entries++ entry;
+	[end: entry]
+}

@@ -17,6 +17,7 @@ use semantics.types;
 use syntax.tree;
 use x86.arrays;
 use x86.calls;
+use x86.debug;
 use x86.floats;
 use x86.held;
 use x86.ir;
@@ -247,6 +248,11 @@ phi.X86Methods:Library
 			call X86.Need: 'phi_threads_many';
 			call X86.E: ('mov dword [' X86.rel 'phi_threads_many], 1   ; a second thread is coming');
 		;;
+		if X86.debug_info
+			X86.last_file is empty;
+			X86.last_line is 0;
+			call X86Debug.Mark: X86.file (X86.LineOf: m.decl.start);
+		;;
 		# (the stack running out stops a method before its first line, setting up its variables)
 		call X86.MarkLine: (X86.LineOf: m.decl.start);
 
@@ -267,6 +273,7 @@ phi.X86Methods:Library
 		call X86Places.LookAt: m;
 		if X86.bits32 and not X86.debug_info call X86Held.Method: m;
 		call LayOut: m;
+		if X86.debug_info call X86Debug.Method: m;
 		# (a pointer, in 64-bit code, is in all of its register)
 		while int k: 0; k < X86Held.chosen.len; k++;
 			ref VariableSymbol v: X86Held.chosen:k;
@@ -379,6 +386,7 @@ phi.X86Methods:Library
 			if X86.bits32 call X86.E: 'iretd';
 			if not X86.bits32 call X86.E: 'iret';
 		;;
+		if X86.debug_info call X86.Label: ((X86.T: m.label) '_debug_end');
 		if unwind is Word.NONE return;
 
 		# what a throw on its way past calls with ebp at this method's frame: the same tidying up

@@ -532,7 +532,7 @@ phi.Together:Library
 {
 	const int AT_MOST: 40;          # how many tests one program holds
 	const int AT_ONCE: 4;           # how many are built at a time
-	str IN_QEMU: '.input' '.web' '.sound' '.machines' '.errors' '.cdb';     # what only a test in QEMU has beside it (or in a debugger)
+	str IN_QEMU: '.input' '.web' '.sound' '.machines' '.errors';     # what only a test in QEMU has beside it
 
 	# whether PHI_TEST_WHY=1 asks for what was decided, on standard error
 	[Tells: : bln]

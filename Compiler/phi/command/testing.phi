@@ -25,6 +25,7 @@
 # themselves run one at a time, with nothing else going on, as some measure time.
 use command.benching;
 use command.checking;
+use command.debugger;
 use command.monitor;
 use command.network;
 use command.own_linux;
@@ -67,6 +68,7 @@ struct.TestRun
 	new str disk;                   # (a disk test) the disk
 	bln network;                    # it has other machines (NAME.machines)
 	bln fails;                      # it must fail to compile (NAME.errors)
+	bln debugger;                   # Microsoft's debugger is asked of it (NAME.cdb)
 	new str wrapper;                # what makes a test of only :Library classes a whole program
 	ref WebServer web;              # what serves NAME.web/ while it runs, over HTTP,
 	ref WebServer secure;           # and over HTTPS
@@ -661,6 +663,19 @@ struct.Tests
 		while each ending in Together.IN_QEMU
 			if (Files.Exists: (bare ending)) return;
 		;;
+		if (Files.IsFile: (bare '.cdb'))
+			# what a debugger is asked of the program, where there's one to ask
+			while each host in Tests_.HOSTS
+				if not (Hosts.IsWindows: host) or (options.has_only and options.only is not host) continue;
+				if not (Runner.CanRun: host) or (Debugger.Find: host).len is 0 continue;
+				ref TestRun one: new TestRun;
+				call Fill: one file host;
+				one.debugger is true;
+				one.sure is true;
+				tried++ one;
+			;;
+			return;
+		;;
 		if (TestFile.Says: text 'runs only on PHI OS') return;
 		bln program: (TestFile.HasClass: text 'Program');
 		if not program and not (Tests_.OnlyLibrary: text) return;
@@ -810,7 +825,7 @@ struct.Tests
 			if not r.network
 				phi_.arguments++ '-o' (r.BuildFolder);
 			;;
-			if options.debugs and r.host is not Host.PHI_OS
+			if (options.debugs or r.debugger) and r.host is not Host.PHI_OS
 				phi_.arguments++ '--debug';
 			;;
 			# NAME.build: options for building it as a program, a line each
@@ -919,6 +934,7 @@ struct.Tests
 			return ('build failed:\n' r.why);
 		;;
 		if r.host is Host.PHI_OS return (Machine_: r report);
+		if r.debugger return (Debugged: r);
 	[end: (Hosted: r)]
 
 	[Failing: ref TestRun r; : str]
@@ -1039,6 +1055,27 @@ struct.Tests
 		str said: (Where.Report: stopped maps);
 		if said.len is 0 return '';
 	[end: ('\n' said)]
+
+	# a --debug build, run in Microsoft's debugger, with what it says compared with NAME.expected, or NAME.MODE.expected
+	[Debugged: ref TestRun r; : str]
+		str actual_file: (r.Actual);
+		new Buffer said;
+		call Debugger.Run: (r.Executable) r.host (r.Beside: '.cdb') (TimeFor: r) said;
+		new Buffer actual;
+		call Printed.Normal: (said.Text) said.bytes.len actual;
+		if options.keeps
+			call Testing.Write: actual_file actual;
+		;;
+		str expected_file: (Testing.ExpectedFile: r);
+		if not (Files.IsFile: expected_file)
+			call Testing.Write: actual_file actual;
+			return (Unexpected: r);
+		;;
+		new Buffer expected;
+		call Printed.Load: expected_file expected;
+		if (Printed.Same: actual expected) return '';
+		call Testing.Write: actual_file actual;
+	[end: ('what the debugger said did not match\n--- expected\n' (expected.Text) '\n--- actual (saved to ' (Paths.Name: actual_file) ')\n' (actual.Text))]
 
 	# a test built as an ordinary program, run here, and checked like one in QEMU
 	[Hosted: ref TestRun r; : str]

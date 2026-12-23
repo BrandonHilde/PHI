@@ -11,6 +11,7 @@ use command.building;
 use command.own_linux;
 use command.own_macos;
 use command.own_windows;
+use command.pdb;
 use command.say;
 use command.tools;
 use compiler;
@@ -156,8 +157,16 @@ phi.Images:Library
 		if w.host is not Host.LINUX call Building.BringLibraries: one.program w.file w.out_ w.host built;
 		str work: (Building.Work: w.out_);
 		int unit: (one.Unit: UnitKind.PROGRAM);
+		bln maps: w.debugs and (Hosts.IsWindows: w.host);
+		if maps
+			new Buffer whole;
+			call whole.Add: '[map symbols program.map]\n';
+			call whole.AddAll: one.units:unit.text.bytes;
+			one.units:unit.text.bytes is whole.bytes;
+		;;
 		if not (Assemble: one unit work '' 0 w.list built) return;
 		str name: (Paths.Stem: w.file);
+		if maps call Pdb.Write: w.out_ name w.host work built.bytes built.size;
 		if (Hosts.IsWindows: w.host)
 			name is (name '.exe');
 		;;

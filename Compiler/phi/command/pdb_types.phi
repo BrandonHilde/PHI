@@ -1,0 +1,333 @@
+# A .pdb's stream 2: CodeView's descriptions of PHI's types (Compiler/Phi.Cli/Pdb.cs, TypeTable).
+use command.pdb;
+use words;
+use data.buffer;
+use semantics.symbols;
+use semantics.types;
+use user.strings;
+use x86.debug;
+
+phi.PdbTypes:Library
+{
+	const u32 FIRST: 0x1000;
+	const u32 HASHES: 0x3FFFF;
+
+	const u32 VOID: 0x03;
+	const u32 CHAR: 0x70;
+	const u32 UINT4: 0x75;
+	const u32 UINT8: 0x77;
+
+	bln bits64;
+	new Buffer records;
+	int places[];                   # each record's in them,
+	u32 hashes[];                   # and its hash
+	u32 next_index;
+	ref StructSymbol structs[];     # those with a full description, for a debugger to find by name,
+	u32 struct_types[];             # and which that is
+	ref StructSymbol forwards[];    # those only named so far, as they point back at themselves
+	u32 forward_types[];
+	ref StructSymbol building[];
+	u32 pointer_to[];
+	u32 pointer_types[];
+	u32 array_of[];
+	int array_bytes[];
+	u32 array_types[];
+
+	[Start: bln wide: false;]
+		bits64 is wide;
+		call records.Clear;
+		places.len is 0;
+		hashes.len is 0;
+		next_index is FIRST;
+		structs.len is 0;
+		struct_types.len is 0;
+		forwards.len is 0;
+		forward_types.len is 0;
+		building.len is 0;
+		pointer_to.len is 0;
+		pointer_types.len is 0;
+		array_of.len is 0;
+		array_bytes.len is 0;
+		array_types.len is 0;
+	[end]
+
+	# a pointer to a simple type is a number; a pointer to anything else is a record
+	[PointerTo: u32 target: 0; : u32]
+		if target < FIRST
+			if bits64 return target | 0x600;
+			return target | 0x400;
+		;;
+		while int i: 0; i < pointer_to.len; i++;
+			if pointer_to:i is target return pointer_types:i;
+		;;
+		new Buffer b;
+		call Pdb.U32: b target;
+		u32 how: 0x0A | 4 << 13;
+		if bits64
+			how is 0x0C | 8 << 13;
+		;;
+		call Pdb.U32: b how;
+		u32 made_: (Record: 0x1002 b);
+		pointer_to++ target;
+		pointer_types++ made_;
+	[end: made_]
+
+	[ArrayOf: u32 element: 0; int bytes: 0; : u32]
+		while int i: 0; i < array_of.len; i++;
+			if array_of:i is element and array_bytes:i is bytes return array_types:i;
+		;;
+		new Buffer b;
+		call Pdb.U32: b element;
+		u32 index: UINT4;
+		if bits64
+			index is UINT8;
+		;;
+		call Pdb.U32: b index;
+		call Number: b bytes;
+		call b.AddByte: 0;
+		u32 made_: (Record: 0x1503 b);
+		array_of++ element;
+		array_bytes++ bytes;
+		array_types++ made_;
+	[end: made_]
+
+	[Simple: TypeKind kind; : u32]
+		when kind
+			is TypeKind.I8
+				return 0x68;
+			;;
+			is TypeKind.U8
+				return 0x69;
+			;;
+			is TypeKind.CHR
+				return CHAR;
+			;;
+			is TypeKind.I16
+				return 0x72;
+			;;
+			is TypeKind.U16
+				return 0x73;
+			;;
+			is TypeKind.I32 TypeKind.ENUM
+				return 0x74;
+			;;
+			is TypeKind.U32 TypeKind.LOCK
+				return UINT4;
+			;;
+			is TypeKind.I64
+				return 0x76;
+			;;
+			is TypeKind.U64
+				return UINT8;
+			;;
+			is TypeKind.F32
+				return 0x40;
+			;;
+			is TypeKind.F64
+				return 0x41;
+			;;
+			is TypeKind.BOOL
+				return 0x30;
+			;;
+			else
+			;;
+		;;
+	[end: VOID]
+
+	# a variable's type, given how PHI keeps it there
+	[OfVariable: DebugVariable v; : u32]
+		if v.type.kind is TypeKind.STR and not (v.type.IsArray)
+			if v.grows or v.text_ref or v.capacity <= 0 return (PointerTo: CHAR);
+			return (ArrayOf: CHAR v.capacity);
+		;;
+	[end: (Of: v.type)]
+
+	[Element: ptr<PhiType> t: 0; : u32]
+	[end: (Of: (Types.Element: t))]
+
+	[Of: ptr<PhiType> t: 0; : u32]
+		if t.open return (PointerTo: (Element: t));             # a growing array starts with where its elements are
+		if (t.IsArray)
+			int word: 4;
+			if bits64
+				word is 8;
+			;;
+			if (t.IsTextTable) return (ArrayOf: (PointerTo: CHAR) (t.length * word));
+			u32 element: (Element: t);
+			return (ArrayOf: element ((t.ElementSize) * t.length));
+		;;
+		when t.kind
+			is TypeKind.STR
+				if (t.IsInlineText) return (ArrayOf: CHAR t.room);
+				return (PointerTo: CHAR);
+			;;
+			is TypeKind.POINTER
+				# ptr<u8> is text as often as not: a debugger shows what it points at
+				if t.pointee is 0 return (PointerTo: VOID);
+				if t.pointee.kind is TypeKind.U8 and not (t.pointee.IsArray) return (PointerTo: CHAR);
+				return (PointerTo: (Of: t.pointee));
+			;;
+			is TypeKind.METHOD
+				return (PointerTo: VOID);
+			;;
+			is TypeKind.OBJECT
+				if t.struct_ is empty return (PointerTo: VOID);
+				return (PointerTo: (OfStruct: t.struct_));
+			;;
+			is TypeKind.STRUCT
+				if t.struct_ is empty return VOID;
+				return (OfStruct: t.struct_);
+			;;
+			else
+			;;
+		;;
+	[end: (Simple: t.kind)]
+
+	[OfStruct: ref StructSymbol s; : u32]
+		while int i: 0; i < structs.len; i++;
+			if structs:i is s return struct_types:i;
+		;;
+		while each one in building
+			if one is not s continue;
+			# it points back at itself: for now, it's a name to be looked up
+			while int i: 0; i < forwards.len; i++;
+				if forwards:i is s return forward_types:i;
+			;;
+			new Buffer f;
+			call Pdb.U16: f 0;
+			call Pdb.U16: f 0x0080;                     # a forward reference
+			call f.AddRepeated: 0 12;
+			call Number: f 0;
+			call Pdb.Text: f (Words.Text: s.name);
+			u32 forward: (Record: 0x1505 f);
+			forwards++ s;
+			forward_types++ forward;
+			return forward;
+		;;
+		building++ s;
+
+		new Buffer fields;
+		while each field in s.fields
+			u32 type: (Of: field.type);
+			call Pdb.U16: fields 0x150D;                # MEMBER
+			call Pdb.U16: fields 3;                     # public
+			call Pdb.U32: fields type;
+			call Number: fields field.offset;
+			call Pdb.Text: fields (Words.Text: field.name);
+			while fields.bytes.len % 4 is not 0
+				call fields.AddByte: (0xF4 - fields.bytes.len % 4) as u8;
+			;;
+		;;
+		u32 list: (Record: 0x1203 fields);
+
+		new Buffer b;
+		call Pdb.U16: b s.fields.len;
+		call Pdb.U16: b 0;
+		call Pdb.U32: b list;
+		call b.AddRepeated: 0 8;
+		call Number: b s.size;
+		call Pdb.Text: b (Words.Text: s.name);
+		int kept: 0;
+		while int i: 0; i < building.len; i++;
+			if building:i is s continue;
+			building:kept is building:i;
+			kept++;
+		;;
+		building.len is kept;
+		u32 made_: (Record: 0x1505 b);
+		structs++ s;
+		struct_types++ made_;
+	[end: made_]
+
+	# a size or offset: as it is if it's small, or after what says how it's kept
+	[Number: Buffer b; int n: 0;]
+		if n < 0x8000
+			call Pdb.U16: b n;
+			return;
+		;;
+		call Pdb.U16: b 0x8004;
+		call Pdb.U32: b n as u32;
+	[end]
+
+	[Record: int kind: 0; Buffer body; : u32]
+		int padding: (4 - (body.bytes.len + 4) % 4) % 4;
+		int start: records.bytes.len;
+		call Pdb.U16: records (body.bytes.len + 2 + padding);
+		call Pdb.U16: records kind;
+		call records.AddAll: body.bytes;
+		while padding > 0
+			call records.AddByte: (0xF0 + padding) as u8;
+			padding--;
+		;;
+		# a struct is found by its name (a forward one is what looks; it isn't looked for)
+		u32 hash: 0;
+		if kind is 0x1505 and (body.bytes:2 & 0x80) is 0
+			int name_at: 18;
+			if body.bytes:16 is 4 and body.bytes:17 is 0x80
+				name_at is 22;
+			;;
+			hash is (Pdb.Hash: ((body.Text) + name_at));
+		;;
+		else
+			hash is (Crc: ((records.Text) + start) (records.bytes.len - start));
+		;;
+		places++ start;
+		hashes++ hash % HASHES;
+		u32 index: next_index;
+		next_index is next_index + 1;
+	[end: index]
+
+	# the CRC-32 of the bytes, as a .pdb does it: starting from 0, and not inverted at the end
+	[Crc: ptr<u8> bytes: 0; int size: 0; : u32]
+		u32 crc: 0;
+		while int k: 0; k < size; k++;
+			crc is crc ^ bytes:k;
+			while int i: 0; i < 8; i++;
+				bln odd: (crc & 1) is not 0;
+				crc is crc >> 1;
+				if odd
+					crc is crc ^ 0xEDB88320;
+				;;
+			;;
+		;;
+	[end: crc]
+
+	# The hash of each record, then where to find a record quickly (the first of every 8 KB): how many bytes that part is.
+	[Hashes: Buffer b; : int]
+		while each h in hashes
+			call Pdb.U32: b h;
+		;;
+		int before: b.bytes.len;
+		int next: 0;
+		while int i: 0; i < places.len; i++;
+			if places:i < next continue;
+			call Pdb.U32: b (FIRST + i as u32);
+			call Pdb.U32: b places:i as u32;
+			next is places:i + 8192;
+		;;
+	[end: b.bytes.len - before]
+
+	# the stream: with no records of its own, an empty one's
+	[Stream: Buffer b; u32 stop: 0; int hash_stream: 0; int hash_bytes: 0; int offset_bytes: 0; bln own: false;]
+		call Pdb.U32: b 20040203;                       # the version
+		call Pdb.U32: b 56;                             # this header's size
+		call Pdb.U32: b FIRST;
+		call Pdb.U32: b stop;
+		int size: 0;
+		if own
+			size is records.bytes.len;
+		;;
+		call Pdb.U32: b size as u32;
+		call Pdb.U16: b hash_stream;
+		call Pdb.U16: b 0xFFFF;                         # no second stream of hashes
+		call Pdb.U32: b 4;
+		call Pdb.U32: b HASHES;
+		call Pdb.U32: b 0;                              # the hashes: where, and how long
+		call Pdb.U32: b hash_bytes as u32;
+		call Pdb.U32: b hash_bytes as u32;              # where to find a record: where, and how long
+		call Pdb.U32: b offset_bytes as u32;
+		call Pdb.U32: b 0;                              # no adjustments
+		call Pdb.U32: b 0;
+		if own call b.AddAll: records.bytes;
+	[end]
+}

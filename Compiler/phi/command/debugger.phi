@@ -1,0 +1,185 @@
+# Runs a --debug build in Microsoft's console debugger, cdb, as a test does (NAME.cdb), and keeps what doesn't change from run
+# to run. It's given no symbols but the program's own, so it doesn't go to Microsoft's server or keep a copy in the computer's
+# symbol cache (Compiler/Phi.Cli/DebuggerRunner.cs).
+use program;
+use data.buffer;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+phi.Debugger:Library
+{
+	# lines of its own that say nothing of the program: by how they start, or what's in them
+	str NOISE: 'eax=' 'eip=' 'cs=' 'WARNING' '***' 'NatVis' 'ModLoad' 'DBGHELP' 'SYMSRV' 'Child-SP' 'ChildEBP';
+	str SYSTEMS: 'KERNEL32!' 'ntdll!';
+
+	# cdb for this kind of program, or '' if it isn't installed
+	[Find: Host host; : str]
+		ptr<u8> chosen: (Environment.Find: 'PHI_CDB');
+		if chosen is not 0
+			str asked: (Strings.Trim: chosen);
+			if asked.len > 0 return ('' chosen);
+		;;
+		str kits: 'C:\\Program Files (x86)';
+		ptr<u8> said: (Environment.Find: 'ProgramFiles(x86)');
+		if said is not 0
+			kits is said;
+		;;
+		str kind: 'x86';
+		if (Hosts.Is64: host)
+			kind is 'x64';
+		;;
+		str path: (Paths.Join: kits ('Windows Kits/10/Debuggers/' kind '/cdb.exe'));
+		if not (Files.IsFile: path) return '';
+	[end: path]
+
+	# what cdb said from its first .echo on, with what changes from run to run taken out
+	[Run: ptr<u8> program_: ''; Host host; ptr<u8> script: ''; int limit: 0; Buffer kept;]
+		call kept.Clear;
+		str whole: (Paths.Full: program_);
+		new Command cdb;
+		cdb.program is (Find: host);
+		cdb.arguments++ '-y' (Paths.Folder: whole) '-cf' (Paths.Full: script) whole;
+		cdb.limit is limit;
+		cdb.keep is true;
+		if call cdb.Run throws err
+			call kept.Add: ('can\'t start ' cdb.program ': ' err.text);
+			return;
+		;;
+		new Buffer said;
+		call said.AddAll: cdb.output.bytes;
+		call said.AddAll: cdb.errors.bytes;
+		call Keep: (said.Text) kept;
+	[end]
+
+	[Keep: ptr<u8> said: ''; Buffer kept;]
+		bln started: false;
+		new Pieces lines;
+		call lines.Split: said '\n';
+		while each raw in lines.parts
+			str line: (Strings.TrimEnd: raw);
+			if (Strings.Starts: line '---- ')
+				started is true;
+			;;
+			if not started or line.len is 0 continue;
+			if (Strings.Starts: line '0:000> ')
+				line is (Strings.Part: line 7 (line.len - 7));
+			;;
+			if (Strings.Starts: line '.echo ') or (Strings.Same: line 'q') or (Strings.Same: line 'quit:') or (IsNoise: line) continue;
+			int name_at: (StackName: line);
+			if name_at >= 0
+				line is (Strings.Part: line name_at (line.len - name_at));
+			;;
+			elif (IsCode: line)
+				continue;
+			;;
+			call kept.Add: (Plain: line);
+			call kept.AddByte: '\n';
+		;;
+	[end]
+
+	[IsNoise: ptr<u8> line: ''; : bln]
+		while each start in NOISE
+			if (Strings.Starts: line start) return true;
+		;;
+		while each name in SYSTEMS
+			if (Strings.Contains: line name) return true;
+		;;
+	[end: false]
+
+	# hex digits as cdb writes them, with ` in the middle of a long one: where they stop
+	[Digits: ptr<u8> line: ''; int from: 0; bln long: true; : int]
+		int k: from;
+		while (line:k >= '0' and line:k <= '9') or (line:k >= 'a' and line:k <= 'f') or (long and line:k is '`')
+			k++;
+		;;
+	[end: k]
+
+	[IsDigit: u8 c: 0; : bln]
+	[end: c >= '0' and c <= '9']
+
+	[InName: u8 c: 0; : bln]
+	[end: (IsDigit: c) or (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c is '_' or c >= 0x80]
+
+	# a line of the stack, '00 0019ff70 00401234     program!Method [...]': where the name starts, or -1
+	[StackName: ptr<u8> line: ''; : int]
+		int from: 0;
+		if (IsDigit: line:0) and (IsDigit: line:1) and line:2 is ' '
+			int its: (NameAfter: line 3);
+			if its >= 0 return its;
+		;;
+	[end: (NameAfter: line 0)]
+
+	[NameAfter: ptr<u8> line: ''; int from: 0; : int]
+		int k: (Digits: line from true);
+		if k is from or line:k is not ' ' return -1;
+		int second: k + 1;
+		k is (Digits: line second true);
+		if k is second or line:k is not ' ' return -1;
+		while line:k is ' '
+			k++;
+		;;
+		int name: k;
+		while (InName: line:k)
+			k++;
+		;;
+		if k is name or line:k is not '!' or line:(k + 1) <= ' ' return -1;
+	[end: name]
+
+	# a line of machine code: '00401234 8b4508          mov ...'
+	[IsCode: ptr<u8> line: ''; : bln]
+		int k: (Digits: line 0 true);
+		if k < 8 or k > 17 or line:k is not ' ' return false;
+		int second: k + 1;
+		k is (Digits: line second false);
+		if k is second or line:k is not ' ' return false;
+		while line:k is ' '
+			k++;
+		;;
+	[end: line:k > ' ']
+
+	# without a source's folders, how far into a method something is, and the addresses
+	[Plain: str line; : str]
+		str text: line;
+		# [C:\folders\file.phi @ 35]
+		int start: (Strings.Find: text '[');
+		int close: (Strings.FindLast: text ']');
+		int name: (Strings.FindLast: text '\\') + 1;
+		int number: (Strings.FindLast: text ' @ ') + 3;
+		if start >= 0 and name > start + 3 and number > name + 3 and close > number and text:(start + 2) is ':' and text:(start + 3) is '\\'
+			int k: number;
+			while (IsDigit: text:k)
+				k++;
+			;;
+			if k is close
+				text is ((Strings.Part: text 0 (start + 1)) (Strings.Part: text name (text.len - name)));
+			;;
+		;;
+		new Buffer kept;
+		int k: 0;
+		while k < text.len
+			if text:k is '+' and k > 0 and text:(k + 1) is '0' and text:(k + 2) is 'x' and (InName: text:(k - 1))
+				int stop: (Digits: text (k + 3) false);
+				if stop > k + 3
+					k is stop;
+					continue;
+				;;
+			;;
+			if text:k is '0' and text:(k + 1) is 'x'
+				int stop: (Digits: text (k + 2) true);
+				if stop > k + 19
+					stop is k + 19;
+				;;
+				if stop > k + 2
+					call kept.Add: '0x...';
+					k is stop;
+					continue;
+				;;
+			;;
+			call kept.AddByte: text:k;
+			k++;
+		;;
+	[end: ('' (kept.Text))]
+}

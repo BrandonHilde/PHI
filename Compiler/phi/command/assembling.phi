@@ -1,6 +1,8 @@
 # x86 assembly made into bytes: by PHI's own assembler (asm/, which is phiasm's, inside phi), or NASM when that's asked for
 # (Compiler/Phi.Cli/Toolchain.cs).
 use asm.asm;
+use asm.lines;
+use asm.map;
 use command.say;
 use command.tools;
 use compiler;
@@ -27,13 +29,13 @@ phi.Assembling:Library
 	[File: Buffer text; ptr<u8> source: ''; ptr<u8> made_: ''; int format: 0; ptr<u8> name: ''; int value: 0; bln list: false; : bln]
 		slow is false;
 		if Tools.assembler is Assembler.NASM or Tools.assembler is Assembler.CLANG
-			return (Nasm: source made_ format name value list);
+			return (Nasm: text source made_ format name value list);
 		;;
 		if not (Own: text source format name value list) return false;
 		if Tools.assembler is Assembler.BOTH
 			ptr<u8> own: bytes;
 			int own_size: size;
-			if not (Nasm: source made_ format name value list) return false;
+			if not (Nasm: text source made_ format name value list) return false;
 			int same: 0;
 			while same < size and same < own_size and own:same is bytes:same
 				same++;
@@ -60,6 +62,13 @@ phi.Assembling:Library
 		size is AsmCode.image.len;
 		bytes is new u8[size + 1];
 		if size > 0 call Mem.Copy: bytes addr AsmCode.image:0 size as u32;
+		if AsmLines.map_name.len > 0 and format is Asm.FLAT
+			# (where every label ended up, for a debugger's information)
+			str made_: (Paths.WithExtension: source '.bin');
+			call AsmMap.Write: source (Strings.Length: source) made_ made_.len;
+			str map: (Paths.Join: (Paths.Folder: source) AsmLines.map_name);
+			if (OS.WriteFile: map addr AsmMap.made:0 AsmMap.made.len) is not 1 call Say.Fail: ('can\'t write ' map);
+		;;
 		if list
 			if (OS.WriteFile: (Paths.WithExtension: source '.lst') addr AsmListing.made:0 AsmListing.made.len) is not 1
 				call Say.Fail: ('can\'t write the listing of ' source);
@@ -67,7 +76,7 @@ phi.Assembling:Library
 		;;
 	[end: true]
 
-	[Nasm: ptr<u8> source: ''; ptr<u8> made_: ''; int format: 0; ptr<u8> name: ''; int value: 0; bln list: false; : bln]
+	[Nasm: Buffer text; ptr<u8> source: ''; ptr<u8> made_: ''; int format: 0; ptr<u8> name: ''; int value: 0; bln list: false; : bln]
 		tool is 'nasm';
 		str program: '';
 		if not (Tools.Nasm: program)
@@ -76,6 +85,10 @@ phi.Assembling:Library
 		;;
 		new Command one;
 		one.program is program;
+		# (NASM takes a map's name as one word, so it's just the name, with NASM running in the folder)
+		if (Strings.Starts: (text.Text) '[map ')
+			one.folder is (Paths.Folder: source);
+		;;
 		str formats: 'bin' 'elf32' 'elf64';
 		one.arguments++ '-f' formats:format;
 		if list

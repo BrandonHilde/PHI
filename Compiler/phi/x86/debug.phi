@@ -1,0 +1,169 @@
+# What a debugger needs to know of a program's code, from a --debug build: which line each piece of code came from, its
+# methods and where each variable is. It goes by the assembly's labels, as nothing has an address until the assembler has run
+# (Compiler/Phi.Compiler/CodeGen/DebugInfo.cs).
+use words;
+use program;
+use source;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use syntax.nodes;
+use syntax.tree;
+use user.strings;
+use x86.write;
+
+# where a line's code starts: at phi_debug_N, N its place in the list
+struct.DebugMark
+{
+	int line;
+	ref SourceFile file;
+}
+
+struct.DebugVariable
+{
+	Word name;
+	ptr<PhiType> type;
+	Word place;                     # the label of its storage, or 'ebp + 8', 'ebp - 4' for its place in the frame
+	bln grows;                      # a str whose storage starts with the address of its text
+	int capacity;                   # a str's bytes, kept in its storage, if it doesn't grow
+	bln text_ref;                   # a parameter that is the address of the caller's text
+	bln library;                    # the standard library's own: there to ask for, but not listed with the program's
+}
+
+struct.DebugRoutine
+{
+	new str name;
+	Word label;
+	Word after;                     # the label just past its last instruction
+	bln starts;                     # not a method: what the classes' own statements do, when the program starts
+	DebugVariable variables[];
+}
+
+phi.X86Debug:Library
+{
+	const int RECORD: 512;          # the room for the record that says which .pdb goes with the program
+
+	DebugMark marks[];              # in the order they come in the program
+	ref DebugRoutine routines[];
+
+	[Start]
+		marks.len is 0;
+		routines.len is 0;
+	[end]
+
+	[Mark: ref SourceFile file; int line: 0;]
+		if not X86.debug_info return;
+		call X86.Label: ('phi_debug_' marks.len);
+		DebugMark one;
+		one.line is line;
+		one.file is file;
+		marks++ one;
+	[end]
+
+	[Variable: ref DebugRoutine of; ref VariableSymbol v; bln library: false;]
+		DebugVariable one;
+		one.name is v.name;
+		one.type is v.type;
+		one.place is v.label;
+		one.grows is v.grows;
+		one.capacity is v.capacity;
+		one.text_ref is v.text_ref;
+		one.library is library;
+		of.variables++ one;
+	[end]
+
+	# a method, once its variables have places
+	[Method: ref MethodSymbol m;]
+		ref DebugRoutine one: new DebugRoutine;
+		one.name is ((X86.T: m.decl.owner.name) '.' (X86.T: m.decl.name));
+		one.label is m.label;
+		one.after is (Words.Of: ((X86.T: m.label) '_debug_end'));
+		while each p in m.parameters
+			ref VariableSymbol v: p;
+			call Variable: one v;
+		;;
+		while each l in m.locals
+			ref VariableSymbol v: l;
+			call Variable: one v;
+		;;
+		routines++ one;
+	[end]
+
+	# What the classes' own statements do is one procedure, whose variables are the classes' own, wherever they're used. (The
+	# standard library's can be asked for, but they aren't listed with the program's.)
+	[Classes: ref BoundUnit unit;]
+		if not X86.debug_info return;
+		ref DebugRoutine one: new DebugRoutine;
+		one.name is 'start';
+		one.label is (Words.Of: 'phi_start');
+		one.after is (Words.Of: 'phi_halt');
+		one.starts is true;
+		ref VariableSymbol theirs[];
+		new Nodes all;
+		while each c in unit.classes
+			if c.file is X86.program.file
+				one.name is (X86.T: c.name);
+			;;
+			if not (Strings.Starts: (X86.FilePath: c.file) 'lib/phi/') continue;
+			call all.Body: c.body;
+			while (all.Next)
+				if all.statement is empty continue;
+				ref Stmt s: all.statement;
+				if s is VarDecl d
+					ref VariableSymbol v: d.symbol;
+					if v exists
+						theirs++ v;
+					;;
+				;;
+			;;
+		;;
+		while each u in unit.variables
+			if u.is_outside continue;
+			bln library: false;
+			while each t in theirs
+				if t is u
+					library is true;
+					break;
+				;;
+			;;
+			ref VariableSymbol v: u;
+			call Variable: one v library;
+		;;
+		routines++ one;
+	[end]
+
+	# In a Windows program: the debug directory and the record it points at, which says which .pdb goes with this program (phi
+	# fills the record in once the program's built, see Pdb), and in 64-bit code a table of the methods, as a debugger can't
+	# walk a 64-bit stack without one. They all start and end the same way, so one description of how serves them all: rbp was
+	# pushed, and then holds the frame.
+	[WindowsTables]
+		if not X86.debug_info or not (Hosts.IsWindows: X86.host) return;
+		call X86.Line: '';
+		call X86.Comment: 'what a debugger looks for';
+		call X86.Line: 'align 4';
+		call X86.Label: 'phi_debug_directory';
+		call X86.Line: '    dd 0, 0';
+		call X86.Line: '    dw 0, 0';
+		call X86.Line: '    dd 2                     ; CodeView';
+		call X86.Line: ('    dd ' RECORD);
+		call X86.Line: '    dd phi_debug_record - $$, phi_debug_record - $$';
+		call X86.Label: 'phi_debug_record';
+		call X86.Line: ('    times ' RECORD ' db 0');
+		if not X86.bits64 return;
+
+		call X86.Line: 'align 4';
+		call X86.Label: 'phi_unwind_info';
+		call X86.Line: '    db 1, 4, 2, 0x05         ; version 1; 4 bytes of start; 2 steps; rbp holds the frame';
+		call X86.Line: '    db 4, 0x03               ; after 4 bytes: rbp has been set';
+		call X86.Line: '    db 1, 0x50               ; after 1 byte: rbp has been pushed';
+		call X86.Line: 'align 4';
+		call X86.Label: 'phi_unwinds';
+		while int pass: 0; pass < 2; pass++;
+			while each m in routines
+				if m.starts is (pass is 1) continue;
+				call X86.Line: ('    dd ' (X86.T: m.label) ' - $$, ' (X86.T: m.after) ' - $$, phi_unwind_info - $$');
+			;;
+		;;
+		call X86.Line: 'phi_unwinds_size equ $ - phi_unwinds';
+	[end]
+}

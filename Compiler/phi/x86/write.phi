@@ -16,6 +16,7 @@ use semantics.symbols;
 use semantics.types;
 use syntax.tree;
 use user.strings;
+use x86.debug;
 
 phi.X86:Library
 {
@@ -395,6 +396,7 @@ phi.X86:Library
 		call A64.Trimmed: whole.text addr from addr to;
 		call code.AddBytes: (whole.text + from) (to - from);
 		call code.AddByte: '\n';
+		call X86Debug.Mark: file (line + 1);
 		call MarkLine: (line + 1);
 	[end]
 
