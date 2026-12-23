@@ -182,13 +182,15 @@ After **a** it's plain what the rest will be like. If it went badly, that's the 
 |---|---|---|---|
 | **a** | 2026-12-22 | the tree and messages of 12,578 files and of 32,000 broken ones; 6,537 whole programs for macOS, the tests and samples for PHI OS, Linux and Windows too, and 24,000 broken programs: all the same | 1.17 s for 6,714 files, 1.5 times faster than the C#; 1.09 s for 694 whole programs, 1.5 times faster |
 | **b** | 2026-12-23 | what every name, call and expression in a program is, where everything is kept, and each error and warning word for word: 936 programs for each of the six systems, 1,709 more of the other projects, and made at random 31,000 that bind with something in them changed, 9,000 of expressions, 3,000 of declarations and 6,000 broken ones: all the same | 3.8 s for 938 programs, 2.5 times faster than the C#. For the port's own source, the largest, 0.34 s and 92 MB; the C#'s 1.94 s and 173 MB |
+| **c** | 2026-12-23 | each method's intermediate form after each step over it (23,700 methods), and then the whole assembly, byte for byte: 303 of 303 macOS programs, 960 of 974 of PHI's own files and 1,560 of 1,709 of the other projects' (the rest use compiled libraries), 300 of 300 programs made at random, and 76 of 76 with `--debug` | the port's own source, 2.1 million lines of assembly: 6.1 s and 711 MB, 4.6 times faster than the C# (28.0 s and 1,320 MB) |
 
-Left from **a** and **b** for step **e**: compiled libraries (`.philib`), which PHI's own source doesn't use. The programs
+Left from **a** to **c** for step **e**: compiled libraries (`.philib`), which PHI's own source doesn't use. The programs
 that use one (14 of the 936, 149 of the other projects') aren't compared yet. Until **d**, the standard library is read from the repository, not from inside
 `phi`.
 
 `python3 tools/port/compare.py` compares the two (`--as macos,phios` for whole programs, `--bound all` for what
-the binder makes of them, `--bound ir:built` for each method's intermediate form (`ir:` and a step over it), `--code 300` for
+the binder makes of them, `--bound ir:built` for each method's intermediate form (`ir:` and a step over it), `--bound asm` for
+a macOS program's assembly, `--code 300` for
 programs made at random that bind, `--broken 8000 --seed 5` for broken files, `--bent` for programs with something in them changed,
 `--time`). `tools/port/gen.py` makes both sides' dumpers from one table of the nodes' fields, `genir.py` those of the form.
 
