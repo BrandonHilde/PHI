@@ -1,0 +1,567 @@
+# JSON, read and written (32-bit kernels and programs).
+#
+#   use data.json;
+#   new Json message;
+#   if not (message.Parse: text length)
+#       log message.error '\n';                      # what's wrong, and where
+#   ;;
+#   int id: (message.Find: 0 'id');                  # a value is a number, the whole's being 0; -1 for none
+#   int file: (message.At: 0 'params.document.uri'); # the same, further in
+#   if (message.Is: file JsonKind.TEXT) log (message.Text: file) '\n';
+#   int list: (message.Find: 0 'items');
+#   int item: (message.First: list);                 # each thing in a list or an object
+#   while item >= 0
+#       log (message.Whole: item) '\n';              # (message.Name: item) in an object
+#       item is (message.Next: item);
+#   ;;
+#
+#   new JsonWriter out_;                             # commas and quotes are its business
+#   call out_.Open;
+#   call out_.Name: 'id';
+#   call out_.Whole: 7;
+#   call out_.Name: 'names';
+#   call out_.OpenList;
+#   call out_.Text: 'one "two"';
+#   call out_.CloseList;
+#   call out_.Close;
+#   log (out_.text.Text);                            # {"id":7,"names":["one \"two\""]}
+#
+# Reading is strict: what isn't JSON is refused, as is anything more than 200 deep. Asking for what
+# isn't there gives nothing (-1, 0 or ''), so a message missing something is read as one without it.
+
+use data.buffer;
+use data.numbers;
+
+enum.JsonKind
+{
+	NONE: 0                     # there's no such value
+	NULL: 1
+	FALSE: 2
+	TRUE: 3
+	NUMBER: 4
+	TEXT: 5
+	LIST: 6
+	OBJECT: 7
+}
+
+struct.JsonValue
+{
+	u8 kind;
+	int name;                   # in an object, where its name is in texts; -1 otherwise
+	int text;                   # a text's place there, or a number's, as it was written
+	int length;                 # its bytes
+	int first;                  # a list or object's first thing, the last one, and how many
+	int last;
+	int count;
+	int next;                   # what comes after it in what it's in, or -1
+}
+
+struct.Json
+{
+	JsonValue values[];
+	Buffer texts;               # each name, text and number, with a zero after it
+	new str error;
+	ptr<u8> source;             # (while it's read)
+	int size;
+	int pos;
+
+	# the JSON at text read, in place of what was here; false if it isn't JSON, and error says why
+	[Parse: ptr<u8> text: 0; int length: 0; : bln]
+		values.len is 0;
+		call texts.Clear;
+		error is '';
+		source is text;
+		size is length;
+		pos is 0;
+		int whole: (Value: 0);
+		if whole >= 0
+			call SkipBlanks;
+			if pos < size
+				whole is (Wrong: 'more after its end');
+			;;
+		;;
+		source is 0;
+		if whole < 0
+			values.len is 0;
+		;;
+	[end: whole >= 0]
+
+	[Wrong: ptr<u8> what: 0; : int]
+		if error.len is 0
+			error is what ', at byte ' pos;
+		;;
+	[end: -1]
+
+	[SkipBlanks]
+		while pos < size
+			u8 c: source:pos;
+			if c is not ' ' and c is not '\n' and c is not '\r' and c is not '\t' return;
+			pos++;
+		;;
+	[end]
+
+	# the byte there, or 0 at the end
+	[Here: : int]
+		if pos >= size return 0;
+	[end: source:pos]
+
+	[Value: int depth: 0; : int]
+		if depth > 200 return (Wrong: 'too many lists and objects in each other');
+		call SkipBlanks;
+		if pos >= size return (Wrong: 'it ends too soon');
+		int id: values.len;
+		values++;
+		values:id.name is -1;
+		values:id.text is -1;
+		values:id.first is -1;
+		values:id.last is -1;
+		values:id.next is -1;
+		u8 c: (Here) as u8;
+		if c is '"'
+			values:id.kind is JsonKind.TEXT as u8;
+			int start: texts.bytes.len;
+			if not (Quoted) return -1;
+			values:id.text is start;
+			values:id.length is texts.bytes.len - start - 1;
+			return id;
+		;;
+		if c is '{' or c is '['
+			return (Several: id c is '{' depth);
+		;;
+		if c is '-' or (c >= '0' and c <= '9')
+			return (Written: id);
+		;;
+		if (Word: 'true')
+			values:id.kind is JsonKind.TRUE as u8;
+			return id;
+		;;
+		if (Word: 'false')
+			values:id.kind is JsonKind.FALSE as u8;
+			return id;
+		;;
+		if (Word: 'null')
+			values:id.kind is JsonKind.NULL as u8;
+			return id;
+		;;
+	[end: (Wrong: 'something that is no value')]
+
+	[Word: ptr<u8> word: 0; : bln]
+		int i: 0;
+		while word:i is not 0
+			if pos + i >= size or source:(pos + i) is not word:i return false;
+			i++;
+		;;
+		pos++ i;
+	[end: true]
+
+	# a list, or an object
+	[Several: int id: 0; bln object: false; int depth: 0; : int]
+		u8 close: ']';
+		values:id.kind is JsonKind.LIST as u8;
+		if object
+			close is '}';
+			values:id.kind is JsonKind.OBJECT as u8;
+		;;
+		pos++;
+		call SkipBlanks;
+		if (Here) is close
+			pos++;
+			return id;
+		;;
+		while true
+			int name: -1;
+			if object
+				call SkipBlanks;
+				if (Here) is not '"' return (Wrong: 'a name was expected');
+				name is texts.bytes.len;
+				if not (Quoted) return -1;
+				call SkipBlanks;
+				if (Here) is not ':' return (Wrong: 'a : was expected');
+				pos++;
+			;;
+			int one: (Value: depth + 1);
+			if one < 0 return -1;
+			values:one.name is name;
+			int before: values:id.last;
+			if before < 0
+				values:id.first is one;
+			;;
+			else
+				values:before.next is one;
+			;;
+			values:id.last is one;
+			values:id.count is values:id.count + 1;
+			call SkipBlanks;
+			u8 c: (Here) as u8;
+			pos++;
+			if c is close return id;
+			if c is not ','
+				pos--;
+				return (Wrong: 'a , was expected');
+			;;
+		;;
+	[end: -1]
+
+	[Digits: : int]
+		int count: 0;
+		while (Here) >= '0' and (Here) <= '9'
+			pos++;
+			count++;
+		;;
+	[end: count]
+
+	# a number, kept as it's written
+	[Written: int id: 0; : int]
+		int start: pos;
+		if (Here) is '-'
+			pos++;
+		;;
+		bln zero: (Here) is '0';
+		int digits: (Digits);
+		if digits is 0 or (zero and digits > 1) return (Wrong: 'a number that can\'t be read');
+		if (Here) is '.'
+			pos++;
+			if (Digits) is 0 return (Wrong: 'a number that can\'t be read');
+		;;
+		if (Here) is 'e' or (Here) is 'E'
+			pos++;
+			if (Here) is '-' or (Here) is '+'
+				pos++;
+			;;
+			if (Digits) is 0 return (Wrong: 'a number that can\'t be read');
+		;;
+		values:id.kind is JsonKind.NUMBER as u8;
+		values:id.text is texts.bytes.len;
+		values:id.length is pos - start;
+		call texts.AddBytes: source + start pos - start;
+		call texts.AddByte: 0;
+	[end: id]
+
+	# a text in quotes, into texts, with a zero after it
+	[Quoted: : bln]
+		pos++;
+		while true
+			int start: pos;
+			while pos < size and source:pos is not '"' and source:pos is not '\\' and source:pos >= 32
+				pos++;
+			;;
+			call texts.AddBytes: source + start pos - start;
+			if pos >= size
+				int ended: (Wrong: 'a text that doesn\'t end');
+				return false;
+			;;
+			u8 c: source:pos;
+			pos++;
+			if c is '"' break;
+			if c < 32
+				pos--;
+				int bare: (Wrong: 'a text with a bare control character in it');
+				return false;
+			;;
+			u8 e: (Here) as u8;
+			pos++;
+			if e is 'n'
+				call texts.AddByte: '\n';
+			;;
+			elif e is 't'
+				call texts.AddByte: '\t';
+			;;
+			elif e is 'r'
+				call texts.AddByte: '\r';
+			;;
+			elif e is 'b'
+				call texts.AddByte: 8;
+			;;
+			elif e is 'f'
+				call texts.AddByte: 12;
+			;;
+			elif e is '"' or e is '\\' or e is '/'
+				call texts.AddByte: e;
+			;;
+			elif e is 'u'
+				int code: (Four);
+				if code >= 0xD800 and code < 0xDC00 and (Here) is '\\' and pos + 1 < size and source:(pos + 1) is 'u'
+					int back: pos;
+					pos++ 2;
+					int second: (Four);
+					if second >= 0xDC00 and second < 0xE000
+						code is 0x10000 + ((code - 0xD800) << 10) + (second - 0xDC00);
+					;;
+					else
+						pos is back;
+					;;
+				;;
+				if code < 0
+					int four: (Wrong: 'a \\u without its four digits');
+					return false;
+				;;
+				call Character: code as u32;
+			;;
+			else
+				pos-- 2;
+				int unknown: (Wrong: 'a \\ before what it doesn\'t go before');
+				return false;
+			;;
+		;;
+		call texts.AddByte: 0;
+	[end: true]
+
+	# four digits, base 16, or -1
+	[Four: : int]
+		int code: 0;
+		while int i: 0; i < 4; i++;
+			u32 digit: (Numbers.Digit: (Here) as u8);
+			if digit > 15 return -1;
+			code is code * 16 + digit as int;
+			pos++;
+		;;
+	[end: code]
+
+	# (half of a pair alone is no character: U+FFFD, as .NET has it)
+	[Character: u32 code: 0;]
+		if code >= 0xD800 and code < 0xE000
+			code is 0xFFFD;
+		;;
+		if code < 0x80
+			call texts.AddByte: code as u8;
+			return;
+		;;
+		if code < 0x800
+			call texts.AddByte: (0xC0 | (code >> 6)) as u8;
+			call texts.AddByte: (0x80 | (code & 63)) as u8;
+			return;
+		;;
+		if code < 0x10000
+			call texts.AddByte: (0xE0 | (code >> 12)) as u8;
+		;;
+		else
+			call texts.AddByte: (0xF0 | (code >> 18)) as u8;
+			call texts.AddByte: (0x80 | ((code >> 12) & 63)) as u8;
+		;;
+		call texts.AddByte: (0x80 | ((code >> 6) & 63)) as u8;
+		call texts.AddByte: (0x80 | (code & 63)) as u8;
+	[end]
+
+	# ---- asking
+
+	[Has: int value: -1; : bln]
+	[end: value >= 0 and value < values.len]
+
+	[Kind: int value: -1; : JsonKind]
+		if not (Has: value) return JsonKind.NONE;
+	[end: values:value.kind as JsonKind]
+
+	[Is: int value: -1; JsonKind kind: JsonKind.NONE; : bln]
+	[end: (Kind: value) is kind]
+
+	# what an object has under a name (the last, if it's there twice), or -1
+	[Find: int value: -1; ptr<u8> name: 0; : int]
+		if not (Is: value JsonKind.OBJECT) return -1;
+		int found: -1;
+		int one: values:value.first;
+		while one >= 0
+			ptr<u8> its: addr texts.bytes:(values:one.name);
+			int i: 0;
+			while its:i is name:i and name:i is not 0
+				i++;
+			;;
+			if its:i is name:i
+				found is one;
+			;;
+			one is values:one.next;
+		;;
+	[end: found]
+
+	# the same through several, with a . between their names
+	[At: int value: -1; ptr<u8> path: 0; : int]
+		u8 name[128];
+		int i: 0;
+		while true
+			int n: 0;
+			while path:i is not 0 and path:i is not '.' and n < 127
+				name:n is path:i;
+				n++;
+				i++;
+			;;
+			name:n is 0;
+			value is (Find: value addr name);
+			if value < 0 or path:i is 0 return value;
+			i++;
+		;;
+	[end: -1]
+
+	# how many things a list or an object has
+	[Count: int value: -1; : int]
+		if not (Has: value) return 0;
+	[end: values:value.count]
+
+	[First: int value: -1; : int]
+		if not (Has: value) return -1;
+	[end: values:value.first]
+
+	[Next: int value: -1; : int]
+		if not (Has: value) return -1;
+	[end: values:value.next]
+
+	# its name in the object it's in
+	[Name: int value: -1; : ptr<u8>]
+		if not (Has: value) or values:value.name < 0 return '';
+	[end: addr texts.bytes:(values:value.name)]
+
+	# a text, or a number as it was written; '' for anything else. It's there until the next Parse
+	[Text: int value: -1; : ptr<u8>]
+		if not (Has: value) or values:value.text < 0 return '';
+	[end: addr texts.bytes:(values:value.text)]
+
+	[Length: int value: -1; : int]
+		if not (Has: value) return 0;
+	[end: values:value.length]
+
+	# a number, as a whole one: what's before its point; 0 for anything else
+	[Whole: int value: -1; : i64]
+		if not (Is: value JsonKind.NUMBER) return 0;
+		ptr<u8> text: (Text: value);
+		int i: 0;
+		if text:0 is '-'
+			i is 1;
+		;;
+		u64 n: 0;
+		int used: (Numbers.Whole: text + i 10 addr n);
+		u8 after: text:(i + used);
+		if used < 0 or n > 0x7FFFFFFFFFFFFFFF or after is 'e' or after is 'E' return 0;
+		if i is 1 return 0 - n as i64;
+	[end: n as i64]
+
+	[Number: int value: -1; : f64]
+		f64 x: 0.0;
+		if (Is: value JsonKind.NUMBER)
+			call Numbers.F64: (Text: value) addr x;
+		;;
+	[end: x]
+
+	[IsTrue: int value: -1; : bln]
+	[end: (Is: value JsonKind.TRUE)]
+}
+
+struct.JsonWriter
+{
+	Buffer text;
+	bln more;                   # there's something before this in what's open, so a , comes first
+
+	[Clear]
+		call text.Clear;
+		more is false;
+	[end]
+
+	[Before]
+		if more
+			call text.AddByte: ',';
+		;;
+		more is true;
+	[end]
+
+	[Open]
+		call Before;
+		call text.AddByte: '{';
+		more is false;
+	[end]
+
+	[Close]
+		call text.AddByte: '}';
+		more is true;
+	[end]
+
+	[OpenList]
+		call Before;
+		call text.AddByte: '[';
+		more is false;
+	[end]
+
+	[CloseList]
+		call text.AddByte: ']';
+		more is true;
+	[end]
+
+	# the name of what comes next, in an object
+	[Name: ptr<u8> name: 0;]
+		call Before;
+		call Quote: name;
+		call text.AddByte: ':';
+		more is false;
+	[end]
+
+	[Text: ptr<u8> value: 0;]
+		call Before;
+		call Quote: value;
+	[end]
+
+	[Whole: i64 value: 0;]
+		call Before;
+		call text.AddNumber: value;
+	[end]
+
+	# (JSON has no way to say infinity: null)
+	[Number: f64 value: 0.0;]
+		call Before;
+		int start: text.bytes.len;
+		call Numbers.AddShortest: value text;
+		u8 last: text.bytes:(text.bytes.len - 1);
+		if last is 'y' or last is 'N'
+			text.bytes.len is start;
+			call text.Add: 'null';
+		;;
+	[end]
+
+	[Truth: bln value: false;]
+		call Before;
+		if value
+			call text.Add: 'true';
+			return;
+		;;
+		call text.Add: 'false';
+	[end]
+
+	[Null]
+		call Before;
+		call text.Add: 'null';
+	[end]
+
+	# something that's JSON already
+	[Raw: ptr<u8> json: 0;]
+		call Before;
+		call text.Add: json;
+	[end]
+
+	[Quote: ptr<u8> value: 0;]
+		call text.AddByte: '"';
+		int start: 0;
+		int i: 0;
+		while value:i is not 0
+			u8 c: value:i;
+			if c is '"' or c is '\\' or c < 32
+				call text.AddBytes: value + start i - start;
+				call text.AddByte: '\\';
+				if c >= 32
+					call text.AddByte: c;
+				;;
+				elif c is '\n'
+					call text.AddByte: 'n';
+				;;
+				elif c is '\r'
+					call text.AddByte: 'r';
+				;;
+				elif c is '\t'
+					call text.AddByte: 't';
+				;;
+				else
+					call text.AddByte: 'u';
+					call text.AddHex: c 4;
+				;;
+				start is i + 1;
+			;;
+			i++;
+		;;
+		call text.AddBytes: value + start i - start;
+		call text.AddByte: '"';
+	[end]
+}

@@ -1,0 +1,268 @@
+# Text taken apart and put together, for programs with a heap: finding, trimming, replacing,
+# splitting and joining, of any length. (user.text's Text works where there's no heap, in buffers.)
+# Bytes are compared as they are: 'a' and 'A' are two letters, and any UTF-8 text can be searched
+# for in any other.
+#
+#   use user.strings;
+#   log (Strings.Trim: '  a line \r\n') '|';                # a line|
+#   int comma: (Strings.Find: line ',');                    # where it is, or -1
+#   str fixed: (Strings.Replace: line '\t' '    ');
+#   log (Strings.PadLeft: count 6) ' ' (Strings.PadRight: name 20) '|\n';
+#
+#   new Pieces p;
+#   call p.Split: 'a,b,,c' ',';                             # 'a' 'b' '' 'c'
+#   call p.Lines: source;                                   # each without its \n or \r\n
+#   call p.Words: '  one two ';                             # 'one' 'two'
+#   str back: (p.Join: ' and ');
+
+use data.buffer;
+
+phi.Strings:Library
+{
+	[Length: ptr<u8> text: 0; : int]
+		int n: 0;
+		while text:n is not 0
+			n++;
+		;;
+	[end: n]
+
+	# a space, a tab, or the end of a line
+	[IsBlank: u8 c: 0; : bln]
+	[end: c is ' ' or (c >= 9 and c <= 13)]
+
+	[Same: ptr<u8> a: 0; ptr<u8> b: 0; : bln]
+		int i: 0;
+		while a:i is b:i and a:i is not 0
+			i++;
+		;;
+	[end: a:i is b:i]
+
+	[Starts: ptr<u8> text: 0; ptr<u8> with: 0; : bln]
+		int i: 0;
+		while with:i is not 0 and text:i is with:i
+			i++;
+		;;
+	[end: with:i is 0]
+
+	[Ends: ptr<u8> text: 0; ptr<u8> with: 0; : bln]
+		int start: (Length: text) - (Length: with);
+		if start < 0 return false;
+	[end: (Same: text + start with)]
+
+	# where what is first in text, from from on, or -1
+	[Find: ptr<u8> text: 0; ptr<u8> what: 0; int from: 0; : int]
+		int i: from;
+		while true
+			int k: 0;
+			while what:k is not 0 and text:(i + k) is what:k
+				k++;
+			;;
+			if what:k is 0 return i;
+			if text:i is 0 return -1;
+			i++;
+		;;
+	[end: -1]
+
+	# where it's last, or -1
+	[FindLast: ptr<u8> text: 0; ptr<u8> what: 0; : int]
+		int found: -1;
+		int next: (Find: text what);
+		while next >= 0
+			found is next;
+			if text:next is 0 break;
+			next is (Find: text what next + 1);
+		;;
+	[end: found]
+
+	[Contains: ptr<u8> text: 0; ptr<u8> what: 0; : bln]
+	[end: (Find: text what) >= 0]
+
+	# is there nothing in it but spaces?
+	[IsEmpty: ptr<u8> text: 0; : bln]
+		int i: 0;
+		while (IsBlank: text:i)
+			i++;
+		;;
+	[end: text:i is 0]
+
+	# count bytes of text from start, or as many as there are
+	[Part: ptr<u8> text: 0; int start: 0; int count: 0x7FFFFFFF; : str]
+		int length: (Length: text);
+		if start < 0
+			start is 0;
+		;;
+		if start > length
+			start is length;
+		;;
+		if count > length - start
+			count is length - start;
+		;;
+		new Buffer part;
+		call part.AddBytes: text + start count;
+		str result: (part.Text);
+	[end: result]
+
+	# without the spaces at its start and its end
+	[Trim: ptr<u8> text: 0; : str]
+		int start: 0;
+		while (IsBlank: text:start)
+			start++;
+		;;
+	[end: (TrimEnd: text + start)]
+
+	[TrimStart: ptr<u8> text: 0; : str]
+		int start: 0;
+		while (IsBlank: text:start)
+			start++;
+		;;
+		str result: text + start;
+	[end: result]
+
+	[TrimEnd: ptr<u8> text: 0; : str]
+		int length: (Length: text);
+		while length > 0 and (IsBlank: text:(length - 1))
+			length--;
+		;;
+	[end: (Part: text 0 length)]
+
+	# every from in text as to
+	[Replace: ptr<u8> text: 0; ptr<u8> from: 0; ptr<u8> to: 0; : str]
+		int size: (Length: from);
+		new Buffer changed;
+		int i: 0;
+		while size > 0
+			int next: (Find: text from i);
+			if next < 0 break;
+			call changed.AddBytes: text + i next - i;
+			call changed.Add: to;
+			i is next + size;
+		;;
+		call changed.Add: text + i;
+		str result: (changed.Text);
+	[end: result]
+
+	# A to Z as a to z (any other letter as it is), and the other way
+	[Lower: ptr<u8> text: 0; : str]
+		new Buffer changed;
+		while int i: 0; text:i is not 0; i++;
+			u8 c: text:i;
+			if c >= 'A' and c <= 'Z'
+				c is (c + 32) as u8;
+			;;
+			call changed.AddByte: c;
+		;;
+		str result: (changed.Text);
+	[end: result]
+
+	[Upper: ptr<u8> text: 0; : str]
+		new Buffer changed;
+		while int i: 0; text:i is not 0; i++;
+			u8 c: text:i;
+			if c >= 'a' and c <= 'z'
+				c is (c - 32) as u8;
+			;;
+			call changed.AddByte: c;
+		;;
+		str result: (changed.Text);
+	[end: result]
+
+	# with spaces before it, or after it, to be at least width characters (UTF-8 counts by character)
+	[PadLeft: str text: ''; int width: 0; : str]
+		new Buffer padded;
+		call padded.AddRepeated: ' ' width - (Characters: text);
+		call padded.Add: text;
+		str result: (padded.Text);
+	[end: result]
+
+	[PadRight: str text: ''; int width: 0; : str]
+		new Buffer padded;
+		call padded.Add: text;
+		call padded.AddRepeated: ' ' width - (Characters: text);
+		str result: (padded.Text);
+	[end: result]
+
+	[Characters: ptr<u8> text: 0; : int]
+		int count: 0;
+		while int i: 0; text:i is not 0; i++;
+			if (text:i & 0xC0) is not 0x80
+				count++;
+			;;
+		;;
+	[end: count]
+}
+
+# Parts of a text, in order
+struct.Pieces
+{
+	str parts[];
+
+	# between each by; a text with none of them is one part, and '' is one empty part, as in .NET
+	[Split: ptr<u8> text: 0; ptr<u8> by: 0;]
+		parts.len is 0;
+		int size: (Strings.Length: by);
+		int i: 0;
+		while size > 0
+			int next: (Strings.Find: text by i);
+			if next < 0 break;
+			call Keep: text + i next - i;
+			i is next + size;
+		;;
+		parts++ text + i;
+	[end]
+
+	# each line, without what ends it (\n or \r\n); a \n at the very end isn't the start of another
+	[Lines: ptr<u8> text: 0;]
+		parts.len is 0;
+		int start: 0;
+		int i: 0;
+		while text:i is not 0
+			if text:i is '\n'
+				int stop: i;
+				if stop > start and text:(stop - 1) is '\r'
+					stop--;
+				;;
+				call Keep: text + start stop - start;
+				start is i + 1;
+			;;
+			i++;
+		;;
+		if i > start
+			parts++ text + start;
+		;;
+	[end]
+
+	# what's between spaces, however many, with nothing for the ends
+	[Words: ptr<u8> text: 0;]
+		parts.len is 0;
+		int i: 0;
+		while true
+			while (Strings.IsBlank: text:i)
+				i++;
+			;;
+			if text:i is 0 return;
+			int start: i;
+			while text:i is not 0 and not (Strings.IsBlank: text:i)
+				i++;
+			;;
+			call Keep: text + start i - start;
+		;;
+	[end]
+
+	[Keep: ptr<u8> text: 0; int length: 0;]
+		new Buffer part;
+		call part.AddBytes: text length;
+		parts++ (part.Text);
+	[end]
+
+	# all of them as one text, with between between each two
+	[Join: ptr<u8> between: 0; : str]
+		new Buffer whole;
+		while int i: 0; i < parts.len; i++;
+			if i > 0
+				call whole.Add: between;
+			;;
+			call whole.Add: parts:i;
+		;;
+		str result: (whole.Text);
+	[end: result]
+}

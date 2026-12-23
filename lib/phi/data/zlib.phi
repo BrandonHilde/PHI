@@ -1,0 +1,171 @@
+# Data packed as zlib does (RFC 1950 and 1951), as a PNG's pixels are: anything that reads zlib data
+# reads it. It finds what's repeated within 32 KB and uses the fixed codes, which is quick and small,
+# if not the smallest (32-bit kernels and programs).
+#
+#   use data.zlib;
+#   new Buffer packed;
+#   call Zlib.Pack: pixels size packed;                  # added to the end of packed
+#   u32 sum: (Zlib.Adler: pixels size);                  # Adler-32, which the end of it is
+
+use data.buffer;
+
+struct.ZlibBits
+{
+	u32 held;                   # bits not written yet, the first lowest, and how many
+	int count;
+
+	[Put: Buffer target; u32 value: 0; int bits: 0;]
+		held is held | (value << count);
+		count++ bits;
+		while count >= 8
+			call target.AddByte: held as u8;
+			held is held >> 8;
+			count-- 8;
+		;;
+	[end]
+
+	# a code, whose highest bit goes first
+	[PutCode: Buffer target; u32 code: 0; int bits: 0;]
+		u32 turned: 0;
+		while int i: 0; i < bits; i++;
+			turned is (turned << 1) | ((code >> i) & 1);
+		;;
+		call Put: target turned bits;
+	[end]
+
+	# a byte (0 to 255), the end (256), or a length (257 and more), in the fixed codes
+	[PutSymbol: Buffer target; u32 symbol: 0;]
+		if symbol < 144
+			call PutCode: target 0x30 + symbol 8;
+			return;
+		;;
+		if symbol < 256
+			call PutCode: target 0x190 + (symbol - 144) 9;
+			return;
+		;;
+		if symbol < 280
+			call PutCode: target symbol - 256 7;
+			return;
+		;;
+		call PutCode: target 0xC0 + (symbol - 280) 8;
+	[end]
+}
+
+phi.Zlib:Library
+{
+	const int WINDOW: 32768;
+	const int LONGEST: 258;               # the most one copy repeats
+	const int TRIES: 32;                  # how many earlier places are looked at for the longest
+
+	[Pack: ptr<u8> data: 0; int size: 0; Buffer target;]
+		call target.AddByte: 0x78;
+		call target.AddByte: 0x9C;
+		ZlibBits bits;
+		call bits.Put: target 1 1;        # the last block (and the only one)
+		call bits.Put: target 1 2;        # of the fixed codes
+		# the last place each three bytes were (by their hash), and for each place, the one before it
+		ptr<int> heads: new int[WINDOW];
+		ptr<int> before: new int[WINDOW];
+		while int h: 0; h < WINDOW; h++;
+			heads:h is -1;
+		;;
+		int i: 0;
+		while i < size
+			int length: 0;
+			int back: 0;
+			if i + 3 <= size
+				int place: heads:(Mark: data + i);
+				int most: size - i;
+				if most > LONGEST
+					most is LONGEST;
+				;;
+				int tries: TRIES;
+				while place >= 0 and i - place <= WINDOW - 1 and tries > 0
+					int n: 0;
+					while n < most and data:(place + n) is data:(i + n)
+						n++;
+					;;
+					if n > length
+						length is n;
+						back is i - place;
+						if n is most break;
+					;;
+					place is before:(place % WINDOW);
+					tries--;
+				;;
+			;;
+			if length < 3
+				call bits.PutSymbol: target data:i;
+				length is 1;
+			;;
+			else
+				call Copy: bits target length back;
+			;;
+			while int k: 0; k < length; k++;
+				if i + 3 <= size
+					int mark: (Mark: data + i);
+					before:(i % WINDOW) is heads:mark;
+					heads:mark is i;
+				;;
+				i++;
+			;;
+		;;
+		call bits.PutSymbol: target 256;
+		if bits.count > 0
+			call bits.Put: target 0 8 - bits.count;
+		;;
+		free heads;
+		free before;
+		u32 sum: (Adler: data size);
+		while int s: 24; s >= 0; s-- 8;
+			call target.AddByte: (sum >> s) as u8;
+		;;
+	[end]
+
+	# three bytes' place in heads
+	[Mark: ptr<u8> p: 0; : int]
+		u32 three: p:0 | (p:1 << 8) | (p:2 << 16);
+	[end: ((three * 0x9E3779B1) >> 17) as int]
+
+	# length bytes again from back bytes ago: each a code, and the bits that say which of its group
+	[Copy: ZlibBits bits; Buffer target; int length: 0; int back: 0;]
+		if length is LONGEST
+			call bits.PutSymbol: target 285;
+		;;
+		else
+			int n: length - 3;
+			int more: 0;
+			while (n >> more) >= 8
+				more++;
+			;;
+			call bits.PutSymbol: target (257 + more * 4 + (n >> more)) as u32;
+			call bits.Put: target (n & ((1 << more) - 1)) as u32 more;
+		;;
+		int d: back - 1;
+		int extra: 0;
+		while (d >> extra) >= 4
+			extra++;
+		;;
+		call bits.PutCode: target (extra * 2 + (d >> extra)) as u32 5;
+		call bits.Put: target (d & ((1 << extra) - 1)) as u32 extra;
+	[end]
+
+	[Adler: ptr<u8> data: 0; int size: 0; : u32]
+		u32 a: 1;
+		u32 b: 0;
+		int i: 0;
+		while i < size
+			int stop: i + 5552;               # (the most whose sums fit before they're cut)
+			if stop > size
+				stop is size;
+			;;
+			while i < stop
+				a is a + data:i;
+				b is b + a;
+				i++;
+			;;
+			a is a % 65521;
+			b is b % 65521;
+		;;
+	[end: (b << 16) | a]
+}
