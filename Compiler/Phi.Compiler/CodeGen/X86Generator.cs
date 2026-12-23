@@ -5126,6 +5126,30 @@ namespace Phi.Compiler.CodeGen
                 return new Place { Computed = true, Linear = true };
             }
 
+            // the characters of an element of a str array without a size (a list, a struct's, a
+            // parameter): checked against its room, .max slots on. (16-bit code keeps no rooms.)
+            if (ix.Target is IndexExpr { Target.Type: { Open: true, TextTable: true } } listed && unit.Kind is UnitKind.Kernel or UnitKind.Program)
+            {
+                EmitExpr(ix.Index);
+                Emit("push eax");
+                string? most = unsafeDepth > 0 ? null
+                    : listed.Target is NameExpr { Symbol: VariableSymbol list } ? $"dword [{list.Label} + {ViewMax}]"
+                    : RoomsOf(listed.Target);
+                EmitPlaceAddress(listed);
+                Emit($"mov {R("ebx")}, {R("eax")}");
+                Emit("pop eax");
+                if (most != null)
+                {
+                    Emit($"mov edx, {most}");
+                    Emit($"mov edx, [ebx + edx*{Word}]");
+                    Emit($"and edx, {RoomMask}      ; its room");
+                    EmitIndexCheck(ix, "jb", "edx");
+                }
+                Emit($"mov {R("ebx")}, {Q} [ebx]");
+                Emit($"add {R("ebx")}, {R("eax")}");
+                return new Place { Computed = true, Linear = true };
+            }
+
             // the characters of a new str field: checked against its room
             if (ix.Target.Type.IsHeapText)
             {

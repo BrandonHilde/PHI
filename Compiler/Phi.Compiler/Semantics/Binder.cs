@@ -7606,6 +7606,7 @@ namespace Phi.Compiler.Semantics
             NameExpr { Symbol: VariableSymbol { Grows: true } } => null,   // checked against its room when it runs
             NameExpr { Symbol: VariableSymbol v } => v.Capacity,
             IndexExpr { Target: NameExpr { Symbol: VariableSymbol { GrowingElements: true } } } => null,   // checked against its room
+            IndexExpr { Target.Type: { Open: true, TextTable: true } } => null,   // (a list's, or a parameter's: the same)
             IndexExpr { Target: NameExpr { Symbol: VariableSymbol v } } => v.Capacity, // an element of a str array
             _ => null,
         };

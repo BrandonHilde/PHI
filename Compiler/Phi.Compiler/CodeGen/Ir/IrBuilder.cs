@@ -2687,13 +2687,35 @@ namespace Phi.Compiler.CodeGen.Ir
         /// A character's text and index, the index checked: against the room of a str that grows
         /// (which changes, so read from its slot), or the room a str with a size has.
         /// </summary>
-        /// <summary>For ARM: a character of a str table's element (words:1:i), checked against the element's room, the table's size of slots on.</summary>
-        bool TableCharacter(IndexExpr c) => arm && c.Target is IndexExpr te && TextTableElement(te) && !te.Target.Type.Open;
+        /// <summary>
+        /// A character of a str array's element (words:1:i), checked against the element's room: for ARM of a table, and for
+        /// both of an array without a size (a list, a struct's, a parameter).
+        /// </summary>
+        bool TableCharacter(IndexExpr c) => c.Target is IndexExpr te && TextTableElement(te) && (arm || te.Target.Type.Open);
 
         (VReg Text, Opnd Index) CharacterElement(IndexExpr c)
         {
             PhiType it = Real(c.Index);
             Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
+            if (TableCharacter(c) && ((IndexExpr)c.Target).Target.Type.Open)
+            {
+                // (the index first: what it calls could add to the array, which moves its elements)
+                var element = (IndexExpr)c.Target;
+                Opnd listIndex = InReg(Convert(Value(c.Index), it, IndexType(it.IsSigned)), Addr);
+                VReg slot = TextSlotOf(element);
+                if (unsafeDepth == 0)
+                {
+                    // its room is .max slots on
+                    VReg most = LoadAt(ViewOf(element.Target), ViewMax, PhiType.U32), far = fn.NewAddress();
+                    Emit(new ExtendI { Dst = far, Src = most, Signed = false });
+                    VReg room = LoadAt(Offset(slot, far, PhiType.AddressSize, fn.NewAddress()), 0, PhiType.U32);
+                    VReg masked = fn.NewValue(false), limit = fn.NewAddress();
+                    Emit(new BinI { Op = BinOp.And, Dst = masked, A = room, B = Opnd.Const(0x3FFFFFFF) });
+                    Emit(new ExtendI { Dst = limit, Src = masked, Signed = false });
+                    Emit(new CheckI { Index = listIndex.Reg!, LimitValue = limit, At = c, Held = HeldStores() });
+                }
+                return (LoadAt(slot, 0, PhiType.PointerTo(PhiType.U8)), listIndex);
+            }
             if (TableCharacter(c))
             {
                 var (tableSlot, roomOffset, _) = TableSlotOf((IndexExpr)c.Target);

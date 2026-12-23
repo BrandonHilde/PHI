@@ -56,6 +56,8 @@ phi.Members:Library
 				;;
 			;;
 			is IndexExpr i
+				ptr<PhiType> of: (Binder.TypeOf: i.target);
+				if of.open and (of.IsTextTable) return -1;      # a list's, or a parameter's: checked when it runs
 				if i.target is NameExpr n
 					if n.symbol is empty return -1;
 					if n.symbol is VariableSymbol v

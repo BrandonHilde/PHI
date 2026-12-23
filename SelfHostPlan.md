@@ -246,7 +246,10 @@ programs made at random that bind, `--broken 8000 --seed 5` for broken files, `-
 - an object that a call gave and nothing kept (`call list.Make: 6;`) wasn't freed in an x86 program's own body, and nowhere
   for a call through an interface or a method value;
 - a Mac program couldn't call a method that gives an object or a `ref` through an interface or a method value, as the
-  others can.
+  others can;
+- a fault inside one of phi's own routines in a Mac program named a line of another file;
+- a character of a text in a list (`names:1:2`, `names` a `str names[]` or a parameter) stopped the program as out of range,
+  wherever it was; of one in a struct's list, x86 didn't check it at all, and a Mac program couldn't have it.
 
 At each gate, time and memory are no more than the C#'s on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and
 260 MB to read and check PHI Media, on the M1 Mac; both to be measured again at the freeze).

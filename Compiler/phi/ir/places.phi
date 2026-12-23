@@ -335,12 +335,32 @@ phi.FormPlaces:Library
 
 	# ---------------------------------------------------------------- a str's characters
 
-	# For ARM: a character of a str table's element (words:1:i), checked against the element's room, the table's
-	# size of slots on.
+	# A character of a str array's element (words:1:i), checked against the element's room: for ARM of a table, and
+	# for both of an array without a size (a list, a struct's, a parameter).
 	[TableCharacter: IndexExpr c; : bln]
-		if not Form.on_arm return false;
-		if c.target is IndexExpr te return (FormText.TableElement: te) and not ((Binder.TypeOf: te.target).open);
+		if c.target is IndexExpr te return (FormText.TableElement: te) and (Form.on_arm or ((Binder.TypeOf: te.target).open));
 	[end: false]
+
+	[OfList: IndexExpr c; : bln]
+		if c.target is IndexExpr te return ((Binder.TypeOf: te.target).open);
+	[end: false]
+
+	# a character of a list's element: the index first (what it calls could add to the list, which moves its
+	# elements), then the element's slot, and its room .max slots on
+	[ListCharacter: IndexExpr c; ElementAt there;]
+		there.index is (Ir.Of: (FormValues.InReg: (IndexValue: c) (Form.Addr)));
+		if c.target is IndexExpr te
+			VReg slot: (FormText.ElementSlot: te);
+			if Form.unsafe_depth is 0
+				VReg most: (Put.LoadAt: (FormArrays.ViewOf: te.target) Form.view_max Types.u32_);
+				VReg far: (Put.Address);
+				call Put.Extend: far most;
+				VReg place: (Offset: slot (Ir.Of: far) Form.word (Put.Address));
+				call UnderRoom: place 0 there.index c.head.start;
+			;;
+			there.base is (Put.LoadAt: slot 0 (Types.PointerTo: Types.u8_));
+		;;
+	[end]
 
 	# A character of a str this form reads (and whose address it works out): one that grows, or with a room it's
 	# checked against.
@@ -362,6 +382,10 @@ phi.FormPlaces:Library
 	# from its slot), or the room a str with a size has.
 	[Character: IndexExpr c; ElementAt there;]
 		there.scale is 1;
+		if (TableCharacter: c) and (OfList: c)
+			call ListCharacter: c there;
+			return;
+		;;
 		if (TableCharacter: c)
 			TableSlot slot;
 			if c.target is IndexExpr te

@@ -63,6 +63,17 @@ phi.TextGrowingArraysProgram:Program
 	copy.len is 0;
 	log 'its texts back: ' (Heap.used_blocks is roomOnly) '\n';
 
+	# a character of an element, read and written (checked against the element's room)
+	str spelt[];
+	spelt++ 'delta' 'omega';
+	int row: 1;
+	int column: 2;
+	log 'a character: ' spelt:row:column ' ' (Letter: spelt row 0) '\n';
+	spelt:row:column is 'E';
+	spelt:0:0 is 'D';
+	call Capital: spelt row;
+	log 'written: ' spelt:0 ' ' spelt:1 '\n';
+
 	# a method's own array, and its texts, go back to the heap when it ends
 	u32 before: Heap.used_blocks;
 	call Local;
@@ -80,6 +91,13 @@ phi.TextGrowingArraysProgram:Program
 		while int i: 0; i < rows.len; i++;
 			rows:i is rows:i '!';
 		;;
+	[end]
+
+	[Letter: str rows[]; int row: 0; int column: 0; : int]
+	[end: rows:row:column]
+
+	[Capital: str rows[]; int row: 0;]
+		rows:row:0 is 'O';
 	[end]
 
 	[Local:]
