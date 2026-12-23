@@ -384,9 +384,8 @@ phi.Phi:Program
 		if profile and host is not Host.PHI_OS
 			call Usage.Refuse: '--profile samples a kernel in QEMU, so it goes without --target';
 		;;
-		if host is not Host.MACOS
-			call Say.Fail: 'this phi, the one written in PHI, runs macOS programs so far (phi load --target macos)';
-		;;
+		loading.target is host;
+		loading.profiles is profile;
 		exit (loading.Run);
 	[end]
 
@@ -499,10 +498,12 @@ phi.Phi:Program
 		;;
 	[end: 'tests']
 
+	bln alone: false;                       # NAME.machines is left out of it
+
 	# phi build and phi run, for every system but macOS
 	[Made: BuildWanted wanted; bln runs: false; bln keeps: false;]
 		# NAME.machines: the program and the machines it lists, on one network
-		if wanted.host is Host.PHI_OS
+		if wanted.host is Host.PHI_OS and not alone
 			str manifest: (Machines.ManifestFor: wanted.file);
 			if manifest.len > 0
 				int code: (Machines.Build: wanted.file manifest wanted.added runs);
@@ -665,6 +666,7 @@ phi.Phi:Program
 			;;
 		;;
 		bln dry: (options.Flag: '--dry');       # (and what stops a build is found, with nothing built)
+		alone is (options.Flag: '--alone');     # (and phi load's server is built without the machines beside it)
 		bln listing: (options.Flag: '--listing');   # (and what each address is, for one that ran out of time)
 		ptr<u8> command: 'build';
 		if runs

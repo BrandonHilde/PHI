@@ -1,19 +1,27 @@
-# phi load: how a server holds up (Compiler/Phi.Cli/LoadTester.cs). The server is a program run on this computer, in a
-# folder of its own with copies of the files beside it, as a fresh disk would have them. The clients are programs too, one
-# for each 100 connections, reaching it at 127.0.0.1: lib/phi/test/load.phi, or --client's, each built with a class
-# LoadSettings (its share of the connections, how long, which port, TLS's root and name) and a class Machine.
+# phi load: how a server holds up (Compiler/Phi.Cli/LoadTester.cs). Without --target the server is a kernel, in QEMU: machine 1
+# (as Machine.address says) on a network with as many load-client kernels as it takes to open the connections, up to 100
+# each (QEMU's user network, on Windows, stops serving a guest at a couple of dozen connections from the computer).
+#
+# With --target, the server is a program run on this computer, in a folder of its own with copies of the files beside it, as
+# a fresh disk would have them. The clients are programs too, one for each 100 connections, reaching it at 127.0.0.1.
+#
+# The client is lib/phi/test/load.phi, or --client's, each built with a class LoadSettings (its share of the connections,
+# how long, which port, TLS's root and name) and a class Machine.
 #
 # The default client logs its connections in, has each say a line a second and checks that every answer comes back in
 # order; its last line is "load: connections 100 logged 100 ...", which this adds up. Another's is "load: NAME COUNT NAME
 # COUNT ...", added up too (the largest, for a name that starts with "most"); it passes when its problems are 0. A server
 # that writes "tick: N ticks in MS ms, L late, longest X ms, P players" (or "zone Z tick: ...") has its tick checked: after
 # the first such line, and once it has as many players as it gets, no tick may be late.
-#
-# Without --target, the C#'s load boots kernels on a network in QEMU: not here yet, nor another system's programs.
 use command.building;
-use command.checking;
+use command.network;
+use command.profiling;
+use command.qemu;
+use command.runner;
 use command.say;
 use command.testing;
+use command.where;
+use program;
 use lang.float;
 use data.buffer;
 use data.numbers;
@@ -69,7 +77,12 @@ struct.LoadCount
 phi.LoadText:Library
 {
 	const int EACH: 100;            # how many connections a client has
-	str PROGRAM: '\nuse net.sockets;\nphi.LoadMachine:Program\n{\n}\n';     # what makes a load client one
+	const u32 LOOPBACK: 0x7F000001;
+	const u32 FIRST: 0x0A000301;    # machine 1's address on the network of machines
+
+	# what makes a load client a program, or a kernel, with the network it uses
+	str PROGRAM: '\nuse net.sockets;\nphi.LoadMachine:Program\n{\n}\n';
+	str KERNEL: '\nuse net.tcp;\nuse net.udp;\nphi.LoadMachine:Kernel\n{\n}\n';
 
 	# with commas between its thousands
 	[Grouped: i64 value: 0; : str]
@@ -111,44 +124,122 @@ struct.Loading
 	new str root;                   # --root's file and --host's name, or ''
 	new str host;
 
+	Host target;                    # PHI_OS: kernels in QEMU
+	bln profiles;                   # the server's CPU is sampled while it runs, as phi profile does
+
 	new str out_;
+	new str source;                 # the client's file
+	int clients;
 	str warnings[];
 	str errors[];
-	ref Command runs[];             # the clients
 	TickReport reports[];
 	int arrived[];                  # when each report came
+	int begun;
+	Buffer served;                  # all the server wrote,
+	Pieces finished;                # what each client that got to its totals did,
+	str problems[];                 # and what's said of one that didn't
 
 	# phi's exit code
 	[Run: : int]
 		if not (Environment.Program: Testing.own)
 			call Say.Fail: 'can\'t tell where this phi is, to build the programs with';
 		;;
+		bln kernels: target is Host.PHI_OS;
+		if not kernels
+			if not (Runner.CanRun: target)
+				call Say.Error: Runner.why;
+				return 1;
+			;;
+		;;
 		server is (Paths.Full: server);
-		out_ is (Paths.Join: (Building.Home: server) ('build/' (Paths.Stem: server) '.load.macos'));
+		if kernels
+			out_ is (Paths.Join: (Paths.Folder: server) ('build/' (Paths.Stem: server) '.load'));
+		;;
+		else
+			out_ is (Paths.Join: (Building.Home: server) ('build/' (Paths.Stem: server) '.load.' (Hosts.FlagName: target)));
+		;;
 		call MakeFolder: out_;
-		int clients: (connections + LoadText.EACH - 1) / LoadText.EACH;
-		str none: '';
+		clients is (connections + LoadText.EACH - 1) / LoadText.EACH;
+		if not (BuildAll: kernels) return 1;
+
+		if kernels
+			call Machines_;
+		;;
+		else
+			call Programs;
+		;;
+		call WriteOutput: 'server.txt' served;
+
+		bln ok: false;
+		if client.len > 0
+			ok is (Custom);
+		;;
+		else
+			ok is (Lobby);
+		;;
+		if not (TickHeld: (served.Text))
+			ok is false;
+		;;
+		if kernels
+			log '  network:    ' (LoadText.Grouped: frames) ' frames\n';
+		;;
+		while each problem in problems
+			log '  ' problem '\n';
+			ok is false;
+		;;
+		str each_: 'program';
+		if kernels
+			each_ is 'machine';
+		;;
+		log '  (each ' each_ '\'s output: ' (LoadText.Near: out_) ')\n';
+		if ok
+			log 'passed\n';
+			return 0;
+		;;
+		log 'FAILED\n';
+	[end: 1]
+
+	# the server and the clients, with what's wrong with them said: true when all are built
+	[BuildAll: bln kernels: false; : bln]
+		int machines: clients + 1;
 		str server_out: (Paths.Join: out_ 'server');
-		bln built: (Build: server server_out none);
-		str source: client;
+		str added: '';
+		if kernels
+			call MakeFolder: server_out;
+			added is (Paths.Join: server_out 'added.phi');
+			call Write: added (Machines.Class: 1 machines LoadText.FIRST LoadText.FIRST);
+			call Files.Delete: (Image: 0);
+		;;
+		bln built: (Build: server server_out added);
+		str around: LoadText.PROGRAM;
+		str uses: 'use net.sockets;\n';
+		if kernels
+			around is LoadText.KERNEL;
+			uses is 'use net.tcp;\nuse net.udp;\n';
+		;;
 		if client.len > 0
 			source is (Paths.Full: client);
 		;;
 		else
-			# (the network's use line first: a module's classes start in the order they're used, and the client's body
+			# (the network's use lines first: a module's classes start in the order they're used, and the client's body
 			# talks to the network as it starts)
 			source is (Paths.Join: out_ 'client.phi');
-			call Write: source '# made by phi load\nuse net.sockets;\nuse test.load;\n';
+			call Write: source ('# made by phi load\n' uses 'use test.load;\n');
 		;;
 		while int c: 0; c < clients and errors.len is 0; c++;
+			int number: c + 2;
 			int share: connections - c * LoadText.EACH;
 			if share > LoadText.EACH
 				share is LoadText.EACH;
 			;;
-			str place: (Paths.Join: out_ ('client.' c + 2));
+			str place: (Paths.Join: out_ ('client.' number));
 			call MakeFolder: place;
-			str added: (Paths.Join: place 'added.phi');
-			call Write: added (LoadText.PROGRAM (Checking.MachineClass: (c + 2) (clients + 1) '7F000001' '7F000001') (Settings: share));
+			added is (Paths.Join: place 'added.phi');
+			str machine: (Machines.Class: number machines LoadText.LOOPBACK LoadText.LOOPBACK);
+			if kernels
+				machine is (Machines.Class: number machines (LoadText.FIRST + number as u32 - 1) LoadText.FIRST);
+			;;
+			call Write: added (around machine (Settings: share));
 			built is (Build: source place added);
 		;;
 		while each warning in warnings
@@ -161,8 +252,106 @@ struct.Loading
 			;;
 			call Say.Error: error;
 		;;
-		if errors.len > 0 return 1;
+		if errors.len > 0 return false;
+		if kernels and not (Files.IsFile: (Image: 0))
+			call Say.Error: 'phi load needs a kernel, not a user program';
+			return false;
+		;;
+	[end: true]
 
+	# a machine's disk image, or a program: the server's (0) or a client's
+	[Made: int i: 0; : str]
+		if i is 0 return (Paths.Join: out_ ('server/' (Paths.Stem: server)));
+	[end: (Paths.Join: out_ ('client.' i + 1 '/' (Paths.Stem: source)))]
+
+	[Image: int i: 0; : str]
+	[end: ((Made: i) '.img')]
+
+	[What: : str]
+		if client.len > 0 return (connections ' of ' (LoadText.Near: source) ' to ' (LoadText.Near: server));
+	[end: (connections ' connections to ' (LoadText.Near: server) ' (port ' port ')')]
+
+	# ---------------------------------------------------------------- kernels in QEMU
+
+	int frames;                     # that went over the network
+
+	[Machines_]
+		log 'phi load: ' (What) ' from ' clients ' machines, for ' seconds ' s\n';
+		new MachineList plain;
+		new VirtualNetwork network;
+		call network.Start: plain '';
+		ref QemuRun runs[];
+		while int i: 0; i <= clients; i++;
+			ref QemuRun one: new QemuRun;
+			one.image is (Image: i);
+			one.limit is (seconds + 240) * 1000;
+			new Pieces card;
+			call network.Arguments: (i + 1) card;
+			one.network++ card.parts;
+			if i is 0 and profiles
+				ref Sampler sampler: new Sampler;
+				one.sampler is sampler;
+			;;
+			call one.Start;
+			runs++ one;
+		;;
+		begun is (OS.GetTicks);
+		# a client is done when its totals are there, or its machine stops (it exits after them, which QEMU can do before its
+		# output is looked at again); the server runs until they all are
+		int seen[];
+		while seen.len < runs.len
+			seen++ 0;
+		;;
+		int going: runs.len;
+		while going > 0
+			bln moved: (network.Step);
+			going is 0;
+			while int i: 0; i < runs.len; i++;
+				ref QemuRun one: runs:i;
+				if (one.Step)
+					moved is true;
+				;;
+				if seen:i is not one.qemu.output.bytes.len
+					seen:i is one.qemu.output.bytes.len;
+					if i is 0
+						call Look: one.qemu.output;
+					;;
+					elif (Done: (one.qemu.output.Text))
+						one.any is true;
+					;;
+				;;
+				if not one.over
+					going++;
+				;;
+			;;
+			if going is 1 and not runs:0.over
+				runs:0.any is true;
+			;;
+			if not moved call OS.Sleep: 1;
+		;;
+		call network.Stop;
+		frames is network.frames;
+		call served.AddAll: runs:0.qemu.output.bytes;
+		while int i: 1; i < runs.len; i++;
+			ref QemuRun one: runs:i;
+			str failure: '';
+			if not (Done: (one.qemu.output.Text))
+				failure is ('machine ' i + 1 ' didn\'t finish: ' (one.Explain: 'no totals'));
+			;;
+			call Ended: i one.qemu.output failure;
+		;;
+		if not profiles return;
+		new NamedMaps maps;
+		call Where.Add: (Paths.Join: out_ 'server/kernel.lst') '' false maps;
+		new Profile profile;
+		profile.top is 12;
+		call profile.Tell: runs:0.sampler maps (seconds * 1000);
+		log (profile.report.Text) '\n';
+	[end]
+
+	# ---------------------------------------------------------------- programs here
+
+	[Programs]
 		# the server's own folder: the files beside it, as a fresh disk has them, and nothing it saved last time
 		str files: (Paths.Join: out_ 'server.files');
 		if (Files.Exists: files)
@@ -178,40 +367,22 @@ struct.Loading
 				;;
 			;;
 		;;
-		str what: (connections ' connections to ' (LoadText.Near: server) ' (port ' port ')');
-		if client.len > 0
-			what is (connections ' of ' (LoadText.Near: source) ' to ' (LoadText.Near: server));
-		;;
-		log 'phi load: ' what ', all macOS programs here (' clients ' clients), for ' seconds ' s\n';
+		log 'phi load: ' (What) ', all ' (Hosts.Name: target) ' programs here (' clients ' clients), for ' seconds ' s\n';
 
-		new Command serving;
-		serving.program is (Paths.Join: server_out (Paths.Stem: server));
-		serving.folder is files;
-		serving.keep is true;
-		serving.together is true;
-		serving.quiet is true;
-		if call serving.Start throws err2
-			call Say.Fail: ('can\'t start ' serving.program ': ' err2.text);
-		;;
-		while int s: 0; s < clients; s++;
-			ref Command one: new Command;
-			one.program is (Paths.Join: (Paths.Join: out_ ('client.' s + 2)) (Paths.Stem: source));
-			one.keep is true;
-			one.together is true;
-			one.quiet is true;
+		ref Command serving: (Begin: 0 files);
+		ref Command runs[];
+		while int s: 1; s <= clients; s++;
+			ref Command one: (Begin: s '');
 			runs++ one;
-			if call one.Start throws err3
-				call serving.Stop;
-				call Say.Fail: ('can\'t start ' one.program ': ' err3.text);
-			;;
 		;;
-		int begun: (OS.GetTicks);
+		begun is (OS.GetTicks);
 		int limit: (seconds + 240) * 1000;
 		int going: clients;
 		while going > 0
 			going is 0;
 			bln late: (OS.GetTicks) - begun > limit;
-			while each r in runs
+			while int k: 0; k < runs.len; k++;
+				ref Command r: runs:k;
 				if not r.going continue;
 				while (r.Read: 0)
 				;;
@@ -220,59 +391,69 @@ struct.Loading
 					continue;
 				;;
 				if late
-					call r.Stop;
+					call End: r (k + 1);
 					r.timed_out is true;
 					continue;
 				;;
 				going++;
 			;;
-			call Look: serving begun;
+			while (serving.Read: 0)
+			;;
+			call Look: serving.output;
 			call OS.Sleep: 20;
 		;;
-		call Look: serving begun;
-		call serving.Stop;
-		call Look: serving begun;
-		call WriteOutput: 'server.txt' serving.output;
-
-		str problems[];
-		ref Command finished[];
+		call End: serving 0;
+		call Look: serving.output;
+		call served.AddAll: serving.output.bytes;
 		while int k: 0; k < runs.len; k++;
 			ref Command ended: runs:k;
-			call WriteOutput: ('client.' k + 2 '.txt') ended.output;
-			if (Done: (ended.output.Text))
-				finished++ ended;
-				continue;
+			str failure: '';
+			if not (Done: (ended.output.Text))
+				str how: ('it ended with ' ended.code ', with no totals');
+				if ended.timed_out
+					how is ('timed out after ' seconds + 240 's');
+				;;
+				failure is ('client ' k + 2 ' didn\'t finish: ' how);
 			;;
-			str how: ('it ended with ' ended.code ', with no totals');
-			if ended.timed_out
-				how is ('timed out after ' seconds + 240 's');
-			;;
-			problems++ ('client ' k + 2 ' didn\'t finish: ' how);
+			call Ended: (k + 1) ended.output failure;
+			free ended;
 		;;
-		bln ok: false;
-		if client.len > 0
-			ok is (Custom: finished);
+		free serving;
+	[end]
+
+	[Program_: int i: 0; : str]
+		if (Hosts.IsWindows: target) return ((Made: i) '.exe');
+	[end: (Made: i)]
+
+	[Begin: int i: 0; str folder; : ref Command]
+		ref Command one: new Command;
+		call Runner.Prepare: one (Program_: i) target true (PidFile: i) folder;
+		one.keep is true;
+		one.quiet is true;
+		if call one.Start throws err
+			call Say.Fail: ('can\'t start ' (Program_: i) ': ' err.text);
 		;;
-		else
-			ok is (Lobby: finished);
+	[end: one]
+
+	# where a Linux program's process number is written, to end it by
+	[PidFile: int i: 0; : str]
+		if not (Hosts.IsLinux: target) return '';
+	[end: ((Made: i) '.pid')]
+
+	[End: ref Command one; int i: 0;]
+		call Runner.EndLeft: (Program_: i) target (PidFile: i);
+		call one.Stop;
+	[end]
+
+	# a client that's over: what it wrote is kept, and what's wrong with it, if anything
+	[Ended: int i: 0; Buffer output; str failure;]
+		call WriteOutput: ('client.' i + 1 '.txt') output;
+		if failure.len > 0
+			problems++ failure;
+			return;
 		;;
-		if not (TickHeld: (serving.output.Text))
-			ok is false;
-		;;
-		while each problem in problems
-			log '  ' problem '\n';
-			ok is false;
-		;;
-		log '  (each program\'s output: ' (LoadText.Near: out_) ')\n';
-		while each r in runs
-			free r;
-		;;
-		if ok
-			log 'passed\n';
-			return 0;
-		;;
-		log 'FAILED\n';
-	[end: 1]
+		finished.parts++ (output.Text);
+	[end]
 
 	[MakeFolder: str path;]
 		if call Files.MakeFolders: path throws err
@@ -297,7 +478,16 @@ struct.Loading
 	[Build: str source; str to; str added; : bln]
 		new Command phi_;
 		call Testing.Ask: phi_;
-		phi_.arguments++ 'build' source '--target' 'macos' '-o' to;
+		phi_.arguments++ 'build' source '-o' to;
+		if target is not Host.PHI_OS
+			phi_.arguments++ '--target' (Hosts.FlagName: target);
+		;;
+		else
+			phi_.arguments++ '--alone';
+		;;
+		if profiles
+			phi_.arguments++ '--listing';
+		;;
 		if added.len > 0
 			phi_.arguments++ '--added' added;
 		;;
@@ -345,10 +535,8 @@ struct.Loading
 	[end: ('\nphi.LoadSettings:Library\n{\n\tu32 connections: ' share ';\n\tu32 seconds: ' seconds ';\n\tu32 port: ' port ';\n' tls '}\n')]
 
 	# what the server has written so far, and when each new report of its tick came
-	[Look: Command serving; int begun;]
-		while (serving.Read: 0)
-		;;
-		call ReadReports: (serving.output.Text);
+	[Look: Buffer text;]
+		call ReadReports: (text.Text);
 		while arrived.len < reports.len
 			arrived++ (OS.GetTicks) - begun;
 		;;
@@ -383,26 +571,26 @@ struct.Loading
 	[end: false]
 
 	# the default client's: every connection logged in, answered in order and quit
-	[Lobby: ref Command finished[]; : bln]
+	[Lobby: : bln]
 		i64 sums[7];
 		while int z: 0; z < 7; z++;
 			sums:z is 0;
 		;;
 		i64 handshake: -1;
 		i64 refused: 0;
-		while each one in finished
+		while each one in finished.parts
 			i64 totals[7];
-			if not (Totals: (one.output.Text) totals) continue;
+			if not (Totals: one totals) continue;
 			while int t: 0; t < 6; t++;
 				sums:t is sums:t + totals:t;
 			;;
 			if totals:6 > sums:6
 				sums:6 is totals:6;
 			;;
-			int from: (Strings.Find: (one.output.Text) ' handshake ');
+			int from: (Strings.Find: one ' handshake ');
 			if from < 0 continue;
 			LoadReading reading;
-			reading.text is (one.output.Text);
+			reading.text is one;
 			reading.place is from;
 			i64 took: 0;
 			i64 failed: 0;
@@ -443,11 +631,11 @@ struct.Loading
 	[end: '']
 
 	# another client's totals, added up: it passes when problems is 0
-	[Custom: ref Command finished[]; : bln]
+	[Custom: : bln]
 		new LoadCount totals[];
-		while each one in finished
+		while each one in finished.parts
 			new Pieces words;
-			call words.Words: (LastCounts: (one.output.Text));
+			call words.Words: (LastCounts: one);
 			while int w: 0; w + 1 < words.parts.len; w is w + 2;
 				LoadReading reading;
 				reading.text is words.parts:(w + 1);
