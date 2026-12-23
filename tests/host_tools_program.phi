@@ -218,6 +218,10 @@ phi.HostTools:Program
 		str here: '';
 		call Environment.Folder: here;
 		log (Paths.IsFull: here) (Paths.IsFull: 'a/b') ' ' ((Paths.Full: 'a/./b//../c') is (Paths.Join: here (Paths.Join: 'a' 'c'))) ' ' ((Paths.Full: '.') is here) '\n';
+		# (Windows' own kinds of path, right or not a kind there is)
+		bln drives: (Paths.IsFull: 'C:/a');
+		str share: (Paths.Relative: '\\\\s\\t\\a' '\\\\s\\t\\b\\c');
+		log (not drives or ((Paths.Full: 'C:\\a\\.\\b..\\..\\c.') is 'C:\\a\\c' and share is '..\\b\\c' and (Paths.Join: 'C:' 'a') is 'C:\\a')) '\n';
 		str place: '';
 		log (Environment.Home: place) (Files.IsFolder: place) ' ' (Environment.Temp: place) (Files.IsFolder: place) ' ' (Environment.Where: 'phi-no-such-program' place) '\n';
 	[end]

@@ -248,7 +248,7 @@ phi.HostPrograms:Windows
 		ptr<u16> block: new u16[room];
 		int all: 0;
 		while int k: 0; settings:k is not 0; k++;
-			all++ (Kernel32.MultiByteToWideChar: 65001 0 settings:k (-1) block + all room - all);
+			all++ (Kernel32.MultiByteToWideChar: 65001 0 settings:k (-1) addr block:all room - all);
 		;;
 		block:all is 0;
 		block:(all + 1) is 0;

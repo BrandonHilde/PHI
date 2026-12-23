@@ -149,6 +149,15 @@ phi.HostStartup:Windows
 		if (Kernel32.MultiByteToWideChar: 65001 0 path (-1) addr wide 4096) is 0 return false;
 	[end: (Kernel32.SetCurrentDirectoryW: addr wide) is not 0]
 
+	# a path from the top, as Windows works it out (the dots a name ends with go, say), into target
+	[Full: ptr<u8> path: 0; ptr<u8> target: 0; int max: 0; : bln]
+		u16 wide[4096];
+		u16 full[4096];
+		if path:0 is 0 or (Kernel32.MultiByteToWideChar: 65001 0 path (-1) addr wide 4096) is 0 return false;
+		int length: (Kernel32.GetFullPathNameW: addr wide 4096 addr full 0) as int;
+		if length is 0 or length >= 4096 return false;
+	[end: (Into: addr full target max)]
+
 	# its own file, whole, into target
 	[Program: ptr<u8> target: 0; int max: 0; : bln]
 		u16 wide[4096];
@@ -165,6 +174,7 @@ Kernel32.FreeEnvironmentStringsW: ptr<u16> all;
 Kernel32.GetCommandLineW: : ptr<u16>;
 Kernel32.GetCurrentDirectoryW: u32 room  ptr<u16> path: u32;
 Kernel32.SetCurrentDirectoryW: ptr<u16> path;
+Kernel32.GetFullPathNameW: ptr<u16> path  u32 room  ptr<u16> full  ptr<ptr<u16>> name: u32;
 Kernel32.GetModuleFileNameW: ptr<u8> module  ptr<u16> path  u32 room: u32;
 Kernel32.WideCharToMultiByte: u32 page  u32 flags  ptr<u8> wide  int length  ptr<u8> text  int room  ptr<u8> default_character  ptr<u8> used_default;
 Kernel32.MultiByteToWideChar: u32 page  u32 flags  ptr<u8> text  int length  ptr<u16> wide  int room;

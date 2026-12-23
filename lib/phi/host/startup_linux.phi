@@ -72,6 +72,10 @@ phi.HostStartup:Linux
 	[SetFolder: ptr<u8> path: 0; : bln]
 	[end: (sys.ChangeFolder: path) is 0]
 
+	# a path from the top, if the system has rules of its own for that: this one doesn't
+	[Full: ptr<u8> path: 0; ptr<u8> target: 0; int max: 0; : bln]
+	[end: false]
+
 	# its own file, whole, into target
 	[Program: ptr<u8> target: 0; int max: 0; : bln]
 		int got: (sys.ReadLink: '/proc/self/exe' target (max - 1) as u32);

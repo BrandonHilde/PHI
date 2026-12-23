@@ -21,7 +21,7 @@ phi.Paths:Program
 	[end: c is '/' or (c is '\\' and HostStartup.ANY_CASE)]
 
 	# how much of path is where it starts from, which nothing takes off: / (on Windows C:\, C:, \ or
-	# \\server\share\), or 0 for one that starts from the folder the program's in
+	# \\server\share), or 0 for one that starts from the folder the program's in
 	[Root: ptr<u8> path: 0; : int]
 		if not HostStartup.ANY_CASE
 			if path:0 is '/' return 1;
@@ -30,9 +30,10 @@ phi.Paths:Program
 		if (IsBetween: path:0) and (IsBetween: path:1)
 			int i: 2;
 			int parts: 0;
-			while path:i is not 0 and parts < 2
+			while path:i is not 0              # (\\server\share, and not what's after it)
 				if (IsBetween: path:i)
 					parts++;
+					if parts is 2 return i;
 				;;
 				i++;
 			;;
@@ -68,7 +69,7 @@ phi.Paths:Program
 		int length: (Length: a);
 		if (Root: b) is 0
 			call whole.Add: a;
-			if length > 0 and b:0 is not 0 and not (IsBetween: a:(length - 1)) and not (length is 2 and (HasDrive: a))
+			if length > 0 and b:0 is not 0 and not (IsBetween: a:(length - 1))
 				call whole.AddByte: HostStartup.SEPARATOR;
 			;;
 		;;
@@ -167,6 +168,11 @@ phi.Paths:Program
 
 	# path from the top, with no . or .. or empty part in it, whether or not there's anything there
 	[Full: ptr<u8> path: 0; : str]
+		u8 theirs[4096];                  # (Windows has rules of its own for this, so it's asked)
+		if (HostStartup.Full: path addr theirs LONGEST)
+			str answer: addr theirs;
+			return answer;
+		;;
 		new Buffer whole;
 		if not (IsFull: path)
 			str here: '';
