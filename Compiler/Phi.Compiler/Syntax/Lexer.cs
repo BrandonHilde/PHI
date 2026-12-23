@@ -143,7 +143,8 @@ namespace Phi.Compiler.Syntax
                 return Make(TokenKind.Identifier, start);
             }
 
-            if (char.IsDigit(c)) return ReadNumber();
+            // (a number's digits are 0 to 9; those of other scripts can only be in a name, after its first letter)
+            if (char.IsAsciiDigit(c)) return ReadNumber();
             if (c == '\'')
             {
                 Token read = ReadString();
@@ -183,7 +184,9 @@ namespace Phi.Compiler.Syntax
                     kind = Match('=') ? TokenKind.GreaterEquals : Match('>') ? TokenKind.GreaterGreater : TokenKind.Greater;
                     break;
                 default:
-                    diagnostics.Error(file, new Span(start, 1), $"unexpected character '{c}'");
+                    // (a character past FFFF is two of a C# string's: one mistake, and shown whole)
+                    if (char.IsHighSurrogate(c) && char.IsLowSurrogate(Peek())) pos++;
+                    diagnostics.Error(file, Span.FromBounds(start, pos), $"unexpected character '{text[start..pos]}'");
                     kind = TokenKind.Bad;
                     break;
             }
@@ -194,7 +197,7 @@ namespace Phi.Compiler.Syntax
         /// <summary>The character after the digits that start `ahead` characters on.</summary>
         char PeekPastDigits(int ahead)
         {
-            while (char.IsDigit(Peek(ahead))) ahead++;
+            while (char.IsAsciiDigit(Peek(ahead))) ahead++;
             return Peek(ahead);
         }
 
@@ -217,7 +220,7 @@ namespace Phi.Compiler.Syntax
                 return MakeInteger(start, hex, 16);
             }
 
-            while (char.IsDigit(Peek()) || Peek() == '_') pos++;
+            while (char.IsAsciiDigit(Peek()) || Peek() == '_') pos++;
 
             // 0101b is binary, as long as the 'b' isn't the start of a longer word
             if (Peek() == 'b' && !char.IsLetterOrDigit(Peek(1)) && Peek(1) != '_')
@@ -231,18 +234,18 @@ namespace Phi.Compiler.Syntax
             }
 
             // 3.14, 6.02e23, 1e-5: a number with a point or an exponent is floating point
-            bool point = Peek() == '.' && char.IsDigit(Peek(1));
+            bool point = Peek() == '.' && char.IsAsciiDigit(Peek(1));
             if (point)
             {
                 pos++;
-                while (char.IsDigit(Peek()) || Peek() == '_') pos++;
+                while (char.IsAsciiDigit(Peek()) || Peek() == '_') pos++;
             }
             int sign = Peek(1) is '+' or '-' ? 1 : 0;
-            bool exponent = Peek() is 'e' or 'E' && char.IsDigit(Peek(1 + sign)) && !char.IsLetter(PeekPastDigits(1 + sign));
+            bool exponent = Peek() is 'e' or 'E' && char.IsAsciiDigit(Peek(1 + sign)) && !char.IsLetter(PeekPastDigits(1 + sign));
             if (exponent)
             {
                 pos += 1 + sign;
-                while (char.IsDigit(Peek())) pos++;
+                while (char.IsAsciiDigit(Peek())) pos++;
             }
             if (point || exponent)
             {
@@ -336,7 +339,9 @@ namespace Phi.Compiler.Syntax
                             break;
                         }
                         default:
-                            diagnostics.Error(file, new Span(pos - 2, 2), $"unknown escape '\\{e}'");
+                            int slash = pos - 2;
+                            if (char.IsHighSurrogate(e) && char.IsLowSurrogate(Peek())) pos++;
+                            diagnostics.Error(file, Span.FromBounds(slash, pos), $"unknown escape '{text[slash..pos]}'");
                             break;
                     }
                     continue;

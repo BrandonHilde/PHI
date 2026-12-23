@@ -17,6 +17,25 @@ namespace Phi.Compiler.Tests
             return tokens;
         }
 
+        // Digits of other scripts (they stopped the compiler, up to 1.2.1), and characters past FFFF,
+        // which are two of a C# string's: one mistake each, shown whole.
+        [Theory]
+        [InlineData("\u0663", "unexpected character '\u0663'", 1)]
+        [InlineData("1.\u0663", "unexpected character '\u0663'", 1)]
+        [InlineData("1\u0663", "unexpected character '\u0663'", 1)]
+        [InlineData("\U0001F600", "unexpected character '\U0001F600'", 2)]
+        [InlineData("'\\\U0001F600'", "unknown escape '\\\U0001F600'", 3)]
+        public void CharactersThatCantBeThere(string text, string message, int length)
+        {
+            Lex(text, out var diagnostics);
+            Diagnostic only = Assert.Single(diagnostics.Items);
+            Assert.Equal(message, only.Message);
+            Assert.Equal(length, only.Span.Length);
+        }
+
+        [Fact]
+        public void ANameTakesDigitsOfAnyScript() => Assert.Equal("a\u0663", Lex("a\u0663")[0].Text);
+
         [Theory]
         [InlineData("42", 42L)]
         [InlineData("0x2A", 42L)]
