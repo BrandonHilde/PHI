@@ -50,7 +50,7 @@ namespace Phi.Cli
         {
             if (target != Host.PhiOS) return RunOnHost(phiFile, target, connections, seconds, port, clientFile, root, host);
             string file = Path.GetFullPath(phiFile);
-            string outDir = Path.Combine(Path.GetDirectoryName(file)!, "build", Path.GetFileNameWithoutExtension(file) + ".load");
+            string outDir = Path.Combine(Builder.BuildHome(file), "build", Path.GetFileNameWithoutExtension(file) + ".load");
             Directory.CreateDirectory(outDir);
 
             int clients = (connections + PerMachine - 1) / PerMachine;

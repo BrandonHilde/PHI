@@ -128,7 +128,8 @@ library isn't on the computer is set aside and named (`SKIP`), not failed.
 A test of `phi` itself says so with a comment line, `# runs phi: why`. It's given the `phi` whose tests these are, as
 the setting `PHI_TESTED`, and the folder it's in, as `PHI_TESTS`, and it runs only as a program of the computer's own.
 `phi_itself_program.phi` is the one there is: it puts every case in `phi_itself/` to it. `messages.cases` has programs with
-the messages `phi check` must have for each, `layout.cases` files with how `phi fmt` lays them out, and `server.cases`
+the messages `phi check` must have for each, `builds.cases` programs with what the assembly `phi build` writes for
+each must have in it, or what it must say, `layout.cases` files with how `phi fmt` lays them out, and `server.cases`
 conversations with `phi lsp`; it also checks that `phi fuzz` makes the same programs from a seed on every system. A new
 message, or a mistake fixed in one, is a case there: each file says at its top how one is written.
 

@@ -1,8 +1,9 @@
 # runs phi: this asks the phi whose tests these are what it makes of the cases in phi_itself/. What it says of a program
-# (messages.cases, by phi check), how it lays out a file (layout.cases, by phi fmt), what it answers an editor
-# (server.cases, conversations with phi lsp), and which programs its fuzzers make for a seed (phi fuzz).
+# (messages.cases, by phi check), what it makes of one (builds.cases, by phi build), how it lays out a file (layout.cases, by
+# phi fmt), what it answers an editor (server.cases, conversations with phi lsp), and which programs its fuzzers make for a
+# seed (phi fuzz).
 #
-# takes up to 180 seconds: the C# phi takes a fifth of a second to start, and there are 600 cases
+# takes up to 180 seconds: the C# phi takes a fifth of a second to start, and there are 700 cases
 use data.buffer;
 use data.json;
 use crypto.sha256;
@@ -112,7 +113,8 @@ phi.PhiItself:Program
 			exit 1;
 		;;
 		folder is (Paths.Full: (Paths.Join: folder ('phi-itself-' (OS.CurrentTask) '-' (OS.GetTicks))));
-		call Messages;
+		call Many: 'messages' false;
+		call Many: 'builds' true;
 		call Layout;
 		call Conversations;
 		call Fuzzers;
@@ -143,11 +145,11 @@ phi.PhiItself:Program
 		wrong is 0;
 	[end]
 
-	# ---------------------------------------------------------------- what it says of a program
+	# ---------------------------------------------------------------- what it says of a program, and what it makes
 
-	[Messages]
+	[Many: str kind; bln builds: false;]
 		new Cases asked;
-		call asked.Load: 'messages.cases';
+		call asked.Load: (kind '.cases');
 		ref Command places[];
 		int which[AT_ONCE];
 		while int i: 0; i < AT_ONCE; i++;
@@ -167,7 +169,7 @@ phi.PhiItself:Program
 					next++;
 					moved is true;
 					ref Case fresh: asked.all:(which:p) as ref;
-					str where: (Paths.Join: folder ('messages' which:p));
+					str where: (Paths.Join: folder (kind which:p));
 					new Pieces given;
 					call given.Words: fresh.given;
 					while int f: 0; f < fresh.parts.len - 1; f++;
@@ -183,7 +185,12 @@ phi.PhiItself:Program
 					c.together is true;
 					c.quiet is true;
 					c.arguments.len is 0;
-					c.arguments++ 'check' given.parts:1 '--target' given.parts:0;
+					if builds
+						c.arguments++ 'build' given.parts:1 '--target' given.parts:0 '-o' 'made';
+					;;
+					else
+						c.arguments++ 'check' given.parts:1 '--target' given.parts:0;
+					;;
 					if call c.Start throws err
 						log 'can\'t start ' phi_ ': ' err.text '\n';
 						exit 1;
@@ -197,7 +204,12 @@ phi.PhiItself:Program
 				while (c.Read: 0)
 				;;
 				call c.Finish;
-				call Checked: asked.all:(which:p) c;
+				if builds
+					call Built: asked.all:(which:p) c;
+				;;
+				else
+					call Checked: asked.all:(which:p) c;
+				;;
 				which:p is -1;
 				done++;
 				moved is true;
@@ -209,7 +221,7 @@ phi.PhiItself:Program
 		while each c in places
 			free c;
 		;;
-		call Told: 'messages' asked.all.len;
+		call Told: kind asked.all.len;
 	[end]
 
 	[Checked: Case one; ref Command c;]
@@ -239,6 +251,177 @@ phi.PhiItself:Program
 			call Wrong: one.name wanted got;
 		;;
 	[end]
+
+	# what's asked of a program that was built, line by line: what isn't so is shown
+	[Built: Case one; ref Command c;]
+		new Pieces given;
+		call given.Words: one.given;
+		new Buffer code;
+		if not (Strings.Same: given.parts:2 '-')
+			# (a program for another system than PHI OS has it in obj/)
+			str made: (Paths.Join: c.folder 'made');
+			bln read: (Files.Read: (Paths.Join: made given.parts:2) code) or (Files.Read: (Paths.Join: made ('obj/' given.parts:2)) code);
+		;;
+		str part: (code.Text);
+		str said: (c.output.Text);
+		bln fails: false;
+		str from: '';
+		new Pieces asks;
+		call asks.Lines: one.parts:(one.parts.len - 1).text;
+		str not_so: '';
+		while each line in asks.parts
+			int space: (Strings.Find: line ' ');
+			if space < 0
+				space is line.len;
+			;;
+			str how: (Strings.Part: line 0 space);
+			str what: (Strings.Part: line (space + 1));
+			bln so: false;
+			when how
+				is 'fails'
+					fails is true;
+					so is true;
+				;;
+				is 'all'
+					part is (code.Text);
+					so is true;
+				;;
+				is 'from'
+					part is (From: (code.Text) what);
+					so is part.len > 0;
+				;;
+				is 'to'
+					part is (To: part what);
+					so is part.len > 0;
+				;;
+				is 'has'
+					so is (Times: part what) > 0;
+				;;
+				is 'lacks'
+					so is part.len > 0 and (Times: part what) is 0;
+				;;
+				is 'count'
+					int after: (Strings.Find: what ' ');
+					so is (Strings.Same: (Strings.Part: what 0 after) ('' (Times: part (Strings.Part: what (after + 1)))));
+				;;
+				is 'says'
+					so is (Strings.Contains: said what);
+				;;
+				is 'once'
+					new Pieces lines;
+					call lines.Lines: said;
+					int times: 0;
+					while each told in lines.parts
+						if (Strings.Contains: told what)
+							times++;
+						;;
+					;;
+					so is (times is 1);
+				;;
+			;;
+			if so continue;
+			if not_so.len > 0
+				not_so++ '\n';
+			;;
+			not_so++ line;
+		;;
+		if (c.code is not 0) is fails and not_so.len is 0 return;
+		if not_so.len is 0
+			not_so is 'it builds';
+			if fails
+				not_so is 'fails';
+			;;
+		;;
+		call Wrong: (one.name ' (' one.given ')') not_so ('it ended with ' c.code '\n' (Strings.Part: said 0 1500));
+	[end]
+
+	# what starts at the first line that's this one ('' when there's none)
+	[From: ptr<u8> text: ''; str line; : str]
+		int i: (LineOf: text line);
+		if i < 0 return '';
+	[end: (Strings.Part: text i)]
+
+	# what comes before the next line that's this one, after the first
+	[To: ptr<u8> text: ''; str line; : str]
+		int first: (Strings.Find: text '\n') + 1;
+		int i: (LineOf: (text + first) line);
+		if i < 0 return '';
+	[end: (Strings.Part: text 0 (first + i))]
+
+	# where the first line is that's this one, whatever it's indented by, or starts with it when it ends with *: -1 for none
+	[LineOf: ptr<u8> text: ''; str line; : int]
+		int size: line.len;
+		bln starts: line:(size - 1) is '*';
+		if starts
+			size--;
+		;;
+		int i: 0;
+		while text:i is not 0
+			int k: i;
+			while text:k is ' ' or text:k is '\t'
+				k++;
+			;;
+			int n: 0;
+			while n < size and text:(k + n) is line:n
+				n++;
+			;;
+			if n is size
+				u8 next: text:(k + n);
+				if starts or next is 0 or next is '\n' or next is '\r' return i;
+			;;
+			while text:i is not 0 and text:i is not '\n'
+				i++;
+			;;
+			if text:i is '\n'
+				i++;
+			;;
+		;;
+	[end: -1]
+
+	# how many places in the text a pattern fits
+	[Times: ptr<u8> text: ''; str pattern; : int]
+		int times: 0;
+		int i: 0;
+		while text:i is not 0
+			if text:i is pattern:0 or pattern:0 is '*'
+				if (Fits: (text + i) pattern 0)
+					times++;
+				;;
+			;;
+			i++;
+		;;
+	[end: times]
+
+	# whether a pattern, from its place at, fits here: * is anything on the line, and // where one ends and the next one's
+	# indentation
+	[Fits: ptr<u8> text: ''; str pattern; int place: 0; : bln]
+		int t: 0;
+		int p: place;
+		while p < pattern.len
+			if pattern:p is '*'
+				while true
+					if (Fits: (text + t) pattern (p + 1)) return true;
+					if text:t is 0 or text:t is '\n' return false;
+					t++;
+				;;
+			;;
+			if (Strings.Same: (Strings.Part: pattern p 4) ' // ')
+				while text:t is ' ' or text:t is '\r'
+					t++;
+				;;
+				if text:t is not '\n' return false;
+				t++;
+				while text:t is ' ' or text:t is '\t'
+					t++;
+				;;
+				p is p + 4;
+				continue;
+			;;
+			if text:t is not pattern:p return false;
+			t++;
+			p++;
+		;;
+	[end: true]
 
 	# ---------------------------------------------------------------- how it lays out a file
 

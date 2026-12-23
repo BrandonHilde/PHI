@@ -1,0 +1,1826 @@
+# Programs that are built, and what's asked of each: phi_itself_program.phi builds them. The first are from the compiler's
+# unit tests (Compiler/Phi.Compiler.Tests), whose names they have. A case is a line ==== NAME (SYSTEM FILE ASSEMBLY), the
+# program, a line ---- FILE before each other file, and after ---- asks, one to a line:
+#
+#   has TEXT        the assembly has it: * is anything on the line, and // the end of a line with the next one's indentation
+#   lacks TEXT      it doesn't
+#   count N TEXT    it has it N times
+#   from LINE       from here on it's asked of what starts at that line, and
+#   to LINE         ends at the next that's this (without one, at the end); all is the whole again
+#   says TEXT       the build says it, and once TEXT, in one line only
+#   fails           it doesn't build; without this it does
+
+==== BootAndKernelBecomeSeparateUnits (phios test.phi os.asm)
+phi.B:Bootloader
+{
+ call Bootloader.JumpToSectorTwo;
+}
+phi.K:OS
+{
+ log 'k';
+}
+---- asks
+has org 0x7E00
+==== PortsUseDx (phios test.phi boot.asm)
+phi.Test:Bootloader
+{
+out 0x3F8 65;
+u8 s: in 0x3FD;
+}
+---- asks
+has mov dx, 0x3F8
+has out dx, al
+has in al, dx
+==== EachSystemBuildsItsOwnVersionOfAModule (linux test.phi program.asm)
+use raw_linux;
+use raw_windows;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+---- raw_windows.phi
+phi.Raw:Windows
+{
+ [Which]
+ [end: 2]
+}
+---- asks
+has ; method Raw.Which
+has raw_linux.phi
+lacks raw_windows.phi
+==== OutsideALoopOnlyTheSmallest (linux64 test.phi program.asm)
+phi.T:Program
+{
+	u8 buffer[64];
+	exit 0;
+
+	[Put16: int pos: 0; u32 value: 0;]
+		buffer:pos is (value >> 8) as u8;
+		buffer:(pos + 1) is value as u8;
+	[end]
+
+	[Put32: int pos: 0; u32 value: 0;]
+		buffer:pos is value >> 24;
+		buffer:(pos + 1) is (value >> 16) as u8;
+		buffer:(pos + 2) is (value >> 8) as u8;
+		buffer:(pos + 3) is value as u8;
+	[end]
+
+	[Mix: u32 value: 0; : u32]
+	[end: (value >> 3) ^ value * 31]
+
+	[Once: u32 seed: 0;]
+		call Put16: 4 (Mix: seed);
+	[end]
+}
+---- asks
+from phi_line_11:
+has call M_T_Put16
+lacks call M_T_Mix
+==== ReachesElementsANumberApartAtOnePointer (linux64 test.phi program.asm)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0; u32 value: 0;]
+		while int i: 0; i < 25; i++;
+			int pos: i * 4;
+			bytes:pos is value as u8;
+			bytes:(pos + 1) is (value >> 8) as u8;
+			bytes:(pos + 2) is (value >> 16) as u8;
+			bytes:(pos + 3) is (value >> 24) as u8;
+		;;
+	[end]
+}
+---- asks
+from phi_line_1:
+to ; where each line's code starts, the line and its file (a CPU exception's error says its line)
+has mov byte [rdi + 1], 
+has mov byte [rdi + 2], 
+has mov byte [rdi + 3], 
+has add rdi, 4
+has , 2147483644
+==== InterruptHandlersSaveEverythingAndReturnWithIret (phios test.phi boot.asm)
+phi.Test:Bootloader
+{
+call OS.SetInterruptHandler: 9 addr H;
+[isr H]
+ debug 'x';
+[end]
+}
+---- asks
+from M_Test_H:
+to iret
+has pushad
+has popad
+==== CountsTheMethodsPutInInsideOne (linux64 test.phi program.asm)
+phi.T:Program
+{
+	u8 buffer[64];
+	exit 0;
+
+	[Put16: int pos: 0; u32 value: 0;]
+		buffer:pos is (value >> 8) as u8;
+		buffer:(pos + 1) is value as u8;
+	[end]
+
+	[Put32: int pos: 0; u32 value: 0;]
+		buffer:pos is value >> 24;
+		buffer:(pos + 1) is (value >> 16) as u8;
+		buffer:(pos + 2) is (value >> 8) as u8;
+		buffer:(pos + 3) is value as u8;
+	[end]
+
+	[Both: int pos: 0; u32 value: 0;]
+		call Put32: pos value;
+		call Put32: pos + 4 value;
+		call Put32: pos + 8 value;
+	[end]
+
+	[Fill]
+		while int i: 0; i < 5; i++;
+			call Both: i * 12 i as u32;
+		;;
+	[end]
+}
+---- asks
+from phi_line_13:
+lacks call M_T_Both
+has call M_T_Put32
+==== EachSystemBuildsItsOwnVersionOfAModule (windows test.phi program.asm)
+use raw_linux;
+use raw_windows;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+---- raw_windows.phi
+phi.Raw:Windows
+{
+ [Which]
+ [end: 2]
+}
+---- asks
+has ; method Raw.Which
+has raw_windows.phi
+lacks raw_linux.phi
+==== StoresAByteWithoutNarrowingItFirst (linux64 test.phi program.asm)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0; u32 value: 0;]
+		bytes:3 is (value >> 16) as u8;
+		bytes:4 is (value >> 8) as u8;
+		bytes:5 is value as u8;
+	[end]
+}
+---- asks
+from phi_line_1:
+to ; where each line's code starts, the line and its file (a CPU exception's error says its line)
+lacks movzx
+==== StoresAByteWithoutNarrowingItFirst (linux64 test.phi program.asm)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0; u32 value: 0;]
+		u8 low: value as u8;
+		bytes:7 is low;
+		bytes:8 is low / 3;
+	[end]
+}
+---- asks
+from phi_line_1:
+to ; where each line's code starts, the line and its file (a CPU exception's error says its line)
+has movzx
+==== AReturnedObjectIsHandedOverNotFreed (phios test.phi kernel.asm)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+new Point p: (Make);
+[Make]
+ new Point made: 1 2;
+[end: made]
+}
+---- asks
+has handed to the caller
+lacks phi_clone_Point:
+==== EachSystemBuildsItsOwnVersionOfAModule (windows64 test.phi program.asm)
+use raw_linux;
+use raw_windows;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+---- raw_windows.phi
+phi.Raw:Windows
+{
+ [Which]
+ [end: 2]
+}
+---- asks
+has ; method Raw.Which
+has raw_windows.phi
+lacks raw_linux.phi
+==== EachSystemBuildsItsOwnVersionOfAModule (linux64 test.phi program.asm)
+use raw_linux;
+use raw_windows;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+---- raw_windows.phi
+phi.Raw:Windows
+{
+ [Which]
+ [end: 2]
+}
+---- asks
+has ; method Raw.Which
+has raw_linux.phi
+lacks raw_windows.phi
+==== LeavesThirtyTwoBitCallsAsTheyAre (linux test.phi program.asm)
+phi.T:Program
+{
+	u8 buffer[64];
+	exit 0;
+
+	[Put16: int pos: 0; u32 value: 0;]
+		buffer:pos is (value >> 8) as u8;
+		buffer:(pos + 1) is value as u8;
+	[end]
+
+	[Put32: int pos: 0; u32 value: 0;]
+		buffer:pos is value >> 24;
+		buffer:(pos + 1) is (value >> 16) as u8;
+		buffer:(pos + 2) is (value >> 8) as u8;
+		buffer:(pos + 3) is value as u8;
+	[end]
+
+	[Fill]
+		while int i: 0; i < 10; i++;
+			call Put16: i * 2 i as u32;
+		;;
+	[end]
+}
+---- asks
+from phi_line_9:
+has call M_T_Put16
+==== KeepsEveryVariableAwayFromTheCode (windows test.phi program.asm)
+phi.T:Program
+{
+	int got: 0;
+	f64 half: 0.5;
+	log 'n ' got ' ' half ' ' (Twice: 4) '\n';
+	if call got is Risky: 3 throws err
+		log err '\n';
+	;;
+	exit 0;
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+
+	[Risky: int k: 0;]
+		if k > 2
+			throw 'no';
+		;;
+	[end: k]
+}
+---- asks
+has section .data follows=.text align=4096
+==== KeepsEveryVariableAwayFromTheCode (linux64 test.phi program.asm)
+phi.T:Program
+{
+	int got: 0;
+	f64 half: 0.5;
+	log 'n ' got ' ' half ' ' (Twice: 4) '\n';
+	if call got is Risky: 3 throws err
+		log err '\n';
+	;;
+	exit 0;
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+
+	[Risky: int k: 0;]
+		if k > 2
+			throw 'no';
+		;;
+	[end: k]
+}
+---- asks
+has section .data follows=.text align=4096
+==== KeepsEveryVariableAwayFromTheCode (linux test.phi program.asm)
+phi.T:Program
+{
+	int got: 0;
+	f64 half: 0.5;
+	log 'n ' got ' ' half ' ' (Twice: 4) '\n';
+	if call got is Risky: 3 throws err
+		log err '\n';
+	;;
+	exit 0;
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+
+	[Risky: int k: 0;]
+		if k > 2
+			throw 'no';
+		;;
+	[end: k]
+}
+---- asks
+has section .data follows=.text align=4096
+==== KeepsEveryVariableAwayFromTheCode (windows64 test.phi program.asm)
+phi.T:Program
+{
+	int got: 0;
+	f64 half: 0.5;
+	log 'n ' got ' ' half ' ' (Twice: 4) '\n';
+	if call got is Risky: 3 throws err
+		log err '\n';
+	;;
+	exit 0;
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+
+	[Risky: int k: 0;]
+		if k > 2
+			throw 'no';
+		;;
+	[end: k]
+}
+---- asks
+has section .data follows=.text align=4096
+==== LeavesPhiOSFilesAsTheyWere (phios test.phi program.asm)
+phi.T:Program
+{
+	int got: 0;
+	f64 half: 0.5;
+	log 'n ' got ' ' half ' ' (Twice: 4) '\n';
+	if call got is Risky: 3 throws err
+		log err '\n';
+	;;
+	exit 0;
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+
+	[Risky: int k: 0;]
+		if k > 2
+			throw 'no';
+		;;
+	[end: k]
+}
+---- asks
+lacks section .data
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux test.phi program.asm)
+phi.Test:Program
+{
+ log 'hi';
+}
+---- asks
+lacks M_HostTime
+lacks M_HostFiles
+lacks M_HostNet
+lacks ws2_32
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux64 test.phi program.asm)
+phi.Test:Program
+{
+ log 'hi';
+}
+---- asks
+lacks M_HostTime
+lacks M_HostFiles
+lacks M_HostNet
+lacks ws2_32
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows test.phi program.asm)
+phi.Test:Program
+{
+ log 'hi';
+}
+---- asks
+lacks M_HostTime
+lacks M_HostFiles
+lacks M_HostNet
+lacks ws2_32
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows64 test.phi program.asm)
+phi.Test:Program
+{
+ log 'hi';
+}
+---- asks
+lacks M_HostTime
+lacks M_HostFiles
+lacks M_HostNet
+lacks ws2_32
+==== PutsASmallMethodInWhereALoopCallsIt (linux64 test.phi program.asm)
+phi.T:Program
+{
+	u8 buffer[64];
+	exit 0;
+
+	[Put16: int pos: 0; u32 value: 0;]
+		buffer:pos is (value >> 8) as u8;
+		buffer:(pos + 1) is value as u8;
+	[end]
+
+	[Put32: int pos: 0; u32 value: 0;]
+		buffer:pos is value >> 24;
+		buffer:(pos + 1) is (value >> 16) as u8;
+		buffer:(pos + 2) is (value >> 8) as u8;
+		buffer:(pos + 3) is value as u8;
+	[end]
+
+	[Fill]
+		while int i: 0; i < 10; i++;
+			call Put32: i * 6 i as u32;
+			call Put16: i * 6 + 4 i as u32;
+		;;
+	[end]
+}
+---- asks
+from phi_line_9:
+lacks call M_T_Put
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux test.phi program.asm)
+phi.Test:Program
+{
+ log (OS.FileSize: 'x');
+}
+---- asks
+has M_HostFiles_FileSize
+lacks M_HostTime
+lacks M_HostNet
+lacks ws2_32
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux64 test.phi program.asm)
+phi.Test:Program
+{
+ log (OS.FileSize: 'x');
+}
+---- asks
+has M_HostFiles_FileSize
+lacks M_HostTime
+lacks M_HostNet
+lacks ws2_32
+==== AtWorksIn16BitCode (phios test.phi boot.asm)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.B:Bootloader
+{
+ new Point p at 0xB8000;
+ p.x is 1;
+}
+---- asks
+has [fs:ebx]
+==== AProgramsCallInAKernelGoesToTheKernelsVersion (phios test.phi kernel.asm)
+use proc.process;
+phi.K:Kernel
+{
+ u8 name[16];
+int size: (OS.ReadFile: 'A.TXT' name 16);
+call OS.TaskName: 1 name;
+call OS.Kill: 1;
+}
+---- asks
+has Fat_ReadFile
+has Process_TaskName
+lacks call OS_ReadFile
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows test.phi program.asm)
+phi.Test:Program
+{
+ log (OS.FileSize: 'x');
+}
+---- asks
+has M_HostFiles_FileSize
+lacks M_HostTime
+lacks M_HostNet
+lacks ws2_32
+==== EveryKernelHasAnInterruptTableAndPanicScreen (phios test.phi kernel.asm)
+phi.K:Kernel
+{
+}
+---- asks
+has call phi_interrupts_init
+has lidt
+has phi_panic:
+==== PointersAreFlatIn32BitCode (phios test.phi kernel.asm)
+phi.K:Kernel
+{
+ ptr<u16> vga: 0xB8000;
+ int i: 3;
+ vga:i is 1;
+}
+---- asks
+lacks mov fs, cx
+has [ebx]
+==== KernelClassesMakeA32BitKernelWithTheStandardLoader (phios test.phi kernel.asm)
+phi.K:Kernel
+{
+ log 'hi';
+}
+---- asks
+has bits 32
+has org 0x100000
+has call phi_console_init
+==== OwnedLocalsAreFreedWhenTheMethodEnds (phios test.phi kernel.asm)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+call M;
+[M]
+ new Node n;
+[end]
+}
+---- asks
+has call phi_free_Node
+has phi_free_Node:
+==== AskUsesTheKeyboardDriver (phios test.phi kernel.asm)
+phi.K:Kernel
+{
+ str s: [5];
+ ask s;
+}
+---- asks
+has phi_keyboard_irq:
+==== SixteenBitProgramsHaveNoBootStages (phios test.phi boot.asm)
+phi.B:Bootloader
+{
+ log 'hi';
+}
+---- asks
+has bits 16
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows64 test.phi program.asm)
+phi.Test:Program
+{
+ log (OS.FileSize: 'x');
+}
+---- asks
+has M_HostFiles_FileSize
+lacks M_HostTime
+lacks M_HostNet
+lacks ws2_32
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux test.phi program.asm)
+phi.Test:Program
+{
+ call OS.Sleep: 1;
+}
+---- asks
+has M_HostTime_Sleep
+lacks M_HostFiles
+lacks M_HostNet
+lacks ws2_32
+==== OutputIsASystemCallAndWholeLinesAreFlushed (phios test.phi program.asm)
+phi.P:Program
+{
+log 'a' 1;
+}
+---- asks
+has int 0x80
+has call phi_flush
+lacks 0xB8000
+==== ProgramsAreFlat32BitBinariesAtTheUserAddress (phios test.phi program.asm)
+phi.P:Program
+{
+log 'hi';
+}
+---- asks
+has org 0x40000000
+lacks phi_interrupts_init
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux64 test.phi program.asm)
+phi.Test:Program
+{
+ call OS.Sleep: 1;
+}
+---- asks
+has M_HostTime_Sleep
+lacks M_HostFiles
+lacks M_HostNet
+lacks ws2_32
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows test.phi program.asm)
+phi.Test:Program
+{
+ call OS.Sleep: 1;
+}
+---- asks
+has M_HostTime_Sleep
+lacks M_HostFiles
+lacks M_HostNet
+lacks ws2_32
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows64 test.phi program.asm)
+phi.Test:Program
+{
+ call OS.Sleep: 1;
+}
+---- asks
+has M_HostTime_Sleep
+lacks M_HostFiles
+lacks M_HostNet
+lacks ws2_32
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux test.phi program.asm)
+phi.Test:Program
+{
+ log (OS.NetAddress);
+}
+---- asks
+has M_HostNet_NetAddress
+lacks M_HostTime
+lacks M_HostFiles
+==== AMethodsVariablesCanBeBigInAProgram (linux test.phi program.asm)
+phi.Test:Program
+{
+call Big;
+exit 0;
+[Big]
+ u8 buffer[100000];
+ buffer:0 is 1;
+[end]
+}
+---- asks
+has sub esp, 4096
+lacks sub esp, 100000
+==== AMethodsVariablesCanBeBigInAProgram (windows test.phi program.asm)
+phi.Test:Program
+{
+call Big;
+exit 0;
+[Big]
+ u8 buffer[1000000];
+ buffer:0 is 1;
+[end]
+}
+---- asks
+has sub esp, 4096
+lacks sub esp, 1000000
+==== AMethodsVariablesCanBeBigInAProgram (linux64 test.phi program.asm)
+phi.Test:Program
+{
+call Big;
+exit 0;
+[Big]
+ u8 buffer[100000];
+ buffer:0 is 1;
+[end]
+}
+---- asks
+has sub rsp, 4096
+lacks sub esp, 100000
+==== AMethodsVariablesCanBeBigInAProgram (phios test.phi program.asm)
+phi.Test:Program
+{
+call Big;
+exit 0;
+[Big]
+ u8 buffer[30000];
+ buffer:0 is 1;
+[end]
+}
+---- asks
+has sub esp, 4096
+lacks sub esp, 30000
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux64 test.phi program.asm)
+phi.Test:Program
+{
+ log (OS.NetAddress);
+}
+---- asks
+has M_HostNet_NetAddress
+lacks M_HostTime
+lacks M_HostFiles
+==== AProgramGetsTheSystemsHeaders (linux test.phi program.asm)
+phi.Test:Program
+{
+log 'hi';
+}
+---- asks
+has org 0x8048000
+has db 0x7F, 'ELF'
+has phi_image_end:
+==== AProgramGetsTheSystemsHeaders (windows test.phi program.asm)
+phi.Test:Program
+{
+log 'hi';
+}
+---- asks
+has org 0x400000
+has db 'PE', 0, 0
+has phi_image_end:
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows test.phi program.asm)
+phi.Test:Program
+{
+ log (OS.NetAddress);
+}
+---- asks
+has M_HostNet_NetAddress
+lacks M_HostTime
+lacks M_HostFiles
+==== TheCommandLineIsText (phios test.phi program.asm)
+phi.P:Program
+{
+log (OS.Arguments);
+}
+---- asks
+has call phi_print // 
+lacks phi_print_uint
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows64 test.phi program.asm)
+phi.Test:Program
+{
+ log (OS.NetAddress);
+}
+---- asks
+has M_HostNet_NetAddress
+lacks M_HostTime
+lacks M_HostFiles
+==== ASystemCallsValuesGoInTheRegistersOfInt0x80 (linux test.phi program.asm)
+use raw;
+phi.Test:Program
+{
+ call Raw.Say;
+ log (Raw.Pid);
+}
+---- raw.phi
+phi.Raw:Linux32
+{
+ [Say]
+  int n: (sys.Write: 1 'hi' 2);
+ [end]
+ [Pid]
+ [end: (sys.GetPid)]
+}
+sys.Write: 4  int fd  ptr<u8> data  u32 length;
+sys.GetPid: 20;
+---- asks
+has ; sys.Write, system call 4
+from ; sys.Write, system call 4
+to int 0x80
+has mov eax, 4
+all
+has mov eax, 20
+==== EachSystemHasItsOwnRuntime (linux test.phi program.asm)
+phi.Test:Program
+{
+call OS.Sleep: 1;
+}
+---- asks
+has call M_HostTime_Sleep
+has ; sys.NanoSleep, system call 162
+==== EachSystemHasItsOwnRuntime (windows test.phi program.asm)
+phi.Test:Program
+{
+call OS.Sleep: 1;
+}
+---- asks
+has call M_HostTime_Sleep
+has ; Kernel32.Sleep, from kernel32.dll
+has phi_imports:
+lacks int 0x80
+==== A64BitForeignEntryTakesTheFirstFourFromRegistersAndKeepsWhatWindowsKeeps (windows64 test.phi program.asm)
+use win;
+phi.Test:Program
+{
+ log (Win.Go);
+}
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [On: int a: 0; int b: 0; int c: 0; int d: 0; int e: 0;]
+ [end: a]
+ [Go]
+ [end: (User32.EnumWindows: addr foreign On 0)]
+}
+User32.EnumWindows: ptr<u8> callback  ptr<u8> value;
+---- asks
+from phi_foreign_M_Win_On:
+to ret*
+has push rbx
+has push rsi
+has push rdi
+has push r12
+has push r15
+has push qword [rbp + 48]
+==== APhiOsProgramHasSystemCallsToo (phios test.phi program.asm)
+use raw;
+phi.Test:Program
+{
+ log (Raw.Ticks);
+}
+---- raw.phi
+phi.Raw:PhiOS
+{
+ [Ticks]
+ [end: (sys.Ticks)]
+}
+sys.Ticks: 3;
+---- asks
+has int 0x80
+==== ProgramsGetTheirOwnHeap (phios test.phi program.asm)
+phi.P:Program
+{
+ptr<u8> p: new u8[4];
+free p;
+}
+---- asks
+has OS_Grow
+lacks Frames
+==== AnOutsideFunctionIsInTheImportTableAndCalledThroughIt (windows test.phi program.asm)
+use win;
+phi.Test:Program
+{
+ log (Win.Beep);
+}
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [Beep]
+ [end: (User32.MessageBeep: 0)]
+ [Upper: ptr<u8> text: 0;]
+ [end: (User32.CharUpperA: text)]
+}
+User32.MessageBeep: u32 kind;
+User32.CharUpperA: ptr<u8> text: ptr<u8>;
+User32.MessageBoxA: ptr<u8> window  ptr<u8> text  ptr<u8> title  u32 kind;
+---- asks
+has phi_outside_*_name: db 'user32.dll', 0
+has call [phi_outside_user32_dll_MessageBeep]
+has PHI_OUTSIDE_DESCRIPTORS
+has db 'MessageBeep', 0
+has db 'CharUpperA', 0
+lacks 'MessageBoxA'
+==== AnOutsideFunctionIsInTheImportTableAndCalledThroughIt (windows64 test.phi program.asm)
+use win;
+phi.Test:Program
+{
+ log (Win.Beep);
+}
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [Beep]
+ [end: (User32.MessageBeep: 0)]
+ [Upper: ptr<u8> text: 0;]
+ [end: (User32.CharUpperA: text)]
+}
+User32.MessageBeep: u32 kind;
+User32.CharUpperA: ptr<u8> text: ptr<u8>;
+User32.MessageBoxA: ptr<u8> window  ptr<u8> text  ptr<u8> title  u32 kind;
+---- asks
+has phi_outside_*_name: db 'user32.dll', 0
+has call [rel phi_outside_user32_dll_MessageBeep]
+has PHI_OUTSIDE_DESCRIPTORS
+has db 'MessageBeep', 0
+has db 'CharUpperA', 0
+lacks 'MessageBoxA'
+==== ProgramsGetTheirOwnHeap (phios test.phi program.asm)
+phi.P:Program
+{
+str name: 'grows';
+name++ ' longer';
+log name;
+}
+---- asks
+has OS_Grow
+lacks Frames
+==== A32BitForeignEntryPutsTheValuesInPhisOrderAndTakesThemOff (windows test.phi program.asm)
+use win;
+phi.Test:Program
+{
+ log (Win.Go);
+}
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [On: ptr<u8> window: 0; ptr<u8> value: 0;]
+ [end: 1]
+ [Go]
+ [end: (User32.EnumWindows: addr foreign On 0)]
+}
+User32.EnumWindows: ptr<u8> callback  ptr<u8> value;
+---- asks
+from phi_foreign_M_Win_On:
+to ret*
+has call M_Win_On
+has add esp, 8
+==== ExitAndTheEndOfTheProgramAreSystemCalls (phios test.phi program.asm)
+phi.P:Program
+{
+exit 3;
+}
+---- asks
+has jmp phi_exit
+lacks out dx, al
+==== A64BitSystemCallUsesSyscallAndItsRegisters (linux64 test.phi program.asm)
+use raw;
+phi.Test:Program
+{
+ log (Raw.Open);
+}
+---- raw.phi
+phi.Raw:Linux64
+{
+ [Open]
+ [end: (sys.OpenAt: -100 'x' 0 0)]
+}
+sys.OpenAt: 257  int dir  ptr<u8> path  int flags  int mode;
+---- asks
+from ; sys.OpenAt, system call 257
+to syscall
+has pop r10
+has pop rdi
+has mov eax, 257
+lacks int 0x80
+==== A64BitOutsideCallKeepsTheStackAlignedWithRoomForTheFunction (windows64 test.phi program.asm)
+use win;
+phi.Test:Program
+{
+ log (Win.Wide);
+}
+---- win.phi
+use 'kernel32.dll' as Kernel32;
+phi.Win:Windows
+{
+ [Wide]
+ [end: (Kernel32.MultiByteToWideChar: 65001 0 'hi' -1 0 0)]
+}
+Kernel32.MultiByteToWideChar: u32 page  u32 flags  ptr<u8> text  int length  ptr<u16> wide  int room;
+---- asks
+from ; Kernel32.MultiByteToWideChar, from kernel32.dll
+to ret*
+has sub rsp, 48
+has and rsp, -16
+has mov [rsp + 40], rax
+has mov r9, [r12 + 16]
+==== TextHasWorksInEveryProgram (phios test.phi program.asm)
+phi.Test:Program
+{
+str t: 'abc';
+	log (t has 'b');
+}
+---- asks
+has phi_str_has:
+==== TextHasWorksInEveryProgram (linux test.phi program.asm)
+phi.Test:Program
+{
+str t: 'abc';
+	log (t has 'b');
+}
+---- asks
+has phi_str_has:
+==== TextHasWorksInEveryProgram (windows test.phi program.asm)
+phi.Test:Program
+{
+str t: 'abc';
+	log (t has 'b');
+}
+---- asks
+has phi_str_has:
+==== OnlyUsedLibraryRoutinesAreIncluded (phios test.phi boot.asm)
+phi.Test:Bootloader
+{
+log 'hi';
+}
+---- asks
+has phi_print:
+lacks phi_int_to_str:
+lacks OS_DrawRectangle:
+==== UnhandledEventsGetANoOp (phios test.phi boot.asm)
+phi.Test:Bootloader
+{
+call OS.SetupInteruptTimer;
+}
+---- asks
+has OS_TimerEvent: // ret
+==== ARegisterAMethodKeepsAVariableInIsTheCallersFirst (phios test.phi kernel.asm)
+use user.math;
+
+struct.Filter
+{
+	int strength;
+
+	[Clip: int v: 0;]
+	[end: (Math.Clamp: v (-128) 127)]
+
+	[Smooth: ptr<u8> q: 0; int step: 0;]
+		int p1: q:(-2 * step);
+		int p0: q:(0 - step);
+		int q0: q:0;
+		int q1: q:step;
+		int a: 3 * (q0 - p0) + (Clip: p1 - q1);
+		int a1: (Clip: (a + 4) >> 3);
+		q:(0 - step) is ((Clip: p0 + a1) & 255) as u8;
+		q:0 is ((Clip: q0 - a1) & 255) as u8;
+	[end]
+}
+
+phi.Test:Kernel
+{
+	Filter filter;
+	u8 pixels[16];
+	call filter.Smooth: (addr pixels:8) 2;
+}
+---- asks
+from M_Filter_Smooth:
+to pop ebp
+has push esi
+has push edi
+has mov edi, [ebp
+==== ParametersAndLocalsLiveInTheFrame (phios test.phi boot.asm)
+phi.Test:Bootloader
+{
+int r: 0;
+call r is Add: 2 3;
+[Add: int a: 0; int b: 0;]
+ int sum: a + b;
+[end: sum]
+}
+---- asks
+has push ebp
+has [ebp + 6]
+has [ebp - 4]
+lacks VALUE_M_Test_Add_a:
+==== AClassMemoryIsOrdered (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		total is flag;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+has ldr w*, [x16, VALUE_T_flag@PAGEOFF] // dmb ishld
+==== AClassMemoryIsOrdered (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		flag is n as u32;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+has stlur w*, [x16]
+==== AClassMemoryIsOrdered (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		if n >= 0 and n < 100
+			total is bytes:n;
+		;;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+has ldrb w*, [x*, *] // dmb ishld
+==== AClassMemoryIsOrdered (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		if n >= 0 and n < 100
+			bytes:n is 7;
+		;;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+has stlurb w*, [x16]
+==== AClassMemoryIsOrdered (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		if n >= 0 and n < 8
+			total is halves:n;
+		;;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+has ldrsh w*, [x*, *, * #1] // dmb ishld
+==== AClassMemoryIsOrdered (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		total is where.y;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+has ldr w*, [x16, VALUE_T_where+4@PAGEOFF] // dmb ishld
+==== AClassMemoryIsOrdered (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		where.y is n;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+has stlur w*, [x16, #4]
+==== AClassMemoryIsOrdered (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		total is ratio as int;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+has ldr d*, [x16, VALUE_T_ratio@PAGEOFF] // dmb ishld
+==== AClassMemoryIsOrdered (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		ratio is 2.5;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+has fmov x9, d*
+has stlur x9, [x16]
+==== APointersAndAMethodsAreNot (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		heap:n is 5;
+		total is heap:(n + 1);
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+count 2 dmb ishld
+lacks stlur
+==== AProgramWithOneThreadIsPlain (macos test.phi program.s)
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		total is flag;
+		flag is n as u32;
+		where.y is bytes:3;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+lacks dmb
+lacks stlur
+lacks ldapr
+lacks ldapur
+==== ATableNothingWritesHasNone (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	u32 table: 1 2 3 4;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		if n >= 0 and n < 4
+			total is table:n + flag;
+		;;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+count 1 dmb ishld
+has dmb ishld ; order VALUE_T_flag
+==== ATableReachedByAPointerIsOrdered (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	u32 table: 1 2 3 4;
+	ptr<u32> place: addr table;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		if n >= 0 and n < 4
+			total is table:n + flag;
+		;;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+count 2 dmb ishld
+==== AVecsHasABarrier (macos test.phi program.s)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	vec<u32> lanes;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		vec<u32> v: lanes;
+		lanes is v + v;
+	[end: total]
+}
+---- asks
+from M_T_Run:
+to ; ----*
+has ldr q*, [x16] // dmb ishld
+has dmb ish // str q*
+==== AMethodsVariablesCanBeBigInAProgram (phios test.phi -)
+phi.Test:Program
+{
+call Big;
+exit 0;
+[Big]
+ u8 buffer[40000];
+ buffer:0 is 1;
+[end]
+}
+---- asks
+fails
+says Big needs 40000 bytes of stack for its variables (at most 32768 in a program on PHI OS, whose stack is 64 KB)
+==== AMethodsVariablesCanBeBigInAProgram (linux test.phi -)
+phi.Test:Program
+{
+call Big;
+exit 0;
+[Big]
+ u8 buffer[2000000];
+ buffer:0 is 1;
+[end]
+}
+---- asks
+fails
+says Big needs 2000000 bytes of stack for its variables (at most 1048576 in a program)
+==== AMethodsVariablesCanBeBigInAProgram (linux64 test.phi -)
+phi.Test:Program
+{
+call Big;
+exit 0;
+[Big]
+ u8 buffer[2000000];
+ buffer:0 is 1;
+[end]
+}
+---- asks
+fails
+says Big needs 2000000 bytes of stack for its variables (at most 1048576 in a program)
+==== AKernelsMethodKeepsToAPage (phios test.phi -)
+phi.Test:Kernel
+{
+[Big]
+ u8 buffer[5000];
+[end]
+}
+---- asks
+fails
+says Big needs 5000 bytes of stack for its variables (at most 4096 in a kernel)
+==== FrameErrors (phios test.phi -)
+phi.Test:Bootloader
+{
+[Big]
+ u8 buffer[5000];
+[end]
+}
+---- asks
+fails
+says Big needs 5000 bytes of stack for its variables (at most 4096 in a 16-bit program); declare large buffers in the class, or make them with new
+==== ProgramsNeedABootloader (phios test.phi -)
+phi.K:OS
+{
+}
+---- asks
+fails
+says needs a class that inherits Bootloader
+==== SaysWhatAMethodUsingOneCantHave (linux64 test.phi -)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+		vec<int> v: 1;
+		f64 a[3];
+		log (a has 1.5) v;
+	[end]
+}
+---- asks
+fails
+says Run uses a vec, and what writes vector code doesn't take
+says put that part in a method of its own
+==== NamesMustBe8Point3 (phios test.phi -)
+phi.Os:Kernel
+{
+	log 'hi';
+}
+---- test.rootfs/toolongname.txt
+x
+---- asks
+fails
+says toolongname.txt: FAT names must be 8.3
+==== NamesMustBe8Point3 (phios test.phi -)
+phi.Os:Kernel
+{
+	log 'hi';
+}
+---- test.rootfs/file.text
+x
+---- asks
+fails
+says file.text: FAT names must be 8.3
+==== AMistakeInCodeSeveralProgramsUseIsReportedOnce (phios test.phi -)
+phi.Os:Kernel
+{
+	log 'hi';
+}
+---- broken.phi
+phi.Broken:Library
+{
+	int x: nothing;
+}
+---- test.rootfs/one.phi
+use broken;
+
+phi.Pone:Program
+{
+	log Broken.x;
+}
+---- test.rootfs/two.phi
+use broken;
+
+phi.Ptwo:Program
+{
+	log Broken.x;
+}
+---- test.rootfs/three.phi
+use broken;
+
+phi.Pthree:Program
+{
+	log Broken.x;
+}
+---- asks
+fails
+once nothing
+==== AWarningInCodeOfTheRootfsReachesTheBuildOnce (phios test.phi -)
+phi.Os:Kernel
+{
+	log 'hi';
+}
+---- noisy.phi
+phi.Noisy:Library
+{
+	log 'shared
+';
+}
+---- test.rootfs/APPS/one.phi
+use noisy;
+
+phi.Pone:Program
+{
+	log 'one
+';
+}
+---- test.rootfs/APPS/two.phi
+use noisy;
+
+phi.Ptwo:Program
+{
+	log 'two
+';
+}
+---- asks
+once noisy.phi
+once one.phi
+once two.phi
+==== AProgramInARootfsBuiltOnItsOwnUsesWhatIsNextToItsKernel (linux server.rootfs/world.phi program.asm)
+use shared;
+
+phi.World:Program
+{
+	log Shared.PORT;
+}
+---- shared.phi
+phi.Shared:Library
+{
+	const int PORT: 4000;
+}
+---- asks
+has 4000

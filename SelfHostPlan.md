@@ -264,6 +264,8 @@ programs made at random that bind, `--broken 8000 --seed 5` for broken files, `-
   on PHI OS's disk had its kernel's modules in its listing by their whole path when `phi` was run from another folder;
 - `phi lsp` gave a folder named `ü%41` the address of one named `üA`, said a closed file's error once for each open program
   that has it, and ended badly at a `Content-Length` that's no number;
+- `phi load` of a kernel's own program (`server.rootfs/world.phi`) put what it built inside the kernel's folder, and the kernel
+  couldn't be built any more;
 - `phi fuzz` took a program that prints what it must and then ends badly as right; `phi serve --https` didn't work on a Mac.
 
 At each gate, time and memory are no more than the C#'s on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and

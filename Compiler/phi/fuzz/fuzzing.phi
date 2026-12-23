@@ -3,7 +3,11 @@
 # fuzzers with the checking heap (samples/own_heap) beside it, which is then its heap. One that comes out wrong is kept.
 #
 # The C# builds them in its own process, one after another. Here phi starts itself for each, a few at a time, so one that
-# stops the compiler is that program's failure. For now they're macOS programs.
+# stops the compiler is that program's failure.
+use command.own_linux;
+use command.own_macos;
+use command.own_windows;
+use command.runner;
 use command.running;
 use command.testing;
 use command.together;
@@ -12,6 +16,7 @@ use fuzz.dice;
 use fuzz.numbers;
 use fuzz.objects;
 use fuzz.parsers;
+use program;
 use standard;
 use data.buffer;
 use user.environment;
@@ -44,6 +49,7 @@ struct.FuzzProgram
 	FuzzCase made;
 	str problems[];                 # one for each way; '' for none
 	FuzzWay ways[];
+	Host hosts[];                   # and the system each is for
 	int next;                       # the way it's to be built next
 	int left;                       # how many aren't done
 }
@@ -69,6 +75,7 @@ struct.Fuzzing
 	FuzzWhat what;
 	int count;
 	int seed;
+	Host hosts[];                   # the systems they're built for and run on
 	new str keep;                   # the folder for those that come out wrong
 	bln keeps_all;
 	bln one_way;                    # each is built once, and not again as the plainest code
@@ -91,6 +98,15 @@ struct.Fuzzing
 		str temp: '';
 		if not (Environment.Temp: temp)
 			throw 'there\'s no folder for temporary files';
+		;;
+		# (a Mac's Linux machine sees the folders under home and not the Mac's temporary ones, so there the programs are made
+		# under this folder's build/, where phi's other output goes)
+		if (OwnSystem.Kind) is Host.MACOS
+			while each host in hosts
+				if (Hosts.IsLinux: host)
+					temp is (Paths.Full: 'build');
+				;;
+			;;
 		;;
 		folder is (Paths.Join: temp ('phi-fuzz-' (OS.CurrentTask) '-' (OS.GetTicks)));
 		call MakeFolder: folder;
@@ -144,7 +160,14 @@ struct.Fuzzing
 		if skipped > 0
 			out_ is (' (' skipped ' left out: too long to run, or a float past what\'s compared)');
 		;;
-		log told ' programs on macos' two ': ' wrong ' wrong' out_ '\n';
+		str systems: '';
+		while each host in hosts
+			if systems.len > 0
+				systems++ ', ';
+			;;
+			systems++ (Hosts.FlagName: host);
+		;;
+		log told ' programs on ' systems two ': ' wrong ' wrong' out_ '\n';
 		if wrong > 0 return 1;
 	[end: 0]
 
@@ -182,15 +205,21 @@ struct.Fuzzing
 		fresh.folder is (Paths.Join: folder ('' number));
 		if not fresh.made.only_checked
 			unchecked is true;
-			fresh.ways++ FuzzWay.USUAL;
-			if not one_way
+			while each host in hosts
+				fresh.ways++ FuzzWay.USUAL;
+				fresh.hosts++ host;
+				if one_way continue;
 				fresh.ways++ FuzzWay.PLAIN;
+				fresh.hosts++ host;
 			;;
 		;;
 		call MakeFolder: fresh.folder;
 		call Write: (Paths.Join: fresh.folder fresh.name) fresh.made.source;
 		if fresh.made.checked_heap
-			fresh.ways++ FuzzWay.CHECKED;
+			while each host in hosts
+				fresh.ways++ FuzzWay.CHECKED;
+				fresh.hosts++ host;
+			;;
 			str beside: (Paths.Join: fresh.folder 'checked');
 			call MakeFolder: (Paths.Join: beside 'memory');
 			call Write: (Paths.Join: beside fresh.name) fresh.made.source;
@@ -244,6 +273,19 @@ struct.Fuzzing
 	[Output: ref FuzzWork place; : str]
 	[end: (Paths.Join: place.program.folder ('built' place.way))]
 
+	# the program that's built
+	[Built: ref FuzzWork place; : str]
+		str path: (Paths.Join: (Output: place) (Paths.Stem: place.program.name));
+		if (Hosts.IsWindows: (On: place)) return (path '.exe');
+	[end: path]
+
+	# where a Linux one's number is written, to end it by
+	[PidFile: ref FuzzWork place; : str]
+	[end: ((Output: place) '.pid')]
+
+	[On: ref FuzzWork place; : Host]
+	[end: place.program.hosts:(place.way)]
+
 	[Build: ref FuzzWork place;]
 		place.busy is true;
 		place.running is false;
@@ -251,7 +293,7 @@ struct.Fuzzing
 		place.command.arguments.len is 0;
 		place.command.settings.len is 0;
 		place.command.together is false;
-		place.command.arguments++ 'build' (Paths.Join: (Folder: place) place.program.name) '--target' 'macos' '-o' (Output: place);
+		place.command.arguments++ 'build' (Paths.Join: (Folder: place) place.program.name) '--target' (Hosts.FlagName: (On: place)) '-o' (Output: place);
 		if place.program.ways:(place.way) is FuzzWay.PLAIN
 			place.command.settings++ 'PHI_IR=0' 'PHI_OPT_OFF=all';
 		;;
@@ -267,7 +309,9 @@ struct.Fuzzing
 		bln moved: (place.command.Read: 0);
 		if not (place.command.Wait: 0)
 			if place.running and (OS.GetTicks) - place.begun > FuzzRuns.LIMIT
+				call Runner.EndLeft: (Built: place) (On: place) (PidFile: place);
 				call place.command.Stop;
+				if (Hosts.IsWindows: (On: place)) call Runner.EndLeft: (Built: place) (On: place) (PidFile: place);
 				call place.command.Finish;
 				str late: 'it didn\'t end in 20 s';
 				call Done: place late;
@@ -297,10 +341,9 @@ struct.Fuzzing
 		;;
 		place.running is true;
 		place.begun is (OS.GetTicks);
-		place.command.program is (Paths.Join: (Output: place) (Paths.Stem: place.program.name));
 		place.command.arguments.len is 0;
 		place.command.settings.len is 0;
-		place.command.together is true;
+		call Runner.Prepare: place.command (Built: place) (On: place) true (PidFile: place) '';
 		if call place.command.Start throws err
 			problem is ('can\'t start it: ' err.text);
 			call Done: place problem;
@@ -376,7 +419,7 @@ struct.Fuzzing
 				elif p.ways:i is FuzzWay.CHECKED
 					how is ', on the checking heap';
 				;;
-				log '     macos' how ': ' (Strings.Replace: p.problems:i '\n' '\n     ') '\n';
+				log '     ' (Hosts.FlagName: p.hosts:i) how ': ' (Strings.Replace: p.problems:i '\n' '\n     ') '\n';
 			;;
 		;;
 		told++;

@@ -1,4 +1,4 @@
-# The phi command, in PHI (Compiler/Phi.Cli/Program.cs). What isn't here yet says so.
+# The phi command, in PHI (Compiler/Phi.Cli/Program.cs).
 #
 #   phi run Compiler/phi/embed.phi --target macos       # the library, into inside.phi: once, and when lib changes
 #   phi build Compiler/phi/phi.phi --target macos
@@ -44,6 +44,8 @@ phi.Phi:Program
 	call Main;
 
 	[Main]
+		# (a 32-bit program's heap stops at 128 MB unless it says otherwise, and a large program takes more to build)
+		if sizeof ptr<u8> is 4 call Heap.Limit: 4000000000;
 		if (Environment.Count) is 0
 			call Usage.Show;
 			exit 1;
@@ -434,10 +436,19 @@ phi.Phi:Program
 			fuzzing.seed is seed as int;
 		;;
 		Host host: Host.MACOS;
-		bln chosen: (options.Target: addr host);
-		if host is not Host.MACOS
-			call Say.Fail: 'this phi, the one written in PHI, runs macOS programs so far (phi fuzz --target macos)';
+		if (options.Target: addr host)
+			if not (Runner.CanRun: host) call Usage.Refuse: ('this computer can\'t run ' (Hosts.Name: host) ' programs: ' Runner.why);
+			fuzzing.hosts++ host;
 		;;
+		else
+			Host all_hosts: Host.LINUX Host.LINUX64 Host.WINDOWS Host.WINDOWS64 Host.MACOS;
+			while each one in all_hosts
+				if (Runner.CanRun: one)
+					fuzzing.hosts++ one;
+				;;
+			;;
+		;;
+		if fuzzing.hosts.len is 0 call Usage.Refuse: 'this computer can\'t run Linux, Windows or macOS programs';
 		fuzzing.keep is 'fuzz-failures';
 		str folder: '';
 		if (options.Value: '-o' folder)

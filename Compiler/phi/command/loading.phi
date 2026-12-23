@@ -152,11 +152,9 @@ struct.Loading
 			;;
 		;;
 		server is (Paths.Full: server);
-		if kernels
-			out_ is (Paths.Join: (Paths.Folder: server) ('build/' (Paths.Stem: server) '.load'));
-		;;
-		else
-			out_ is (Paths.Join: (Building.Home: server) ('build/' (Paths.Stem: server) '.load.' (Hosts.FlagName: target)));
+		out_ is (Paths.Join: (Building.Home: server) ('build/' (Paths.Stem: server) '.load'));
+		if not kernels
+			out_++ '.' (Hosts.FlagName: target);
 		;;
 		call MakeFolder: out_;
 		clients is (connections + LoadText.EACH - 1) / LoadText.EACH;
