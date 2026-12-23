@@ -183,10 +183,22 @@ After **a** it's plain what the rest will be like. If it went badly, that's the 
 | **a** | 2026-12-22 | the tree and messages of 12,578 files and of 32,000 broken ones; 6,537 whole programs for macOS, the tests and samples for PHI OS, Linux and Windows too, and 24,000 broken programs: all the same | 1.17 s for 6,714 files, 1.5 times faster than the C#; 1.09 s for 694 whole programs, 1.5 times faster |
 | **b** | 2026-12-23 | what every name, call and expression in a program is, where everything is kept, and each error and warning word for word: 936 programs for each of the six systems, 1,709 more of the other projects, and made at random 31,000 that bind with something in them changed, 9,000 of expressions, 3,000 of declarations and 6,000 broken ones: all the same | 3.8 s for 938 programs, 2.5 times faster than the C#. For the port's own source, the largest, 0.34 s and 92 MB; the C#'s 1.94 s and 173 MB |
 | **c** | 2026-12-23 | each method's intermediate form after each step over it (23,700 methods), and then the whole assembly, byte for byte: 303 of 303 macOS programs, 960 of 974 of PHI's own files and 1,560 of 1,709 of the other projects' (the rest use compiled libraries), 300 of 300 programs made at random, and 76 of 76 with `--debug` | the port's own source, 2.1 million lines of assembly: 6.1 s and 711 MB, 4.6 times faster than the C# (28.0 s and 1,320 MB) |
+| **d** | 2026-12-23 | the finished programs: the macOS suite with every program built by both, 261 of 269 the same and passing (the 8 others use compiled libraries); `phi check` of 936 files and 2,758 broken ones, `phi fmt` of files as they are and with their layout spoiled, and 150 command lines with all they write, make and exit with. **It builds itself:** three builds, one from the next, are the same file, and so is one made by a `phi` with the optimiser off | building itself: 19.9 s and 754 MB, of which 13.5 s is clang's; the C# takes 38.3 s and 793 MB |
 
-Left from **a** to **c** for step **e**: compiled libraries (`.philib`), which PHI's own source doesn't use. The programs
-that use one (14 of the 936, 149 of the other projects') aren't compared yet. Until **d**, the standard library is read from the repository, not from inside
-`phi`.
+Left from **a** to **d** for step **e**: compiled libraries (`.philib`), which PHI's own source doesn't use. The programs
+that use one (14 of the 936, 149 of the other projects') aren't compared yet. So is what only the x86 code's part finds wrong
+in a 64-bit Linux or Windows program: `phi check` of one says that it can't say.
+
+**To build it and use it** (on a Mac, in the repository's folder):
+
+```
+phi run Compiler/phi/embed.phi --target macos                          # the library, written into Compiler/phi/inside.phi
+phi build Compiler/phi/phi.phi --target macos -o build/port/self       # the phi command, build/port/self/phi
+PHI_COMPILER=both PHI_SELF=build/port/self/phi phi test --target macos # the C# phi, with every program built by both and compared
+```
+
+`PHI_COMPILER` is `cs` (as it is without it), `phi` (the port builds) or `both`. The port is found by `PHI_SELF`, or as
+`phi-self` beside `phi`.
 
 `python3 tools/port/compare.py` compares the two (`--as macos,phios` for whole programs, `--bound all` for what
 the binder makes of them, `--bound ir:built` for each method's intermediate form (`ir:` and a step over it), `--bound asm` for
@@ -210,7 +222,11 @@ programs made at random that bind, `--broken 8000 --seed 5` for broken files, `-
 - `phi check` of a program that its own module uses back said there were no errors, whatever was wrong in the module;
 - `if walk.inner.held is Square s` through more than one `ref`, and `to is walk.child` with `child` a `ref`, were refused;
 - `while each n in shelves:i.nodes`, with `shelves` an array of `ref`s and `nodes` too, was refused;
-- `while each n in Later.list`, with `Later` a class declared after it (or in a module that uses this one back), was refused.
+- `while each n in Later.list`, with `Later` a class declared after it (or in a module that uses this one back), was refused;
+- `phi fmt` of a file with both ends of line in it moved the lines of an asm block, and left others where they were; and it
+  went through a folder in the disk's order, not by name;
+- beside an error of syntax, a mistake in what a struct that takes types was given was said once for each line of the struct,
+  and not where it was used.
 
 At each gate, time and memory are no more than the C#'s on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and
 260 MB to read and check PHI Media, on the M1 Mac; both to be measured again at the freeze).
