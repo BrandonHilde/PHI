@@ -1019,6 +1019,14 @@ phi.PhiItself:Program
 		call Is: 'the folder in itself' '1' ('' (mended.Find: 'APPS       /ZPPS       '));
 		call Is: 'which is empty' '0' ('' (mended.Find: 'APPS       /ZPPS       /PAINT   BIN'));
 
+		# one whose partition table says it's FAT32, and its boot sector FAT16
+		mended.all.bytes:450 is 0x0C;
+		if call Files.Write: kept mended.all throws err3
+			log 'can\'t write ' kept ': ' err3.text '\n';
+		;;
+		call Kernel: where 0 true said;
+		call Is: 'a disk that contradicts itself' '1' ('' (Strings.Contains: said 'its boot sector and its partition table say different things'));
+
 		# one past FAT16's 2 GB, too big to hold: copied, and brought up to date where it is
 		if not (Files.DeleteAll: (Paths.Join: where 'build'))
 			log 'can\'t delete ' where '/build\n';

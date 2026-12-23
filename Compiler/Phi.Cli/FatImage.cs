@@ -316,6 +316,8 @@ namespace Phi.Cli
             public bool IsProgram => Children == null && Name.EndsWith("BIN");
         }
 
+        const string Disagree = "the kept disk can't be brought up to date: its boot sector and its partition table say different things of it";
+
         /// <summary>
         /// The kept FAT16 partition with every program (NAME.BIN) taken from the new one: changed
         /// programs are replaced and new ones added, and everything else the kernel saved stays as
@@ -327,25 +329,25 @@ namespace Phi.Cli
         /// or by another tool, is read as its boot sector says), whatever size the new one is.
         /// </remarks>
         public static byte[] RefreshPrograms(byte[] kept, byte[] built, List<string> refreshed, List<string> errors) =>
-            RefreshPrograms(kept, new ArraySpace(built), refreshed, errors);
+            RefreshPrograms(new ArraySpace(kept), new ArraySpace(built), refreshed, errors);
 
-        public static byte[] RefreshPrograms(byte[] kept, Space built, List<string> refreshed, List<string> errors)
+        /// <summary>The same, of partitions wherever they are; nothing when errors say why it can't be.</summary>
+        public static byte[] RefreshPrograms(Space kept, Space built, List<string> refreshed, List<string> errors)
         {
             Layout? keptLayout = Layout.Read(kept, out string why);
             Layout? builtLayout = Layout.Read(built, out string builtWhy);
             if (keptLayout == null || builtLayout == null || keptLayout.Fat32)
             {
                 errors.Add(keptLayout == null ? $"the kept disk can't be brought up to date: {why}"
-                           : builtLayout == null ? $"the new disk: {builtWhy}" : "a kept FAT32 disk is brought up to date where it is (RefreshInPlace)");
-                return kept;
+                           : builtLayout == null ? $"the new disk: {builtWhy}" : Disagree);
+                return Array.Empty<byte>();
             }
-            var keptSpace = new ArraySpace(kept);
-            List<Item> root = ReadDirectory(keptSpace, keptLayout, RootDirectory(keptSpace, keptLayout));
+            List<Item> root = ReadDirectory(kept, keptLayout, RootDirectory(kept, keptLayout));
             Merge(root, ReadDirectory(built, builtLayout, RootDirectory(built, builtLayout)), "", refreshed);
 
             var fresh = new ArraySpace(new byte[keptLayout.Sectors * SectorSize]);
             // (its own boot sector, as another tool may have written it: only phi's numbers matter to PHI)
-            State state = NewState(keptLayout, fresh, kept.AsSpan(0, SectorSize).ToArray());
+            State state = NewState(keptLayout, fresh, kept.Read(0, SectorSize));
             List<byte[]> entries = WriteItems(state, root, parentCluster: 0);
             Finish(state, entries, "the kept disk", errors);
             return fresh.Bytes;
@@ -497,7 +499,7 @@ namespace Phi.Cli
             if (keptLayout == null || !keptLayout.Fat32 || builtLayout == null)
             {
                 errors.Add(keptLayout == null ? $"the kept disk can't be brought up to date: {why}"
-                           : builtLayout == null ? $"the new disk: {builtWhy}" : "a kept FAT16 disk is brought up to date by RefreshPrograms");
+                           : builtLayout == null ? $"the new disk: {builtWhy}" : Disagree);
                 return;
             }
             var state = new State(keptLayout, kept);
@@ -673,8 +675,8 @@ namespace Phi.Cli
         }
 
         /// <summary>Where a disk image's partition starts and its sectors, from its partition table's first entry.</summary>
-        public static (int Start, int Sectors) PartitionOf(byte[] image) =>
-            ((int)BitConverter.ToUInt32(image, 446 + 8), (int)BitConverter.ToUInt32(image, 446 + 12));
+        public static (long Start, long Sectors) PartitionOf(byte[] image) =>
+            (BitConverter.ToUInt32(image, 446 + 8), BitConverter.ToUInt32(image, 446 + 12));
 
         /// <summary>Whether a disk image's first partition is FAT32's type (0x0B, 0x0C).</summary>
         public static bool IsFat32Entry(byte[] image) => image.Length > 450 && image[446 + 4] is 0x0B or 0x0C;

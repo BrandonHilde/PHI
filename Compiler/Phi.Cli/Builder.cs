@@ -712,7 +712,7 @@ namespace Phi.Cli
 
             byte[] keptHead = Head(kept, partition), builtHead = Head(image, partition);
             var (start, sectors) = keptHead.Length > 512 ? FatImage.PartitionOf(keptHead) : (0, 0);
-            if (start != FatImage.PartitionStart || (long)(start + sectors) * SectorSize > new FileInfo(kept).Length)
+            if (start != FatImage.PartitionStart || (start + sectors) * SectorSize > new FileInfo(kept).Length)
             {
                 errors.Add($"{kept}: its partition table doesn't have a FAT partition {FatImage.PartitionStart} sectors in, as phi's do; " +
                            "move it aside to have a new one made (what it holds stays in it)");
@@ -722,28 +722,28 @@ namespace Phi.Cli
 
             using var builtFile = new FileStream(image, FileMode.Open, FileAccess.Read);
             var built = new FatImage.FileSpace(builtFile, partition, builtFile.Length - partition);
+            using var keptFile = new FileStream(kept, FileMode.Open, FileAccess.ReadWrite);
+            var its = new FatImage.FileSpace(keptFile, partition, sectors * SectorSize);
             if (fat32)
             {
                 // too big to read whole: brought up to date where it is, in its file
-                using var keptFile = new FileStream(kept, FileMode.Open, FileAccess.ReadWrite);
-                FatImage.RefreshInPlace(new FatImage.FileSpace(keptFile, partition, (long)sectors * SectorSize), built, refreshed, errors);
+                FatImage.RefreshInPlace(its, built, refreshed, errors);
                 if (errors.Count > 0) return kept;
                 // the new boot sectors and kernel, with the kept partition's own entry
-                FatImage.WritePartitionEntry(builtHead, sectors, fat32: true);
+                FatImage.WritePartitionEntry(builtHead, (int)sectors, fat32: true);
                 keptFile.Position = 0;
                 keptFile.Write(builtHead);
                 return kept;
             }
 
-            byte[] old = File.ReadAllBytes(kept);
-            byte[] merged = FatImage.RefreshPrograms(old[partition..(partition + sectors * SectorSize)], built, refreshed, errors);
+            byte[] merged = FatImage.RefreshPrograms(its, built, refreshed, errors);
             if (errors.Count > 0) return kept;
 
             // the new boot sectors and kernel, with the kept partition's own entry
-            builtHead.CopyTo(old, 0);
-            FatImage.WritePartitionEntry(old, sectors);
-            merged.CopyTo(old, partition);
-            File.WriteAllBytes(kept, old);
+            FatImage.WritePartitionEntry(builtHead, (int)sectors);
+            keptFile.Position = 0;
+            keptFile.Write(builtHead);
+            keptFile.Write(merged);
             return kept;
         }
 

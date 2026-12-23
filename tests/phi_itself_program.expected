@@ -7,4 +7,4 @@ fuzz numbers: 6 files, 99104eca0ef11b45f094814493f9522cb7af3639c7edfc5e1d3940764
 fuzz objects: 6 files, 4dcc820f0b23ae5ec21dbff1be8c3b153eba6b33892b2abe77b0fda41bfcfabe
 fuzz parsers: 6 files, b3fec3f48e4cbbf82146321412b82e1eef246353ae88e8a47994ed208465d546
 profiles: 2 cases, 0 wrong
-disks: 49 cases, 0 wrong
+disks: 50 cases, 0 wrong
