@@ -616,6 +616,11 @@ phi.PhiItself:Program
 		call Told: 'conversations' asked.all.len;
 	[end]
 
+	# a folder as an editor writes it
+	[Address: str path; : str]
+		if (Strings.Starts: path '/') return ('file://' path);
+	[end: ('file:///' (Strings.Replace: path '\\' '/'))]       # (a drive: file:///C:/folder)
+
 	[Begin: ref Talk t; Case one; int which;]
 		t.busy is true;
 		t.which is which;
@@ -629,12 +634,9 @@ phi.PhiItself:Program
 		if call Files.MakeFolders: root throws err
 			log 'can\'t make ' root ': ' err.text '\n';
 		;;
-		str address: root;
-		if not (Strings.Starts: root '/')
-			# (a drive: file:///C:/folder)
-			address is ('/' (Strings.Replace: root '\\' '/'));
-		;;
-		call t.lines.Lines: (Strings.Replace: one.parts:0.text 'file:///ROOT' ('file://' address));
+		str source: (Paths.Folder: (Paths.Folder: (Paths.Full: cases)));
+		str its: (Strings.Replace: one.parts:0.text 'file:///ROOT' (Address: root));
+		call t.lines.Lines: (Strings.Replace: its 'file:///PHI' (Address: source));
 		t.server.program is phi_;
 		t.server.keep is true;
 		t.server.sends is true;
