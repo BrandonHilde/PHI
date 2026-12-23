@@ -832,8 +832,7 @@ The parts most worth doing next, roughly in order:
    `method_values_into`, `method_values_into_errors`.
 3. **Interfaces**: done as `interface.Name` with `struct.X has Name` (see S7). Using them
    for PhiOS's tables of handlers is the next step there.
-4. Then the [Later](#later) list. (C compatibility and self-hosting are on hold until
-   everything else is done.)
+4. Then the [Later](#later) list. (C compatibility is on hold until everything else is done.)
 
 ---
 
@@ -1996,8 +1995,8 @@ These come after the basics work:
 - **C compatibility:** call C functions and link C object files (a README goal). **On hold**
   until every other feature in this plan is implemented.
 - **Self-hosting:** rewrite the PHI compiler in PHI, so development can go on on PHI OS.
-  **On hold** until a release is out (the user, 2026-11-18). What it needs was looked at
-  then: an assembler of PHI's own (NASM doesn't run on PHI OS; this is what PHI-Assembler is
+  **Under way since 2026-12-22**, as PHI 1.5: [SelfHostPlan.md](SelfHostPlan.md). (It was on hold
+  until a release was out: the user, 2026-11-18.) What it needs was looked at then: an assembler of PHI's own (NASM doesn't run on PHI OS; this is what PHI-Assembler is
   for), long file names on PHI OS, maps keyed by an object, starting other programs from a
   Linux or macOS program, and most usefully methods that can see the variables of the method
   they're written in (the C# compiler has some 2,300 of them).
@@ -4508,8 +4507,9 @@ Waiting, each for something:
   ([MacPlan.md](MacPlan.md)); of H8, lldb stops on PHI's lines and shows the calls, not
   variables by name yet.
 - **The GPU** (H7): on hold until everything else is done, then to be asked about again.
-- **C compatibility and self-hosting:** on hold until the other features are done. H6's
-  outside functions are the first half of C compatibility.
+- **C compatibility:** on hold until the other features are done. H6's outside functions are the
+  first half of it. (Self-hosting was too, until 2026-12-22: it's PHI 1.5, in
+  [SelfHostPlan.md](SelfHostPlan.md).)
 - **A real cloud machine, and 64-bit kernels:** no boot on one until there's a release, and
   kernels stay 32-bit until that needs them.
 - **`phi fuzz` and optimising:** in the phase before a release, in an environment of their own.

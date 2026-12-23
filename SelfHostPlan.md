@@ -1,7 +1,18 @@
 # PHI 1.5: PHI built by PHI
 
-A draft, 2026-12-22. PHI's compiler and its `phi` command become PHI programs, and building needs nothing from
+Begun 2026-12-22. PHI's compiler and its `phi` command become PHI programs, and building needs nothing from
 anyone else.
+
+**The order (the user's, 2026-12-22):** first every capability the port will need is added, with no change to the
+syntax; then the features are frozen; then the compiler is written in PHI, compared with the C# all the way. It's
+one release, 1.5, with the work on one branch (`phi-1.5`). The projects stay on 1.2.x until then, and are built with
+both compilers as checks.
+
+| Stage | |
+|---|---|
+| [1. The capabilities](#1-the-capabilities) | written; what's left is under it |
+| [2. The freeze](#2-the-freeze) | when that's done |
+| [3. The port](#3-the-port) | |
 
 ## What 1.5 promises
 
@@ -11,7 +22,8 @@ Each of these is a check that passes or fails:
 2. **It builds itself.** `phi build` of PHI's own source, with 1.5's `phi`, gives the same `phi`, byte for byte.
 3. **Nothing else to install.** On a Windows, Linux or Mac computer with none of NASM, .NET, Python or Apple's Command
    Line Tools, the `.zip` alone builds and runs a program, and builds `phi`.
-4. **Nobody has to change anything.** Every program 1.4 builds, 1.5 builds to the same bytes.
+4. **Nobody has to change anything.** Every program builds from the same source as with 1.2, and the PHI compiler gives
+   it the same bytes as the C# one.
 
 Not part of it: QEMU, which stands in for a computer when a kernel is tested; debuggers; the C libraries in `vendor/`;
 and each system's own libraries (`kernel32.dll`, `libSystem`). **PHI building itself on PHI OS is 1.6** (see
@@ -42,19 +54,56 @@ What makes it possible: there are over 320,000 lines of PHI already, among them 
 compiler gives the same assembly each time it's run, so the port can be held to its exact output, as `phiasm` was
 to NASM's. `AsmSnapshotTests` already covers 5,403 builds.
 
-What's in the way, checked on 2026-12-22:
+What the port has to be written around, as neither is worth new syntax:
 
-- **Nothing built in starts another program on Linux, Windows or a Mac** (`OS.Run` is PHI OS's only). A program can
-  still do it by calling the system itself: with 1.2.1, one that reads another's output and its exit code ran on a Mac
-  (`posix_spawn`) and on 64-bit Linux (`fork` and `execve`), and one for Windows (`CreateProcessA`) builds but hasn't
-  been run. So it's a library to write, not something that stops the port. `phi run` and `phi test` need it.
-- **Methods inside methods.** The C# has some 2,300 that use the variables of the method they're in. PHI has none.
-- **Asking what kind a node is.** `if x is Player p` has to be a condition of its own in PHI. The C# tests a node's
-  kind about 1,300 times, often in the middle of a condition.
-- **The editor's server never stops running**, and C# collects what it leaves. The port has to give back the memory of
-  each check.
+- **Methods inside methods.** The C# has some 2,300 that use the variables of the method they're in. PHI has none: they
+  become methods of a struct that holds those variables.
+- **Asking what kind a node is.** `if x is Player p` is a condition of its own in PHI. The C# tests a node's kind about
+  1,300 times, often in the middle of a condition.
+- **The editor's server never stops running**, and C# collects what it leaves. Each check can be a program of its own
+  (`user.programs`), which gives everything back as it ends.
 
-## How it's done
+## 1. The capabilities
+
+No syntax was changed for any of them. Every .NET call the compiler and the command make was listed, and this is what PHI
+had nothing for. "Checked" says against what.
+
+| | What | Checked |
+|---|---|---|
+| ✔ | **A `ref` to an interface** holds an object of any struct that has it, so a tree of many kinds of node can be linked; `is` and `when` on one; the same on a Mac, where a `when` on an interface wasn't possible | tests on every system but Windows |
+| ✔ | **Starting programs:** `OS.Run`, `OS.Spawn`, `OS.Wait`, `OS.Kill`, and `user.programs` | itself, as other programs |
+| ✔ | **Arguments one by one, the environment, folders:** `user.environment` | |
+| ✔ | **Files, folders and paths:** `user.files`, `user.paths` | paths against .NET's, 1,892 cases |
+| ✔ | **Standard input and output as bytes, colours:** `user.console` | |
+| ✔ | **Numbers as text and back, exactly:** `data.numbers` | .NET's, 163,379 cases with the next |
+| ✔ | **128-bit whole numbers** (the binder's ranges use them): `data.wide` | .NET's |
+| ✔ | **Text:** `data.buffer` (a `StringBuilder`), `user.strings` | |
+| ✔ | **Stable sorting, sets:** `data.sort`, `data.set` | |
+| ✔ | **JSON** for the editor's server: `data.json` | Python's, 4,040 documents |
+| ✔ | **zlib and MD5**, for screenshots and `.pdb` files: `data.zlib`, `crypto.md5` | zlib's and hashlib's |
+| ✔ | **The library inside `phi`:** as text in a module that's generated. All 1.6 MB of it builds in 3 s | read back whole |
+
+PHI had the rest already: maps, threads, sockets, TLS with a server's side, SHA-256, a clock. The C#'s 80 or so regular
+expressions are written out by hand as they're ported.
+
+**Two bugs of 1.2.1's found on the way, and fixed:** for a struct with an interface, a `ref` never noticed that its object
+had been freed, and `free` of a `ptr<T>` or through a `ref` stopped the program.
+
+**For the release notes:** compiled libraries are version 1.5, so each is built again.
+
+**Left before the freeze:**
+
+- [ ] the new modules run on Windows, 32 and 64 bits (they build for it)
+- [ ] `phiasm` run on Linux and Windows
+- [ ] a rehearsal: a piece of the compiler written with these, and thrown away, to find what's still missing
+- [ ] the whole test suite again
+
+## 2. The freeze
+
+From then until 1.5, nothing is added to the language or its library, and the C# compiler changes only to fix a bug. If the
+port can't go on without something, that's said, and the user decides.
+
+## 3. The port
 
 **Port it, don't redesign it.** File by file, with the same shape and the same names, giving the same output. Go did
 this in its own 1.5, and TypeScript in its move to Go. A redesign has nothing to be compared with, and it would be two
@@ -76,53 +125,35 @@ So a mistake is found in the part that made it, by the first line that differs.
 **The rules while it lasts:**
 
 1. **The same output, and no improvements.** One that's needed goes into the C# first.
-2. **The language is frozen** from 1.3 until 1.5. Libraries aren't, and neither are fixes. A fix goes into the C#, and
-   into the port in the same change once that part is ported.
-3. **The compiler is written in the PHI of the last release**, never in something only the next one has. Otherwise
-   nobody can build it from what they've got.
+2. **The features are frozen** ([stage 2](#2-the-freeze)). A fix goes into the C#, and into the port in the same change once
+   that part is ported.
+3. **The compiler is written in the PHI of the freeze**, which the last C# `phi` builds. That `phi` is kept for good, so
+   anyone can build it from what they've got.
 4. **PHI can be released at any time.** The port is in `Compiler/phi/`, beside the C#, and nothing uses it unless asked.
 5. **It builds for 32 bits too**, from the first day, so that PHI OS isn't a second port.
-6. **A language feature is added for the port only when the lack of it has blocked real work three times** (the
-   freeze's own rule), and in the C# compiler first, with its tests and documents.
 
-## The releases
+### The steps, each with its gate
 
-### 1.3: no NASM, and the trial
+A step is finished when its gate passes. Nothing is released between them.
 
-- `phiasm` in every `.zip`, and used unless `--assembler nasm` says otherwise. It's run on real Linux and Windows first.
-- Starting a program from a program, on every system, and the rest of what the command needs from a system: each .NET
-  call it makes, listed, with what PHI has for it.
-- **The trial: the lexer, parser and tree in PHI** (5,024 lines). It reads every `.phi` file there is and writes the
-  C#'s tree. This is the cheapest way to find out what the rest will be like.
-- Whatever the trial shows the language needs, added. Then the freeze.
+| | Ported | Its gate |
+|---|---|---|
+| **a** | the lexer, the parser and the tree (5,024 lines) | the C#'s tree for every `.phi` file there is, and for files broken at random; no slower than the C# |
+| **b** | the binder | the same names, types and storage, and every error and warning word for word |
+| **c** | the intermediate form, then x86 | the same assembly for the 5,403 snapshot builds, the code library, PHI OS, its browser and PHI Media |
+| **d** | the command: building, disk images, `.pdb` files | the same finished files. `PHI_COMPILER=phi` uses the port, and `both` compares, as `--assembler both` does |
+| **e** | ARM; its instructions (146 of them) and a finished Mac program written directly, with its signature | the same, on a Mac, without Apple's tools |
+| **f** | `phi test`, the editor's server, the fuzzers | the same results for the whole suite. What only the unit tests check becomes tests for `phi test` |
+| **g** | nothing more: [it builds itself](#building-itself) | the three builds agree, on every system |
 
-**Go on when** the trees are the same for every file and for files broken at random, reading is no slower than the C#'s,
-and what hurt is written down. If it went badly, this is the place to stop and think: 1.3 is a good release without it.
+After **a** it's plain what the rest will be like. If it went badly, that's the place to stop and think.
 
-### 1.4: both compilers
+At each gate, time and memory are no more than the C#'s on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and
+260 MB to read and check PHI Media, on the M1 Mac; both to be measured again at the freeze).
 
-- The binder; the intermediate form; x86; the command; then ARM.
-- For the Mac: ARM's instructions (146 of them), and a finished program written directly, with its signature. A linker
-  isn't needed: a PHI program is one piece, and C libraries are loaded when it runs.
-- The release's `phi` is still the C# one. `PHI_COMPILER=phi` uses the port, and `both` compares them and makes a
-  difference an error, as `--assembler both` does.
-
-**Go on when** all of these hold:
-
-- the 5,403 snapshot builds, the code library, PHI OS, its browser and PHI Media have the same assembly from both;
-- the same errors for every `.errors` test and for sources broken at random;
-- it takes no more time or memory than the C# on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and 260 MB to
-  read and check PHI Media, on the M1 Mac; both to be measured again when the freeze starts);
-- [the three builds](#building-itself) agree.
-
-### 1.5: the port is PHI
-
-- `phi test`, the fuzzers and the editor's server ported. What the unit tests check that nothing else does becomes tests
-  for `phi test`.
-- `phi` is the PHI one. The C# is tagged, stays in the repository, and is compared with until 1.6.
-- A release candidate, used for all real work (PHI OS, the libraries, PHI Media) before it's called 1.5.
-
-**Release when** the four promises pass on three real computers, one of each system, that have had nothing installed.
+**Then the release:** `phiasm` and the PHI `phi` in every `.zip`, used for all real work (PHI OS, the libraries, PHI Media)
+before it's called 1.5. The C# is tagged, stays in the repository, and is compared with until 1.6. **It's released when**
+the four promises pass on three real computers, one of each system, that have had nothing installed.
 
 ## Building itself
 
@@ -143,8 +174,8 @@ SHA-256s are.
 
 | | What's done about it |
 |---|---|
-| **The C# changes faster than the port follows.** There were four releases in a month | the freeze, and rule 2. It's the likeliest way for this to fail |
-| **PHI turns out awkward for a compiler** | the trial says so after 5,000 lines, not 60,000 |
+| **The C# changes faster than the port follows.** There were four releases in a month | the freeze. It's the likeliest way for this to fail |
+| **PHI turns out awkward for a compiler** | the rehearsal, and then step **a**, say so after 5,000 lines, not 60,000 |
 | **Something is wrong in both compilers, or in the one that built the other** | the programs' own tests still run, on every system, as well as the comparison |
 | **A bad release can't build its own fix** | the last C# `phi` and the last release's both build it |
 | **It's slower, or it fills memory** | measured at each gate, on the largest programs, and not at the end |

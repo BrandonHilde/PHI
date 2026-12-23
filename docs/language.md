@@ -3630,13 +3630,13 @@ instead. Only `Program` and `Library` classes build for another system; kernels 
 | `OS.Now` → | the date and time, as seconds since 1970 (UTC): Linux's `time`, Windows' `GetSystemTimeAsFileTime` |
 | `OS.ReadFile`, `OS.ReadFileAt`, `OS.WriteFile`, `OS.AppendFile`, `OS.DeleteFile`, `OS.FileSize`, `OS.MakeFolder`, `OS.DeleteFolder`, `OS.Rename`, `OS.ListFolder` | files and folders, by that system's paths (relative to the folder it runs in). A `FileInfo`'s name is whole here, not 8.3. `OS.FileSize` gives every size, as an `i64`, and `OS.ReadFileAt` takes an `i64` offset, as on every system |
 | `new`, objects, text that grows | the heap, which grows as on PHI OS (Linux's `brk`, or memory Windows reserves and commits as it's needed), up to the program's limit: 0, the default, is 128 MB in a 32-bit program and the system's own limit in a 64-bit one. A program sets it to have more or less (`call Heap.Limit: 600000000;`, or `Heap.most_bytes is 600000000;` as in 1.0); a 32-bit Windows program has room for up to 1 GB |
+| `OS.Run: path arguments` →, `OS.Spawn: path` →, `OS.Wait: process` →, `OS.Kill: process` → | other programs, by their process numbers (since 1.5). A path that isn't there is looked for in the folders `PATH` names; an argument with spaces in it goes in double quotes. `OS.Kill` ends what it started too, and is for programs this one started. `user.programs` is the fuller way: see [Tools](#tools-programs-that-work-with-files-and-other-programs) |
 | `OS.FreeMemory` →, `OS.TotalMemory` → | the machine's memory, in KB |
 | `OS.ClearScreen` | clears the terminal |
 | `net.sockets`' `Udp`, `Tcp` and `Net` | the system's own sockets (Linux's, or Winsock): UDP and TCP to any address, listening and accepting, each call never waiting as on PHI OS. `Net.Address` is the address the machine reaches the internet from (or 127.0.0.1). A program's sockets are its own: a number that isn't one it opened is refused. `Net.Start` and `Net.Wait` are there as in a kernel (true if the system's network is there; a millisecond's sleep), so code that calls them moves by its `use` line too |
 
-The rest of PHI OS's calls (`OS.PutCell`, `OS.IsKeyDown`, `OS.Reboot`, starting and
-watching other programs, `OS.ListFiles` and `OS.ListFolder`, sound, windows and
-mailboxes) aren't there yet, or have no equivalent: using one is an error when the
+The rest of PHI OS's calls (`OS.PutCell`, `OS.IsKeyDown`, `OS.Reboot`, `OS.TaskState`,
+`OS.ListFiles`, mailboxes) aren't there yet, or have no equivalent: using one is an error when the
 program is built (`OS.PutCell isn't available in a Linux program; it works in a PHI OS
 program`). So is a module that can't work there, at the `use` that brings it in:
 
@@ -3645,6 +3645,36 @@ hello.phi:1:1: error: drivers.ata doesn't work in a Linux program (lib/phi/drive
 ```
 
 Most of the standard library (data, text, crypto, math, file formats) works anywhere.
+
+### Tools: programs that work with files and other programs
+
+What a command-line tool needs of its system is in these modules (since 1.5), the same on Linux,
+Windows and macOS. Each file starts with how it's used.
+
+| File | What it provides |
+|---|---|
+| `user.programs` | struct `Command`: another program run with its arguments one by one, so spaces and quotes in them arrive as they are, on Windows too. `Run` →, start to finish; or `Start` →, `Send: data length` →, `Read: ms` →, `Finish`, `Wait: ms` →, `Stop`. Its fields say how: `keep` (what it writes goes into `output` and `errors`, not to the screen), `together`, `quiet`, `folder`, `settings` (`NAME=value`), `limit` (milliseconds, and it's stopped with whatever it started). `code` is its exit code |
+| `user.environment` | class `Environment`: `Count` →, `Argument: i` →, `Find: name` → (a setting, or 0), `Folder: str`, `SetFolder: path` →, `Program: str` (its own file), `Where: name str` → (a program, as a shell finds it), `Home: str`, `Temp: str` |
+| `user.files` | class `Files`: `Exists`, `IsFile`, `IsFolder`, `Written` (milliseconds since 1970), `Load: path size` → (all of a file), `Read: path buffer` →, `Write: path buffer` →, `WriteText`, `Copy: from to` →, `Replace: from to` → (in one step), `MakeRunnable`, `MakeFolders`, `DeleteAll` (a folder and all that's in it). Struct `Listing`: `Read: path` → and `All: path` → give `names`, in the order of their bytes on every system, with no limit to how many |
+| `user.paths` | class `Paths`: `Join: a b` →, `Name` →, `Stem` →, `Extension` →, `WithExtension: path extension` →, `Folder` →, `Full` →, `Relative: folder path` →, `IsFull` →. The answers are .NET's |
+| `user.console` | class `Console`: standard input and output as bytes (`Read`, `ReadAll`, `Write`, `WriteError`), `IsTerminal` →, `Width` →, and `Colour: Colour.RED` →, which is nothing where the output can't show it |
+
+```phi
+use user.programs;
+
+new Command nasm;
+nasm.program is 'nasm';
+nasm.arguments++ '-f' 'bin' source '-o' target;
+nasm.keep is true;
+nasm.limit is 60000;
+if call nasm.Run throws err
+    log 'nasm can\'t be started\n';
+    return;
+;;
+if nasm.code is not 0
+    log (nasm.errors.Text);
+;;
+```
 
 ### Programs on macOS
 
@@ -4483,6 +4513,14 @@ DLLs and `.so` files, and C calling PHI, are [C compatibility](../Plan.md#later)
 | `drivers.disk` | class `Disk` (32-bit kernels): the disk's FAT partition, on whichever disk `Block` found, as numbered sectors: `partition_found`, `Read`, `Write` |
 | `fs.fat16`, `fs.savelog`, `fs.stream`, `fs.stream_calls` | 32-bit kernels: see [Files on disk](#files-on-disk-32-bit-kernels) |
 | `user.stream`, `fs.readahead`, `net.web`, `net.webstream` | a program's streams, a stream read ahead on a thread, web requests, and streams on URLs (a kernel's too): see [Files on disk](#files-on-disk-32-bit-kernels) |
+| `data.buffer` | struct `Buffer` (32-bit kernels and programs, as the ones after it here): bytes that are added to, of any length and with zeros in them if need be, which knows how long it is: adding to a long one costs what's added, also in a class or a struct, where a `str` is measured first. `Add: text`, `AddBytes: data count`, `AddByte`, `AddNumber`, `AddHex: n width`, `AddRepeated`, `Text` →, `Clear`; `bytes` is the array |
+| `data.sort` | class `Sorting`: `By<Item>: items addr Before` sorts numbers, pointers or refs by a method that says which goes first, keeping the order of equals; `Texts` |
+| `data.set` | struct `Set<Item>`: `Add` → (true if it's new), `Has` →, `Remove` →, `Count` →; `map.keys` has them in order |
+| `data.wide` | struct `Wide`: whole numbers of 128 bits, for what 64 can't hold on the way: `Set`, `Add`, `Subtract`, `Multiply`, `Divide: by rest`, `ShiftLeft`, `ShiftRight`, `Compare` →, `FitsSigned` →, `Write: str` |
+| `data.numbers` | class `Numbers`: text to the nearest `f64` (`F64: text value` →), an `f64` in the fewest digits that read back as it (`AddShortest: value buffer`), with so many decimals (`AddFixed`), whole numbers in any base (`Whole: text base value` →), `AddGrouped` (1,234,567). The same to the bit on every system, and as .NET gives them |
+| `data.json` | structs `Json` (`Parse: text length` →, `Find: value name` →, `At: value 'a.b.c'` →, `First`, `Next`, `Text`, `Whole`, `Number`, `IsTrue`) and `JsonWriter` |
+| `data.zlib` | class `Zlib`: `Pack: data size buffer` (zlib data, as a PNG's pixels are), `Adler` → |
+| `user.strings` | class `Strings`: `Trim` →, `Find: text what from` →, `FindLast` →, `Contains` →, `Starts` →, `Ends` →, `Replace: text from to` →, `Part: text start count` →, `Lower` →, `Upper` →, `PadLeft` →, `PadRight` →; struct `Pieces`: `Split: text by`, `Lines: text`, `Words: text`, `Join: between` →. Text of any length (`user.text` is for buffers, and where there's no heap) |
 | `data.crc32` | class `Crc32` (32-bit kernels and programs): `Of: data length` →, `Add: crc data length` → (carries on from an earlier CRC) |
 | `lang.stack` | `StackSize` (an enum: `SMALL`, `NORMAL`, `LARGE`, `HUGE`) | how big a thread's stack is (`Threads.Start: work value StackSize.LARGE`), and the names `phi build --stack` takes |
 | `data.bytes` | class `Bytes` (any kernel or program): `U16: place` →, `U32: place` → (a little-endian number from bytes at any address, as a file or disk has it; for a format's field where a struct's layout wouldn't put it) |
@@ -4504,7 +4542,7 @@ DLLs and `.so` files, and C calling PHI, are [C compatibility](../Plan.md#later)
 | `drivers.apic` | class `Apic` (32-bit kernels): `Start` → moves the IRQs from the 8259 PICs to the I/O APIC (the same vectors, to this core; handlers, `OS.SetIrqHandler` and `OS.MaskIrq` work as before), and turns this core's local APIC on; `id` |
 | `drivers.ac97` | 32-bit kernels: see [Sound](#sound) |
 | `audio.sound`, `audio.synth`, `audio.wav` | any program or kernel: see [Sound](#sound) |
-| `crypto.bytes`, `crypto.sha256`, `crypto.sha512`, `crypto.hmac`, `crypto.pbkdf2`, `crypto.chacha20`, `crypto.poly1305`, `crypto.chachapoly`, `crypto.aes`, `crypto.aesgcm`, `crypto.x25519`, `crypto.random` | any program: see [Cryptography](#cryptography) |
+| `crypto.bytes`, `crypto.md5`, `crypto.sha256`, `crypto.sha512`, `crypto.hmac`, `crypto.pbkdf2`, `crypto.chacha20`, `crypto.poly1305`, `crypto.chachapoly`, `crypto.aes`, `crypto.aesgcm`, `crypto.x25519`, `crypto.random` | any program: see [Cryptography](#cryptography) |
 | `test.bench` | class `Bench` (32-bit kernels and programs): `Start`, `Stop: name` → (writes `bench NAME COUNT` to COM1 and returns the count), `Count` → (the timestamp counter, a `u64`); for benchmarks, see [tests/README.md](../tests/README.md#benchmarks) |
 
 ## Built-in functions

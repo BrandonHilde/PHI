@@ -73,18 +73,12 @@ click a box for its files, or pick a symptom to see where to look first. Some co
 
 ## What to work on
 
-[Plan.md](Plan.md) lists what's next. Two big goals are **on hold until every other feature
-in it is implemented**:
+[Plan.md](Plan.md) lists what's next, and [SelfHostPlan.md](SelfHostPlan.md) is the big one: PHI 1.5,
+whose compiler is written in PHI. Until 1.5 is out, the language's syntax doesn't change, and once
+the plan says it's frozen, nothing is added to it or its library: only fixes.
 
-- **C compatibility:** linking C object files, and calling C functions everywhere (a Windows
-  program calls a DLL's functions and a macOS program any library's today; Linux and PHI OS
-  programs can't yet)
-- **Self-hosting:** rewriting the PHI compiler in PHI (with an assembler of PHI's own, which
-  it needs on PHI OS)
-
-Both build on the language and library as a whole, so they're best started once the rest is
-finished and settled. Please don't start on them yet; pick something from the rest of
-the plan instead.
+One goal is still **on hold**: C compatibility (linking C object files, and calling C functions
+everywhere; a Windows program calls a DLL's functions and a macOS program any library's today).
 
 ## Good first contributions
 
