@@ -957,7 +957,7 @@ phi.X86Statements:Library
 				call X86.E: 'pop eax';
 			;;
 			call X86.E: ('mov [' label ' + ' X86.view_count '], eax');
-			if objects call X86Arrays.FreeElements: l.array -1;             # the dropped ones
+			if objects call X86Arrays.FreeElements: l.array (-1);             # the dropped ones
 			return;
 		;;
 		if (FormArrays.FieldView: l.array)
@@ -974,7 +974,7 @@ phi.X86Statements:Library
 			call X86.E: ('mov ' X86.dx ', ' X86.ax);
 			call X86.E: 'pop eax';
 			call X86.E: ('mov [edx + ' X86.view_count '], eax');
-			if objects call X86Arrays.FreeElements: l.array -1;
+			if objects call X86Arrays.FreeElements: l.array (-1);
 			return;
 		;;
 		call X86.E: 'push eax';
@@ -983,7 +983,7 @@ phi.X86Statements:Library
 		call X86.E: 'pop eax';
 		call X86Places.IndexCheck: start 'jbe' 'edx';
 		call X86.E: ('mov dword ' (X86Places.AtEbx: (t.CountOffset)) ', eax');
-		if objects call X86Arrays.FreeElements: l.array -1;
+		if objects call X86Arrays.FreeElements: l.array (-1);
 	[end]
 
 	# ---------------------------------------------------------------- text from several values
@@ -1179,10 +1179,10 @@ phi.X86Statements:Library
 		bln element: false;
 		when value
 			is IndexExpr ix
-				element is held_ is not 0;
+				element is (held_ is not 0);
 			;;
 			is MemberExpr m
-				element is m.call_ is empty;
+				element is (m.call_ is empty);
 			;;
 			else
 			;;

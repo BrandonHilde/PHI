@@ -5,5 +5,7 @@ held: 8 57 42
 inside: 42 315 2 5 42
 shrunk: 1 3 5 4294967295
 again: 2 0
+alike: 1 0
+alike: 1 0 1.5
 full: index out of range 2
 caught: index out of range

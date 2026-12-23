@@ -160,7 +160,7 @@ struct.FatLayout
 			all is (Fat.Get32: addr b 0x20);
 		;;
 		i64 table: (Fat.Get16: addr b 0x16);
-		fat32 is table is 0;
+		fat32 is (table is 0);
 		if fat32
 			table is (Fat.Get32: addr b 0x24);
 			if table > 0x7FFFFFFF

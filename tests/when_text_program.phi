@@ -26,6 +26,22 @@ phi.WhenTextProgram:Program
 	doubled is 0;
 	log 'cleared: ' (doubled is 0) '\n';
 
+	log (Which: 'one') ' ' (Which: built) ' ' (Which: 'five') '\n';
+
+	# (the address of a text: compared as the text it is)
+	[Which: ptr<u8> word: ''; : int]
+		when word
+			is 'one'
+				return 1;
+			;;
+			is 'two' 'three'
+				return 2;
+			;;
+			else
+			;;
+		;;
+	[end: 0]
+
 	[Say: str word;]
 		when word
 			is 'one'

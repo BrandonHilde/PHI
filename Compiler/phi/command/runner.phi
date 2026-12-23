@@ -72,7 +72,7 @@ phi.Runner:Library
 			if windows.len > 0
 				if not asked_windows
 					asked_windows is true;
-					windows_answers is (AskWindows: '--check' '' 60000) is 0;
+					windows_answers is ((AskWindows: '--check' '' 60000) is 0);
 				;;
 				if windows_answers return true;
 				why is ('PHI_WINDOWS_RUN is \'' (Joined: windows) '\', but it didn\'t answer \'--check\': is the Windows machine started?');

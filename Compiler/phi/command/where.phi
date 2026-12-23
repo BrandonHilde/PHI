@@ -71,7 +71,7 @@ struct.CpuState
 		;;
 		int hlt: (Strings.Find: text 'HLT=');
 		if hlt >= 0
-			halted is text:(hlt + 4) is '1';
+			halted is (text:(hlt + 4) is '1');
 		;;
 		int esp: (Strings.Find: text 'ESP=');
 		int stack: (Strings.Find: text 'SS =');
@@ -266,7 +266,7 @@ phi.Where:Library
 			ref StoppedThread one: new StoppedThread;
 			one.name is ('cpu ' number);
 			one.ip is cpu.address;
-			one.user is cpu.ring is 3;
+			one.user is (cpu.ring is 3);
 			one.always is true;
 			if cpu.halted
 				one.note is 'waiting for an interrupt (hlt)';
@@ -304,8 +304,7 @@ for t in /proc/$p/task/*; do
     dd if=/proc/$p/mem bs=512 iflag=skip_bytes,count_bytes skip=$((sp)) count=4096 2>/dev/null | od -An -v -tx1
   fi
 done
-kill -KILL "$p" 2>/dev/null
-';
+kill -KILL "$p" 2>/dev/null';
 
 	# where each thread of a program that ran out of time was, read before it's ended
 	[Read: ptr<u8> program: ''; Host host; ptr<u8> pid: ''; StoppedThreads threads;]

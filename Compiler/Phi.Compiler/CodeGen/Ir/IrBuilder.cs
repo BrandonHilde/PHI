@@ -2041,6 +2041,7 @@ namespace Phi.Compiler.CodeGen.Ir
             bool wide = l.IsWide || r.IsWide || pointers;
             bool unsigned = pointers || (wide ? l.Kind == TypeKind.U64 || r.Kind == TypeKind.U64 : l.IsUnsigned32 || r.IsUnsigned32);
             PhiType at = pointers ? (l.IsPointer || l.IsMethod ? l : r) : wide ? (unsigned ? PhiType.U64 : PhiType.I64) : (unsigned ? PhiType.U32 : PhiType.I32);
+            wide = Is64(at);     // (an address is 32 bits in 32-bit code)
             // (the left side is worked out first: see Arithmetic)
             VReg a = InReg(Convert(Value(cmp.Left, l), l, at), wide);
             Opnd b = Small(Convert(Value(cmp.Right, r), r, at), wide);
@@ -2954,11 +2955,11 @@ namespace Phi.Compiler.CodeGen.Ir
             if (leftIsPointer)
             {
                 p = InReg(Value(pointer), Addr);
-                n = Small(Convert(Value(number), Real(number), IndexType(Real(number).IsSigned)), true);
+                n = Small(Convert(Value(number), Real(number), IndexType(Real(number).IsSigned)), Addr);
             }
             else
             {
-                n = Small(Convert(Value(number), Real(number), IndexType(Real(number).IsSigned)), true);
+                n = Small(Convert(Value(number), Real(number), IndexType(Real(number).IsSigned)), Addr);
                 p = InReg(Value(pointer), Addr);
             }
             VReg d = fn.NewAddress();
@@ -3255,7 +3256,7 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 PhiType t = Real(arguments[k]);
                 Need(Supported(t) && !IsF(t) && !t.IsVec && !t.IsObject, $"a call of {b.Name} given {A(t)}");
-                values[k] = Small(Value(arguments[k]), true);
+                values[k] = Small(Value(arguments[k]), Addr || t.IsWide);
             }
             var call = new CallI
             {

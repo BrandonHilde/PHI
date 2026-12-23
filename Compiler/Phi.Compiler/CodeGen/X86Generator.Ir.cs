@@ -2322,7 +2322,17 @@ namespace Phi.Compiler.CodeGen
                         if (tr.Body != next) E($"jmp {labels[tr.Body]}");
                         break;
                     case BranchT { TestMask: long mask } tb:
-                        E($"test {At(tb.A)}, {Number(mask, Bits(tb.A))}");
+                        if (x32 && tb.A.Int64)
+                        {
+                            // (an i64 in two halves: the mask is an int's, so the high one's bits are all in it or none are)
+                            E($"test {Lo(tb.A)}, {Number(mask, 32)}");
+                            if (mask < 0)
+                            {
+                                E($"jnz {labels[tb.Cond == Cond.Eq ? tb.Else : tb.Then]}");
+                                E($"cmp {Hi(tb.A)}, 0");
+                            }
+                        }
+                        else E($"test {At(tb.A)}, {Number(mask, Bits(tb.A))}");
                         if (tb.Then == next) E($"j{Cc(Not(tb.Cond))} {labels[tb.Else]}");
                         else
                         {

@@ -1247,6 +1247,43 @@ phi.X86Held:Library
 	[Line: ptr<u8> line: 0; int size: 0; : str]
 	[end: (Strings.Trim: (Words.Text: (Words.OfBytes: line size)))]
 
+	# What was worked out in eax alone (X86Values.OnlyEax), from a place in the code on: it has to leave ecx as it was.
+	[KeptEcx: int from: 0;]
+		int i: from;
+		int size: X86.code.bytes.len;
+		while i < size
+			int line: i;
+			bln changed: false;
+			bln comment: false;
+			while i < size and X86.code.bytes:i is not '\n'
+				if X86.code.bytes:i is ';'
+					comment is true;
+				;;
+				if comment or not (X86.InName: X86.code.bytes:i)
+					i++;
+					continue;
+				;;
+				int word: i;
+				while i < size and (X86.InName: X86.code.bytes:i)
+					i++;
+				;;
+				if (UsesEcx: (addr X86.code.bytes:word) as ptr<u8> (i - word))
+					changed is true;
+				;;
+			;;
+			ptr<u8> its: (addr X86.code.bytes:line) as ptr<u8>;
+			if changed and not (StopsHere: its (i - line))
+				throw 'working out a value in eax alone changed ecx: ' (Line: its (i - line));
+			;;
+			i++;
+		;;
+	[end]
+
+	[UsesEcx: ptr<u8> name: 0; int long: 0; : bln]
+		if long is 2 return name:0 is 'c' and (name:1 is 'x' or name:1 is 'l' or name:1 is 'h');
+		if long is 3 return (name:0 is 'e' or name:0 is 'r') and name:1 is 'c' and name:2 is 'x';
+	[end: long is 4 and name:0 is 'c' and name:1 is 'a' and name:2 is 'l' and name:3 is 'l']
+
 	# whether a line of code names a variable's register outside its marks, uses one itself, or calls a runtime routine
 	[Strays: ptr<u8> line: 0; int size: 0; : bln]
 		int from: 0;

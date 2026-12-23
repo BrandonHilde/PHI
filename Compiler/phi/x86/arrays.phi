@@ -676,7 +676,7 @@ phi.X86Arrays:Library
 			call Fits: a;
 			if t.filled
 				call X86.E: 'push eax';
-				call FreeElements: a.target -1;
+				call FreeElements: a.target (-1);
 				call NowHas: a.target t;
 				call X86.E: 'mov eax, ecx';
 			;;
@@ -812,7 +812,7 @@ phi.X86Arrays:Library
 		if t.filled
 			# an atmost target lets go of the objects past the source's count, and has that many
 			call X86.E: 'push eax';
-			call FreeElements: a.target -1;
+			call FreeElements: a.target (-1);
 			call NowHas: a.target t;
 		;;
 		call X86.E: ('mov dword [' which '], 0');
@@ -859,7 +859,7 @@ phi.X86Arrays:Library
 			call X86.E: ('mov ecx, ' (t.ElementSize));
 			call Grow: false;
 			call X86.E: 'mov eax, [esp]';
-			if (t.IsObjectArray) call FreeElements: a.target -1;
+			if (t.IsObjectArray) call FreeElements: a.target (-1);
 			call X86.E: 'pop eax';
 			call X86.E: ('mov [' (X86.T: v.label) ' + ' X86.view_count '], eax');
 			return;
@@ -878,7 +878,7 @@ phi.X86Arrays:Library
 			call X86.E: ('mov ecx, ' (t.ElementSize));
 			call Grow: texts;
 			call X86.E: 'mov eax, [esp]';
-			if (t.IsObjectArray) call FreeElements: a.target -1;
+			if (t.IsObjectArray) call FreeElements: a.target (-1);
 			call X86Values.ViewAddress: a.target;
 			call X86.E: 'pop ecx';
 			call X86.E: ('mov [eax + ' X86.view_count '], ecx');

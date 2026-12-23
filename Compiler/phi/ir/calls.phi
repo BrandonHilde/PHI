@@ -247,7 +247,7 @@ phi.FormCalls:Library
 			ref Expr a: arguments.list:k;
 			ptr<PhiType> t: (Form.Real: a);
 			if not (Form.Supported: t) or (Form.IsF: t) or (t.IsVec) or (t.IsObject) call Form.Refuse: ('a call of ' name ' given ' (Form.A: t));
-			call Argument: one (FormValues.Small: (FormValues.Value: a) true) Form.ptr_kind;
+			call Argument: one (FormValues.Small: (FormValues.Value: a) ((Form.Addr) or (t.IsWide))) Form.ptr_kind;
 		;;
 		one.label is b.label;
 		one.routine is true;

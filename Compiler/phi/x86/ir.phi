@@ -80,7 +80,7 @@ phi.X86Ir:Library
 		ref BoundUnit unit: X86.unit;
 		Form.on_arm is false;
 		Form.one_go is X86.bits64;
-		Form.program is unit.kind is UnitKind.PROGRAM;
+		Form.program is (unit.kind is UnitKind.PROGRAM);
 		Form.unit is unit.kind;
 		Form.catches is X86.catches;
 		Form.grow_results is X86.grow_results;

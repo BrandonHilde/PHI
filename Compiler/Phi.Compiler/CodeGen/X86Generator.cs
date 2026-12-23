@@ -505,7 +505,7 @@ namespace Phi.Compiler.CodeGen
                         if (w.Step != null) Statement(w.Step);
                         foreach (Stmt t in w.Body) Statement(t);
                         return;
-                    case WhenStmt w when Number(w.Subject.Type) || Object(w.Subject.Type) || Text(w.Subject.Type) || w.Branches.Any(b => b.TypeName != null):
+                    case WhenStmt w when Number(w.Subject.Type) || Object(w.Subject.Type) || Text(w.Subject.Type) || w.Subject.Type.IsTextPointer || w.Branches.Any(b => b.TypeName != null):
                         Expression(w.Subject);
                         foreach (WhenBranch branch in w.Branches)
                         {
@@ -2719,8 +2719,9 @@ namespace Phi.Compiler.CodeGen
         /// answer is in eax (all of rax for a pointer). r12 keeps where the stack was.
         /// </summary>
         /// <summary>
-        /// A value for an outside function, in eax (rax). C's (void *)-1, a negative number given
-        /// where an address goes, is all 64 bits of it in 64-bit code, where an int would be the low 32.
+        /// A value for an outside function, or one made a pointer with `as`, in eax (rax). C's
+        /// (void *)-1, a negative number written where an address goes, is all 64 bits of it in
+        /// 64-bit code, where an int would be the low 32.
         /// </summary>
         void EmitAddressOrValue(Expr value, PhiType goesAs)
         {
@@ -6486,7 +6487,7 @@ namespace Phi.Compiler.CodeGen
                         Emit("or rax, rdx");
                         break;
                     }
-                    else EmitExpr(cast.Operand);
+                    else EmitAddressOrValue(cast.Operand, cast.Type);
                     // a smaller number keeps the low bytes, like storing it would
                     switch (cast.Type.Kind)
                     {
@@ -7179,7 +7180,7 @@ namespace Phi.Compiler.CodeGen
                 int start = code.Length;
                 EmitExpr(b.Left);
                 foreach (string line in code.ToString(start, code.Length - start).Split('\n'))
-                    if (!line.Contains("it stops here") && System.Text.RegularExpressions.Regex.IsMatch(WithoutComment(line), @"\b(ecx|cx|cl|ch|call)\b"))
+                    if (!line.Contains("it stops here") && System.Text.RegularExpressions.Regex.IsMatch(WithoutComment(line), @"\b(rcx|ecx|cx|cl|ch|call)\b"))
                         throw new InvalidOperationException($"working out a value in eax alone changed ecx: {line.Trim()}");
                 return;
             }
@@ -7207,7 +7208,8 @@ namespace Phi.Compiler.CodeGen
                 NameExpr { Call: null, Symbol: SelfFieldSymbol or PathSymbol } => true,
                 IndexExpr or MemberExpr { Call: null, Count: null, FilledLength: false, TextLength: false } => PlaceKeepsEax(e),
                 BinaryExpr { IsComparison: false, IsLogical: false, Op: not (BinaryOp.Divide or BinaryOp.Modulo or BinaryOp.Power) } b =>
-                    DirectOperand(b.Right, constantOnly: b.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRight) != null && OnlyEax(b.Left),
+                    !IsAddress(b.Left) && !IsAddress(b.Right)       // (an address is moved with rcx)
+                    && DirectOperand(b.Right, constantOnly: b.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRight) != null && OnlyEax(b.Left),
                 UnaryExpr { Op: UnaryOp.Negate or UnaryOp.BitNot } u => OnlyEax(u.Operand),
                 CastExpr c => OneRegister(c.Operand.Type) && OnlyEax(c.Operand),
                 CheckedNumberExpr c => OnlyEax(c.Operand),
@@ -7317,7 +7319,7 @@ namespace Phi.Compiler.CodeGen
                         EmitObjectAddress(cmp.Left);
                         Emit("push eax");
                         EmitObjectAddress(cmp.Right);
-                        Emit("mov edx, eax");
+                        Emit($"mov {R("edx")}, {R("eax")}");
                         Emit("pop eax");
                     }
                     else

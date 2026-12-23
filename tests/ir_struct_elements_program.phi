@@ -31,6 +31,8 @@ phi.IrStructElements:Program
 	call Held;
 	call Inside;
 	call Shrink;
+	call Alike: 2;
+	call AlikeToo: 3;
 	if call Full throws err
 		log 'full: ' err.text ' ' few.len '\n';
 	;;
@@ -47,6 +49,27 @@ phi.IrStructElements:Program
 		;;
 		log grid:3.x ' ' grid:3.big ' ' grid:4.tag '\n';
 	[end]
+
+	# (one found with a call, and one of the method's own: a 64-bit program's stack is past 4 GB)
+	[Alike: int n: 0;]
+		Cell near: grid:n;
+		bln same: (grid:(Next: n - 1) is near);
+		bln other: (grid:(Next: n) is near);
+		log 'alike: ' same ' ' other '\n';
+	[end]
+
+	# (and in a method that has an f16, which isn't in the form)
+	[AlikeToo: int n: 0;]
+		f16 half: n as f16 / 2.0;
+		Cell near: grid:n;
+		bln same: (grid:(Next: n - 1) is near);
+		bln other: (grid:(Next: n) is near);
+		log 'alike: ' same ' ' other ' ' half '\n';
+	[end]
+
+	[Next: int n: 0; : int]
+		h.cells++;
+	[end: n + 1]
 
 	[Show: ptr<Cell> c: 0;]
 		log 'shown: ' c.x ' ' c.big '\n';

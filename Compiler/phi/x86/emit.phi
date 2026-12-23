@@ -1477,7 +1477,19 @@ phi.X86Emit:Library
 			;;
 			return;
 		;;
-		if b.has_test_mask
+		if b.has_test_mask and x32 and (Int64: b.a)
+			# (an i64 in two halves: the mask is an int's, so the high one's bits are all in it or none are)
+			call E: ('test ' (X86Halves.Low: b.a) ', ' (Number: b.test_mask 32));
+			if b.test_mask < 0
+				int some: then;
+				if b.cond is Cond.EQ
+					some is otherwise;
+				;;
+				call To: 'jnz' labels:some;
+				call E: ('cmp ' (X86Halves.High: b.a) ', 0');
+			;;
+		;;
+		elif b.has_test_mask
 			call E: ('test ' (At_: b.a) ', ' (Number: b.test_mask (Bits: b.a)));
 		;;
 		else

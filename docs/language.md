@@ -1379,6 +1379,8 @@ t.next.id is 3;                 # through a pointer field too
   [Methods as values](#methods-as-values)).
 - **`as`** uses a value as another type: `w:0.data as ptr<Note>`, `count as u8` (a smaller
   number keeps its low bytes, on purpose: without `as`, one that may not fit is an error). Numbers, pointers and methods can become each other this way.
+  An `int` made a pointer is its 32 bits; a negative number written there, as in `(-1) as ptr<u8>`,
+  is all of an address's bits, as C's `(void *)-1` is.
   One kind of pointer silently becoming another (`ptr<A>` given where `ptr<B>` goes) is a
   warning, since it's usually a mistake; `as` says it's meant. `ptr<u8>` goes to and from any
   pointer without one.

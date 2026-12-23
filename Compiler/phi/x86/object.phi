@@ -64,7 +64,7 @@ phi.ElfObject:Library
 			why is 'it isn\'t an object file';
 			return false;
 		;;
-		wide is d:4 is 2;
+		wide is (d:4 is 2);
 		call Sections;
 
 		# .text and .data first, then each method's (.t0, .t1 ...)

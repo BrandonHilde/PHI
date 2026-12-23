@@ -1001,7 +1001,7 @@ phi.Check64:Library
 			;;
 			is WhenStmt w
 				ptr<PhiType> t: (Binder.TypeOf: w.subject);
-				bln can: (Number: t) or (Object: t) or (Text: t);
+				bln can: (Number: t) or (Object: t) or (Text: t) or (t.IsTextPointer);
 				while each b in w.branches
 					if b.type_name is not Word.NONE
 						can is true;

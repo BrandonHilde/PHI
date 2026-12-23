@@ -346,7 +346,7 @@ phi.X86Values:Library
 			return;
 		;;
 		else
-			call Of: cast.operand;
+			call X86Calls.AddressOrValue: cast.operand to;
 		;;
 		# a smaller number keeps the low bytes, like storing it would
 		if to.kind is TypeKind.U8 or to.kind is TypeKind.BOOL or to.kind is TypeKind.CHR
@@ -716,7 +716,9 @@ phi.X86Values:Library
 		if (OnlyEax: b.left)
 			call Of: b.right;
 			call X86.E: 'mov ecx, eax';
+			int start: X86.code.bytes.len;
 			call Of: b.left;
+			call X86Held.KeptEcx: start;
 			return;
 		;;
 		call Of: b.right;
@@ -755,6 +757,7 @@ phi.X86Values:Library
 			is BinaryExpr b
 				if (X86Held.IsComparison: b.op) or b.op is BinaryOp.AND or b.op is BinaryOp.OR return false;
 				if b.op is BinaryOp.DIVIDE or b.op is BinaryOp.MODULO or b.op is BinaryOp.POWER return false;
+				if (IsAddress: b.left) or (IsAddress: b.right) return false;         # (an address is moved with rcx)
 				str right: (Direct: b.right (b.op is BinaryOp.SHIFT_LEFT or b.op is BinaryOp.SHIFT_RIGHT));
 				return right.len > 0 and (OnlyEax: b.left);
 			;;
@@ -1251,7 +1254,7 @@ phi.X86Values:Library
 			call X86Objects.Address: b.left;
 			call X86.E: 'push eax';
 			call X86Objects.Address: b.right;
-			call X86.E: 'mov edx, eax';
+			call X86.E: ('mov ' X86.dx ', ' X86.ax);
 			call X86.E: 'pop eax';
 		;;
 		else

@@ -872,6 +872,7 @@ phi.FormValues:Library
 				as_ is Types.u32_;
 			;;
 		;;
+		wide is (Form.Is64: as_);                       # (an address is 32 bits in 32-bit code)
 		how.a is (InReg: (Convert: (Into: cmp.left l) l as_) wide);
 		how.b is (Small: (Convert: (Into: cmp.right r) r as_) wide);
 		how.cond is (CondOf: cmp.op unsigned);
@@ -1196,7 +1197,7 @@ phi.FormValues:Library
 
 	[Moved: ref Expr number; : Opnd]
 		ptr<PhiType> t: (Form.Real: number);
-	[end: (Small: (Convert: (Value: number) t (Form.IndexType: (t.IsSigned))) true)]
+	[end: (Small: (Convert: (Value: number) t (Form.IndexType: (t.IsSigned))) (Form.Addr))]
 
 	# ---------------------------------------------------------------- from one type to another
 

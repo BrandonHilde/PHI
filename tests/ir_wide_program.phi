@@ -5,10 +5,28 @@ phi.IrWide:Program
 {
 	i64 big: 3000000000;
 	call Wide: 5;
+	log (Bits: 5) ', ' (Bits: 0x500000000) ', ' (Bits: 0x80000000) ', ' (Bits: 0) ', ' (Bits: -1) '\n';
 	exit 0;
 
 	[Twice: i64 v: 0;]
 	[end: v * 2]
+
+	# which of its bits are set, a few at a time: all in its low half, or with the high half's
+	[Bits: i64 v: 0; : str]
+		str said: '';
+		if (v & 0xFF) is 0
+			said++ 'low 0 ';
+		;;
+		if (v & -256) is not 0
+			said++ 'more ';
+		;;
+		if (v & -256) is 0
+			said++ 'no more ';
+		;;
+		if (v & 1) is not 0
+			said++ 'odd ';
+		;;
+	[end: said]
 
 	[Wide: int n: 0;]
 		i64 a: big * n;

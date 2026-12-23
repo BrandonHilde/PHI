@@ -1026,8 +1026,8 @@ phi.X86Calls:Library
 		if f.variadic_from >= 0 and i >= f.variadic_from and (t.kind is TypeKind.F32 or t.kind is TypeKind.F16) return Types.f64_;
 	[end: t]
 
-	# A value for an outside function, in eax (rax). C's (void *)-1, a negative number given where an address goes, is all
-	# 64 bits of it in 64-bit code, where an int would be the low 32.
+	# A value for an outside function, or one made a pointer with `as`, in eax (rax). C's (void *)-1, a negative number
+	# written where an address goes, is all 64 bits of it in 64-bit code, where an int would be the low 32.
 	[AddressOrValue: ref Expr value; ptr<PhiType> goes_as: 0;]
 		i64 below_: 0;
 		if (Hosts.Is64: Binder.host) and (goes_as.IsPointer) and not ((Binder.TypeOf: value).IsPointer) and (Folding.Evaluate: value addr below_)
