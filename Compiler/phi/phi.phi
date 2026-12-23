@@ -8,16 +8,20 @@ use standard;
 use program;
 use command.building;
 use command.checking;
+use command.comparing;
 use command.formatting;
 use fuzz.fuzzing;
 use command.helper;
+use command.loading;
 use command.options;
 use command.say;
 use command.server;
+use command.serving;
 use command.testing;
 use command.tools;
 use command.usage;
 use command.vendoring;
+use data.numbers;
 use user.environment;
 use user.files;
 use user.paths;
@@ -105,11 +109,20 @@ phi.Phi:Program
 			call Fuzz;
 			return;
 		;;
-		str others: 'compare' 'profile' 'load' 'serve';
-		while each other in others
-			if (Strings.Same: command other)
-				call Say.Fail: ('phi ' command ' isn\'t in this phi yet: it\'s the one written in PHI, which builds and runs macOS programs so far');
-			;;
+		if (Strings.Same: command 'compare')
+			call Compare;
+			return;
+		;;
+		if (Strings.Same: command 'load')
+			call Load;
+			return;
+		;;
+		if (Strings.Same: command 'serve')
+			call Serve;
+			return;
+		;;
+		if (Strings.Same: command 'profile')
+			call Say.Fail: 'phi profile isn\'t in this phi yet: it\'s the one written in PHI, which builds and runs macOS programs so far';
 		;;
 		call Usage.Refuse: ('unknown command \'' command '\'');
 	[end]
@@ -180,10 +193,6 @@ phi.Phi:Program
 		if (made_.said.HasErrors)
 			exit 1;
 		;;
-		if checker.best_host is Host.LINUX64 or checker.best_host is Host.WINDOWS64
-			# (what 64-bit x86 code can't do is found by its generator)
-			call Say.Fail: 'this phi, the one written in PHI, can\'t check all of a 64-bit Linux or Windows program yet; what it can check has no errors';
-		;;
 		log file ': no errors\n';
 	[end]
 
@@ -234,6 +243,108 @@ phi.Phi:Program
 		if code is not 0
 			exit code;
 		;;
+	[end]
+
+	# phi compare
+	[Compare]
+		new Comparing comparing;
+		str given: '';
+		if (options.Value: '-f' given)
+			comparing.filter is given;
+		;;
+		comparing.runs is (options.Number: '--runs' 1 100 '--runs takes how many times each program is run, from 1 to 100');
+		if comparing.runs is 0
+			comparing.runs is 5;
+		;;
+		if (options.Value: '--save' given)
+			comparing.save is given;
+		;;
+		if (options.Value: '--check' given)
+			comparing.check is given;
+		;;
+		comparing.tolerance is 10.0;
+		if (options.Value: '--tolerance' given)
+			f64 percent: 0.0;
+			int used: (Numbers.F64: given addr percent);
+			if used is not given.len or percent < 0.0
+				call Usage.Refuse: '--tolerance takes a percent, like --tolerance 10';
+			;;
+			comparing.tolerance is percent;
+		;;
+		comparing.varies is (options.Flag: '--varies');
+		comparing.arguments++ options.program_arguments;
+		if options.rest.len > 0
+			comparing.folder is options.rest:0;
+		;;
+		else
+			comparing.folder is (Paths.Join: (Paths.Folder: (Paths.Full: (TestsFolder))) 'bench');
+		;;
+		exit (comparing.Run);
+	[end]
+
+	# phi serve
+	[Serve]
+		bln secure: (options.Flag: '--https');
+		int port: (options.Number: '--port' 1 65535 '--port takes the TCP port to serve at');
+		if options.rest.len is not 1
+			call Usage.Refuse: 'serve needs exactly one folder';
+		;;
+		str folder: options.rest:0;
+		if not (Files.IsFolder: folder)
+			call Usage.Refuse: ('folder not found: ' folder);
+		;;
+		exit (Serving.Run: folder secure port);
+	[end]
+
+	# phi load
+	[Load]
+		new Loading loading;
+		str given: '';
+		loading.connections is (options.Number: '--connections' 1 1000 '--connections takes a number from 1 to 1000');
+		if loading.connections is 0
+			loading.connections is 100;
+		;;
+		loading.seconds is (options.Number: '--seconds' 1 1000000 '--seconds takes a number of seconds');
+		if loading.seconds is 0
+			loading.seconds is 30;
+		;;
+		loading.port is (options.Number: '--port' 1 65535 '--port takes the server\'s TCP port');
+		if loading.port is 0
+			loading.port is 4001;
+		;;
+		if (options.Value: '--client' given)
+			loading.client is given;
+		;;
+		if (options.Value: '--root' given)
+			loading.root is given;
+		;;
+		if (options.Value: '--host' given)
+			loading.host is given;
+		;;
+		Host host: Host.PHI_OS;
+		bln chosen: (options.Target: addr host);
+		bln profile: (options.Flag: '--profile');
+		if options.rest.len is not 1
+			call Usage.Refuse: 'load needs exactly one .phi file';
+		;;
+		loading.server is options.rest:0;
+		str files[];
+		files++ loading.server loading.client loading.root;
+		while each file in files
+			if file.len > 0 and not (Files.IsFile: file)
+				call Usage.Refuse: ('file not found: ' file);
+			;;
+		;;
+		if (loading.root.len is 0) is not (loading.host.len is 0)
+			call Usage.Refuse: '--root and --host go together: the root to trust, and the name the server\'s certificate is for';
+		;;
+		if profile and host is not Host.PHI_OS
+			call Usage.Refuse: '--profile samples a kernel in QEMU, so it goes without --target';
+		;;
+		if host is not Host.MACOS
+			call Say.Fail: 'this phi, the one written in PHI, runs macOS programs so far (phi load --target macos)';
+		;;
+		exit (loading.Run);
 	[end]
 
 	# phi fuzz

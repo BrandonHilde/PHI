@@ -1,0 +1,58 @@
+# A program that has every part of a system's runtime in it at once: the console, dates, files, folders, other programs,
+# threads, the network, sound and a window. Each part says for itself how its system's functions are called, and one
+# function said two ways in two of them is an error, which only a program with both in it can have (the console's width
+# and the network on a Mac, other programs and threads on Windows: both were, until 1.5). Nothing here is run but the end.
+use audio.sound;
+use crypto.random;
+use gui.app;
+use net.sockets;
+use net.tls13;
+use user.console;
+use user.dates;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.stream;
+use user.threads;
+
+phi.HostWhole:Program
+{
+	if (Environment.Count) > 1000
+		call Everything;
+	;;
+	log 'every part of the system is in this program\n';
+
+	[Everything]
+		log (Console.Width) (Console.IsTerminal) (Console.HasColour) '\n';
+		new Date now;
+		call now.SetLocal: (OS.Now);
+		log (now.Text) (OS.GetTicks) '\n';
+		str place: '';
+		log (Environment.Temp: place) (Environment.Home: place) (Files.IsFolder: place) (Files.Written: place) '\n';
+		new Listing here;
+		if call here.Read: place throws err
+			log err.text '\n';
+		;;
+		new Command other;
+		other.program is place;
+		other.keep is true;
+		if call other.Run throws err2
+			log err2.text '\n';
+		;;
+		log (OS.Spawn: place) (OS.Kill: 1) '\n';
+		log (Threads.Start: addr OnAThread 1) '\n';
+		int s: (Tcp.Listen: 80);
+		log s (Tcp.Accept: s) (Udp.Open: 80) (Net.Address) (Dns.Resolve: place) '\n';
+		u8 bytes[8];
+		call Random.Fill: bytes 8;
+		log (Sound.PlayFile: place) '\n';
+		log (App.Open: 100 100) (OS.WindowNew) '\n';
+		call App.Present;
+		log (OS.DeleteFile: place) (OS.DeleteFolder: place) (OS.Rename: place place) '\n';
+	[end]
+
+	[OnAThread: int n: 0;]
+		log n '\n';
+	[end]
+}

@@ -105,6 +105,8 @@ namespace Phi.Cli
                 // (a module that uses its own program isn't a bigger one the program is part of:
                 // checked in that, the module's errors were left out, and it had none)
                 if (isProgram && candidate.Root != null && itsFiles != null && itsFiles.Contains(PhiCompiler.FileKey(candidate.Root))) continue;
+                // (a program for another system has one system's own file in it, but leaves it out)
+                if (target == null && !RunsOn(own, candidate.Host)) continue;
                 CompileResult result = Run(candidate);
                 if (isProgram && candidate.Root == null) itsFiles ??= result.Files;
                 if (IsGood(result, key))
@@ -238,8 +240,8 @@ namespace Phi.Cli
             return result.Uses.Values.Select(u => SystemOf(Parser.Parse(u.Target, ignored))).OfType<Host>().Distinct().ToList();
         }
 
-        /// <summary>No errors in the file, in a program that really has the file in it.</summary>
-        static bool IsGood(CompileResult result, string key) => result.Files.Contains(key) && result.Success;
+        /// <summary>No errors in the file, in a program that really has the file in it, and was gone through.</summary>
+        static bool IsGood(CompileResult result, string key) => result.Files.Contains(key) && result.Success && result.GoneThrough;
 
         /// <summary>The result with only the errors in this file, when it was checked as a part of something else.</summary>
         static CompileResult Only(string key, CompileResult result)
@@ -252,10 +254,19 @@ namespace Phi.Cli
                 Bound = result.Bound,
                 Uses = result.Uses,
                 Files = result.Files,
+                GoneThrough = result.GoneThrough,
             };
         }
 
-        static int Errors(CompileResult result) => result.Diagnostics.Count(d => d.Severity == Severity.Error);
+        /// <summary>
+        /// How many mistakes were said of the file. A program that stopped at another file's, with
+        /// nothing said of this one, says nothing about it: it's no better than any other.
+        /// </summary>
+        static int Errors(CompileResult result)
+        {
+            int errors = result.Diagnostics.Count(d => d.Severity == Severity.Error);
+            return errors == 0 && !result.GoneThrough ? int.MaxValue : errors;
+        }
 
         static string TextOf(string path, IReadOnlyDictionary<string, string> open) =>
             open.TryGetValue(PhiCompiler.FileKey(path), out string? text) ? text : File.ReadAllText(path);
@@ -271,6 +282,15 @@ namespace Phi.Cli
                 if (Binder.SystemBases.TryGetValue(c.Base, out Host[]? hosts))
                     return hosts[0];
             return null;
+        }
+
+        /// <summary>Whether a program for a system has what's in a file: not when the file's classes are another system's.</summary>
+        static bool RunsOn(ProgramNode file, Host host)
+        {
+            foreach (ClassDecl c in file.Classes)
+                if (Binder.SystemBases.TryGetValue(c.Base, out Host[]? hosts))
+                    return hosts.Contains(host);
+            return true;
         }
 
         /// <summary>The name of the empty program that holds a system's runtime, which is never on the disk.</summary>

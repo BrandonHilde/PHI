@@ -119,7 +119,7 @@ struct.Checker
 			ref Compiled again: (Run: plan);
 			best is again;
 			best_host is plan.host;
-			if (HasKey: again) and (Errors: again) is 0
+			if (IsGood: again)
 				plan_worked is true;
 			;;
 			return;
@@ -139,20 +139,23 @@ struct.Checker
 
 	# ---------------------------------------------------------------- one try
 
-	# A check by one plan; true when it's the one: no errors in the file, in a program that really has the file in it.
+	# A check by one plan; true when it's the one: no errors in the file, in a program that really has the file in it, and
+	# was gone through.
 	[Try: CheckPlan tried; : bln]
 		# (a module that uses its own program isn't a bigger one the program is part of: checked in that, the module's errors
 		# were left out, and it had none)
 		if is_program and tried.root.len > 0 and alone exists
 			if (alone.loader.seen.Get: (Opened.KeyOf: tried.root)) is not 0 return false;
 		;;
+		# (a program for another system has one system's own file in it, but leaves it out)
+		if not has_target and not (RunsOn: tried.host) return false;
 		ref Compiled result: (Run: tried);
 		if is_program and tried.root.len is 0 and alone is empty
 			alone is result;
 		;;
 		bln there_: (HasKey: result);
 		int errors: (Errors: result);
-		if there_ and errors is 0
+		if (IsGood: result)
 			call Keep: result errors tried;
 			plan_worked is true;
 			return true;
@@ -236,6 +239,11 @@ struct.Checker
 	[HasKey: ref Compiled result; : bln]
 	[end: (result.loader.seen.Get: key) is not 0]
 
+	[IsGood: ref Compiled result; : bln]
+	[end: (HasKey: result) and (Errors: result) is 0]
+
+	# How many mistakes were said of the file. A program that stopped at another file's, with nothing said of this one, says
+	# nothing about it: it's no better than any other.
 	[Errors: ref Compiled result; : int]
 		int count: 0;
 		while each d in result.said.items
@@ -243,6 +251,7 @@ struct.Checker
 				count++;
 			;;
 		;;
+		if count is 0 and not result.gone_through return Checking.MOST;
 	[end: count]
 
 	# ---------------------------------------------------------------- the ways to check a file, most likely first
@@ -477,23 +486,27 @@ struct.Checker
 		;;
 	[end: false]
 
+	# whether a program for a system has what's in the file: not when the file's classes are another system's
+	[RunsOn: Host host; : bln]
+		while each c in own.classes
+			if (Hosts.IsSystem: c.base) return (Hosts.IsBase: host c.base);
+		;;
+	[end: true]
+
 	# whether a module is a client for phi load: it reads the class LoadSettings, which phi load makes
 	[IsLoadClient: : bln]
 	[end: not (HasClass: own 'LoadSettings') and (Strings.Contains: file.text 'LoadSettings.')]
 
 	# what a run of phi load adds to a load client: which machine it is and how many connections don't matter to a check
 	[LoadClasses: : str]
-	[end: ((MachineClass: 2 2 '0A000302' '0A000301') '\nphi.LoadSettings:Library\n{\n\tu32 connections: 1;\n\tu32 seconds: 1;\n\tu32 port: 4001;\n\tbln tls: false;\n\tstr host: \'\';\n\tu8 root[1];\n}\n')]
-
-	[MachineClass: int number: 0; int count: 0; ptr<u8> address: ''; ptr<u8> first: ''; : str]
-	[end: ('\nphi.Machine:Library\n{\n\tu32 number: ' number ';\n\tu32 count: ' count ';\n\tu32 address: 0x' address ';\n\tu32 first: 0x' first ';\n}\n')]
+	[end: ((Checking.MachineClass: 2 2 '0A000302' '0A000301') '\nphi.LoadSettings:Library\n{\n\tu32 connections: 1;\n\tu32 seconds: 1;\n\tu32 port: 4001;\n\tbln tls: false;\n\tstr host: \'\';\n\tu8 root[1];\n}\n')]
 
 	# The class Machine, for a file that's a machine of a network: it has a NAME.machines, or one next to it lists it. Which
 	# machine it is doesn't matter to a check.
 	[MachineFor: ptr<u8> name: ''; ref ProgramNode node; : str]
 		if (HasClass: node 'Machine') return '';
 		str whole: (Paths.Full: name);
-		str one: (MachineClass: 1 1 '0A000301' '0A000301');
+		str one: (Checking.MachineClass: 1 1 '0A000301' '0A000301');
 		if (Files.IsFile: (Paths.WithExtension: whole '.machines')) return one;
 		str folder: (Paths.Folder: whole);
 		new Listing here;
@@ -592,6 +605,12 @@ struct.Systems
 
 phi.Checking:Library
 {
+	const int MOST: 2147483647;     # more mistakes than any file has
+
+	# the class Machine, which tells a machine of a network (or a client of phi load) who it is
+	[MachineClass: int number: 0; int count: 0; ptr<u8> address: ''; ptr<u8> first: ''; : str]
+	[end: ('\nphi.Machine:Library\n{\n\tu32 number: ' number ';\n\tu32 count: ' count ';\n\tu32 address: 0x' address ';\n\tu32 first: 0x' first ';\n}\n')]
+
 	# the smallest programs a module is checked in
 	str KERNEL_AROUND: '\nphi.PhiCheck:Kernel\n{\n}\n';
 	str PROGRAM_AROUND: '\nphi.PhiCheck:Program\n{\n}\n';

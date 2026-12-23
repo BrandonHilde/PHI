@@ -136,10 +136,10 @@ namespace Phi.Compiler.CodeGen
         /// </summary>
         void Check64()
         {
-            var reported = new HashSet<int>();
+            var reported = new HashSet<(SourceFile, int)>();
             void Not(Node at, string what)
             {
-                if (reported.Add(at.Span.Start))
+                if (reported.Add((file, at.Span.Start)))
                     diagnostics.Error(file, at.Span, $"{what} isn't in 64-bit programs yet");
             }
 

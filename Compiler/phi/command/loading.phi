@@ -1,0 +1,644 @@
+# phi load: how a server holds up (Compiler/Phi.Cli/LoadTester.cs). The server is a program run on this computer, in a
+# folder of its own with copies of the files beside it, as a fresh disk would have them. The clients are programs too, one
+# for each 100 connections, reaching it at 127.0.0.1: lib/phi/test/load.phi, or --client's, each built with a class
+# LoadSettings (its share of the connections, how long, which port, TLS's root and name) and a class Machine.
+#
+# The default client logs its connections in, has each say a line a second and checks that every answer comes back in
+# order; its last line is "load: connections 100 logged 100 ...", which this adds up. Another's is "load: NAME COUNT NAME
+# COUNT ...", added up too (the largest, for a name that starts with "most"); it passes when its problems are 0. A server
+# that writes "tick: N ticks in MS ms, L late, longest X ms, P players" (or "zone Z tick: ...") has its tick checked: after
+# the first such line, and once it has as many players as it gets, no tick may be late.
+#
+# Without --target, the C#'s load boots kernels on a network in QEMU: not here yet, nor another system's programs.
+use command.building;
+use command.checking;
+use command.say;
+use command.testing;
+use lang.float;
+use data.buffer;
+use data.numbers;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+# numbers and words read from a text, one after another
+struct.LoadReading
+{
+	ptr<u8> text;
+	int place;
+
+	# past these words, if they're next
+	[Word: ptr<u8> word: ''; : bln]
+		if not (Strings.Starts: (text + place) word) return false;
+		place is place + (Strings.Length: word);
+	[end: true]
+
+	# past the number that's next
+	[Number: ptr<i64> value: 0; : bln]
+		int from: place;
+		i64 n: 0;
+		while text:place >= '0' and text:place <= '9' and place - from < 18
+			n is n * 10 + (text:place - '0');
+			place++;
+		;;
+		value:0 is n;
+	[end: place > from]
+}
+
+# one of the server's reports of its tick
+struct.TickReport
+{
+	int zone;
+	i64 ticks;
+	i64 ms;
+	i64 late;
+	i64 longest;
+	i64 players;
+	int came;                       # when, in ms by this computer's clock
+	int waited;                     # since its zone's report before
+}
+
+struct.LoadCount
+{
+	new str name;
+	i64 count;
+}
+
+phi.LoadText:Library
+{
+	const int EACH: 100;            # how many connections a client has
+	str PROGRAM: '\nuse net.sockets;\nphi.LoadMachine:Program\n{\n}\n';     # what makes a load client one
+
+	# with commas between its thousands
+	[Grouped: i64 value: 0; : str]
+		str digits: value;
+		str grouped: '';
+		while int i: 0; i < digits.len; i++;
+			if i > 0 and (digits.len - i) % 3 is 0
+				grouped++ ',';
+			;;
+			grouped++ (Strings.Part: digits i 1);
+		;;
+	[end: grouped]
+
+	# to a tenth
+	[Tenths: f64 value: 0.0; : str]
+		f64 tens: (Float.Floor: value * 10.0 + 0.5);
+		new Buffer text;
+		call Numbers.AddFixed: (tens / 10.0) 1 text;
+		str written: (text.Text);
+	[end: written]
+
+	# a path from the folder phi runs in
+	[Near: ptr<u8> path: ''; : str]
+		str here: '';
+		str near: path;
+		if (Environment.Folder: here)
+			near is (Paths.Relative: here path);
+		;;
+	[end: near]
+}
+
+struct.Loading
+{
+	new str server;                 # its file
+	int connections;
+	int seconds;
+	int port;
+	new str client;                 # --client's file, or ''
+	new str root;                   # --root's file and --host's name, or ''
+	new str host;
+
+	new str out_;
+	str warnings[];
+	str errors[];
+	ref Command runs[];             # the clients
+	TickReport reports[];
+	int arrived[];                  # when each report came
+
+	# phi's exit code
+	[Run: : int]
+		if not (Environment.Program: Testing.own)
+			call Say.Fail: 'can\'t tell where this phi is, to build the programs with';
+		;;
+		server is (Paths.Full: server);
+		out_ is (Paths.Join: (Building.Home: server) ('build/' (Paths.Stem: server) '.load.macos'));
+		call MakeFolder: out_;
+		int clients: (connections + LoadText.EACH - 1) / LoadText.EACH;
+		str none: '';
+		str server_out: (Paths.Join: out_ 'server');
+		bln built: (Build: server server_out none);
+		str source: client;
+		if client.len > 0
+			source is (Paths.Full: client);
+		;;
+		else
+			# (the network's use line first: a module's classes start in the order they're used, and the client's body
+			# talks to the network as it starts)
+			source is (Paths.Join: out_ 'client.phi');
+			call Write: source '# made by phi load\nuse net.sockets;\nuse test.load;\n';
+		;;
+		while int c: 0; c < clients and errors.len is 0; c++;
+			int share: connections - c * LoadText.EACH;
+			if share > LoadText.EACH
+				share is LoadText.EACH;
+			;;
+			str place: (Paths.Join: out_ ('client.' c + 2));
+			call MakeFolder: place;
+			str added: (Paths.Join: place 'added.phi');
+			call Write: added (LoadText.PROGRAM (Checking.MachineClass: (c + 2) (clients + 1) '7F000001' '7F000001') (Settings: share));
+			built is (Build: source place added);
+		;;
+		while each warning in warnings
+			call Say.ToErrors: (warning '\n');
+		;;
+		while each error in errors
+			if (Strings.Contains: error ': error:')
+				call Say.ToErrors: (error '\n');
+				continue;
+			;;
+			call Say.Error: error;
+		;;
+		if errors.len > 0 return 1;
+
+		# the server's own folder: the files beside it, as a fresh disk has them, and nothing it saved last time
+		str files: (Paths.Join: out_ 'server.files');
+		if (Files.Exists: files)
+			bln gone: (Files.DeleteAll: files);
+		;;
+		call MakeFolder: files;
+		new Listing beside;
+		if (beside.Read: (Paths.Folder: server))
+			while int f: 0; f < beside.names.len; f++;
+				if not (beside.IsFile: f) or (Strings.Ends: (Strings.Lower: beside.names:f) '.phi') continue;
+				if call Files.Copy: (Paths.Join: (Paths.Folder: server) beside.names:f) (Paths.Join: files beside.names:f) throws err
+					call Say.Fail: ('can\'t copy ' beside.names:f ' for the server: ' err.text);
+				;;
+			;;
+		;;
+		str what: (connections ' connections to ' (LoadText.Near: server) ' (port ' port ')');
+		if client.len > 0
+			what is (connections ' of ' (LoadText.Near: source) ' to ' (LoadText.Near: server));
+		;;
+		log 'phi load: ' what ', all macOS programs here (' clients ' clients), for ' seconds ' s\n';
+
+		new Command serving;
+		serving.program is (Paths.Join: server_out (Paths.Stem: server));
+		serving.folder is files;
+		serving.keep is true;
+		serving.together is true;
+		serving.quiet is true;
+		if call serving.Start throws err2
+			call Say.Fail: ('can\'t start ' serving.program ': ' err2.text);
+		;;
+		while int s: 0; s < clients; s++;
+			ref Command one: new Command;
+			one.program is (Paths.Join: (Paths.Join: out_ ('client.' s + 2)) (Paths.Stem: source));
+			one.keep is true;
+			one.together is true;
+			one.quiet is true;
+			runs++ one;
+			if call one.Start throws err3
+				call serving.Stop;
+				call Say.Fail: ('can\'t start ' one.program ': ' err3.text);
+			;;
+		;;
+		int begun: (OS.GetTicks);
+		int limit: (seconds + 240) * 1000;
+		int going: clients;
+		while going > 0
+			going is 0;
+			bln late: (OS.GetTicks) - begun > limit;
+			while each r in runs
+				if not r.going continue;
+				while (r.Read: 0)
+				;;
+				if (r.Wait: 0)
+					call r.Finish;
+					continue;
+				;;
+				if late
+					call r.Stop;
+					r.timed_out is true;
+					continue;
+				;;
+				going++;
+			;;
+			call Look: serving begun;
+			call OS.Sleep: 20;
+		;;
+		call Look: serving begun;
+		call serving.Stop;
+		call Look: serving begun;
+		call WriteOutput: 'server.txt' serving.output;
+
+		str problems[];
+		ref Command finished[];
+		while int k: 0; k < runs.len; k++;
+			ref Command ended: runs:k;
+			call WriteOutput: ('client.' k + 2 '.txt') ended.output;
+			if (Done: (ended.output.Text))
+				finished++ ended;
+				continue;
+			;;
+			str how: ('it ended with ' ended.code ', with no totals');
+			if ended.timed_out
+				how is ('timed out after ' seconds + 240 's');
+			;;
+			problems++ ('client ' k + 2 ' didn\'t finish: ' how);
+		;;
+		bln ok: false;
+		if client.len > 0
+			ok is (Custom: finished);
+		;;
+		else
+			ok is (Lobby: finished);
+		;;
+		if not (TickHeld: (serving.output.Text))
+			ok is false;
+		;;
+		while each problem in problems
+			log '  ' problem '\n';
+			ok is false;
+		;;
+		log '  (each program\'s output: ' (LoadText.Near: out_) ')\n';
+		while each r in runs
+			free r;
+		;;
+		if ok
+			log 'passed\n';
+			return 0;
+		;;
+		log 'FAILED\n';
+	[end: 1]
+
+	[MakeFolder: str path;]
+		if call Files.MakeFolders: path throws err
+			call Say.Fail: ('can\'t make the folder ' path ': ' err.text);
+		;;
+	[end]
+
+	[Write: str path; str text;]
+		if call Files.WriteText: path text throws err
+			call Say.Fail: ('can\'t write ' path ': ' err.text);
+		;;
+	[end]
+
+	[WriteOutput: str name; Buffer text;]
+		str path: (Paths.Join: out_ name);
+		if call Files.Write: path text throws err
+			call Say.Fail: ('can\'t write ' path ': ' err.text);
+		;;
+	[end]
+
+	# a program built, with more source after its own when added names a file; its warnings and errors are kept
+	[Build: str source; str to; str added; : bln]
+		new Command phi_;
+		call Testing.Ask: phi_;
+		phi_.arguments++ 'build' source '--target' 'macos' '-o' to;
+		if added.len > 0
+			phi_.arguments++ '--added' added;
+		;;
+		if call phi_.Run throws err
+			errors++ ('can\'t start phi: ' err.text);
+			return false;
+		;;
+		new Pieces lines;
+		call lines.Lines: ((phi_.errors.Text) '\n' (phi_.output.Text));
+		while each line in lines.parts
+			if not (Strings.Starts: line 'warning: ') and not (Strings.Contains: line ': warning:') continue;
+			bln known: false;
+			while each warning in warnings
+				if (Strings.Same: warning line)
+					known is true;
+				;;
+			;;
+			if not known
+				warnings++ line;
+			;;
+		;;
+		if phi_.code is 0 return true;
+		str said: (Testing.Mistakes: phi_);
+		call lines.Lines: said;
+		while each line in lines.parts
+			errors++ line;
+		;;
+	[end: false]
+
+	# the class LoadSettings a client is built with
+	[Settings: int share; : str]
+		str tls: '\tbln tls: false;\n\tstr host: \'\';\n\tu8 root[1];\n';
+		if root.len > 0
+			new Buffer der;
+			if call Files.Read: root der throws err
+				call Say.Fail: ('can\'t read ' root ': ' err.text);
+			;;
+			new Buffer bytes;
+			while int i: 0; i < der.bytes.len; i++;
+				call bytes.Add: ' 0x';
+				call bytes.AddHex: der.bytes:i 2;
+			;;
+			tls is ('\tbln tls: true;\n\tstr host: \'' host '\';\n\tu8 root:' (bytes.Text) ';\n');
+		;;
+	[end: ('\nphi.LoadSettings:Library\n{\n\tu32 connections: ' share ';\n\tu32 seconds: ' seconds ';\n\tu32 port: ' port ';\n' tls '}\n')]
+
+	# what the server has written so far, and when each new report of its tick came
+	[Look: Command serving; int begun;]
+		while (serving.Read: 0)
+		;;
+		call ReadReports: (serving.output.Text);
+		while arrived.len < reports.len
+			arrived++ (OS.GetTicks) - begun;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what the clients found
+
+	# whether a client got to its totals
+	[Done: ptr<u8> text: ''; : bln]
+		if client.len > 0
+			str line: (LastCounts: text);
+			return line.len > 0;
+		;;
+		i64 totals[7];
+	[end: (Totals: text totals)]
+
+	# load: connections N logged N answered N wrong N quit N latency N most N
+	[Totals: ptr<u8> text: ''; ptr<i64> into_: 0; : bln]
+		str words: 'load: connections ' ' logged ' ' answered ' ' wrong ' ' quit ' ' latency ' ' most ';
+		int from: (Strings.Find: text words:0);
+		while from >= 0
+			LoadReading reading;
+			reading.text is text;
+			reading.place is from;
+			bln all: true;
+			while int w: 0; w < 7 and all; w++;
+				all is (reading.Word: words:w) and (reading.Number: addr into_:w);
+			;;
+			if all return true;
+			from is (Strings.Find: text words:0 (from + 1));
+		;;
+	[end: false]
+
+	# the default client's: every connection logged in, answered in order and quit
+	[Lobby: ref Command finished[]; : bln]
+		i64 sums[7];
+		while int z: 0; z < 7; z++;
+			sums:z is 0;
+		;;
+		i64 handshake: -1;
+		i64 refused: 0;
+		while each one in finished
+			i64 totals[7];
+			if not (Totals: (one.output.Text) totals) continue;
+			while int t: 0; t < 6; t++;
+				sums:t is sums:t + totals:t;
+			;;
+			if totals:6 > sums:6
+				sums:6 is totals:6;
+			;;
+			int from: (Strings.Find: (one.output.Text) ' handshake ');
+			if from < 0 continue;
+			LoadReading reading;
+			reading.text is (one.output.Text);
+			reading.place is from;
+			i64 took: 0;
+			i64 failed: 0;
+			if (reading.Word: ' handshake ') and (reading.Number: addr took) and (reading.Word: ' refused ') and (reading.Number: addr failed)
+				if took > handshake
+					handshake is took;
+				;;
+				refused is refused + failed;
+			;;
+		;;
+		i64 expected: (connections as i64) * seconds;
+		if handshake >= 0
+			log '  TLS:        every handshake done in ' (LoadText.Grouped: handshake) ' ms (the slowest machine\'s), ' refused ' refused\n';
+		;;
+		log '  logged in:  ' sums:1 ' of ' connections '\n';
+		str order: 'all in order';
+		if sums:3 is not 0
+			order is (sums:3 ' wrong or out of order');
+		;;
+		log '  answered:   ' (LoadText.Grouped: sums:2) ' lines (about ' (LoadText.Grouped: expected) ' expected), ' order '\n';
+		if sums:2 > 0
+			f64 mean: (sums:5 as f64) / (sums:2 as f64);
+			log '  answers in: ' (LoadText.Tenths: mean) ' ms on average, ' sums:6 ' ms at most (in the kernel\'s ms)\n';
+		;;
+		log '  quit:       ' sums:4 ' of ' connections '\n';
+		# (a line takes a second each, so a run can be a line or so short per connection)
+	[end: sums:1 is connections and sums:4 is connections and sums:3 is 0 and refused is 0 and sums:2 >= expected - 2 * connections]
+
+	# the last line that starts "load: ", without that; '' when there's none
+	[LastCounts: ptr<u8> text: ''; : str]
+		new Pieces lines;
+		call lines.Lines: text;
+		int i: lines.parts.len - 1;
+		while i >= 0
+			if (Strings.Starts: lines.parts:i 'load: ') and lines.parts:i.len > 6 return (Strings.Trim: (Strings.Part: lines.parts:i 6));
+			i--;
+		;;
+	[end: '']
+
+	# another client's totals, added up: it passes when problems is 0
+	[Custom: ref Command finished[]; : bln]
+		new LoadCount totals[];
+		while each one in finished
+			new Pieces words;
+			call words.Words: (LastCounts: (one.output.Text));
+			while int w: 0; w + 1 < words.parts.len; w is w + 2;
+				LoadReading reading;
+				reading.text is words.parts:(w + 1);
+				reading.place is 0;
+				bln below_: (reading.Word: '-');
+				i64 count: 0;
+				if not (reading.Number: addr count) continue;
+				if words.parts:(w + 1):(reading.place) is not 0 continue;
+				if below_
+					count is 0 - count;
+				;;
+				int place: 0;
+				while place < totals.len
+					if (Strings.Same: totals:place.name words.parts:w) break;
+					place++;
+				;;
+				if place is totals.len
+					totals++;
+					totals:place.name is words.parts:w;
+					totals:place.count is count;
+				;;
+				elif (Strings.Starts: words.parts:w 'most')
+					if count > totals:place.count
+						totals:place.count is count;
+					;;
+				;;
+				else
+					totals:place.count is totals:place.count + count;
+				;;
+			;;
+		;;
+		int width: 0;
+		while int t: 0; t < totals.len; t++;
+			if totals:t.name.len + 1 > width
+				width is totals:t.name.len + 1;
+			;;
+		;;
+		bln known: false;
+		bln passed: false;
+		while int n: 0; n < totals.len; n++;
+			str label: (totals:n.name ':');
+			str amount: totals:n.count;
+			if totals:n.count >= 0
+				amount is (LoadText.Grouped: totals:n.count);
+			;;
+			log '  ' (Strings.PadRight: label width) ' ' amount '\n';
+			if (Strings.Same: totals:n.name 'problems')
+				known is true;
+				passed is (totals:n.count is 0);
+			;;
+		;;
+		if not known
+			log '  the clients\' load: lines have no problems count\n';
+		;;
+	[end: passed]
+
+	# ---------------------------------------------------------------- the server's tick
+
+	# every report in what the server wrote: [zone N ]tick: N ticks in N ms, N late, longest N ms, N players
+	[ReadReports: ptr<u8> text: '';]
+		reports.len is 0;
+		int from: (Strings.Find: text 'tick: ');
+		while from >= 0
+			LoadReading reading;
+			reading.text is text;
+			reading.place is from;
+			TickReport one;
+			one.zone is 0;
+			one.came is 0;
+			one.waited is 0;
+			if (reading.Word: 'tick: ') and (reading.Number: addr one.ticks) and (reading.Word: ' ticks in ') and (reading.Number: addr one.ms)
+				if (reading.Word: ' ms, ') and (reading.Number: addr one.late) and (reading.Word: ' late, longest ') and (reading.Number: addr one.longest)
+					if (reading.Word: ' ms, ') and (reading.Number: addr one.players) and (reading.Word: ' players')
+						one.zone is (ZoneBefore: text from);
+						reports++ one;
+					;;
+				;;
+			;;
+			from is (Strings.Find: text 'tick: ' (from + 1));
+		;;
+	[end]
+
+	# the N of a "zone N " that ends at a place, or 0
+	[ZoneBefore: ptr<u8> text: ''; int place: 0; : int]
+		int i: place - 1;
+		if i < 1 return 0;
+		if text:i is not ' ' return 0;
+		int zone: 0;
+		int unit: 1;
+		i--;
+		int digits: 0;
+		while i >= 0 and digits < 9
+			if text:i < '0' or text:i > '9' break;
+			zone is zone + (text:i - '0') * unit;
+			unit is unit * 10;
+			digits++;
+			i--;
+		;;
+		if digits is 0 or i < 4 return 0;
+		if not (Strings.Starts: (text + i - 4) 'zone ') return 0;
+	[end: zone]
+
+	# Whether no tick was late once its players were all in (leaving out the first report, which has the start in it), and
+	# its clock kept up with this computer's over those reports. Each zone is looked at on its own, then together.
+	[TickHeld: ptr<u8> text: ''; : bln]
+		call ReadReports: text;
+		if reports.len is 0 return true;
+		int zones[];
+		while int r: 0; r < reports.len; r++;
+			reports:r.came is arrived:r;
+			bln known: false;
+			while each zone in zones
+				if zone is reports:r.zone
+					known is true;
+				;;
+			;;
+			if not known
+				zones++ reports:r.zone;
+			;;
+		;;
+		i64 players: 0;
+		TickReport counted[];
+		while each zone in zones
+			i64 most: 0;
+			while int m: 0; m < reports.len; m++;
+				if reports:m.zone is zone and reports:m.players > most
+					most is reports:m.players;
+				;;
+			;;
+			players is players + most;
+			int before: -1;
+			int kept: 0;
+			while int k: 0; k < reports.len; k++;
+				if reports:k.zone is not zone continue;
+				TickReport one: reports:k;
+				if before >= 0
+					one.waited is one.came - reports:before.came;
+				;;
+				bln first: before < 0;
+				before is k;
+				if first continue;
+				if kept is 0 and one.players < most continue;
+				kept++;
+				counted++ one;
+			;;
+			if kept is 0
+				str where: '';
+				if zone > 0
+					where is (' in zone ' zone);
+				;;
+				log '  tick:       not measured: the run ended before a report with all ' most ' players in' where ' (try more --seconds)\n';
+				return false;
+			;;
+		;;
+		i64 ticks: 0;
+		i64 ms: 0;
+		i64 late: 0;
+		i64 longest: 0;
+		i64 waited: 0;
+		bln clock_kept: true;
+		str each_: '';
+		while int c: 0; c < counted.len; c++;
+			ticks is ticks + counted:c.ticks;
+			ms is ms + counted:c.ms;
+			late is late + counted:c.late;
+			waited is waited + counted:c.waited;
+			if counted:c.longest > longest
+				longest is counted:c.longest;
+			;;
+			if (counted:c.waited as f64) > (counted:c.ms as f64) * 1.05 + 250.0
+				clock_kept is false;
+			;;
+			if each_.len > 0
+				each_++ ', ';
+			;;
+			each_++ (Seconds: counted:c.ms) ' s in ' (Seconds: counted:c.waited);
+		;;
+		str split: '';
+		if zones.len > 1
+			split is (' in each of ' zones.len ' zones');
+		;;
+		f64 rate: (ticks as f64) * 1000.0 / (ms as f64);
+		log '  tick:       ' (LoadText.Grouped: ticks) ' ticks in ' (Seconds: ms) ' s (' (LoadText.Tenths: rate) ' a second' split ') with ' players ' players, ' late ' late, longest ' longest ' ms\n';
+		# (a report's ms against the time it took to come here, give or take how often the output is read)
+		str behind: '';
+		if not clock_kept
+			behind is (': it fell behind, so its ms don\'t show how late the ticks really were (each report: ' each_ ')');
+		;;
+		log '  its clock:  ' (Seconds: ms) ' s of the server\'s time took ' (Seconds: waited) ' s here' behind '\n';
+	[end: late is 0 and clock_kept]
+
+	[Seconds: i64 ms: 0; : str]
+	[end: (LoadText.Tenths: (ms as f64) / 1000.0)]
+}

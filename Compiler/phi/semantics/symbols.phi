@@ -315,6 +315,7 @@ struct.MethodSymbol has Callee
 
 	bln looked_at;                  # its variables' addressed is worked out (ir/order.phi)
 	bln interrupts;                 # an interrupt handler calls it (or it's one)
+	int vec_use;                    # 1 when it uses a vec, 2 when it doesn't, 0 until that's asked (x86/about.phi)
 
 	[CalleeName: : Word]
 	[end: name]

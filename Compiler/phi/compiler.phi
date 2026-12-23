@@ -12,6 +12,7 @@ use semantics.declare;
 use semantics.state;
 use semantics.symbols;
 use a64.build;
+use x86.check64;
 use data.buffer;
 use user.paths;
 use user.strings;
@@ -38,6 +39,10 @@ struct.Compiled
 	# and completing a name go on while the code is half written. bound is whether they were.
 	bln names_anyway;
 	bln bound;
+
+	# Every file was gone through, to the end of the binding: a mistake in any of them has been said. Without it the compile
+	# stopped first, at a mistake in the parsing, and having nothing to say of a file says nothing about it.
+	bln gone_through;
 
 	[HasErrors: : bln]
 	[end: (said.HasErrors)]
@@ -87,12 +92,17 @@ struct.Compiled
 			return false;
 		;;
 		call Bind: bag;
+		gone_through is bound;
 		if (bag.HasErrors)
 			call AtUses;
 			return false;
 		;;
-		if not Binder.has_units:(UnitKind.PROGRAM as int) or not (Hosts.IsArm: loader.host) return true;
+		if not Binder.has_units:(UnitKind.PROGRAM as int) return true;
 		ref BoundUnit unit: Binder.units:(UnitKind.PROGRAM as int);
+		if not (Hosts.IsArm: loader.host)
+			if (Hosts.Is64: loader.host) call Check64.Program: unit bag;
+			return not (bag.HasErrors);
+		;;
 		if not (ArmBuild.Program: program unit bag debugs assembly) return false;
 		if wanted
 			call Links: unit;

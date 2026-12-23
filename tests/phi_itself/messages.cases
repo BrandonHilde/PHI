@@ -7452,3 +7452,217 @@ phi.State:Library
 }
 
 ---- says
+==== WhatIsntIn64BitYetIsNamedInThePrograms (linux64 test.phi)
+phi.Test:Program
+{
+int here: 5;
+ptr<int> p: addr here;
+log p '\n';
+exit 0;
+}
+
+---- says
+test.phi:5:5: error: printing a ptr<int> isn't in 64-bit programs yet
+==== EverythingThatIsntIn64Bit (linux64 test.phi)
+struct.Point
+{
+	int x;
+	int y;
+}
+struct.Holder
+{
+	new Point one;
+	ptr<Point> places[];
+	str names[];
+	new Holder kids[];
+	method<int: int> work;
+}
+enum.Color
+{
+	RED
+	GREEN
+}
+phi.Test:Program
+{
+	int here: 5;
+	ptr<int> p: addr here;
+	log p '\n';
+	i64 far: 8;
+	log (p + far) '\n';
+	ptr<u8> q: 'text';
+	log q (q + 1) (q + far) '\n';
+	new Point pt;
+	log (addr pt as int) (addr pt as f64) '\n';
+	new Holder h;
+	h.places++ addr here as ptr<Point>;
+	log h.places:0 h.places:0.x '\n';
+	log (p as f64) (p as i64) (p as u8) '\n';
+	if p > far
+		log 'more\n';
+	;;
+	if p is q
+		log 'same\n';
+	;;
+	log (p - p) (p * 2) (far * p) (-far) '\n';
+	Color c: Color.RED;
+	log c '\n';
+	f16 half: 0.5;
+	log half '\n';
+	when p
+		is 0
+			log 'none\n';
+		;;
+		else
+		;;
+	;;
+	call Take: p + 1;
+	log (Give: far) '\n';
+	h.work is addr Up;
+	log (h.work: 2) '\n';
+	while each k in h.kids
+		log k.places:0 '\n';
+	;;
+	ptr<ptr<int>> deep: addr p;
+	log deep deep:0 deep:0:0 '\n';
+	free p;
+	atomic here++ 1;
+	log (atomic here is 2 when 1) '\n';
+	log (OS.GetTicks) (Float.Sqrt: 2.0) '\n';
+
+	[Up: int n: 0;]
+	[end: n + 1]
+	[Take: ptr<int> n: 0;]
+	[end]
+	[Give: i64 n: 0; : ptr<int>]
+		ptr<int> r: addr here;
+	[end: r + 1]
+}
+
+---- says
+test.phi:23:6: error: printing a ptr<int> isn't in 64-bit programs yet
+test.phi:25:7: error: this math isn't in 64-bit programs yet
+test.phi:27:17: error: a ptr<u8> isn't in 64-bit programs yet
+test.phi:29:24: error: this change of type isn't in 64-bit programs yet
+test.phi:32:6: error: printing a ptr<Point> isn't in 64-bit programs yet
+test.phi:33:7: error: this change of type isn't in 64-bit programs yet
+test.phi:34:5: error: this math isn't in 64-bit programs yet
+test.phi:40:15: error: this math isn't in 64-bit programs yet
+test.phi:40:23: error: this math isn't in 64-bit programs yet
+test.phi:45:2: error: when on this kind of value isn't in 64-bit programs yet
+test.phi:53:6: error: printing a ptr<int> isn't in 64-bit programs yet
+test.phi:57:7: error: printing a ptr<Point> isn't in 64-bit programs yet
+test.phi:60:6: error: printing a ptr<ptr<int>> isn't in 64-bit programs yet
+test.phi:60:11: error: printing a ptr<int> isn't in 64-bit programs yet
+==== EverythingThatIsntIn64Bit (windows64 test.phi)
+struct.Point
+{
+	int x;
+	int y;
+}
+struct.Holder
+{
+	new Point one;
+	ptr<Point> places[];
+	str names[];
+	new Holder kids[];
+	method<int: int> work;
+}
+enum.Color
+{
+	RED
+	GREEN
+}
+phi.Test:Program
+{
+	int here: 5;
+	ptr<int> p: addr here;
+	log p '\n';
+	i64 far: 8;
+	log (p + far) '\n';
+	ptr<u8> q: 'text';
+	log q (q + 1) (q + far) '\n';
+	new Point pt;
+	log (addr pt as int) (addr pt as f64) '\n';
+	new Holder h;
+	h.places++ addr here as ptr<Point>;
+	log h.places:0 h.places:0.x '\n';
+	log (p as f64) (p as i64) (p as u8) '\n';
+	if p > far
+		log 'more\n';
+	;;
+	if p is q
+		log 'same\n';
+	;;
+	log (p - p) (p * 2) (far * p) (-far) '\n';
+	Color c: Color.RED;
+	log c '\n';
+	f16 half: 0.5;
+	log half '\n';
+	when p
+		is 0
+			log 'none\n';
+		;;
+		else
+		;;
+	;;
+	call Take: p + 1;
+	log (Give: far) '\n';
+	h.work is addr Up;
+	log (h.work: 2) '\n';
+	while each k in h.kids
+		log k.places:0 '\n';
+	;;
+	ptr<ptr<int>> deep: addr p;
+	log deep deep:0 deep:0:0 '\n';
+	free p;
+	atomic here++ 1;
+	log (atomic here is 2 when 1) '\n';
+	log (OS.GetTicks) (Float.Sqrt: 2.0) '\n';
+
+	[Up: int n: 0;]
+	[end: n + 1]
+	[Take: ptr<int> n: 0;]
+	[end]
+	[Give: i64 n: 0; : ptr<int>]
+		ptr<int> r: addr here;
+	[end: r + 1]
+}
+
+---- says
+test.phi:23:6: error: printing a ptr<int> isn't in 64-bit programs yet
+test.phi:25:7: error: this math isn't in 64-bit programs yet
+test.phi:27:17: error: a ptr<u8> isn't in 64-bit programs yet
+test.phi:29:24: error: this change of type isn't in 64-bit programs yet
+test.phi:32:6: error: printing a ptr<Point> isn't in 64-bit programs yet
+test.phi:33:7: error: this change of type isn't in 64-bit programs yet
+test.phi:34:5: error: this math isn't in 64-bit programs yet
+test.phi:40:15: error: this math isn't in 64-bit programs yet
+test.phi:40:23: error: this math isn't in 64-bit programs yet
+test.phi:45:2: error: when on this kind of value isn't in 64-bit programs yet
+test.phi:53:6: error: printing a ptr<int> isn't in 64-bit programs yet
+test.phi:57:7: error: printing a ptr<Point> isn't in 64-bit programs yet
+test.phi:60:6: error: printing a ptr<ptr<int>> isn't in 64-bit programs yet
+test.phi:60:11: error: printing a ptr<int> isn't in 64-bit programs yet
+==== WhatIsntIn64BitInTwoFiles (linux64 test.phi)
+use c;
+phi.Test:Program
+{
+	int here: 5;
+	ptr<int> p: addr here;
+	log p '\n';
+	call Other.Say;
+}
+
+---- c.phi
+phi.Other:Library
+{
+	int here: 5;
+	[Say]
+ptr<int> p: addr here;
+	log p '\n';
+	[end]
+}
+
+---- says
+test.phi:6:6: error: printing a ptr<int> isn't in 64-bit programs yet
+c.phi:6:6: error: printing a ptr<int> isn't in 64-bit programs yet

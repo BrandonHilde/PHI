@@ -23,6 +23,13 @@ namespace Phi.Compiler
         public ProgramNode? Syntax { get; init; }
         public BoundProgram? Bound { get; init; }
 
+        /// <summary>
+        /// Every file was gone through, to the end of the binding: a mistake in any of them has
+        /// been said. Without it the compile stopped first, at a mistake in the parsing (or the
+        /// program was no program), and having nothing to say of a file says nothing about it.
+        /// </summary>
+        public bool GoneThrough { get; init; }
+
         /// <summary>Each `use` in the program and its files: the file it's in, and the file it loaded.</summary>
         public IReadOnlyDictionary<UseDecl, (SourceFile From, SourceFile Target)> Uses { get; init; } = new Dictionary<UseDecl, (SourceFile, SourceFile)>();
 
@@ -112,7 +119,7 @@ namespace Phi.Compiler
 
             BoundProgram? bound = Binder.Bind(syntax, diagnostics, host);
             if (diagnostics.HasErrors)
-                return new CompileResult { Diagnostics = AtUses(diagnostics.Items, usedBy, syntax, host, open), Syntax = syntax, Bound = bound, Uses = uses, Files = files };
+                return new CompileResult { Diagnostics = AtUses(diagnostics.Items, usedBy, syntax, host, open), Syntax = syntax, Bound = bound, GoneThrough = bound != null, Uses = uses, Files = files };
             if (bound == null || !generate)
             {
                 // what 64-bit code can't do yet is found by the generator: a check needs it too
@@ -121,7 +128,7 @@ namespace Phi.Compiler
                     foreach (BoundUnit u in bound.Units) CodeGen.A64.A64Generator.Check(bound, u, diagnostics);
                 else if (bound != null && host.Is64())
                     foreach (BoundUnit u in bound.Units) X86Generator.Check(bound, u, diagnostics);
-                return new CompileResult { Diagnostics = diagnostics.Items, Syntax = syntax, Bound = bound, Uses = uses, Files = files };
+                return new CompileResult { Diagnostics = diagnostics.Items, Syntax = syntax, Bound = bound, GoneThrough = bound != null, Uses = uses, Files = files };
             }
 
             var units = bound.Units.Select(u => host.IsArm() ? CodeGen.A64.A64Generator.Generate(bound, u, diagnostics, debug)

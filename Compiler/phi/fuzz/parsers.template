@@ -52,9 +52,13 @@ phi.FuzzParsers:Program
 		log 'the real inputs were not read: ' X509.error '\n';
 	;;
 
-	u32 port: 45000 + ((OS.CurrentTask) % 9000) as u32;
+	u32 port: 20000 + ((OS.CurrentTask) % 12000) as u32;
 	while listener < 0
 		listener is (Tcp.Listen: port);
+		if listener >= 0 and not (Reached: port)
+			call Tcp.StopListening: listener;
+			listener is -1;
+		;;
 		if listener < 0
 			port++;
 		;;
@@ -72,6 +76,24 @@ phi.FuzzParsers:Program
 	call Threads.Wait: thread;
 	call Tcp.StopListening: listener;
 	log 'end\n';
+
+	# whether a connection to port at 127.0.0.1 comes here: a program that listens at that address alone gets it instead,
+	# though macOS and Windows let both of them listen
+	[Reached: u32 port: 0; : bln]
+		int c: (Tcp.Connect: (Net.ParseIp: '127.0.0.1') port);
+		if c < 0 return false;
+		int here: -1;
+		int start: (OS.GetTicks);
+		while here < 0 and (OS.GetTicks) - start < 1000
+			here is (Tcp.Accept: listener);
+			if here < 0
+				call OS.Sleep: 1;
+			;;
+		;;
+		call Tcp.Close: c 0;
+		if here < 0 return false;
+		call Tcp.Close: here 0;
+	[end: true]
 
 	# hex's n bytes, at the end of a block of their own: reading past them stops the program
 	[Load: ptr<u8> hex: 0; u32 n: 0;]

@@ -1,0 +1,454 @@
+# A small HTTP server, for network tests and phi serve (Compiler/Phi.Cli/WebServer.cs): it serves the files in a folder on
+# 127.0.0.1, which a guest on QEMU's user network reaches as 10.0.2.2. Its answers have no date or server name, so a test's
+# output is the same every time. A Range header gets part of a file. /pattern/N is N bytes, each its place mod 251,
+# /chunked/FILE is a file in chunks, and /moved/FILE redirects to it, for what a real server does that a folder can't show.
+# A connection whose request says "Connection: keep-alive" (HTTP/1.1) is kept for the next request, until the client closes
+# it or sends nothing for 10 seconds; any other is closed after its answer, which says so. A secure one speaks TLS 1.3, with
+# a certificate it signs itself (web.certificate).
+#
+# It never waits: Step does what there is to do for everyone connected, and says whether there was anything.
+use web.certificate;
+use web.listen_linux;
+use web.listen_macos;
+use web.listen_windows;
+use host.net;
+use net.tls13;
+use data.buffer;
+use user.files;
+use user.paths;
+use user.strings;
+
+struct.WebVisitor
+{
+	ptr<u8> socket;
+	TlsSession session;             # (of a secure server)
+	Buffer request;                 # what has come that hasn't been answered
+	Buffer answer;                  # and what hasn't all been sent
+	int sent;
+	bln keep;                       # it's to have another answer after this one
+	bln ended;                      # it has sent all it will
+	bln leaving;                    # everything's sent, and it's left to read it before the connection goes away
+	int since;                      # when anything last came or went
+}
+
+phi.WebLimits:Library
+{
+	const int PATIENCE: 10000;      # how long one may say nothing
+}
+
+struct.WebServer
+{
+	new str root;
+	bln secure;
+	int port;
+	ptr<u8> listener;
+	ref WebVisitor visitors[];
+	TlsIdentity identity;
+	Buffer certificate;             # its own, as DER: a test trusts it as its root
+
+	# false if it can't listen on that port (0: one the system chooses, which port then is)
+	[Start: ptr<u8> folder: ''; bln with_tls: false; int wanted: 0; : bln]
+		root is (Paths.Full: folder);
+		secure is with_tls;
+		if secure
+			new Buffer key;
+			call WebCertificate.Make: certificate key;
+			if not (Tls13.Identity: addr identity (certificate.Text) certificate.bytes.len (key.Text) key.bytes.len)
+				throw 'the web server\'s certificate can\'t be used';
+			;;
+		;;
+		listener is (NetSystem.Open: true);
+		if listener is 0 return false;
+		port is (WebListen.On: listener wanted);
+		if port is not 0 return true;
+		call NetSystem.Close: listener;
+		listener is 0;
+	[end: false throws false]
+
+	[Stop]
+		while each v in visitors
+			call Leave: v;
+			free v;
+		;;
+		visitors.len is 0;
+		if listener is not 0
+			call NetSystem.Close: listener;
+		;;
+		listener is 0;
+	[end]
+
+	[Leave: ref WebVisitor v;]
+		if secure
+			call Tls13.Free: addr v.session;
+		;;
+		call NetSystem.Close: v.socket;
+	[end]
+
+	[Step: : bln]
+		bln moved: false;
+		while true
+			ptr<u8> socket: (NetSystem.Accept: listener);
+			if socket is 0 break;
+			moved is true;
+			ref WebVisitor fresh: new WebVisitor;
+			fresh.socket is socket;
+			fresh.keep is true;
+			fresh.since is (OS.GetTicks);
+			if secure
+				bln begun: (Tls13.Server: addr fresh.session addr identity '');
+			;;
+			visitors++ fresh;
+		;;
+		int kept: 0;
+		while int i: 0; i < visitors.len; i++;
+			ref WebVisitor v: visitors:i;
+			bln stays: true;
+			if (Serve: v addr stays)
+				moved is true;
+				v.since is (OS.GetTicks);
+			;;
+			elif (OS.GetTicks) - v.since > WebLimits.PATIENCE
+				stays is false;
+			;;
+			if stays
+				visitors:kept is v;
+				kept++;
+				continue;
+			;;
+			call Leave: v;
+			free v;
+		;;
+		visitors.len is kept;
+	[end: moved]
+
+	# what there is to do for one: true if there was anything; stays is false once it's to go
+	[Serve: ref WebVisitor v; ptr<bln> stays: 0; : bln]
+		bln moved: (Take: v stays);
+		if not stays:0 return true;
+		if v.leaving
+			stays:0 is not v.ended;
+			return moved;
+		;;
+		if v.answer.bytes.len is 0 and v.keep
+			int size: (HeadIn: v.request);
+			if size is 0 and v.ended
+				size is v.request.bytes.len;
+				if size is 0
+					stays:0 is false;           # (it closed a kept connection)
+					return true;
+				;;
+			;;
+			if size > 0
+				call Answer: v size;
+				moved is true;
+			;;
+		;;
+		if v.answer.bytes.len is 0 return moved;
+		if (Give: v stays)
+			moved is true;
+		;;
+		if not stays:0 return true;
+		if v.sent < v.answer.bytes.len return moved;
+		if secure
+			if (Tls13.Pending: addr v.session) > 0 return moved;
+		;;
+		call v.answer.Clear;
+		v.sent is 0;
+		if v.keep return true;
+		if secure
+			call Tls13.Close: addr v.session;
+			call Flush: v stays;
+		;;
+		call WebListen.DoneSending: v.socket;
+		v.leaving is true;
+	[end: true]
+
+	# what has come from one
+	[Take: ref WebVisitor v; ptr<bln> stays: 0; : bln]
+		bln moved: false;
+		u8 some[4096];
+		while not v.ended and v.request.bytes.len < 65536
+			ptr<u8> to: some;
+			u32 room: 4096;
+			if secure
+				to is (Tls13.Room: addr v.session);
+				room is v.session.room;
+				if room is 0 break;
+			;;
+			int got: (NetSystem.Receive: v.socket to room);
+			if got is 0 break;
+			moved is true;
+			if got < 0
+				v.ended is true;
+				if got is -1
+					stays:0 is false;
+				;;
+				break;
+			;;
+			if not secure
+				if not v.leaving
+					call v.request.AddBytes: to got;
+				;;
+				continue;
+			;;
+			bln good: (Tls13.Received: addr v.session got);
+			while true
+				int read: (Tls13.Read: addr v.session some 4096);
+				if read < 0
+					v.ended is true;
+				;;
+				if read <= 0 break;
+				if not v.leaving
+					call v.request.AddBytes: some read;
+				;;
+			;;
+			call Flush: v stays;                # (its part of the handshake)
+			if v.session.failed
+				stays:0 is false;
+				break;
+			;;
+		;;
+	[end: moved]
+
+	# what's left of its answer, as much as it takes now
+	[Give: ref WebVisitor v; ptr<bln> stays: 0; : bln]
+		bln moved: false;
+		while v.sent < v.answer.bytes.len
+			ptr<u8> from: (v.answer.Text) + v.sent;
+			int left: v.answer.bytes.len - v.sent;
+			int gone: 0;
+			if secure
+				if not v.session.connected break;
+				if (Tls13.Pending: addr v.session) is 0
+					gone is (Tls13.Write: addr v.session from left);
+				;;
+			;;
+			else
+				gone is (NetSystem.Send: v.socket from left);
+			;;
+			if gone < 0
+				stays:0 is false;
+				return true;
+			;;
+			v.sent is v.sent + gone;
+			if gone > 0
+				moved is true;
+			;;
+			if secure
+				if (Flush: v stays)
+					moved is true;
+				;;
+				if (Tls13.Pending: addr v.session) > 0 break;
+			;;
+			if gone is 0 break;
+		;;
+		if secure
+			if (Flush: v stays)
+				moved is true;
+			;;
+		;;
+	[end: moved]
+
+	# what TLS has made to send
+	[Flush: ref WebVisitor v; ptr<bln> stays: 0; : bln]
+		bln moved: false;
+		while (Tls13.Pending: addr v.session) > 0
+			int gone: (NetSystem.Send: v.socket (Tls13.Outgoing: addr v.session) (Tls13.Pending: addr v.session));
+			if gone < 0
+				stays:0 is false;
+				return true;
+			;;
+			if gone is 0 break;
+			call Tls13.Sent: addr v.session gone;
+			moved is true;
+		;;
+	[end: moved]
+
+	# how long the request at the start of what has come is, with the empty line that ends it; 0 while that hasn't come
+	# (one past 8 KB is taken as it is)
+	[HeadIn: Buffer all; : int]
+		int stop: (Strings.Find: (all.Text) '\r\n\r\n');
+		if stop >= 0 return stop + 4;
+		if all.bytes.len > 8192 return 8192;
+	[end: 0]
+
+	[Answer: ref WebVisitor v; int size: 0;]
+		str whole: (Strings.Part: (v.request.Text) 0 size);
+		int left: v.request.bytes.len - size;
+		while int i: 0; i < left; i++;
+			v.request.bytes:i is v.request.bytes:(size + i);
+		;;
+		v.request.bytes.len is left;
+
+		int line_end: (Strings.Find: whole '\r\n');
+		str headers: '';
+		str first: whole;
+		if line_end >= 0
+			headers is (Strings.Part: whole line_end);
+			first is (Strings.Part: whole 0 line_end);
+		;;
+		if first.len is 0
+			v.keep is false;                    # (nothing asked)
+			call v.answer.Add: '\r\n';
+			return;
+		;;
+		new Pieces words;
+		call words.Split: first ' ';
+		str path: '';
+		if words.parts.len >= 2
+			path is words.parts:1;
+		;;
+		str version: 'HTTP/1.0';
+		if words.parts.len >= 3
+			int third: words.parts:0.len + words.parts:1.len + 2;
+			version is (Strings.Trim: (Strings.Part: first third));
+		;;
+		v.keep is (Strings.Same: version 'HTTP/1.1') and (Strings.Contains: (Strings.Lower: headers) 'connection: keep-alive');
+		str connection: 'Connection: close\r\n';
+		if v.keep
+			connection is '';
+		;;
+		if (Strings.Starts: path '/moved/')
+			call v.answer.Add: (version ' 302 Found\r\nLocation: /' (Strings.Part: path 7) '\r\nContent-Length: 0\r\n' connection '\r\n');
+			return;
+		;;
+
+		new Buffer body;
+		bln chunked: (Strings.Starts: path '/chunked/');
+		bln found: true;
+		str file: '';
+		int pattern: -1;
+		if (Strings.Starts: path '/pattern/')
+			pattern is (Whole: (Strings.Part: path 9));
+		;;
+		if pattern >= 0
+			while int p: 0; p < pattern; p++;
+				call body.AddByte: (p % 251) as u8;
+			;;
+		;;
+		else
+			str from: path;
+			if chunked
+				from is (Strings.Part: path 8);
+			;;
+			if words.parts.len >= 2 and (Strings.Same: words.parts:0 'GET')
+				file is (Find: from);
+			;;
+			found is file.len > 0;
+			if found
+				found is (Files.Read: file body);
+			;;
+			if not found
+				file is '';
+				call body.Clear;
+				call body.Add: '<html><body>not found</body></html>\n';
+			;;
+		;;
+		str status: '200 OK';
+		if not found
+			status is '404 Not Found';
+		;;
+		str type_: 'text/plain';
+		if file.len is 0 or (Strings.Ends: (Strings.Lower: file) '.html')
+			type_ is 'text/html';
+		;;
+		str extra: '';
+		int total: body.bytes.len;
+		int start: 0;
+		if found
+			start is (RangeStart: headers);
+		;;
+		if start > 0 and start < total
+			status is '206 Partial Content';
+			extra is ('Content-Range: bytes ' start '-' total - 1 '/' total '\r\n');
+		;;
+		else
+			start is 0;
+		;;
+		if chunked and found
+			call v.answer.Add: (version ' ' status '\r\nContent-Type: ' type_ '\r\nTransfer-Encoding: chunked\r\n' connection '\r\n');
+			while start < total
+				int n: 7;
+				if n > total - start
+					n is total - start;
+				;;
+				call v.answer.AddHex: n 1;
+				call v.answer.Add: '\r\n';
+				call v.answer.AddBytes: ((body.Text) + start) n;
+				call v.answer.Add: '\r\n';
+				start is start + n;
+			;;
+			call v.answer.Add: '0\r\n\r\n';
+			return;
+		;;
+		call v.answer.Add: (version ' ' status '\r\nContent-Type: ' type_ '\r\nContent-Length: ' total - start '\r\n' extra connection '\r\n');
+		call v.answer.AddBytes: ((body.Text) + start) (total - start);
+	[end]
+
+	# a text that's only digits, as a number; -1 for any other
+	[Whole: str text; : int]
+		if text.len is 0 or text.len > 9 return -1;
+		int n: 0;
+		while int i: 0; i < text.len; i++;
+			if text:i < '0' or text:i > '9' return -1;
+			n is n * 10 + (text:i - '0');
+		;;
+	[end: n]
+
+	# where a Range: bytes=N- starts; 0 if there's none
+	[RangeStart: str headers; : int]
+		new Pieces lines;
+		call lines.Lines: headers;
+		while each line in lines.parts
+			if not (Strings.Starts: (Strings.Lower: line) 'range: bytes=') continue;
+			str number: (Strings.Part: line 13);
+			while number.len > 0
+				if number:(number.len - 1) is not '-' break;
+				number is (Strings.Part: number 0 (number.len - 1));
+			;;
+			int from: (Whole: number);
+			if from >= 0 return from;
+		;;
+	[end: 0]
+
+	# a file in the folder for an address's path ('/' is index.html), or ''
+	[Find: str path; : str]
+		new Buffer plain;
+		int i: 0;
+		while path:i is '/'
+			i++;
+		;;
+		bln begun: false;
+		while i < path.len
+			if path:i is '?' break;
+			u8 c: path:i;
+			int high: -1;
+			int low: -1;
+			if c is '%' and i + 2 < path.len
+				high is (Digit: path:(i + 1));
+				low is (Digit: path:(i + 2));
+			;;
+			if high >= 0 and low >= 0
+				c is (high * 16 + low) as u8;
+				i is i + 2;
+			;;
+			i++;
+			if c is 0 return '';
+			if c is '/' and not begun continue;
+			begun is true;
+			call plain.AddByte: c;
+		;;
+		if plain.bytes.len is 0
+			call plain.Add: 'index.html';
+		;;
+		str full: (Paths.Full: (Paths.Join: root (plain.Text)));
+		if full.len <= root.len + 1 or not (Strings.Starts: (Strings.Lower: full) (Strings.Lower: root)) return '';
+		if not (Paths.IsBetween: full:(root.len)) or not (Files.IsFile: full) return '';
+	[end: full]
+
+	[Digit: u8 c: 0; : int]
+		if c >= '0' and c <= '9' return c - '0';
+		if c >= 'a' and c <= 'f' return c - 'a' + 10;
+		if c >= 'A' and c <= 'F' return c - 'A' + 10;
+	[end: -1]
+}

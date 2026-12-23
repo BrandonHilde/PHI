@@ -1,0 +1,118 @@
+# What the x86 generator asks of a program's methods and statements (Compiler/Phi.Compiler/CodeGen/X86Generator.Ir.cs).
+use syntax.nodes;
+use syntax.tree;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+
+phi.About:Library
+{
+	[HasVec: ptr<PhiType> t: 0; : bln]
+		if t is 0 return false;
+		if t.kind is TypeKind.VEC return true;
+		if t.kind is TypeKind.POINTER return (HasVec: t.pointee);
+		if t.kind is not TypeKind.METHOD or t.signature is empty return false;
+		while each p in t.signature.parameters
+			if (HasVec: p) return true;
+		;;
+	[end: (HasVec: t.signature.result)]
+
+	# A method that takes or gives a vec, has one, works on one, or calls a method that takes one (whose arguments only the
+	# intermediate form passes).
+	[UsesVec: ref MethodSymbol m; : bln]
+		if m.vec_use is 0
+			m.vec_use is 2;
+			if (LooksForVec: m)
+				m.vec_use is 1;
+			;;
+		;;
+	[end: m.vec_use is 1]
+
+	[LooksForVec: ref MethodSymbol m; : bln]
+		if (HasVec: m.return_type) return true;
+		while each p in m.parameters
+			if (HasVec: p.type) return true;
+		;;
+		while each l in m.locals
+			if (HasVec: l.type) return true;
+		;;
+		new Nodes all;
+		call all.Expression: m.decl.result;
+		call all.Body: m.decl.body;
+		while (all.Next)
+			if all.statement exists
+				if all.statement is CallStmt c
+					if (TakesVec: c.resolved) return true;
+				;;
+				continue;
+			;;
+			if (WorksOnVec: all.expression) return true;
+		;;
+	[end: false]
+
+	[TakesVec: ref Callee callee; : bln]
+		if callee is empty return false;
+		if callee is VecMethod v
+			return true;
+		;;
+		if callee is MethodSymbol m
+			while each p in m.parameters
+				if (HasVec: p.type) return true;
+			;;
+			return (HasVec: m.return_type);
+		;;
+	[end: false]
+
+	[WorksOnVec: ref Expr e; : bln]
+		if (HasVec: (Binder.TypeOf: e)) return true;
+		if e is CallExpr c
+			return (TakesVec: c.resolved);
+		;;
+	[end: false]
+
+	# a class's own statement that uses a vec (a declaration only when it gives one a value)
+	[StatementUsesVec: ref Stmt s; : bln]
+		new Nodes all;
+		if s is VarDecl d
+			if d.values.list.len is 0 return false;
+			if d.symbol exists
+				if (HasVec: d.symbol.type) return true;
+			;;
+			int k: d.values.list.len;
+			while k > 0
+				k--;
+				call all.Expression: d.values.list:k;
+			;;
+		;;
+		else
+			call all.Statement: s;
+		;;
+		while (all.Next)
+			if all.statement is empty
+				if (WorksOnVec: all.expression) return true;
+				continue;
+			;;
+			when all.statement
+				is VarDecl d
+					if d.values.list.len > 0 and d.symbol exists
+						if (HasVec: d.symbol.type) return true;
+					;;
+				;;
+				is CallStmt c
+					if (TakesVec: c.resolved) return true;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+
+	# In 64-bit code: whether a value is an address, a pointer or one a number was added to or taken from.
+	[IsAddress: ref Expr e; : bln]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsPointer) return true;
+		if e is BinaryExpr b
+			if b.op is BinaryOp.ADD or b.op is BinaryOp.SUBTRACT return (IsAddress: b.left) is not (IsAddress: b.right);
+		;;
+	[end: false]
+}

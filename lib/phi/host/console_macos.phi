@@ -22,7 +22,7 @@ phi.HostConsole:MacOS
 	[Write: int stream: 0; ptr<u8> data: 0; int length: 0; : bln]
 		int done: 0;
 		while done < length
-			i64 n: (LibC.write: stream data + done (length - done) as u64);
+			i64 n: (LibC.write: stream (data + done) (length - done) as u64);
 			if n < 0 and (Failure) is INTERRUPTED continue;
 			if n <= 0 return false;
 			done++ n as int;
@@ -34,7 +34,7 @@ phi.HostConsole:MacOS
 
 	[Width: : int]
 		int size[2];
-		if (LibC.ioctl: 1 SIZE addr size as ptr<u8>) is not 0 return 0;
+		if (LibC.ioctl: 1 SIZE addr size:0) is not 0 return 0;
 	[end: ((size:0 as u32) >> 16) as int]
 
 	# colours are there on any terminal
@@ -43,5 +43,5 @@ phi.HostConsole:MacOS
 }
 
 LibC.isatty: int fd;
-LibC.ioctl: int fd u64 what ... ptr<u8> value;
+LibC.ioctl: int fd u64 request ... ptr<int> value;
 LibC.ErrorPlace = '__error': : ptr<int>;

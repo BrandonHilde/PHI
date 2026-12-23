@@ -63,7 +63,7 @@ phi.WebTestServer:Program
 		bln made: (Tls13.Identity: addr identity addr leaf 428 addr key 121) and (Tls13.AddIssuer: addr identity addr middle 632);
 		log 'the server: ' made '\n';
 
-		u32 port: 43000 + ((OS.CurrentTask) % 9000) as u32;
+		u32 port: 20000 + ((OS.CurrentTask) % 12000) as u32;
 		while http_listener < 0 or https_listener < 0 or dns_socket < 0
 			if http_listener >= 0
 				call Tcp.StopListening: http_listener;

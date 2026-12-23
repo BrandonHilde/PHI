@@ -1,0 +1,174 @@
+# The certificate phi's web server shows over HTTPS: made when it's first needed, with a key of its own (P-256), signed by
+# itself, for 10.0.2.2 (this computer, from a kernel in QEMU) and localhost, from yesterday for a year.
+use crypto.p256;
+use crypto.random;
+use crypto.sha256;
+use data.buffer;
+use user.dates;
+
+struct.DerWriter
+{
+	Buffer bytes;
+
+	# an element: its tag, its length and what's in it
+	[Element: int tag: 0; ptr<u8> inside: 0; int length: 0;]
+		call bytes.AddByte: tag as u8;
+		if length < 128
+			call bytes.AddByte: length as u8;
+		;;
+		elif length < 256
+			call bytes.AddByte: 0x81;
+			call bytes.AddByte: length as u8;
+		;;
+		else
+			call bytes.AddByte: 0x82;
+			call bytes.AddByte: (length >> 8) as u8;
+			call bytes.AddByte: length as u8;
+		;;
+		call bytes.AddBytes: inside length;
+	[end]
+
+	# another's elements, in one of this tag
+	[Holding: int tag: 0; DerWriter inside;]
+		call Element: tag (inside.bytes.Text) inside.bytes.bytes.len;
+	[end]
+
+	# a number above zero, high byte first, without the zeros it starts with (and with one, when it would read as below zero)
+	[Number: ptr<u8> digits: 0; int length: 0;]
+		int from: 0;
+		while from + 1 < length and digits:from is 0
+			from++;
+		;;
+		new Buffer number;
+		if digits:from >= 128
+			call number.AddByte: 0;
+		;;
+		call number.AddBytes: (digits + from) (length - from);
+		call Element: 2 (number.Text) number.bytes.len;
+	[end]
+
+	# a BIT STRING of whole bytes
+	[Bits: ptr<u8> inside: 0; int length: 0;]
+		new Buffer whole;
+		call whole.AddByte: 0;
+		call whole.AddBytes: inside length;
+		call Element: 3 (whole.Text) whole.bytes.len;
+	[end]
+}
+
+phi.WebCertificate:Library
+{
+	u8 EC_KEY: 0x2A 0x86 0x48 0xCE 0x3D 0x02 0x01;
+	u8 P256_CURVE: 0x2A 0x86 0x48 0xCE 0x3D 0x03 0x01 0x07;
+	u8 ECDSA_SHA256: 0x2A 0x86 0x48 0xCE 0x3D 0x04 0x03 0x02;
+	u8 COMMON_NAME: 0x55 0x04 0x03;
+	u8 OTHER_NAMES: 0x55 0x1D 0x11;
+	u8 QEMU_HOST: 10 0 2 2;
+
+	# a certificate and its key (an ECPrivateKey), both DER
+	[Make: Buffer certificate; Buffer key;]
+		u8 private[32];
+		u8 public[65];
+		bln made: false;
+		while not made
+			call Random.Fill: addr private:0 32;
+			made is (P256.PublicFrom: addr public:0 addr private:0);
+		;;
+
+		new DerWriter signing;
+		call signing.Element: 6 addr ECDSA_SHA256:0 8;
+		new DerWriter tbs;
+		u8 number[1];
+		number:0 is 2;                          # (version 3: it's counted from 0)
+		new DerWriter version;
+		call version.Element: 2 addr number:0 1;
+		call tbs.Holding: 0xA0 version;
+		u8 serial[8];
+		call Random.Fill: addr serial:0 8;
+		serial:0 is (serial:0 & 0x7F) | 0x40;
+		call tbs.Number: addr serial:0 8;
+		call tbs.Holding: 0x30 signing;
+		call Name: tbs;
+		new DerWriter dates;
+		call AddDate: ((OS.Now) - 86400) dates;
+		call AddDate: ((OS.Now) + 31536000) dates;
+		call tbs.Holding: 0x30 dates;
+		call Name: tbs;
+
+		new DerWriter kind;
+		call kind.Element: 6 addr EC_KEY:0 7;
+		call kind.Element: 6 addr P256_CURVE:0 8;
+		new DerWriter its;
+		call its.Holding: 0x30 kind;
+		call its.Bits: addr public:0 65;
+		call tbs.Holding: 0x30 its;
+
+		new DerWriter names;
+		call names.Element: 0x87 addr QEMU_HOST:0 4;
+		call names.Element: 0x82 'localhost' 9;
+		new DerWriter list;
+		call list.Holding: 0x30 names;
+		new DerWriter extension;
+		call extension.Element: 6 addr OTHER_NAMES:0 3;
+		call extension.Holding: 4 list;
+		new DerWriter extensions;
+		call extensions.Holding: 0x30 extension;
+		new DerWriter all;
+		call all.Holding: 0x30 extensions;
+		call tbs.Holding: 0xA3 all;
+
+		new DerWriter body;
+		call body.Holding: 0x30 tbs;
+		u8 digest[32];
+		call Sha256.Hash: (body.bytes.Text) body.bytes.bytes.len digest;
+		u8 r[32];
+		u8 s[32];
+		if not (P256.Sign: addr r:0 addr s:0 addr private:0 addr digest:0)
+			throw 'the web server\'s certificate couldn\'t be signed';
+		;;
+		new DerWriter numbers;
+		call numbers.Number: addr r:0 32;
+		call numbers.Number: addr s:0 32;
+		new DerWriter signature;
+		call signature.Holding: 0x30 numbers;
+		call body.Holding: 0x30 signing;
+		call body.Bits: (signature.bytes.Text) signature.bytes.bytes.len;
+		new DerWriter whole;
+		call whole.Holding: 0x30 body;
+		call certificate.AddAll: whole.bytes.bytes;
+
+		number:0 is 1;
+		new DerWriter parts;
+		call parts.Element: 2 addr number:0 1;
+		call parts.Element: 4 addr private:0 32;
+		new DerWriter private_key;
+		call private_key.Holding: 0x30 parts;
+		call key.AddAll: private_key.bytes.bytes;
+	[end]
+
+	# CN=phi test server
+	[Name: DerWriter to;]
+		new DerWriter pair;
+		call pair.Element: 6 addr COMMON_NAME:0 3;
+		call pair.Element: 12 'phi test server' 15;
+		new DerWriter one;
+		call one.Holding: 0x30 pair;
+		new DerWriter set;
+		call set.Holding: 0x31 one;
+		call to.Holding: 0x30 set;
+	[end]
+
+	# a UTCTime: YYMMDDHHMMSSZ
+	[AddDate: i64 seconds: 0; DerWriter to;]
+		new Date date;
+		call date.Set: seconds;
+		int parts: date.year % 100 date.month date.day date.hour date.minute date.second;
+		new Buffer text;
+		while each part in parts
+			call text.AddByte: ('0' + part / 10) as u8;
+			call text.AddByte: ('0' + part % 10) as u8;
+		;;
+		call text.AddByte: 'Z';
+		call to.Element: 0x17 (text.Text) text.bytes.len;
+	[end]
+}

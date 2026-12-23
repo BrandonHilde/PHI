@@ -6,7 +6,7 @@ use net.sockets;
 
 phi.ThrowsNetworkProgram:Program
 {
-	u32 port: 40000 + (OS.CurrentTask) % 20000;
+	u32 port: 20000 + (OS.CurrentTask) % 12000;
 	u32 home: (Net.ParseIp: '127.0.0.1');
 	u8 got[64];
 

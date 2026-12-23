@@ -1,0 +1,1065 @@
+# What a 64-bit Linux or Windows program can do, which by now is nearly all a 32-bit one can: every kind of number, text,
+# structs and objects, arrays of each (kept in place, capped or growing), method values and tables of them, interfaces, errors
+# caught, threads, atomic and locked. This goes over the program and lets through what the generator has 64-bit code for;
+# anything else is an error naming it, rather than code that's wrong: ports (in and out), interrupt handlers, a variable at an
+# address, printing a pointer that isn't text, and math between an address and a 64-bit number
+# (Check64 in Compiler/Phi.Compiler/CodeGen/X86Generator.cs).
+use words;
+use source;
+use syntax.tree;
+use semantics.convert;
+use semantics.callees;
+use user.strings;
+use semantics.declare;
+use semantics.folding;
+use semantics.builtins;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use x86.about;
+
+struct.StructRow
+{
+	ref StructSymbol list[];
+}
+
+struct.ReportedPlace
+{
+	ref SourceFile file;
+	int start;
+}
+
+phi.Check64:Library
+{
+	ref DiagnosticBag bag;
+	ref SourceFile file;
+	ReportedPlace reported[];
+
+	[Program: ref BoundUnit unit; ref DiagnosticBag said;]
+		bag is said;
+		reported.len is 0;
+		while each c in unit.classes
+			file is c.file;
+			# (one that uses a vec is the intermediate form's, which says what it can't take)
+			while each s in c.body.list
+				ref Stmt one: s;
+				if not (About.StatementUsesVec: one) call Statement: one;
+			;;
+		;;
+		while each m in unit.methods
+			ref MethodSymbol one: m;
+			file is (Declaring.FileOf: m.decl);
+			if (About.UsesVec: one) continue;
+			while each p in m.parameters
+				if not (Given: p.type) call NotIn: p.decl.head.start p.decl.head.stop ((A: p.type) ' variable');
+			;;
+			while each l in m.locals
+				if not (KeptVar: l) call NotIn: l.decl.head.start l.decl.head.stop ((A: l.type) ' variable');
+			;;
+			if m.return_type.kind is not TypeKind.VOID and not (Given: m.return_type)
+				call NotIn: m.decl.start m.decl.stop ('a method that gives ' (A: m.return_type));
+			;;
+			call Statements: m.decl.body;
+			if m.decl.result exists
+				call Expression: m.decl.result;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- saying so
+
+	[NotIn: int start: 0; int stop: 0; ptr<u8> what: '';]
+		while int i: 0; i < reported.len; i++;
+			if reported:i.start is start and reported:i.file is file return;
+		;;
+		ReportedPlace one;
+		one.file is file;
+		one.start is start;
+		reported++ one;
+		call bag.Error: file start stop (what ' isn\'t in 64-bit programs yet');
+	[end]
+
+	[Not: ref Expr e; ptr<u8> what: '';]
+		ptr<ExprHead> head: (e.Head);
+		call NotIn: head.start head.stop what;
+	[end]
+
+	[NotStatement: ref Stmt s; ptr<u8> what: '';]
+		ptr<StmtHead> head: (s.Head);
+		call NotIn: head.start head.stop what;
+	[end]
+
+	[NotType: ref Expr e;]
+		call Not: e (A: (Binder.TypeOf: e));
+	[end]
+
+	# a u8, an int
+	[A: ptr<PhiType> t: 0; : str]
+		ptr<u8> name: (Types.Show: t);
+		str article: 'a ';
+		if name:0 is 'a' or name:0 is 'e' or name:0 is 'i' or name:0 is 'o'
+			article is 'an ';
+		;;
+		article++ name;
+	[end: article]
+
+	# an expression that isn't taken: by what it is when it's a number, else by its type
+	[Refuse: ref Expr e;]
+		if (Number: (Binder.TypeOf: e))
+			call Not: e (Kind: e);
+			return;
+		;;
+		call NotType: e;
+	[end]
+
+	# what an expression is, in words
+	[Kind: ref Expr e; : str]
+		when e
+			is AtomicExpr n
+				return 'atomic';
+			;;
+			is ThrowsExpr n
+				return 'catching errors';
+			;;
+			is InExpr n
+				return 'ports';
+			;;
+			is IndexExpr n
+				return 'an index';
+			;;
+			is MemberExpr n
+				return 'a field';
+			;;
+			is AddrExpr n
+				return 'addr';
+			;;
+			is SizeofExpr n
+				return 'sizeof';
+			;;
+			is HasExpr n
+				return 'has';
+			;;
+			is TextExpr n
+				return 'text in parentheses';
+			;;
+			is StringExpr n
+				return 'text';
+			;;
+			is NewExpr n
+				return 'new';
+			;;
+			is EmptyExpr n
+				return 'empty';
+			;;
+			is IsTypeExpr n
+				return 'is Struct name';
+			;;
+			is CallExpr n
+				return 'this call';
+			;;
+			is CastExpr n
+				return 'this change of type';
+			;;
+			is BinaryExpr n
+				return 'this math';
+			;;
+			is UnaryExpr n
+				return 'this math';
+			;;
+			else
+			;;
+		;;
+	[end: 'this']
+
+	# and what a statement is (in the program's words, never the compiler's: a declaration is its variable)
+	[StatementKind: ref Stmt s; : str]
+		when s
+			is StringBuildStmt n
+				return 'building text';
+			;;
+			is AppendStmt n
+				return 'adding to an array';
+			;;
+			is ArrayAssignStmt n
+				return 'copying a whole array';
+			;;
+			is ObjectAssignStmt n
+				return 'copying an object';
+			;;
+			is TakesStmt n
+				return 'takes';
+			;;
+			is WhileEachStmt n
+				return 'while each';
+			;;
+			is SetLengthStmt n
+				return 'setting an array\'s .len';
+			;;
+			is AtomicStmt n
+				return 'atomic';
+			;;
+			is LockedStmt n
+				return 'locked';
+			;;
+			is ThrowStmt n
+				return 'throw';
+			;;
+			is AskStmt n
+				return 'ask';
+			;;
+			is OutStmt n
+				return 'ports';
+			;;
+			is FreeStmt n
+				return 'free';
+			;;
+			is AssignStmt n
+				return 'assigning to this';
+			;;
+			is VarDecl n
+				if n.is_new return 'new';
+				if n.at_address exists return 'a variable at an address';
+				if n.symbol exists return ((A: n.symbol.type) ' variable like this one');
+				return 'this variable';
+			;;
+			is WhenStmt n
+				return 'when on this kind of value';
+			;;
+			is CallStmt n
+				return 'this call';
+			;;
+			is LogStmt n
+				return 'log';
+			;;
+			else
+			;;
+		;;
+	[end: 'this']
+
+	# ---------------------------------------------------------------- types
+
+	[NumberKind: ptr<PhiType> t: 0; : bln]
+		when t.kind
+			is TypeKind.I8 TypeKind.U8 TypeKind.I16 TypeKind.U16 TypeKind.I32 TypeKind.U32 TypeKind.BOOL TypeKind.CHR
+				return true;
+			;;
+			is TypeKind.ENUM TypeKind.LOCK TypeKind.I64 TypeKind.U64 TypeKind.F16 TypeKind.F32 TypeKind.F64
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[Number: ptr<PhiType> t: 0; : bln]
+	[end: not (t.IsArray) and (NumberKind: t)]
+
+	# a number of up to 32 bits: what an index, and the number in pointer math, can be
+	[Small: ptr<PhiType> t: 0; : bln]
+	[end: (Number: t) and not (t.IsWide) and not (t.IsFloat)]
+
+	# a pointer to numbers (a ptr<u8> is text too), to a pointer, or to a struct
+	[Pointer: ptr<PhiType> t: 0; : bln]
+		if not (t.IsPointer) or t.pointee is 0 return false;
+		ptr<PhiType> p: t.pointee;
+		if (p.IsArray) return false;
+	[end: (NumberKind: p) or (p.IsPointer) or (p.IsStruct) or (p.IsVec)]
+
+	[Value: ptr<PhiType> t: 0; : bln]
+	[end: (Number: t) or (Pointer: t) or (MethodType: t)]
+
+	# a method value (method<int: str> say: addr Say;) of a method that takes and gives what 64-bit code can
+	[MethodType: ptr<PhiType> t: 0; : bln]
+		if t.kind is not TypeKind.METHOD or (t.IsArray) or t.signature is empty return false;
+	[end: (Signature: t.signature)]
+
+	[Signature: ref MethodSignature s; : bln]
+		while each p in s.parameters
+			if not (Given: p) return false;
+		;;
+	[end: s.result.kind is TypeKind.VOID or (Given: s.result)]
+
+	# a struct of what can be kept, with no objects in it
+	[Plain: ref StructSymbol s; : bln]
+		if (s.OwnsObjects) return false;
+		while each f in s.fields
+			if not (Kept: f.type) and not (f.type.IsInlineText) and not (TextsInPlace: f.type) return false;
+		;;
+	[end: true]
+
+	# what a variable or field can be: a value, a plain struct, or an array of either kept in place (not text: that's asked
+	# apart)
+	[Kept: ptr<PhiType> t: 0; : bln]
+		if t.kind is TypeKind.STR or t.open return false;
+		if (Value: t) or t.kind is TypeKind.VEC return true;
+		if (t.IsStruct) return (Plain: t.struct_);
+		if not (t.IsArray) return false;
+		if (NumberKind: t) return true;
+		ptr<PhiType> element: (Types.Element: t);
+		if (Pointer: element) or (MethodType: element) return true;
+		if t.kind is TypeKind.STRUCT return (Plain: t.struct_);
+	[end: false]
+
+	# a str of its own: with a size, one that grows, or the caller's (a str target; parameter)
+	[Text: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsString) and t.room is 0]
+
+	# text that's set and built where it is: a str of its own, or a str field (in place, str name: [N];, or on the heap,
+	# new str bio;)
+	[Str: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsString)]
+
+	# an array of strs with a table of where each one's text is, fixed or [atmost N] (one that grows: a variable is let
+	# through by KeptVar, a struct's field by FieldArray)
+	[TextArray: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsTextTable) and not t.open]
+
+	# an array of texts kept in place (str codes[atmost 2]: [3];): each element is its bytes
+	[TextsInPlace: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsArray) and not t.open and t.kind is TypeKind.STR and t.room > 0]
+
+	# A struct objects can be of (new Point a;), or an interface: its fields can be kept, are text, are objects of such
+	# structs (or fixed or [atmost N] arrays of them), or are arrays without a size (FieldArray).
+	[ObjectStruct: ref StructSymbol s; : bln]
+		new StructRow seen;
+	[end: (FieldsKept: s seen)]
+
+	[FieldsKept: ref StructSymbol s; StructRow seen; : bln]
+		while each one in seen.list
+			if one is s return true;                # (a list's next: it's being checked already)
+		;;
+		seen.list++ s;
+		while each f in s.fields
+			ptr<PhiType> t: f.type;
+			if (Kept: t) or (t.IsInlineText) or (TextsInPlace: t) or (t.IsHeapText) continue;
+			if (t.IsObject) or (t.IsStruct) or (t.IsObjectArray)
+				if (FieldsKept: t.struct_ seen) continue;
+			;;
+			if not (FieldArray: t) return false;
+		;;
+	[end: true]
+
+	# a struct's array without a size (int scores[]; in a struct): of numbers, pointers, structs of values, strs or objects
+	[FieldArray: ptr<PhiType> t: 0; : bln]
+		if not t.open return false;
+		if (ValueArray: t) or (StructArray: t) or (t.IsTextTable) return true;
+	[end: (ObjectArray: t)]
+
+	# an object (or a struct parameter, which is the caller's object) of such a struct
+	[Object: ptr<PhiType> t: 0; : bln]
+		if not (t.IsObject) and not (t.IsStruct) return false;
+	[end: (ObjectStruct: t.struct_)]
+
+	# an array of objects (new Node list[4];, [atmost N], or one that grows)
+	[ObjectArray: ptr<PhiType> t: 0; : bln]
+		if not (t.IsObjectArray) return false;
+	[end: (ObjectStruct: t.struct_)]
+
+	# an array copied or compared as a whole (b is a; if b is a)
+	[WholeArray: ptr<PhiType> t: 0; : bln]
+	[end: (ValueArray: t) or (StructArray: t) or (ObjectArray: t) or (t.IsTextTable) or (TextsInPlace: t)]
+
+	# what a field can be
+	[Field: ptr<PhiType> t: 0; : bln]
+		if (Kept: t) or (t.IsInlineText) or (TextsInPlace: t) or (t.IsHeapText) return true;
+	[end: (Object: t) or (ObjectArray: t) or (FieldArray: t)]
+
+	[KeptVar: ref VariableSymbol v; : bln]
+		ptr<PhiType> t: v.type;
+		bln lone: v.ownership is Ownership.NONE;
+		if lone and not v.growing_array
+			if (Text: t) or (TextArray: t) or (TextsInPlace: t) return true;
+			if not v.growing_elements and not v.grows and not v.text_ref
+				if (Kept: t) return true;
+			;;
+			if v.is_parameter and t.open
+				if (ValueArray: t) and t.kind is not TypeKind.STR return true;
+				if (StructArray: t) or (t.IsTextTable) return true;
+			;;
+		;;
+		if v.is_parameter and t.open
+			if (ObjectArray: t) return true;
+		;;
+		if v.ownership is Ownership.OWNED or v.ownership is Ownership.BORROWED
+			if (Object: t) return true;
+		;;
+		if v.ownership is Ownership.OWNED and not v.is_parameter
+			if (ObjectArray: t) return true;
+		;;
+		# an array that grows (int scores[];), of numbers, pointers or structs of them
+		if not v.growing_array or not lone or v.is_parameter return false;
+	[end: (ValueArray: t) or (StructArray: t) or (t.IsTextTable)]
+
+	# what a method takes and gives: also an array of numbers or pointers, as a parameter, and objects
+	[Given: ptr<PhiType> t: 0; : bln]
+		if (Value: t) or (Text: t) return true;
+		if t.open
+			if (ValueArray: t) and t.kind is not TypeKind.STR return true;
+			if (StructArray: t) or (t.IsTextTable) or (ObjectArray: t) return true;
+		;;
+	[end: (Object: t)]
+
+	# an array whose elements are numbers or pointers, or method values (a table of methods, method<int: int> steps: addr Up
+	# addr Down;)
+	[ValueArray: ptr<PhiType> t: 0; : bln]
+		if not (t.IsArray) return false;
+		if (NumberKind: t) return true;
+		ptr<PhiType> element: (Types.Element: t);
+	[end: (Pointer: element) or (MethodType: element)]
+
+	# an array of structs of values (fixed, [atmost N], or one that grows)
+	[StructArray: ptr<PhiType> t: 0; : bln]
+		if not (t.IsArray) or t.kind is not TypeKind.STRUCT return false;
+	[end: (Plain: t.struct_)]
+
+	# ---------------------------------------------------------------- calls
+
+	[Callable: ref Callee callee; : bln]
+		if callee is empty return false;
+		when callee
+			is MethodSymbol m
+				# (one that uses a vec is the intermediate form's, which says what it can't take)
+				ref MethodSymbol one: m as ref;
+				if (About.UsesVec: one) return true;
+				if m.is_interrupt_handler return false;
+				while each p in m.parameters
+					if not (Given: p.type) return false;
+				;;
+				if m.return_type.kind is not TypeKind.VOID and not (Given: m.return_type) return false;
+				while each l in m.locals
+					if not (KeptVar: l) return false;
+				;;
+				if m.decl.owner.for_struct is empty return true;
+				if m.decl.owner.for_struct.symbol is empty return true;
+				return (ObjectStruct: m.decl.owner.for_struct.symbol);
+			;;
+			is BuiltinCallee b
+				# the system calls (the binder took only those the runtime has)
+				ref Builtin its: Builtins.all:(b.place) as ref;
+				if its.x87 is not Word.NONE return true;
+				if its.label is Word.NONE return false;
+				ptr<u8> label: (Words.Text: its.label);
+				return (Strings.Starts: label 'OS_') or (Strings.Same: label 'Bootloader_WaitForKeyPress');
+			;;
+			is RawBlockDecl r
+				return true;                        # (the binder took the x64 one, or said there isn't one)
+			;;
+			is SysCallDecl c
+				return true;
+			;;
+			is OutsideFunctionDecl f
+				return true;
+			;;
+			is PointerCall p
+				return (Signature: p.signature);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[Called: ref Callee callee; Exprs arguments; int start: 0; int stop: 0;]
+		if not (Callable: callee)
+			str what: 'calling a method that takes, gives or keeps what 64-bit code can\'t yet';
+			if callee exists
+				if callee is BuiltinCallee b
+					what is (Words.Text: b.name);
+				;;
+			;;
+			call NotIn: start stop what;
+			return;
+		;;
+		if callee is PointerCall through
+			call Expression: through.target;
+		;;
+		call Expressions: arguments;
+	[end]
+
+	[CalledIn: ref CallExpr c;]
+		call Called: c.resolved c.arguments c.head.start c.head.stop;
+	[end]
+
+	# ---------------------------------------------------------------- places
+
+	# where a value is kept that 64-bit code can reach: a variable, a field, an element (its indexes and pointers are looked
+	# at on the way)
+	[Place: ref Expr e; : bln]
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				ref Symbol symbol: n.symbol;
+				when symbol
+					is VariableSymbol v
+						ref VariableSymbol one: v as ref;
+						return (KeptVar: one);
+					;;
+					is FieldPathSymbol f
+						if not (KeptVar: f.root) return false;
+						return (Field: f.type) or (TextArray: f.type) or (ObjectArray: f.type);
+					;;
+					is PathSymbol p
+						# through pointers and objects
+						return (KeptVar: p.root) and (Field: p.type);
+					;;
+					is SelfFieldSymbol f
+						# in a struct's method: through the struct it was called on
+						return (Field: f.type);
+					;;
+					else
+					;;
+				;;
+			;;
+			is IndexExpr ix
+				if not (Small: (Binder.TypeOf: ix.index)) return false;
+				call Expression: ix.index;
+				ptr<PhiType> of: (Binder.TypeOf: ix.target);
+				if (Pointer: of)
+					call Expression: ix.target;
+					return true;
+				;;
+				# an element of an array kept in place, or a character of a str variable or of an element of an array of strs
+				if not (of.IsArray)
+					if not (Str: of) or not (Reachable: ix.target) return false;
+				;;
+				return (Place: ix.target);
+			;;
+			is MemberExpr m
+				if m.call_ exists or m.field is empty return false;
+				if not (Field: (Binder.TypeOf: e)) return false;
+				if (Pointer: (Binder.TypeOf: m.target))
+					call Expression: m.target;
+					return true;
+				;;
+				return (Place: m.target);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[Reachable: ref Expr e; : bln]
+		when e
+			is NameExpr n
+				return true;
+			;;
+			is IndexExpr n
+				return true;
+			;;
+			is MemberExpr n
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[NeedsPlace: ref Expr e;]
+		if not (Place: e) call NotType: e;
+	[end]
+
+	# ---------------------------------------------------------------- expressions
+
+	[Expressions: Exprs all;]
+		while each e in all.list
+			ref Expr one: e;
+			call Expression: one;
+		;;
+	[end]
+
+	[Expression: ref Expr e;]
+		if not (Taken: e) call Refuse: e;
+	[end]
+
+	[Taken: ref Expr e; : bln]
+		when e
+			is NumberExpr n
+				return true;
+			;;
+			is DecimalExpr n
+				return true;
+			;;
+			is BoolExpr n
+				return true;
+			;;
+			is SizeofExpr n
+				return true;
+			;;
+			is StringExpr n
+				return true;
+			;;
+			is NameExpr n
+				ref NameExpr one: n as ref;
+				return (Name: one e);
+			;;
+			is TextExpr t
+				call Expressions: t.parts;
+				return true;
+			;;
+			is MemberExpr m
+				if m.text_length
+					call Expression: m.target;
+					return true;
+				;;
+				if m.call_ exists
+					call CalledIn: m.call_;
+					return true;
+				;;
+				if m.has_count return true;
+				if m.filled_length
+					if (Place: m.target) return true;
+				;;
+				return (Place: e);
+			;;
+			is AtomicExpr swap
+				call NeedsPlace: swap.target;
+				call Expression: swap.value;
+				call Expression: swap.expected;
+				return true;
+			;;
+			is HasExpr has_
+				return (Has: has_);
+			;;
+			is BinaryExpr b
+				return (Binary: b);
+			;;
+			is CallExpr c
+				ref CallExpr one: c as ref;
+				call CalledIn: one;
+				return true;
+			;;
+			is IndexExpr ix
+				# a character of the text a call gives: (Name):0
+				if (Converting.IsCall: ix.target)
+					ptr<PhiType> of: (Binder.TypeOf: ix.target);
+					if (of.IsString) and (Small: (Binder.TypeOf: ix.index))
+						call Expression: ix.index;
+						call Expression: ix.target;
+						return true;
+					;;
+				;;
+				return (Place: e);
+			;;
+			is AddrExpr a
+				if (Place: a.operand) return true;
+				return a.code_label is not Word.NONE;       # (a method's address: a method value)
+			;;
+			is IsTypeExpr test
+				call Expression: test.value;
+				return true;
+			;;
+			is InterfaceMethodExpr i
+				# (the method an interface value's struct has, from its type table)
+				call Expression: i.receiver;
+				return true;
+			;;
+			is NewExpr n
+				if n.count exists
+					call Expression: n.count;
+				;;
+				bln can: n.allocator exists;
+				if can
+					ref Callee allocator: n.allocator;
+					can is (Callable: allocator);
+				;;
+				if not can call Not: e 'new';
+				return true;
+			;;
+			is UnaryExpr u
+				if not (Number: (Binder.TypeOf: u.operand)) return false;
+				call Expression: u.operand;
+				return true;
+			;;
+			is CheckedNumberExpr c
+				call Expression: c.operand;
+				return true;
+			;;
+			is PointerViewExpr view
+				call Expression: view.pointer;
+				call Expression: view.count;
+				return true;
+			;;
+			is CastExpr c
+				if not (CastTaken: (Binder.TypeOf: e) (Binder.TypeOf: c.operand)) return false;
+				call Expression: c.operand;
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[CastTaken: ptr<PhiType> to: 0; ptr<PhiType> from: 0; : bln]
+		if (Number: to) and (Number: from) return true;
+		if ((Pointer: to) or (Small: to) or (to.IsWide)) and ((Pointer: from) or (Small: from) or (from.IsWide)) return true;
+	[end: (MethodType: to) and (MethodType: from)]      # (the same address, called another way)
+
+	[Name: ref NameExpr n; ref Expr e; : bln]
+		if n.symbol exists
+			ref Symbol symbol: n.symbol;
+			when symbol
+				is ConstantSymbol k
+					return true;
+				;;
+				is FloatConstantSymbol k
+					return true;
+				;;
+				is LengthSymbol l
+					if l.text_of exists
+						if (KeptVar: l.text_of) return true;
+					;;
+					if l.text_ref exists
+						if (KeptVar: l.text_ref) return true;
+					;;
+					if l.has_count return true;
+					if l.filled exists
+						if (Place: l.filled) return true;
+					;;
+					if l.text exists
+						if (Place: l.text) return true;
+					;;
+					if l.view exists
+						if (Place: l.view) return true;
+					;;
+					if l.open_ exists
+						if (KeptVar: l.open_) return true;
+					;;
+					return false;
+				;;
+				else
+				;;
+			;;
+		;;
+		if n.call_ exists
+			call CalledIn: n.call_;
+			return true;
+		;;
+	[end: (Place: e)]
+
+	[Has: HasExpr has_; : bln]
+		if has_.kind is not HasKind.TEXT and has_.kind is not HasKind.CHARACTER
+			ptr<PhiType> list: (Binder.TypeOf: has_.collection);
+			ptr<PhiType> element: (Types.Element: list);
+			bln can: false;
+			when has_.kind
+				is HasKind.NUMBERS
+					can is (Number: element) or (Pointer: element);
+				;;
+				is HasKind.TEXTS
+					can is (list.IsTextTable) or (TextsInPlace: list);
+				;;
+				is HasKind.OBJECTS
+					can is (ObjectArray: list);
+				;;
+				else
+					can is (StructArray: list);
+				;;
+			;;
+			if not can return false;
+			call NeedsPlace: has_.collection;
+			call Expression: has_.value;
+			return true;
+		;;
+		call Expression: has_.collection;
+		call Expression: has_.value;
+	[end: true]
+
+	[Compares: BinaryOp op; : bln]
+	[end: op >= BinaryOp.EQUAL and op <= BinaryOp.GREATER_EQUAL]
+
+	[Binary: BinaryExpr b; : bln]
+		ptr<PhiType> left: (Binder.TypeOf: b.left);
+		ptr<PhiType> right: (Binder.TypeOf: b.right);
+		if b.array_compare
+			if (WholeArray: left)
+				call NeedsPlace: b.left;
+				call NeedsPlace: b.right;
+				return true;
+			;;
+		;;
+		if b.object_compare exists
+			if (ObjectStruct: b.object_compare)
+				# (is empty: whether an object field or a call's result has one)
+				call Side: b.left;
+				call Side: b.right;
+				return true;
+			;;
+		;;
+		bln compares: (Compares: b.op);
+		if compares and (left.IsString) and (right.IsString)
+			call Expression: b.left;
+			call Expression: b.right;
+			return true;
+		;;
+		if compares
+			if (MethodType: left)
+				# (is a method value there? if f is 0)
+				i64 value: 0;
+				if (Folding.Evaluate: b.right addr value) and value is 0
+					call Expression: b.left;
+					return true;
+				;;
+			;;
+		;;
+		if not (Value: left) or not (Value: right) return false;
+		bln can: (Number: left) and (Number: right);
+		if can
+			can is not (About.IsAddress: b.left) and not (About.IsAddress: b.right);
+		;;
+		if not can
+			# (pointer math, and comparing pointers, with numbers of up to 32 bits)
+			if b.op is not BinaryOp.ADD and b.op is not BinaryOp.SUBTRACT and not compares return false;
+			if not (Pointer: left) and not (Small: left) return false;
+			if not (Pointer: right) and not (Small: right) return false;
+		;;
+		call Expression: b.left;
+		call Expression: b.right;
+	[end: true]
+
+	# one side of a comparison of objects
+	[Side: ref Expr e;]
+		if e is EmptyExpr n
+			return;
+		;;
+		if (Converting.IsObjectCall: e)
+			call Expression: e;
+			return;
+		;;
+		call NeedsPlace: e;
+	[end]
+
+	# ---------------------------------------------------------------- statements
+
+	[Statements: Stmts all;]
+		while each s in all.list
+			ref Stmt one: s;
+			call Statement: one;
+		;;
+	[end]
+
+	[Statement: ref Stmt s;]
+		if not (Done: s) call NotStatement: s (StatementKind: s);
+	[end]
+
+	[Done: ref Stmt s; : bln]
+		when s
+			is ConstDecl n
+				return true;
+			;;
+			is BreakStmt n
+				return true;
+			;;
+			is ContinueStmt n
+				return true;
+			;;
+			is VarDecl d
+				if d.symbol is empty or d.at_address exists return false;
+				if not (KeptVar: d.symbol) return false;
+				if not d.is_new
+					call Expressions: d.values;
+					return true;
+				;;
+				# a new object: from one value, or field by field (or the object an interface value holds, narrowed to its
+				# struct)
+				if d.narrows exists
+					call Expression: d.narrows;
+				;;
+				if d.source exists
+					ref Stmt source: d.source;
+					call Statement: source;
+				;;
+				call Statements: d.field_values;
+				return true;
+			;;
+			is AssignStmt a
+				ptr<PhiType> t: (Binder.TypeOf: a.target);
+				if not (Value: t) and not (Str: t) return false;
+				if not (Place: a.target) return false;
+				call Expression: a.value;
+				return true;
+			;;
+			is ObjectAssignStmt o
+				if not (ObjectStruct: o.of) return false;
+				call NeedsPlace: o.target;
+				if o.kind is ObjectAssignKind.MOVE
+					call Expression: o.value;
+				;;
+				elif o.kind is ObjectAssignKind.COPY
+					call NeedsPlace: o.value;
+				;;
+				return true;
+			;;
+			is ArrayAssignStmt copy
+				if not (WholeArray: (Binder.TypeOf: copy.target)) return false;
+				if not (Place: copy.target) return false;
+				call NeedsPlace: copy.source;
+				return true;
+			;;
+			is AppendArrayStmt all
+				ptr<PhiType> t: (Binder.TypeOf: all.target);
+				if not (ValueArray: t) and not (StructArray: t) return false;
+				if not (Place: all.target) return false;
+				call NeedsPlace: all.source;
+				call Expression: all.count;
+				return true;
+			;;
+			is TakesStmt t
+				if t.of is empty return false;
+				if not (ObjectStruct: t.of) return false;
+				call NeedsPlace: t.source;
+				call NeedsPlace: t.target;
+				return true;
+			;;
+			is FreeStmt f
+				if f.of exists
+					if not (ObjectStruct: f.of) return false;
+				;;
+				elif f.releaser is empty
+					return false;
+				;;
+				call Expression: f.pointer;
+				return true;
+			;;
+			is StringBuildStmt build
+				if not (Str: (Binder.TypeOf: build.target)) return false;
+				if not (Place: build.target) return false;
+				call Expressions: build.parts;
+				return true;
+			;;
+			is AppendStmt add
+				if not (WholeArray: (Binder.TypeOf: add.target)) return false;
+				if not (Place: add.target) return false;
+				call Expressions: add.values;
+				return true;
+			;;
+			is SetLengthStmt length
+				if not (Place: length.array) return false;
+				call Expression: length.value;
+				return true;
+			;;
+			is WhileEachStmt w
+				if not (WholeArray: (Binder.TypeOf: w.array)) return false;
+				if not (Place: w.array) return false;
+				call Statements: w.body;
+				return true;
+			;;
+			is LogStmt l
+				while each v in l.values.list
+					ref Expr value: v;
+					call Logged: value;
+				;;
+				return true;
+			;;
+			is CallStmt c
+				if c.result_target exists
+					bln keeps: (Given: (Binder.TypeOf: c.result_target));
+					if keeps
+						keeps is (Place: c.result_target);
+					;;
+					if not keeps call NotStatement: s 'keeping this kind of result';
+				;;
+				call Called: c.resolved c.arguments c.head.start c.head.stop;
+				return true;
+			;;
+			is ThrowStmt t
+				if t.text exists
+					call Expression: t.text;
+				;;
+				return true;
+			;;
+			is AskStmt a
+				if a.target.symbol is empty return false;
+				if a.target.symbol is VariableSymbol v
+					if v.text_ref or not (Text: v.type) return false;
+					ref VariableSymbol one: v as ref;
+					return (KeptVar: one);
+				;;
+			;;
+			is IfStmt i
+				if i.condition is ThrowsExpr throws_
+					# if call ... throws err: the call, then err (an Error) and what's done with it
+					ref Stmt guarded: throws_.guarded;
+					call Statement: guarded;
+				;;
+				else
+					call Expression: i.condition;
+				;;
+				call Statements: i.then;
+				call Statements: i.otherwise;
+				return true;
+			;;
+			is WhileStmt w
+				if w.init exists
+					ref Stmt init: w.init;
+					call Statement: init;
+				;;
+				call Expression: w.condition;
+				if w.step exists
+					call Statement: w.step;
+				;;
+				call Statements: w.body;
+				return true;
+			;;
+			is WhenStmt w
+				ptr<PhiType> t: (Binder.TypeOf: w.subject);
+				bln can: (Number: t) or (Object: t) or (Text: t);
+				while each b in w.branches
+					if b.type_name is not Word.NONE
+						can is true;
+					;;
+				;;
+				if not can return false;
+				call Expression: w.subject;
+				while each b in w.branches
+					call Expressions: b.values;
+					call Statements: b.body;
+				;;
+				call Statements: w.otherwise;
+				return true;
+			;;
+			is ReturnStmt r
+				if r.value exists
+					call Expression: r.value;
+				;;
+				return true;
+			;;
+			is ExitStmt e
+				if e.code exists
+					call Expression: e.code;
+				;;
+				return true;
+			;;
+			is AtomicStmt a
+				call NeedsPlace: a.target;
+				call Expression: a.value;
+				if a.expected exists
+					call Expression: a.expected;
+				;;
+				return true;
+			;;
+			is LockedStmt l
+				call NeedsPlace: l.guard;
+				call Statements: l.body;
+				return true;
+			;;
+			is UnsafeStmt u
+				call Statements: u.body;
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a value of a log: a ptr<u8> prints as its text; another pointer would print half an address
+	[Logged: ref Expr value;]
+		if value is StringExpr n
+			return;
+		;;
+		ptr<PhiType> t: (Binder.TypeOf: value);
+		if (Pointer: t) and t.pointee is not Types.u8_
+			call Not: value ('printing ' (A: t));
+			return;
+		;;
+		call Expression: value;
+	[end]
+}

@@ -15,7 +15,7 @@ phi.DnsProgram:Program
 	int questions: 0;
 
 	# a port that can be had, for the server to answer on
-	u32 port: 41000 + (OS.CurrentTask) % 9000;
+	u32 port: 20000 + (OS.CurrentTask) % 12000;
 	while server_socket < 0
 		server_socket is (Udp.Open: port);
 		if server_socket < 0
@@ -145,16 +145,16 @@ phi.DnsProgram:Program
 		while int i: 0; i < question_end; i++;
 			reply:i is q:i;
 		;;
-		call Net.Put16: addr reply + 2 0x8180;
-		call Net.Put16: addr reply + 4 1;
-		call Net.Put16: addr reply + 6 0;
+		call Net.Put16: (addr reply + 2) 0x8180;
+		call Net.Put16: (addr reply + 4) 1;
+		call Net.Put16: (addr reply + 6) 0;
 		int pos: question_end;
 		if first is 'one'
 			pos is (A: addr reply pos 1 10 20 30 40);
 		;;
 		elif first is 'brief' or first is 'short'
 			pos is (A: addr reply pos 1 7 7 7 7);
-			call Net.Put32: addr reply + question_end + 6 (first is 'short') as u32;
+			call Net.Put32: (addr reply + question_end + 6) (first is 'short') as u32;
 		;;
 		elif first is 'top'
 			pos is (A: addr reply pos 1 200 1 2 3);
@@ -169,29 +169,29 @@ phi.DnsProgram:Program
 			pos is (A: addr reply pos 2 9 9 9 2);
 		;;
 		elif first is 'nothing'
-			call Net.Put16: addr reply + 2 0x8183;       # NXDOMAIN
+			call Net.Put16: (addr reply + 2) 0x8183;       # NXDOMAIN
 		;;
 		elif first is 'silent'
 			return;
 		;;
 		elif first is 'wrongid'
-			call Net.Put16: addr reply (Net.Get16: q) + 1;
+			call Net.Put16: addr reply ((Net.Get16: q) + 1);
 			pos is (A: addr reply pos 1 66 66 66 66);
 		;;
 		elif first is 'notanswer'
-			call Net.Put16: addr reply + 2 0x0100;       # a question, not an answer
+			call Net.Put16: (addr reply + 2) 0x0100;       # a question, not an answer
 			pos is (A: addr reply pos 1 66 66 66 66);
 		;;
 		elif first is 'cut'
 			# it says there's an answer, and stops before it
-			call Net.Put16: addr reply + 6 1;
+			call Net.Put16: (addr reply + 6) 1;
 			reply:pos is 0xC0;
 			reply:(pos + 1) is 12;
 			pos++ 4;
 		;;
 		elif first is 'looped'
 			# a name that never ends, past the end of what came
-			call Net.Put16: addr reply + 6 1;
+			call Net.Put16: (addr reply + 6) 1;
 			reply:pos is 60;
 			pos++;
 		;;
@@ -200,13 +200,13 @@ phi.DnsProgram:Program
 
 	# an answer, an address for the question's name: where it ends. count is how many there are.
 	[A: ptr<u8> r: 0; int pos: 0; int count: 0; int a: 0; int b: 0; int c: 0; int e: 0;]
-		call Net.Put16: r + 6 count;
+		call Net.Put16: (r + 6) count;
 		r:pos is 0xC0;                       # the name: as it is at 12
 		r:(pos + 1) is 12;
-		call Net.Put16: r + pos + 2 1;       # A
-		call Net.Put16: r + pos + 4 1;       # IN
-		call Net.Put32: r + pos + 6 300;
-		call Net.Put16: r + pos + 10 4;
+		call Net.Put16: (r + pos + 2) 1;       # A
+		call Net.Put16: (r + pos + 4) 1;       # IN
+		call Net.Put32: (r + pos + 6) 300;
+		call Net.Put16: (r + pos + 10) 4;
 		r:(pos + 12) is a as u8;
 		r:(pos + 13) is b as u8;
 		r:(pos + 14) is c as u8;
@@ -216,10 +216,10 @@ phi.DnsProgram:Program
 	[Cname: ptr<u8> r: 0; int pos: 0;]
 		r:pos is 0xC0;
 		r:(pos + 1) is 12;
-		call Net.Put16: r + pos + 2 5;       # CNAME
-		call Net.Put16: r + pos + 4 1;
-		call Net.Put32: r + pos + 6 300;
-		call Net.Put16: r + pos + 10 2;
+		call Net.Put16: (r + pos + 2) 5;       # CNAME
+		call Net.Put16: (r + pos + 4) 1;
+		call Net.Put32: (r + pos + 6) 300;
+		call Net.Put16: (r + pos + 10) 2;
 		r:(pos + 12) is 0xC0;
 		r:(pos + 13) is 12;
 	[end: pos + 14]

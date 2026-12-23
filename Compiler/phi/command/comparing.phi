@@ -1,0 +1,750 @@
+# phi compare: how fast PHI's code is beside C's and C#'s (Compiler/Phi.Cli/Compare.cs). A benchmark is one program written
+# three times in a folder: NAME.phi, NAME.c and NAME.cs, each doing the same work the same way and printing the same line.
+# Each is built as a program for this computer, run several times, and the best time of each kept: the whole program's, from
+# being started to having ended. A program that prints something else than PHI's does isn't doing the same work, and the
+# comparison fails. For now they're macOS programs, which have no 32-bit build.
+use command.say;
+use command.testing;
+use lang.float;
+use data.buffer;
+use data.numbers;
+use user.console;
+use user.dates;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.stopwatch;
+use user.strings;
+
+# one way a benchmark is built: a column of the table
+enum.CompareWay
+{
+	PHI
+	C
+	C_SHARP
+}
+
+struct.CompareColumn
+{
+	new str name;
+	CompareWay way;
+	new str level;                  # C's: -O2 or -O0
+}
+
+# a benchmark
+struct.Benchmark
+{
+	new str name;
+	str programs[];                 # for each column, the program ('' where there's none)
+	f64 seconds[];                  # and its best time (below 0 where there's none)
+}
+
+struct.SavedRatio
+{
+	new str benchmark;
+	new str column;
+	f64 ratio;
+}
+
+phi.CompareText:Library
+{
+	const f64 TOO_SHORT: 0.010;     # a time under this (in seconds) is the program starting, not its work
+
+	[Fixed: f64 value: 0.0; int places: 0; : str]
+		new Buffer text;
+		call Numbers.AddFixed: value places text;
+		str written: (text.Text);
+	[end: written]
+
+	# to a tenth, without a .0
+	[Tenth: f64 value: 0.0; : str]
+		str text: (Fixed: value 1);
+		if (Strings.Ends: text '.0') return (Strings.Part: text 0 (text.len - 2));
+	[end: text]
+
+	# whether text has what phi compare calls in a C# benchmark: public static void Main()
+	[HasMain: ptr<u8> text: ''; : bln]
+		int from: (Strings.Find: text 'public');
+		while from >= 0
+			if (IsMain: text + from) return true;
+			from is (Strings.Find: text 'public' (from + 1));
+		;;
+	[end: false]
+
+	[IsMain: ptr<u8> text: ''; : bln]
+		str words: 'public' 'static' 'void' 'Main' '(' ')';
+		int i: 0;
+		while each word in words
+			while (Strings.IsBlank: text:i)
+				i++;
+			;;
+			if not (Strings.Starts: (text + i) word) return false;
+			i is i + word.len;
+		;;
+	[end: true]
+
+	# the class that has Main: the one named as the file is, or the first in the file; '' for none
+	[ClassOf: ptr<u8> text: ''; ptr<u8> name: ''; : str]
+		str first: '';
+		int from: (Strings.Find: text 'class');
+		while from >= 0
+			int i: from + 5;
+			bln whole: (Strings.IsBlank: text:i) and (from is 0 or not (IsLetter: text:(from - 1)));
+			while (Strings.IsBlank: text:i)
+				i++;
+			;;
+			int stop: i;
+			while (IsLetter: text:stop)
+				stop++;
+			;;
+			if whole and stop > i
+				str found: (Strings.Part: text i (stop - i));
+				if (Strings.Same: (Strings.Lower: found) (Strings.Lower: name)) return found;
+				if first.len is 0
+					first is found;
+				;;
+			;;
+			from is (Strings.Find: text 'class' (from + 5));
+		;;
+	[end: first]
+
+	[IsLetter: u8 c: 0; : bln]
+	[end: (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c is '_' or c >= 128]
+}
+
+struct.Comparing
+{
+	new str folder;
+	new str filter;
+	int runs;
+	new str save;
+	new str check;
+	f64 tolerance;
+	bln varies;
+	str arguments[];
+
+	new str out_;
+	new Benchmark all[];
+	new CompareColumn columns[];
+	str notes[];
+	str errors[];
+	str different[];
+	str printed[];
+	new SavedRatio saved[];
+	new str compiler;               # the C compiler, and dotnet
+	new str dotnet;
+	new str c_sharp;                # the one program every benchmark's C# goes into, once it's built
+	bln c_sharp_tried;
+
+	# phi's exit code
+	[Run: : int]
+		if not (Environment.Program: Testing.own)
+			call Say.Fail: 'can\'t tell where this phi is, to start it for each benchmark';
+		;;
+		if check.len > 0
+			new Buffer text;
+			if not (Files.Read: check text)
+				call Say.Error: ('there is no file ' check ' to check against (phi compare --save writes one)');
+				return 2;
+			;;
+			call ReadSaved: (text.Text);
+			if saved.len is 0
+				call Say.Error: (check ' has no table of PHI\'s time over the others\' (one phi compare --save wrote)');
+				return 2;
+			;;
+		;;
+		if not (Files.IsFolder: folder)
+			call Say.Error: ('there is no folder ' folder ' (phi compare takes the folder the benchmarks are in)');
+			return 2;
+		;;
+		new Listing here;
+		if call here.Read: folder throws err
+			call Say.Error: ('can\'t read ' folder ': ' err.text);
+			return 2;
+		;;
+		str lower: (Strings.Lower: filter);
+		str names[];
+		while each file in here.names
+			if not (Strings.Ends: file '.phi') continue;
+			str name: (Paths.Stem: file);
+			if not (Strings.Contains: (Strings.Lower: name) lower) continue;
+			if (Strings.Same: name 'startup')
+				names++ '';
+				while int k: names.len - 1; k > 0; k--;
+					names:k is names:(k - 1);
+				;;
+				names:0 is name;
+			;;
+			else
+				names++ name;
+			;;
+		;;
+		if names.len is 0
+			str why: ('no .phi files in ' folder);
+			if filter.len > 0
+				why is ('no benchmark in ' folder ' has \'' filter '\' in its name');
+			;;
+			call Say.Error: why;
+			return 2;
+		;;
+		while each name in names
+			all++;
+			all:(all.len - 1).name is name;
+		;;
+		out_ is (Paths.Join: folder 'build');
+		call Columns;
+
+		# everything's built first, so nothing is compiling while something is timed
+		while int b: 0; b < all.len; b++;
+			call Say.ToErrors: ('\rbuilding ' all:b.name '...            ');
+			while int c: 0; c < columns.len; c++;
+				str program: (Build: all:b.name columns:c);
+				all:b.programs++ program;
+				all:b.seconds++ -1.0;
+			;;
+		;;
+		call Say.ToErrors: '\r                                        \r';
+		if errors.len > 0
+			while each error in errors
+				call Say.ToErrors: (error '\n');
+			;;
+			return 1;
+		;;
+		while int t: 0; t < all.len; t++;
+			if not (Time: t) return 1;
+		;;
+		call Say.ToErrors: '\r                                                  \r';
+
+		if arguments.len > 0
+			str given: '';
+			while each argument in arguments
+				given++ ' ' argument;
+			;;
+			notes++ ('Each program was given the arguments:' given);
+		;;
+		new Buffer report;
+		call Report: report;
+		while each one in printed
+			call report.AddByte: '\n';
+			call report.Add: one;
+		;;
+		bln shown: (Console.Write: (report.Text) report.bytes.len);
+		if save.len > 0
+			new Buffer page;
+			call Markdown: report page;
+			if call Files.Write: save page throws err2
+				call Say.Fail: ('can\'t write ' save ': ' err2.text);
+			;;
+			log 'saved to ' save '\n';
+		;;
+		while each line in different
+			call Say.Error: line;
+		;;
+		int slower: 0;
+		if check.len > 0
+			slower is (CheckRatios);
+		;;
+		if different.len > 0 or slower > 0 return 1;
+	[end: 0]
+
+	# ---------------------------------------------------------------- against a saved run
+
+	# The table of PHI's time over the others' in a run --save wrote.
+	[ReadSaved: ptr<u8> text: '';]
+		new Pieces lines;
+		call lines.Lines: text;
+		int at_: 0;
+		while at_ < lines.parts.len
+			if (Strings.Contains: lines.parts:at_ '\'s time over each of the others\'') break;
+			at_++;
+		;;
+		at_++;
+		while at_ < lines.parts.len
+			if not (Strings.IsEmpty: (Strings.Trim: lines.parts:at_)) break;
+			at_++;
+		;;
+		if at_ >= lines.parts.len return;
+		# (a column's name can have one space in it: two or more are between them)
+		str names[];
+		str heads: (Strings.Trim: lines.parts:at_);
+		while heads.len > 0
+			int gap: (Strings.Find: heads '  ');
+			if gap < 0
+				gap is heads.len;
+			;;
+			names++ (Strings.Part: heads 0 gap);
+			heads is (Strings.TrimStart: (Strings.Part: heads gap));
+		;;
+		while int i: at_ + 1; i < lines.parts.len; i++;
+			str line: (Strings.Trim: lines.parts:i);
+			if line.len is 0 or (Strings.Starts: line 'together') or line:0 is '(' return;
+			new Pieces parts;
+			call parts.Words: line;
+			if parts.parts.len is not names.len + 1 continue;
+			while int k: 0; k < names.len; k++;
+				f64 ratio: 0.0;
+				int used: (Numbers.F64: parts.parts:(k + 1) addr ratio);
+				if used <= 0 continue;
+				saved++;
+				saved:(saved.len - 1).benchmark is parts.parts:0;
+				saved:(saved.len - 1).column is names:k;
+				saved:(saved.len - 1).ratio is ratio;
+			;;
+		;;
+	[end]
+
+	# --check: each benchmark's time in PHI over gcc -O2's and C#'s (which don't change with PHI), against the same ratio
+	# in a saved run. A ratio and not a time, so a run on another computer still says whether PHI got slower beside the
+	# others. One more than tolerance percent over what was saved is said, and fails the run. How many there were.
+	[CheckRatios: : int]
+		int slower: 0;
+		int checked: 0;
+		str lines[];
+		str yardsticks: 'gcc -O2' 'C#';
+		while int b: 0; b < all.len; b++;
+			f64 mine: all:b.seconds:0;
+			if mine < CompareText.TOO_SHORT continue;
+			while each yardstick in yardsticks
+				while int c: 1; c < columns.len; c++;
+					if not (Strings.Same: columns:c.name yardstick) or all:b.seconds:c <= 0.0 continue;
+					while int s: 0; s < saved.len; s++;
+						if not (Strings.Same: saved:s.benchmark all:b.name) or not (Strings.Same: saved:s.column yardstick) continue;
+						f64 now: mine / all:b.seconds:c;
+						f64 before: saved:s.ratio;
+						checked++;
+						str rest: (yardstick ': ' (CompareText.Fixed: now 2) ' times its time, where ' check ' has ' (CompareText.Fixed: before 2));
+						if now > before * (1.0 + tolerance / 100.0)
+							slower++;
+							lines++ ('error: ' all:b.name ' is slower beside ' rest);
+						;;
+						elif now < before * (1.0 - tolerance / 100.0)
+							lines++ ('faster: ' all:b.name ' beside ' rest);
+						;;
+						break;
+					;;
+				;;
+			;;
+		;;
+		log '\n';
+		while each line in lines
+			log line '\n';
+		;;
+		str most: (CompareText.Tenth: tolerance);
+		if checked is 0
+			log 'nothing here was in ' check ' to check\n';
+		;;
+		elif slower is 0
+			log 'checked against ' check ': ' checked ' ratios, none more than ' most '% over\n';
+		;;
+		else
+			log 'checked against ' check ': ' slower ' of ' checked ' ratios more than ' most '% over\n';
+		;;
+	[end: slower]
+
+	# ---------------------------------------------------------------- what's compared
+
+	[Column: ptr<u8> name: ''; CompareWay way: CompareWay.PHI; ptr<u8> level: '';]
+		columns++;
+		int c: columns.len - 1;
+		columns:c.name is name;
+		columns:c.way is way;
+		columns:c.level is level;
+	[end]
+
+	[Columns]
+		call Column: 'PHI 64-bit' CompareWay.PHI '';
+		if not (FindC: compiler)
+			notes++ 'No C compiler was found (gcc, clang or cc on the PATH, or PHI_CC), so C isn\'t here.';
+		;;
+		else
+			str levels: '-O2' '-O0';
+			str label: (Paths.Stem: compiler);
+			while each level in levels
+				call Column: (label ' ' level) CompareWay.C level;
+			;;
+			str version: (FirstLine: compiler);
+			notes++ ('C: ' version);
+		;;
+		bln any: false;
+		while int b: 0; b < all.len; b++;
+			if (Files.IsFile: (Source: all:b.name '.cs'))
+				any is true;
+			;;
+		;;
+		if not any return;
+		if not (Environment.Where: 'dotnet' dotnet)
+			notes++ 'dotnet wasn\'t found on the PATH, so C# isn\'t here.';
+			return;
+		;;
+		call Column: 'C#' CompareWay.C_SHARP '';
+		str its: (FirstLine: dotnet);
+		notes++ ('C#: .NET ' its ', a Release build, started as any program is (its time has the runtime starting and the JIT in it)');
+	[end]
+
+	[Source: str name; ptr<u8> ending: ''; : str]
+	[end: (Paths.Join: folder (name ending))]
+
+	[FindC: str path; : bln]
+		ptr<u8> given: (Environment.Find: 'PHI_CC');
+		if given is not 0
+			if not (Strings.IsEmpty: (Strings.Trim: given))
+				path is given;
+				return true;
+			;;
+		;;
+		str known: 'gcc' 'clang' 'cc';
+		while each one in known
+			if (Environment.Where: one path) return true;
+		;;
+	[end: false]
+
+	# what a tool says first of its version
+	[FirstLine: str tool; : str]
+		new Command asked;
+		asked.program is tool;
+		asked.arguments++ '--version';
+		asked.keep is true;
+		asked.together is true;
+		asked.quiet is true;
+		if call asked.Run throws err return (Paths.Name: tool);
+		new Pieces lines;
+		call lines.Lines: (asked.output.Text);
+		if lines.parts.len is 0 return '';
+	[end: (Strings.Trim: lines.parts:0)]
+
+	# a benchmark built one way: its program, or '' where there's none (or it didn't build: errors says why)
+	[Build: str name; CompareColumn c; : str]
+		if c.way is CompareWay.PHI return (BuildPhi: name);
+		if c.way is CompareWay.C return (BuildC: name c.level);
+		if not (Files.IsFile: (Source: name '.cs')) return '';
+		if not c_sharp_tried
+			c_sharp_tried is true;
+			call BuildCSharp;
+		;;
+	[end: c_sharp]
+
+	# a tool run in a folder ('' for this one): its exit code, and all it wrote
+	[Tool: Command tool; : bln]
+		tool.keep is true;
+		tool.together is true;
+		tool.quiet is true;
+		if call tool.Run throws err
+			call tool.output.Add: ('can\'t start ' tool.program ': ' err.text);
+			return false;
+		;;
+	[end: tool.code is 0]
+
+	[BuildPhi: str name; : str]
+		str to: (Paths.Join: (Paths.Join: out_ 'phi64') name);
+		new Command phi_;
+		call Testing.Ask: phi_;
+		phi_.arguments++ 'build' (Source: name '.phi') '--target' 'macos' '-o' to;
+		if call phi_.Run throws err
+			errors++ ('can\'t start phi: ' err.text);
+			return '';
+		;;
+		if phi_.code is not 0
+			errors++ ('error: ' name '.phi didn\'t build as a macOS program:');
+			new Pieces lines;
+			str said: (Testing.Mistakes: phi_);
+			call lines.Lines: said;
+			while each line in lines.parts
+				errors++ ('  ' line);
+			;;
+			return '';
+		;;
+	[end: (Paths.Full: (Paths.Join: to name))]
+
+	[MakeFolder: str path;]
+		if call Files.MakeFolders: path throws err
+			call Say.Fail: ('can\'t make the folder ' path ': ' err.text);
+		;;
+	[end]
+
+	[BuildC: str name; str level; : str]
+		str source: (Source: name '.c');
+		if not (Files.IsFile: source) return '';
+		str to: (Paths.Join: out_ ('c' level));
+		call MakeFolder: to;
+		str program: (Paths.Full: (Paths.Join: to name));
+		new Command cc;
+		cc.program is compiler;
+		# (each multiply and add rounded as PHI rounds them: clang on ARM would fuse them, and a float's last digit could
+		# differ)
+		cc.arguments++ level '-ffp-contract=off' '-o' program source;
+		if (Tool: cc) return program;
+		errors++ ('error: ' name '.c didn\'t build (' (Paths.Name: compiler) ' ' level '):\n' (Strings.TrimEnd: (cc.output.Text)));
+	[end: '']
+
+	[Write: str path; Buffer text;]
+		if call Files.Write: path text throws err
+			call Say.Fail: ('can\'t write ' path ': ' err.text);
+		;;
+	[end]
+
+	# every benchmark's C# in one program, built once, which is told which to run
+	[BuildCSharp]
+		str to: (Paths.Join: out_ 'cs');
+		if (Files.Exists: to)
+			bln gone: (Files.DeleteAll: to);
+		;;
+		call MakeFolder: to;
+		new Buffer start;
+		call start.Add: '// written by phi compare: runs the benchmark it\'s given the name of\n';
+		call start.Add: 'static class PhiCompareStart\n{\n    static int Main(string[] args)\n    {\n        switch (args.Length > 0 ? args[0] : "")\n        {\n';
+		while int b: 0; b < all.len; b++;
+			str name: all:b.name;
+			new Buffer text;
+			if not (Files.Read: (Source: name '.cs') text) continue;
+			str its: (CompareText.ClassOf: (text.Text) name);
+			if its.len is 0 or not (CompareText.HasMain: (text.Text))
+				errors++ ('error: ' name '.cs needs a public class with `public static void Main()` (with no parameters), which phi compare calls: the class named as the file is, or the first in the file');
+				return;
+			;;
+			call Write: (Paths.Join: to (name '.cs')) text;
+			call start.Add: ('            case "' name '": ' its '.Main(); return 0;\n');
+		;;
+		call start.Add: '        }\n        return 2;\n    }\n}\n';
+		call Write: (Paths.Join: to 'PhiCompareStart.cs') start;
+		str version: (FirstLine: dotnet);
+		int dot: (Strings.Find: version '.');
+		if dot > 0
+			version is (Strings.Part: version 0 dot);
+		;;
+		new Buffer project;
+		call project.Add: '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <OutputType>Exe</OutputType>\n';
+		call project.Add: ('    <TargetFramework>net' version '.0</TargetFramework>\n');
+		call project.Add: '    <AssemblyName>compare</AssemblyName>\n    <StartupObject>PhiCompareStart</StartupObject>\n';
+		call project.Add: '    <Nullable>disable</Nullable>\n    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>\n';
+		call project.Add: '    <ImplicitUsings>disable</ImplicitUsings>\n    <InvariantGlobalization>true</InvariantGlobalization>\n';
+		call project.Add: '    <GenerateDocumentationFile>false</GenerateDocumentationFile>\n  </PropertyGroup>\n</Project>\n';
+		call Write: (Paths.Join: to 'compare.csproj') project;
+		# (a folder of its own, so no Directory.Build.props or solution above it takes part)
+		new Buffer none;
+		call none.Add: '<Project />\n';
+		call Write: (Paths.Join: to 'Directory.Build.props') none;
+		call Write: (Paths.Join: to 'Directory.Build.targets') none;
+
+		new Command build_;
+		build_.program is dotnet;
+		build_.folder is to;
+		build_.arguments++ 'build' 'compare.csproj' '-c' 'Release' '-o' 'out' '--nologo' '-v' 'quiet';
+		bln built: (Tool: build_);
+		str program: (Paths.Full: (Paths.Join: (Paths.Join: to 'out') 'compare'));
+		if not built or not (Files.IsFile: program)
+			errors++ ('error: the C# benchmarks didn\'t build (dotnet build, in ' to '):\n' (Strings.TrimEnd: (build_.output.Text)));
+			return;
+		;;
+		c_sharp is program;
+	[end]
+
+	# ---------------------------------------------------------------- timing
+
+	[Short: str text; : str]
+		if text.len > 60 return ((Strings.Part: text 0 60) '...');
+	[end: text]
+
+	# a benchmark's programs, each run as often as was asked; false if one ended badly
+	[Time: int b; : bln]
+		str name: all:b.name;
+		str expected: '';
+		bln known: false;
+		str first: '';
+		while int c: 0; c < columns.len; c++;
+			if all:b.programs:c.len is 0 continue;
+			call Say.ToErrors: ('\rrunning ' name ', ' columns:c.name '...            ');
+			f64 best: 0.0;
+			str output: '';
+			while int i: 0; i < runs; i++;
+				new Command program;
+				program.program is all:b.programs:c;
+				program.folder is folder;
+				program.keep is true;
+				if columns:c.way is CompareWay.C_SHARP
+					program.arguments++ name;
+				;;
+				program.arguments++ arguments;
+				Stopwatch watch;
+				call watch.Restart;
+				if call program.Run throws err
+					call Say.ToErrors: ('\rerror: can\'t start ' program.program ': ' err.text '\n');
+					return false;
+				;;
+				call watch.Stop;
+				output is (Strings.Trim: (Strings.Replace: (program.output.Text) '\r' ''));
+				if program.code is not 0
+					str said: (Strings.Trim: (output '\n' (program.errors.Text)));
+					call Say.ToErrors: ('\rerror: ' name ' (' columns:c.name ') ended with code ' program.code ':\n' said '\n');
+					return false;
+				;;
+				f64 seconds: (watch.Seconds);
+				if i is 0 or seconds < best
+					best is seconds;
+				;;
+			;;
+			all:b.seconds:c is best;
+			if varies
+				# its own words about its last run, for the first way it's built
+				if not known and output.len > 0
+					str shown: (Strings.Replace: output '\n' '\n  ');
+					printed++ ('What ' name ' (' columns:c.name ') printed, the last time it ran:\n\n  ' shown '\n\n');
+				;;
+				known is true;
+				continue;
+			;;
+			if not known
+				known is true;                  # PHI's comes first
+				expected is output;
+			;;
+			if not (Strings.Same: output expected)
+				different++ (name ': ' columns:c.name ' printed \'' (Short: output) '\' where ' columns:0.name ' printed \'' (Short: expected) '\'');
+			;;
+		;;
+	[end: true]
+
+	# ---------------------------------------------------------------- the report
+
+	# whether anything was timed in a column
+	[Used: int c; : bln]
+		while int b: 0; b < all.len; b++;
+			if all:b.seconds:c >= 0.0 return true;
+		;;
+	[end: false]
+
+	[Heads: Buffer text; int from; int first; int width;]
+		call text.AddRepeated: ' ' first;
+		while int c: from; c < columns.len; c++;
+			if (Used: c)
+				call text.Add: (Strings.PadLeft: columns:c.name width);
+			;;
+		;;
+		call text.AddByte: '\n';
+	[end]
+
+	[Report: Buffer text;]
+		int first: 9;
+		int width: 7;
+		while int b: 0; b < all.len; b++;
+			if all:b.name.len > first
+				first is all:b.name.len;
+			;;
+		;;
+		int others: 0;
+		while int c: 0; c < columns.len; c++;
+			if not (Used: c) continue;
+			if c > 0
+				others++;
+			;;
+			if columns:c.name.len > width
+				width is columns:c.name.len;
+			;;
+		;;
+		first is first + 2;
+		width is width + 2;
+
+		call text.Add: ('Seconds, the best of ' runs ' runs of each program, from being started to having ended:\n\n');
+		call Heads: text 0 first width;
+		int worth: 0;
+		str left: '';
+		while int n: 0; n < all.len; n++;
+			call text.Add: (Strings.PadRight: all:n.name first);
+			while int k: 0; k < columns.len; k++;
+				if not (Used: k) continue;
+				str time_: '-';
+				if all:n.seconds:k >= 0.0
+					time_ is (CompareText.Fixed: all:n.seconds:k 3);
+				;;
+				call text.Add: (Strings.PadLeft: time_ width);
+			;;
+			call text.AddByte: '\n';
+			if all:n.seconds:0 >= CompareText.TOO_SHORT
+				worth++;
+				continue;
+			;;
+			if left.len > 0
+				left++ ', ';
+			;;
+			left++ all:n.name;
+		;;
+
+		# PHI against each of the others
+		if others > 0 and worth > 0
+			call text.Add: ('\n' columns:0.name '\'s time over each of the others\' (1.50: PHI took half as long again; 0.50: half as long):\n\n');
+			call Heads: text 1 first width;
+			f64 logs[];
+			int counts[];
+			while int z: 0; z < columns.len; z++;
+				logs++ 0.0;
+				counts++ 0;
+			;;
+			while int w: 0; w < all.len; w++;
+				f64 mine: all:w.seconds:0;
+				if mine < CompareText.TOO_SHORT continue;
+				call text.Add: (Strings.PadRight: all:w.name first);
+				while int o: 1; o < columns.len; o++;
+					if not (Used: o) continue;
+					str shown: '-';
+					if all:w.seconds:o > 0.0
+						f64 ratio: mine / all:w.seconds:o;
+						f64 more: (Float.Log: ratio);
+						logs:o is logs:o + more;
+						counts:o++;
+						shown is (CompareText.Fixed: ratio 2);
+					;;
+					call text.Add: (Strings.PadLeft: shown width);
+				;;
+				call text.AddByte: '\n';
+			;;
+			if worth > 1
+				call text.Add: (Strings.PadRight: 'together' first);
+				while int g: 1; g < columns.len; g++;
+					if not (Used: g) continue;
+					str mean: '-';
+					if counts:g > 0
+						f64 middle: (Float.Exp: logs:g / counts:g);
+						mean is (CompareText.Fixed: middle 2);
+					;;
+					call text.Add: (Strings.PadLeft: mean width);
+				;;
+				call text.Add: '\n\n(together: the geometric mean of the rows above it)\n';
+			;;
+			if left.len > 0
+				call text.Add: ('(' left ': under 10 ms in PHI, which is starting and not work, so not in this table)\n');
+			;;
+		;;
+		call text.AddByte: '\n';
+		while each note in notes
+			call text.Add: note;
+			call text.AddByte: '\n';
+		;;
+	[end]
+
+	# the report as a Markdown file: the same text, with when and where it was measured
+	[Markdown: Buffer report; Buffer page;]
+		new Date now;
+		call now.SetLocal: (OS.Now);
+		str here: '';
+		bln known: (Environment.Folder: here);
+		str day: (Strings.Part: (now.Text) 0 10);
+		call page.Add: '# PHI beside C and C#\n\nMeasured ';
+		call page.Add: day;
+		call page.Add: (' by `phi compare` on the benchmarks in `' (Paths.Relative: here (Paths.Full: folder)) '`, on ' (Machine) '.\n\n```\n');
+		call page.AddAll: report.bytes;
+		call page.Add: '```\n';
+	[end]
+
+	# this computer's system: macOS and its version, as the system's own file has it
+	[Machine: : str]
+		new Buffer about;
+		if (Files.Read: '/System/Library/CoreServices/SystemVersion.plist' about)
+			ptr<u8> text: (about.Text);
+			int at_: (Strings.Find: text '<key>ProductVersion</key>');
+			if at_ >= 0
+				int from: (Strings.Find: text '<string>' at_);
+				int to: (Strings.Find: text '</string>' at_);
+				if from >= 0 and to > from return ('macOS ' (Strings.Part: text (from + 8) (to - from - 8)));
+			;;
+		;;
+	[end: 'macOS']
+}

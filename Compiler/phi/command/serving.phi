@@ -1,0 +1,48 @@
+# phi serve: a folder's files over HTTP or HTTPS on this computer, until Enter is pressed.
+use command.say;
+use web.server;
+use user.console;
+use user.threads;
+
+phi.Serving:Library
+{
+	bln pressed: false;
+
+	# phi's exit code
+	[Run: str folder; bln secure; int port; : int]
+		new WebServer server;
+		if not (server.Start: folder secure port)
+			call Say.Fail: ('can\'t listen on port ' port ': another program may have it');
+		;;
+		str scheme: 'http';
+		if secure
+			scheme is 'https';
+		;;
+		log 'serving ' folder ' at ' scheme '://localhost:' server.port '/ (from QEMU: ' scheme '://10.0.2.2:' server.port '/); press Enter to stop\n';
+		int reader: (Threads.Start: addr WaitForEnter 0);
+		int quiet: 0;
+		while not pressed
+			if (server.Step)
+				quiet is 0;
+				continue;
+			;;
+			# (asked for something now and then: a look every few ms costs nothing to speak of)
+			quiet++;
+			if quiet < 200
+				call OS.Sleep: 1;
+			;;
+			else
+				call OS.Sleep: 10;
+			;;
+		;;
+		call server.Stop;
+	[end: 0]
+
+	[WaitForEnter: int n: 0;]
+		u8 one[1];
+		while (Console.Read: one 1) > 0
+			if one:0 is '\n' break;
+		;;
+		atomic pressed is true;
+	[end]
+}

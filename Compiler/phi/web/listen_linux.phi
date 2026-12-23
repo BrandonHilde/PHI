@@ -1,0 +1,27 @@
+# What phi's web server needs of Linux's sockets beside NetSystem: to listen at 127.0.0.1 alone, and to say it's done sending.
+use host.net;
+use host.net_linux;
+use host.linux32;
+use host.linux64;
+use web.calls_linux32;
+use web.calls_linux64;
+
+phi.WebListen:Linux
+{
+	# socket s listening on a port at 127.0.0.1, where only this computer's programs reach it; 0 lets the system choose the
+	# port. The port it is, or 0 if it can't.
+	[On: ptr<u8> s: 0; int port: 0; : int]
+		int yes: 1;
+		call sys.SetSockOpt: (s as int) 1 2 addr yes 4;             # SO_REUSEADDR: at once after another was on it
+		u8 place[16];
+		call HostNet.Address: addr place 0x7F000001 port;
+		if (sys.Bind: (s as int) addr place 16) is not 0 return 0;
+		if (sys.Listen: (s as int) 64) is not 0 return 0;
+		int length: 16;
+		if (sys.GetSockName: (s as int) addr place addr length) is not 0 return 0;
+	[end: (HostNet.PortOf: addr place) as int]
+
+	[DoneSending: ptr<u8> s: 0;]
+		call sys.Shutdown: (s as int) 1;
+	[end]
+}

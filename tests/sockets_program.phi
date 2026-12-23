@@ -7,7 +7,7 @@ use net.sockets;
 
 phi.SocketsProgram:Program
 {
-	u32 port: 40000 + (OS.CurrentTask) % 20000;
+	u32 port: 20000 + (OS.CurrentTask) % 12000;
 	u32 home: (Net.ParseIp: '127.0.0.1');
 	UdpDatagram d;
 	u8 big[16000];
@@ -53,13 +53,13 @@ phi.SocketsProgram:Program
 		log 'answered: ' d.length '\n';
 	;;
 	log 'close: ' (OS.UdpClose: a) ', again: ' (OS.UdpClose: a) ', a number that is no socket: ' (OS.UdpClose: 999) '\n';
-	log 'send on a closed socket: ' (Udp.SendTo: a home port + 1 'x' 1) '\n';
+	log 'send on a closed socket: ' (Udp.SendTo: a home (port + 1) 'x' 1) '\n';
 	call Udp.Close: b;
 
 	# TCP: a listener, a connection to it, and the one it accepts
 	int listener: (Tcp.Listen: port + 2);
 	log 'listening: ' (listener >= 0) ', accept with nobody there: ' (Tcp.Accept: listener) '\n';
-	int c: (Tcp.Connect: home port + 2);
+	int c: (Tcp.Connect: home (port + 2));
 	int s: -1;
 	int start: (OS.GetTicks);
 	while s < 0 and (OS.GetTicks) - start < 2000
@@ -69,7 +69,7 @@ phi.SocketsProgram:Program
 	log 'connected: ' (c >= 0) ', accepted: ' (s >= 0) ', state: ' (OS.TcpState: c) ', from home: ' ((Tcp.Address: s) is home) '\n';
 
 	log 'wrote: ' (Tcp.Write: c 'ping' 4) '\n';
-	int n: (Tcp.Read: s got got.len - 1);
+	int n: (Tcp.Read: s got (got.len - 1));
 	got:n is 0;
 	log 'read ' n ' [' addr got:0 ']\n';
 
@@ -80,7 +80,7 @@ phi.SocketsProgram:Program
 	log 'wrote back: ' (Tcp.Write: s big big.len) '\n';
 	u32 total: 0;
 	while total < big.len
-		int piece: (Tcp.Read: c addr got:total got.len - total);
+		int piece: (Tcp.Read: c addr got:total (got.len - total));
 		if piece <= 0 break;
 		total++ piece as u32;
 	;;
@@ -99,5 +99,5 @@ phi.SocketsProgram:Program
 	log 'a connection on a udp call: ' (OS.UdpReceive: s addr d) ', a udp socket on a tcp call: ' (Tcp.Send: b 'x' 1) '\n';
 
 	call Tcp.StopListening: listener;
-	log 'stopped: accept gives ' (Tcp.Accept: listener) ', connecting now gives ' (Tcp.Connect: home port + 2) '\n';
+	log 'stopped: accept gives ' (Tcp.Accept: listener) ', connecting now gives ' (Tcp.Connect: home (port + 2)) '\n';
 }

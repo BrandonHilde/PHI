@@ -1,0 +1,6 @@
+# The one call the web server makes that host.linux32 hasn't got.
+phi.WebCalls:Linux32
+{
+}
+
+sys.Shutdown: 373  int fd  int how;

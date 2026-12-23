@@ -217,14 +217,8 @@ phi.PhiItself:Program
 		call lines.Lines: (c.output.Text);
 		str got: '';
 		bln errors: false;
-		bln unsaid: false;
 		while each line in lines.parts
 			if line.len is 0 or (Strings.Ends: line ': no errors') continue;
-			# (what the phi written in PHI says until it makes x86 code: it has found nothing wrong)
-			if (Strings.Starts: line 'error: this phi, the one written in PHI, can\'t check all of a 64-bit')
-				unsaid is true;
-				continue;
-			;;
 			if (Strings.Contains: line ': error: ')
 				errors is true;
 			;;
@@ -237,7 +231,7 @@ phi.PhiItself:Program
 		if errors
 			code is 1;
 		;;
-		if c.code is not code and not unsaid
+		if c.code is not code
 			got++ ' (and it ended with ' c.code ')';
 		;;
 		str wanted: one.parts:(one.parts.len - 1).text;

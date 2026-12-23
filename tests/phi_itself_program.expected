@@ -1,7 +1,7 @@
-messages: 543 cases, 0 wrong
+messages: 547 cases, 0 wrong
 layout: 23 cases, 0 wrong
 conversations: 57 cases, 0 wrong
 fuzz code: 6 files, 8824935506c7ef45b0967fd20834285aaf1c6f449eb6ec8c12f7320463303dd4
 fuzz numbers: 6 files, 1459e87dd85601242d30e6bd542b464dfccdcbfd96dc9255c584caaa1b1ad618
 fuzz objects: 6 files, cc2d984f791ed297c811e2e8de577be61f571ef2f4328c697c6a8478fdd7f854
-fuzz parsers: 6 files, 85cb91cfe75bceec6504c3c462dbb0c00d88f330da03b145d53057854643d7a3
+fuzz parsers: 6 files, e4119f0611062f6751a3ff1970ac31491e473ad3257117fc51f53a2477c69df2
