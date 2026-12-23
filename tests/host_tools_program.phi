@@ -52,6 +52,15 @@ phi.HostTools:Program
 		call Show: 'both' both;
 		both.together is true;
 		call Show: 'together' both;
+		# once its output has ended there's no pipe left to wait for
+		if call both.Start throws err
+			log 'both: ' err.text '\n';
+			return;
+		;;
+		while (both.Read: 5000)
+		;;
+		log 'open: ' (both.Open) '\n';
+		call both.Finish;
 
 		new Command big;
 		big.program is own;

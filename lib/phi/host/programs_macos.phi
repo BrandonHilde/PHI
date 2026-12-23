@@ -80,9 +80,16 @@ phi.HostPrograms:MacOS
 			call CloseEnd: ends:4;
 			return false;
 		;;
-		p.input is ends:1 as ptr<u8>;
-		p.output is ends:2 as ptr<u8>;
-		p.errors is ends:4 as ptr<u8>;
+		# (only the pipes there are: -1 as a pointer isn't NONE, it has only its low 32 bits)
+		if ends:1 >= 0
+			p.input is ends:1 as ptr<u8>;
+		;;
+		if ends:2 >= 0
+			p.output is ends:2 as ptr<u8>;
+		;;
+		if ends:4 >= 0
+			p.errors is ends:4 as ptr<u8>;
+		;;
 		p.process is child as ptr<u8>;
 		p.number is child;
 	[end: true]

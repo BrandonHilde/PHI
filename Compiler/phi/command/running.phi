@@ -1,0 +1,63 @@
+# Running a program that was built, for a test (Compiler/Phi.Cli/HostRunner.cs). For now it's this computer's own: a
+# macOS program on a Mac.
+use data.buffer;
+use user.programs;
+use user.strings;
+
+struct.RanProgram
+{
+	Buffer output;                  # what it wrote, its errors among the rest in their order
+	int code;
+	bln timed_out;                  # it was stopped when its time ran out
+
+	# start to finish, with nothing to read, for at most limit ms
+	[Run: ptr<u8> path: ''; int limit: 0;]
+		new Command program;
+		program.program is path;
+		program.keep is true;
+		program.together is true;
+		program.quiet is true;
+		program.limit is limit;
+		if call program.Run throws err
+			call output.Add: ('can\'t start ' path ': ' err.text);
+			code is -1;
+			return;
+		;;
+		call output.AddAll: program.output.bytes;
+		code is program.code;
+		timed_out is program.timed_out;
+	[end]
+}
+
+phi.Running:Library
+{
+	# how a run's result starts when the test calls a C library that isn't on this computer: it's set aside, not failed
+	str NO_LIBRARY: 'no library: ';
+
+	# The C library a program couldn't be built or started without, when that's why it didn't run: what a Mac's linker says
+	# of one it can't find, and what each system's loader says when the program starts. '' when it's anything else.
+	[MissingLibrary: ptr<u8> text: ''; : str]
+		str found: (After: text 'library not found for -l' '');
+		if found.len > 0 return found;
+		found is (After: text 'library \'' '\' not found');
+		if found.len > 0 return found;
+		found is (After: text 'Library not loaded: ' '');
+		if found.len > 0 return found;
+	[end: (After: text 'error while loading shared libraries: ' ': cannot open shared object')]
+
+	# the word after a text, or what's between it and another on its line
+	[After: ptr<u8> text: ''; ptr<u8> before: ''; ptr<u8> stop: ''; : str]
+		int from: (Strings.Find: text before);
+		while from >= 0
+			from is from + (Strings.Length: before);
+			int to: from;
+			while text:to is not 0 and text:to is not '\n'
+				if stop:0 is 0 and (Strings.IsBlank: text:to) break;
+				if stop:0 is not 0 and (Strings.Starts: (text + to) stop) return (Strings.Part: text from (to - from));
+				to++;
+			;;
+			if stop:0 is 0 and to > from return (Strings.Part: text from (to - from));
+			from is (Strings.Find: text before to);
+		;;
+	[end: '']
+}

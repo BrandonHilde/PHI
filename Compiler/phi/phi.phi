@@ -11,6 +11,7 @@ use command.checking;
 use command.formatting;
 use command.options;
 use command.say;
+use command.testing;
 use command.tools;
 use command.usage;
 use command.vendoring;
@@ -84,7 +85,11 @@ phi.Phi:Program
 		if (Strings.Same: command 'vendor')
 			exit (Vendoring.Show);
 		;;
-		str others: 'test' 'compare' 'profile' 'load' 'lsp' 'fuzz' 'serve';
+		if (Strings.Same: command 'test')
+			call Test;
+			return;
+		;;
+		str others: 'compare' 'profile' 'load' 'lsp' 'fuzz' 'serve';
 		while each other in others
 			if (Strings.Same: command other)
 				call Say.Fail: ('phi ' command ' isn\'t in this phi yet: it\'s the one written in PHI, which builds and runs macOS programs so far');
@@ -166,6 +171,99 @@ phi.Phi:Program
 		log file ': no errors\n';
 	[end]
 
+	# phi test
+	[Test]
+		new Tests tests;
+		bln filtered: (options.Value: '-f' tests.options.filter);
+		tests.options.timeout is 10000;
+		str given: '';
+		if (options.Value: '--timeout' given)
+			tests.options.timeout is (Milliseconds: given);
+			if tests.options.timeout <= 0
+				call Usage.Refuse: '--timeout takes how many seconds each test has, such as 20';
+			;;
+		;;
+		str input: '';
+		bln scripted: (options.Value: '--input' input);
+		str contains: '';
+		if (options.Value: '--contains' contains)
+			if not (Files.IsFile: contains)
+				call Usage.Refuse: ('file not found: ' contains);
+			;;
+			tests.options.contains is (Paths.Full: contains);
+		;;
+		tests.options.keeps is (options.Flag: '--keep-output');
+		tests.options.again is not (options.Flag: '--no-retry');
+		tests.options.apart is (options.Flag: '--apart');
+		tests.options.debugs is (options.Flag: '--debug-builds');
+		bln saves: (options.Flag: '--save-bench');
+		bln bench: (options.Flag: '--bench') or saves;
+		Host host: Host.PHI_OS;
+		bln chosen: (options.Target: addr host);
+		if host is not Host.MACOS or bench or scripted
+			call Say.Fail: 'this phi, the one written in PHI, runs macOS tests so far (phi test --target macos)';
+		;;
+		bln everywhere: options.rest.len is 0;
+		if everywhere
+			tests.options.target is (TestsFolder);
+			tests.options.samples is true;
+		;;
+		else
+			tests.options.target is options.rest:0;
+		;;
+		if not (Files.Exists: tests.options.target)
+			call Usage.Refuse: ('no file or folder ' tests.options.target ' (to run one test by name: phi test -f ' (Paths.Stem: tests.options.target) ')');
+		;;
+		int code: (tests.Run);
+		if code is not 0
+			exit code;
+		;;
+	[end]
+
+	# seconds, with or without a fraction, as ms; -1 when it isn't that
+	[Milliseconds: ptr<u8> text: ''; : int]
+		i64 value: 0;
+		int places: -1;
+		int i: 0;
+		while text:i is not 0
+			if text:i is '.' and places < 0
+				places is 0;
+			;;
+			elif text:i < '0' or text:i > '9' or value > 1000000000
+				return -1;
+			;;
+			elif places < 3
+				value is value * 10 + (text:i - '0');
+				if places >= 0
+					places++;
+				;;
+			;;
+			i++;
+		;;
+		if i is 0 return -1;
+		if places < 0
+			places is 0;
+		;;
+		while places < 3
+			value is value * 10;
+			places++;
+		;;
+		if value > 100000000 return -1;
+	[end: value as int]
+
+	# the folder tests of this folder, or of the nearest above it that has one
+	[TestsFolder: : str]
+		str here: '';
+		if not (Environment.Folder: here) return 'tests';
+		while true
+			str tests: (Paths.Join: here 'tests');
+			if (Files.IsFolder: tests) return tests;
+			str upper: (Paths.Folder: here);
+			if upper.len is 0 or upper.len >= here.len return 'tests';
+			here is upper;
+		;;
+	[end: 'tests']
+
 	# phi build and phi run
 	[Build: bln runs: false;]
 		str out_: '';
@@ -199,6 +297,7 @@ phi.Phi:Program
 				call Usage.Refuse: ('file not found: ' added_file);
 			;;
 		;;
+		bln dry: (options.Flag: '--dry');       # (and what stops a build is found, with nothing built)
 		ptr<u8> command: 'build';
 		if runs
 			command is 'run';
@@ -238,11 +337,12 @@ phi.Phi:Program
 			out_ is (Paths.Join: (Paths.Join: (Building.Home: file) 'build') (Paths.Stem: file));
 		;;
 		new Built built;
-		call Building.Mac: file out_ (added.Text) debugs app built;
+		call Building.Mac: file out_ (added.Text) debugs app dry built;
 		call built.Show;
 		if not (built.Good)
 			exit 1;
 		;;
+		if dry return;
 		if not runs
 			if built.app.len > 0
 				log 'built the Mac app ' (Building.Short: built.app) ' (open it, or double-click it in the Finder)\n';

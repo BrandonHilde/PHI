@@ -1,0 +1,496 @@
+# Tests run together (Compiler/Phi.Cli/TestRunner.Together.cs): the tests of a folder that can share a program are built
+# as one for each system. What a test prints is found between two lines the suite prints around it ("=== suite begin
+# NAME", "=== suite end NAME"), and compared with its NAME.expected as when it runs alone. Nothing is taken on trust from
+# running together: a test passes that way, or it runs alone afterwards.
+#
+# How a test becomes one of many without a line of it moving: each is copied under its own file name, and the suite uses
+# the copies in turn, with a file between each two that prints the two lines. In a copy, a Kernel or Program class is a
+# Library; the `exit 0;` that ends a program's code is blanked; and a struct, enum or class whose name another test of the
+# suite has too gets the test's number after it, wherever that file names it.
+use command.checking;
+use command.running;
+use command.say;
+use command.testfile;
+use command.testing;
+use command.tools;
+use source;
+use syntax.lexer;
+use syntax.nodes;
+use syntax.parser;
+use syntax.token;
+use syntax.tree;
+use words;
+use data.buffer;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+# what changes in a test's copy: a base that becomes Library, or an exit that becomes spaces
+struct.TestEdit
+{
+	int start;
+	int stop;
+	bln blank;
+}
+
+# A test as one of a suite's: its text, what it declares, and what changes in its copy.
+struct.JoinedTest
+{
+	ref TestRun run;
+	ref SourceFile source;
+	Word declares[];
+	Word type_names[];              # the names its structs and methods that take types give those types (Item)
+	TestEdit edits[];
+	bln catches;
+	bln has_volatile;
+}
+
+struct.JoinedGroup
+{
+	new str key;
+	ref JoinedTest tests[];
+}
+
+struct.Joining
+{
+	new str folder;                 # the one whose names are in beside
+	Listing beside;
+	int programs;                   # how many suites were built
+	int passed;
+	int limit;
+
+	# runs together those that can be, and marks the ones that passed: how many did
+	[Together: ref TestRun runs[]; int timeout: 0; : int]
+		limit is timeout;
+		ref JoinedGroup groups[];
+		while each r in runs
+			if r.sample continue;
+			ref JoinedTest test: new JoinedTest;
+			if not (AsOneOfMany: r test) continue;
+			# (a program that catches errors, or has a volatile, is built another way all through: tests that don't are kept
+			# among themselves, so each is built as it is alone)
+			str key: r.mode;
+			if test.catches
+				key++ ' catching';
+			;;
+			if test.has_volatile
+				key++ ' volatile';
+			;;
+			int g: 0;
+			while g < groups.len
+				if (Strings.Same: groups:g.key key) break;
+				g++;
+			;;
+			if g is groups.len
+				ref JoinedGroup made: new JoinedGroup;
+				made.key is key;
+				groups++ made;
+				while g > 0
+					if not (Before: key groups:(g - 1).key) break;
+					groups:g is groups:(g - 1);
+					g--;
+				;;
+				groups:g is made;
+			;;
+			groups:g.tests++ test;
+		;;
+
+		int joined: 0;
+		while each group in groups
+			int from: 0;
+			while from < group.tests.len
+				int count: group.tests.len - from;
+				if count > Together.AT_MOST
+					count is Together.AT_MOST;
+				;;
+				if count >= 2
+					joined is joined + count;
+					call Suite: group from count;
+				;;
+				from is from + count;
+			;;
+		;;
+		if joined > 0
+			log 'together: ' passed ' of ' runs.len ' runs passed as ' programs ' programs and kernels';
+			if joined > passed
+				log '; ' (joined - passed) ' that didn\'t run alone below, with the ' (runs.len - joined) ' that always do\n';
+			;;
+			else
+				log '; the other ' (runs.len - joined) ' run alone below\n';
+			;;
+		;;
+	[end: passed]
+
+	# by their bytes
+	[Before: ptr<u8> a: ''; ptr<u8> b: ''; : bln]
+		int i: 0;
+		while a:i is not 0 and a:i is b:i
+			i++;
+		;;
+	[end: a:i < b:i]
+
+	# ---------------------------------------------------------------- which can be
+
+	# The test read as one of many, or false when it's to be run alone: one with files beside it (input, a disk, lines it
+	# must have in it, a library to build), one that says how it must be run, one that isn't only its own code (it uses a
+	# file beside it, assembly, a system call, a C library), and one that touches what the others would see or that ends
+	# the program.
+	[AsOneOfMany: ref TestRun r; ref JoinedTest made; : bln]
+		if not (PlainName: r.name) or (Words.IsReserved: (Words.Of: r.name)) return false;      # (it's used by its name)
+		if (Strings.Starts: r.name 'bench_') or (Strings.Starts: r.name 'phi_') return false;
+		if not (Alone: r) return false;
+		new Buffer expected;
+		if not (Files.Read: (r.Beside: '.expected') expected) return false;
+		if (Printed.Find: expected 'PHI: ') >= 0 return false;
+
+		ref SourceFile source: new SourceFile;
+		if not (source.Load: r.file) return false;
+		if (TestFile.StaysAlone: source.text) return false;
+		ref DiagnosticBag said: new DiagnosticBag;
+		ref ProgramNode node;
+		if call Read_: source said node throws err return false;
+		if (said.HasErrors) return false;
+		if node.raw_blocks.len > 0 or node.sys_calls.len > 0 or node.libraries.len > 0 or node.outside_functions.len > 0 return false;
+		# (a file beside it that it uses is part of it, and may be part of another test too)
+		while each u in node.uses
+			str used: (Paths.Join: r.folder (Strings.Replace: (Words.Text: u.path) '.' '/'));
+			if (Files.IsFile: (used '.phi')) or (Files.IsFile: (used '.philib')) return false;
+		;;
+
+		made.run is r;
+		made.source is source;
+		int programs_: 0;
+		int kernels: 0;
+		ref ClassDecl main;
+		while each c in node.classes
+			if c.for_struct exists continue;
+			if c.base is Word.PROGRAM
+				programs_++;
+				main is c;
+			;;
+			elif c.base is Word.KERNEL
+				kernels++;
+			;;
+			elif c.base is not Word.LIBRARY
+				return false;
+			;;
+		;;
+		if programs_ + kernels > 1 or kernels > 0 return false;
+
+		# the exit that ends a program's own code is the one exit a test of many may have
+		ref Stmt last;
+		if main exists
+			if main.body.list.len > 0
+				last is main.body.list:(main.body.list.len - 1);
+			;;
+		;;
+		new Nodes all;
+		call all.Program: node;
+		while (all.Next)
+			if all.expression exists
+				if all.expression is ThrowsExpr caught
+					made.catches is true;
+				;;
+				continue;
+			;;
+			if all.statement is ThrowStmt thrown
+				made.catches is true;
+			;;
+			if all.statement is ExitStmt left
+				if all.statement is not last or not (IsZero: left) return false;
+				TestEdit blank;
+				blank.start is left.head.start;
+				blank.stop is left.head.stop;
+				int finish: blank.stop;
+				while source.text:finish is ' ' or source.text:finish is '\t'
+					finish++;
+				;;
+				if source.text:finish is ';'        # (its ; with it, if that isn't in its place)
+					finish++;
+				;;
+				if finish > blank.stop
+					blank.stop is finish;
+				;;
+				blank.blank is true;
+				made.edits++ blank;
+			;;
+		;;
+		while each c in node.classes
+			if c.for_struct exists continue;
+			call Declare: made c.name;
+			if c.base is Word.LIBRARY continue;
+			TestEdit base;
+			base.start is c.base_start;
+			base.stop is c.base_stop;
+			made.edits++ base;
+		;;
+		while each s in node.structs
+			call Declare: made s.name;
+		;;
+		while each t in node.templates
+			call Declare: made t.name;
+			while each p in t.parameters
+				made.type_names++ p.name;
+			;;
+		;;
+		while each t in node.method_templates
+			while each p in t.parameters
+				made.type_names++ p.name;
+			;;
+		;;
+		while each a in node.struct_aliases
+			call Declare: made a.name;
+		;;
+		while each e in node.enums
+			call Declare: made e.name;
+		;;
+		made.has_volatile is (TestFile.HasWord: source.text 'volatile');
+	[end: true]
+
+	[Read_: ref SourceFile source; ref DiagnosticBag said; ref ProgramNode node; : bln]
+		ref ProgramNode read: new ProgramNode;
+		node is read;
+		node.file is source;
+		new Parser parser;
+		call parser.Read: source said node;
+	[end: true throws false]
+
+	[Declare: ref JoinedTest made; Word name;]
+		while each one in made.declares
+			if one is name return;
+		;;
+		made.declares++ name;
+	[end]
+
+	[IsZero: ExitStmt left; : bln]
+		if left.code is empty return false;
+		if left.code is NumberExpr n return n.value is 0;
+	[end: false]
+
+	# small letters, digits and _, and no digit first
+	[PlainName: ptr<u8> name: ''; : bln]
+		if name:0 is 0 or (name:0 >= '0' and name:0 <= '9') return false;
+		while int i: 0; name:i is not 0; i++;
+			u8 c: name:i;
+			if not ((c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c is '_') return false;
+		;;
+	[end: true]
+
+	# whether there's nothing beside it but what it must print (and what it did print, kept from a run)
+	[Alone: ref TestRun r; : bln]
+		if not (Strings.Same: folder r.folder)
+			folder is r.folder;
+			if call beside.Read: folder throws err return false;
+		;;
+		while each other in beside.names
+			if not (Strings.Starts: other r.name) continue;
+			ptr<u8> rest: other;
+			rest is rest + r.name.len;
+			if rest:0 is 0 return false;
+			if rest:0 is not '.' or (Strings.Same: rest '.phi') continue;
+			if (Strings.Ends: rest '.expected') or (Strings.Ends: rest '.actual') continue;
+			return false;
+		;;
+	[end: true]
+
+	# ---------------------------------------------------------------- a suite of them
+
+	# whether PHI_TEST_WHY asks why a test runs alone, and why it isn't one of a system's
+	[Why: ptr<u8> said: '';]
+		if (Together.Tells)
+			call Say.ToErrors: ('why apart ' said '\n');
+		;;
+	[end]
+
+	# Some of a group's tests built as one and run; those that printed what they must have passed. A suite that doesn't
+	# build is tried as two halves (one test's trouble with the others is then that half's), and what comes after a test
+	# that stopped the suite is run as a suite again.
+	[Suite: ref JoinedGroup group; int from: 0; int count: 0;]
+		if count < 2 return;
+		programs++;
+		ref JoinedTest first: group.tests:from;
+		str way: first.run.mode;
+		str place: (Paths.Join: (Paths.Join: (Paths.Join: first.run.folder 'build') 'together') (way '.' first.run.name));
+		if (Files.Exists: place)
+			if call Files.DeleteAll: place throws err
+				call Say.Fail: ('can\'t delete ' place ': ' err.text);
+			;;
+		;;
+		call Say.MakeFolder: place;
+		call WriteSuite: group from count place;
+
+		str suite: (Paths.Join: place 'phi_suite.phi');
+		str built: (Paths.Join: place 'build');
+		new Command phi_;
+		phi_.arguments++ 'build' suite '--target' (Hosts.FlagName: first.run.host) '-o' built;
+		call Testing.Ask: phi_;
+		str problem: '';
+		if call phi_.Run throws err
+			problem is err.text;
+		;;
+		elif phi_.code is not 0
+			problem is (Testing.Mistakes: phi_);
+		;;
+		if problem.len > 0
+			# (what one test can't share with the others: found by halves, down to the test)
+			new Pieces said;
+			call said.Lines: problem;
+			call Why: ('(' way ', ' count ' from ' first.run.name '): ' said.parts:0);
+			int half: count / 2;
+			call Suite: group from half;
+			call Suite: group (from + half) (count - half);
+			return;
+		;;
+
+		# (each test's own time, were they all to need it, would be hours: a few seconds each is plenty for what passes)
+		int most: limit;
+		if most < 20000
+			most is 20000;
+		;;
+		new RanProgram ran;
+		call ran.Run: (Paths.Join: built 'phi_suite') (most + 2000 * count);
+		call Testing.Write: (Paths.Join: place 'printed.txt') ran.output;     # (to look at when a test of it didn't pass)
+
+		int again: count;               # where a suite of what's left starts, when this one stopped early
+		while int i: 0; i < count; i++;
+			ref JoinedTest test: group.tests:(from + i);
+			str name: test.run.name;
+			str begin: ('=== suite begin ' name '\n');
+			int start: (Printed.Find: ran.output begin);
+			if start < 0
+				call Why: ('(' way '): the suite from ' first.run.name ' stopped before ' name);
+				again is i;
+				break;
+			;;
+			start is start + begin.len;
+			# (a test that printed nothing has its end where its begin ended)
+			int stop: (Printed.Find: ran.output ('\n=== suite end ' name '\n') (start - 1));
+			if stop < 0
+				# (it stopped the suite: it runs alone, and what's after it together again)
+				call Why: ('(' way '): ' name ' stopped the suite from ' first.run.name ' (' place '/printed.txt)');
+				again is i + 1;
+				break;
+			;;
+			new Buffer raw;
+			if not (Files.Read: (Testing.ExpectedFile: test.run) raw) continue;
+			new Buffer expected;
+			call Printed.Normal: (raw.Text) raw.bytes.len expected;
+			new Buffer actual;
+			if stop > start
+				call Printed.Normal: (addr ran.output.bytes:start) (stop - start) actual;
+			;;
+			if (Printed.Same: actual expected)
+				test.run.together is true;
+				passed++;
+			;;
+			else
+				call Why: ('(' way '): ' name ' printed something else in the suite from ' first.run.name ' (' place '/printed.txt)');
+			;;
+		;;
+		# (it stopped before its first test began, so it would again, as a program that can't start does: they all run alone)
+		if again is 0 return;
+		if again < count - 1
+			call Suite: group (from + again) (count - again);
+		;;
+	[end]
+
+	# the copies, what goes between them, and the program that uses them in turn
+	[WriteSuite: ref JoinedGroup group; int from: 0; int count: 0; ptr<u8> place: '';]
+		# a name two tests declare is each one's own, with the test's number after it (and so is one that's another test's
+		# name for a type it takes: a struct Item beside a Stack<Item>)
+		new ByWord declared;
+		new ByWord types;
+		while int i: 0; i < count; i++;
+			ref JoinedTest test: group.tests:(from + i);
+			while each name in test.declares
+				call declared.Set: name ((declared.Get: name) + 1);
+			;;
+			while each name in test.type_names
+				call types.Set: name 1;
+			;;
+		;;
+		new Buffer uses;
+		str before: '';
+		while int i: 0; i < count; i++;
+			ref JoinedTest test: group.tests:(from + i);
+			str name: test.run.name;
+			new ByWord renamed;
+			while each one in test.declares
+				if (declared.Get: one) > 1 or (types.Get: one) is not 0 or (Strings.Starts: (Words.Text: one) 'Phi')
+					call renamed.Set: one 1;
+				;;
+			;;
+			new Buffer copy;
+			call Copy: test renamed i copy;
+			call Testing.Write: (Paths.Join: place (name '.phi')) copy;
+			new Buffer mark;
+			call mark.Add: ('phi.PhiMark' i ':Library\n{\n\tlog \'' before '=== suite begin ' name '\\n\';\n}\n');
+			call Testing.Write: (Paths.Join: place ('phi_mark_' i '.phi')) mark;
+			call uses.Add: ('use phi_mark_' i ';\nuse ' name ';\n');
+			before is ('\\n=== suite end ' name '\\n');
+		;;
+		call uses.Add: ('\nphi.PhiSuite:Program\n{\n\tlog \'' before '=== suite done\\n\';\n\texit 0;\n}\n');
+		call Testing.Write: (Paths.Join: place 'phi_suite.phi') uses;
+	[end]
+
+	# a test's text with its edits, and each name that's another's too renamed wherever the file has it
+	[Copy: ref JoinedTest test; ByWord renamed; int number: 0; Buffer to;]
+		ptr<u8> text: test.source.text;
+		int done: 0;
+		int edit: 0;
+		call InOrder: test;
+		while each t in test.source.tokens
+			while edit < test.edits.len
+				if test.edits:edit.start > t.start break;
+				int start: test.edits:edit.start;
+				int stop: test.edits:edit.stop;
+				if start >= done
+					call to.AddBytes: (text + done) (start - done);
+					if test.edits:edit.blank
+						call to.AddRepeated: ' ' (stop - start);
+					;;
+					else
+						call to.Add: 'Library';
+					;;
+					done is stop;
+				;;
+				edit++;
+			;;
+			if t.kind is not TokenKind.IDENTIFIER or t.start < done continue;
+			if (renamed.Get: t.word) is 0 continue;
+			call to.AddBytes: (text + done) (t.stop - done);
+			call to.Add: '_t';
+			call to.AddNumber: number;
+			done is t.stop;
+		;;
+		call to.AddBytes: (text + done) (test.source.size - done);
+	[end]
+
+	[InOrder: ref JoinedTest test;]
+		while int i: 1; i < test.edits.len; i++;
+			TestEdit one: test.edits:i;
+			int k: i;
+			while k > 0
+				if test.edits:(k - 1).start <= one.start break;
+				test.edits:k is test.edits:(k - 1);
+				k--;
+			;;
+			test.edits:k is one;
+		;;
+	[end]
+}
+
+phi.Together:Library
+{
+	const int AT_MOST: 40;          # how many tests one program holds
+	const int AT_ONCE: 4;           # how many are built at a time
+	str IN_QEMU: '.input' '.web' '.sound' '.machines' '.errors' '.cdb';     # what only a test in QEMU has beside it (or in a debugger)
+
+	# whether PHI_TEST_WHY=1 asks for what was decided, on standard error
+	[Tells: : bln]
+		ptr<u8> asked: (Environment.Find: 'PHI_TEST_WHY');
+		if asked is 0 return false;
+	[end: (Strings.Same: asked '1')]
+}

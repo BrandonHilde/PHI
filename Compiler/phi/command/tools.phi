@@ -20,12 +20,14 @@ enum.Assembler
 phi.Tools:Library
 {
 	Assembler assembler: Assembler.USUAL;
+	str chosen: '';                 # its name as --assembler gave it, for the phis this one starts
 	str output: '';                 # what the last one run wrote, both its outputs, trimmed
 	str why: '';                    # why one couldn't be found or started
 
 	# --assembler's value, or PHI_ASSEMBLER's
 	[Choose: ptr<u8> name: ''; ptr<u8> from: '';]
 		str lower: (Strings.Lower: (Strings.Trim: name));
+		chosen is lower;
 		if (Strings.Same: lower 'nasm')
 			assembler is Assembler.NASM;
 		;;

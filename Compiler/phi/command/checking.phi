@@ -463,7 +463,7 @@ struct.Checker
 		if call here.Read: folder throws err return '';
 		while each other in here.names
 			if not (Strings.Ends: (Strings.Lower: other) '.machines') continue;
-			if (Checking.Lists: (Paths.Join: folder other) folder whole) return one;
+			if (Checking.Lists: (Paths.Join: folder other) whole) return one;
 		;;
 	[end: '']
 
@@ -615,10 +615,20 @@ phi.Checking:Library
 	[end: false]
 
 	# whether a NAME.machines lists a file
-	[Lists: ptr<u8> manifest: ''; ptr<u8> folder: ''; ptr<u8> whole: ''; : bln]
-		new Buffer text;
-		if not (Files.Read: manifest text) return false;
+	[Lists: ptr<u8> manifest: ''; ptr<u8> whole: ''; : bln]
+		new FileNames all;
+		call Machines: manifest all;
 		str wanted: (Strings.Lower: whole);
+		while each file in all.list
+			if (Strings.Same: (Strings.Lower: file) wanted) return true;
+		;;
+	[end: false]
+
+	# the files a NAME.machines lists: each a machine's, and how many of it
+	[Machines: ptr<u8> manifest: ''; FileNames files;]
+		new Buffer text;
+		if not (Files.Read: manifest text) return;
+		str folder: (Paths.Folder: (Paths.Full: manifest));
 		new Pieces lines;
 		call lines.Lines: (text.Text);
 		while each raw in lines.parts
@@ -627,10 +637,9 @@ phi.Checking:Library
 			if (Strings.Starts: line 'mtu ') or (Strings.Same: line 'dhcp') continue;
 			new Pieces words;
 			call words.Words: line;
-			str file: (Paths.Full: (Paths.Join: folder words.parts:0));
-			if (Strings.Same: (Strings.Lower: file) wanted) return true;
+			files.list++ (Paths.Full: (Paths.Join: folder words.parts:0));
 		;;
-	[end: false]
+	[end]
 
 	# Whether a folder above a module's is its project, and not only somewhere it happens to be (a .phi file left in the
 	# temporary folder says nothing): it has a kernel's rootfs, or a file right there uses something in the module's folder.

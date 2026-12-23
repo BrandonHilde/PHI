@@ -1,0 +1,849 @@
+# phi test (Compiler/Phi.Cli/TestRunner.cs): each test is NAME.phi with what it must print in NAME.expected, or lines
+# that must be in it in NAME.contains. It's built and run as a program of each system it can be one of; where what it
+# printed differs, that's in NAME.SYSTEM.actual. For now that's macOS: a kernel, and the other systems' programs, need x86
+# code, which this phi doesn't make yet.
+#
+# The C# compiles in its own process, one test after another. Here phi starts itself for each (phi build), a few at a
+# time: what a compile used is given back when it ends, and one that stops badly is that test's failure. The tests
+# themselves run one at a time, with nothing else going on, as some measure time.
+use command.checking;
+use command.running;
+use command.say;
+use command.testfile;
+use command.together;
+use command.tools;
+use command.usage;
+use program;
+use crypto.random;
+use data.buffer;
+use user.console;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+# one test on one system
+struct.TestRun
+{
+	new str file;                   # its full path,
+	new str folder;                 # the folder it's in,
+	new str name;                   # and its name there, without .phi
+	new str shown;                  # how it's reported: its name, or a sample's with its folder (mmo/server)
+	bln sample;
+	new str mode;                   # which way it runs, when there's more than one: the system's name
+	Host host;
+	bln wrapped;                    # it's only :Library classes, and gets an empty program to be in
+
+	bln built;                      # whether it built (or, checked, whether it would)
+	new str why;                    # and what was said when it didn't
+	bln together;                   # it passed as one of many
+	int took;                       # by itself, in ms
+
+	# its name, with .MODE when there's one: what its .actual and its build folder are called
+	[Variant: : str]
+		if mode.len is 0 return name;
+	[end: (name '.' mode)]
+
+	# a file beside it, by what follows its name
+	[Beside: ptr<u8> ending: ''; : str]
+	[end: (Paths.Join: folder (name ending))]
+
+	[Actual: : str]
+	[end: (Paths.Join: folder ((Variant) '.actual'))]
+
+	[BuildFolder: : str]
+	[end: (Paths.Join: (Paths.Join: folder 'build') (Variant))]
+
+	# what was built, once it is
+	[Executable: : str]
+	[end: (Paths.Join: (BuildFolder) name)]
+}
+
+struct.TestOptions
+{
+	new str target;                 # a folder of tests, or one
+	new str filter;                 # only those with this in their names
+	int timeout;                    # in ms, for each
+	new str contains;               # lines the output must have, in place of each test's own
+	bln keeps;                      # NAME.actual is written when it passes too
+	bln again;                      # one that fails runs once more
+	bln apart;                      # none run together
+	bln debugs;                     # programs are built as --debug makes them
+	bln samples;                    # the samples that are tests run too
+}
+
+# a compiled library a test wanted, and what stopped its build ('' when nothing did)
+struct.TestLibrary
+{
+	new str key;
+	new str why;
+}
+
+# one phi started to build or check a test
+struct.TestWork
+{
+	Command command;
+	ref TestRun run;
+	bln busy;
+}
+
+struct.Tests
+{
+	TestOptions options;
+	ref TestRun runs[];
+	int found;                      # how many tests there are, whatever they run on
+	str libraries[];                # each compiled library built for a test, as SOURCE|FOLDER,
+	str library_problems[];         # and what stopped it
+	new str wrapper;                # the file with a library test's empty program, once it's written
+	new str samples_folder;         # where the samples that are tests are, when they run too
+
+	# all of it: phi's exit code
+	[Run: : int]
+		if not (Environment.Program: Testing.own)
+			call Say.Fail: 'can\'t tell where this phi is, to start it for each test';
+		;;
+		int begun: (OS.GetTicks);
+		new FileNames tests;
+		call Find: tests;
+		if tests.list.len is 0
+			log 'No tests found in ' options.target '\n';
+			return 1;
+		;;
+		found is tests.list.len;
+		call AllRuns: tests;
+		int finding: (OS.GetTicks) - begun;
+
+		int with: 0;
+		str last: '';
+		while each r in runs
+			if not (Strings.Same: last r.file)
+				with++;
+			;;
+			last is r.file;
+		;;
+		int left: found - with;
+		log runs.len ' of ' found ' tests run as ' (Hosts.Name: Host.MACOS) ' programs';
+		if left > 0
+			str are: 'aren\'t';
+			if left is 1
+				are is 'isn\'t';
+			;;
+			log ' (' left ' ' are ' a program for it: PHI OS\'s own, or of a library that names no file there)';
+		;;
+		log '\n';
+		if runs.len is 0
+			call Finished;
+			return 1;
+		;;
+
+		# the tests that can share a program run as one first: what passes there has passed, and everything else runs alone
+		bln own_way: options.contains.len > 0 or options.keeps or options.debugs;
+		int joined: 0;
+		if not options.apart and not own_way and runs.len >= 8
+			new Joining joining;
+			joined is (joining.Together: runs options.timeout);
+		;;
+		int joining_took: (OS.GetTicks) - begun - finding;
+
+		int ready: (OS.GetTicks);
+		call BuildAlone;
+		int building: (OS.GetTicks) - ready;
+
+		int passed: 0;
+		str second[];
+		str aside[];
+		while each r in runs
+			str name: r.shown;
+			if r.mode.len > 0
+				name is (name ' (' r.mode ')');
+			;;
+			if r.together
+				passed++;
+				call Result: Colour.GREEN 'PASS ' name;
+				continue;
+			;;
+			int started: (OS.GetTicks);
+			str failure: (One: r);
+			# a test of a C library this computer hasn't got says nothing about PHI: set aside, and named
+			if (Strings.Starts: failure Running.NO_LIBRARY)
+				r.took is (OS.GetTicks) - started;
+				aside++ name;
+				call Result: Colour.YELLOW 'SKIP ' name;
+				log '     ' (Strings.Part: failure (Strings.Length: Running.NO_LIBRARY)) '\n';
+				continue;
+			;;
+			# one that failed runs once more, unless what failed was its build (that won't change)
+			str first: '';
+			if failure.len > 0 and options.again and not (IsBuildFailure: failure)
+				first is failure;
+				# (what the first run wrote is kept, as NAME.first.actual: the second run's replaces NAME.actual)
+				if (Files.IsFile: (r.Actual))
+					bln copied: (Files.Copy: (r.Actual) (Paths.Join: r.folder ((r.Variant) '.first.actual')));
+				;;
+				failure is (One: r);
+			;;
+			r.took is (OS.GetTicks) - started;
+			if failure.len > 0
+				call Result: Colour.RED 'FAIL ' name;
+				call Lines: failure '     ' false;
+				continue;
+			;;
+			passed++;
+			if first.len is 0
+				call Result: Colour.GREEN 'PASS ' name;
+				continue;
+			;;
+			second++ name;
+			call Result: Colour.YELLOW 'PASS ' (name ' (on its second run)');
+			call Lines: first '     the first run: ' true;
+			str kept: ((r.Variant) '.first.actual');
+			if (Files.IsFile: (Paths.Join: r.folder kept))
+				log '     (its output is in ' kept ')\n';
+			;;
+		;;
+		call Finished;
+
+		int ran: runs.len - aside.len;
+		Colour how: Colour.GREEN;
+		if passed is not ran
+			how is Colour.RED;
+		;;
+		log '\n' (Console.Colour: how) passed '/' ran ' passed' (Console.Colour: Colour.PLAIN) '\n';
+		if runs.len >= 8
+			call Times: ((OS.GetTicks) - begun) finding joining_took building joined;
+		;;
+		if aside.len > 0
+			log (Console.Colour: Colour.YELLOW) aside.len ' set aside, calling a C library this computer hasn\'t got: ' (Listed: aside) (Console.Colour: Colour.PLAIN) '\n';
+		;;
+		if second.len > 0
+			# a busy computer slows a test past its time; but a test that fails only some of the time can also be a race
+			# between threads, so they're named, not hidden
+			log (Console.Colour: Colour.YELLOW) second.len ' passed only on a second run: ' (Listed: second) (Console.Colour: Colour.PLAIN) '\n';
+			log '(the computer was busy, or the test has a race worth a look: phi test --no-retry -f NAME)\n';
+		;;
+		if passed is not ran return 1;
+	[end: 0]
+
+	[Finished]
+		if wrapper.len > 0
+			call Files.Delete: wrapper;
+		;;
+	[end]
+
+	[Result: Colour colour; ptr<u8> mark: ''; ptr<u8> name: '';]
+		log (Console.Colour: colour) mark (Console.Colour: Colour.PLAIN) name '\n';
+	[end]
+
+	# a text's lines, each after something; with reason, only those before what's expected and what was printed
+	[Lines: ptr<u8> text: ''; ptr<u8> before: ''; bln reason: false;]
+		new Pieces lines;
+		call lines.Split: text '\n';
+		while each line in lines.parts
+			if reason and (Strings.Starts: line '---') return;
+			log before line '\n';
+		;;
+	[end]
+
+	[Listed: str names[]; : str]
+		str all: '';
+		while each name in names
+			if all.len > 0
+				all++ ', ';
+			;;
+			all++ name;
+		;;
+	[end: all]
+
+	# where the time went, and which tests took the most of it
+	[Times: int whole: 0; int finding: 0; int joining: 0; int building: 0; int joined: 0;]
+		int alone: 0;
+		int ran: 0;
+		ref TestRun longest[];
+		while each r in runs
+			if r.together continue;
+			alone is alone + r.took;
+			ran++;
+			longest++ r;
+			int k: longest.len - 1;
+			while k > 0
+				if longest:(k - 1).took >= r.took break;
+				longest:k is longest:(k - 1);
+				k--;
+			;;
+			longest:k is r;
+			if longest.len > 6
+				longest.len is 6;
+			;;
+		;;
+		log (Seconds: whole true) ' s: ' (Seconds: finding true) ' s finding which systems each test builds for, ' (Seconds: joining true) ' s for ' joined ' runs together, ';
+		log (Seconds: building true) ' s building ' ran ', ' (Seconds: alone true) ' s for them alone';
+		while int i: 0; i < longest.len; i++;
+			if i is 0
+				log '; the longest: ';
+			;;
+			else
+				log ', ';
+			;;
+			ref TestRun r: longest:i;
+			log r.shown;
+			if r.mode.len > 0
+				log ' (' r.mode ')';
+			;;
+			log ' ' (Seconds: r.took false) ' s';
+		;;
+		log '\n';
+	[end]
+
+	# ms as seconds: to the tenth, or whole
+	[Seconds: int ms: 0; bln whole: false; : str]
+		if whole
+			str seconds: ((ms + 500) / 1000);
+			return seconds;
+		;;
+		int tenths: (ms + 50) / 100;
+		str text: (tenths / 10);
+		if tenths % 10 is not 0
+			text++ '.' (tenths % 10);
+		;;
+	[end: text]
+
+	# ---------------------------------------------------------------- which tests there are
+
+	[Find: FileNames tests;]
+		str target: options.target;
+		bln folder: (Files.IsFolder: target);
+		if folder
+			new Listing here;
+			if call here.Read: target throws err
+				call Say.Fail: ('can\'t read ' target ': ' err.text);
+			;;
+			new FileNames machines;
+			while int i: 0; i < here.names.len; i++;
+				if (here.IsFolder: i) continue;
+				if (Strings.Ends: here.names:i '.phi')
+					call AddInOrder: tests (Paths.Full: (Paths.Join: target here.names:i));
+				;;
+				elif (Strings.Ends: here.names:i '.machines')
+					call Checking.Machines: (Paths.Join: target here.names:i) machines;
+				;;
+			;;
+			# (the other machines of a network test run with it, not as tests of their own)
+			call LeaveOut: tests machines;
+		;;
+		else
+			tests.list++ (Paths.Full: target);
+		;;
+		if options.samples
+			call SamplesIn: (Paths.Join: (Paths.Folder: (Paths.Full: target)) 'samples') tests;
+		;;
+		if options.filter.len is 0 return;
+		str wanted: (Strings.Lower: options.filter);
+		int kept: 0;
+		while int i: 0; i < tests.list.len; i++;
+			if (Strings.Contains: (Strings.Lower: (Shown: tests.list:i)) wanted)
+				if kept is not i
+					tests.list:kept is tests.list:i;
+				;;
+				kept++;
+			;;
+		;;
+		tests.list.len is kept;
+	[end]
+
+	# how a test is reported: a sample by its folder too
+	[Shown: ptr<u8> file: ''; : str]
+		str name: (Paths.Stem: file);
+		if not (IsSample: file) return name;
+	[end: ((Paths.Name: (Paths.Folder: file)) '/' name)]
+
+	[IsSample: ptr<u8> file: ''; : bln]
+	[end: samples_folder.len > 0 and (Strings.Starts: file (samples_folder '/'))]
+
+	# by name, whatever its letters' case
+	[AddInOrder: FileNames all; ptr<u8> file: '';]
+		all.list++ file;
+		int k: all.list.len - 1;
+		while k > 0
+			if not (Checking.Sooner: file all.list:(k - 1)) break;
+			all.list:k is all.list:(k - 1);
+			k--;
+		;;
+		all.list:k is file;
+	[end]
+
+	[LeaveOut: FileNames all; FileNames those;]
+		if those.list.len is 0 return;
+		int kept: 0;
+		while int i: 0; i < all.list.len; i++;
+			bln listed: false;
+			while each one in those.list
+				if (Strings.Same: (Strings.Lower: one) (Strings.Lower: all.list:i))
+					listed is true;
+				;;
+			;;
+			if listed continue;
+			if kept is not i
+				all.list:kept is all.list:i;
+			;;
+			kept++;
+		;;
+		all.list.len is kept;
+	[end]
+
+	# The samples that are tests too: a .phi file anywhere under samples/ with a .expected, .contains or .machines next to
+	# it (not the machines another one lists).
+	[SamplesIn: ptr<u8> folder: ''; FileNames tests;]
+		if not (Files.IsFolder: folder) return;
+		samples_folder is folder;
+		new Listing all;
+		if call all.All: folder throws err return;
+		new FileNames own_;
+		new FileNames machines;
+		while each path in all.names
+			if (Strings.Starts: path 'build/') or (Strings.Contains: path '/build/') or (Strings.Contains: path '.rootfs/') continue;
+			str full: (Paths.Join: folder path);
+			if (Strings.Ends: path '.machines')
+				call Checking.Machines: full machines;
+			;;
+			if not (Strings.Ends: path '.phi') continue;
+			str bare: (Paths.WithExtension: full '');
+			if not (Files.IsFile: (bare '.expected')) and not (Files.IsFile: (bare '.contains')) and not (Files.IsFile: (bare '.machines')) continue;
+			call AddInOrder: own_ full;
+		;;
+		call LeaveOut: own_ machines;
+		while each one in own_.list
+			tests.list++ one;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what each runs as
+
+	[AllRuns: FileNames tests;]
+		while each file in tests.list
+			# (which systems it runs on is found by compiling it, which needs its libraries; one that won't build is
+			# reported when the test runs)
+			new Buffer text;
+			if not (Files.Read: file text) continue;
+			str problem: (BuildLibraries: file (text.Text));
+			call HostRuns: file (text.Text) (problem.len > 0);
+		;;
+		call Make: tried true;
+		bln tells: (Together.Tells);
+		while each r in tried
+			if r.built
+				runs++ r;
+			;;
+			elif tells
+				call Say.ToErrors: ('why ' r.mode ' ' r.name '.phi: ' (FirstMistake: r.why) '\n');
+			;;
+		;;
+	[end]
+
+	ref TestRun tried[];            # what may be a test for a system, if it builds for it
+
+	# The systems a test may run on as an ordinary program: macOS so far. With broken, a library it uses didn't build: a
+	# program with one is nobody's test until it does, so it runs, and says so.
+	[HostRuns: ptr<u8> file: ''; ptr<u8> text: ''; bln broken: false;]
+		str bare: (Paths.WithExtension: file '');
+		while each ending in Together.IN_QEMU
+			if (Files.Exists: (bare ending)) return;
+		;;
+		if (TestFile.Says: text 'runs only on PHI OS') return;
+		bln program: (TestFile.HasClass: text 'Program');
+		if not program
+			if not (TestFile.HasClass: text 'Library') return;
+			if (TestFile.HasClass: text 'Bootloader') or (TestFile.HasClass: text 'OS') or (TestFile.HasClass: text 'Kernel') return;
+		;;
+		ref TestRun one: new TestRun;
+		one.file is file;
+		one.folder is (Paths.Folder: file);
+		one.name is (Paths.Stem: file);
+		one.shown is (Shown: file);
+		one.sample is (IsSample: file);
+		one.host is Host.MACOS;
+		one.mode is (Hosts.FlagName: one.host);
+		one.wrapped is not program;
+		if broken and program
+			one.built is true;
+			runs++ one;
+			return;
+		;;
+		tried++ one;
+	[end]
+
+	# a compiler's first error, without where it is
+	[FirstMistake: ptr<u8> said: ''; : str]
+		new Pieces lines;
+		call lines.Lines: said;
+		while each line in lines.parts
+			int from: (Strings.Find: line ': error: ');
+			if from >= 0 return (Strings.Part: line from + 9);
+		;;
+		if lines.parts.len > 0 return lines.parts:0;
+	[end: '']
+
+	# ---------------------------------------------------------------- building, each in a phi of its own
+
+	# The compiled libraries a test names, next to it or in the folder it says; each is built once in a run. Why one
+	# wouldn't build, or ''.
+	[BuildLibraries: ptr<u8> file: ''; ptr<u8> text: ''; : str]
+		if (Strings.Find: text 'library:') < 0 return '';
+		new LibraryLines wanted;
+		call wanted.Of: text;
+		str folder: (Paths.Folder: file);
+		while int i: 0; i < wanted.files.len; i++;
+			str source: (Paths.Full: (Paths.Join: folder wanted.files:i));
+			str to: folder;
+			if wanted.folders:i.len > 0
+				to is (Paths.Full: (Paths.Join: folder wanted.folders:i));
+			;;
+			str key: (source '|' to);
+			int k: 0;
+			while k < libraries.len
+				if (Strings.Same: libraries:k key) break;
+				k++;
+			;;
+			if k is libraries.len
+				new Command phi_;
+				phi_.arguments++ 'build' source '--library' '--target' (Hosts.FlagName: Host.MACOS) '-o' to;
+				call Testing.Ask: phi_;
+				str problem: '';
+				if call phi_.Run throws err
+					problem is ('can\'t start phi: ' err.text);
+				;;
+				elif phi_.code is not 0
+					problem is ('the library ' wanted.files:i ' didn\'t build:\n' (Testing.Mistakes: phi_));
+				;;
+				libraries++ key;
+				library_problems++ problem;
+			;;
+			if library_problems:k.len > 0 return library_problems:k;
+		;;
+	[end: '']
+
+	# Every one of these built (or, with checks, only checked, as a build would find its mistakes), a few at a time.
+	[Make: ref TestRun all[]; bln checks: false;]
+		ref TestWork places[];
+		while int i: 0; i < Together.AT_ONCE; i++;
+			ref TestWork one: new TestWork;
+			places++ one;
+		;;
+		int next: 0;
+		int going: 0;
+		while next < all.len or going > 0
+			bln moved: false;
+			while each place in places
+				if not place.busy
+					if next >= all.len continue;
+					if (Begin: place all:next checks)
+						going++;
+					;;
+					next++;
+					moved is true;
+					continue;
+				;;
+				if (place.command.Read: 0)
+					moved is true;
+				;;
+				if not (place.command.Wait: 0) continue;
+				while (place.command.Read: 0)
+				;;
+				call place.command.Finish;
+				place.busy is false;
+				going--;
+				moved is true;
+				place.run.built is place.command.code is 0;
+				if not place.run.built
+					place.run.why is (Testing.Mistakes: place.command);
+				;;
+			;;
+			if not moved
+				call OS.Sleep: 1;
+			;;
+		;;
+	[end]
+
+	[Begin: ref TestWork place; ref TestRun r; bln checks: false; : bln]
+		place.run is r;
+		place.command.arguments.len is 0;
+		place.command.arguments++ 'build' r.file '--target' (Hosts.FlagName: r.host);
+		if checks
+			place.command.arguments++ '--dry';
+		;;
+		else
+			place.command.arguments++ '-o' (r.BuildFolder);
+			if options.debugs
+				place.command.arguments++ '--debug';
+			;;
+			# NAME.build: options for building it, a line each
+			new Buffer lines;
+			if (Files.Read: (r.Beside: '.build') lines)
+				new Pieces more;
+				call more.Words: (lines.Text);
+				while each one in more.parts
+					if not (Strings.Same: one '--x86-64-v2')
+						r.why is (r.name '.build has ' one ', which isn\'t an option it knows (--x86-64-v2)');
+						return false;
+					;;
+					if r.host is Host.LINUX64 or r.host is Host.WINDOWS64
+						place.command.arguments++ one;
+					;;
+				;;
+			;;
+		;;
+		if r.wrapped
+			call WriteWrapper;
+			place.command.arguments++ '--added' wrapper;
+		;;
+		call Testing.Ask: place.command;
+		if call place.command.Start throws err
+			r.why is ('can\'t start phi: ' err.text);
+			return false;
+		;;
+		place.busy is true;
+	[end: true]
+
+	# a program with nothing in it, for the tests that are only :Library classes
+	[WriteWrapper]
+		if wrapper.len > 0 return;
+		str folder: '';
+		if not (Environment.Temp: folder)
+			folder is (Paths.Folder: runs:0.file);
+		;;
+		u64 number: 0;
+		call Random.Fill: (addr number) as ptr<u8> 8;
+		new Buffer name;
+		call name.Add: 'phi-test-';
+		call name.AddHex: number 16;
+		call name.Add: '.phi';
+		wrapper is (Paths.Join: folder (name.Text));
+		if call Files.WriteText: wrapper '\nphi.PhiTestProgram:Program\n{\n}\n' throws err
+			call Say.Fail: ('can\'t write ' wrapper ': ' err.text);
+		;;
+	[end]
+
+	# the tests that didn't pass together, all built before the first is run: nothing else goes on while one runs
+	[BuildAlone]
+		ref TestRun alone[];
+		while each r in runs
+			if r.together continue;
+			r.built is false;
+			new Buffer text;
+			if (Files.Read: r.file text)
+				str problem: (BuildLibraries: r.file (text.Text));
+				if problem.len > 0
+					r.why is problem;
+					continue;
+				;;
+			;;
+			alone++ r;
+		;;
+		call Make: alone false;
+	[end]
+
+	# ---------------------------------------------------------------- one test by itself
+
+	[IsBuildFailure: ptr<u8> failure: ''; : bln]
+		if (Strings.Starts: failure 'build failed') or (Strings.Starts: failure 'the library ') return true;
+	[end: (Strings.Starts: failure 'missing ') and (Strings.Contains: failure '.expected')]
+
+	# A test that's built, run and checked: why it failed, or ''.
+	[One: ref TestRun r; : str]
+		str actual_file: (r.Actual);
+		if (Files.IsFile: actual_file)
+			call Files.Delete: actual_file;
+		;;
+		if not r.built
+			if (Strings.Starts: r.why 'the library ') or (Strings.Contains: r.why '.build has ') return r.why;
+			str unlinked: (Running.MissingLibrary: r.why);
+			if unlinked.len > 0 return (Running.NO_LIBRARY unlinked ' isn\'t on this computer, so the program couldn\'t be linked');
+			return ('build failed:\n' r.why);
+		;;
+		int limit: (TimeFor: r);
+		new RanProgram ran;
+		call ran.Run: (r.Executable) limit;
+		if not ran.timed_out
+			str unloaded: (Running.MissingLibrary: (ran.output.Text));
+			if unloaded.len > 0 return (Running.NO_LIBRARY unloaded ' isn\'t on this computer (or beside the program), so the program couldn\'t start');
+		;;
+		new Buffer actual;
+		call Printed.Normal: (ran.output.Text) ran.output.bytes.len actual;
+		if options.keeps
+			call Testing.Write: actual_file actual;
+		;;
+		str stopped: ('the program ended with ' ran.code);
+		if ran.timed_out
+			stopped is ('timed out after ' (Seconds: limit false) 's');
+		;;
+		str saved: (' (saved to ' (Paths.Name: actual_file) ')\n');
+
+		# NAME.contains: each line must be somewhere in what it printed
+		str contains_file: options.contains;
+		if contains_file.len is 0
+			contains_file is (r.Beside: '.contains');
+		;;
+		new Buffer wanted;
+		if (Files.Read: contains_file wanted)
+			new Pieces lines;
+			call lines.Lines: (wanted.Text);
+			str missing: '';
+			while each raw in lines.parts
+				str line: (Strings.TrimEnd: raw);
+				if line.len is 0 or (Printed.Find: actual line 0) >= 0 continue;
+				if missing.len > 0
+					missing++ ' | ';
+				;;
+				missing++ line;
+			;;
+			if missing.len is 0 return '';
+			call Testing.Write: actual_file actual;
+			return ('missing from the output (' stopped '): ' missing '\n--- actual' saved (actual.Text));
+		;;
+
+		str expected_file: (Testing.ExpectedFile: r);
+		new Buffer raw;
+		if not (Files.Read: expected_file raw)
+			call Testing.Write: actual_file actual;
+			return ('missing ' r.name '.expected; the output was saved to ' (Paths.Name: actual_file) ' (rename it to .expected if it is correct)');
+		;;
+		new Buffer expected;
+		call Printed.Normal: (raw.Text) raw.bytes.len expected;
+		if (Printed.Same: actual expected) and not ran.timed_out return '';
+		call Testing.Write: actual_file actual;
+	[end: ('output did not match (' stopped ')\n--- expected\n' (expected.Text) '\n--- actual' saved (actual.Text))]
+
+	# what --timeout gives, or more if the test asks for it: # takes up to 60 seconds: why
+	[TimeFor: ref TestRun r; : int]
+		new Buffer text;
+		if not (Files.Read: r.file text) return options.timeout;
+		int asked: (TestFile.Amount: (text.Text) 'takes up to ' ' seconds');
+		if asked > 100000 or asked * 1000 <= options.timeout return options.timeout;
+	[end: asked * 1000]
+
+}
+
+# What the tests that run alone and those that run together both need.
+phi.Testing:Library
+{
+	str own: '';                    # this phi, which is started for each test
+
+	# phi itself started, with what every command it's given here has
+	[Ask: Command phi_;]
+		phi_.program is own;
+		phi_.keep is true;
+		phi_.quiet is true;
+		if Tools.chosen.len > 0
+			phi_.arguments++ '--assembler' Tools.chosen;
+		;;
+	[end]
+
+	# What a phi that didn't do it said was wrong, its warnings left out.
+	[Mistakes: Command phi_; : str]
+		new Pieces lines;
+		call lines.Lines: ((phi_.output.Text) (phi_.errors.Text));
+		str all: '';
+		while each line in lines.parts
+			if line.len is 0 or (Strings.Starts: line 'warning: ') or (Strings.Contains: line ': warning:') continue;
+			if all.len > 0
+				all++ '\n';
+			;;
+			if (Strings.Starts: line 'error: ')
+				all++ (Strings.Part: line 7);
+			;;
+			else
+				all++ line;
+			;;
+		;;
+		if all.len is 0
+			all is ('phi ended with ' phi_.code ', and said nothing');
+		;;
+	[end: all]
+
+	[Write: ptr<u8> path: ''; Buffer text;]
+		if call Files.Write: path text throws err
+			call Say.Fail: ('can\'t write ' path ': ' err.text);
+		;;
+	[end]
+
+	# NAME.MODE.expected for what's meant to differ on a system (the size of a pointer, in 64-bit code), else NAME.expected.
+	# A macOS program is a 64-bit Unix program as a 64-bit Linux one is: without its own, it's held to NAME.linux64.expected.
+	[ExpectedFile: ref TestRun r; : str]
+		str its: (r.Beside: ('.' r.mode '.expected'));
+		if (Files.IsFile: its) return its;
+		str linux: (r.Beside: '.linux64.expected');
+		if r.host is Host.MACOS and (Files.IsFile: linux) return linux;
+	[end: (r.Beside: '.expected')]
+}
+
+# What a program printed, compared with what it should have.
+phi.Printed:Library
+{
+	# Line endings and trailing spaces don't matter, and neither do a benchmark's counts.
+	[Normal: ptr<u8> text: ''; int size: 0; Buffer to;]
+		call to.Clear;
+		int i: 0;
+		bln first: true;
+		while i <= size
+			int line: to.bytes.len;
+			while i < size and text:i is not '\n'
+				if text:i is not '\r'
+					call to.AddByte: text:i;
+				;;
+				i++;
+			;;
+			i++;
+			while to.bytes.len > line and (Checking.IsSpace: to.bytes:(to.bytes.len - 1))
+				to.bytes.len is to.bytes.len - 1;
+			;;
+			if (IsCount: to line)
+				to.bytes.len is line;
+				continue;
+			;;
+			# (empty lines at the start and the end don't count)
+			if line is to.bytes.len and first continue;
+			first is false;
+			call to.AddByte: '\n';
+		;;
+		while to.bytes.len > 0 and to.bytes:(to.bytes.len - 1) is '\n'
+			to.bytes.len is to.bytes.len - 1;
+		;;
+	[end]
+
+	# bench WHAT COUNT
+	[IsCount: Buffer text; int from: 0; : bln]
+		int stop: text.bytes.len;
+		while from < stop and (Checking.IsSpace: text.bytes:from)
+			from++;
+		;;
+		if stop - from < 9 return false;
+		str start: 'bench ';
+		while int i: 0; i < 6; i++;
+			if text.bytes:(from + i) is not start:i return false;
+		;;
+		int k: stop;
+		while k > from and text.bytes:(k - 1) >= '0' and text.bytes:(k - 1) <= '9'
+			k--;
+		;;
+	[end: k < stop and k > from + 7 and text.bytes:(k - 1) is ' ']
+
+	[Same: Buffer a; Buffer b; : bln]
+		if a.bytes.len is not b.bytes.len return false;
+		while int i: 0; i < a.bytes.len; i++;
+			if a.bytes:i is not b.bytes:i return false;
+		;;
+	[end: true]
+
+	# where a text is in what was printed (which may have zeros in it), from a place on; -1 when it isn't
+	[Find: Buffer all; ptr<u8> what: ''; int from: 0; : int]
+		int size: (Strings.Length: what);
+		while int i: from; i + size <= all.bytes.len; i++;
+			int k: 0;
+			while k < size
+				if all.bytes:(i + k) is not what:k break;
+				k++;
+			;;
+			if k is size return i;
+		;;
+	[end: -1]
+}

@@ -120,13 +120,16 @@ phi.Building:Library
 		one.loader.vendor_folder is (Words.Of: folder);
 	[end]
 
-	# A macOS program, in out_. With added, more PHI text after the file's own (the test runner's).
-	[Mac: ptr<u8> file: ''; ptr<u8> out_: ''; ptr<u8> added: ''; bln debugs: false; bln app: false; Built built;]
+	# A macOS program, in out_. With added, more PHI text after the file's own (the test runner's); with checks, only what
+	# would stop it is found, and nothing's written.
+	[Mac: ptr<u8> file: ''; ptr<u8> out_: ''; ptr<u8> added: ''; bln debugs: false; bln app: false; bln checks: false; Built built;]
 		if not (Files.IsFile: file)
 			built.errors++ ('File not found: ' file);
 			return;
 		;;
-		call Say.MakeFolder: out_;
+		if not checks
+			call Say.MakeFolder: out_;
+		;;
 		str name: (Paths.Stem: file);
 		ref SourceFile source: new SourceFile;
 		if call Load: source file added throws err
@@ -134,7 +137,7 @@ phi.Building:Library
 		;;
 		ref Compiled one: new Compiled;
 		call Prepare: one Host.MACOS;
-		bln good: (one.Compile: source true debugs);
+		bln good: (one.Compile: source (not checks) debugs);
 		while each d in one.said.items
 			new Buffer text;
 			call d.Show: text;
@@ -145,7 +148,7 @@ phi.Building:Library
 				built.errors++ (text.Text);
 			;;
 		;;
-		if not good return;
+		if not good or checks return;
 
 		call BringLibraries: one.program file out_ built;
 		built.executable is (Paths.Join: out_ name);

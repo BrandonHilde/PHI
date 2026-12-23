@@ -1,0 +1,182 @@
+# What a test's own file says of how it's run: the patterns of Compiler/Phi.Cli/TestRunner.cs, as scans of its text.
+use command.checking;
+use user.strings;
+
+phi.TestFile:Library
+{
+	# After a line's comment that starts with these words (# runs only on PHI OS): the place after them, or -1.
+	[Comment: ptr<u8> text: ''; ptr<u8> words: ''; : int]
+		int i: 0;
+		while text:i is not 0
+			if text:i is '#'
+				int k: i + 1;
+				while (Checking.IsSpace: text:k)
+					k++;
+				;;
+				if (Strings.Starts: (text + k) words) return k + (Strings.Length: words);
+			;;
+			while text:i is not 0 and text:i is not '\n'
+				i++;
+			;;
+			if text:i is '\n'
+				i++;
+			;;
+		;;
+	[end: -1]
+
+	# whether one says just this, and not the start of a longer word
+	[Says: ptr<u8> text: ''; ptr<u8> words: ''; : bln]
+		int after: (Comment: text words);
+	[end: after >= 0 and not (Checking.IsWordByte: text:after)]
+
+	# the number in one like `# takes up to 60 seconds`, or -1
+	[Amount: ptr<u8> text: ''; ptr<u8> before: ''; ptr<u8> unit: ''; : int]
+		int i: (Comment: text before);
+		if i < 0 or text:i < '0' or text:i > '9' return -1;
+		i64 value: 0;
+		while text:i >= '0' and text:i <= '9'
+			if value < 100000000
+				value is value * 10 + (text:i - '0');
+			;;
+			i++;
+		;;
+		if not (Strings.Starts: (text + i) unit) or (Checking.IsWordByte: text:(i + (Strings.Length: unit))) return -1;
+	[end: value as int]
+
+	# whether it has a class with this base: a line that starts phi.Name:Base
+	[HasClass: ptr<u8> text: ''; ptr<u8> base: ''; : bln]
+		bln start: true;                    # nothing but spaces since the line's start
+		while int i: 0; text:i is not 0; i++;
+			if text:i is '\n'
+				start is true;
+				continue;
+			;;
+			if (Checking.IsSpace: text:i) or not start continue;
+			start is false;
+			if not (Strings.Starts: (text + i) 'phi.') continue;
+			int k: i + 4;
+			while (Checking.IsWordByte: text:k)
+				k++;
+			;;
+			if k is i + 4 continue;
+			while (Checking.IsSpace: text:k)
+				k++;
+			;;
+			if text:k is not ':' continue;
+			k++;
+			while (Checking.IsSpace: text:k)
+				k++;
+			;;
+			if (Strings.Starts: (text + k) base) and not (Checking.IsWordByte: text:(k + (Strings.Length: base))) return true;
+		;;
+	[end: false]
+
+	str THE_SYSTEMS: 'OS' 'Bootloader' 'Heap' 'Mem' 'Threads' 'Cores' 'Process' 'Supervisor' 'Mailbox' 'Paging' 'Frames';
+	str STATEMENTS: 'out' 'outw' 'outd' 'ask' 'atomic' 'locked' 'free';
+
+	# Whether it says it must be run its own way, or touches what the tests after it in one program would see: the
+	# system, memory, other threads.
+	[StaysAlone: ptr<u8> text: ''; : bln]
+		str comments: 'runs only on' 'runs alone' 'library:' 'takes up to' 'needs ';
+		while each one in comments
+			if (Comment: text one) >= 0 return true;
+		;;
+		bln start: true;
+		int i: 0;
+		while text:i is not 0
+			if not (Checking.IsWordByte: text:i)
+				if text:i is '\n'
+					start is true;
+				;;
+				elif not (Checking.IsSpace: text:i)
+					start is false;
+				;;
+				i++;
+				continue;
+			;;
+			int from: i;
+			while (Checking.IsWordByte: text:i)
+				i++;
+			;;
+			int size: i - from;
+			bln first: start;
+			start is false;
+			int next: i;
+			while (Checking.IsSpace: text:next)
+				next++;
+			;;
+			ptr<u8> word: text + from;
+			if text:next is '.'
+				while each name in THE_SYSTEMS
+					if (IsWord: word size name) return true;
+				;;
+			;;
+			if first
+				while each name in STATEMENTS
+					if (IsWord: word size name) return true;
+				;;
+			;;
+			if text:next is '('
+				if (IsWord: word size 'in') or (IsWord: word size 'inw') or (IsWord: word size 'ind') return true;
+			;;
+			if (IsWord: word size 'isr') return true;
+			if next is i continue;
+			if (IsWord: word size 'at') and (Strings.Starts: (text + next) '0x') return true;
+			if (IsWord: word size 'lock') and (Checking.IsWordByte: text:next)
+				while (Checking.IsWordByte: text:next)
+					next++;
+				;;
+				while (Checking.IsSpace: text:next)
+					next++;
+				;;
+				if text:next is ';' return true;
+			;;
+		;;
+	[end: false]
+
+	[IsWord: ptr<u8> text: ''; int size: 0; ptr<u8> word: ''; : bln]
+	[end: (Strings.Starts: text word) and (Strings.Length: word) is size]
+
+	# whether a word is anywhere in it
+	[HasWord: ptr<u8> text: ''; ptr<u8> word: ''; : bln]
+		int size: (Strings.Length: word);
+		int i: (Strings.Find: text word);
+		while i >= 0
+			bln starts: i is 0;
+			if not starts
+				starts is not (Checking.IsWordByte: text:(i - 1));
+			;;
+			if starts and not (Checking.IsWordByte: text:(i + size)) return true;
+			i is (Strings.Find: text word (i + 1));
+		;;
+	[end: false]
+}
+
+# The compiled libraries a test wants built first, in order: # library: FILE.phi, or # library: FILE.phi FOLDER.
+struct.LibraryLines
+{
+	str files[];
+	str folders[];                  # '' for the test's own
+
+	[Of: ptr<u8> text: '';]
+		new Pieces lines;
+		call lines.Lines: text;
+		while each line in lines.parts
+			if not (Strings.Starts: line '#') continue;
+			ptr<u8> after: line;
+			str rest: (Strings.TrimStart: (after + 1));
+			if not (Strings.Starts: rest 'library:') continue;
+			new Pieces words;
+			after is rest;
+			call words.Words: (after + 8);
+			if words.parts.len is 0 or words.parts.len > 2 continue;
+			files++ words.parts:0;
+			if words.parts.len is 2
+				folders++ words.parts:1;
+			;;
+			else
+				folders++ '';
+			;;
+		;;
+	[end]
+}
