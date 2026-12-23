@@ -70,17 +70,17 @@ had nothing for. "Checked" says against what.
 
 | | What | Checked |
 |---|---|---|
-| ✔ | **A `ref` to an interface** holds an object of any struct that has it, so a tree of many kinds of node can be linked; `is` and `when` on one; the same on a Mac, where a `when` on an interface wasn't possible | tests on every system but Windows |
+| ✔ | **A `ref` to an interface** holds an object of any struct that has it, so a tree of many kinds of node can be linked; `is` and `when` on one; the same on a Mac, where a `when` on an interface wasn't possible | tests on every system |
 | ✔ | **Starting programs:** `OS.Run`, `OS.Spawn`, `OS.Wait`, `OS.Kill`, and `user.programs` | itself, as other programs |
 | ✔ | **Arguments one by one, the environment, folders:** `user.environment` | |
-| ✔ | **Files, folders and paths:** `user.files`, `user.paths` | paths against .NET's, 1,892 cases |
+| ✔ | **Files, folders and paths:** `user.files`, `user.paths` | paths against .NET's: 1,892 cases on a Mac, 3,905 on Windows |
 | ✔ | **Standard input and output as bytes, colours:** `user.console` | |
 | ✔ | **Numbers as text and back, exactly:** `data.numbers` | .NET's, 163,379 cases with the next |
 | ✔ | **128-bit whole numbers** (the binder's ranges use them): `data.wide` | .NET's |
 | ✔ | **Text:** `data.buffer` (a `StringBuilder`), `user.strings` | |
 | ✔ | **Stable sorting, sets:** `data.sort`, `data.set` | |
 | ✔ | **JSON** for the editor's server: `data.json` | Python's, 4,040 documents |
-| ✔ | **Maps and sets keyed by an object** (some 200 of the C#'s are): `Hash.Of` takes a `ref` | tests on every system but Windows; 2 million keys took under half .NET's time |
+| ✔ | **Maps and sets keyed by an object** (some 200 of the C#'s are): `Hash.Of` takes a `ref` | tests on every system; 2 million keys took under half .NET's time |
 | ✔ | **Letters of every script**, as names can have them: `user.letters` | .NET's, for every character there is |
 | ✔ | **Local time**, for the files in a disk image: `user.dates`, `data.zones` | Python's, 599 zones at 505 moments each |
 | ✔ | **zlib and MD5**, for screenshots and `.pdb` files: `data.zlib`, `crypto.md5` | zlib's and hashlib's |
