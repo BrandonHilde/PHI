@@ -54,9 +54,10 @@ namespace Phi.Compiler.CodeGen.A64
                 file = m.Decl.File;
                 EmitMethod(m, $"{m.Name} ({Path.GetFileName(m.Decl.File.Path)})");
             }
-            foreach (RawBlockDecl block in unit.RawBlocks.Where(r => !program.IsOutside(r.File))) EmitRawBlock(block);
             if (failed) return "";
             code.AppendLine($"L{libraryPrefix}_line_end:");
+            foreach (RawBlockDecl block in unit.RawBlocks.Where(r => !program.IsOutside(r.File))) EmitRawBlock(block);
+            if (failed) return "";
             EmitObjectRoutines();
             if (failed) return "";
 

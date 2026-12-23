@@ -135,10 +135,6 @@ phi.ArmBuild:Library
 			ref MethodSymbol m: one;
 			if not m.is_outside call ForeignEntry: m;
 		;;
-		while each b in unit.raw_blocks
-			ref RawBlockDecl block_: b;
-			call RawBlock: block_;
-		;;
 		if failed return false;
 
 		# what follows isn't PHI code: a fault in it has no line
@@ -147,6 +143,11 @@ phi.ArmBuild:Library
 		last.line is 0;
 		last.text is NO_FILE;
 		A64.marks++ last;
+		while each b in unit.raw_blocks
+			ref RawBlockDecl block_: b;
+			call RawBlock: block_;
+		;;
+		if failed return false;
 		# what the compiled libraries' code uses, which nothing here would ask for
 		while each c in unit.compiled_libraries
 			while each symbol in c.runtime_symbols
@@ -265,12 +266,13 @@ phi.ArmBuild:Library
 		if not (OnlyArm) return false;
 		new WordRow starts;
 		call Methods: starts;
+		if failed return false;
+		call A64.Line: ('L' prefix '_line_end:');
 		while each b in unit.raw_blocks
 			ref RawBlockDecl block_: b;
 			if not (Binder.IsOutside: b.file) call RawBlock: block_;
 		;;
 		if failed return false;
-		call A64.Line: ('L' prefix '_line_end:');
 		call Objects.Write;
 		if failed return false;
 		int code_ends: A64.code.bytes.len;

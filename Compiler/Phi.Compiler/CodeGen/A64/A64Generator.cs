@@ -146,11 +146,12 @@ namespace Phi.Compiler.CodeGen.A64
                 EmitMethod(m, $"{m.Name} ({Path.GetFileName(m.Decl.File.Path)})");
             }
             foreach (MethodSymbol m in unit.ForeignEntries.Where(m => !m.IsOutside)) EmitForeignEntry(m);
-            foreach (RawBlockDecl block in unit.RawBlocks) EmitRawBlock(block);
             if (failed) return "";
             // what follows isn't PHI code: a fault in it has no line
             code.AppendLine("phi_line_end:");
             lineMarks.Add(("phi_line_end", 0, "0"));
+            foreach (RawBlockDecl block in unit.RawBlocks) EmitRawBlock(block);
+            if (failed) return "";
             // what the compiled libraries' code uses, which nothing here would ask for
             foreach (CompiledTarget compiled in unit.CompiledLibraries) needed.UnionWith(compiled.RuntimeSymbols);
             foreach (StructSymbol s in unit.LibraryTypeTables) TypeTable(s);

@@ -8,6 +8,8 @@ struct.Node
 	int value;
 }
 
+use memory.mem;
+
 phi.FaultsProgram:Program
 {
 	int zero: 0;
@@ -23,6 +25,10 @@ phi.FaultsProgram:Program
 	if call Deep: 2 3 throws err
 		log 'not its own: ' (err.kind is ErrorKind.ACCESS) ' ' err '\n';
 	;;
+	# in a routine of phi's own, which has no line of the program's
+	if call Deep: 2 4 throws err
+		log 'copied: ' (err.kind is ErrorKind.EMPTY) ' ' err '\n';
+	;;
 	int caught: 0;
 	while int i: 0; i < 50; i++;
 		if call Deep: 3 (i % 4) throws err
@@ -34,7 +40,7 @@ phi.FaultsProgram:Program
 	[Deep: int depth: 0; int what: 0;]
 		str held: ('held at ' depth);
 		if depth > 0
-			call Deep: depth - 1 what;
+			call Deep: (depth - 1) what;
 			return;
 		;;
 		when what
@@ -49,6 +55,11 @@ phi.FaultsProgram:Program
 			is 2
 				ptr<u32> nothing: 0;
 				u32 w: nothing:0;
+			;;
+			is 4
+				u8 room[64];
+				ptr<u8> from: 0;
+				call Mem.Copy: room from 40;
 			;;
 			else
 				# the last page there is, which no system gives a program. (Not 0xFFFF0000: a
