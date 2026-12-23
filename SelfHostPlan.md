@@ -10,9 +10,9 @@ both compilers as checks.
 
 | Stage | |
 |---|---|
-| [1. The capabilities](#1-the-capabilities) | written; what's left is under it |
-| [2. The freeze](#2-the-freeze) | when that's done |
-| [3. The port](#3-the-port) | |
+| [1. The capabilities](#1-the-capabilities) | done, 2026-12-22 |
+| [2. The freeze](#2-the-freeze) | since 2026-12-22 |
+| [3. The port](#3-the-port) | begun, on macOS first |
 
 ## What 1.5 promises
 
@@ -105,18 +105,26 @@ is a `Buffer` (it can have a zero in it), and a file that isn't UTF-8 is mended 
 
 **For the release notes:** compiled libraries are version 1.5, so each is built again.
 
-**Left before the freeze:**
+**Checked before the freeze (2026-12-22):**
 
 - [x] a rehearsal: a piece of the compiler written with these, and thrown away, to find what's still missing
-- [x] `phiasm` run on Linux, 64 and 32 bits: the same as on a Mac for 160 sources in each of its three formats
-- [x] the whole test suite, with both assemblers: 1,255 of 1,255 (one, which measures speed, had to be run by itself), before
-      the last three rows were added
-- [ ] the new modules, and `phiasm`, run on Windows, 32 and 64 bits (they build for it)
-- [ ] the whole test suite once more, as it's frozen
+- [x] macOS: the whole suite, 269 of 269, on what was frozen; and the unit tests
+- [x] Windows, in a virtual machine: the whole suite at both widths, with no failure that's PHI's own. It found one bug, a
+      started program's settings, which is fixed
+- [x] `phiasm` on Linux and Windows, 64 and 32 bits: the same as on a Mac for 160 sources in each of its three formats
+- [x] PHI OS and Linux: the whole suite, before `ref` keys, `user.letters` and `user.dates` were added; what's new is tested on
+      them, and the unit tests' snapshots say that no other program's code changed
+
+**Left for real computers, before the release** (the user, 2026-12-22: "We can test on an actual linux and windows machine
+later", "Just focus on macos first"):
+
+- [ ] the whole suite on real Windows and Linux computers, and on PHI OS again
+- [ ] **Windows Defender takes `tests/web_program` (32 bits) for malware** and won't start it: a guess by machine learning
+      (`Trojan:Win32/Wacatac`, `Program:Win32/Cayunamer`, each `!ml`). It flags 1.2.1's build of it too
 
 ## 2. The freeze
 
-From then until 1.5, nothing is added to the language or its library, and the C# compiler changes only to fix a bug. If the
+**Frozen on 2026-12-22.** From then until 1.5, nothing is added to the language or its library, and the C# compiler changes only to fix a bug. If the
 port can't go on without something, that's said, and the user decides.
 
 ## 3. The port
@@ -156,11 +164,15 @@ A step is finished when its gate passes. Nothing is released between them.
 |---|---|---|
 | **a** | the lexer, the parser and the tree (5,024 lines) | the C#'s tree for every `.phi` file there is, and for files broken at random; no slower than the C# |
 | **b** | the binder | the same names, types and storage, and every error and warning word for word |
-| **c** | the intermediate form, then x86 | the same assembly for the 5,403 snapshot builds, the code library, PHI OS, its browser and PHI Media |
-| **d** | the command: building, disk images, `.pdb` files | the same finished files. `PHI_COMPILER=phi` uses the port, and `both` compares, as `--assembler both` does |
-| **e** | ARM; its instructions (146 of them) and a finished Mac program written directly, with its signature | the same, on a Mac, without Apple's tools |
-| **f** | `phi test`, the editor's server, the fuzzers | the same results for the whole suite. What only the unit tests check becomes tests for `phi test` |
-| **g** | nothing more: [it builds itself](#building-itself) | the three builds agree, on every system |
+| **c** | the intermediate form, then ARM | the same assembly for every macOS program: the snapshot builds, the tests, the code library's and PHI Media |
+| **d** | the command, for macOS: building | the same finished programs. `PHI_COMPILER=phi` uses the port, and `both` compares, as `--assembler both` does. **From here PHI builds itself on a Mac** |
+| **e** | x86; the other systems' building, disk images and `.pdb` files | the same assembly for the 5,403 snapshot builds, PHI OS and its browser, and the same finished files |
+| **f** | ARM's instructions (146 of them) and a finished Mac program written directly, with its signature | the same, on a Mac, without Apple's tools |
+| **g** | `phi test`, the editor's server, the fuzzers | the same results for the whole suite. What only the unit tests check becomes tests for `phi test` |
+| **h** | nothing more: [it builds itself](#building-itself) | the three builds agree, on every system |
+
+macOS comes first (the user, 2026-12-22), so ARM comes before x86: what's ported can be used and measured on the Mac it's
+written on from step **d**.
 
 After **a** it's plain what the rest will be like. If it went badly, that's the place to stop and think.
 
