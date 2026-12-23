@@ -289,6 +289,7 @@ phi.Binder:Library
 	ref MethodSymbol wrong_methods[];   # those of structs made from templates that have something wrong (MethodSymbol.wrong)
 
 	int unsafe_depth;
+	bln for_library;            # a library's being built, not a program
 
 	# everything as it is before a program is bound
 	[Start: ref ProgramNode program; ref DiagnosticBag bag; Host for_;]

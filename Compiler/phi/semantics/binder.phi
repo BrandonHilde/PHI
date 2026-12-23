@@ -13,6 +13,10 @@ use semantics.systems;
 use semantics.lookup;
 use semantics.ranges;
 use semantics.callees;
+use semantics.calls;
+use semantics.members;
+use semantics.refs;
+use semantics.tests;
 use semantics.convert;
 use semantics.declare;
 
@@ -35,6 +39,10 @@ phi.Binding:Library
 		call Lookup.Start;
 		call Ranges.Start;
 		call Callees.Start;
+		call Calls.Start;
+		call Members.Start;
+		call Refs.Start;
+		call Tests.Start;
 		call Converting.Start;
 		call Declaring.Start;
 

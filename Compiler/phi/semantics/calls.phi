@@ -1,0 +1,1206 @@
+# Calls: what they call, on what, and whether what they're given fits (BindCallExpr, BindCallee, BindCall and
+# CheckCallResult in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use source;
+use program;
+use runtime;
+use user.strings;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.builtins;
+use semantics.folding;
+use semantics.state;
+use semantics.structs;
+use semantics.systems;
+use semantics.lookup;
+use semantics.making;
+use semantics.wording;
+use semantics.convert;
+use semantics.ranges;
+use semantics.callees;
+use semantics.expressions;
+use semantics.members;
+use semantics.refs;
+use semantics.results;
+use semantics.vecs;
+
+# What a call names, however it's written: a statement's, or a value's.
+struct.CallParts
+{
+	Word callee;
+	int callee_start;
+	int callee_stop;
+	ref Expr callee_target;
+	int start;
+	int stop;
+}
+
+# What came of looking for a method on what's before a call's last dot.
+enum.Tried
+{
+	NOTHING                     # it isn't a method of that
+	WRONG                       # it's one, and something's wrong, which has been said
+	CALLED                      # a vec's own, or an interface's: that's the callee
+	OWN                         # a struct's own method, with the struct as its first argument
+}
+
+phi.Calls:Library
+{
+	new ByWord sizes;                   # parameters' names that say how much can be written
+	Word hash_of: (Words.Of: 'Hash.Of');
+	Word hash: (Words.Of: 'Hash');
+	Word heap_count: (Words.Of: 'Heap.Count');
+	Word heap_hand: (Words.Of: 'Heap.Hand');
+	Word thread_start: (Words.Of: 'OS.ThreadStart');
+
+	[Start]
+		if (sizes.Get: Word.MAX) > 0 return;
+		call sizes.Set: (Words.Of: 'size') 1;
+		call sizes.Set: Word.MAX 1;
+		call sizes.Set: (Words.Of: 'room') 1;
+		call sizes.Set: (Words.Of: 'capacity') 1;
+		call sizes.Set: (Words.Of: 'limit') 1;
+		call sizes.Set: (Words.Of: 'bytes') 1;
+	[end]
+
+	[UnitName: UnitKind unit; : ptr<u8>]
+		when unit
+			is UnitKind.BOOT
+				return 'boot sector (Bootloader class)';
+			;;
+			is UnitKind.OS
+				return 'OS classes';
+			;;
+			is UnitKind.PROGRAM
+				return 'user program';
+			;;
+			else
+			;;
+		;;
+	[end: '32-bit kernel']
+
+	# the runtime each unit's code is built against
+	[Target: UnitKind unit; Host host; : Word]
+		ptr<u8> name: 'x86_16';
+		if unit is UnitKind.KERNEL
+			name is 'x86_32';
+		;;
+		elif unit is UnitKind.PROGRAM
+			when host
+				is Host.LINUX
+					name is 'x86_32_linux';
+				;;
+				is Host.LINUX64
+					name is 'x86_64_linux';
+				;;
+				is Host.WINDOWS
+					name is 'x86_32_windows';
+				;;
+				is Host.WINDOWS64
+					name is 'x86_64_windows';
+				;;
+				is Host.MACOS
+					name is 'arm64_macos';
+				;;
+				else
+					name is 'x86_32_user';
+				;;
+			;;
+		;;
+	[end: (Words.Of: name)]
+
+	# ---------------------------------------------------------------- a call as a value
+
+	# the type of the variable or field a name is, or 0 when it's no such place
+	[PlaceType: Word name: Word.NONE; ref Scope scope; bln not_struct: false; : ptr<PhiType>]
+		ref Symbol symbol;
+		if not (Lookup.Find: name scope symbol) return 0;
+		ptr<PhiType> type: 0;
+		when symbol
+			is VariableSymbol v
+				return v.type;
+			;;
+			is FieldPathSymbol f
+				type is f.type;
+			;;
+			is SelfFieldSymbol s
+				type is s.type;
+			;;
+			is PathSymbol p
+				type is p.type;
+			;;
+			else
+				return 0;
+			;;
+		;;
+		if not_struct
+			if (type.IsStruct) return 0;
+		;;
+	[end: type]
+
+	# (Name: args) used as a value
+	[Expression: ref CallExpr c; ref Scope scope;]
+		c.head.type is Types.error;
+		ptr<u8> name: (Words.Text: c.callee);
+		if c.callee_target is empty
+			ptr<PhiType> place: (PlaceType: c.callee scope true);
+			if place is not 0
+				if not (place.IsMethod)
+					call Wrong: c.callee_start c.callee_stop ('\'' name '\' isn\'t a method; for an element, leave out the space after \':\' (' name ':i)');
+					return;
+				;;
+			;;
+		;;
+		CallParts parts;
+		parts.callee is c.callee;
+		parts.callee_start is c.callee_start;
+		parts.callee_stop is c.callee_stop;
+		parts.callee_target is c.callee_target;
+		parts.start is c.head.start;
+		parts.stop is c.head.stop;
+		ref Callee callee;
+		c.resolved is empty;
+		if not (Bind: parts c.arguments scope callee) return;
+		c.resolved is callee;
+		when callee
+			is PointerCall p
+				if (p.signature.result.IsVoid)
+					call Wrong: c.callee_start c.callee_stop (name ' is a ' (Types.Show: (Binder.TypeOf: p.target)) ', which doesn\'t return a value, so it can\'t be used as one');
+					return;
+				;;
+				c.head.type is p.signature.result;
+			;;
+			is MethodSymbol method_
+				if method_.decl.result is empty and method_.decl.declared_result is empty
+					call Wrong: c.callee_start c.callee_stop ((Words.Text: method_.name) ' doesn\'t return a value (it ends with [end]), so it can\'t be used as one');
+					return;
+				;;
+				ref MethodSymbol m: method_ as ref;
+				c.head.type is (Results.Of: m);
+			;;
+			is BuiltinCallee b
+				if Builtins.all:(b.place).gives is BuiltinGives.NOTHING
+					call Wrong: c.callee_start c.callee_stop ((Words.Text: Builtins.all:(b.place).name) ' doesn\'t return a value, so it can\'t be used as one');
+					return;
+				;;
+				c.head.type is (Results.OfBuiltin: b);
+			;;
+			is RawBlockDecl raw
+				c.head.type is Types.int_;          # eax
+			;;
+			is VecMethod v
+				c.head.type is v.result;
+			;;
+			is SysCallDecl sys_
+				c.head.type is sys_.result_type;
+			;;
+			is OutsideFunctionDecl f
+				c.head.type is f.result_type;
+				if f.struct_result is not 0
+					call Wrong: c.callee_start c.callee_stop (name ' gives a ' (Types.Show: f.struct_result) ' by value, which goes into a variable first: call place is ' name ': ...;');
+				;;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- a call as a statement
+
+	[Statement: ref CallStmt c; ref Scope scope;]
+		if c.result_target exists
+			call Expressions.Bind: c.result_target scope;
+			call Refs.NoteSet: c.result_target;
+		;;
+		CallParts parts;
+		parts.callee is c.callee;
+		parts.callee_start is c.callee_start;
+		parts.callee_stop is c.callee_stop;
+		parts.callee_target is c.callee_target;
+		parts.start is c.head.start;
+		parts.stop is c.head.stop;
+		ref Callee callee;
+		c.resolved is empty;
+		if not (Bind: parts c.arguments scope callee) return;
+		c.resolved is callee;
+		ref OutsideFunctionDecl f;
+		if callee is OutsideFunctionDecl one
+			f is one as ref;
+		;;
+		if f exists
+			if f.struct_result is not 0
+				if not (StructResult: c f scope) return;
+			;;
+		;;
+		call Answer: c callee;
+	[end]
+
+	# A struct C gives back by value is written into the variable named: where it's to go is passed first, or
+	# what comes back in a register is stored there. False when there's no place for it.
+	[StructResult: ref CallStmt c; ref OutsideFunctionDecl f; ref Scope scope; : bln]
+		ptr<u8> gives: (Types.Show: f.struct_result);
+		bln fits: false;
+		bln said: false;
+		if c.result_target exists
+			ptr<PhiType> type: (Binder.TypeOf: c.result_target);
+			said is (type.IsError);
+			if (type.HasFields)
+				fits is (type.struct_ is f.struct_result.struct_ and (Members.IsAssignable: c.result_target));
+			;;
+		;;
+		if not fits
+			ptr<u8> name: (Words.Text: c.callee);
+			str message: (name ' gives a ' gives ' by value, which goes into a ' gives ' variable, parameter, field or element: call place is ' name ': ...;');
+			if c.result_target is empty
+				call Wrong: c.callee_start c.callee_stop message;
+			;;
+			elif not said
+				call WrongIn: c.result_target (message ' (this is ' (Binder.An: (Binder.TypeOf: c.result_target)) ')');
+			;;
+			c.result_target is empty;
+			return false;
+		;;
+		if f.result_address_first
+			ref Expr place: c.result_target;
+			call AddressOf: place scope;
+			call c.arguments.InsertFirst: place;
+			c.result_target is empty;
+			return true;
+		;;
+		ref Expr piece: c.result_target;
+		call PieceOf: piece 0 f.result_type scope;
+		c.result_target is piece;
+	[end: true]
+
+	# whether what a callee returns can go where the call says
+	[Answer: ref CallStmt c; ref Callee callee;]
+		if c.result_target is empty or callee is empty return;
+		ptr<PhiType> result: 0;
+		str why: '';
+		when callee
+			is PointerCall p
+				result is p.signature.result;
+				if (result.IsVoid)
+					why is ((Words.Text: c.callee) ' is a ' (Types.Show: (Binder.TypeOf: p.target)) ', which doesn\'t return a value');
+				;;
+			;;
+			is MethodSymbol method_
+				if method_.decl.result is empty and method_.decl.declared_result is empty
+					why is ((Words.Text: method_.name) ' doesn\'t return a value (it would need [end: value])');
+				;;
+				else
+					ref MethodSymbol m: method_ as ref;
+					result is (Results.Of: m);
+				;;
+			;;
+			is BuiltinCallee b
+				result is (Results.OfBuiltin: b);
+				if Builtins.all:(b.place).gives is BuiltinGives.NOTHING
+					why is ((Words.Text: Builtins.all:(b.place).name) ' doesn\'t return a value');
+				;;
+			;;
+			is RawBlockDecl raw
+				result is Types.int_;               # eax
+			;;
+			is SysCallDecl sys_
+				result is sys_.result_type;
+			;;
+			is OutsideFunctionDecl f
+				result is f.result_type;
+			;;
+			else
+			;;
+		;;
+		if why.len > 0
+			call Wrong: c.callee_start c.callee_stop why;
+		;;
+		elif result is not 0
+			call Stored: c result;
+		;;
+	[end]
+
+	[Stored: ref CallStmt c; ptr<PhiType> result: 0;]
+		ref Expr target: c.result_target;
+		ptr<PhiType> type: (Binder.TypeOf: target);
+		if (type.IsError) return;
+		str name: (Wording.Describe: target);
+		ptr<u8> callee: (Words.Text: c.callee);
+		ptr<u8> gives: (Types.Show: result);
+
+		# a new object from the call is handed over to the target
+		if (result.IsObject) or (type.IsObject)
+			if (result.IsObject) and type.struct_ exists and result.struct_ is not type.struct_
+				if type.struct_.is_interface
+					ptr<u8> its: (Words.Text: type.struct_.name);
+					if not (Converting.IsOwnedPlace: target)
+						call WrongIn: target ('\'' name '\' borrows its ' its ', which can\'t be replaced; only a new variable, field or element gets another');
+					;;
+					elif not (Structs.HasInterface: result.struct_ type.struct_)
+						call WrongIn: target (callee ' returns a ' gives ', which doesn\'t have ' its ', so it can\'t be stored in \'' name '\'');
+					;;
+					return;
+				;;
+			;;
+			if (Members.IsAssignable: target) and (type.HasFields)
+				if type.struct_ is result.struct_ return;
+			;;
+			call WrongIn: target (callee ' returns a ' gives ', which can\'t be stored in ' (Types.Show: type) ' \'' name '\'');
+			return;
+		;;
+		if not (Members.IsAssignable: target) or (type.IsArray) or (type.IsStruct)
+			call WrongIn: target 'the result of a call must go into a variable';
+			return;
+		;;
+		if (type.IsNumeric) and (result.IsString)
+			call WrongIn: target (callee ' returns a str, which can\'t be stored in ' (Types.Show: type) ' \'' name '\'');
+		;;
+		call Converting.PointerWidth: target result type ('\'' name '\'');
+	[end]
+
+	# ---------------------------------------------------------------- what's called
+
+	# Finds a call's method and checks what it's given. False after an error.
+	[Bind: CallParts c; Exprs arguments; ref Scope scope; ref Callee found; : bln]
+		while int i: 0; i < arguments.list.len; i++;
+			call Expressions.Bind: arguments.list:i scope;
+		;;
+		call SplitNegatives: arguments;
+
+		# a struct's method, called on a struct: call c.Add: 3;  call shapes:i.Draw;
+		ref MethodSymbol own;
+		Tried tried: Tried.NOTHING;
+		if c.callee_target exists
+			ref MemberExpr member;
+			if c.callee_target is MemberExpr m
+				member is m as ref;
+			;;
+			if member exists
+				call Expressions.Bind: member.target scope;
+				tried is (OnReceiver: member.target member.member member.of_ref c arguments scope own found);
+			;;
+		;;
+		elif (Naming.LastDot: c.callee) > 0
+			Word before: (Naming.Before: c.callee);
+			if (PlaceType: before scope false) is not 0
+				ref Expr receiver;
+				call Making.Name: before c.callee_start c.callee_stop receiver;
+				call Expressions.Bind: receiver scope;
+				tried is (OnReceiver: receiver (Naming.Ending: c.callee) false c arguments scope own found);
+			;;
+		;;
+		if tried is Tried.WRONG return false;
+		if tried is Tried.CALLED return true;
+
+		# a method variable: call handler: x;  call handlers:i: x;
+		if own is empty
+			ref Expr pointer: c.callee_target;
+			if pointer is empty
+				if (PlaceType: c.callee scope false) is not 0
+					call Making.Name: c.callee c.callee_start c.callee_stop pointer;
+				;;
+			;;
+			if pointer exists return (ThroughPointer: pointer c arguments scope found);
+		;;
+
+		# Hash.Of: x is the hash of whatever x is: the method of data.hash for its kind of value, picked here,
+		# where the kind is known. It's what lets a struct that takes types (a Map<Key Value>) hash a key
+		# without knowing what a Key is.
+		Word name: c.callee;
+		bln hashed: false;
+		if own is empty and name is hash_of
+			ref Callee written;
+			if not (Callees.Find: hash_of scope written)
+				if not (Hashed: c arguments scope own name) return false;
+				hashed is true;
+			;;
+		;;
+
+		if own exists
+			found is own;
+		;;
+		elif not (Callees.Resolve: name scope found)
+			call Unknown: c scope;
+			return false;
+		;;
+		return (Given: c arguments scope name hashed (own exists) found);
+	[end: false]
+
+	# whether what's found can be called from here, with what it's given
+	[Given: CallParts c; Exprs arguments; ref Scope scope; Word name: Word.NONE; bln hashed: false; bln on_struct: false; ref Callee found; : bln]
+		when found
+			is MethodSymbol method_
+				ref MethodSymbol m: method_ as ref;
+				if not on_struct and m.decl.owner.for_struct exists
+					if not (OnSelf: c arguments scope m) return false;
+				;;
+				return (Method: c arguments scope m name hashed);
+			;;
+			is BuiltinCallee b
+				return (OfLanguage: c arguments scope b);
+			;;
+			is MissingCallee missing
+				call Wrong: c.callee_start c.callee_stop (Words.Text: missing.why);
+				return false;
+			;;
+			is OutsideFunctionDecl outside
+				ref OutsideFunctionDecl f: outside as ref;
+				return (Outside: c arguments scope f);
+			;;
+			is SysCallDecl sys_
+				return (OfSystem: c arguments scope sys_);
+			;;
+			is RawBlockDecl raw
+				ref RawBlockDecl block: raw as ref;
+				return (Block: c arguments scope block);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a method of what's before the call's last dot: a vec's own, an interface's, or a struct's
+	[OnReceiver: ref Expr receiver; Word method_: Word.NONE; bln of_ref: false; CallParts c; Exprs arguments; ref Scope scope; ref MethodSymbol own; ref Callee found; : Tried]
+		# call r.Method: ...;  r a ref: the method of the object it refers to
+		if not of_ref
+			if (Converting.IsRefCell: (Binder.TypeOf: receiver))
+				call Refs.Through: receiver scope false;
+			;;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: receiver);
+		if (type.IsVec)
+			if (Vecs.Call: receiver method_ arguments c.callee_start c.callee_stop found) return Tried.CALLED;
+			return Tried.WRONG;
+		;;
+		ref StructSymbol fields;
+		if not (Lookup.FieldsOf: type fields) return Tried.NOTHING;
+		if fields.is_interface
+			if (OnInterface: fields receiver method_ c arguments scope found) return Tried.CALLED;
+			return Tried.WRONG;
+		;;
+		if not (Callees.StructMethod: fields method_ scope own) return Tried.NOTHING;
+		ref Expr self_: receiver;
+		call AsSelf: self_ scope;
+		call arguments.InsertFirst: self_;
+	[end: Tried.OWN]
+
+	# addr receiver, for a struct method's self
+	[AsSelf: ref Expr e; ref Scope scope;]
+		ptr<ExprHead> head: (e.Head);
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsPointer) return;                     # call p.Add; already has the address
+		# ((Make: 4).Twice: a call's new object has no address until it's stored, which is said already)
+		if head.said_store_first
+			ref Expr nothing;
+			call Making.Number: 0 head.start head.stop nothing;
+			ptr<PhiType> of: Types.u8_;
+			if type.struct_ exists
+				of is (Types.Of: type.struct_);
+			;;
+			ptr<ExprHead> its: (nothing.Head);
+			its.type is (Types.PointerTo: of);
+			e is nothing;
+			return;
+		;;
+		ref AddrExpr address: new AddrExpr;
+		address.operand is e;
+		address.head.start is head.start;
+		address.head.stop is head.stop;
+		call Members.Addr: address scope;
+		e is address;
+	[end]
+
+	# another method of the same struct, from inside one: on the same self
+	[OnSelf: CallParts c; Exprs arguments; ref Scope scope; ref MethodSymbol m; : bln]
+		ref StructDecl of: m.decl.owner.for_struct;
+		bln here: false;
+		if scope.class_.for_struct is of and scope.method_ exists
+			here is scope.method_.parameters.len > 0;
+		;;
+		if not here
+			ptr<u8> name: (Words.Text: m.decl.name);
+			call Wrong: c.callee_start c.callee_stop (name ' is a method of struct ' (Words.Text: of.name) '; call it on one, like value.' name);
+			return false;
+		;;
+		ref NameExpr self_: new NameExpr;
+		self_.name is Word.SELF;
+		self_.head.start is c.callee_start;
+		self_.head.stop is c.callee_stop;
+		self_.symbol is scope.method_.parameters:0;
+		self_.head.type is scope.method_.parameters:0.type;
+		ref Expr first: self_;
+		call arguments.InsertFirst: first;
+	[end: true]
+
+	# which of data.hash's methods hashes what it's given: that name, or a ref's own Hash
+	[Hashed: CallParts c; Exprs arguments; ref Scope scope; ref MethodSymbol own; Word name; : bln]
+		if arguments.list.len is not 1
+			call Wrong: c.callee_start c.callee_stop ('Hash.Of takes one value, and was given ' arguments.list.len '; for one text built from parts, put them in parentheses: (Hash.Of: (first second))');
+			return false;
+		;;
+		ptr<PhiType> kind: (Binder.TypeOf: arguments.list:0);
+		if (kind.IsError) return false;
+		bln of_ref: (Converting.IsRefCell: kind);
+		ref Callee there;
+		# (a ref's is of which object it refers to: its own method, in lang/ref.phi)
+		if of_ref
+			if (Callees.Find: (Words.Of: 'Hash.OfNumber') scope there)
+				if (Callees.StructMethod: kind.struct_ hash scope own)
+					call AsSelf: arguments.list:0 scope;
+				;;
+			;;
+		;;
+		Word its: Word.NONE;
+		if (kind.IsString) or (kind.IsTextPointer)
+			its is (Words.Of: 'Hash.OfText');
+		;;
+		elif (kind.IsWide)
+			its is (Words.Of: 'Hash.OfWide');
+		;;
+		elif (kind.IsNumeric) and not (kind.IsPointer) or of_ref
+			its is (Words.Of: 'Hash.OfNumber');
+		;;
+		else
+			call WrongIn: arguments.list:0 ('Hash.Of has no hash for ' (Binder.An: kind) ': it takes a number, a chr, an enum, an i64 or u64, text, or a ref');
+			return false;
+		;;
+		if not (Callees.Find: its scope there)
+			call Wrong: c.callee_start c.callee_stop 'Hash.Of is in data.hash; add use data.hash;';
+			return false;
+		;;
+		if own is empty
+			name is its;
+		;;
+	[end: true]
+
+	# ---------------------------------------------------------------- through an address
+
+	# str into: the caller's own text, which whatever method it is may write
+	[CanBeLent: ref Expr e; : bln]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsError) return true;
+	[end: (type.IsString) and (Members.IsAssignable: e)]
+
+	[ThroughPointer: ref Expr pointer; CallParts c; Exprs arguments; ref Scope scope; ref Callee found; : bln]
+		# call F:x; (no space) reads as an element of F
+		if pointer is IndexExpr i
+			if i.target is NameExpr root
+				ref Symbol symbol;
+				ref Callee callee;
+				if not (Lookup.Find: root.name scope symbol)
+					if (Callees.Resolve: root.name scope callee)
+						call Wrong: c.callee_start c.callee_stop ('put a space after the \':\' that starts the arguments: ' (Words.Text: root.name) ': ...');
+						return false;
+					;;
+				;;
+			;;
+		;;
+		call Expressions.Bind: pointer scope;
+		ptr<PhiType> type: (Binder.TypeOf: pointer);
+		if (type.IsError) return false;
+		ptr<u8> name: (Words.Text: c.callee);
+		ptr<u8> shown: (Types.Show: type);
+		if not (type.IsMethod)
+			call Wrong: c.callee_start c.callee_stop ('\'' name '\' is a ' shown ', not a method');
+			return false;
+		;;
+		ref MethodSignature signature: type.signature;
+		if (signature.result.IsString) or (signature.result.IsObject)
+			bln there: (Members.NeedsHeap: c.start c.stop scope ('a ' (Types.Show: signature.result) ' from ' name));
+		;;
+		int wanted: signature.parameters.len;
+		int given: arguments.list.len;
+		if given is not wanted
+			call Wrong: c.start c.stop (name ' is a ' shown ', which takes ' (Wording.Plural: wanted 'argument') ', but was given ' given);
+		;;
+		while int k: 0; k < given and k < wanted; k++;
+			str what: ('argument ' (k + 1) ' of ' name);
+			if not signature.lent:k
+				call Ranges.ConvertChecked: arguments.list:k signature.parameters:k what;
+				continue;
+			;;
+			call Expressions.Bind: arguments.list:k scope;
+			if not (CanBeLent: arguments.list:k)
+				call WrongIn: arguments.list:k (what ' is a str into, which the method may write: give it a str variable, field or element');
+			;;
+		;;
+		ref PointerCall made_: new PointerCall;
+		made_.target is pointer;
+		made_.signature is signature;
+		found is made_;
+	[end: true]
+
+	# shape.Area: a call through an interface, to the method of whichever struct the shape holds. It's called
+	# like a method value: the address comes from the object's type table.
+	[OnInterface: ref StructSymbol iface; ref Expr receiver; Word method_: Word.NONE; CallParts c; Exprs arguments; ref Scope scope; ref Callee found; : bln]
+		ptr<u8> its: (Words.Text: iface.name);
+		ptr<u8> name: (Words.Text: method_);
+		int place: -1;
+		while int i: 0; i < iface.decl.methods.len; i++;
+			if iface.decl.methods:i.name is method_
+				place is i;
+				break;
+			;;
+		;;
+		if place < 0
+			call Wrong: c.callee_start c.callee_stop ('interface ' its ' has no method ' name);
+			return false;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: receiver);
+		if not (type.IsObject) and not (type.IsPointer)
+			call WrongIn: receiver ('call ' name ' on one ' its ', not on a ' (Types.Show: type));
+			return false;
+		;;
+		if not (Converting.IsPlace: receiver)
+			call WrongIn: receiver ('call ' its '\'s methods on a variable, field or element');
+			return false;
+		;;
+		ref Scope bare: new Scope;
+		bare.unit is scope.unit;
+		ref MethodSignature signature;
+		if not (Results.InterfaceSignature: iface place bare signature)
+			if iface.members.len is 0
+				call Wrong: c.callee_start c.callee_stop ('no struct has ' its ' yet (struct.Name has ' its ' { ... }), so there\'s no ' name ' to call');
+			;;
+			return false;
+		;;
+
+		ref InterfaceMethodExpr target: new InterfaceMethodExpr;
+		target.receiver is receiver;
+		target.of is iface;
+		target.index is place;
+		target.head.start is c.callee_start;
+		target.head.stop is c.callee_stop;
+		target.head.type is (Results.MethodType: signature);
+		call arguments.InsertFirst: receiver;
+		int given: arguments.list.len - 1;
+		int wanted: signature.parameters.len - 1;
+		if given is not wanted
+			call Wrong: c.start c.stop (its '.' name ' takes ' (Wording.Plural: wanted 'argument') ', but was given ' given);
+		;;
+		while int a: 1; a <= given and a <= wanted; a++;
+			str what: ('parameter \'' (Words.Text: iface.decl.methods:place.parameters:(a - 1).name) '\' of ' its '.' name);
+			if not signature.lent:a
+				call Ranges.ConvertChecked: arguments.list:a signature.parameters:a what;
+				continue;
+			;;
+			if not (CanBeLent: arguments.list:a)
+				call WrongIn: arguments.list:a (what ' is the caller\'s own str, which the method may write: give it a str variable, field or element');
+			;;
+		;;
+		if (Binder.Is16: scope)
+			call Wrong: c.callee_start c.callee_stop 'interfaces need 32-bit code (a Kernel or a Program)';
+		;;
+		elif (signature.result.IsString) or (signature.result.IsObject)
+			bln there: (Members.NeedsHeap: c.start c.stop scope ('a ' (Types.Show: signature.result) ' from ' its '.' name));
+		;;
+		ref PointerCall made_: new PointerCall;
+		made_.target is target;
+		made_.signature is signature;
+		found is made_;
+	[end: true]
+
+	# ---------------------------------------------------------------- a method
+
+	[Method: CallParts c; Exprs arguments; ref Scope scope; ref MethodSymbol m; Word name: Word.NONE; bln hashed: false; : bln]
+		ptr<u8> full: (Words.Text: m.name);
+		ptr<u8> short: (Words.Text: m.decl.name);
+		if m.unit is not scope.unit
+			call Wrong: c.callee_start c.callee_stop (full ' is in the ' (UnitName: m.unit) ' and can\'t be called from the ' (UnitName: scope.unit));
+			return false;
+		;;
+		if m.is_interrupt_handler
+			call Wrong: c.callee_start c.callee_stop (full ' is an interrupt handler; install it with call OS.SetInterruptHandler: vector addr ' short ';');
+			return false;
+		;;
+		int count: m.decl.parameters.len;
+		int given: arguments.list.len;
+		int hidden: 0;                                  # self
+		if m.decl.owner.for_struct exists
+			hidden is 1;
+		;;
+		if given > count
+			call WrongIn: arguments.list:count (full ' takes ' (Wording.Plural: count - hidden 'argument') ' but was given ' (given - hidden));
+		;;
+
+		# (a built-in answered by its system's own PHI method, as OS.ThreadStart is on macOS, takes what the
+		# built-in takes, on every system: the method's defaults aren't the built-in's)
+		int place: (Builtins.Find: name);
+		if place >= 0
+			if Builtins.all:place.on_host is m.name and given is not Builtins.all:place.parameters.len
+				call Wrong: c.callee_start c.callee_stop ((Words.Text: Builtins.all:place.name) ' takes ' (BuiltinTakes: place) ' but was given ' given);
+			;;
+		;;
+		call ArgumentLeftOut: m arguments;
+		bln of_block: m.name is heap_count or m.name is heap_hand;
+		while int i: 0; i < count and i < m.parameters.len and i < given; i++;
+			ref VariableSymbol p: m.parameters:i;
+			ptr<u8> its: (Words.Text: p.name);
+			call Refs.Argument: arguments.list:i p.type scope;
+			call Refs.NoteGiven: arguments.list:i m i;
+			if of_block
+				call Members.BlockOf: arguments.list:i;
+			;;
+			call LengthAsSize: arguments.list:i p.name;
+			# (OS.AppendFile: on another system its own module does it, and how that module takes its numbers
+			# isn't something a program should have to answer to; and a hash is of a number's bits, whatever its
+			# sign)
+			if place >= 0 or hashed
+				call Converting.Convert: arguments.list:i p.type ('parameter \'' its '\'');
+				continue;
+			;;
+			call Ranges.ConvertChecked: arguments.list:i p.type ('parameter \'' its '\' of ' short);
+		;;
+	[end: true]
+
+	# A call with fewer arguments than its method has parameters fills them from the left, the rest taking
+	# their defaults; so one left out in the middle moves each after it up one. When an argument plainly isn't
+	# its parameter's kind (a u32 to an int, a pointer to a number, a floating point number to a whole one)
+	# and is just the next one's, that's the likely reason.
+	[ArgumentLeftOut: ref MethodSymbol m; Exprs arguments;]
+		int count: m.decl.parameters.len;
+		if m.parameters.len < count
+			count is m.parameters.len;
+		;;
+		int given: arguments.list.len;
+		if given >= count return;
+		while int i: 0; i < given and i + 1 < count; i++;
+			ptr<PhiType> type: (Binder.TypeOf: arguments.list:i);
+			ptr<PhiType> own: m.parameters:i.type;
+			ptr<PhiType> next: m.parameters:(i + 1).type;
+			if (type.IsError) or (own.IsError) or (next.IsError) continue;
+			# (math on a pointer is typed as a number but keeps the whole address: a pointer here)
+			bln pointer: (type.IsPointer) or (Converting.PointerMath: arguments.list:i);
+			bln to_pointer: (own.IsPointer);
+			# (a written 0 for a pointer is no object, as `Img.Scale: 0 3 3` means: nothing out of place)
+			if to_pointer and not pointer and (Converting.IsZero: arguments.list:i) continue;
+			bln unlike: type is Types.u32_ and own is Types.int_ and not pointer;
+			if pointer is not to_pointer and not (own.IsString) and not (type.IsString)
+				unlike is true;
+			;;
+			if (type.IsFloat) and not (own.IsFloat) and (own.IsNumeric)
+				unlike is true;
+			;;
+			bln like_next: type is next;
+			if pointer
+				like_next is (next.IsPointer);
+			;;
+			if not unlike or not like_next continue;
+			call Converting.Warn: arguments.list:i ((Words.Text: m.decl.name) ' has ' (Wording.Plural: count 'parameter') ' and this call gives ' given ', so \'' (Wording.Written: arguments.list:i)
+				'\' (' (Binder.An: type) ') goes to \'' (Words.Text: m.parameters:i.name) '\' (' (Binder.An: own) '), where it would fit \'' (Words.Text: m.parameters:(i + 1).name)
+				'\' (' (Binder.An: next) '); is an argument missing before it?');
+			return;
+		;;
+	[end]
+
+	# Text.Append: info 'x' info.len; compiles but passes how much text is in info now (often 0), not how much
+	# room it has, so nothing gets written.
+	[LengthAsSize: ref Expr argument; Word parameter: Word.NONE;]
+		if (sizes.Get: parameter) is 0 return;
+		if argument is NameExpr n
+			if n.symbol is empty return;
+			if n.symbol is LengthSymbol l
+				if l.text_ref exists
+					ptr<u8> caller: (Words.Text: l.text_ref.name);
+					call WrongIn: argument ('\'' caller '\' is the caller\'s str, which may grow as it\'s written, so a method can\'t know how much it may write there through a pointer; write into it with '
+						caller ' is ... and ' caller '++ ...');
+					return;
+				;;
+				if l.text_of is empty return;
+				ptr<u8> text: (Words.Text: l.text_of.name);
+				if l.text_of.grows
+					call WrongIn: argument ('\'' text '\' has no size, so it grows as it\'s written and a method can\'t know how much it may write there; give it one (str ' text
+						': [40];), or build it with ' text ' is ... and ' text '++ ...');
+				;;
+				elif l.name is Word.LEN
+					call Converting.Warn: argument ('\'' (Words.Text: n.name) '\' is how much text is in ' text ' now, not how much it can hold; for the size of its buffer write sizeof ' text
+						' (or ' text '.max for the most characters it fits)');
+				;;
+			;;
+		;;
+	[end]
+
+	# call Show: x -1;  passes x and -1, which is easy to misread as x minus 1. After a number (as in 5 -1)
+	# it's plainly a list, and (-1) says it's meant.
+	[SplitNegatives: Exprs arguments;]
+		while int i: 1; i < arguments.list.len; i++;
+			bln negative: false;
+			if arguments.list:i is NumberExpr n
+				negative is n.value < 0 and not n.unsigned64;
+			;;
+			if not negative continue;
+			bln after_number: false;
+			if arguments.list:(i - 1) is NumberExpr b
+				after_number is true;
+			;;
+			if after_number continue;
+			ptr<ExprHead> head: (arguments.list:i.Head);
+			ptr<u8> text: Binder.file.text;
+			if text:(head.start) is not '-' or head.start is 0 continue;
+			int space: text:(head.start - 1);
+			if space is not ' ' and (space < 9 or space > 13) continue;
+			str before: (Wording.SourceText: arguments.list:(i - 1));
+			str number: (Wording.SourceText: arguments.list:i);
+			call Converting.Warn: arguments.list:i ('\'' before ' ' number '\' is two arguments, ' before ' and ' number '; to subtract, write ' before ' - ' (Wording.Part: head.start + 1 head.stop)
+				', or write (' number ') if two are meant');
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- the language's own
+
+	[BuiltinTakes: int place: 0; : str]
+		int count: Builtins.all:place.parameters.len;
+		if count is 0 return 'no arguments';
+		str whole: ((Wording.Plural: count 'argument') ' (');
+		while int i: 0; i < count; i++;
+			if i > 0
+				whole++ ' ';
+			;;
+			whole++ (Words.Text: Builtins.all:place.parameters:i.name);
+		;;
+	[end: (whole ')')]
+
+	[OfLanguage: CallParts c; Exprs arguments; ref Scope scope; BuiltinCallee b; : bln]
+		int place: b.place;
+		ptr<u8> name: (Words.Text: Builtins.all:place.name);
+		int given: arguments.list.len;
+		if Builtins.all:place.only_boot and scope.unit is not UnitKind.BOOT
+			call Wrong: c.callee_start c.callee_stop (name ' can only be used in the ' (UnitName: UnitKind.BOOT));
+			return false;
+		;;
+		if Builtins.all:place.x87 is not Word.NONE
+			if (Binder.Is16: scope)
+				call Wrong: c.callee_start c.callee_stop (name ' needs 32-bit code (a Kernel or a Program)');
+				return false;
+			;;
+			if given is not 1
+				call Wrong: c.start c.stop (name ' takes 1 argument (x) but was given ' given);
+				return false;
+			;;
+			call Converting.Convert: arguments.list:0 Types.f64_ '\'x\'';
+			return true;
+		;;
+
+		Word label: Builtins.all:place.label;
+		if not (Runtime.Provides: (Target: scope.unit Binder.host) label)
+			bln elsewhere: scope.unit is UnitKind.PROGRAM and Binder.host is not Host.PHI_OS;
+			if elsewhere
+				elsewhere is (Runtime.Provides: (Target: scope.unit Host.PHI_OS) label);
+			;;
+			if elsewhere
+				call Wrong: c.callee_start c.callee_stop (name ' isn\'t available in a ' (Hosts.Name: Binder.host) ' program; it works in a PHI OS program');
+				return false;
+			;;
+			if Builtins.all:place.in_kernel is not Word.NONE and scope.unit is UnitKind.KERNEL
+				call Wrong: c.callee_start c.callee_stop (name ' is a program\'s call; in a kernel it\'s ' (Words.Text: Builtins.all:place.in_kernel) ', which needs use ' (Words.Text: Builtins.all:place.in_kernel_use) ';');
+				return false;
+			;;
+			ptr<u8> why: 'it needs the 32-bit kernel\'s drivers; make the program a phi.Name:Kernel';
+			if scope.unit is UnitKind.KERNEL
+				why is 'it needs the BIOS; for graphics in a 32-bit kernel, use drivers.vbe and gfx.draw';
+			;;
+			elif scope.unit is UnitKind.PROGRAM
+				why is 'user programs reach the hardware only through the kernel\'s system calls';
+			;;
+			call Wrong: c.callee_start c.callee_stop (name ' isn\'t available in the ' (UnitName: scope.unit) ' (' why ')');
+			return false;
+		;;
+
+		ref BoundUnit unit: Binder.units:(scope.unit as int);
+		while unit.used_builtins.len <= place
+			unit.used_builtins++ false;
+		;;
+		unit.used_builtins:place is true;
+		int count: Builtins.all:place.parameters.len;
+		if given is not count
+			call Wrong: c.start c.stop (name ' takes ' (BuiltinTakes: place) ' but was given ' given);
+		;;
+		while int i: 0; i < count and i < given; i++;
+			ptr<PhiType> wanted: Types.int_;
+			if Builtins.all:place.parameters:i.text or Builtins.all:place.parameters:i.buffer
+				wanted is (Types.PointerTo: Types.u8_);
+			;;
+			call Converting.Convert: arguments.list:i wanted ('\'' (Words.Text: Builtins.all:place.parameters:i.name) '\'');
+			call Handler: arguments.list:i name (Builtins.all:place.name is thread_start and i is 0);
+		;;
+	[end: true]
+
+	# Whoever calls a handler (an IRQ, a system call) gives it no arguments; OS.ThreadStart gives its method
+	# one, the value: a number or a pointer.
+	[Handler: ref Expr argument; ptr<u8> builtin: 0; bln starts_thread: false;]
+		if argument is AddrExpr a
+			if a.of_method is empty return;
+			ref MethodSymbol m: a.of_method;
+			if m.decl.parameters.len is 0 return;
+			ptr<u8> name: (Words.Text: m.decl.name);
+			if not starts_thread
+				call WrongIn: argument (name ' takes parameters, so ' builtin ' can\'t call it');
+				return;
+			;;
+			if m.parameters.len is 1
+				if (m.parameters:0.type.IsNumeric) return;
+			;;
+			call WrongIn: argument (name ' can\'t be a thread: OS.ThreadStart gives its method one value, a number or a pointer (like [' name ': int value: 0;])');
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- outside functions, system calls, blocks
+
+	[Files: ref LibraryUseDecl library; ptr<u8> between: 0; : str]
+		str files: '';
+		while int i: 0; i < library.paths.len; i++;
+			if i > 0
+				files++ between;
+			;;
+			files++ '\'' (Words.Text: library.paths:i) '\'';
+		;;
+	[end: files]
+
+	# whether an outside function can be called from here; false after saying why not
+	[CanCall: CallParts c; ref Scope scope; ref OutsideFunctionDecl f; ptr<u8> full: 0; : bln]
+		ref LibraryUseDecl library;
+		int at_: (Systems.libraries.Get: f.library);
+		if at_ > 0
+			library is Binder.syntax_.libraries:(at_ - 1);
+			if not library.is_portable
+				library is empty;
+			;;
+		;;
+		if library is empty
+			if (Systems.CallsOutside: scope.class_.base) return true;
+			call Wrong: c.callee_start c.callee_stop (full ' is a function of \'' (Words.Text: f.library_path) '\', used only from a :Windows or :MacOS module (for now), not from '
+				(Words.Text: scope.class_.name) ' (:' (Words.Text: scope.class_.base) ')');
+			return false;
+		;;
+		if not (Hosts.CallsC: Binder.host)
+			# (said once: a library of the vendor folder is hundreds of functions, and its own methods call some,
+			# so one for each would be pages)
+			if Binder.said_no_outside return false;
+			ptr<u8> plain: '';
+			if Binder.host is Host.PHI_OS
+				plain is ' (which a build with no --target is)';
+			;;
+			call Wrong: c.callee_start c.callee_stop (full ' is a function of a C library (' (Files: library ', ') '), which a Windows, macOS or 64-bit Linux program calls, and this is being built as '
+				(Hosts.Name: Binder.host) '\'s' plain ': build it with --target windows64, windows, macos or linux64');
+			Binder.said_no_outside is true;
+			return false;
+		;;
+		if (Words.Size: f.library_path) is 0
+			ptr<u8> its: (Words.Text: f.library);
+			call Wrong: c.callee_start c.callee_stop (its ' has no file named for ' (Hosts.Name: Binder.host) ': use ' (Files: library ' ') ' as ' its
+				'; names a .dll for Windows, a .dylib (or a framework) for macOS and a .so for Linux');
+			return false;
+		;;
+	[end: true]
+
+	[Outside: CallParts c; Exprs arguments; ref Scope scope; ref OutsideFunctionDecl f; : bln]
+		str full: ((Words.Text: f.library) '.' (Words.Text: f.name));
+		if not (CanCall: c scope f full) return false;
+		call Systems.LowerOutside: f;
+		int wanted: f.declared_types.len;
+		int given: arguments.list.len;
+		if given is not wanted
+			str names: '';
+			while int i: 0; i < f.parameters.len; i++;
+				if i is 0
+					names++ ' (';
+				;;
+				else
+					names++ ', ';
+				;;
+				names++ (Words.Text: f.parameters:i.name);
+			;;
+			if names.len > 0
+				names++ ')';
+			;;
+			call Wrong: c.start c.stop (full ' takes ' (Wording.Plural: wanted 'value') names ', but was given ' given);
+		;;
+		new Exprs passed;
+		while int i: 0; i < given and i < wanted; i++;
+			call Passed: arguments.list:i i f full passed scope;
+		;;
+		if f.has_structs and given is wanted
+			arguments.list.len is 0;
+			while each p in passed.list
+				arguments.list++ p;
+			;;
+		;;
+		else
+			while int i: 0; i < passed.list.len and i < given; i++;
+				arguments.list:i is passed.list:i;
+			;;
+		;;
+		ref BoundUnit unit: Binder.units:(scope.unit as int);
+		while each one in unit.outside_functions
+			if one is f return true;
+		;;
+		unit.outside_functions++ f;
+	[end: true]
+
+	# One value for an outside function: a struct by value goes as its pieces, or its address, as this system's
+	# C takes one.
+	[Passed: ref Expr given; int i: 0; ref OutsideFunctionDecl f; ptr<u8> full: 0; Exprs passed; ref Scope scope;]
+		ptr<PhiType> wanted: f.declared_types:i;
+		str what: ('\'' (Words.Text: f.parameters:i.name) '\' of ' full);
+		if not (wanted.IsStruct)
+			call Ranges.ConvertChecked: given wanted what;
+			passed.list++ given;
+			return;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: given);
+		ptr<ExprHead> head: (given.Head);
+		if (type.IsError) or head.said_store_first return;
+		# (a struct, or one that's borrowed or on the heap: a method's parameter, a new one)
+		bln one: (type.HasFields);
+		if one
+			one is (type.struct_ is wanted.struct_);
+		;;
+		if not one or not (Members.IsAssignable: given)
+			str why: (', and this is ' (Binder.An: type));
+			if one
+				why is ', not a value worked out here: put it in a variable first';
+			;;
+			call WrongIn: given (what ' is a ' (Types.Show: wanted) ' by value, so it\'s given one that\'s a variable, a parameter, a field or an element' why);
+			return;
+		;;
+		bln in_pieces: false;
+		while each piece in f.pieces
+			if piece.parameter is not i continue;
+			in_pieces is true;
+			ref Expr part: given;
+			call PieceOf: part piece.offset piece.type scope;
+			passed.list++ part;
+		;;
+		if in_pieces return;
+		ref Expr whole: given;
+		call AddressOf: whole scope;
+		passed.list++ whole;
+	[end]
+
+	# a struct's address as a ptr<u8>, for C to read or fill
+	[AddressOf: ref Expr e; ref Scope scope;]
+		ptr<ExprHead> head: (e.Head);
+		ref TypeRef bytes;
+		call Making.Pointer: Word.U8 head.start head.stop bytes;
+		call Making.Addr: e;
+		call Making.Cast: e bytes;
+		call Expressions.Bind: e scope;
+	[end]
+
+	# One piece of a struct in memory, as a value (or a place to store one): what's at its address + offset,
+	# read as the piece's type.
+	[PieceOf: ref Expr e; int offset: 0; ptr<PhiType> type: 0; ref Scope scope;]
+		ptr<ExprHead> head: (e.Head);
+		int start: head.start;
+		int stop: head.stop;
+		ref TypeRef bytes;
+		call Making.Pointer: Word.U8 start stop bytes;
+		call Making.Addr: e;
+		call Making.Cast: e bytes;
+		if offset is not 0
+			ref Expr by;
+			call Making.Number: offset start stop by;
+			ref Expr moved;
+			call Making.Two: BinaryOp.ADD e by start stop moved;
+			e is moved;
+		;;
+		ref TypeRef its;
+		call Making.Pointer: (Words.Of: (Types.Show: type)) start stop its;
+		call Making.Cast: e its;
+		ref Expr zero;
+		call Making.Number: 0 start stop zero;
+		ref Expr element;
+		call Making.Element: e zero start stop element;
+		e is element;
+		call Expressions.Bind: e scope;
+	[end]
+
+	[OfSystem: CallParts c; Exprs arguments; ref Scope scope; SysCallDecl s; : bln]
+		ptr<u8> name: (Words.Text: s.name);
+		if not (Systems.CallsSystem: scope.class_.base)
+			call Wrong: c.callee_start c.callee_stop ('sys.' name ' is a system call, used only in a module for a system that has them (phi.Name:Linux, :Linux32, :Linux64 or :PhiOS), not in '
+				(Words.Text: scope.class_.name) ' (:' (Words.Text: scope.class_.base) ')');
+			return false;
+		;;
+		int wanted: s.parameter_types.len;
+		int given: arguments.list.len;
+		if not (Hosts.Is64: Binder.host)
+			bln wide: (s.result_type.IsWide);
+			while each t in s.parameter_types
+				if (t.IsWide)
+					wide is true;
+				;;
+			;;
+			if wide
+				call Wrong: c.start c.stop ('sys.' name ' has a 64-bit number, and a 32-bit system\'s calls take and give 32 bits at a time; declare its two halves');
+			;;
+		;;
+		if given is not wanted
+			str names: '';
+			while int i: 0; i < s.parameters.len; i++;
+				if i > 0
+					names++ ', ';
+				;;
+				names++ (Words.Text: s.parameters:i.name);
+			;;
+			call Wrong: c.start c.stop ('sys.' name ' takes ' (Wording.Plural: wanted 'value') ' (' names '), but was given ' given);
+		;;
+		while int i: 0; i < given and i < wanted; i++;
+			call Ranges.ConvertChecked: arguments.list:i s.parameter_types:i ('\'' (Words.Text: s.parameters:i.name) '\' of sys.' name);
+		;;
+	[end: true]
+
+	[Block: CallParts c; Exprs arguments; ref Scope scope; ref RawBlockDecl block; : bln]
+		bln arm_: block.language is Word.ARM;
+		bln on_arm: scope.unit is UnitKind.PROGRAM and (Hosts.IsArm: Binder.host);
+		bln code: arm_ or block.language is Word.ASM or block.language is Word.X64;
+		if not code or arm_ is not on_arm
+			ptr<u8> name: (Words.Text: block.name);
+			str why: ((Words.Text: block.language) '.' name ' can\'t run here; only asm., x64. and arm. blocks can be called');
+			if arm_
+				why is ('arm.' name ' runs only on ARM (a macOS program); x86 code needs asm.' name ' or x64.' name);
+			;;
+			call Wrong: c.callee_start c.callee_stop why;
+			return false;
+		;;
+		if arguments.list.len > 0
+			call WrongIn: arguments.list:0 'assembly blocks don\'t take arguments; set variables and use {name} inside the block';
+		;;
+		call Members.UseBlock: scope.unit block;
+	[end: true]
+
+	# ---------------------------------------------------------------- a name that's nothing
+
+	[Unknown: CallParts c; ref Scope scope;]
+		ptr<u8> name: (Words.Text: c.callee);
+		str why: (Systems.OnlyElsewhere: c.callee);
+		if why.len is 0 and (Strings.Starts: name 'sys.')
+			why is ('there\'s no system call ' name ' for ' (Hosts.Name: Binder.host) ': declare it as ' name ': number  type name ...; in this system\'s module');
+		;;
+		if why.len is 0
+			why is (Callees.TakesTypes: c.callee scope);
+		;;
+		if why.len is 0
+			why is (NeedsWider: c.callee scope);
+		;;
+		if why.len is 0
+			why is (Callees.SeveralClasses: c.callee scope);
+		;;
+		if why.len is 0
+			why is ('unknown method \'' name '\'');
+		;;
+		call Wrong: c.callee_start c.callee_stop why;
+	[end]
+
+	# What's in the library, but not where 16-bit code can use it: Float.Log and the rest of lang.float (what a
+	# program gets when it calls one) work in f64s, and a ref asks the heap (lang/ref.phi's own call of
+	# Heap.Count is what isn't there).
+	[NeedsWider: Word callee: Word.NONE; ref Scope scope; : str]
+		ptr<u8> name: (Words.Text: callee);
+		bln narrow: (Binder.Is16: scope);
+		if narrow and (Strings.Starts: name 'Float.') return (name ' is in lang.float, which works in f64s: it needs 32-bit code (a Kernel or a Program)');
+		if callee is not heap_count and callee is not heap_hand return '';
+		if narrow return 'a ref asks the heap whether its object is still there, and 16-bit code has no heap: a ref needs 32-bit code (a Kernel or a Program)';
+		# (a project's own heap, memory/program_heap.phi beside it: PHI's own answers both)
+	[end: ('a ref asks the heap about its object (' name '), and this program\'s heap has no ' name + 5 ': a heap of a project\'s own answers Count and Hand as PHI\'s does (lib/phi/memory/program_heap.phi)')]
+}

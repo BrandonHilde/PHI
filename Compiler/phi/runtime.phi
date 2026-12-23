@@ -1,0 +1,161 @@
+# The runtime's assembly, a folder of files for each target (lib/x86_16, lib/arm64_macos ...). A file's
+# first lines say what it defines and needs (Compiler/Phi.Compiler/CodeGen/Library.cs):
+#   ; provides: label label ...
+#   ; requires: label label ...
+#   ; hooks: label ...          (events the code calls; a no-op is used if the program has none)
+#   ; init: label ...           (called once when the program starts)
+#   ; inherit: target file ...  (use these files of another target's too)
+use words;
+use user.files;
+use user.strings;
+use user.paths;
+
+struct.Labels
+{
+	Word list[];
+}
+
+struct.RuntimeFile
+{
+	Word name;
+	ptr<u8> text;               # all of it, and a zero
+	Labels provides;
+	Labels requires;
+	Labels hooks;
+	Labels starts;
+	Labels inherits;
+}
+
+struct.RuntimeTarget
+{
+	Word name;
+	ref RuntimeFile files[];
+	ByWord provided;            # the file that defines a label, by its place in files and 1
+}
+
+phi.Runtime:Library
+{
+	Word folder;                # the one the targets' are in
+	ref RuntimeTarget targets[];
+
+	# a target's files, read once
+	[Load: Word name: Word.NONE; ref RuntimeTarget found;]
+		while each t in targets
+			if t.name is name
+				found is t;
+				return;
+			;;
+		;;
+		ref RuntimeTarget made_: new RuntimeTarget;
+		made_.name is name;
+		targets++ made_;
+		found is made_;
+
+		str path: (Paths.Join: (Words.Text: folder) (Words.Text: name));
+		new Listing here;
+		if call here.Read: path throws err
+			throw 'the compiler\'s runtime for ' (Words.Text: name) ' can\'t be read: ' err.message;
+		;;
+		while int i: 0; i < here.names.len; i++;
+			ref RuntimeFile one: new RuntimeFile;
+			one.name is (Words.Of: here.names:i);
+			int size: 0;
+			str whole: (Paths.Join: path here.names:i);
+			one.text is (Files.Load: whole addr size);
+			if one.text is 0
+				throw 'the compiler\'s runtime can\'t be read: ' whole;
+			;;
+			call Header: one;
+			made_.files++ one;
+		;;
+
+		# files borrowed from another target's
+		int own: made_.files.len;
+		while int i: 0; i < own; i++;
+			ref RuntimeFile lends: made_.files:i;
+			if lends.inherits.list.len < 2 continue;
+			ref RuntimeTarget parent;
+			call Load: lends.inherits.list:0 parent;
+			while int k: 1; k < lends.inherits.list.len; k++;
+				bln there: false;
+				while each f in parent.files
+					if f.name is lends.inherits.list:k
+						made_.files++ f;
+						there is true;
+						break;
+					;;
+				;;
+				if not there
+					throw 'the runtime for ' (Words.Text: name) ' uses ' (Words.Text: lends.inherits.list:k) ', which ' (Words.Text: parent.name) ' doesn\'t have';
+				;;
+			;;
+		;;
+		while int i: 0; i < made_.files.len; i++;
+			while each label in made_.files:i.provides.list
+				call made_.provided.Set: label i + 1;
+			;;
+		;;
+	[end]
+
+	[Header: ref RuntimeFile f;]
+		ptr<u8> text: f.text;
+		int at_: 0;
+		while text:at_ is ';'
+			while text:at_ is ';' or text:at_ is ' ' or text:at_ is '\t'
+				at_++;
+			;;
+			int from: at_;
+			while text:at_ is not 0 and text:at_ is not '\n' and text:at_ is not ':' and text:at_ is not ' '
+				at_++;
+			;;
+			if text:at_ is ':'
+				ptr<u8> kind: (Words.Text: (Words.OfBytes: text + from at_ - from));
+				at_++;
+				if (Strings.Same: kind 'provides')
+					call Read: text addr at_ f.provides;
+				;;
+				elif (Strings.Same: kind 'requires')
+					call Read: text addr at_ f.requires;
+				;;
+				elif (Strings.Same: kind 'hooks')
+					call Read: text addr at_ f.hooks;
+				;;
+				elif (Strings.Same: kind 'init')
+					call Read: text addr at_ f.starts;
+				;;
+				elif (Strings.Same: kind 'inherit')
+					call Read: text addr at_ f.inherits;
+				;;
+			;;
+			while text:at_ is not 0 and text:at_ is not '\n'
+				at_++;
+			;;
+			if text:at_ is '\n'
+				at_++;
+			;;
+		;;
+	[end]
+
+	[Read: ptr<u8> text: 0; ptr<int> at_: 0; Labels labels;]
+		int i: at_:0;
+		while text:i is not 0 and text:i is not '\n'
+			while text:i is ' ' or text:i is '\r'
+				i++;
+			;;
+			int from: i;
+			while text:i is not 0 and text:i is not '\n' and text:i is not ' ' and text:i is not '\r'
+				i++;
+			;;
+			if i > from
+				labels.list++ (Words.OfBytes: text + from i - from);
+			;;
+		;;
+		at_:0 is i;
+	[end]
+
+	# whether a target's runtime defines a label
+	[Provides: Word target: Word.NONE; Word label: Word.NONE; : bln]
+		ref RuntimeTarget its;
+		call Load: target its;
+	[end: (its.provided.Get: label) is not 0]
+}

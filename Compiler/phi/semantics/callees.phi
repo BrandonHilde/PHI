@@ -20,6 +20,7 @@ struct.BuiltinCallee has Callee
 {
 	Word name;
 	int place;
+	ref FailTest fails;         # which of its answers say it failed, once that's asked (Results.FailsOf)
 
 	[CalleeName: : Word]
 	[end: name]
@@ -514,6 +515,79 @@ phi.Callees:Library
 		if having.list.len < 2 return '';
 		call having.Sort;
 	[end: ('\'' (Words.Text: name) '\' is a method of ' having.list.len ' classes (' (having.Join: ', ' EVERY Word.NONE) '), so it needs its class: write ' (having.Join: ' or ' 3 name))]
+
+	# for a method that takes types, called without them: how to give them, or ''
+	[TakesTypes: Word callee: Word.NONE; ref Scope scope; : str]
+		int dot: (Naming.LastDot: callee);
+		Word class_: scope.class_.name;
+		if dot >= 0
+			class_ is (Naming.Before: callee);
+		;;
+		Word name: (Naming.Ending: callee);
+		ref MethodTemplate t;
+		while each m in Binder.syntax_.method_templates
+			if m.owner.name is class_ and m.name is name
+				t is m;
+				break;
+			;;
+		;;
+		# on an object (stack.Convert), whose struct has one; or one given types that its struct has no such method for
+		if t is empty and dot >= 0
+			while each s in Binder.scopes
+				if s.class_.name is class_ and s.class_.for_struct is empty return '';
+			;;
+			ptr<u8> text: (Words.Text: name);
+			int at_: 0;
+			while text:at_ is not 0 and text:at_ is not '<'
+				at_++;
+			;;
+			bln given: text:at_ is '<';
+			Word plain: (Words.OfBytes: text at_);
+			new WordList owners;
+			while each m in Binder.syntax_.method_templates
+				if m.owner.for_struct is empty or m.name is not plain continue;
+				if t is empty
+					t is m;
+				;;
+				call owners.AddOnce: m.owner.name;
+			;;
+			if t is empty return '';
+			if given
+				str its: (owners.Join: ', ' 3 Word.NONE);
+				ptr<u8> one: 'a ';
+				ptr<u8> has_: 'has';
+				if owners.list.len > 1
+					one is 'one of ';
+					has_ is 'have';
+				;;
+				ptr<u8> shown: (Words.Text: plain);
+				return ('\'' (Words.Text: class_) '\' has no method ' shown ' that takes types: it isn\'t ' one its ', which ' has_ ' [' shown '<' (TypeNames: t false) '>]');
+			;;
+		;;
+		if t is empty return '';
+		ptr<u8> whole: (Words.Text: callee);
+		str types: (TypeNames: t false);
+		str how: ('a type, which each call gives it: ' whole '<' types '>, with the type in ' types '\'s');
+		if t.parameters.len is not 1
+			how is (t.parameters.len ' types, which each call gives it: ' whole '<' types '>, with the types in their');
+		;;
+	[end: ((Words.Text: name) ' takes ' how ' place, like ' whole '<' (TypeNames: t true) '>')]
+
+	# a template's own types' names, or an int for each
+	[TypeNames: ref MethodTemplate t; bln as_ints: false; : str]
+		str names: '';
+		while int i: 0; i < t.parameters.len; i++;
+			if i > 0
+				names++ ' ';
+			;;
+			if as_ints
+				names++ 'int';
+			;;
+			else
+				names++ (Words.Text: t.parameters:i.name);
+			;;
+		;;
+	[end: names]
 
 	# a name used as a value that is really a method: how to call it there, or ''
 	[Hint: Word name: Word.NONE; ptr<u8> arguments: 0; ref Scope scope; : str]

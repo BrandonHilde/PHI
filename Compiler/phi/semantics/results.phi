@@ -1,0 +1,607 @@
+# What methods give back: as their headers say, or from their [end: value], which is bound the first time
+# anyone asks; which answers mean a method failed; and what an interface's methods take and give
+# (ReturnTypeOf, BindFails, FitResult and InterfaceSignature in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use source;
+use user.strings;
+use syntax.tree;
+use syntax.nodes;
+use semantics.types;
+use semantics.symbols;
+use semantics.builtins;
+use semantics.folding;
+use semantics.state;
+use semantics.structs;
+use semantics.lookup;
+use semantics.wording;
+use semantics.convert;
+use semantics.ranges;
+use semantics.callees;
+use semantics.declare;
+use semantics.members;
+use semantics.expressions;
+
+phi.Results:Library
+{
+	# What a method returns. A call may come before the method it calls, so its [end: value] is bound the
+	# first time anyone asks.
+	[Of: ref MethodSymbol m; : ptr<PhiType>]
+		ref MethodDecl decl: m.decl;
+		if decl.result is empty or m.result_bound return m.return_type;
+		if m.result_binding
+			if decl.declared_result exists return m.return_type;
+			# A's [end: ...] calls A, as in [end: n * (Factorial: n - 1)]: assume a number, and check the
+			# assumption once the value's type is known
+			m.return_type_assumed is true;
+			return Types.int_;
+		;;
+
+		m.result_binding is true;
+		ref SourceFile outer_file: Binder.file;
+		int outer_unsafe: Binder.unsafe_depth;
+		Binder.file is (Declaring.FileOf: decl);
+		Binder.unsafe_depth is 0;
+
+		# [end: ...] sees the method's variables as they are at its end, wherever it's bound from: a call met
+		# before the method's own statements (where the block names in sight are another method's, or none),
+		# or the method's own first return, which can be in a block whose own variable of that name is in
+		# sight there (and a later one isn't yet)
+		ref MethodSymbol outer_method: Lookup.block_method;
+		int outer_base: Lookup.base;
+		int words: Lookup.block_words.len;
+		int starts: Lookup.block_starts.len;
+		Lookup.base is words;
+		Lookup.block_method is m;
+		call Lookup.OpenBlock;
+		while int i: 0; i < decl.end_names.words.len; i++;
+			ref Symbol symbol: decl.end_names.symbols:i;
+			ref VariableSymbol v;
+			if symbol is VariableSymbol one
+				v is one as ref;
+			;;
+			if v exists
+				call Lookup.Show: decl.end_names.words:i v;
+			;;
+		;;
+
+		Expressions.allow_object is true;
+		call Expressions.Bind: decl.result decl.scope;
+		call FromValue: m;
+
+		Binder.file is outer_file;
+		Binder.unsafe_depth is outer_unsafe;
+		Lookup.block_words.len is words;
+		Lookup.block_symbols.len is words;
+		Lookup.block_starts.len is starts;
+		Lookup.base is outer_base;
+		Lookup.block_method is outer_method;
+		m.result_binding is false;
+		m.result_bound is true;
+		call Fails: m;
+	[end: m.return_type]
+
+	# the type a method's [end: value] gives it
+	[FromValue: ref MethodSymbol m;]
+		ref MethodDecl decl: m.decl;
+		ptr<PhiType> type: (Binder.TypeOf: decl.result);
+		ptr<ExprHead> head: (decl.result.Head);
+		int start: head.start;
+		int stop: head.stop;
+		ptr<u8> name: (Words.Text: decl.name);
+		bln text: false;
+		if decl.result is StringExpr s
+			text is true;
+		;;
+		if decl.declared_result exists
+			if (m.return_type.IsObject)
+				bln there: (Members.NeedsHeap: start stop decl.scope ('returning a ' (Types.Show: m.return_type)));
+			;;
+			if not (type.IsError) and not (m.return_type.IsError)
+				call Fit: m decl.result;
+			;;
+		;;
+		# [end: 'none'] in a method whose returns hand back text pointers is a ptr<u8> method too (the literal
+		# lives as long as the program, so its address can be handed back)
+		elif text and (ReturnsTextPointer: m)
+			m.return_type is (Types.PointerTo: Types.u8_);
+			call Converting.Convert: decl.result m.return_type 'the returned value';
+		;;
+		# [end: 'N'] and [end: name:0] are characters, when each of its returns is one too
+		elif ((Converting.CharacterOf: decl.result) >= 0 or (type.IsChar)) and (ReturnsOnlyCharacters: m)
+			m.return_type is Types.chr_;
+			if text
+				call Converting.Convert: decl.result m.return_type 'the returned value';
+			;;
+		;;
+		elif (type.IsError)
+			m.return_type is Types.error;       # (said already: no more errors from its calls)
+		;;
+		elif (type.IsString)
+			m.return_type is Types.str_;
+		;;
+		elif (type.IsPointer)
+			m.return_type is type;              # a ptr<u8> result still prints as text
+		;;
+		elif (Converting.MovedPointer: decl.result) is not 0
+			m.return_type is (Converting.MovedPointer: decl.result);     # [end: text + n] is still a ptr<u8>
+		;;
+		# (an 8- or 16-bit whole number is given back as itself, as every other type is: a u8's [end: best]
+		# gives a u8, so a List<u8>'s Largest goes back into a u8)
+		elif (IsSmall: type)
+			m.return_type is type;
+		;;
+		elif (type.IsNumeric)
+			m.return_type is Types.int_;
+			if (type.IsUnsigned32)
+				m.return_type is Types.u32_;
+			;;
+		;;
+		elif (type.IsWide) or (type.IsFloat) or (type.IsVec)
+			m.return_type is type;
+		;;
+		elif (type.HasFields)
+			# the caller gets an object of its own: a new local is handed over, anything else copied
+			m.return_type is (Types.ObjectOf: type.struct_);
+			bln there: (Members.NeedsHeap: start stop decl.scope ('returning a ' (Types.Show: type)));
+		;;
+		else
+			call Wrong: start stop ('a method can return a number, a str or an object, not a ' (Types.Show: type));
+		;;
+
+		if not m.return_type_assumed return;
+		ptr<PhiType> given: m.return_type;
+		if (given.IsString) or (given.IsObject)
+			call Wrong: start stop (name ' returns a ' (Types.Show: given) ' and uses its own result in [end: ...]; store that result in a variable first');
+		;;
+		# (taken for an int where it called itself: an f64's value would be left in the FPU and an i64's top
+		# half or a pointer's dropped, with nothing to say so)
+		elif (given.IsWide) or (given.IsFloat) or (given.IsPointer)
+			call Wrong: start stop (name ' returns ' (Binder.An: given) ' and uses its own result in [end: ...], which is worked out before that\'s known; say what it returns in its header: ['
+				name ': ... : ' (Types.Show: given) ']');
+		;;
+	[end]
+
+	# an 8- or 16-bit whole number: i8, u8, i16, u16 (not a chr, a bln or an enum)
+	[IsSmall: ptr<PhiType> t: 0; : bln]
+		if t.length > 0 or t.open return false;
+	[end: t.kind >= TypeKind.I8 and t.kind <= TypeKind.U16]
+
+	# the variable a name is in a method, or false
+	[VariableIn: Word name: Word.NONE; ref MethodSymbol m; ref VariableSymbol found; : bln]
+		ref Symbol symbol;
+		if not (Lookup.Find: name m.decl.scope symbol) return false;
+		if symbol is VariableSymbol v
+			found is v as ref;
+			return true;
+		;;
+	[end: false]
+
+	# Does one of the method's returns hand back a ptr<u8> (an addr, or a ptr<u8> variable)? Asked before the
+	# body is bound, so it looks at what each return names.
+	[ReturnsTextPointer: ref MethodSymbol m; : bln]
+		new Nodes all;
+		call all.Body: m.decl.body;
+		while (all.Next)
+			if all.statement is empty continue;
+			ref Expr value;
+			if all.statement is ReturnStmt r
+				value is r.value;
+			;;
+			if value is empty continue;
+			ref VariableSymbol v;
+			when value
+				is AddrExpr a
+					bln of_method: false;
+					if a.operand is NameExpr target
+						of_method is not (VariableIn: target.name m v);
+					;;
+					if not of_method return true;
+				;;
+				is NameExpr n
+					if (VariableIn: n.name m v)
+						if (v.type.IsTextPointer) return true;
+					;;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+
+	# Is each of the method's returns surely a character? Any other (return -1, return name) makes its result
+	# what it was without them: a number can't be cut to a byte, as code like `if (Next) is -1` counts on
+	# it, and text is text. Asked before the body is bound, so it looks at what each return names.
+	[ReturnsOnlyCharacters: ref MethodSymbol m; : bln]
+		new Nodes all;
+		call all.Body: m.decl.body;
+		while (all.Next)
+			if all.statement is empty continue;
+			ref Expr value;
+			bln returns: false;
+			if all.statement is ReturnStmt r
+				returns is true;
+				value is r.value;
+			;;
+			if not returns continue;
+			if value is empty return false;
+			if not (IsCharacter: value m) return false;
+		;;
+	[end: true]
+
+	[IsCharacter: ref Expr value; ref MethodSymbol m; : bln]
+		ref VariableSymbol v;
+		when value
+			is StringExpr s
+				return ((Folding.Character: s.value) >= 0);
+			;;
+			is NameExpr n
+				if not (VariableIn: n.name m v) return false;
+				return (v.type.IsChar);
+			;;
+			is CastExpr c
+				return (c.target_type.name is Word.CHR);
+			;;
+			is IndexExpr i
+				if i.target is NameExpr text
+					if not (VariableIn: text.name m v) return false;
+					if (v.type.IsArray)
+						ptr<PhiType> element: (Types.Element: v.type);
+						return (element.IsChar);
+					;;
+					if (v.type.IsString) return true;
+					return (v.type.pointee is Types.chr_);
+				;;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- a value going back
+
+	# A value going back from a method: a return, or an [end: value] whose header says what it returns.
+	[Fit: ref MethodSymbol m; ref Expr value;]
+		ptr<PhiType> result: m.return_type;
+		ptr<PhiType> type: (Binder.TypeOf: value);
+		ptr<u8> name: (Words.Text: m.decl.name);
+		bln declared: m.decl.declared_result exists;
+		ptr<u8> from: 'from its [end: value]';
+		if declared
+			from is 'its header says so';
+		;;
+		ptr<u8> back: 'the returned value';
+		if (result.IsObject) or (type.HasFields)
+			if (type.HasFields)
+				if (Converting.RefFits: type.struct_ result.struct_) return;
+			;;
+			call WrongIn: value (name ' returns ' (Binder.An: result) ' (' from '), but this is ' (Binder.An: type));
+			return;
+		;;
+		bln text: false;
+		if value is StringExpr s
+			text is true;
+		;;
+		# a one-character string like '/' is a number here, as anywhere a number goes
+		if text and not (result.IsString) and not ((result.IsTextPointer) and declared)
+			if (Converting.CharacterOf: value) >= 0
+				call Converting.Convert: value Types.int_ back;
+				return;
+			;;
+		;;
+		# a string literal lives as long as the program, so its address can be handed back
+		if text and (result.IsTextPointer)
+			call Converting.Convert: value result back;
+			return;
+		;;
+		bln wants_text: (result.IsString);
+		bln has_text: (type.IsString);
+		if wants_text is not has_text
+			ptr<u8> gives: 'number';
+			if wants_text
+				gives is 'str';
+			;;
+			elif (result.IsPointer)
+				gives is (Types.Show: result);
+			;;
+			call WrongIn: value (name ' returns a ' gives ' (' from '), but this is ' (Binder.An: type));
+			return;
+		;;
+		if wants_text return;
+		# an 8- or 16-bit answer from [end: value], and a return of something wider: the header says which
+		bln small: (IsSmall: result);
+		if small and not declared and (Ranges.WholeNumber: type)
+			if (Ranges.WholeBits: type) > (Ranges.WholeBits: result)
+				Wide known;
+				Range can;
+				Range holds;
+				call Ranges.Of: value can;
+				call Ranges.WholeRange: result holds;
+				if not (Ranges.Known: value known) and not (can.Within: holds)
+					ptr<u8> its: (Types.Show: result);
+					call WrongIn: value (name ' gives back ' (Binder.An: result) ' (' from '), and this is ' (Binder.An: type) ', which may not fit: write `as ' its '` for its low '
+						(Ranges.WholeBits: result) ' bits, or say what ' name ' gives back in its header ([' name ': ... : ' (Types.Show: type) '])');
+					return;
+				;;
+			;;
+		;;
+		# (a whole number given back is held to the same rule as any other value going in: an i64 or u64 too,
+		# so -1 never comes out of a u64 method as 18446744073709551615)
+		if result is Types.int_ or result is Types.u32_ or (result.IsWide) or small
+			call Ranges.ConvertChecked: value result back;
+			return;
+		;;
+		if (result.IsPointer) or (result.IsFloat) or (result.IsVec)
+			call Converting.Convert: value result back;
+			return;
+		;;
+		call Converting.Convert: value Types.int_ back;
+	[end]
+
+	# ---------------------------------------------------------------- answers that mean it failed
+
+	# [end: value throws below 0]: the value that a method's failing answers are compared with, worked out,
+	# and checked against what the method returns. The answer has to be one a comparison with a number says
+	# something about: a whole number, a bln, a chr, an enum or a pointer.
+	[Fails: ref MethodSymbol m;]
+		ref FailTest fails: m.decl.fails;
+		if fails is empty return;
+		if fails.bound return;
+		fails.bound is true;
+		ref SourceFile outer: Binder.file;
+		Binder.file is (Declaring.FileOf: m.decl);
+		ptr<PhiType> result: m.return_type;
+		ptr<u8> name: (Words.Text: m.decl.name);
+		call Expressions.Bind: fails.value m.decl.scope;
+		ptr<PhiType> type: (Binder.TypeOf: fails.value);
+		i64 value: 0;
+		bln known: false;
+		if not (type.IsError)
+			known is (Folding.Evaluate: fails.value addr value);
+		;;
+		str why: '';
+		if (type.IsError) or (result.IsError)
+			# (said already)
+		;;
+		elif (result.IsVoid)
+			why is (name ' gives no answer, so there\'s none to say it failed; a method with no answer fails with throw');
+		;;
+		# (an i64 or u64 too: OS.FileSize's answer is an i64, and -1 says it failed)
+		elif not (result.IsNumeric) and not (result.IsWide)
+			why is (name ' returns ' (Binder.An: result) ', and an answer that says it failed is a whole number, a bln, a chr, an enum or a pointer; a method that returns anything else fails with throw');
+		;;
+		elif not known
+			call WrongIn: fails.value 'the answer that means it failed has to be known when the program is built: a number, true or false, a constant or an enum\'s value';
+		;;
+		elif (result.IsPointer) and (value is not 0 or fails.op is not BinaryOp.EQUAL and fails.op is not BinaryOp.NOT_EQUAL)
+			why is (name ' returns ' (Binder.An: result) ': the answer that says it failed is 0 (throws 0), as nothing else about an address does');
+		;;
+		elif (result.IsUnsigned32) and (value < 0 or fails.op is BinaryOp.LESS and value <= 0)
+			why is (name ' returns ' (Binder.An: result) ', which is never less than 0, so `throws ' (Words.Text: fails.words) '` would never say it failed');
+		;;
+		else
+			fails.known is true;
+			fails.constant is value;
+		;;
+		if why.len > 0
+			call Wrong: fails.start fails.stop why;
+		;;
+		Binder.file is outer;
+	[end]
+
+	# The answers that say a callee failed, if it says which ([end: value throws below 0], or a built-in's
+	# own), with the value worked out. False if it doesn't say, or said it wrongly (which its own error has
+	# reported).
+	[FailsOf: ref Callee callee; ref FailTest found; : bln]
+		if callee is empty return false;
+		when callee
+			is MethodSymbol method_
+				if method_.decl.fails is empty return false;
+				ref MethodSymbol m: method_ as ref;
+				if not m.result_bound
+					ptr<PhiType> type: (Of: m);
+				;;
+				call Fails: m;
+				if not m.decl.fails.known return false;
+				found is m.decl.fails;
+				return true;
+			;;
+			is BuiltinCallee b
+				Word words: Builtins.all:(b.place).fails;
+				if words is Word.NONE return false;
+				if b.fails is empty
+					b.fails is new FailTest;
+					call ReadFails: b.fails words;
+				;;
+				found is b.fails;
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# 'below 0', 'atmost 0', '0': a built-in's
+	[ReadFails: ref FailTest fails; Word words: Word.NONE;]
+		ptr<u8> text: (Words.Text: words);
+		fails.words is words;
+		fails.bound is true;
+		fails.known is true;
+		fails.op is BinaryOp.EQUAL;
+		int at_: 0;
+		if (Strings.Starts: text 'below ')
+			fails.op is BinaryOp.LESS;
+			at_ is 6;
+		;;
+		elif (Strings.Starts: text 'atmost ')
+			fails.op is BinaryOp.LESS_EQUAL;
+			at_ is 7;
+		;;
+		elif (Strings.Starts: text 'above ')
+			fails.op is BinaryOp.GREATER;
+			at_ is 6;
+		;;
+		elif (Strings.Starts: text 'atleast ')
+			fails.op is BinaryOp.GREATER_EQUAL;
+			at_ is 8;
+		;;
+		bln under: text:at_ is '-';
+		if under
+			at_++;
+		;;
+		while text:at_ is not 0
+			fails.constant is fails.constant * 10 + (text:at_ - '0');
+			at_++;
+		;;
+		if under
+			fails.constant is 0 - fails.constant;
+		;;
+	[end]
+
+	[OfBuiltin: BuiltinCallee b; : ptr<PhiType>]
+		when Builtins.all:(b.place).gives
+			is BuiltinGives.F64
+				return Types.f64_;
+			;;
+			is BuiltinGives.TEXT BuiltinGives.ADDRESS
+				return (Types.PointerTo: Types.u8_);
+			;;
+			is BuiltinGives.U32
+				return Types.u32_;
+			;;
+			else
+			;;
+		;;
+	[end: Types.int_]
+
+	# what a callee's answer is, for the variable a guard keeps it in
+	[AnswerOf: ref Callee callee; : ptr<PhiType>]
+		when callee
+			is MethodSymbol method_
+				ref MethodSymbol m: method_ as ref;
+				return (Of: m);
+			;;
+			is BuiltinCallee b
+				return (OfBuiltin: b);
+			;;
+			else
+			;;
+		;;
+	[end: Types.int_]
+
+	# ---------------------------------------------------------------- signatures
+
+	# what a method takes and returns, as a method<...> type says it
+	[SignatureType: ref MethodSymbol m; : ptr<PhiType>]
+		ptr<PhiType> result: (Of: m);
+		new MethodSignature made_;
+		while each p in m.parameters
+			ptr<PhiType> one: p.type;
+			if (one.IsString)
+				one is Types.str_;
+			;;
+			made_.parameters++ one;
+			made_.lent++ p.text_ref;
+		;;
+		made_.result is (Structs.ResultKind: result);
+	[end: (Types.MethodOf: made_)]
+
+	# the type of a value called as a signature says
+	[MethodType: ref MethodSignature signature; : ptr<PhiType>]
+		new MethodSignature made_;
+		while int i: 0; i < signature.parameters.len; i++;
+			made_.parameters++ signature.parameters:i;
+			made_.lent++ signature.lent:i;
+		;;
+		made_.result is signature.result;
+	[end: (Types.MethodOf: made_)]
+
+	# (a pointer or a chr is given back as itself, any other number as an int)
+	[InterfaceResult: ptr<PhiType> t: 0; : ptr<PhiType>]
+		if (t.IsPointer) or (t.IsChar) or not (t.IsNumeric) return t;
+	[end: Types.int_]
+
+	# What an interface's method takes (self first, then what the interface says) and returns: what its header
+	# says, or else what the first struct with the interface returns.
+	[InterfaceSignature: ref StructSymbol iface; int i: 0; ref Scope scope; ref MethodSignature found; : bln]
+		while iface.signatures.len <= i
+			ref MethodSignature none;
+			iface.signatures++ none;
+		;;
+		if iface.signatures:i exists
+			found is iface.signatures:i;
+			return true;
+		;;
+		ref SourceFile was: Binder.file;
+		Binder.file is iface.decl.file;
+		bln good: (MakeSignature: iface i scope found);
+		Binder.file is was;
+		if good
+			iface.signatures:i is found;
+		;;
+	[end: good]
+
+	[MakeSignature: ref StructSymbol iface; int i: 0; ref Scope scope; ref MethodSignature found; : bln]
+		ref MethodDecl wanted: iface.decl.methods:i;
+		ref Scope no_scope;
+		# self is the object it holds; then the parameters as a struct method's are seen from outside (a struct
+		# is borrowed, a str is a copy unless it's the caller's own text)
+		new MethodSignature made_;
+		made_.parameters++ (Types.PointerTo: Types.u8_);
+		made_.lent++ false;
+		while each p in wanted.parameters
+			ptr<PhiType> t: (Structs.Resolve: p.type no_scope true);
+			if (t.IsError) return false;
+			if p.buffer_size exists
+				call WrongIn: p.buffer_size ('an array parameter takes an array of any length; leave out the size: ' (Words.Text: p.name) '[]');
+				return false;
+			;;
+			bln lent: (t.IsString) and p.values.list.len is 0;      # str target; is the caller's own text
+			if p.unsized
+				# int numbers[] (or new Point points[]): the caller's array, of any length
+				lent is false;
+				if p.is_new and (t.IsStruct)
+					t is (Types.ObjectOf: t.struct_);
+				;;
+				elif (t.IsString)
+					t is Types.str_;
+				;;
+				t is (Types.OpenOf: t);
+			;;
+			elif (t.IsString)
+				t is Types.str_;
+			;;
+			elif (t.IsStruct)
+				t is (Types.ObjectOf: t.struct_);
+			;;
+			made_.parameters++ t;
+			made_.lent++ lent;
+		;;
+		if wanted.declared_result exists
+			# the interface says, so no struct has to: seen as a method's result is
+			ptr<PhiType> declared: (Structs.Resolve: wanted.declared_result no_scope true);
+			if (declared.IsError) return false;
+			if (declared.IsString)
+				made_.result is Types.str_;
+			;;
+			elif (declared.IsStruct)
+				made_.result is (Types.ObjectOf: declared.struct_);
+			;;
+			else
+				made_.result is (InterfaceResult: declared);
+			;;
+		;;
+		elif iface.decl.file.is_compiled or Binder.for_library and iface.members.len is 0
+			# a library's method that doesn't say returns nothing, since it may be the program's structs that
+			# have the interface; in a program, nothing could ever run this call
+			made_.result is Types.void_;
+		;;
+		else
+			if iface.members.len is 0 return false;             # nothing has it yet: nothing to call
+			ref MethodSymbol first;
+			if not (Callees.StructMethod: iface.members:0 wanted.name scope first) return false;
+			made_.result is (InterfaceResult: (Of: first));
+		;;
+		ref MethodSignature kept: (Types.Signature: made_);
+		found is kept;
+	[end: true]
+}

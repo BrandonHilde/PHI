@@ -1,0 +1,179 @@
+# Refs. A `ref Node` is a Ref<Node> kept in place (lib/phi/lang/ref.phi): where the object is and the heap's
+# count for it. What's done with one is written as calls of that struct's methods and uses of the pointer
+# (r.Live) gives, so nothing after the binder knows a ref from any other struct: r.tag is (r.Live).tag,
+# r exists is (r.Live) exists, r is x as ref is call r.To: addr x. One ref copied into another and two
+# compared are a struct's (the refs in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use source;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.structs;
+use semantics.making;
+use semantics.wording;
+use semantics.convert;
+use semantics.expressions;
+
+# A ref parameter handed on to another method's.
+struct.RefHandedOn
+{
+	ref VariableSymbol from;
+	ref VariableSymbol to;
+}
+
+# A ref to a struct given to a method that takes a ref to an interface the struct has.
+struct.RefWidened
+{
+	ref SourceFile file;
+	ref Expr given;
+	ptr<PhiType> type;
+	ref MethodSymbol method_;
+	int parameter;
+}
+
+phi.Refs:Library
+{
+	Word live: (Words.Of: 'Live');
+	Word held: (Words.Of: 'Held');
+	Word trusted: (Words.Of: 'Trusted');
+
+	# a method that's lent a ref can set it (found is of.parent;), and one that takes a ref to an interface can
+	# put any struct's object in it: a ref to one struct is lent to it only when it doesn't
+	RefHandedOn handed_on[];
+	RefWidened widened[];
+
+	[Start]
+		handed_on.len is 0;
+		widened.len is 0;
+	[end]
+
+	# Where the object a ref refers to is, as a pointer to it: (r.Live), which is 0 when the object has been
+	# freed since (or none was set), so using it is the error an empty object's use is; in unsafe,
+	# (r.Trusted), which doesn't ask the heap. A ref to an interface is asked for (r.Held): what it refers to
+	# has to say which struct it is, which a struct a class keeps in place doesn't.
+	[Through: ref Expr e; ref Scope scope; bln as_interface: false;]
+		ref StructSymbol to;
+		bln there: (Converting.RefersTo: (Binder.TypeOf: e) to);
+		Word by: live;
+		if as_interface
+			by is held;
+		;;
+		elif there
+			if to.is_interface
+				by is held;
+			;;
+		;;
+		if Binder.unsafe_depth > 0
+			by is trusted;
+		;;
+		ref MemberExpr made_;
+		call Making.Member: e by made_;
+		made_.in_parens is true;
+		made_.of_ref is true;
+		e is made_;
+		call Expressions.Bind: e scope;
+	[end]
+
+	# A ref given where the object it refers to is wanted (a struct parameter, which is lent it for the call,
+	# or a pointer to one): where the object is, asked of the heap first.
+	[Argument: ref Expr e; ptr<PhiType> parameter: 0; ref Scope scope;]
+		ref StructSymbol to;
+		if not (Converting.RefersTo: (Binder.TypeOf: e) to) or (Converting.IsRefCell: parameter) return;
+		# (lent as an interface it has: what's lent has to say which struct it is)
+		if (parameter.IsObject)
+			if parameter.struct_.is_interface and parameter.struct_ is not to and (Structs.IsOrHas: to parameter.struct_)
+				call Through: e scope true;
+				ptr<PhiType> given: (Binder.TypeOf: e);
+				if (given.IsError) return;
+				ptr<ExprHead> head: (e.Head);
+				ref TypeRef written;
+				call Making.Type: Word.PTR head.start head.stop written;
+				call Making.Cast: e written;
+				head is (e.Head);
+				head.type is (Types.PointerTo: (Types.Of: parameter.struct_));
+				return;
+			;;
+		;;
+		bln takes_it: false;
+		if (parameter.HasFields)
+			takes_it is (parameter.struct_ is to);
+		;;
+		elif (parameter.IsPointer)
+			takes_it is (parameter.pointee.struct_ is to or parameter.pointee is Types.u8_);
+		;;
+		if takes_it
+			call Through: e scope false;
+		;;
+	[end]
+
+	[NoteSet: ref Expr target;]
+		if target is empty return;
+		ref VariableSymbol p;
+		if not (Parameter: target p) return;
+		if (Converting.IsRefCell: p.type)
+			p.ref_set is true;
+		;;
+	[end]
+
+	# a parameter of this method, by its name
+	[Parameter: ref Expr e; ref VariableSymbol found; : bln]
+		if e is NameExpr n
+			if n.symbol is empty return false;
+			if n.symbol is VariableSymbol v
+				if not v.is_parameter return false;
+				found is v as ref;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	[NoteGiven: ref Expr given; ref MethodSymbol m; int k: 0;]
+		ptr<PhiType> wanted: m.parameters:k.type;
+		ptr<PhiType> type: (Binder.TypeOf: given);
+		if not (Converting.IsRefCell: type) or not (Converting.IsRefCell: wanted) return;
+		ref VariableSymbol p;
+		if (Parameter: given p)
+			RefHandedOn one;
+			one.from is p;
+			one.to is m.parameters:k;
+			handed_on++ one;
+		;;
+		if type.struct_ is wanted.struct_ return;
+		if not (Converting.RefFits: type.struct_ wanted.struct_) return;
+		RefWidened wide;
+		wide.file is Binder.file;
+		wide.given is given;
+		wide.type is type;
+		wide.method_ is m;
+		wide.parameter is k;
+		widened++ wide;
+	[end]
+
+	# Once every method is bound: a ref lent as an interface's to a method that sets it.
+	[CheckWidened]
+		bln more: true;
+		while more
+			more is false;
+			while each h in handed_on
+				if h.to.ref_set and not h.from.ref_set
+					h.from.ref_set is true;
+					more is true;
+				;;
+			;;
+		;;
+		while each w in widened
+			ref VariableSymbol its: w.method_.parameters:(w.parameter);
+			if not w.method_.is_outside and not its.ref_set continue;
+			Binder.file is w.file;
+			ptr<u8> wanted: (Types.Show: its.type);
+			ptr<u8> sets: 'sets';
+			if w.method_.is_outside
+				sets is 'may set';
+			;;
+			str given: (Wording.Describe: w.given);
+			call WrongIn: w.given ('\'' given '\' is a ' (Types.Show: w.type) ', and ' (Words.Text: w.method_.name) ' ' sets ' its \'' (Words.Text: its.name) '\', a ' wanted
+				', which could be another struct\'s: give it a ' wanted ' (' wanted ' any: ' given ';)');
+		;;
+	[end]
+}

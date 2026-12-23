@@ -1,0 +1,316 @@
+# Values that ask something or are made of several (has, is Player p, atomic, built texts, ports, views)
+# (BindHas, TypeTested, BindAtomic and their like in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.structs;
+use semantics.making;
+use semantics.wording;
+use semantics.convert;
+use semantics.ranges;
+use semantics.members;
+use semantics.expressions;
+
+phi.Tests:Library
+{
+	Word error_name: (Words.Of: 'Error');           # the struct an error is, and its text
+	Word message: (Words.Of: 'message');
+	ref Expr bound_subjects[];                      # what a type test asks, bound before the test is (Refs.Tested)
+
+	[Start]
+		bound_subjects.len is 0;
+	[end]
+
+	# taken out again when it's there
+	[WasBound: ref Expr e; : bln]
+		while int i: 0; i < bound_subjects.len; i++;
+			if bound_subjects:i is e
+				bound_subjects:i is bound_subjects:(bound_subjects.len - 1);
+				bound_subjects.len is bound_subjects.len - 1;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	[Condition: ref Expr e; ref Scope scope;]
+		call Expressions.Bind: e scope;
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsError) or (type.IsNumeric) or (type.IsWide) or (type.IsFloat) return;
+		call WrongIn: e ('a condition must be a number or a comparison, not a ' (Types.Show: type));
+	[end]
+
+	# An Error (what if call ... throws err makes err) where text goes, in a log or built text, is its
+	# message: what went wrong, then where.
+	[ErrorMessage: ref Expr e; ref Scope scope;]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if not (type.IsStruct) return;
+		if type.struct_.name is not error_name or not (Converting.IsPlace: e) return;
+		ref MemberExpr made_;
+		call Making.Member: e message made_;
+		e is made_;
+		call Expressions.Bind: e scope;
+	[end]
+
+	# ('Hello ' name): each value written in as text, as s is a b c; does
+	[Text: ref TextExpr t; ref Scope scope;]
+		t.head.type is Types.str_;
+		while int i: 0; i < t.parts.list.len; i++;
+			call Expressions.Bind: t.parts.list:i scope;
+			call ErrorMessage: t.parts.list:i scope;
+			call Converting.KeepTextPointer: t.parts.list:i;
+			call CheckPart: t.parts.list:i;
+		;;
+	[end]
+
+	# whether a value can be written into a str
+	[CheckPart: ref Expr part;]
+		ptr<PhiType> type: (Binder.TypeOf: part);
+		if (type.IsError) return;
+		if (IsNamedBytes: part)
+			call WrongIn: part ('can\'t write a u8 array into a str; for the text in it (up to a zero byte), write addr ' (Wording.Describe: part));
+			return;
+		;;
+		if (type.IsNumeric) or (type.IsWide) or (type.IsFloat) or (type.IsString) return;
+		call WrongIn: part ('can\'t write ' (Binder.An: type) ' into a str; write one element or field at a time');
+	[end]
+
+	# a u8 array by its name
+	[IsNamedBytes: ref Expr e; : bln]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if not (type.IsArray) return false;
+		if (Types.Element: type) is not Types.u8_ return false;
+		if e is IndexExpr i
+			return false;
+		;;
+	[end: (Converting.IsPlace: e)]
+
+	[In: ref InExpr e; ref Scope scope;]
+		if scope.unit is UnitKind.PROGRAM
+			call Wrong: e.head.start e.head.stop 'user programs can\'t use ports; only the kernel can talk to hardware';
+		;;
+		call Expressions.Bind: e.port scope;
+		call Converting.Convert: e.port Types.u16_ 'the port';
+		e.head.type is Types.u32_;
+		if e.size is 1
+			e.head.type is Types.u8_;
+		;;
+		elif e.size is 2
+			e.head.type is Types.u16_;
+		;;
+	[end]
+
+	# p as u8[count]
+	[View: ref PointerViewExpr v; ref Scope scope;]
+		call Expressions.Bind: v.pointer scope;
+		call Expressions.Bind: v.count scope;
+		ptr<PhiType> element: (Structs.Resolve: v.element_type scope false);
+		v.head.type is Types.error;
+		ptr<PhiType> type: (Binder.TypeOf: v.pointer);
+		ptr<PhiType> counted: (Binder.TypeOf: v.count);
+		if (type.IsError) or (counted.IsError) or (element.IsError) return;
+		bln address: (type.IsPointer) or (Converting.PointerMath: v.pointer);
+		if v.pointer is AddrExpr a
+			address is true;
+		;;
+		if not address
+			call WrongIn: v.pointer ('`as ' (Types.Show: element) '[count]` makes an array from a pointer, and this is ' (Binder.An: type));
+			return;
+		;;
+		# (a negative count is an error when it runs, as for a new array's size)
+		call Ranges.ConvertChecked: v.count Types.u32_ 'the count';
+		v.head.type is (Types.OpenOf: element);
+	[end]
+
+	# ---------------------------------------------------------------- atomic
+
+	# The parts of an atomic step: a variable, field or element in memory, a number or bln of up to 32 bits or
+	# a pointer, and values that fit it (an amount, for ++ and --). There may be no expected one.
+	[Atomic: ref Expr target; ref Expr value; ref Expr expected; bln amount: false; int start: 0; int stop: 0; ref Scope scope;]
+		call Expressions.Bind: target scope;
+		call Expressions.Bind: value scope;
+		ptr<PhiType> type: (Binder.TypeOf: target);
+		ptr<PhiType> given: (Binder.TypeOf: value);
+		bln wrong_: (type.IsError) or (given.IsError);
+		if expected exists
+			call Expressions.Bind: expected scope;
+			ptr<PhiType> old: (Binder.TypeOf: expected);
+			if (old.IsError)
+				wrong_ is true;
+			;;
+		;;
+		if wrong_ return;
+		if (Binder.Is16: scope)
+			call Wrong: start stop 'atomic needs 32-bit code (a Kernel or a Program): 16-bit code has one core';
+			return;
+		;;
+		if not (Members.IsAssignable: target)
+			call WrongIn: target 'atomic works on a variable, a field or an array element';
+			return;
+		;;
+		# (a pointer is as wide as an address: 8 bytes in 64-bit code)
+		int size: (type.ElementSize);
+		if not (type.IsNumeric) or not (type.IsPointer) and size is not 1 and size is not 2 and size is not 4
+			call WrongIn: target ('atomic works on a pointer, or a number or bln of up to 32 bits, and \'' (Wording.Describe: target) '\' is a ' (Types.Show: type));
+			return;
+		;;
+		if amount
+			call Converting.Convert: value Types.int_ 'the value';
+		;;
+		else
+			call Converting.Convert: value type 'the value';
+		;;
+		if expected exists
+			call Converting.Convert: expected type 'the value it\'s compared with';
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- has
+
+	[IsText: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsString) or (t.IsTextPointer)]
+
+	# list has x: an array of numbers, texts, structs or objects, and a value of the same kind; text has 'abc'
+	# (or a chr): a str or ptr<u8>, and the text (or character) to look for
+	[Has: ref HasExpr h; ref Scope scope;]
+		call Expressions.Bind: h.collection scope;
+		call Expressions.Bind: h.value scope;
+		h.head.type is Types.bln_;
+		ptr<PhiType> t: (Binder.TypeOf: h.collection);
+		ptr<PhiType> v: (Binder.TypeOf: h.value);
+		if (t.IsError) or (v.IsError) return;
+		if (Binder.Is16: scope)
+			call Wrong: h.head.start h.head.stop 'has needs 32-bit code (a Kernel or a Program)';
+			return;
+		;;
+		str name: (Wording.Describe: h.collection);
+		ptr<u8> its: (Binder.An: v);
+		if not (t.IsArray)
+			if not (IsText: t)
+				call WrongIn: h.collection ('has asks whether an array holds a value, or a text holds another, and \'' name '\' is ' (Binder.An: t));
+				return;
+			;;
+			if (v.IsChar)
+				h.kind is HasKind.CHARACTER;
+			;;
+			elif (IsText: v)
+				h.kind is HasKind.TEXT;
+			;;
+			else
+				call WrongIn: h.value ('\'' name '\' is text, so has looks for text or a chr in it, not ' its);
+			;;
+			return;
+		;;
+
+		ptr<PhiType> element: (Types.Element: t);
+		if element.kind is TypeKind.STR
+			if not (IsText: v)
+				call WrongIn: h.value ('\'' name '\' holds texts, so has looks for text, not ' its);
+			;;
+			h.kind is HasKind.TEXTS;
+			return;
+		;;
+		if (element.HasFields)
+			ptr<u8> held: (Words.Text: element.struct_.name);
+			bln same: (v.HasFields);
+			if same
+				same is (v.struct_ is element.struct_);
+			;;
+			if not same
+				call WrongIn: h.value ('\'' name '\' holds ' held 's, so has looks for another ' held ', not ' its);
+			;;
+			elif not (Converting.IsPlace: h.value) or (Converting.IsObjectCall: h.value)
+				call WrongIn: h.value ('has compares with a ' held ' in a variable, field or element');
+			;;
+			h.kind is HasKind.STRUCTS;
+			if (element.IsObject)
+				h.kind is HasKind.OBJECTS;
+			;;
+			return;
+		;;
+		ptr<u8> of: (Types.Show: element);
+		if not (element.IsNumeric) and not (element.IsFloat) and not (element.IsWide)
+			call WrongIn: h.collection ('has works on arrays of numbers, texts, structs and objects, and \'' name '\' holds ' of 's');
+			return;
+		;;
+		if (element.IsEnum) and v is not element
+			call WrongIn: h.value ('\'' name '\' holds ' of 's, so has looks for one of them (like ' of '.' (Words.Text: element.enum_.members:0.name) '), not ' its);
+			return;
+		;;
+		# the value as the elements are: a 64-bit number, or a floating point one (compared as is compares them:
+		# 0.0 is -0.0, and nan is nothing), or up to 32 bits
+		ptr<PhiType> wanted: Types.int_;
+		if (element.IsEnum) or (element.IsWide)
+			wanted is element;
+		;;
+		elif (element.IsFloat)
+			wanted is Types.f64_;
+		;;
+		call Converting.Convert: h.value wanted ('what \'' name '\' is asked to have');
+		h.kind is HasKind.NUMBERS;
+	[end]
+
+	# ---------------------------------------------------------------- which struct it is
+
+	# The struct a type test names (is Player p), which has to have the value's interface; false after an error.
+	[TypeTested: ref Expr value; Word name: Word.NONE; int start: 0; int stop: 0; ref StructSymbol found; : bln]
+		ptr<PhiType> type: (Binder.TypeOf: value);
+		if (type.IsError) return false;
+		ptr<u8> wanted: (Words.Text: name);
+		ref StructSymbol iface;
+		if (type.IsObject)
+			iface is type.struct_;
+		;;
+		elif (type.IsPointer)
+			if (type.pointee.IsStruct)
+				iface is type.pointee.struct_;
+			;;
+		;;
+		bln asks: iface exists;
+		if asks
+			asks is iface.is_interface;
+		;;
+		if not asks
+			call WrongIn: value ('is ' wanted ' asks which struct an interface value holds, and this is ' (Binder.An: type));
+			return false;
+		;;
+		if not (Converting.IsPlace: value)
+			call WrongIn: value 'ask which struct a variable, field or element holds';
+			return false;
+		;;
+		ref StructSymbol s;
+		if not (Binder.StructNamed: name s)
+			call Wrong: start stop ('unknown struct \'' wanted '\'');
+			return false;
+		;;
+		ptr<u8> its: (Words.Text: iface.name);
+		if s.is_interface
+			call Wrong: start stop (wanted ' is an interface; is names a struct that has ' its);
+			return false;
+		;;
+		if not (Structs.HasInterface: s iface)
+			call Wrong: start stop (wanted ' doesn\'t have ' its ', so ' (Binder.An: (Types.ObjectOf: iface)) ' never holds one');
+			return false;
+		;;
+		found is s;
+	[end: true]
+
+	[IsType: ref IsTypeExpr t; ref Scope scope;]
+		if not (WasBound: t.value)
+			call Expressions.Bind: t.value scope;
+		;;
+		t.head.type is Types.bln_;
+		ref StructSymbol of;
+		bln good: (TypeTested: t.value t.type_name t.type_start t.type_stop of);
+		if not t.declares
+			ptr<u8> type_: (Words.Text: t.type_name);
+			ptr<u8> name: (Words.Text: t.name);
+			call Wrong: t.head.start t.head.stop ('is ' type_ ' ' name ' names what it finds, so it\'s an if\'s whole condition: if ' (Wording.Describe: t.value) ' is ' type_ ' ' name);
+		;;
+		elif good
+			if not (Members.NeedsHeap: t.head.start t.head.stop scope 'an interface') return;
+		;;
+		t.of is of;
+	[end]
+}

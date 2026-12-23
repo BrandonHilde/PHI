@@ -1,0 +1,312 @@
+# vec<T>: several numbers worked on at once, by one instruction (Compiler/Phi.Compiler/Semantics/Binder.Vec.cs).
+# What each use means; the intermediate form writes the code, in 64-bit programs.
+use words;
+use user.strings;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.wording;
+use semantics.convert;
+use semantics.ranges;
+use semantics.callees;
+
+phi.Vecs:Library
+{
+	# A vec from what it's given: one value (a vec of its kind, or a number for every lane), or one for each
+	# lane; made is what goes in it.
+	[Make: ptr<PhiType> type: 0; Exprs values; int start: 0; int stop: 0; ptr<u8> what: 0; ref Expr made_;]
+		if values.list.len is 1
+			made_ is values.list:0;
+			call Convert: made_ type what;
+			return;
+		;;
+		int lanes: (type.Lanes);
+		int given: values.list.len;
+		if given is not lanes
+			int wrong_: given - 1;
+			if given > lanes
+				wrong_ is lanes;
+			;;
+			call WrongIn: values.list:wrong_ (what ' is ' (Binder.An: type) ', which has ' lanes ' lanes here, and ' given
+				' values were given; one value goes in every lane (a program that works on any width steps by .len rather than writing each lane)');
+			made_ is values.list:0;
+			return;
+		;;
+		ref VecExpr one: new VecExpr;
+		one.head.type is type;
+		one.head.start is start;
+		one.head.stop is stop;
+		while int i: 0; i < given; i++;
+			call Ranges.ConvertChecked: values.list:i type.lane what;
+			one.lanes.list++ values.list:i;
+		;;
+		made_ is one;
+	[end]
+
+	# Where a vec goes, or comes from: a vec of its kind as it is, a number made one in every lane; nothing
+	# else (another kind of vec needs `as`, and one lane is v:i).
+	[Convert: ref Expr e; ptr<PhiType> target: 0; ptr<u8> what: 0;]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if type is target return;
+		ptr<u8> wanted: (Binder.An: target);
+		ptr<u8> its: (Binder.An: type);
+		if (target.IsVec) and not (type.IsVec)
+			bln number: (type.IsNumeric) and not (type.IsPointer) and not (type.IsEnum) or (type.IsWide) or (type.IsFloat);
+			if not number
+				call WrongIn: e (what ' is ' wanted ', and this is ' its);
+				return;
+			;;
+			ptr<ExprHead> head: (e.Head);
+			ref VecExpr every: new VecExpr;       # one number: in every lane
+			every.head.type is target;
+			every.head.start is head.start;
+			every.head.stop is head.stop;
+			call Ranges.ConvertChecked: e target.lane what;
+			every.lanes.list++ e;
+			e is every;
+			return;
+		;;
+		str name: (Wording.Describe: e);
+		if (target.IsVec)
+			str how: '(v.Widen), (v.WidenHigh) and (low.Narrow: high) make lanes wider or narrower';
+			bln wanted_float: (target.lane.IsFloat);
+			bln its_float: (type.lane.IsFloat);
+			if wanted_float is its_float or (target.Lanes) is (type.Lanes)
+				how is ('write (' name ' as ' (Types.Show: target) ')');
+			;;
+			call WrongIn: e (what ' is ' wanted ', and this is ' its '; ' how);
+			return;
+		;;
+		call WrongIn: e (what ' is ' wanted ', and this is ' its '; for one lane, write ' name ':0, or one of its methods that gives a number, like (' name '.Sum)');
+	[end]
+
+	# a + b, v * 2.0, v << 3, a is b, where a side is a vec: lane by lane
+	[Binary: BinaryExpr b;]
+		ptr<PhiType> left: (Binder.TypeOf: b.left);
+		ptr<PhiType> right: (Binder.TypeOf: b.right);
+		ptr<PhiType> vec_: left;
+		if not (left.IsVec)
+			vec_ is right;
+		;;
+		bln whole: not (vec_.lane.IsFloat);
+		b.head.type is Types.error;
+		str why: '';
+		if b.exists_test
+			why is 'exists is for one number, an object or a pointer; (mask.Any) asks whether a mask has any lane set';
+		;;
+		else
+			when b.op
+				is BinaryOp.LESS BinaryOp.LESS_EQUAL BinaryOp.GREATER BinaryOp.GREATER_EQUAL
+					why is 'vectors are compared lane by lane with a method, which gives a mask: (a.Less: b), (a.Greater: b), (a.Equal: b); < and > are for one number and another';
+				;;
+				is BinaryOp.AND
+					why is 'and is for blns; for each lane\'s bits, write &';
+				;;
+				is BinaryOp.OR
+					why is 'or is for blns; for each lane\'s bits, write |';
+				;;
+				is BinaryOp.MODULO
+					why is 'a vec has no % (x86\'s vector instructions don\'t divide whole numbers); work it out a lane at a time';
+				;;
+				is BinaryOp.POWER
+					why is 'a vec has no **; multiply';
+				;;
+				is BinaryOp.DIVIDE
+					if whole
+						why is ('x86\'s vector instructions don\'t divide whole numbers, so ' (Binder.An: vec_) ' has no /: divide f32 or f64 lanes, a lane at a time, or shift (>> 1 halves)');
+					;;
+				;;
+				is BinaryOp.SHIFT_LEFT BinaryOp.SHIFT_RIGHT
+					if not (left.IsVec)
+						why is 'a vector is shifted by a number (v << 2), not a number by a vector';
+					;;
+					elif not whole
+						why is ('<< and >> shift whole numbers\' bits, and ' (Binder.An: vec_) '\'s lanes are floats');
+					;;
+					elif (right.IsVec)
+						call WrongIn: b.right 'every lane is shifted by the same count, one number (v << 2)';
+						return;
+					;;
+					else
+						call Converting.Convert: b.right Types.int_ 'the count';
+						b.head.type is vec_;
+						return;
+					;;
+				;;
+				else
+				;;
+			;;
+		;;
+		if why.len > 0
+			call Wrong: b.head.start b.head.stop why;
+			return;
+		;;
+		call Converting.Convert: b.left vec_ 'the left side';
+		call Converting.Convert: b.right vec_ 'the right side';
+		if (Binder.TypeOf: b.left) is not vec_ or (Binder.TypeOf: b.right) is not vec_ return;
+		b.head.type is vec_;
+		if (Ranges.IsComparison: b.op)
+			b.head.type is Types.bln_;
+		;;
+	[end]
+
+	# why a vec's own method can't work on its lanes, or ''
+	[WhyNot: ptr<u8> name: 0; ptr<PhiType> v: 0; : str]
+		ptr<PhiType> lane: v.lane;
+		bln whole: not (lane.IsFloat);
+		int bits: (lane.ElementSize) * 8;
+		ptr<u8> its: (Types.Show: lane);
+		if (Strings.Same: name 'Abs')
+			if whole and not (lane.IsSigned) return ((Binder.An: v) '\'s lanes are never negative, so Abs would give them back as they are');
+			return '';
+		;;
+		if (Strings.Same: name 'Sqrt')
+			if whole return ('Sqrt is for f32 and f64 lanes, and these are ' its 's');
+			return '';
+		;;
+		if (Strings.Same: name 'AddSat') or (Strings.Same: name 'SubSat')
+			if not whole or bits > 16 return (name ' stops at the ends of 8- and 16-bit lanes (as pixels need), and these are ' its 's');
+			return '';
+		;;
+		if (Strings.Same: name 'Average')
+			if lane.kind is not TypeKind.U8 and lane.kind is not TypeKind.U16 return ('Average is for u8 and u16 lanes (rounding up, as blending pixels does), and these are ' its 's');
+			return '';
+		;;
+		if (Strings.Same: name 'Widen') or (Strings.Same: name 'WidenHigh')
+			if whole and bits > 32 or lane.kind is TypeKind.F64 return (its ' lanes are as wide as lanes go');
+			return '';
+		;;
+		if (Strings.Same: name 'Narrow')
+			if whole and bits < 16 or lane.kind is TypeKind.F32 return (its ' lanes are as narrow as lanes go');
+		;;
+	[end: '']
+
+	# (a.Min: b), (v.Sum), (mask.Pick: x y): one of a vec's own methods, with what it's given
+	[Call: ref Expr receiver; Word method_: Word.NONE; Exprs arguments; int start: 0; int stop: 0; ref Callee found; : bln]
+		ptr<PhiType> v: (Binder.TypeOf: receiver);
+		ptr<PhiType> lane: v.lane;
+		ptr<u8> name: (Words.Text: method_);
+		int wanted: (Callees.vec_methods.Get: method_) - 1;
+		if wanted < 0
+			call Wrong: start stop ((Binder.An: v) ' has no method ' name '; its methods are ' (Callees.VecNames));
+			return false;
+		;;
+		if arguments.list.len is not wanted
+			call Wrong: start stop (name ' is given ' (Wording.Plural: wanted 'value') ', and this gives it ' arguments.list.len);
+			return false;
+		;;
+		while each a in arguments.list
+			ptr<PhiType> given: (Binder.TypeOf: a);
+			if (given.IsError) return false;
+		;;
+		str why: (WhyNot: name v);
+		if why.len > 0
+			call Wrong: start stop why;
+			return false;
+		;;
+		ptr<PhiType> result: v;
+		if (Strings.Same: name 'Pick')
+			# mask.Pick: then otherwise: both the same kind, as many lanes as the mask
+			ptr<PhiType> one: (Binder.TypeOf: arguments.list:0);
+			ptr<PhiType> two: (Binder.TypeOf: arguments.list:1);
+			if (one.IsVec)
+				result is one;
+			;;
+			elif (two.IsVec)
+				result is two;
+			;;
+			call Converting.Convert: arguments.list:0 result 'what\'s picked where the mask is set';
+			call Converting.Convert: arguments.list:1 result 'what\'s picked where it isn\'t';
+			if (result.Lanes) is not (v.Lanes)
+				call Wrong: start stop ('a mask picks lane by lane: ' (Binder.An: v) ' has ' (v.Lanes) ' lanes, and ' (Binder.An: result) ' ' (result.Lanes));
+				return false;
+			;;
+		;;
+		elif (Strings.Same: name 'Sum') or (Strings.Same: name 'Smallest') or (Strings.Same: name 'Largest')
+			result is lane;
+		;;
+		elif (Strings.Same: name 'Any') or (Strings.Same: name 'All')
+			result is Types.bln_;
+		;;
+		elif (Strings.Same: name 'Widen') or (Strings.Same: name 'WidenHigh')
+			result is (Types.VecOf: (Wider: lane));
+		;;
+		elif (Strings.Same: name 'Narrow')
+			call Converting.Convert: arguments.list:0 v 'the high half';
+			result is (Types.VecOf: (Narrower: lane));
+		;;
+		elif wanted is 1
+			call Converting.Convert: arguments.list:0 v name;
+		;;
+		call arguments.InsertFirst: receiver;
+		ref VecMethod made_: new VecMethod;
+		made_.name is method_;
+		made_.vec_ is v;
+		made_.result is result;
+		found is made_;
+	[end: true]
+
+	[Wider: ptr<PhiType> lane: 0; : ptr<PhiType>]
+		when lane.kind
+			is TypeKind.I8
+				return Types.i16_;
+			;;
+			is TypeKind.U8
+				return Types.u16_;
+			;;
+			is TypeKind.I16
+				return Types.int_;
+			;;
+			is TypeKind.U16
+				return Types.u32_;
+			;;
+			is TypeKind.I32
+				return Types.i64_;
+			;;
+			is TypeKind.U32
+				return Types.u64_;
+			;;
+			else
+			;;
+		;;
+	[end: Types.f64_]
+
+	[Narrower: ptr<PhiType> lane: 0; : ptr<PhiType>]
+		when lane.kind
+			is TypeKind.I16
+				return Types.i8_;
+			;;
+			is TypeKind.U16
+				return Types.u8_;
+			;;
+			is TypeKind.I32
+				return Types.i16_;
+			;;
+			is TypeKind.U32
+				return Types.u16_;
+			;;
+			is TypeKind.I64
+				return Types.int_;
+			;;
+			is TypeKind.U64
+				return Types.u32_;
+			;;
+			else
+			;;
+		;;
+	[end: Types.f32_]
+
+	# v as vec<T>: whole numbers to whole numbers are the same 16 bytes seen as other lanes (as `as` keeps a
+	# number's bits); floats to whole numbers and back keep each lane's value (toward zero), so the number of
+	# lanes stays. '' when it can be.
+	[CastError: ptr<PhiType> from: 0; ptr<PhiType> to: 0; : str]
+		if not (from.IsVec) return ((Binder.An: from) ' goes into a ' (Types.Show: to) ' as it is (in every lane); as makes one vec another');
+		if not (to.IsVec) return ('as makes a ' (Types.Show: from) ' another kind of vec, not ' (Binder.An: to) '; for one lane, write v:0, or a method that gives one number, like (v.Sum)');
+		bln from_float: (from.lane.IsFloat);
+		bln to_float: (to.lane.IsFloat);
+		if not from_float and not to_float return '';
+		if from_float and to_float return '(v.Widen) and (v.WidenHigh) make f64s of an f32 vec\'s low and high halves, and (low.Narrow: high) f32s of two f64 vecs';
+		if (from.Lanes) is (to.Lanes) return '';
+	[end: ('as between floats and whole numbers keeps each lane\'s value, so the lanes stay as many: ' (Binder.An: from) ' has ' (from.Lanes) ', and ' (Binder.An: to) ' ' (to.Lanes))]
+}

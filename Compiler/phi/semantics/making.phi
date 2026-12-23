@@ -1,0 +1,130 @@
+# The nodes the binder makes itself, for what a statement or a value means in simpler parts. Each has the
+# place of what it was made from, for errors.
+use words;
+use syntax.tree;
+use semantics.types;
+
+phi.Making:Library
+{
+	[Name: Word name: Word.NONE; int start: 0; int stop: 0; ref Expr made_;]
+		ref NameExpr one: new NameExpr;
+		one.name is name;
+		one.head.start is start;
+		one.head.stop is stop;
+		made_ is one;
+	[end]
+
+	[Number: i64 value: 0; int start: 0; int stop: 0; ref Expr made_;]
+		ref NumberExpr one: new NumberExpr;
+		one.value is value;
+		one.head.start is start;
+		one.head.stop is stop;
+		made_ is one;
+	[end]
+
+	# a number that may be below 0, as it's written: -3 is - and 3
+	[Signed: i64 value: 0; int start: 0; int stop: 0; ref Expr made_;]
+		if value >= 0
+			call Number: value start stop made_;
+			return;
+		;;
+		ref UnaryExpr one: new UnaryExpr;
+		one.op is UnaryOp.NEGATE;
+		call Number: 0 - value start stop one.operand;
+		one.head.start is start;
+		one.head.stop is stop;
+		made_ is one;
+	[end]
+
+	[Text: Word value: Word.NONE; int start: 0; int stop: 0; ref Expr made_;]
+		ref StringExpr one: new StringExpr;
+		one.value is value;
+		one.head.start is start;
+		one.head.stop is stop;
+		made_ is one;
+	[end]
+
+	[Truth: bln value: false; int start: 0; int stop: 0; ref Expr made_;]
+		ref BoolExpr one: new BoolExpr;
+		one.value is value;
+		one.head.start is start;
+		one.head.stop is stop;
+		made_ is one;
+	[end]
+
+	[Two: BinaryOp op; ref Expr left; ref Expr right; int start: 0; int stop: 0; ref Expr made_;]
+		ref BinaryExpr one: new BinaryExpr;
+		one.op is op;
+		one.left is left;
+		one.right is right;
+		one.head.start is start;
+		one.head.stop is stop;
+		made_ is one;
+	[end]
+
+	[Element: ref Expr target; ref Expr index; int start: 0; int stop: 0; ref Expr made_;]
+		ref IndexExpr one: new IndexExpr;
+		one.target is target;
+		one.index is index;
+		one.head.start is start;
+		one.head.stop is stop;
+		made_ is one;
+	[end]
+
+	# e.member, at e's own place
+	[Member: ref Expr target; Word member: Word.NONE; ref MemberExpr made_;]
+		ptr<ExprHead> head: (target.Head);
+		ref MemberExpr one: new MemberExpr;
+		one.target is target;
+		one.member is member;
+		one.member_start is head.start;
+		one.member_stop is head.stop;
+		one.head.start is head.start;
+		one.head.stop is head.stop;
+		made_ is one;
+	[end]
+
+	[Type: Word name: Word.NONE; int start: 0; int stop: 0; ref TypeRef made_;]
+		ref TypeRef one: new TypeRef;
+		one.name is name;
+		one.start is start;
+		one.stop is stop;
+		made_ is one;
+	[end]
+
+	# ptr<name>
+	[Pointer: Word name: Word.NONE; int start: 0; int stop: 0; ref TypeRef made_;]
+		call Type: Word.PTR start stop made_;
+		call Type: name start stop made_.pointee;
+	[end]
+
+	# addr e, e as a type: in e's place
+	[Addr: ref Expr e;]
+		ptr<ExprHead> head: (e.Head);
+		ref AddrExpr one: new AddrExpr;
+		one.operand is e;
+		one.head.start is head.start;
+		one.head.stop is head.stop;
+		e is one;
+	[end]
+
+	[Cast: ref Expr e; ref TypeRef to;]
+		ptr<ExprHead> head: (e.Head);
+		ref CastExpr one: new CastExpr;
+		one.operand is e;
+		one.target_type is to;
+		one.head.start is head.start;
+		one.head.stop is head.stop;
+		e is one;
+	[end]
+
+	[Assign: ref Expr target; AssignOp op; ref Expr value; int start: 0; int stop: 0; ref Stmt made_;]
+		ref AssignStmt one: new AssignStmt;
+		one.target is target;
+		one.op is op;
+		one.value is value;
+		one.head.start is start;
+		one.head.stop is stop;
+		made_ is one;
+	[end]
+}

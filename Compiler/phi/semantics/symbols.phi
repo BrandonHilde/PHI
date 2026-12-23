@@ -65,6 +65,7 @@ struct.VariableSymbol has Symbol
 	# room with the Fixed bit, so writing is cut to fit.
 	bln text_ref;
 	bln written;                # such a one that the method writes into, or passes on to a method that does
+	bln ref_set;                # a ref parameter the method sets, or hands on to one that does
 	bln is_outside;             # a class variable whose storage is in other code: a compiled library's, or one the final build compiles
 
 	# A str array whose elements grow. Its storage is the table of each element's text (so it's still a

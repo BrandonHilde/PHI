@@ -1,0 +1,695 @@
+# Elements, fields and lengths, new objects and addresses (BindIndex, the members in BindExprKind, BindNew
+# and BindAddr in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use source;
+use program;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.folding;
+use semantics.state;
+use semantics.structs;
+use semantics.systems;
+use semantics.lookup;
+use semantics.wording;
+use semantics.convert;
+use semantics.ranges;
+use semantics.callees;
+use semantics.expressions;
+use semantics.refs;
+use semantics.results;
+use semantics.calls;
+use semantics.vecs;
+
+# An index of the text a call gives: checked once every method is bound, when the text's room is known.
+struct.ResultIndex
+{
+	ref IndexExpr index;
+	ref CallExpr gives;
+	bln known;                  # the index is a number known now: this one
+	i64 constant;
+	ref SourceFile file;
+}
+
+phi.Members:Library
+{
+	ResultIndex result_indexes[];
+	ref IndexExpr outer_index;          # the index the one being bound is the target of, for saying so
+
+	[Start]
+		result_indexes.len is 0;
+		outer_index is empty;
+	[end]
+
+	# ---------------------------------------------------------------- elements
+
+	# Bytes a str expression has room for, or -1 when that's not known now.
+	[RoomOf: ref Expr text; : int]
+		ptr<PhiType> type: (Binder.TypeOf: text);
+		if (type.IsInlineText) return type.room;
+		when text
+			is NameExpr n
+				if n.symbol is empty return -1;
+				if n.symbol is VariableSymbol v
+					if v.grows return -1;           # checked against its room when it runs
+					return v.capacity;
+				;;
+			;;
+			is IndexExpr i
+				if i.target is NameExpr n
+					if n.symbol is empty return -1;
+					if n.symbol is VariableSymbol v
+						if v.growing_elements return -1;
+						return v.capacity;          # an element of a str array
+					;;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end: -1]
+
+	# the call a value is, for a name or a member in parentheses too; false for anything else
+	[CallIn: ref Expr e; ref CallExpr found; : bln]
+		when e
+			is CallExpr c
+				found is c as ref;
+				return true;
+			;;
+			is NameExpr n
+				if n.call_ is empty return false;
+				found is n.call_;
+				return true;
+			;;
+			is MemberExpr m
+				if m.call_ is empty return false;
+				found is m.call_;
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# if Ok: 3  reads as an element of Ok; it was meant as a call
+	[MeantAsCall: ref IndexExpr x; ref Scope scope; : bln]
+		if x.target is NameExpr callee
+			if callee.in_parens return false;
+			ref Symbol symbol;
+			if (Lookup.Find: callee.name scope symbol) return false;
+			str given: (': ' (Wording.SourceText: x.index));
+			str hint: (Callees.Hint: callee.name given scope);
+			if hint.len is 0 return false;
+			call Wrong: callee.head.start callee.head.stop hint;
+			return true;
+		;;
+	[end: false]
+
+	[Index: ref IndexExpr x; ref Scope scope;]
+		x.head.type is Types.error;
+		if (MeantAsCall: x scope) return;
+
+		# (xc:best:0 is (xc:best):0; this one's outer index, if it's the target of one, for saying so)
+		ref IndexExpr outer: outer_index;
+		outer_index is empty;
+		if x.target is IndexExpr inner
+			outer_index is x;
+		;;
+		call Expressions.Bind: x.target scope;
+		outer_index is empty;
+		call Converting.Cells: x.target;            # table:r:c is a cell of the row table:r
+		call Expressions.Bind: x.index scope;
+		ptr<PhiType> t: (Binder.TypeOf: x.target);
+		ptr<PhiType> by: (Binder.TypeOf: x.index);
+		if (t.IsError) or (by.IsError) return;
+
+		# an index that is itself something to index: xc:best:0 written for xc:(best:0)
+		if (by.IsArray) or (by.IsString) or (by.IsPointer) or (by.IsVec)
+			str its: (Wording.Written: x.index);
+			str target: (Wording.Written: x.target);
+			str start: ('an index needs a number, but \'' its '\' is ' (Binder.An: by));
+			if outer exists
+				call WrongIn: x.index (start ': a:b:c is (a:b):c, so to index with one of ' its '\'s elements, write ' target ':(' its ':' (Wording.Trimmed: outer.index) ')');
+			;;
+			else
+				call WrongIn: x.index (start '; to index with one of its elements, write ' target ':(' its ':N)');
+			;;
+			return;
+		;;
+
+		call Converting.Convert: x.index Types.int_ 'an index';
+		i64 constant: 0;
+		bln known: (Folding.Evaluate: x.index addr constant);
+		int limit: -1;
+		ptr<u8> kind: 'elements';
+		if (t.IsArray)
+			x.head.type is (Types.Element: t);
+			if not t.open
+				limit is t.length;              # an array parameter's is checked when it runs
+			;;
+		;;
+		elif (t.IsString)
+			x.head.type is Types.chr_;          # one character
+			limit is (RoomOf: x.target);
+			kind is 'bytes';
+		;;
+		elif (t.IsPointer)
+			x.head.type is t.pointee;           # no limit: a pointer can point anywhere
+		;;
+		elif (t.IsVec)
+			x.head.type is t.lane;              # one lane, checked as an array's element is
+			limit is (t.Lanes);
+			kind is 'lanes here';
+		;;
+		else
+			call Wrong: x.head.start x.head.stop ('\'' (Wording.Describe: x.target) '\' is ' (Binder.An: t) ', which can\'t be indexed');
+			return;
+		;;
+
+		if limit >= 0 and known
+			# a constant index is checked now instead of when the program runs
+			if constant >= 0 and constant < limit return;
+			ptr<u8> room: '';
+			if t.filled
+				room is 'room for ';
+			;;
+			call WrongIn: x.index ('index ' constant ' is outside \'' (Wording.Describe: x.target) '\', which has ' room limit ' ' kind);
+			return;
+		;;
+		if Binder.unsafe_depth > 0 return;
+
+		x.checked is limit >= 0;
+		x.check_limit is limit;
+		# (every value it can have in range: no check when it runs)
+		if limit >= 0 and (Ranges.WholeNumber: (Binder.TypeOf: x.index))
+			Range range;
+			call Ranges.Of: x.index range;
+			Wide most;
+			call most.Set: limit;
+			if (range.NeverNegative) and (range.high.Compare: most) < 0
+				x.proved is true;
+			;;
+		;;
+		# (a character of a str, at a counter its loop keeps below the str's length)
+		if (t.IsString)
+			call BelowItsLength: x;
+			# a character of the text a call gives, (Name):i: checked against the room its result has, which
+			# isn't known until every method is bound (ResultIndexes)
+			ref CallExpr gives;
+			if limit < 0 and (CallIn: x.target gives)
+				ResultIndex one;
+				one.index is x;
+				one.gives is gives;
+				one.known is known;
+				one.constant is constant;
+				one.file is Binder.file;
+				result_indexes++ one;
+			;;
+		;;
+	[end]
+
+	[BelowItsLength: ref IndexExpr x;]
+		if Ranges.below_lengths.len is 0 return;
+		ref VariableSymbol counter;
+		ref VariableSymbol of;
+		if not (PlainVariable: x.index counter) or not (PlainVariable: x.target of) return;
+		while each b in Ranges.below_lengths
+			if b.counter is counter and b.of is of
+				x.proved is true;
+			;;
+		;;
+	[end]
+
+	# a variable by its own name, which isn't a call
+	[PlainVariable: ref Expr e; ref VariableSymbol found; : bln]
+		if e is NameExpr n
+			if n.call_ exists or n.symbol is empty return false;
+			if n.symbol is VariableSymbol v
+				found is v as ref;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# (Name):i is checked as word:i is, against the room the text has: when the program is built for an index
+	# that's a number, and when it runs for any other.
+	[ResultIndexes]
+		while each one in result_indexes
+			# (what a method gives may not be known until all of them are bound)
+			if one.gives.resolved is empty continue;
+			ref MethodSymbol gives;
+			if one.gives.resolved is MethodSymbol m
+				gives is m as ref;
+			;;
+			if gives is empty continue;
+			if not (gives.return_type.IsString) or gives.result_capacity <= 0 continue;
+			int room: gives.result_capacity;
+			if not one.known
+				one.index.checked is true;
+				one.index.check_limit is room;
+				continue;
+			;;
+			if one.constant >= 0 and one.constant < room continue;
+			ptr<ExprHead> head: (one.index.index.Head);
+			call Binder.said.Error: one.file head.start head.stop ('index ' one.constant ' is outside what ' (Words.Text: gives.decl.name) ' gives, which has room for ' room ' bytes');
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- fields and lengths
+
+	[Count: ref MemberExpr m; int count: 0;]
+		m.has_count is true;
+		m.count is count;
+		m.head.type is Types.int_;
+	[end]
+
+	# (shapes:i.Area), (apps:id.closing): the call of what the member is
+	[CallOf: ref MemberExpr m; ref MemberExpr callee; ref Scope scope;]
+		ref CallExpr one: new CallExpr;
+		one.callee is m.member;
+		one.callee_start is m.member_start;
+		one.callee_stop is m.member_stop;
+		one.head.start is m.head.start;
+		one.head.stop is m.head.stop;
+		one.callee_target is callee;
+		m.call_ is one;
+		call Calls.Expression: one scope;
+		m.head.type is one.head.type;
+	[end]
+
+	[Member: ref MemberExpr m; ref Scope scope;]
+		call Expressions.Bind: m.target scope;
+		m.head.type is Types.error;
+		# (a row's length is its cells')
+		if m.member is not Structs.row_cells
+			call Converting.Cells: m.target;
+		;;
+		ptr<PhiType> t: (Binder.TypeOf: m.target);
+		if (t.IsError) return;
+
+		# r.tag, r a ref: a field of the object it refers to, (r.Live).tag
+		if not m.of_ref
+			if (Converting.IsRefCell: t)
+				call Refs.Through: m.target scope false;
+				t is (Binder.TypeOf: m.target);
+				if (t.IsError) return;
+			;;
+		;;
+
+		# through a pointer to a struct as well: ptrs:i.x is ptrs:i:0.x
+		ref StructSymbol fields;
+		ref FieldSymbol field;
+		bln has_fields: (Lookup.FieldsOf: t fields);
+		bln found: false;
+		if has_fields
+			found is (fields.Find: m.member field);
+		;;
+		if found
+			# (apps:id.closing): a method field that takes nothing is called too
+			if m.in_parens and (Expressions.CalledInParens: field.type)
+				ref MemberExpr place: new MemberExpr;
+				place.target is m.target;
+				place.member is m.member;
+				place.member_start is m.member_start;
+				place.member_stop is m.member_stop;
+				place.head.start is m.head.start;
+				place.head.stop is m.head.stop;
+				call CallOf: m place scope;
+				return;
+			;;
+			m.field is field;
+			m.head.type is field.type;
+			return;
+		;;
+
+		# (shapes:i.Area): the struct's method, with no arguments
+		if m.in_parens and has_fields
+			if (Callees.HasMethod: fields m.member scope)
+				call CallOf: m m scope;
+				return;
+			;;
+		;;
+		if (t.IsVec)
+			call OfVec: m t scope;
+			return;
+		;;
+
+		bln length: m.member is Word.LEN;
+		bln most: m.member is Word.MAX;
+		# names:i.len: the length of an element's text (or a text field's), measured
+		if (t.IsString) and length
+			m.text_length is true;
+			m.head.type is Types.int_;
+			return;
+		;;
+		if (t.IsHeapText) and most
+			call Count: m Binder.STR_MAX;
+			return;
+		;;
+		if (t.IsInlineText) and most
+			call Count: m t.room - 1;
+			return;
+		;;
+		# list:0.name.len: an array field's length (and max) is known when built
+		if t.open and most
+			call Wrong: m.member_start m.member_stop 'the room in an array field without a size is read by name (like board.scores.max), not through an element or a call; .len works on either';
+			return;
+		;;
+		if (t.IsArray) and (length or most)
+			if length and (t.filled or t.open)
+				m.filled_length is true;
+				m.head.type is Types.int_;
+				return;
+			;;
+			call Count: m t.length;
+			return;
+		;;
+		str message: ('a ' (Types.Show: t) ' has no fields');
+		if has_fields
+			message is ((Words.Text: fields.name) ' has no field \'' (Words.Text: m.member) '\'');
+		;;
+		call Wrong: m.member_start m.member_stop message;
+	[end]
+
+	# v.len: its lanes; (v.Sum), (rows:i.Min: b): its own methods
+	[OfVec: ref MemberExpr m; ptr<PhiType> t: 0; ref Scope scope;]
+		if m.member is Word.LEN
+			call Count: m (t.Lanes);
+			return;
+		;;
+		int wanted: (Callees.vec_methods.Get: m.member) - 1;
+		if m.in_parens and wanted >= 0
+			call CallOf: m m scope;
+			return;
+		;;
+		ptr<u8> its: (Words.Text: m.member);
+		str message: ((Binder.An: t) ' has .len (its lanes) and its methods (' (Callees.VecNames) '), and no \'' its '\'');
+		if wanted >= 0
+			ptr<u8> more: '';
+			if wanted > 0
+				more is ': ...';
+			;;
+			message is (its ' is ' (Binder.An: t) '\'s method: call it in parentheses, (' (Wording.Describe: m.target) '.' its more ')');
+		;;
+		call Wrong: m.member_start m.member_stop message;
+	[end]
+
+	# ---------------------------------------------------------------- new objects
+
+	# a method of the heap's, or false after saying what needs it
+	[Heap: ptr<u8> name: 0; int start: 0; int stop: 0; ref Scope scope; ptr<u8> what: 0; ref MethodSymbol found; : bln]
+		if scope.unit is not UnitKind.KERNEL and scope.unit is not UnitKind.PROGRAM
+			call Wrong: start stop (what ' needs a heap, which only 32-bit kernels (phi.Name:Kernel) and user programs have');
+			return false;
+		;;
+		int at_: (Binder.methods.Find: scope.unit (Words.Of: name));
+		if at_ >= 0
+			found is Binder.methods.entries:at_.method_;
+			return true;
+		;;
+		ptr<u8> module: 'memory.heap';
+		if scope.unit is UnitKind.PROGRAM
+			module is 'memory.program_heap';
+		;;
+		call Wrong: start stop (what ' needs ' name '; add use ' module ';');
+	[end: false]
+
+	# the same where the method itself isn't wanted, only that there is one
+	[NeedsHeap: int start: 0; int stop: 0; ref Scope scope; ptr<u8> what: 0; : bln]
+		ref MethodSymbol allocator;
+	[end: (Heap: 'Heap.Alloc' start stop scope what allocator)]
+
+	# new T / new T[count]: asks the heap (lib/phi/memory/heap.phi) for zeroed memory
+	[New: ref NewExpr n; ref Scope scope;]
+		n.head.type is Types.error;
+		ptr<PhiType> element: (Structs.Resolve: n.element_type scope false);
+		bln counted: n.count exists;
+		if counted
+			call Expressions.Bind: n.count scope;
+			call Ranges.ConvertChecked: n.count Types.u32_ 'the number of elements';
+		;;
+		ref MethodSymbol allocator;
+		bln there: (Heap: 'Heap.Alloc' n.head.start n.head.stop scope 'new' allocator);
+		n.allocator is allocator;
+		if (element.IsError) or not there return;
+
+		int each_size: (element.ElementSize);
+		ref Expr size;
+		call Making.Number: each_size n.head.start n.head.stop size;
+		ptr<ExprHead> head: (size.Head);
+		head.type is Types.u32_;
+		if not counted
+			n.bytes is size;
+		;;
+		else
+			call Making.Two: BinaryOp.MULTIPLY n.count size n.head.start n.head.stop n.bytes;
+			head is (n.bytes.Head);
+			head.type is Types.u32_;
+			# count * size past what a u32 holds would be its low bits, a block too small for count elements:
+			# the heap's ArrayBytes gives what no heap has instead, so new gives 0 (a heap of a program's own
+			# without it keeps the multiply)
+			i64 count: 0;
+			bln fits: (Folding.Evaluate: n.count addr count);
+			if fits
+				fits is each_size is 0 or count <= Expressions.MOST_U32 / (each_size as i64);
+			;;
+			if each_size > 1 and not fits
+				Word name: (Words.Of: 'Heap.ArrayBytes');
+				int at_: (Binder.methods.Find: scope.unit name);
+				if at_ >= 0
+					ref CallExpr one: new CallExpr;
+					one.callee is name;
+					one.callee_start is n.head.start;
+					one.callee_stop is n.head.stop;
+					one.head.start is n.head.start;
+					one.head.stop is n.head.stop;
+					one.head.type is Types.u32_;
+					one.resolved is Binder.methods.entries:at_.method_;
+					one.arguments.list++ n.count;
+					one.arguments.list++ size;
+					n.bytes is one;
+				;;
+			;;
+		;;
+		if (element.IsStruct)
+			if (element.struct_.Typed) and not element.struct_.is_interface
+				n.typed is element.struct_;
+			;;
+		;;
+		n.head.type is (Types.PointerTo: element);
+	[end]
+
+	# Where the heap's block of an object starts, given where the object is: the same place, or for a struct
+	# that has an interface (and an interface's own), the word before it, which says what the object is. What
+	# the heap is asked about an object is asked of its block.
+	[BlockOf: ref Expr e;]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if not (type.IsPointer) return;
+		if not (type.pointee.IsStruct) return;
+		ref StructSymbol s: type.pointee.struct_;
+		if not (s.Typed) and not s.is_interface return;
+		ptr<PhiType> bytes: (Types.PointerTo: Types.u8_);
+		ptr<ExprHead> head: (e.Head);
+		int start: head.start;
+		int stop: head.stop;
+		ref TypeRef written;
+		call Making.Type: Word.PTR start stop written;
+		call Making.Cast: e written;
+		head is (e.Head);
+		head.type is bytes;
+		ref Expr size;
+		call Making.Number: Types.address_size start stop size;
+		head is (size.Head);
+		head.type is Types.int_;
+		ref Expr block;
+		call Making.Two: BinaryOp.SUBTRACT e size start stop block;
+		head is (block.Head);
+		head.type is bytes;
+		e is block;
+	[end]
+
+	# ---------------------------------------------------------------- addresses
+
+	[UseBlock: UnitKind unit; ref RawBlockDecl block;]
+		ref BoundUnit its: Binder.units:(unit as int);
+		while each b in its.raw_blocks
+			if b is block return;
+		;;
+		its.raw_blocks++ block;
+	[end]
+
+	# whether it's something in memory that an address can be taken of, or a value stored in
+	[IsAssignable: ref Expr e; : bln]
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				when n.symbol
+					is VariableSymbol v
+						return true;
+					;;
+					is FieldPathSymbol f
+						return true;
+					;;
+					is SelfFieldSymbol s
+						return true;
+					;;
+					is PathSymbol p
+						return true;
+					;;
+					else
+					;;
+				;;
+			;;
+			is IndexExpr i
+				return true;
+			;;
+			is MemberExpr m
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# addr Method: the address of code; false when the name isn't that
+	[OfCode: ref AddrExpr a; ref Scope scope; : bln]
+		if a.operand is NameExpr n
+			ref Symbol symbol;
+			if (Lookup.Find: n.name scope symbol) return false;
+			ref Callee callee;
+			if not (Callees.Resolve: n.name scope callee) return false;
+			when callee
+				is MethodSymbol m
+					if m.unit is not scope.unit return false;
+					a.code_label is m.label;
+					a.of_method is m as ref;
+					n.head.type is Types.void_;
+					# an interrupt handler ends with iret, so it can't be called like a method
+					if not m.is_interrupt_handler
+						a.head.type is (Results.SignatureType: a.of_method);
+					;;
+					return true;
+				;;
+				is RawBlockDecl raw
+					ref RawBlockDecl block: raw as ref;
+					call UseBlock: scope.unit block;
+					a.code_label is raw.name;
+					n.head.type is Types.void_;
+					return true;
+				;;
+				is MissingCallee missing
+					call Wrong: n.head.start n.head.stop (Words.Text: missing.why);
+					a.head.type is Types.error;
+					return true;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+
+	[Addr: ref AddrExpr a; ref Scope scope;]
+		a.head.type is Types.u32_;
+		if a.foreign_call
+			call ForeignAddr: a scope;
+			return;
+		;;
+		if (OfCode: a scope) return;
+		call Expressions.Bind: a.operand scope;
+		ptr<PhiType> t: (Binder.TypeOf: a.operand);
+		if (t.IsError) return;
+		if not (IsAssignable: a.operand)
+			call WrongIn: a.operand 'addr needs a variable, field, element or method';
+			return;
+		;;
+		# an object's address is the one it holds: addr pt is a ptr<Point> to pt's memory
+		if (t.IsObject)
+			a.of_object is true;
+			a.head.type is (Types.PointerTo: (Types.Of: t.struct_));
+		;;
+		elif (t.IsString)
+			a.head.type is (Types.PointerTo: Types.u8_);
+		;;
+		elif (t.IsArray)
+			if t.kind is TypeKind.STR
+				a.head.type is (Types.PointerTo: (Types.PointerTo: Types.u8_));     # its table of pointers
+			;;
+			else
+				a.head.type is (Types.PointerTo: (Types.Element: t));
+			;;
+		;;
+		else
+			a.head.type is (Types.PointerTo: t);
+		;;
+	[end]
+
+	# addr foreign Name: where outside code (a window system, say) can call a method, the way it calls things.
+	# The generator makes that entry; each value and what it gives go in a register, as with an outside
+	# function. In a :Windows or :MacOS module, for now.
+	[ForeignAddr: ref AddrExpr a; ref Scope scope;]
+		a.head.type is (Types.PointerTo: Types.u8_);
+		ref MethodSymbol m;
+		if a.operand is NameExpr n
+			ref Symbol symbol;
+			if not (Lookup.Find: n.name scope symbol)
+				ref Callee callee;
+				if (Callees.Resolve: n.name scope callee)
+					if callee is MethodSymbol found
+						if found.unit is scope.unit
+							m is found as ref;
+							n.head.type is Types.void_;
+						;;
+					;;
+				;;
+			;;
+		;;
+		if m is empty
+			call WrongIn: a.operand 'addr foreign takes a method, for outside code to call';
+			a.head.type is Types.error;
+			return;
+		;;
+		int start: a.head.start;
+		int stop: a.head.stop;
+		ptr<u8> name: (Words.Text: m.decl.name);
+		bln for_system: (Systems.CallsOutside: scope.class_.base);
+		if not for_system and not (Hosts.CallsC: Binder.host)
+			call Wrong: start stop ('addr foreign ' name ' is for outside code to call, which it does in Windows, macOS and 64-bit Linux programs (for now), not ' (Hosts.Name: Binder.host) '\'s');
+		;;
+		while each p in m.parameters
+			str problem: (Systems.TypeProblem: p.type);
+			if problem.len > 0
+				call Wrong: start stop (name '\'s \'' (Words.Text: p.name) '\' is ' problem);
+			;;
+		;;
+		ptr<PhiType> result: (Results.Of: m);
+		if not (result.IsVoid)
+			str gives: (Systems.TypeProblem: result);
+			if gives.len > 0
+				call Wrong: start stop ('what ' name ' gives is ' gives);
+			;;
+		;;
+		ptr<u8> before: 'phi_foreign_c_';
+		if for_system
+			before is 'phi_foreign_';
+		;;
+		a.code_label is (Words.Of: (before (Words.Text: m.label)));
+		ref BoundUnit unit: Binder.units:(scope.unit as int);
+		if not (HasMethod: unit.foreign_entries m)
+			unit.foreign_entries++ m;
+		;;
+		if for_system
+			if not (HasMethod: unit.foreign_system m)
+				unit.foreign_system++ m;
+			;;
+		;;
+		elif not (HasMethod: unit.foreign_c m)
+			unit.foreign_c++ m;
+		;;
+	[end]
+
+	[HasMethod: ref MethodSymbol list[]; ref MethodSymbol m; : bln]
+		while each one in list
+			if one is m return true;
+		;;
+	[end: false]
+}

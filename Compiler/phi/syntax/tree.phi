@@ -20,6 +20,7 @@ struct.ExprHead
 	int start;
 	int stop;
 	ptr<PhiType> type;          # what the binder found it is; 0 until then (Binder.TypeOf reads that as an error's)
+	bln said_store_first;       # a call's new object, used without a place of its own, which has been said
 }
 
 interface.Stmt
@@ -41,6 +42,16 @@ struct.Stmts
 struct.Exprs
 {
 	ref Expr list[];
+
+	[InsertFirst: ref Expr one;]
+		list++ one;
+		int i: list.len - 1;
+		while i > 0
+			list:i is list:(i - 1);
+			i--;
+		;;
+		list:0 is one;
+	[end]
 }
 
 # ---------------------------------------------------------------- types

@@ -7,6 +7,12 @@ use semantics.state;
 use semantics.lookup;
 use semantics.arithmetic;
 use semantics.callees;
+use semantics.convert;
+use semantics.wording;
+use semantics.refs;
+use semantics.members;
+use semantics.calls;
+use semantics.tests;
 
 phi.Expressions:Library
 {
@@ -14,11 +20,37 @@ phi.Expressions:Library
 	const i64 MOST_INT: 2147483647;
 	const i64 LEAST_INT: -2147483648;
 
+	bln allow_object;               # what's bound next goes somewhere that takes a call's new object over
+
 	[Unwritten: ptr<u8> what: 0;]
 		throw 'binding ' what ' isn\'t written yet';
 	[end]
 
+	# What an expression is. A call's new object has to go somewhere that takes it over, or nothing would free
+	# it (said once for a call, however many times what it's part of is looked at).
 	[Bind: ref Expr e; ref Scope scope;]
+		bln allowed: allow_object;
+		allow_object is false;
+		call Kind: e scope;
+		if allowed return;
+		if not (Converting.IsObjectCall: e) return;
+		ptr<ExprHead> head: (e.Head);
+		if head.said_store_first return;
+		head.said_store_first is true;
+		ptr<u8> its: (Types.Show: head.type);
+		if head.type.struct_.decl.is_foreign
+			# (a struct of C's, made by a method of the program's own: a plain variable is where it goes)
+			call WrongIn: e ('this call gives a ' its ', which goes in a variable before it\'s used: ' its ' made: (...); and then made where this is');
+		;;
+		elif (Converting.IsRefCell: head.type)
+			call WrongIn: e ('this call gives a ' its ', which goes in a ref before it\'s used: ' its ' found: (...); and then found where this is');
+		;;
+		else
+			call WrongIn: e ('this call returns a new ' its '; store it first, like call x is ...; or new ' its ' x: (...);');
+		;;
+	[end]
+
+	[Kind: ref Expr e; ref Scope scope;]
 		ptr<ExprHead> head: (e.Head);
 		when e
 			is NumberExpr n
@@ -71,13 +103,69 @@ phi.Expressions:Library
 				# (made by the binder, so already bound)
 			;;
 			is CallExpr c
-				call Unwritten: 'a call';
+				ref CallExpr one: c as ref;
+				call Calls.Expression: one scope;
 			;;
 			is IndexExpr i
-				call Unwritten: 'an index';
+				ref IndexExpr one: i as ref;
+				call Members.Index: one scope;
+				# (table:i), a method that takes nothing, reads as a call, as (next) and (h.get) are: but an
+				# element isn't called, and its address came out as the number
+				if i.in_parens and (CalledInParens: (Binder.TypeOf: e))
+					call WrongIn: e ('\'(' (Wording.SourceText: e) ')\' is the method, not a call of it: a method that takes nothing is called from a variable or a field ((next), (h.get)), so put this one in a variable and call that, or leave the parentheses out to mean the method itself');
+					i.head.type is Types.error;
+				;;
 			;;
 			is MemberExpr m
-				call Unwritten: 'a member';
+				ref MemberExpr one: m as ref;
+				call Members.Member: one scope;
+			;;
+			is AddrExpr a
+				ref AddrExpr one: a as ref;
+				call Members.Addr: one scope;
+				# addr r, written: where the ref is kept, which is never what's meant (a struct method's self is
+				# one addr of a ref, and doesn't come here; a ref given where a parameter borrows one is the
+				# other, and does when what it's in is bound again: while each x in (Pick: r).list)
+				ref StructSymbol to;
+				if not a.borrows and (Converting.RefersTo: (Binder.TypeOf: a.operand) to)
+					str what: (Wording.Describe: a.operand);
+					call WrongIn: e ('\'' what '\' is a ref, and addr ' what ' would be where the ref is kept, not its object: a method that takes a ptr<' (Words.Text: to.name)
+						'> is given ' what ' itself (its object\'s address while it\'s there, 0 once it\'s gone)');
+					a.head.type is Types.error;
+				;;
+			;;
+			is NewExpr n
+				ref NewExpr one: n as ref;
+				call Members.New: one scope;
+			;;
+			is HasExpr h
+				ref HasExpr one: h as ref;
+				call Tests.Has: one scope;
+			;;
+			is TextExpr t
+				ref TextExpr one: t as ref;
+				call Tests.Text: one scope;
+			;;
+			is IsTypeExpr t
+				ref IsTypeExpr one: t as ref;
+				call Tests.IsType: one scope;
+			;;
+			is AtomicExpr a
+				call Tests.Atomic: a.target a.value a.expected false a.head.start a.head.stop scope;
+				a.head.type is Types.bln_;
+			;;
+			is PointerViewExpr v
+				ref PointerViewExpr one: v as ref;
+				call Tests.View: one scope;
+			;;
+			is InExpr i
+				ref InExpr one: i as ref;
+				call Tests.In: one scope;
+			;;
+			is HasWhenExpr h
+				# (only an if's whole condition, which the parser makes other statements of; one anywhere else was
+				# said there, and is nothing here)
+				head.type is Types.error;
 			;;
 			else
 				call Unwritten: 'this kind of expression';
@@ -87,7 +175,7 @@ phi.Expressions:Library
 
 	# r.tag, r a ref: a field of the object it refers to, (r.Live).tag
 	[ThroughRef: ref Expr e; ref Scope scope;]
-		call Unwritten: 'a ref\'s object';
+		call Refs.Through: e scope false;
 	[end]
 
 	[Name: NameExpr n; ref Scope scope;]
@@ -96,7 +184,7 @@ phi.Expressions:Library
 			# (OS.GetTicks) or (c.Area): a call with no arguments, when no variable has the name
 			if n.in_parens
 				if (IsCallable: n.name scope)
-					call Unwritten: 'a call';
+					call CallOf: n scope;
 					return;
 				;;
 			;;
@@ -111,12 +199,25 @@ phi.Expressions:Library
 		ptr<PhiType> type: (TypeOfSymbol: symbol);
 		# (next): a method variable that takes nothing is called, like (Name)
 		if n.in_parens and (CalledInParens: type)
-			call Unwritten: 'a call';
+			call CallOf: n scope;
 			return;
 		;;
 		n.symbol is symbol;
 		n.head.type is type;
 		call Callees.WarnOtherClass: n.name addr n.head scope;
+	[end]
+
+	# (Name): the call of what a name in parentheses is
+	[CallOf: NameExpr n; ref Scope scope;]
+		ref CallExpr one: new CallExpr;
+		one.callee is n.name;
+		one.callee_start is n.head.start;
+		one.callee_stop is n.head.stop;
+		one.head.start is n.head.start;
+		one.head.stop is n.head.stop;
+		n.call_ is one;
+		call Calls.Expression: one scope;
+		n.head.type is one.head.type;
 	[end]
 
 	[IsCallable: Word name: Word.NONE; ref Scope scope; : bln]

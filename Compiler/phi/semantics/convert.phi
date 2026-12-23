@@ -12,6 +12,7 @@ use semantics.structs;
 use semantics.lookup;
 use semantics.wording;
 use semantics.expressions;
+use semantics.vecs;
 
 phi.Converting:Library
 {
@@ -354,7 +355,8 @@ phi.Converting:Library
 		ptr<PhiType> type: (Binder.TypeOf: e);
 		if (type.IsError) or (target.IsError) return;
 		if (target.IsVec) or (type.IsVec)
-			call Expressions.Unwritten: 'a vec where a type is wanted';
+			call Vecs.Convert: e target what;
+			return;
 		;;
 		if (target.IsWide)
 			call WarnShift: e target;

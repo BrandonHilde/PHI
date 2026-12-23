@@ -25,6 +25,25 @@ phi.Wording:Library
 		;;
 	[end: part]
 
+	# as it's written, without the spaces round it
+	[Trimmed: ref Expr e; : str]
+		ptr<ExprHead> head: (e.Head);
+		int start: head.start;
+		int stop: head.stop;
+		ptr<u8> text: Binder.file.text;
+		while start < stop and text:start <= ' '
+			start++;
+		;;
+		while stop > start and text:(stop - 1) <= ' '
+			stop--;
+		;;
+	[end: (Part: start stop)]
+
+	# 1 argument, 2 arguments
+	[Plural: int n: 0; ptr<u8> word: 0; : str]
+		if n is 1 return ('1 ' word);
+	[end: (n ' ' word 's')]
+
 	[IsSpace: int c: 0; : bln]
 	[end: c is ' ' or c is '\t']
 

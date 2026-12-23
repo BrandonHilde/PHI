@@ -13,6 +13,7 @@ use semantics.wording;
 use semantics.convert;
 use semantics.ranges;
 use semantics.expressions;
+use semantics.vecs;
 
 phi.Arithmetic:Library
 {
@@ -107,7 +108,12 @@ phi.Arithmetic:Library
 		ptr<PhiType> to: (Structs.Resolve: c.target_type scope false);
 		if (from.IsError) or (to.IsError) return;
 		if (from.IsVec) or (to.IsVec)
-			call Expressions.Unwritten: 'a vec as another type';
+			str why: (Vecs.CastError: from to);
+			if why.len > 0
+				call Wrong: c.head.start c.head.stop why;
+				return;
+			;;
+			c.head.type is to;
 			return;
 		;;
 		# numbers, pointers and method addresses become each other; nothing else does (an i64 or u64 to 32
@@ -241,7 +247,7 @@ phi.Arithmetic:Library
 		ptr<PhiType> left: (Binder.TypeOf: b.left);
 		ptr<PhiType> right: (Binder.TypeOf: b.right);
 		if (left.IsVec) or (right.IsVec)
-			call Expressions.Unwritten: 'a sum of vecs';
+			call Vecs.Binary: b;
 			return;
 		;;
 
