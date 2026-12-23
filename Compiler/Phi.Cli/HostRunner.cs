@@ -264,13 +264,15 @@ namespace Phi.Cli
 
         /// <summary>
         /// Runs the program with nothing to read, collecting what it writes (both outputs). If it
-        /// runs out of time, where each of its threads was is read before it's ended.
+        /// runs out of time, where each of its threads was is read before it's ended. The settings
+        /// are added to its environment.
         /// </summary>
-        public static Result Run(string program, Host host, TimeSpan timeout)
+        public static Result Run(string program, Host host, TimeSpan timeout, IReadOnlyDictionary<string, string>? settings = null)
         {
             string? pidFile = host.IsLinux() ? program + ".pid" : null;
             if (pidFile != null && File.Exists(pidFile)) File.Delete(pidFile);
             ProcessStartInfo psi = Start(program, host, Array.Empty<string>(), merge: true, pidFile);
+            if (settings != null) foreach (var (name, value) in settings) psi.Environment[name] = value;
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = true;
             psi.RedirectStandardInput = true;

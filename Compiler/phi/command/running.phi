@@ -9,6 +9,7 @@ struct.RanProgram
 	Buffer output;                  # what it wrote, its errors among the rest in their order
 	int code;
 	bln timed_out;                  # it was stopped when its time ran out
+	str settings[];                 # NAME=value, added to its environment
 
 	# start to finish, with nothing to read, for at most limit ms
 	[Run: ptr<u8> path: ''; int limit: 0;]
@@ -18,6 +19,7 @@ struct.RanProgram
 		program.together is true;
 		program.quiet is true;
 		program.limit is limit;
+		program.settings++ settings;
 		if call program.Run throws err
 			call output.Add: ('can\'t start ' path ': ' err.text);
 			code is -1;

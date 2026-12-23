@@ -1,0 +1,580 @@
+# Files, and each as phi fmt lays it out: asked by phi_itself_program.phi. A case is a line ==== NAME, the file, a line
+# ---- laid out and the file after it. With (\r), each \r in it is that character. One that phi fmt refuses says so.
+
+==== IndentsBlocksByWhatTheyreIn
+phi.Test:Program
+{
+      int a: 1;
+  if a is 1
+ log 'one';
+      while a < 3
+   a++;
+         ;;
+;;
+  elif a is 2
+log 'two';
+    ;;
+  else
+log 'other';
+       ;;
+    [Method: int x: 0;]
+  return x;
+    [end: x]
+}
+
+---- laid out
+phi.Test:Program
+{
+	int a: 1;
+	if a is 1
+		log 'one';
+		while a < 3
+			a++;
+		;;
+	;;
+	elif a is 2
+		log 'two';
+	;;
+	else
+		log 'other';
+	;;
+	[Method: int x: 0;]
+		return x;
+	[end: x]
+}
+
+==== AnExpressionInACallWithSeveralArgumentsGetsParentheses
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	int a: (Add: x + 1 y);
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+---- laid out
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	int a: (Add: (x + 1) y);
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+==== AnExpressionInACallWithSeveralArgumentsGetsParentheses
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x + 1;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+---- laid out
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x + 1;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+==== AnExpressionInACallWithSeveralArgumentsGetsParentheses
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	log (Add: x y * 2) x + 1;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+---- laid out
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	log (Add: x (y * 2)) x + 1;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+==== AnExpressionInACallWithSeveralArgumentsGetsParentheses
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x as int y;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+---- laid out
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x as int y;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+==== AnExpressionInACallWithSeveralArgumentsGetsParentheses
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x y;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+---- laid out
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x y;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+==== AnExpressionInACallWithSeveralArgumentsGetsParentheses
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: (x + 1) * 2 y;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+---- laid out
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: ((x + 1) * 2) y;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+==== AnExpressionInACallWithSeveralArgumentsGetsParentheses
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x (y + 1);
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+---- laid out
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x (y + 1);
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+==== AnExpressionInACallWithSeveralArgumentsGetsParentheses
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x -1;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+---- laid out
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x -1;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+==== AnExpressionInACallWithSeveralArgumentsGetsParentheses
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x y + 1 z;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+---- laid out
+phi.Test:Program
+{
+	int x: 1;
+	int y: 2;
+	int z: 3;
+	call Add: x (y + 1) z;
+	[Add: int a: 0; int b: 0; int c: 0;]
+	[end: a]
+}
+
+==== ACatchOpensABlockAndOneOnOneLineDoesnt
+phi.Test:Program
+{
+	if call Go throws err
+		log err;
+	;;
+	if call Go throws err return;
+	log 'on';
+	[Go]
+	[end]
+}
+
+---- laid out
+phi.Test:Program
+{
+	if call Go throws err
+		log err;
+	;;
+	if call Go throws err return;
+	log 'on';
+	[Go]
+	[end]
+}
+
+==== ALineThatCarriesOnStaysDeeper
+phi.Test:Program
+{
+      int a: 1 2
+          3 4;
+  log a:3;
+}
+
+---- laid out
+phi.Test:Program
+{
+	int a: 1 2
+		3 4;
+	log a:3;
+}
+
+==== ALineThatCarriesOnStaysDeeper
+phi.Test:Program
+{
+	int a: (1 + 2
+			+ 3);
+}
+
+---- laid out
+phi.Test:Program
+{
+	int a: (1 + 2
+			+ 3);
+}
+
+==== KeepsItsLineEndingsAndEndsWithOneNewline (\r)
+phi.Test:Program\r
+{\r
+  log 1;  \r
+}
+---- laid out
+phi.Test:Program\r
+{\r
+	log 1;\r
+}\r
+
+==== KeepsItsLineEndingsAndEndsWithOneNewline
+phi.Test:Program
+{
+	log 1;
+}
+
+
+
+---- laid out
+phi.Test:Program
+{
+	log 1;
+}
+
+==== AFileWithBothEndsOfLine (\r)
+# a note, number 0
+# a note, number 1
+# a note, number 2
+# a note, number 3
+# a note, number 4
+# a note, number 5
+# a note, number 6
+# a note, number 7
+# a note, number 8
+# a note, number 9
+# a note, number 10
+# a note, number 11
+# a note, number 12
+# a note, number 13
+# a note, number 14
+# a note, number 15
+# a note, number 16
+# a note, number 17
+# a note, number 18
+# a note, number 19
+\r
+asm.Q
+{
+      nop
+  nop
+      nop
+}
+phi.Test:Program
+{
+log 1;
+}
+
+---- laid out
+# a note, number 0\r
+# a note, number 1\r
+# a note, number 2\r
+# a note, number 3\r
+# a note, number 4\r
+# a note, number 5\r
+# a note, number 6\r
+# a note, number 7\r
+# a note, number 8\r
+# a note, number 9\r
+# a note, number 10\r
+# a note, number 11\r
+# a note, number 12\r
+# a note, number 13\r
+# a note, number 14\r
+# a note, number 15\r
+# a note, number 16\r
+# a note, number 17\r
+# a note, number 18\r
+# a note, number 19\r
+\r
+asm.Q\r
+{\r
+      nop\r
+  nop\r
+      nop\r
+}\r
+phi.Test:Program\r
+{\r
+	log 1;\r
+}\r
+
+==== LeavesAFileWithErrorsAlone
+phi.Test:Program
+{
+	if
+}
+
+---- refused
+test.phi:4:1: error: expected a value but found '}'
+==== StructsInterfacesAndEnums
+interface.Shape
+{
+	[Area: : int]
+	[Grow: int by;]
+}
+
+struct.Circle has Shape
+{
+	int r;
+
+	[Area]
+	[end: r]
+
+	[Grow: int by;]
+		r++ by;
+	[end]
+}
+
+enum.Tool
+{
+	PENCIL
+	BRUSH: 5
+}
+
+---- laid out
+interface.Shape
+{
+	[Area: : int]
+	[Grow: int by;]
+}
+
+struct.Circle has Shape
+{
+	int r;
+
+	[Area]
+	[end: r]
+
+	[Grow: int by;]
+		r++ by;
+	[end]
+}
+
+enum.Tool
+{
+	PENCIL
+	BRUSH: 5
+}
+
+==== CommentsGoAtTheDepthOfTheCodeAfterThem
+# the file
+phi.Test:Program
+{
+   # a variable
+   int a: 1;     # beside it stays
+   if a is 1
+      # inside
+      log a;
+      # at the end of the block
+   ;;
+}
+
+---- laid out
+# the file
+phi.Test:Program
+{
+	# a variable
+	int a: 1;     # beside it stays
+	if a is 1
+		# inside
+		log a;
+		# at the end of the block
+	;;
+}
+
+==== TheInsideOfAsmABlockCommentAndAnEmptyLineStayOrEmpty
+asm.Go
+{
+      mov eax, 1   ; as it was
+  ret
+}
+
+#
+      a block comment
+  stays as it is
+#
+phi.Test:Program
+{
+	call Go;
+}
+
+---- laid out
+asm.Go
+{
+      mov eax, 1   ; as it was
+  ret
+}
+
+#
+      a block comment
+  stays as it is
+#
+phi.Test:Program
+{
+	call Go;
+}
+
+==== TheInsideOfAsmABlockCommentAndAnEmptyLineStayOrEmpty
+phi.Test:Program
+{
+	int a: 1;   
+	   
+	log a;
+}
+
+
+
+---- laid out
+phi.Test:Program
+{
+	int a: 1;
+
+	log a;
+}
+
+==== AnIfOnOneLineOpensNothing
+phi.Test:Program
+{
+	int a: 1;
+	if a is 1 exit 0;
+	log a;
+	while int i: 0; i < 3; i++;
+		if i is 2 break;
+		log i;
+	;;
+}
+
+---- laid out
+phi.Test:Program
+{
+	int a: 1;
+	if a is 1 exit 0;
+	log a;
+	while int i: 0; i < 3; i++;
+		if i is 2 break;
+		log i;
+	;;
+}
+
+==== WhenBranchesEachOpenABlock
+phi.Test:Program
+{
+	int a: 1;
+	when a
+		is 1
+			log 'one';
+		;;
+		is 2 3
+			log 'more';
+		;;
+		else
+			log 'other';
+		;;
+	;;
+}
+
+---- laid out
+phi.Test:Program
+{
+	int a: 1;
+	when a
+		is 1
+			log 'one';
+		;;
+		is 2 3
+			log 'more';
+		;;
+		else
+			log 'other';
+		;;
+	;;
+}
+

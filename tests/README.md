@@ -125,6 +125,13 @@ machine needs `libsqlite3.so.0`, which most have); they run as Windows, macOS an
 Linux programs. `tests/clib/` has more, of libraries that have to be built or fetched first, and `tests/vendor/` one for each library of the [vendor folder](../vendor/README.md) (`python3 vendor/fetch.py` once, then `phi test tests/vendor --target macos`, or another system): the library called from `use vendor.NAME;` alone, and every struct's size beside C's. A test whose
 library isn't on the computer is set aside and named (`SKIP`), not failed.
 
+A test of `phi` itself says so with a comment line, `# runs phi: why`. It's given the `phi` whose tests these are, as
+the setting `PHI_TESTED`, and the folder it's in, as `PHI_TESTS`, and it runs only as a program of the computer's own.
+`phi_itself_program.phi` is the one there is: it puts every case in `phi_itself/` to it. `messages.cases` has programs with
+the messages `phi check` must have for each, `layout.cases` files with how `phi fmt` lays them out, and `server.cases`
+conversations with `phi lsp`; it also checks that `phi fuzz` makes the same programs from a seed on every system. A new
+message, or a mistake fixed in one, is a case there: each file says at its top how one is written.
+
 A test with `NAME.cdb` is about a `--debug` build's `.pdb`: it runs in Microsoft's debugger, as
 a 32-bit and a 64-bit Windows program, where `cdb` is installed. `NAME.cdb` is the commands, and
 `NAME.expected` what `cdb` should say from its first `.echo ---- ` on, without the addresses and

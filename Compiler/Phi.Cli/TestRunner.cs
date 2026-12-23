@@ -250,10 +250,21 @@ namespace Phi.Cli
 
         static readonly Regex LibraryClass = new(@"^\s*phi\.\w+\s*:\s*Library\b", RegexOptions.Multiline);
         static readonly Regex ProgramClass = new(@"^\s*phi\.\w+\s*:\s*(Bootloader|OS|Kernel)\b", RegexOptions.Multiline);
+        /// <summary>The system phi itself is a program of here.</summary>
+        static Host ThisComputers => OperatingSystem.IsMacOS() ? Host.MacOS : OperatingSystem.IsWindows() ? Host.Windows64 : Host.Linux64;
+
+        /// <summary>The phi a test of phi itself asks: this one, or the one written in PHI when that's what builds (PHI_COMPILER=phi).</summary>
+        static string Tested => Environment.GetEnvironmentVariable("PHI_COMPILER") == "phi" ? Path.GetFullPath(Toolchain.SelfHosted) : Environment.ProcessPath!;
+
         /// <summary>A test that builds as a program but needs a PHI OS machine (its memory, say) says so with this comment.</summary>
         static readonly Regex PhiOsOnly = new(@"^#\s*runs only on PHI OS\b", RegexOptions.Multiline);
         /// <summary>A program test of what only macOS does (AppKit's rules, say) says so with this comment.</summary>
         static readonly Regex MacOsOnly = new(@"^#\s*runs only on macOS\b", RegexOptions.Multiline);
+        /// <summary>
+        /// A test of phi itself says so with this comment: it's given the phi whose tests these are (PHI_TESTED) and the
+        /// folder it's in (PHI_TESTS), and runs only as a program of this computer's own, where that phi is.
+        /// </summary>
+        static readonly Regex RunsPhi = new(@"^#\s*runs phi\b", RegexOptions.Multiline);
         /// <summary>
         /// A library test too big for a 16-bit program (its code and variables in one 64 KB
         /// segment, at most 32 KB of OS classes) says so with this comment: it runs as a 32-bit
@@ -376,8 +387,8 @@ namespace Phi.Cli
             Host? firstHere = null;
             Host? firstAny = null;
             int built = 0;
-            bool macOnly = MacOsOnly.IsMatch(text);
-            foreach (Host host in OtherSystems.Where(h => (Only == null || Only == h) && (!macOnly || h == Host.MacOS)))
+            bool macOnly = MacOsOnly.IsMatch(text), runsPhi = RunsPhi.IsMatch(text);
+            foreach (Host host in OtherSystems.Where(h => (Only == null || Only == h) && (!macOnly || h == Host.MacOS) && (!runsPhi || h == ThisComputers)))
             {
                 if (!HostRunner.CanRun(host, out _)) continue;
                 // (not a macOS program: while its generator is being written, most programs don't
@@ -649,7 +660,8 @@ namespace Phi.Cli
                 return $"{NoLibrary}{unlinked} isn't on this computer, so the program couldn't be linked";
             if (!build.Success) return "build failed:\n" + string.Join("\n", build.Errors);
 
-            HostRunner.Result run = HostRunner.Run(build.ExecutablePath!, mode.Host, timeout);
+            var settings = RunsPhi.IsMatch(File.ReadAllText(phiFile)) ? new Dictionary<string, string> { ["PHI_TESTED"] = Tested, ["PHI_TESTS"] = dir } : null;
+            HostRunner.Result run = HostRunner.Run(build.ExecutablePath!, mode.Host, timeout, settings);
             if (!run.TimedOut && MissingLibrary(run.Output, run.ExitCode, mode.Host) is string unloaded)
                 return $"{NoLibrary}{unloaded} isn't on this computer (or beside the program), so the program couldn't start";
             string actual = Normalize(run.Output);

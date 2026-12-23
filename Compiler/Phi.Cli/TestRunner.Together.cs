@@ -57,7 +57,7 @@ namespace Phi.Cli
 
         /// <summary>What says a test must be run its own way, or touches what the tests after it would see.</summary>
         static readonly Regex NotTogether = new(
-            @"^#\s*(runs only on|runs alone|library:|takes up to|needs )"                                    // how it's to be run (not "runs only in 32 and 64 bits": a suite is)
+            @"^#\s*(runs only on|runs alone|runs phi|library:|takes up to|needs )"                                    // how it's to be run (not "runs only in 32 and 64 bits": a suite is)
             + @"|\b(OS|Bootloader|Heap|Mem|Threads|Cores|Process|Supervisor|Mailbox|Paging|Frames)\s*\."     // the system, memory, other threads
             + @"|^\s*(out|outw|outd|ask|atomic|locked|free)\b|\b(in|inw|ind)\s*\(|\bisr\b|\block\s+\w+\s*;|\bat\s+0x",
             RegexOptions.Multiline);

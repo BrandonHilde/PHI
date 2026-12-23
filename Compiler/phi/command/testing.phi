@@ -662,6 +662,13 @@ struct.Tests
 		;;
 		int limit: (TimeFor: r);
 		new RanProgram ran;
+		new Buffer own;
+		if (Files.Read: r.file own)
+			if (TestFile.Says: (own.Text) 'runs phi')
+				# a test of phi itself: given this phi, and the folder it's in
+				ran.settings++ ('PHI_TESTED=' Testing.own) ('PHI_TESTS=' r.folder);
+			;;
+		;;
 		call ran.Run: (r.Executable) limit;
 		if not ran.timed_out
 			str unloaded: (Running.MissingLibrary: (ran.output.Text));

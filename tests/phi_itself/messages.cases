@@ -1,0 +1,7454 @@
+# Programs, and every message phi check has for each: asked by phi_itself_program.phi. The first are from the compiler's
+# unit tests (Compiler/Phi.Compiler.Tests), whose names they have. A case is a line ==== NAME (SYSTEM FILE), the program as
+# it is, a line ---- FILE before each file it uses, and after ---- says the messages, if there are any.
+
+==== TakesNeedsOwners (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+new Node a;
+[M: Node n;]
+ a takes n;
+[end]
+}
+
+---- says
+test.phi:16:10: error: takes works between new variables and new fields; 'n' is a parameter, which borrows its object
+==== AReturnedObjectIsHandedOverNotFreed (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+new Point p: (Make);
+[Make]
+ new Point made: 1 2;
+[end: made]
+}
+
+---- says
+==== ParametersBorrowWithoutNew (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+[M: new Point p;]
+[end]
+}
+
+---- says
+test.phi:14:5: error: a parameter borrows the caller's object, so it's written without new: Point p;
+test.phi:14:17: error: expected a statement but found ']'
+test.phi:15:2: error: [end] without a matching method header
+==== FieldsThroughObjectsArePaths (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+new Node a;
+a.next.place.y is 4;
+}
+
+---- says
+==== ObjectsGetTheHeapAutomatically (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+new Point p;
+}
+
+---- says
+==== EmptyOnlyComparesWithObjects (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+int n: 0;
+if n is empty
+;;
+}
+
+---- says
+test.phi:15:4: error: only an object can be empty, and this is a int
+==== IsBetweenObjectsCopies (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+new Node a;
+new Node b;
+a is b;
+a.next is empty;
+}
+
+---- says
+==== AnObjectsFieldCantKeepAStrResult (phios test.phi)
+struct.Label
+{
+ ptr<u8> text;
+}
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+new Label l: (Name);
+[Name]
+[end: 'xy']
+}
+
+---- says
+test.phi:18:15: error: Name returns a str, which only lasts until the end of this statement, so Label.text can't keep a pointer to it; store it in a str, or have Name return a ptr<u8>
+==== UserProgramsCanBorrowAndCopyButNotPlaceAtAnAddress (phios test.phi)
+struct.Point
+{
+ i16 x;
+}
+phi.P:Program
+{
+ Point a;
+ Point b;
+ a.x is 2;
+ b is a;
+ call Show: b;
+ [Show: Point p;]
+  log p.x;
+ [end]
+}
+
+---- says
+==== UserProgramsCanBorrowAndCopyButNotPlaceAtAnAddress (phios test.phi)
+struct.Point
+{
+ i16 x;
+}
+phi.P:Program
+{
+ new Point a at 0x1000;
+}
+
+---- says
+test.phi:7:17: error: a user program can't place an object at an address; only the kernel reaches memory directly
+==== AStructInAnArrayCantOwnObjects (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+struct.List
+{
+ Node nodes[4];
+}
+phi.K:Kernel
+{
+}
+
+---- says
+test.phi:14:2: error: Node owns objects (new fields, or arrays without a size), so an array of them has to be objects too: new Node nodes[...];
+==== NewDeclaresAnObject (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+new Point p: 1 2;
+p.x is 3;
+}
+
+---- says
+==== AtWorksIn16BitCode (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.B:Bootloader
+{
+ new Point p at 0xB8000;
+ p.x is 1;
+}
+
+---- says
+==== A16BitProgramCantAllocate (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.B:Bootloader
+{
+ new Point p;
+}
+
+---- says
+test.phi:14:2: error: new needs a heap, which only 32-bit kernels (phi.Name:Kernel) and user programs have
+==== A16BitProgramCantCopyStructs (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.B:Bootloader
+{
+ new Point a at 0xB8000;
+ new Point b at 0xB8004;
+ a is b;
+}
+
+---- says
+test.phi:16:2: error: copying a whole struct needs 32-bit code (a Kernel or a Program); set its fields one at a time
+==== OwnedLocalsAreFreedWhenTheMethodEnds (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+call M;
+[M]
+ new Node n;
+[end]
+}
+
+---- says
+==== KeywordsCantNameStructVariables (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+Point ask;
+}
+
+---- says
+test.phi:14:7: error: 'ask' is a keyword and can't be a variable name; try 'question' or 'prompt'
+==== KeywordsCantNameStructVariables (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+Point free: 1 2;
+}
+
+---- says
+test.phi:14:7: error: 'free' is a keyword and can't be a variable name; try 'spare' or 'unused'
+==== KeywordsCantNameStructVariables (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Node
+{
+ u32 value;
+ Point place;
+ new Node next;
+}
+phi.K:Kernel
+{
+Point out[4];
+}
+
+---- says
+test.phi:14:7: error: 'out' is a keyword and can't be a variable name; try 'output'
+==== AtIsAKeyword (phios test.phi)
+phi.B:Bootloader
+{
+ int at: 3;
+}
+
+---- says
+test.phi:3:6: error: 'at' is a keyword and can't be a variable name; try 'pos' or 'offset'
+==== AtIsAKeyword (phios test.phi)
+phi.B:Bootloader
+{
+ call M: 1;
+ [M: int at: 0;]
+ [end]
+}
+
+---- says
+test.phi:4:10: error: 'at' is a keyword and can't be a variable name; try 'pos' or 'offset'
+==== FreeNeedsAPointer (phios test.phi)
+phi.K:Kernel
+{
+ str s: 'x';
+ free s;
+}
+
+---- says
+test.phi:4:7: error: free needs a pointer from new, not a str
+==== NewCantMakeStrs (phios test.phi)
+phi.K:Kernel
+{
+ ptr<u8> s: new str;
+}
+
+---- says
+test.phi:3:17: error: str can't be used here; use a u8 array (u8 name[16]) or ptr<u8>
+==== NewGetsTheHeapAutomatically (phios test.phi)
+struct.Task
+{
+ u32 id;
+ u8 name[12];
+}
+phi.K:Kernel
+{
+ ptr<Task> t: new Task;
+ free t;
+}
+
+---- says
+==== MemoryLibraryFilesCompile (phios test.phi)
+use memory.paging;
+phi.K:Kernel
+{
+}
+
+---- says
+==== MemoryLibraryFilesCompile (phios test.phi)
+use memory.heap;
+phi.K:Kernel
+{
+}
+
+---- says
+==== MemoryLibraryFilesCompile (phios test.phi)
+use memory.frames;
+phi.K:Kernel
+{
+}
+
+---- says
+==== NewWithAWrittenCountThatFitsMultiplies (phios test.phi)
+struct.Task
+{
+ u32 id;
+ u8 name[12];
+}
+phi.K:Kernel
+{
+ ptr<Task> list: new Task[3];
+}
+
+---- says
+==== ProgramsWithoutNewDontGetTheHeap (phios test.phi)
+phi.K:Kernel
+{
+ log 'hi';
+}
+
+---- says
+==== NewAsksForTheElementSizeTimesTheCount (phios test.phi)
+struct.Task
+{
+ u32 id;
+ u8 name[12];
+}
+phi.K:Kernel
+{
+ u32 n: 3;
+ ptr<Task> list: new Task[n];
+}
+
+---- says
+==== NewNeedsA32BitKernel (phios test.phi)
+struct.Task
+{
+ u32 id;
+ u8 name[12];
+}
+phi.B:Bootloader
+{
+ ptr<Task> t: new Task;
+}
+
+---- says
+test.phi:8:15: error: new needs a heap, which only 32-bit kernels (phi.Name:Kernel) and user programs have
+==== ACountersLoopBelowTheLengthIsProved (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	while int i: 0; i < 8; i++;
+		a:i is 1;
+	;;
+	exit 0;
+}
+
+---- says
+==== ACountersLoopBelowTheLengthIsProved (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	while u32 i: 0; i < 8; i++;
+		a:i is 1;
+	;;
+	exit 0;
+}
+
+---- says
+==== ACountersLoopBelowTheLengthIsProved (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	while int i: 2; i <= 7; i++ 2;
+		a:i is 1;
+	;;
+	exit 0;
+}
+
+---- says
+==== ArithmeticThatCanWrapIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M: int r: 0;]
+		while int k: 0; k < 4; k++;
+			a:((r + k) % 8) is 1;
+		;;
+	[end]
+}
+
+---- says
+==== ArithmeticThatCanWrapIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M: int r: 0;]
+		big:((r * 32768) & 0x7FFFFFFF) is 1;
+	[end]
+}
+
+---- says
+==== ArithmeticThatCanWrapIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M]
+		while int k: 0; k < 4; k++;
+			a:(k + 4) is 1;
+		;;
+	[end]
+}
+
+---- says
+==== MasksShiftsAndRemaindersThatFitAreProved (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M: u32 x: 0;]
+		big:(x & 4095) is 1;
+	[end]
+}
+
+---- says
+==== MasksShiftsAndRemaindersThatFitAreProved (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M: u32 x: 0;]
+		big:(x >> 20) is 1;
+	[end]
+}
+
+---- says
+==== MasksShiftsAndRemaindersThatFitAreProved (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M: u32 x: 0;]
+		a:(x % 8) is 1;
+	[end]
+}
+
+---- says
+==== MasksShiftsAndRemaindersThatDontFitAreChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M: u32 x: 0;]
+		big:(x & 4096) is 1;
+	[end]
+}
+
+---- says
+==== MasksShiftsAndRemaindersThatDontFitAreChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M: u32 x: 0;]
+		big:(x >> 19) is 1;
+	[end]
+}
+
+---- says
+==== MasksShiftsAndRemaindersThatDontFitAreChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M: int x: 0;]
+		a:(x % 8) is 1;
+	[end]
+}
+
+---- says
+==== ACounterTheBodyChangesIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	while int i: 0; i < 8; i++;
+		i is 8;
+		a:i is 1;
+	;;
+	exit 0;
+}
+
+---- says
+==== ACounterTheBodyChangesIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	while int i: 0; i < 8; i++;
+		call Set: addr i;
+		a:i is 1;
+	;;
+	exit 0;
+	[Set: ptr<int> p: 0;]
+		p:0 is 9;
+	[end]
+	exit 0;
+}
+
+---- says
+==== InUnsafeThereIsNoCheckToProve (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	unsafe
+		while int i: 0; i < 8; i++;
+			a:i is 1;
+		;;
+	;;
+	exit 0;
+}
+
+---- says
+==== ACounterAfterItsLoopIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[After]
+		int i: 0;
+		while i < 8
+			i++;
+		;;
+		a:i is 1;
+	[end]
+}
+
+---- says
+==== AStrsCharacterBelowItsLengthIsProved (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M: : u32]
+		str line: 'some text';
+		line++ ' more';
+		u32 h: 0;
+		while int k: 0; k < line.len; k++;
+			h is h * 31 + line:k;
+		;;
+	[end: h]
+}
+
+---- says
+==== AStrsCharacterBelowItsLengthIsProved (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M]
+		str line: 'some text';
+		line++ ' more';
+		while int k: 0; k < line.len; k++;
+			line:k is 'x';
+		;;
+	[end]
+}
+
+---- says
+==== ACounterThatReachesTheLengthIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	while int i: 0; i <= 8; i++;
+		a:i is 1;
+	;;
+	exit 0;
+}
+
+---- says
+==== ACounterThatReachesTheLengthIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	while int i: -1; i < 8; i++;
+		a:i is 1;
+	;;
+	exit 0;
+}
+
+---- says
+==== AStrTheBodyCanChangeIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M]
+		str line: 'some text';
+		while int k: 0; k < line.len; k++;
+			line++ 'x';
+			log line:k;
+			break;
+		;;
+	[end]
+}
+
+---- says
+==== AStrTheBodyCanChangeIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M]
+		str line: 'some text';
+		while int k: 0; k < line.len; k++;
+			line is 'x';
+			log line:k;
+		;;
+	[end]
+}
+
+---- says
+==== AStrTheBodyCanChangeIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M]
+		str line: 'some text';
+		while int k: 0; k < line.len; k++;
+			call Other: line;
+			log line:k;
+		;;
+	[end]
+	[Other: str s;]
+	[end]
+}
+
+---- says
+==== AStrTheBodyCanChangeIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M]
+		str line: 'some text';
+		while int k: 0; k <= line.len; k++;
+			log line:k;
+		;;
+	[end]
+}
+
+---- says
+==== AStrTheBodyCanChangeIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M]
+		str line: 'some text';
+		while int k: 0; k < line.len; k++;
+			log line:(k + 1);
+		;;
+	[end]
+}
+
+---- says
+==== AStrParameterIsChecked (phios test.phi)
+phi.T:Program
+{
+	u8 a[8];
+	int big[4096];
+	exit 0;
+	[M: str line;]
+		while int k: 0; k < line.len; k++;
+			log line:k;
+		;;
+	[end]
+}
+
+---- says
+==== EachSystemBuildsItsOwnVersionOfAModule (linux main.phi)
+use raw_linux;
+use raw_windows;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+
+---- raw_windows.phi
+phi.Raw:Windows
+{
+ [Which]
+ [end: 2]
+}
+
+---- says
+==== EachSystemBuildsItsOwnVersionOfAModule (windows main.phi)
+use raw_linux;
+use raw_windows;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+
+---- raw_windows.phi
+phi.Raw:Windows
+{
+ [Which]
+ [end: 2]
+}
+
+---- says
+==== EachSystemBuildsItsOwnVersionOfAModule (windows64 main.phi)
+use raw_linux;
+use raw_windows;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+
+---- raw_windows.phi
+phi.Raw:Windows
+{
+ [Which]
+ [end: 2]
+}
+
+---- says
+==== EachSystemBuildsItsOwnVersionOfAModule (linux64 main.phi)
+use raw_linux;
+use raw_windows;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+
+---- raw_windows.phi
+phi.Raw:Windows
+{
+ [Which]
+ [end: 2]
+}
+
+---- says
+==== ASystemCallGoesWhereItsNumbersBelong (linux main.phi)
+use raw;
+phi.Test:Program
+{
+}
+
+---- raw.phi
+phi.Raw:Linux
+{
+ [Say]
+  int n: (sys.Fork: 0);
+ [end]
+}
+
+---- says
+raw.phi:4:11: error: there's no system call sys.Fork for Linux: declare it as sys.Fork: number  type name ...; in this system's module
+==== ASystemCallGoesWhereItsNumbersBelong (linux main.phi)
+phi.Test:Program
+{
+}
+sys.GetPid: 20;
+
+---- says
+main.phi:4:1: error: sys.GetPid goes in a module for the system it calls, one whose classes are :Linux, :Linux32, :Linux64 or :PhiOS (the system calls' numbers are that system's own)
+==== ASystemCallGoesWhereItsNumbersBelong (windows main.phi)
+use raw;
+phi.Test:Program
+{
+}
+
+---- raw.phi
+phi.Raw:Windows
+{
+}
+sys.GetPid: 20;
+
+---- says
+raw.phi:4:1: error: Windows has no system calls a program makes itself, so sys.GetPid can't be in a :Windows module
+==== ASystemCallGoesWhereItsNumbersBelong (linux main.phi)
+use raw;
+phi.Test:Program
+{
+}
+
+---- raw.phi
+phi.Raw:Linux
+{
+ [Say]
+  int n: (sys.Write: 1);
+ [end]
+}
+sys.Write: 4  int fd  ptr<u8> data  u32 length;
+
+---- says
+raw.phi:4:10: error: sys.Write takes 3 values (fd, data, length), but was given 1
+==== ASystemCallGoesWhereItsNumbersBelong (linux main.phi)
+use raw;
+phi.Test:Program
+{
+ log (sys.GetPid);
+}
+
+---- raw.phi
+phi.Raw:Linux
+{
+}
+sys.GetPid: 20;
+
+---- says
+main.phi:4:7: error: sys.GetPid is a system call, used only in a module for a system that has them (phi.Name:Linux, :Linux32, :Linux64 or :PhiOS), not in Test (:Program)
+==== AnOutsideFunctionGoesWhereItsLibraryIs (windows main.phi)
+use win;
+phi.Test:Program
+{
+}
+
+---- win.phi
+phi.Win:Windows
+{
+ [Beep]
+ [end: (User32.MessageBeep: 0)]
+}
+
+---- says
+win.phi:4:9: error: unknown method 'User32.MessageBeep'
+==== AnOutsideFunctionGoesWhereItsLibraryIs (linux main.phi)
+use win;
+phi.Test:Program
+{
+}
+
+---- win.phi
+use 'user32.dll' as User32;
+phi.Raw:Linux
+{
+}
+
+---- says
+win.phi:1:1: error: 'user32.dll' is an outside library, named in a :Windows or :MacOS module, or in one that's no system's own (which Windows, macOS and 64-bit Linux programs all call)
+==== AnOutsideFunctionGoesWhereItsLibraryIs (windows main.phi)
+use win;
+phi.Test:Program
+{
+}
+
+---- win.phi
+use 'msvcrt.dll' as C;
+phi.Win:Windows
+{
+}
+C.half: f16 x;
+
+---- says
+win.phi:5:9: error: C.half's 'x' is a f16, and an outside function's floats are f64 and f32
+==== AnOutsideFunctionGoesWhereItsLibraryIs (windows main.phi)
+use win;
+phi.Test:Program
+{
+}
+
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [Beep]
+ [end: (User32.MessageBeep)]
+}
+User32.MessageBeep: u32 kind;
+
+---- says
+win.phi:5:9: error: User32.MessageBeep takes 1 value (kind), but was given 0
+==== AnOutsideFunctionGoesWhereItsLibraryIs (windows main.phi)
+use win;
+phi.Test:Program
+{
+}
+
+---- win.phi
+use 'user32.dll' as user32;
+phi.Win:Windows
+{
+}
+
+---- says
+win.phi:1:21: error: a library's name reads as a class's does, so it starts with a capital: as User32
+==== ASystemCallSaysWhatItGivesWhenItIsntAnInt (linux64 main.phi)
+use raw;
+phi.Test:Program
+{
+ ptr<u8> p: (Raw.Page);
+ p:0 is 7;
+}
+
+---- raw.phi
+phi.Raw:Linux64
+{
+ [Page]
+  ptr<u8> page: (sys.Map: 0 4096 3 0x22 -1 0);
+ [end: page]
+}
+sys.Map: 9  ptr<u8> address  u64 size  int protect  int flags  int fd  u64 offset: ptr<u8>;
+
+---- says
+==== OneNameHasOneVersionForASystem (linux64 main.phi)
+use raw_linux;
+use raw_linux64;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+
+---- raw_linux64.phi
+phi.Raw:Linux64
+{
+ [Which]
+ [end: 3]
+}
+
+---- says
+raw_linux64.phi:1:9: error: Raw has a :Linux and a :Linux64 version, so which one 64-bit Linux builds is unclear; keep one
+raw_linux64.phi:3:2: error: method Raw.Which is already defined
+==== OneNameHasOneVersionForASystem (linux main.phi)
+use raw_linux;
+use raw_linux64;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+
+---- raw_linux64.phi
+phi.Raw:Linux64
+{
+ [Which]
+ [end: 3]
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux main.phi)
+phi.Test:Program
+{
+ log 'hi';
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux64 main.phi)
+phi.Test:Program
+{
+ log 'hi';
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows main.phi)
+phi.Test:Program
+{
+ log 'hi';
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows64 main.phi)
+phi.Test:Program
+{
+ log 'hi';
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux main.phi)
+phi.Test:Program
+{
+ log (OS.FileSize: 'x');
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux64 main.phi)
+phi.Test:Program
+{
+ log (OS.FileSize: 'x');
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows main.phi)
+phi.Test:Program
+{
+ log (OS.FileSize: 'x');
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows64 main.phi)
+phi.Test:Program
+{
+ log (OS.FileSize: 'x');
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux main.phi)
+phi.Test:Program
+{
+ call OS.Sleep: 1;
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux64 main.phi)
+phi.Test:Program
+{
+ call OS.Sleep: 1;
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows main.phi)
+phi.Test:Program
+{
+ call OS.Sleep: 1;
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows64 main.phi)
+phi.Test:Program
+{
+ call OS.Sleep: 1;
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux main.phi)
+phi.Test:Program
+{
+ log (OS.NetAddress);
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (linux64 main.phi)
+phi.Test:Program
+{
+ log (OS.NetAddress);
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows main.phi)
+phi.Test:Program
+{
+ log (OS.NetAddress);
+}
+
+---- says
+==== AProgramGetsOnlyThePartsOfItsSystemItUses (windows64 main.phi)
+phi.Test:Program
+{
+ log (OS.NetAddress);
+}
+
+---- says
+==== ASystemCallsValuesGoInTheRegistersOfInt0x80 (linux main.phi)
+use raw;
+phi.Test:Program
+{
+ call Raw.Say;
+ log (Raw.Pid);
+}
+
+---- raw.phi
+phi.Raw:Linux32
+{
+ [Say]
+  int n: (sys.Write: 1 'hi' 2);
+ [end]
+ [Pid]
+ [end: (sys.GetPid)]
+}
+sys.Write: 4  int fd  ptr<u8> data  u32 length;
+sys.GetPid: 20;
+
+---- says
+==== ANameWithNoVersionForTheSystemSaysWhichItHas (windows main.phi)
+use raw_linux;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+
+---- says
+main.phi:4:7: error: Raw has no version for Windows: there's only :Linux
+==== A64BitForeignEntryTakesTheFirstFourFromRegistersAndKeepsWhatWindowsKeeps (windows64 main.phi)
+use win;
+phi.Test:Program
+{
+ log (Win.Go);
+}
+
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [On: int a: 0; int b: 0; int c: 0; int d: 0; int e: 0;]
+ [end: a]
+ [Go]
+ [end: (User32.EnumWindows: addr foreign On 0)]
+}
+User32.EnumWindows: ptr<u8> callback  ptr<u8> value;
+
+---- says
+==== APhiOsProgramHasSystemCallsToo (phios main.phi)
+use raw;
+phi.Test:Program
+{
+ log (Raw.Ticks);
+}
+
+---- raw.phi
+phi.Raw:PhiOS
+{
+ [Ticks]
+ [end: (sys.Ticks)]
+}
+sys.Ticks: 3;
+
+---- says
+==== TwoModulesMayDeclareTheSameCallTheSameWayButNotDifferently (linux main.phi)
+use raw;
+phi.Test:Program
+{
+ call OS.Sleep: 1;
+ log (Raw.Shut);
+}
+
+---- raw.phi
+phi.Raw:Linux32
+{
+ [Shut]
+ [end: (sys.Close: 3)]
+}
+sys.Close: 6  int handle;
+
+---- says
+==== TwoModulesMayDeclareTheSameCallTheSameWayButNotDifferently (linux main.phi)
+use raw;
+phi.Test:Program
+{
+ call OS.Sleep: 1;
+ log (Raw.Shut);
+}
+
+---- raw.phi
+phi.Raw:Linux32
+{
+ [Shut]
+ [end: (sys.Close: 3)]
+}
+sys.Close: 7  int handle;
+
+---- says
+raw.phi:6:1: error: sys.Close is declared differently in lib/phi/host/linux32.phi (number 6: int); one name is one system call, declared the same way everywhere
+==== TwoModulesMayDeclareTheSameCallTheSameWayButNotDifferently (windows main.phi)
+use win;
+phi.Test:Program
+{
+ log (OS.FileSize: 'x');
+ log (Win.Shut);
+}
+
+---- win.phi
+use 'kernel32.dll' as Kernel32;
+phi.Win:Windows
+{
+ [Shut]
+ [end: (Kernel32.CloseHandle: 0)]
+}
+Kernel32.CloseHandle: u32 handle;
+
+---- says
+win.phi:7:1: error: Kernel32.CloseHandle is declared differently in lib/phi/host/files_windows.phi (ptr<u8>); one name is one function, declared the same way everywhere
+==== AForeignStructHoldsOnlyWhatCDoes (linux main.phi)
+struct.T
+{
+ int x;
+}
+struct.S foreign
+{
+ new T t;
+}
+phi.Test:Program
+{
+}
+
+---- says
+main.phi:7:6: error: t: a foreign struct holds what C does: numbers, pointers, arrays of them, and other foreign structs
+==== AForeignStructHoldsOnlyWhatCDoes (linux main.phi)
+struct.T
+{
+ int x;
+}
+struct.S foreign
+{
+ T inner;
+}
+phi.Test:Program
+{
+}
+
+---- says
+main.phi:7:2: error: inner is a T, but a foreign struct holds what C does: numbers, pointers, arrays of them, and other foreign structs
+==== AForeignStructHoldsOnlyWhatCDoes (linux main.phi)
+struct.S foreign
+{
+ str name;
+}
+phi.Test:Program
+{
+}
+
+---- says
+main.phi:3:2: error: name: a foreign struct holds what C does: numbers, pointers, arrays of them, and other foreign structs
+==== AnOutsideFunctionIsInTheImportTableAndCalledThroughIt (windows main.phi)
+use win;
+phi.Test:Program
+{
+ log (Win.Beep);
+}
+
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [Beep]
+ [end: (User32.MessageBeep: 0)]
+ [Upper: ptr<u8> text: 0;]
+ [end: (User32.CharUpperA: text)]
+}
+User32.MessageBeep: u32 kind;
+User32.CharUpperA: ptr<u8> text: ptr<u8>;
+User32.MessageBoxA: ptr<u8> window  ptr<u8> text  ptr<u8> title  u32 kind;
+
+---- says
+==== AnOutsideFunctionIsInTheImportTableAndCalledThroughIt (windows64 main.phi)
+use win;
+phi.Test:Program
+{
+ log (Win.Beep);
+}
+
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [Beep]
+ [end: (User32.MessageBeep: 0)]
+ [Upper: ptr<u8> text: 0;]
+ [end: (User32.CharUpperA: text)]
+}
+User32.MessageBeep: u32 kind;
+User32.CharUpperA: ptr<u8> text: ptr<u8>;
+User32.MessageBoxA: ptr<u8> window  ptr<u8> text  ptr<u8> title  u32 kind;
+
+---- says
+==== ABuiltInAnsweredByItsSystemsMethodTakesWhatTheBuiltInTakes (linux64 main.phi)
+phi.Test:Program
+{
+ int t: (OS.ThreadStart: addr Body 0);
+ exit 0;
+ [Body: int unused: 0;]
+ [end]
+}
+
+---- says
+main.phi:3:10: error: OS.ThreadStart takes 4 arguments (method value stackBottom stackTop) but was given 2
+==== ABuiltInAnsweredByItsSystemsMethodTakesWhatTheBuiltInTakes (windows64 main.phi)
+phi.Test:Program
+{
+ int t: (OS.ThreadStart: addr Body 0);
+ exit 0;
+ [Body: int unused: 0;]
+ [end]
+}
+
+---- says
+main.phi:3:10: error: OS.ThreadStart takes 4 arguments (method value stackBottom stackTop) but was given 2
+==== ABuiltInAnsweredByItsSystemsMethodTakesWhatTheBuiltInTakes (macos main.phi)
+phi.Test:Program
+{
+ int t: (OS.ThreadStart: addr Body 0);
+ exit 0;
+ [Body: int unused: 0;]
+ [end]
+}
+
+---- says
+main.phi:3:10: error: OS.ThreadStart takes 4 arguments (method value stackBottom stackTop) but was given 2
+==== A32BitForeignEntryPutsTheValuesInPhisOrderAndTakesThemOff (windows main.phi)
+use win;
+phi.Test:Program
+{
+ log (Win.Go);
+}
+
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [On: ptr<u8> window: 0; ptr<u8> value: 0;]
+ [end: 1]
+ [Go]
+ [end: (User32.EnumWindows: addr foreign On 0)]
+}
+User32.EnumWindows: ptr<u8> callback  ptr<u8> value;
+
+---- says
+==== AFileForASystemHasOnlyThatSystemsClasses (linux main.phi)
+use raw_linux;
+phi.Test:Program
+{
+ log (Raw.Which) '\n';
+}
+
+---- raw_linux.phi
+phi.Raw:Linux
+{
+ [Which]
+ [end: 1]
+}
+phi.Shared:Library
+{
+}
+
+---- says
+raw_linux.phi:6:12: error: this file is for :Linux (Raw), so each of its classes is too; Shared (:Library) goes in a file of its own
+==== A64BitSystemCallUsesSyscallAndItsRegisters (linux64 main.phi)
+use raw;
+phi.Test:Program
+{
+ log (Raw.Open);
+}
+
+---- raw.phi
+phi.Raw:Linux64
+{
+ [Open]
+ [end: (sys.OpenAt: -100 'x' 0 0)]
+}
+sys.OpenAt: 257  int dir  ptr<u8> path  int flags  int mode;
+
+---- says
+==== AForeignEntryIsForAMethodThatTakesWhatARegisterHolds (windows main.phi)
+use win;
+phi.Test:Program
+{
+}
+
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [Go]
+  int n: 1;
+ [end: (User32.EnumWindows: addr foreign n 0)]
+}
+User32.EnumWindows: ptr<u8> callback  ptr<u8> value;
+
+---- says
+win.phi:6:42: error: addr foreign takes a method, for outside code to call
+==== AForeignEntryIsForAMethodThatTakesWhatARegisterHolds (windows main.phi)
+use win;
+phi.Test:Program
+{
+}
+
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [On: f16 x: 0;]
+ [end: 1]
+ [Go]
+ [end: (User32.EnumWindows: addr foreign On 0)]
+}
+User32.EnumWindows: ptr<u8> callback  ptr<u8> value;
+
+---- says
+win.phi:7:29: error: On's 'x' is a f16, and an outside function's floats are f64 and f32
+==== AForeignEntryIsForAMethodThatTakesWhatARegisterHolds (linux main.phi)
+use win;
+phi.Test:Program
+{
+}
+
+---- win.phi
+phi.Raw:Linux
+{
+ [On]
+ [end: 1]
+ [Go]
+  ptr<u8> p: addr foreign On;
+ [end: 0]
+}
+
+---- says
+win.phi:6:14: error: addr foreign On is for outside code to call, which it does in Windows, macOS and 64-bit Linux programs (for now), not Linux's
+==== A64BitOutsideCallKeepsTheStackAlignedWithRoomForTheFunction (windows64 main.phi)
+use win;
+phi.Test:Program
+{
+ log (Win.Wide);
+}
+
+---- win.phi
+use 'kernel32.dll' as Kernel32;
+phi.Win:Windows
+{
+ [Wide]
+ [end: (Kernel32.MultiByteToWideChar: 65001 0 'hi' -1 0 0)]
+}
+Kernel32.MultiByteToWideChar: u32 page  u32 flags  ptr<u8> text  int length  ptr<u16> wide  int room;
+
+---- says
+win.phi:5:52: warning: ''hi' -1' is two arguments, 'hi' and -1; to subtract, write 'hi' - 1, or write (-1) if two are meant
+==== AForeignStructIsLaidOutAsCDoes (linux main.phi)
+struct.Padded foreign
+{
+ u8 a;
+ u32 b;
+ u8 c;
+}
+struct.WithPointer foreign
+{
+ u8 a;
+ ptr<u8> p;
+ u32 c;
+}
+struct.Packed
+{
+ u8 a;
+ u32 b;
+}
+phi.Test:Program
+{
+ log (sizeof Padded) ' ' (sizeof WithPointer) ' ' (sizeof Packed);
+ WithPointer w;
+ w.p is 0;
+}
+
+---- says
+==== AForeignStructIsLaidOutAsCDoes (linux64 main.phi)
+struct.Padded foreign
+{
+ u8 a;
+ u32 b;
+ u8 c;
+}
+struct.WithPointer foreign
+{
+ u8 a;
+ ptr<u8> p;
+ u32 c;
+}
+struct.Packed
+{
+ u8 a;
+ u32 b;
+}
+phi.Test:Program
+{
+ log (sizeof Padded) ' ' (sizeof WithPointer) ' ' (sizeof Packed);
+ WithPointer w;
+ w.p is 0;
+}
+
+---- says
+==== AnOutsideFunctionIsCalledOnlyFromItsModule (windows main.phi)
+use win;
+phi.Test:Program
+{
+ log (User32.MessageBeep: 0);
+}
+
+---- win.phi
+use 'user32.dll' as User32;
+phi.Win:Windows
+{
+ [Beep]
+ [end: (User32.MessageBeep: 0)]
+ [Upper: ptr<u8> text: 0;]
+ [end: (User32.CharUpperA: text)]
+}
+User32.MessageBeep: u32 kind;
+User32.CharUpperA: ptr<u8> text: ptr<u8>;
+User32.MessageBoxA: ptr<u8> window  ptr<u8> text  ptr<u8> title  u32 kind;
+
+---- says
+main.phi:4:7: error: User32.MessageBeep is a function of 'user32.dll', used only from a :Windows or :MacOS module (for now), not from Test (:Program)
+==== KeepsEveryVariableAwayFromTheCode (windows test.phi)
+phi.T:Program
+{
+	int got: 0;
+	f64 half: 0.5;
+	log 'n ' got ' ' half ' ' (Twice: 4) '\n';
+	if call got is Risky: 3 throws err
+		log err '\n';
+	;;
+	exit 0;
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+
+	[Risky: int k: 0;]
+		if k > 2
+			throw 'no';
+		;;
+	[end: k]
+}
+
+---- says
+==== KeepsEveryVariableAwayFromTheCode (linux64 test.phi)
+phi.T:Program
+{
+	int got: 0;
+	f64 half: 0.5;
+	log 'n ' got ' ' half ' ' (Twice: 4) '\n';
+	if call got is Risky: 3 throws err
+		log err '\n';
+	;;
+	exit 0;
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+
+	[Risky: int k: 0;]
+		if k > 2
+			throw 'no';
+		;;
+	[end: k]
+}
+
+---- says
+==== KeepsEveryVariableAwayFromTheCode (linux test.phi)
+phi.T:Program
+{
+	int got: 0;
+	f64 half: 0.5;
+	log 'n ' got ' ' half ' ' (Twice: 4) '\n';
+	if call got is Risky: 3 throws err
+		log err '\n';
+	;;
+	exit 0;
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+
+	[Risky: int k: 0;]
+		if k > 2
+			throw 'no';
+		;;
+	[end: k]
+}
+
+---- says
+==== KeepsEveryVariableAwayFromTheCode (windows64 test.phi)
+phi.T:Program
+{
+	int got: 0;
+	f64 half: 0.5;
+	log 'n ' got ' ' half ' ' (Twice: 4) '\n';
+	if call got is Risky: 3 throws err
+		log err '\n';
+	;;
+	exit 0;
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+
+	[Risky: int k: 0;]
+		if k > 2
+			throw 'no';
+		;;
+	[end: k]
+}
+
+---- says
+==== LeavesPhiOSFilesAsTheyWere (phios test.phi)
+phi.T:Program
+{
+	int got: 0;
+	f64 half: 0.5;
+	log 'n ' got ' ' half ' ' (Twice: 4) '\n';
+	if call got is Risky: 3 throws err
+		log err '\n';
+	;;
+	exit 0;
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+
+	[Risky: int k: 0;]
+		if k > 2
+			throw 'no';
+		;;
+	[end: k]
+}
+
+---- says
+==== ALinuxProgramsSamplesAreReadAndCountedByLineAndMethod (linux64 hot.phi)
+phi.Hot:Program
+{
+	int total: (Work: 9);
+	log total;
+
+	[Work: int n: 0;]
+		int sum: 0;
+		while int i: 0; i < n; i++;
+			sum++ i / 7;
+		;;
+	[end: sum]
+}
+
+---- says
+==== ARealKernelsListingMapsEachLineToItsCode (phios os.phi)
+phi.Os:Kernel
+{
+	int total: 0;
+	call Work;
+	log total;
+
+	[Work]
+		while int i: 0; i < 10; i++;
+			total++ i;
+		;;
+	[end]
+}
+
+---- says
+==== ArraysPassTheirAddressAsBuffers (phios test.phi)
+phi.P:Program
+{
+ptr<u8> p: 0;
+int n: 0;
+call n is OS.ReadFile: 'SCORE.TXT' p 64;
+}
+
+---- says
+==== ArraysPassTheirAddressAsBuffers (phios test.phi)
+phi.P:Program
+{
+u8 buffer[64];
+int n: 0;
+call n is OS.ReadFile: 'SCORE.TXT' buffer sizeof buffer;
+}
+
+---- says
+==== ArraysPassTheirAddressAsBuffers (phios test.phi)
+phi.P:Program
+{
+u8 name[16];
+int n: 0;
+call n is OS.TaskName: 1 name;
+}
+
+---- says
+==== ArraysPassTheirAddressAsBuffers (phios test.phi)
+phi.P:Program
+{
+u8 buffer[64];
+int n: 0;
+call n is OS.ReadFileAt: 'SCORE.TXT' 8 buffer 64;
+}
+
+---- says
+==== ProgramsCantMixWithKernelClasses (phios test.phi)
+phi.P:Program
+{
+
+}
+phi.K:Kernel
+{
+}
+
+---- says
+test.phi:5:7: error: class K (Kernel) can't be part of a user program; a program's classes inherit Program (or Library)
+==== ProgramsCantTouchHardware (phios test.phi)
+phi.P:Program
+{
+call OS.SetupKeyboardInterupt;
+}
+
+---- says
+test.phi:3:6: error: OS.SetupKeyboardInterupt isn't available in the user program (user programs reach the hardware only through the kernel's system calls)
+==== ProgramsCantTouchHardware (phios test.phi)
+phi.P:Program
+{
+out 0x3F8 65;
+}
+
+---- says
+test.phi:3:1: error: user programs can't use ports; only the kernel can talk to hardware
+==== ProgramsCantTouchHardware (phios test.phi)
+phi.P:Program
+{
+call OS.StartMultitasking;
+}
+
+---- says
+test.phi:3:6: error: OS.StartMultitasking isn't available in the user program (user programs reach the hardware only through the kernel's system calls)
+==== ProgramsCantTouchHardware (phios test.phi)
+phi.P:Program
+{
+u8 s: in 0x60;
+}
+
+---- says
+test.phi:3:7: error: user programs can't use ports; only the kernel can talk to hardware
+==== ProgramsCantTouchHardware (phios test.phi)
+phi.P:Program
+{
+[isr H]
+[end]
+}
+
+---- says
+test.phi:3:1: error: user programs can't handle interrupts
+==== AThreadsMethodCanTakeItsValue (phios test.phi)
+phi.P:Program
+{
+u8 stack[8192];
+int t: (OS.ThreadStart: addr Work 7 addr stack (addr stack) + 8192);
+[Work: int v: 0;]
+ log v;
+[end]
+}
+
+---- says
+==== AThreadsMethodCanTakeItsValue (phios test.phi)
+phi.P:Program
+{
+u8 stack[8192];
+int t: (OS.ThreadStart: addr Work 7 addr stack (addr stack) + 8192);
+[Work: u32 v: 0;]
+[end]
+}
+
+---- says
+==== AThreadsMethodCanTakeItsValue (phios test.phi)
+phi.P:Program
+{
+u8 stack[8192];
+int t: (OS.ThreadStart: addr Work 7 addr stack (addr stack) + 8192);
+[Work: ptr<u8> data: 0;]
+[end]
+}
+
+---- says
+==== AThreadsMethodCanTakeItsValue (phios test.phi)
+phi.P:Program
+{
+u8 stack[8192];
+int t: (OS.ThreadStart: addr Work 7 addr stack (addr stack) + 8192);
+[Work]
+[end]
+}
+
+---- says
+==== TheProcessLibraryCompiles (phios test.phi)
+use proc.process;
+phi.K:Kernel
+{
+ int pid: 0;
+ call pid is Process.Spawn: 'A.BIN';
+ call pid is Process.Wait: pid;
+}
+
+---- says
+==== OutputIsASystemCallAndWholeLinesAreFlushed (phios test.phi)
+phi.P:Program
+{
+log 'a' 1;
+}
+
+---- says
+==== ProgramsAreFlat32BitBinariesAtTheUserAddress (phios test.phi)
+phi.P:Program
+{
+log 'hi';
+}
+
+---- says
+==== TheHeapCanBeUsedAfterAModuleThatNeedsIt (phios test.phi)
+use user.cut;
+phi.P:Program
+{
+str s: [8];
+call Cut.Into: s 'abcdefghijk';
+}
+
+---- says
+==== TheHeapCanBeUsedAfterAModuleThatNeedsIt (phios test.phi)
+use user.cut;
+use memory.program_heap;
+phi.P:Program
+{
+str s: [8];
+call Cut.Into: s 'abcdefghijk';
+}
+
+---- says
+==== TheHeapCanBeUsedAfterAModuleThatNeedsIt (phios test.phi)
+use memory.program_heap;
+use user.cut;
+phi.P:Program
+{
+str s: [8];
+call Cut.Into: s 'abcdefghijk';
+}
+
+---- says
+==== TheCommandLineIsText (phios test.phi)
+phi.P:Program
+{
+log (OS.Arguments);
+}
+
+---- says
+==== ProgramsGetTheirOwnHeap (phios test.phi)
+phi.P:Program
+{
+ptr<u8> p: new u8[4];
+free p;
+}
+
+---- says
+==== ProgramsGetTheirOwnHeap (phios test.phi)
+phi.P:Program
+{
+str name: 'grows';
+name++ ' longer';
+log name;
+}
+
+---- says
+==== AThreadsMethodTakesOneValueAtMost (phios test.phi)
+phi.P:Program
+{
+u8 stack[8192];
+int t: (OS.ThreadStart: addr Work 7 addr stack (addr stack) + 8192);
+[Work: str s: [8];]
+[end]
+}
+
+---- says
+test.phi:4:25: error: Work can't be a thread: OS.ThreadStart gives its method one value, a number or a pointer (like [Work: int value: 0;])
+==== AThreadsMethodTakesOneValueAtMost (phios test.phi)
+phi.P:Program
+{
+u8 stack[8192];
+int t: (OS.ThreadStart: addr Work 7 addr stack (addr stack) + 8192);
+[Work: int a: 0; int b: 0;]
+[end]
+}
+
+---- says
+test.phi:4:25: error: Work can't be a thread: OS.ThreadStart gives its method one value, a number or a pointer (like [Work: int value: 0;])
+==== ExitAndTheEndOfTheProgramAreSystemCalls (phios test.phi)
+phi.P:Program
+{
+exit 3;
+}
+
+---- says
+==== LibraryClassesJoinPrograms (phios test.phi)
+phi.Shared:Library
+{
+ int x: 1;
+}
+phi.P:Program
+{
+log Shared.x;
+}
+
+---- says
+==== SpawnTakesText (phios test.phi)
+phi.P:Program
+{
+int pid: 0;
+call pid is OS.Spawn: 'X.BIN';
+call pid is OS.Wait: pid;
+}
+
+---- says
+==== ReachesElementsANumberApartAtOnePointer (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0; u32 value: 0;]
+		while int i: 0; i < 25; i++;
+			int pos: i * 4;
+			bytes:pos is value as u8;
+			bytes:(pos + 1) is (value >> 8) as u8;
+			bytes:(pos + 2) is (value >> 16) as u8;
+			bytes:(pos + 3) is (value >> 24) as u8;
+		;;
+	[end]
+}
+
+---- says
+==== MakesAnArraysAddressOnceInABlock (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0; u32 value: 0;]
+		bytes:3 is (value >> 16) as u8;
+		bytes:4 is (value >> 8) as u8;
+		bytes:5 is value as u8;
+	[end]
+}
+
+---- says
+==== MakesAnArraysAddressOnceInABlock (linux test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0; u32 value: 0;]
+		bytes:3 is (value >> 16) as u8;
+		bytes:4 is (value >> 8) as u8;
+		bytes:5 is value as u8;
+	[end]
+}
+
+---- says
+==== StoresAByteWithoutNarrowingItFirst (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0; u32 value: 0;]
+		bytes:7 is (value + 5) & 0xFF;
+	[end]
+}
+
+---- says
+==== StoresAByteWithoutNarrowingItFirst (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0; u32 value: 0;]
+		u8 low: value as u8;
+		bytes:7 is low;
+		bytes:8 is low / 3;
+	[end]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 11; i++;
+			int pos: i * 10;
+			bytes:pos is 1;
+			bytes:(pos + 9) is 2;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 11; i++;
+			int pos: i * 10;
+			bytes:pos is 1;
+			bytes:(pos + 9) is 2;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < n; i++;
+			int pos: i * 10;
+			bytes:pos is 1;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < n; i++;
+			int pos: i * 10;
+			bytes:pos is 1;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int j: 99; j >= 0; j--;
+			total++ bytes:j;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int j: 99; j >= 0; j--;
+			total++ bytes:j;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		int pos: n * 2;
+		if pos >= 0 and pos < 50
+			pos is pos * 3;
+			total is bytes:pos;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		int pos: n * 2;
+		if pos >= 0 and pos < 50
+			pos is pos * 3;
+			total is bytes:pos;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 10; i++;
+			int pos: i * 10;
+			bytes:pos is 1;
+			bytes:(pos + 9) is 2;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 10; i++;
+			int pos: i * 10;
+			bytes:pos is 1;
+			bytes:(pos + 9) is 2;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		int pos: 3;
+		ptr<int> p: addr pos;
+		p:0 is n;
+		if pos >= 0 and pos < 100
+			p:0 is n + 1;
+			total is bytes:pos;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		int pos: 3;
+		ptr<int> p: addr pos;
+		p:0 is n;
+		if pos >= 0 and pos < 100
+			p:0 is n + 1;
+			total is bytes:pos;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int j: 99; j >= -1; j--;
+			total++ bytes:j;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int j: 99; j >= -1; j--;
+			total++ bytes:j;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		int pos: n * 2;
+		if pos >= 0 and pos < 99
+			total is bytes:pos + bytes:(pos + 1);
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		int pos: n * 2;
+		if pos >= 0 and pos < 99
+			total is bytes:pos + bytes:(pos + 1);
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		int pos: n * 2;
+		if pos >= 0 and pos < 50
+			pos is pos * 2;
+			total is bytes:pos;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		int pos: n * 2;
+		if pos >= 0 and pos < 50
+			pos is pos * 2;
+			total is bytes:pos;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 3; i++;
+			int pos: i * 2147483647 + i;
+			total++ bytes:pos;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 3; i++;
+			int pos: i * 2147483647 + i;
+			total++ bytes:pos;
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		int pos: n * 2;
+		if pos >= 0 and pos <= 99
+			total is bytes:pos + bytes:(pos + 1);
+		;;
+	[end: total]
+}
+
+---- says
+==== LeavesOutOnlyWhatCantFail (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		int pos: n * 2;
+		if pos >= 0 and pos <= 99
+			total is bytes:pos + bytes:(pos + 1);
+		;;
+	[end: total]
+}
+
+---- says
+==== SeesThroughASmallMethodPutIn (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Put: int pos: 0; int value: 0;]
+		bytes:pos is value as u8;
+		bytes:(pos + 1) is (value >> 8) as u8;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 50; i++;
+			call Put: i * 2 i;
+		;;
+	[end: total]
+}
+
+---- says
+==== SeesThroughASmallMethodPutIn (linux64 test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Put: int pos: 0; int value: 0;]
+		bytes:pos is value as u8;
+		bytes:(pos + 1) is (value >> 8) as u8;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i <= 50; i++;
+			call Put: i * 2 i;
+		;;
+	[end: total]
+}
+
+---- says
+==== SeesThroughASmallMethodPutIn (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Put: int pos: 0; int value: 0;]
+		bytes:pos is value as u8;
+		bytes:(pos + 1) is (value >> 8) as u8;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 50; i++;
+			call Put: i * 2 i;
+		;;
+	[end: total]
+}
+
+---- says
+==== SeesThroughASmallMethodPutIn (macos test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Put: int pos: 0; int value: 0;]
+		bytes:pos is value as u8;
+		bytes:(pos + 1) is (value >> 8) as u8;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i <= 50; i++;
+			call Put: i * 2 i;
+		;;
+	[end: total]
+}
+
+---- says
+==== IsX64s (linux test.phi)
+phi.T:Program
+{
+	u8 bytes[100];
+	exit 0;
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 10; i++;
+			int pos: i * 10;
+			bytes:pos is 1;
+			bytes:(pos + 9) is 2;
+		;;
+	[end: total]
+}
+
+---- says
+==== SeesALimitARMGivesAValue (macos test.phi)
+phi.T:Program
+{
+	exit 0;
+
+	u8 lots[100000];
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 33333; i++;
+			int pos: i * 3;
+			total++ lots:pos;
+			total++ lots:(pos + 1);
+			total++ lots:(pos + 2);
+		;;
+	[end: total]
+}
+
+---- says
+==== SeesALimitARMGivesAValue (macos test.phi)
+phi.T:Program
+{
+	exit 0;
+
+	u8 lots[100000];
+
+	[Run: int n: 0;]
+		int total: 0;
+		while int i: 0; i < 33334; i++;
+			int pos: i * 3;
+			total++ lots:pos;
+			total++ lots:(pos + 1);
+			total++ lots:(pos + 2);
+		;;
+	[end: total]
+}
+
+---- says
+==== WhatADeclarationThatDidntParseWouldHaveNamedIsntASecondMistake (linux test.phi)
+phi.Mistakes:Program
+{
+	int count 5;
+	str name: 'abc';
+	int total: count;
+	log total '\n';
+
+	ptr<u8> p: (Name);
+	missing is 4;
+	log (Twice: 2 3) '\n';
+
+	[Name]
+	[end: 'text']
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+}
+---- says
+test.phi:3:12: error: expected ':' after variable name 'count' but found '5'
+test.phi:8:14: error: Name returns a str, which only lasts until the end of this statement, so 'p' can't keep a pointer to it; store it in a str, or have Name return a ptr<u8>
+test.phi:9:2: error: unknown name 'missing'
+test.phi:10:16: error: Mistakes.Twice takes 1 argument but was given 2
+==== AnErrorInWhatOtherCodeIsLaidOutByShowsAlone (linux test.phi)
+phi.Mistakes Program
+{
+	int count: 5;
+	str name: 'abc';
+	int total: count;
+	log total '\n';
+
+	ptr<u8> p: (Name);
+	missing is 4;
+	log (Twice: 2 3) '\n';
+
+	[Name]
+	[end: 'text']
+
+	[Twice: int n: 0;]
+	[end: n * 2]
+}
+---- says
+test.phi:1:14: error: expected '{' but found 'Program'
+==== AnErrorInWhatOtherCodeIsLaidOutByShowsAlone (linux test.phi)
+phi.Mistakes:Program
+{
+	int count: 5;
+	str name: 'abc';
+	int total: count;
+	log total '\n';
+
+	ptr<u8> p: (Name);
+	missing is 4;
+	log (Twice: 2 3) '\n';
+
+	[Name]
+	[end: 'text']
+
+	[Twice: int n: 0]
+	[end: n * 2]
+}
+---- says
+test.phi:8:14: error: Name returns a str, which only lasts until the end of this statement, so 'p' can't keep a pointer to it; store it in a str, or have Name return a ptr<u8>
+test.phi:9:2: error: unknown name 'missing'
+test.phi:10:16: error: Mistakes.Twice takes 1 argument but was given 2
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<u32> a: 1;
+		vec<u32> b: (a.Abs);
+	[end]
+}
+
+---- says
+test.phi:8:16: error: a vec<u32>'s lanes are never negative, so Abs would give them back as they are
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<f32> v: 1.0 2.0;
+	[end]
+}
+
+---- says
+test.phi:7:17: error: 'v' is a vec<f32>, which has 4 lanes here, and 2 values were given; one value goes in every lane (a program that works on any width steps by .len rather than writing each lane)
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<i64> v: 0x8000000000000000;
+	[end]
+}
+
+---- says
+test.phi:7:13: error: 9223372036854775808 doesn't fit an i64, which holds -9223372036854775808 to 9223372036854775807; for its low 64 bits, write `as i64`
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<f32> a: 1.0;
+		vec<f64> b: (a as vec<f64>);
+	[end]
+}
+
+---- says
+test.phi:8:16: error: (v.Widen) and (v.WidenHigh) make f64s of an f32 vec's low and high halves, and (low.Narrow: high) f32s of two f64 vecs
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<int> a: 1;
+		vec<int> b: (a.AddSat: a);
+	[end]
+}
+
+---- says
+test.phi:8:16: error: AddSat stops at the ends of 8- and 16-bit lanes (as pixels need), and these are ints
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<f32> v;
+		int x: v:4;
+	[end]
+}
+
+---- says
+test.phi:8:12: error: index 4 is outside 'v', which has 4 lanes here
+test.phi:8:10: error: 'x' is an int, and this is an f32; write `as int` to keep its whole part
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<f32> a: 1.0;
+		vec<f32> b: a << 1;
+	[end]
+}
+
+---- says
+test.phi:8:15: error: << and >> shift whole numbers' bits, and a vec<f32>'s lanes are floats
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<bln> v;
+	[end]
+}
+
+---- says
+test.phi:7:5: error: a vec's lanes are whole numbers (u8 to u64, int) or f32 or f64, and this is a bln
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<int> a: 1;
+		vec<int> b: (a.Sqrt);
+	[end]
+}
+
+---- says
+test.phi:8:16: error: Sqrt is for f32 and f64 lanes, and these are ints
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<int> a: 1;
+		vec<int> b: a % 2;
+	[end]
+}
+
+---- says
+test.phi:8:15: error: a vec has no % (x86's vector instructions don't divide whole numbers); work it out a lane at a time
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<i64> a: 1;
+		vec<i64> b: (a.Widen);
+	[end]
+}
+
+---- says
+test.phi:8:16: error: i64 lanes are as wide as lanes go
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<f32> a: 1.0;
+		vec<u8> b: (a as vec<u8>);
+	[end]
+}
+
+---- says
+test.phi:8:15: error: as between floats and whole numbers keeps each lane's value, so the lanes stay as many: a vec<f32> has 4, and a vec<u8> 16
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<f32> v: 1.0;
+		int x: v;
+	[end]
+}
+
+---- says
+test.phi:8:10: error: 'x' is an int, and this is a vec<f32>; for one lane, write v:0, or one of its methods that gives a number, like (v.Sum)
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<int> a: 1;
+		vec<u8> m: 1;
+		vec<int> b: (m.Pick: a a);
+	[end]
+}
+
+---- says
+test.phi:9:16: error: a mask picks lane by lane: a vec<u8> has 16 lanes, and a vec<int> 4
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<u32> v: -1;
+	[end]
+}
+
+---- says
+test.phi:7:13: error: 'v' is a u32, and -1 can't be one; write `as u32` for the same bits, or take an int
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<int> a: 1;
+		bln b: a < a;
+	[end]
+}
+
+---- says
+test.phi:8:10: error: vectors are compared lane by lane with a method, which gives a mask: (a.Less: b), (a.Greater: b), (a.Equal: b); < and > are for one number and another
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<int> a: 1;
+		bln b: not a;
+	[end]
+}
+
+---- says
+test.phi:8:10: error: not is for a bln, and this is a vec<int>; (v.Equal: 0) gives a mask of the lanes that are 0, and ~ turns every bit over
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<int> a: 1;
+		vec<int> b: (a.Biggest);
+	[end]
+}
+
+---- says
+test.phi:8:16: error: 'a' is a vec<int>, which has no method Biggest; it has .len (its lanes) and Abs, AddSat, All, Any, Average, Equal, Greater, Largest, Less, Max, Min, Narrow, Pick, Smallest, Sqrt, SubSat, Sum, Widen, WidenHigh
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<u8> a: 1;
+		vec<u8> b: (a.Narrow: a);
+	[end]
+}
+
+---- says
+test.phi:8:15: error: u8 lanes are as narrow as lanes go
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<int> a: 1;
+		vec<int> b: a << a;
+	[end]
+}
+
+---- says
+test.phi:8:20: error: every lane is shifted by the same count, one number (v << 2)
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<int> a: 1;
+		vec<int> b: a / 2;
+	[end]
+}
+
+---- says
+test.phi:8:15: error: x86's vector instructions don't divide whole numbers, so a vec<int> has no /: divide f32 or f64 lanes, a lane at a time, or shift (>> 1 halves)
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<i64> v: 0x8000000000000000 1;
+	[end]
+}
+
+---- says
+test.phi:7:13: error: 9223372036854775808 doesn't fit an i64, which holds -9223372036854775808 to 9223372036854775807; for its low 64 bits, write `as i64`
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<i16> a: 1;
+		vec<i16> b: (a.Average: a);
+	[end]
+}
+
+---- says
+test.phi:8:16: error: Average is for u8 and u16 lanes (rounding up, as blending pixels does), and these are i16s
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<int> a: 1;
+		vec<f32> b: 1.0;
+		vec<int> c: a + b;
+	[end]
+}
+
+---- says
+test.phi:9:19: error: the right side is a vec<int>, and this is a vec<f32>; write (b as vec<int>)
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<int> a: 1;
+		vec<int> b: (a.Min);
+	[end]
+}
+
+---- says
+test.phi:8:16: error: Min is given 1 value, and this gives it 0
+==== SaysWhatsWrong (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<u8> v: 300;
+	[end]
+}
+
+---- says
+test.phi:7:12: error: 300 doesn't fit a u8, which holds 0 to 255; for its low 8 bits, write `as u8`
+==== MakesSimpleLoopsVectorCode (linux64 test.phi)
+phi.Test:Program
+{
+	exit 0;
+
+	[Run: ptr<int> p: 0; ptr<int> q: 0; int n: 0;]
+		while int i: 0; i < n; i++;
+			p:i is q:i >> n;
+		;;
+	[end]
+}
+
+---- says
+==== MakesSimpleLoopsVectorCode (linux64 test.phi)
+phi.Test:Program
+{
+	exit 0;
+
+	[Run: ptr<int> p: 0; ptr<int> q: 0; int n: 0;]
+		while int i: 0; i < n; i++;
+			p:i is (q:i + 1) >> 1;
+		;;
+	[end]
+}
+
+---- says
+==== MakesSimpleLoopsVectorCode (linux64 test.phi)
+phi.Test:Program
+{
+	exit 0;
+
+	[Run: ptr<f32> p: 0; ptr<f32> q: 0; int n: 0;]
+		while int i: 0; i < n; i++;
+			p:i is q:i * 2.0;
+		;;
+	[end]
+}
+
+---- says
+==== MakesSimpleLoopsVectorCode (linux64 test.phi)
+phi.Test:Program
+{
+	exit 0;
+
+	[Run: ptr<u8> p: 0; ptr<u8> q: 0; int n: 0;]
+		while int i: 0; i < n; i++;
+			p:i is (q:i + 5) as u8;
+		;;
+	[end]
+}
+
+---- says
+==== MakesSimpleLoopsVectorCode (linux64 test.phi)
+phi.Test:Program
+{
+	exit 0;
+
+	[Run: ptr<f32> p: 0; ptr<f32> q: 0; int n: 0;]
+		while int i: 0; i < n; i++;
+			p:i is q:i * 2.0 + 1.0;
+		;;
+	[end]
+}
+
+---- says
+==== MakesSimpleLoopsVectorCode (linux64 test.phi)
+phi.Test:Program
+{
+	exit 0;
+
+	[Run: ptr<u8> p: 0; ptr<u8> q: 0; int n: 0;]
+		while int i: 0; i < n; i++;
+			p:i is q:(i + 1);
+		;;
+	[end]
+}
+
+---- says
+==== MakesSimpleLoopsVectorCode (linux64 test.phi)
+phi.Test:Program
+{
+	exit 0;
+
+	[Run: ptr<u8> p: 0; ptr<u8> q: 0; int n: 0;]
+		while int i: 0; i < n; i++;
+			p:i is ((q:i + 1) >> 1) as u8;
+		;;
+	[end]
+}
+
+---- says
+==== AddsUpWholeNumbersInLanes (linux64 test.phi)
+phi.Test:Program
+{
+	exit 0;
+
+	[Run: ptr<f64> q: 0; int n: 0;]
+		f64 total: 0;
+		while int i: 0; i < n; i++;
+			total++ q:i;
+		;;
+	[end: total]
+}
+
+---- says
+==== AddsUpWholeNumbersInLanes (linux64 test.phi)
+phi.Test:Program
+{
+	exit 0;
+
+	[Run: ptr<int> q: 0; int n: 0;]
+		int total: 0;
+		while int i: 0; i < n; i++;
+			total++ q:i * 3;
+		;;
+	[end: total]
+}
+
+---- says
+==== SaysWhatItKeptRunning (linux64 test.phi)
+phi.Test:Program
+{
+	exit 0;
+
+	[Run: ptr<int> q: 0; int n: 0; int k: 0;]
+		int total: 0;
+		while int i: 0; i < n; i++;
+			total++ q:(i * k);
+		;;
+	[end: total]
+}
+
+---- says
+==== IsAMethodValue (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+		method<vec<int>: int> f: addr First;
+		vec<int> v: 7;
+		log (f: v);
+	[end]
+
+	[First: vec<int> v: 0;]
+	[end: v:0]
+}
+
+---- says
+==== IsUsedInAClassesOwnStatements (linux64 test.phi)
+phi.Test:Program
+{
+	vec<f32> kept: 1.0 2.0 3.0 4.0;
+	while int i: 0; i < 3; i++;
+		kept is kept * 2.0;
+	;;
+	log kept;
+	exit 0;
+}
+
+---- says
+==== CatchesInAMethodUsingOne (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+		vec<int> v: 1;
+		if call Fails throws err
+			log err.message v;
+		;;
+	[end]
+
+	[Fails:]
+	[end]
+}
+
+---- says
+==== IsForSixtyFourBitPrograms (linux test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<f32> v: 1.0;
+	[end]
+}
+
+---- says
+test.phi:7:1: error: vec is in 64-bit programs for now (--target linux64, windows64 or macos)
+==== IsForSixtyFourBitPrograms (windows test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<f32> v: 1.0;
+	[end]
+}
+
+---- says
+test.phi:7:1: error: vec is in 64-bit programs for now (--target linux64, windows64 or macos)
+==== IsForSixtyFourBitPrograms (phios test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<f32> v: 1.0;
+	[end]
+}
+
+---- says
+test.phi:7:1: error: vec is in 64-bit programs for now (--target linux64, windows64 or macos)
+==== IsForSixtyFourBitPrograms (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<f32> v: 1.0;
+	[end]
+}
+
+---- says
+==== IsForSixtyFourBitPrograms (windows64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+vec<f32> v: 1.0;
+	[end]
+}
+
+---- says
+==== BuildsWhereItCan (linux64 test.phi)
+phi.Test:Program
+{
+	call Run;
+	exit 0;
+
+	[Run:]
+		vec<f32> a: 1.0 2.0 3.0 4.0;
+		vec<f32> b: a * 2.0 + 1.0;
+		vec<f32> m: (a.Less: b);
+		b is (m.Pick: a b);
+		b:0 is 5.0;
+		b is 1.0 2.0 3.0 4.0;
+		vec<int> i: (b as vec<int>);
+		vec<u8> bytes: (i as vec<u8>);
+		vec<u16> wide: (bytes.Widen);
+		log b ' ' i ' ' (bytes.Sum) ' ' wide.len '\n';
+	[end]
+}
+
+---- says
+==== WorksOutSeveralSumsAtOnce (linux64 test.phi)
+phi.Test:Program
+{
+	exit 0;
+
+	[Run: ptr<f64> a: 0; ptr<f64> b: 0; int n: 0;]
+		ptr<f64> c: new f64[n * n];
+		while int i: 0; i < n; i++;
+			while int j: 0; j < n; j++;
+				f64 cell: 0.0;
+				while int k: 0; k < n; k++;
+					cell++ a:(i * n + k) * b:(k * n + j);
+				;;
+				c:(i * n + j) is cell;
+			;;
+		;;
+	[end: c]
+}
+
+---- says
+==== OutsideALoopOnlyTheSmallest (linux64 test.phi)
+phi.T:Program
+{
+	u8 buffer[64];
+	exit 0;
+
+	[Put16: int pos: 0; u32 value: 0;]
+		buffer:pos is (value >> 8) as u8;
+		buffer:(pos + 1) is value as u8;
+	[end]
+
+	[Put32: int pos: 0; u32 value: 0;]
+		buffer:pos is value >> 24;
+		buffer:(pos + 1) is (value >> 16) as u8;
+		buffer:(pos + 2) is (value >> 8) as u8;
+		buffer:(pos + 3) is value as u8;
+	[end]
+
+	[Mix: u32 value: 0; : u32]
+	[end: (value >> 3) ^ value * 31]
+
+	[Once: u32 seed: 0;]
+		call Put16: 4 (Mix: seed);
+	[end]
+}
+
+---- says
+==== CountsTheMethodsPutInInsideOne (linux64 test.phi)
+phi.T:Program
+{
+	u8 buffer[64];
+	exit 0;
+
+	[Put16: int pos: 0; u32 value: 0;]
+		buffer:pos is (value >> 8) as u8;
+		buffer:(pos + 1) is value as u8;
+	[end]
+
+	[Put32: int pos: 0; u32 value: 0;]
+		buffer:pos is value >> 24;
+		buffer:(pos + 1) is (value >> 16) as u8;
+		buffer:(pos + 2) is (value >> 8) as u8;
+		buffer:(pos + 3) is value as u8;
+	[end]
+
+	[Both: int pos: 0; u32 value: 0;]
+		call Put32: pos value;
+		call Put32: pos + 4 value;
+		call Put32: pos + 8 value;
+	[end]
+
+	[Fill]
+		while int i: 0; i < 5; i++;
+			call Both: i * 12 i as u32;
+		;;
+	[end]
+}
+
+---- says
+==== LeavesThirtyTwoBitCallsAsTheyAre (linux test.phi)
+phi.T:Program
+{
+	u8 buffer[64];
+	exit 0;
+
+	[Put16: int pos: 0; u32 value: 0;]
+		buffer:pos is (value >> 8) as u8;
+		buffer:(pos + 1) is value as u8;
+	[end]
+
+	[Put32: int pos: 0; u32 value: 0;]
+		buffer:pos is value >> 24;
+		buffer:(pos + 1) is (value >> 16) as u8;
+		buffer:(pos + 2) is (value >> 8) as u8;
+		buffer:(pos + 3) is value as u8;
+	[end]
+
+	[Fill]
+		while int i: 0; i < 10; i++;
+			call Put16: i * 2 i as u32;
+		;;
+	[end]
+}
+
+---- says
+==== UsesAFramesSlotsAgain (linux64 test.phi)
+phi.T:Program
+{
+	u8 buffer[64];
+	exit 0;
+
+	[Put16: int pos: 0; u32 value: 0;]
+		buffer:pos is (value >> 8) as u8;
+		buffer:(pos + 1) is value as u8;
+	[end]
+
+	[Put32: int pos: 0; u32 value: 0;]
+		buffer:pos is value >> 24;
+		buffer:(pos + 1) is (value >> 16) as u8;
+		buffer:(pos + 2) is (value >> 8) as u8;
+		buffer:(pos + 3) is value as u8;
+	[end]
+
+	[G: int n: 0;]
+		if n < 1 return 1;
+	[end: (G: n - 1) + n]
+
+	[Six: int a: 0; int b: 0; int c: 0; int d: 0; int e: 0; int f: 0;]
+	[end: a + b * 2 + c * 3 + d * 5 + e * 7 + f * 11]
+
+	[Run]
+		int total: 0;
+		total++ (Six: (G: 0) (G: 1) (G: 2) (G: 3) (G: 4) (G: 5));
+		total++ (Six: (G: 1) (G: 2) (G: 3) (G: 4) (G: 5) (G: 6));
+		total++ (Six: (G: 2) (G: 3) (G: 4) (G: 5) (G: 6) (G: 7));
+		total++ (Six: (G: 3) (G: 4) (G: 5) (G: 6) (G: 7) (G: 8));
+		total++ (Six: (G: 4) (G: 5) (G: 6) (G: 7) (G: 8) (G: 9));
+		total++ (Six: (G: 5) (G: 6) (G: 7) (G: 8) (G: 9) (G: 10));
+		total++ (Six: (G: 6) (G: 7) (G: 8) (G: 9) (G: 10) (G: 11));
+		total++ (Six: (G: 7) (G: 8) (G: 9) (G: 10) (G: 11) (G: 12));
+		total++ (Six: (G: 8) (G: 9) (G: 10) (G: 11) (G: 12) (G: 13));
+		total++ (Six: (G: 9) (G: 10) (G: 11) (G: 12) (G: 13) (G: 14));
+		total++ (Six: (G: 10) (G: 11) (G: 12) (G: 13) (G: 14) (G: 15));
+		total++ (Six: (G: 11) (G: 12) (G: 13) (G: 14) (G: 15) (G: 16));
+		total++ (Six: (G: 12) (G: 13) (G: 14) (G: 15) (G: 16) (G: 17));
+		total++ (Six: (G: 13) (G: 14) (G: 15) (G: 16) (G: 17) (G: 18));
+		total++ (Six: (G: 14) (G: 15) (G: 16) (G: 17) (G: 18) (G: 19));
+		total++ (Six: (G: 15) (G: 16) (G: 17) (G: 18) (G: 19) (G: 20));
+		total++ (Six: (G: 16) (G: 17) (G: 18) (G: 19) (G: 20) (G: 21));
+		total++ (Six: (G: 17) (G: 18) (G: 19) (G: 20) (G: 21) (G: 22));
+		total++ (Six: (G: 18) (G: 19) (G: 20) (G: 21) (G: 22) (G: 23));
+		total++ (Six: (G: 19) (G: 20) (G: 21) (G: 22) (G: 23) (G: 24));
+		total++ (Six: (G: 20) (G: 21) (G: 22) (G: 23) (G: 24) (G: 25));
+		total++ (Six: (G: 21) (G: 22) (G: 23) (G: 24) (G: 25) (G: 26));
+		total++ (Six: (G: 22) (G: 23) (G: 24) (G: 25) (G: 26) (G: 27));
+		total++ (Six: (G: 23) (G: 24) (G: 25) (G: 26) (G: 27) (G: 28));
+		total++ (Six: (G: 24) (G: 25) (G: 26) (G: 27) (G: 28) (G: 29));
+		total++ (Six: (G: 25) (G: 26) (G: 27) (G: 28) (G: 29) (G: 30));
+		total++ (Six: (G: 26) (G: 27) (G: 28) (G: 29) (G: 30) (G: 31));
+		total++ (Six: (G: 27) (G: 28) (G: 29) (G: 30) (G: 31) (G: 32));
+		total++ (Six: (G: 28) (G: 29) (G: 30) (G: 31) (G: 32) (G: 33));
+		total++ (Six: (G: 29) (G: 30) (G: 31) (G: 32) (G: 33) (G: 34));
+	[end: total]
+}
+
+---- says
+==== PutsASmallMethodInWhereALoopCallsIt (linux64 test.phi)
+phi.T:Program
+{
+	u8 buffer[64];
+	exit 0;
+
+	[Put16: int pos: 0; u32 value: 0;]
+		buffer:pos is (value >> 8) as u8;
+		buffer:(pos + 1) is value as u8;
+	[end]
+
+	[Put32: int pos: 0; u32 value: 0;]
+		buffer:pos is value >> 24;
+		buffer:(pos + 1) is (value >> 16) as u8;
+		buffer:(pos + 2) is (value >> 8) as u8;
+		buffer:(pos + 3) is value as u8;
+	[end]
+
+	[Fill]
+		while int i: 0; i < 10; i++;
+			call Put32: i * 6 i as u32;
+			call Put16: i * 6 + 4 i as u32;
+		;;
+	[end]
+}
+
+---- says
+==== ATemplateNobodyUsesIsOnlyReadForItsSyntax (linux64 test.phi)
+struct.Odd<Item>
+{
+	Item one;
+	[Get]
+	[end: missing]
+}
+
+phi.T:Program
+{
+	log 'hi';
+}
+
+---- says
+==== ATemplateNobodyUsesIsOnlyReadForItsSyntax (linux64 test.phi)
+struct.Odd<Item>
+{
+	Item one
+}
+
+phi.T:Program
+{
+	log 'hi';
+}
+
+---- says
+test.phi:3:10: error: expected ';' but found '}'
+==== OneThatIsUsedSaysWhatsWrong (linux64 test.phi)
+struct.Spot
+{
+	int x;
+}
+
+struct.Pile<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+
+	[Top]
+		Item top: 0;
+		top is items:(items.len - 1);
+	[end: top]
+
+	[TopTwice]
+	[end: (Top)]
+}
+phi.T:Program
+{
+	new Pile<Spot> p;
+	log (p.Top);
+}
+
+---- says
+test.phi:25:7: error: this call returns a new Spot; store it first, like call x is ...; or new Spot x: (...);
+test.phi:25:7: error: can't print a Spot; print one element or field at a time
+test.phi:15:13: error: 'top' is a Spot, so it can only be given another Spot, not a int (in Pile<Spot>, which line 24 of test.phi uses)
+==== OneThatIsUsedSaysWhatsWrong (linux64 test.phi)
+struct.Spot
+{
+	int x;
+}
+
+struct.Pile<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+
+	[Top]
+		Item top: 0;
+		top is items:(items.len - 1);
+	[end: top]
+
+	[TopTwice]
+	[end: (Top)]
+}
+phi.T:Program
+{
+	new Pile<Spot> p;
+	log (p.TopTwice);
+}
+
+---- says
+test.phi:25:7: error: this call returns a new Spot; store it first, like call x is ...; or new Spot x: (...);
+test.phi:25:7: error: can't print a Spot; print one element or field at a time
+test.phi:15:13: error: 'top' is a Spot, so it can only be given another Spot, not a int (in Pile<Spot>, which line 24 of test.phi uses)
+==== HashOfIsTheHashForTheValuesType (linux64 test.phi)
+use data.hash;
+
+phi.T:Program
+{
+	str s: 'a';
+	i64 w: 5;
+	log (Hash.Of: 5) (Hash.Of: s) (Hash.Of: w);
+}
+
+---- says
+==== HashOfIsTheHashForTheValuesType (linux64 test.phi)
+use data.hash;
+
+phi.T:Program
+{
+	int n: 1 2 3;
+	log (Hash.Of: n:7);
+}
+
+---- says
+test.phi:6:18: error: index 7 is outside 'n', which has 3 elements
+==== HashOfIsTheHashForTheValuesType (linux64 test.phi)
+use data.hash;
+
+phi.T:Program
+{
+	log (Hash.Of: 1 2);
+}
+
+---- says
+test.phi:5:7: error: Hash.Of takes one value, and was given 2; for one text built from parts, put them in parentheses: (Hash.Of: (first second))
+==== HashOfIsTheHashForTheValuesType (linux64 test.phi)
+use data.hash;
+
+phi.T:Program
+{
+	f64 r: 1.5;
+	log (Hash.Of: r);
+}
+
+---- says
+test.phi:6:16: error: Hash.Of has no hash for an f64: it takes a number, a chr, an enum, an i64 or u64, text, or a ref
+==== HashOfIsTheHashForTheValuesType (linux64 test.phi)
+phi.T:Program
+{
+	log (Hash.Of: 5);
+}
+
+---- says
+test.phi:3:7: error: Hash.Of is in data.hash; add use data.hash;
+==== ANameThenLessThanIsStillAComparison (linux64 test.phi)
+struct.Stack<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+}
+phi.T:Program
+{
+	int a: 1;
+	int b: 2;
+	int c: 3;
+	if a < b and c > a
+		log 'yes';
+	;;
+}
+
+---- says
+==== ANameThenLessThanIsStillAComparison (linux64 test.phi)
+struct.Stack<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+}
+phi.T:Program
+{
+	int a: 1;
+	int b: 2;
+	log (a < b) (a << 2 > b);
+}
+
+---- says
+==== ANameThenLessThanIsStillAComparison (linux64 test.phi)
+struct.Stack<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+}
+phi.T:Program
+{
+	u32 a: 1;
+	u32 b: 2;
+	bln less: a as int < b as int;
+	log less;
+}
+
+---- says
+==== ANameThenLessThanIsStillAComparison (linux64 test.phi)
+struct.Stack<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+}
+phi.T:Program
+{
+	int a: 1;
+	int n: 8;
+	while a < n >> 1
+		a++;
+	;;
+}
+
+---- says
+==== TypesInsideTypesClose (linux test.phi)
+struct.Stack<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+}
+phi.T:Program
+{
+	new Stack<ptr<ptr<u8>>> deep;
+	log sizeof Stack<ptr<ptr<u8>>>;
+}
+
+---- says
+==== TypesInsideTypesClose (linux test.phi)
+struct.Stack<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+}
+phi.T:Program
+{
+	new Stack<ptr<u8>> names;
+	log (names.Push: 'ann');
+}
+
+---- says
+==== TypesInsideTypesClose (linux test.phi)
+struct.Stack<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+}
+phi.T:Program
+{
+	new Stack<int> a;
+	ptr<Stack<int>> p: addr a;
+	log (p:0.Push: 4);
+}
+
+---- says
+==== TypesInsideTypesClose (linux test.phi)
+struct.Stack<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+}
+phi.T:Program
+{
+	new Stack<method<int: int>> calls;
+	log calls.items.len;
+}
+
+---- says
+==== AMethodThatDoesntSuitATypeIsLeftOutWhileNothingUsesIt (linux64 test.phi)
+struct.Spot
+{
+	int x;
+}
+
+struct.Pile<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+
+	[Top]
+		Item top: 0;
+		top is items:(items.len - 1);
+	[end: top]
+
+	[TopTwice]
+	[end: (Top)]
+}
+phi.T:Program
+{
+	new Pile<Spot> p;
+	Spot s;
+	log (p.Push: s);
+}
+
+---- says
+==== AMethodThatDoesntSuitATypeIsLeftOutWhileNothingUsesIt (linux64 test.phi)
+struct.Spot
+{
+	int x;
+}
+
+struct.Pile<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+
+	[Top]
+		Item top: 0;
+		top is items:(items.len - 1);
+	[end: top]
+
+	[TopTwice]
+	[end: (Top)]
+}
+phi.T:Program
+{
+	new Pile<int> p;
+	log (p.Push: 1);
+}
+
+---- says
+==== AUseOfOneThatCantBeReadIsNoErrorOfItsOwn (linux64 test.phi)
+struct.Bag<Item>
+{
+	Item items[;
+}
+
+phi.T:Program
+{
+	log 1;
+}
+
+---- says
+test.phi:3:13: error: expected a value but found ';'
+==== AUseOfOneThatCantBeReadIsNoErrorOfItsOwn (linux64 test.phi)
+struct.Bag<Item>
+{
+	Item items[;
+}
+
+phi.T:Program
+{
+	new Bag<int> b;
+}
+
+---- says
+test.phi:3:13: error: expected a value but found ';'
+==== AUseOfOneThatCantBeReadIsNoErrorOfItsOwn (linux64 test.phi)
+struct.Bag<Item>
+{
+	Item items[];
+	[Add: Item item;]
+		items++ item;
+	[end
+}
+
+phi.T:Program
+{
+	log 1;
+}
+
+---- says
+test.phi:7:1: error: expected ']' after [end but found '}'
+==== AUseOfOneThatCantBeReadIsNoErrorOfItsOwn (linux64 test.phi)
+struct.Bag<Item>
+{
+	Item items[];
+	[Add: Item item;]
+		items++ item;
+	[end
+}
+
+phi.T:Program
+{
+	new Bag<int> b;
+}
+
+---- says
+test.phi:7:1: error: expected ']' after [end but found '}'
+==== AUseOfOneThatCantBeReadIsNoErrorOfItsOwn (linux64 test.phi)
+struct.Bag<Item>
+	Item items[];
+}
+
+phi.T:Program
+{
+	log 1;
+}
+
+---- says
+test.phi:2:2: error: expected '{' but found 'Item'
+==== AUseOfOneThatCantBeReadIsNoErrorOfItsOwn (linux64 test.phi)
+struct.Bag<Item>
+	Item items[];
+}
+
+phi.T:Program
+{
+	new Bag<int> b;
+}
+
+---- says
+test.phi:2:2: error: expected '{' but found 'Item'
+==== AnErrorInATemplateIsSaidOnceWithTheUseItWasFor (linux64 test.phi)
+struct.Odd<Item>
+{
+	Item one;
+	[Get]
+	[end: missing]
+}
+
+phi.T:Program
+{
+	Odd<int> a;
+	Odd<u8> b;
+	log (a.Get) (b.Get);
+}
+
+---- says
+test.phi:5:8: error: unknown name 'missing' (in Odd<int>, which line 10 of test.phi uses)
+==== OneThatUsesItselfWithABiggerTypeEachTimeIsStopped (linux64 test.phi)
+struct.Deep<Item>
+{
+	Item one;
+	new Deep<ptr<Item>> more;
+}
+
+phi.T:Program
+{
+	new Deep<int> d;
+}
+
+---- says
+test.phi:4:6: error: Deep is used with more than 2000 sets of types, the last Deep<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<int>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>: does it use itself with a bigger type each time? (in Deep<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<ptr<int>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>, which line 4 of test.phi uses)
+==== EachUseIsAStructOfItsOwnNamedAsItsWritten (linux64 test.phi)
+struct.Stack<Item>
+{
+	Item items[];
+
+	[Push: Item item;]
+		items++ item;
+	[end: items.len]
+}
+phi.T:Program
+{
+	new Stack<int> a;
+	new Stack<u8> b;
+	new Stack<int> again;
+	log (a.Push: 1) (b.Push: 2) (again.Push: 3);
+}
+
+---- says
+==== In64BitCodeWhatsMeantOrWholeIsntWarnedAbout (linux64 test.phi)
+phi.Test:Program
+{
+ptr<u8> p: new u8[8];
+ ptr<u8> q: p + 4;
+ int apart: q - p;
+}
+
+---- says
+==== In64BitCodeWhatsMeantOrWholeIsntWarnedAbout (linux64 test.phi)
+phi.Test:Program
+{
+ptr<u8> p: new u8[8];
+ ptr<u8> q: p + 4;
+ q is q - 2;
+ p:1 is 3;
+}
+
+---- says
+==== In64BitCodeWhatsMeantOrWholeIsntWarnedAbout (linux64 test.phi)
+phi.Test:Program
+{
+ptr<u8> p: new u8[8];
+ int n: p as int;
+}
+
+---- says
+==== In64BitCodeWhatsMeantOrWholeIsntWarnedAbout (linux64 test.phi)
+phi.Test:Program
+{
+ptr<u8> p: 0;
+ p is 0;
+}
+
+---- says
+==== AMethodsVariablesCanBeBigInAProgram (linux test.phi)
+phi.Test:Program
+{
+call Big;
+exit 0;
+[Big]
+ u8 buffer[100000];
+ buffer:0 is 1;
+[end]
+}
+
+---- says
+==== AMethodsVariablesCanBeBigInAProgram (windows test.phi)
+phi.Test:Program
+{
+call Big;
+exit 0;
+[Big]
+ u8 buffer[1000000];
+ buffer:0 is 1;
+[end]
+}
+
+---- says
+==== AMethodsVariablesCanBeBigInAProgram (linux64 test.phi)
+phi.Test:Program
+{
+call Big;
+exit 0;
+[Big]
+ u8 buffer[100000];
+ buffer:0 is 1;
+[end]
+}
+
+---- says
+==== AMethodsVariablesCanBeBigInAProgram (phios test.phi)
+phi.Test:Program
+{
+call Big;
+exit 0;
+[Big]
+ u8 buffer[30000];
+ buffer:0 is 1;
+[end]
+}
+
+---- says
+==== AKernelOnlyCallSaysSo (linux test.phi)
+phi.Test:Program
+{
+call OS.SetupInteruptTimer: 100;
+}
+
+---- says
+test.phi:3:6: error: OS.SetupInteruptTimer isn't available in the user program (user programs reach the hardware only through the kernel's system calls)
+==== AProgramGetsTheSystemsHeaders (linux test.phi)
+phi.Test:Program
+{
+log 'hi';
+}
+
+---- says
+==== AProgramGetsTheSystemsHeaders (windows test.phi)
+phi.Test:Program
+{
+log 'hi';
+}
+
+---- says
+==== AnErrorInALibraryStructMadeForTheProgramsTypeIsNotTheModules (linux test.phi)
+use data.list;
+struct.Player
+{
+	int score;
+}
+phi.Test:Program
+{
+new List<Player> team;
+call team.Sort;
+exit 0;
+}
+
+---- says
+lib/phi/data/list.phi:170:29: error: objects can only be compared with is / == and is not / != (in List<Player>, which line 8 of test.phi uses)
+lib/phi/data/list.phi:173:12: error: objects can only be compared with is / == and is not / != (in List<Player>, which line 8 of test.phi uses)
+==== OnlyAProgramRunsOnAnotherSystem (windows test.phi)
+phi.K:Kernel
+{
+	log 'hi';
+}
+
+---- says
+test.phi:1:1: error: only a program runs on Windows: its classes inherit Program (phi.Hello:Program { log 'hi'; }); kernels and 16-bit programs run on PHI OS
+==== OnlyAProgramRunsOnAnotherSystem (linux test.phi)
+phi.K:Kernel
+{
+	log 'hi';
+}
+
+---- says
+test.phi:1:1: error: only a program runs on Linux: its classes inherit Program (phi.Hello:Program { log 'hi'; }); kernels and 16-bit programs run on PHI OS
+==== ACallsNewObjectUsedUnstoredIsSaidOnce (linux test.phi)
+struct.Point
+{
+	int x;
+	[Twice]
+	[end: x * 2]
+}
+phi.Test:Program
+{
+log (Make: 4).x '\n';
+log ((Make: 4).Twice) '\n';
+exit 0;
+[Make: int x: 0;]
+new Point p: x;
+[end: p]
+}
+
+---- says
+test.phi:9:5: error: this call returns a new Point; store it first, like call x is ...; or new Point x: (...);
+test.phi:10:6: error: this call returns a new Point; store it first, like call x is ...; or new Point x: (...);
+==== ACallsNewObjectUsedUnstoredIsSaidOnce (linux64 test.phi)
+struct.Point
+{
+	int x;
+	[Twice]
+	[end: x * 2]
+}
+phi.Test:Program
+{
+log (Make: 4).x '\n';
+log ((Make: 4).Twice) '\n';
+exit 0;
+[Make: int x: 0;]
+new Point p: x;
+[end: p]
+}
+
+---- says
+test.phi:9:5: error: this call returns a new Point; store it first, like call x is ...; or new Point x: (...);
+test.phi:10:6: error: this call returns a new Point; store it first, like call x is ...; or new Point x: (...);
+==== EachSystemHasItsOwnRuntime (linux test.phi)
+phi.Test:Program
+{
+call OS.Sleep: 1;
+}
+
+---- says
+==== EachSystemHasItsOwnRuntime (windows test.phi)
+phi.Test:Program
+{
+call OS.Sleep: 1;
+}
+
+---- says
+==== In64BitCodeAPointerAndANumberDontMixQuietly (linux64 test.phi)
+phi.Test:Program
+{
+ptr<u8> p: (Make);
+ [Make]
+ ptr<u8> q: new u8[8];
+ return q;
+ [end: 0]
+}
+
+---- says
+test.phi:3:13: warning: 'p' is a ptr<u8>, 64 bits in 64-bit code, and this is an int, so its top half is lost; write `as ptr<u8>` if that's meant
+test.phi:6:9: error: the returned value is an int, which keeps only 32 bits of this pointer in 64-bit code; write `as int` if that's meant
+==== In64BitCodeAPointerAndANumberDontMixQuietly (linux test.phi)
+phi.Test:Program
+{
+ptr<u8> p: (Make);
+ [Make]
+ ptr<u8> q: new u8[8];
+ return q;
+ [end: 0]
+}
+
+---- says
+==== In64BitCodeAPointerAndANumberDontMixQuietly (linux64 test.phi)
+phi.Test:Program
+{
+ptr<u8> p: new u8[8];
+ u32 n: p + 4;
+}
+
+---- says
+test.phi:4:9: error: 'n' is a u32, which keeps only 32 bits of this pointer in 64-bit code; write `as u32` if that's meant
+==== In64BitCodeAPointerAndANumberDontMixQuietly (linux test.phi)
+phi.Test:Program
+{
+ptr<u8> p: new u8[8];
+ u32 n: p + 4;
+}
+
+---- says
+==== In64BitCodeAPointerAndANumberDontMixQuietly (linux64 test.phi)
+phi.Test:Program
+{
+int n: 5;
+ ptr<u8> p: n;
+}
+
+---- says
+test.phi:4:13: warning: 'p' is a ptr<u8>, 64 bits in 64-bit code, and this is an int, so its top half is lost; write `as ptr<u8>` if that's meant
+==== In64BitCodeAPointerAndANumberDontMixQuietly (linux test.phi)
+phi.Test:Program
+{
+int n: 5;
+ ptr<u8> p: n;
+}
+
+---- says
+==== In64BitCodeAPointerAndANumberDontMixQuietly (linux64 test.phi)
+phi.Test:Program
+{
+ptr<u8> p: new u8[8];
+ int n: p;
+}
+
+---- says
+test.phi:4:9: error: 'n' is an int, which keeps only 32 bits of this pointer in 64-bit code; write `as int` if that's meant
+==== In64BitCodeAPointerAndANumberDontMixQuietly (linux test.phi)
+phi.Test:Program
+{
+ptr<u8> p: new u8[8];
+ int n: p;
+}
+
+---- says
+==== AModuleThatCantWorkThereIsOneErrorAtItsUse (linux test.phi)
+use drivers.ata;
+
+phi.Test:Program
+{
+log 'hi';
+}
+
+---- says
+test.phi:1:1: error: drivers.ata doesn't work in a Linux program (lib/phi/drivers/ata.phi:38: user programs can't use ports; only the kernel can talk to hardware)
+==== TextHasWorksInEveryProgram (phios test.phi)
+phi.Test:Program
+{
+str t: 'abc';
+	log (t has 'b');
+}
+
+---- says
+==== TextHasWorksInEveryProgram (linux test.phi)
+phi.Test:Program
+{
+str t: 'abc';
+	log (t has 'b');
+}
+
+---- says
+==== TextHasWorksInEveryProgram (windows test.phi)
+phi.Test:Program
+{
+str t: 'abc';
+	log (t has 'b');
+}
+
+---- says
+==== APhiOsCallWithNoEquivalentIsAnError (linux test.phi)
+phi.Test:Program
+{
+call OS.PutCell: 0 0 65;
+}
+
+---- says
+test.phi:3:6: error: OS.PutCell isn't available in a Linux program; it works in a PHI OS program
+==== AModuleBroughtInByAnotherNamesBoth (phios test.phi)
+use net.tcp;
+
+phi.Test:Program
+{
+log 'hi';
+}
+
+---- says
+test.phi:1:1: error: net.tcp needs memory.heap, which doesn't work in a PHI OS program (lib/phi/memory/heap.phi:22: a struct, interface or enum named HeapBlock already exists)
+==== APointersAndAMethodsAreNot (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		heap:n is 5;
+		total is heap:(n + 1);
+	[end: total]
+}
+
+---- says
+==== AClassMemoryIsOrdered (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		total is where.y;
+	[end: total]
+}
+
+---- says
+==== AClassMemoryIsOrdered (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		ratio is 2.5;
+	[end: total]
+}
+
+---- says
+==== AClassMemoryIsOrdered (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		total is ratio as int;
+	[end: total]
+}
+
+---- says
+==== AClassMemoryIsOrdered (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		where.y is n;
+	[end: total]
+}
+
+---- says
+==== AClassMemoryIsOrdered (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		if n >= 0 and n < 100
+			bytes:n is 7;
+		;;
+	[end: total]
+}
+
+---- says
+==== AClassMemoryIsOrdered (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		if n >= 0 and n < 100
+			total is bytes:n;
+		;;
+	[end: total]
+}
+
+---- says
+==== AClassMemoryIsOrdered (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		total is flag;
+	[end: total]
+}
+
+---- says
+==== AClassMemoryIsOrdered (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		if n >= 0 and n < 8
+			total is halves:n;
+		;;
+	[end: total]
+}
+
+---- says
+==== AClassMemoryIsOrdered (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		flag is n as u32;
+	[end: total]
+}
+
+---- says
+==== ATableNothingWritesHasNone (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	u32 table: 1 2 3 4;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		if n >= 0 and n < 4
+			total is table:n + flag;
+		;;
+	[end: total]
+}
+
+---- says
+==== ATableNothingWritesHasNone (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	u32 table: 1 2 3 4;
+	ptr<u32> place: addr table;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		if n >= 0 and n < 4
+			total is table:n + flag;
+		;;
+	[end: total]
+}
+
+---- says
+==== AVecsHasABarrier (macos test.phi)
+use user.threads;
+
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	vec<u32> lanes;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		vec<u32> v: lanes;
+		lanes is v + v;
+	[end: total]
+}
+
+---- says
+==== AProgramWithOneThreadIsPlain (macos test.phi)
+struct.Pt
+{
+	int x;
+	int y;
+}
+
+phi.T:Program
+{
+	u32 flag: 0;
+	u8 bytes[100];
+	i16 halves[8];
+	Pt where;
+	f64 ratio: 0.5;
+	ptr<u32> heap: 0;
+	exit 0;
+
+	[Writes]
+		flag is 1;
+		bytes:1 is 1;
+		halves:1 is 1;
+		where.x is 1;
+		ratio is 1.0;
+		heap is 0;
+	[end]
+
+	[Run: int n: 0;]
+		int total: 0;
+		total is flag;
+		flag is n as u32;
+		where.y is bytes:3;
+	[end: total]
+}
+
+---- says
+==== AProgramsCallInAKernelGoesToTheKernelsVersion (phios test.phi)
+use proc.process;
+phi.K:Kernel
+{
+ u8 name[16];
+int size: (OS.ReadFile: 'A.TXT' name 16);
+call OS.TaskName: 1 name;
+call OS.Kill: 1;
+}
+
+---- says
+==== EveryKernelHasAnInterruptTableAndPanicScreen (phios test.phi)
+phi.K:Kernel
+{
+}
+
+---- says
+==== SomeBuiltinsAreOnlyIn32Bit (phios test.phi)
+phi.B:Bootloader
+{
+ call OS.GetTicks;
+}
+
+---- says
+test.phi:3:7: error: OS.GetTicks isn't available in the boot sector (Bootloader class) (it needs the 32-bit kernel's drivers; make the program a phi.Name:Kernel)
+==== SomeBuiltinsAreOnlyIn32Bit (phios test.phi)
+phi.B:Bootloader
+{
+ call OS.SetIrqHandler: 1 0;
+}
+
+---- says
+test.phi:3:7: error: OS.SetIrqHandler isn't available in the boot sector (Bootloader class) (it needs the 32-bit kernel's drivers; make the program a phi.Name:Kernel)
+==== PointersAreFlatIn32BitCode (phios test.phi)
+phi.K:Kernel
+{
+ ptr<u16> vga: 0xB8000;
+ int i: 3;
+ vga:i is 1;
+}
+
+---- says
+==== GraphicsArentAvailableIn32BitYet (phios test.phi)
+phi.K:Kernel
+{
+ call Bootloader.EnableVideoMode;
+}
+
+---- says
+test.phi:3:7: error: Bootloader.EnableVideoMode isn't available in the 32-bit kernel (it needs the BIOS; for graphics in a 32-bit kernel, use drivers.vbe and gfx.draw)
+==== GraphicsArentAvailableIn32BitYet (phios test.phi)
+phi.K:Kernel
+{
+ call OS.DrawPixel: 1 2 3;
+}
+
+---- says
+test.phi:3:7: error: OS.DrawPixel isn't available in the 32-bit kernel (it needs the BIOS; for graphics in a 32-bit kernel, use drivers.vbe and gfx.draw)
+==== BootInfoIsInTheStandardLibrary (phios test.phi)
+use boot.info;
+phi.K:Kernel
+{
+ log Boot.info:0.region_count;
+}
+
+---- says
+==== AProgramsCallInAKernelSaysWhatTheKernelUses (phios test.phi)
+phi.K:Kernel
+{
+ call OS.TaskName: 1 0;
+}
+
+---- says
+test.phi:3:7: error: OS.TaskName is a program's call; in a kernel it's Process.TaskName, which needs use proc.process;
+==== AProgramsCallInAKernelSaysWhatTheKernelUses (phios test.phi)
+phi.K:Kernel
+{
+ call OS.ReadFile: 'A.TXT' 0 10;
+}
+
+---- says
+test.phi:3:7: error: OS.ReadFile is a program's call; in a kernel it's Fat.ReadFile, which needs use fs.fat16;
+==== AProgramsCallInAKernelSaysWhatTheKernelUses (phios test.phi)
+phi.K:Kernel
+{
+ call OS.SoundQueued;
+}
+
+---- says
+test.phi:3:7: error: OS.SoundQueued is a program's call; in a kernel it's Ac97.Left, which needs use drivers.ac97;
+==== AskUsesTheKeyboardDriver (phios test.phi)
+phi.K:Kernel
+{
+ str s: [5];
+ ask s;
+}
+
+---- says
+==== SixteenBitProgramsHaveNoBootStages (phios test.phi)
+phi.B:Bootloader
+{
+ log 'hi';
+}
+
+---- says
+==== LibraryClassesJoinWhicheverProgramUsesThem (phios test.phi)
+phi.Shared:Library
+{
+ int x: 1;
+}
+phi.B:Bootloader
+{
+ call Bootloader.JumpToSectorTwo;
+}
+
+---- says
+==== LibraryClassesJoinWhicheverProgramUsesThem (phios test.phi)
+phi.Shared:Library
+{
+ int x: 1;
+}
+phi.K:Kernel
+{
+}
+
+---- says
+==== KernelsCantMixIn16BitClasses (phios test.phi)
+phi.K:Kernel
+{
+}
+phi.B:Bootloader
+{
+}
+
+---- says
+test.phi:4:7: error: class B is 16-bit code (Bootloader), but this program is a 32-bit kernel; use :Kernel for every class (PHI supplies the boot sector and loader)
+==== SystemsErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int a[0];
+}
+
+---- says
+test.phi:3:7: error: a size must be between 1 and 16384
+==== SystemsErrors (phios test.phi)
+phi.Test:Bootloader
+{
+bln b: 1 atleast 2 < 3;
+}
+
+---- says
+test.phi:3:20: error: comparisons can't be chained; use parentheses, like (a < b) is false, or 'and'
+==== SystemsErrors (phios test.phi)
+phi.Test:Bootloader
+{
+[isr H: int x: 0;]
+[end]
+}
+
+---- says
+test.phi:3:9: error: interrupt handlers can't take parameters
+==== SystemsErrors (phios test.phi)
+phi.Test:Bootloader
+{
+bln b: 1 below 2 above 3;
+}
+
+---- says
+test.phi:3:18: error: comparisons can't be chained; use parentheses, like (a < b) is false, or 'and'
+==== SystemsErrors (phios test.phi)
+phi.Test:Bootloader
+{
+bln b: 1 < 2 < 3;
+}
+
+---- says
+test.phi:3:14: error: comparisons can't be chained; use parentheses, like (a < b) is false, or 'and'
+==== SystemsErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int a: 1 2;
+log a:2;
+}
+
+---- says
+test.phi:4:7: error: index 2 is outside 'a', which has 2 elements
+==== SystemsErrors (phios test.phi)
+phi.Test:Bootloader
+{
+Mystery m;
+}
+
+---- says
+test.phi:3:1: error: unknown type 'Mystery'
+==== SystemsErrors (phios test.phi)
+phi.Test:Bootloader
+{
+ptr<str> p;
+}
+
+---- says
+test.phi:3:5: error: str can't be used here; use a u8 array (u8 name[16]) or ptr<u8>
+==== SystemsErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int n: 1;
+const int C: n;
+}
+
+---- says
+test.phi:4:14: error: the value of constant 'C' must be known when the program is built
+==== SystemsErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call H;
+[isr H]
+[end]
+}
+
+---- says
+test.phi:3:6: error: Test.H is an interrupt handler; install it with call OS.SetInterruptHandler: vector addr H;
+==== SystemsErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int above: 1;
+}
+
+---- says
+test.phi:3:5: error: 'above' is a keyword and can't be a variable name; try 'upper' or 'over'
+==== ShiftsBindTighterThanBitwiseAndBitwiseTighterThanComparisons (phios test.phi)
+phi.Test:Bootloader
+{
+bln b: 1 << 2 | 1 is 5;
+}
+
+---- says
+==== StructsArePackedInOrder (phios test.phi)
+struct.Point
+{
+ i16 x;
+ i16 y;
+}
+struct.Task
+{
+ u32 id;
+ Point pos;
+ u8 name[8];
+ ptr<Task> next;
+}
+phi.Test:Bootloader
+{
+Task t;
+}
+
+---- says
+==== ANumberStillSubtracts (phios test.phi)
+phi.Test:Bootloader
+{
+int n: 5;
+n is n -1;
+}
+
+---- says
+==== ConstantsWorkInSizesAndOtherConstants (phios test.phi)
+phi.Test:Bootloader
+{
+const int N: 4;
+const int M: N * 2;
+int buffer[M];
+}
+
+---- says
+==== SeveralValuesBuildAStr (phios test.phi)
+phi.Test:Bootloader
+{
+str s: [20];
+int n: 1;
+s is 'n ' n -1;
+s++ '!';
+}
+
+---- says
+==== ConstantsFoldWithTheRightSignedness (phios test.phi)
+phi.Test:Bootloader
+{
+int x: -16 >> 2;
+}
+
+---- says
+==== ConstantsFoldWithTheRightSignedness (phios test.phi)
+phi.Test:Bootloader
+{
+u32 x: 0xFFFFFFFF / 2;
+}
+
+---- says
+==== ConstantsFoldWithTheRightSignedness (phios test.phi)
+phi.Test:Bootloader
+{
+int x: (12 & 10) | 1;
+}
+
+---- says
+==== ConstantsFoldWithTheRightSignedness (phios test.phi)
+phi.Test:Bootloader
+{
+u32 x: 0x80000000 >> 31;
+}
+
+---- says
+==== ConstantsFoldWithTheRightSignedness (phios test.phi)
+phi.Test:Bootloader
+{
+int x: ~0;
+}
+
+---- says
+==== NestedPointerTypesParse (phios test.phi)
+phi.Test:Bootloader
+{
+ptr<ptr<u8>> table: 0;
+}
+
+---- says
+==== FieldsByNameResolveToAnOffset (phios test.phi)
+struct.P
+{
+ u8 a;
+ u16 b;
+}
+struct.Q
+{
+ u8 pad;
+ P inner;
+}
+phi.Test:Bootloader
+{
+Q q;
+q.inner.b is 3;
+}
+
+---- says
+==== PortsUseDx (phios test.phi)
+phi.Test:Bootloader
+{
+out 0x3F8 65;
+u8 s: in 0x3FD;
+}
+
+---- says
+==== InterruptHandlersSaveEverythingAndReturnWithIret (phios test.phi)
+phi.Test:Bootloader
+{
+call OS.SetInterruptHandler: 9 addr H;
+[isr H]
+ debug 'x';
+[end]
+}
+
+---- says
+==== FieldsOfIndexedStructsParseAsMembers (phios test.phi)
+struct.T
+{
+ int id;
+}
+phi.Test:Bootloader
+{
+T list[4];
+int i: 1;
+list:i.id is 5;
+}
+
+---- says
+==== IndexesAreCheckedOutsideUnsafe (phios test.phi)
+phi.Test:Bootloader
+{
+int a: 1 2 3;
+int i: 0;
+log a:i;
+unsafe
+ log a:i;
+;;
+}
+
+---- says
+==== APointerResultKeepsItsType (phios test.phi)
+phi.Test:Bootloader
+{
+str names: 'a' 'b';
+int x: 0;
+x is (Name);
+[Name]
+ ptr<u8> n: names:0;
+[end: n]
+}
+
+---- says
+==== PointersAreNeverBoundsChecked (phios test.phi)
+phi.Test:Bootloader
+{
+ptr<u8> p: 0xB8000;
+int i: 0;
+log p:i;
+}
+
+---- says
+==== StandardLibraryFilesCanBeUsed (phios test.phi)
+use drivers.vga_text;
+phi.B:Bootloader
+{
+ call Bootloader.JumpToSectorTwo;
+}
+phi.K:OS
+{
+ call Vga.Print: 'hi';
+}
+
+---- says
+==== LessLessIsAShiftNow (phios test.phi)
+phi.Test:Bootloader
+{
+int x: 1 << 3;
+}
+
+---- says
+==== AProgramThatFitsIsBuilt (phios big.phi)
+phi.Big:Program
+{
+	u8 block0[16384];
+	u8 block1[16384];
+	u8 block2[16384];
+	u8 block3[16384];
+	block0:0 is 1;
+	exit 0;
+}
+
+---- says
+==== EveryStructOfAProgramHasItWorkedOut (linux64 owned.phi)
+struct.Outer
+{
+	Inner inside;
+	new Line<Inner> lines[];
+}
+
+struct.Inner
+{
+	new str name;
+}
+
+struct.Line<Item>
+{
+	Item items[];
+}
+
+struct.Unused
+{
+	int x;
+}
+
+phi.Owned:Program
+{
+	new Outer outer;
+	outer.inside.name is 'in';
+	log outer.inside.name '\n';
+}
+
+---- says
+==== TextArrayErrors (phios test.phi)
+phi.B:Kernel
+{
+ str names[];
+ call F: names;
+ [F: str rows[];]
+  int other[2];
+  rows is other;
+ [end]
+}
+
+---- says
+test.phi:7:3: error: 'rows' holds a str and 'other' an int; they have to hold the same kind
+==== TextArrayErrors (phios test.phi)
+struct.A
+{
+ str lines[4];
+}
+phi.Test:Kernel
+{
+
+}
+
+---- says
+test.phi:3:2: error: a str array in a struct needs a size for each text: str lines[8]: [40];
+==== TextArrayErrors (phios test.phi)
+phi.B:Kernel
+{
+ str codes[2]: [3];
+ call F: codes;
+ [F: str rows[];]
+ [end]
+}
+
+---- says
+test.phi:4:10: error: 'codes' keeps each text in place, with a size, and parameter 'rows' of F takes texts that grow; declare it as str codes[2]; (or [atmost 2]) to pass it
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+int each: 1;
+}
+
+---- says
+test.phi:3:5: error: 'each' is a keyword and can't be a variable name; try 'item' or 'every'
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+f32 n: 1;
+}
+
+---- says
+test.phi:3:1: error: f32 needs 32-bit code (a Kernel or a Program)
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+int scores[];
+}
+
+---- says
+test.phi:3:5: error: an array without a size grows on the heap, which needs 32-bit code (a Kernel or a Program); give it a size
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+log 2.5;
+}
+
+---- says
+test.phi:3:5: error: numbers with a point need 32-bit code (a Kernel or a Program)
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+int n: 5;
+while each x in n
+ log x;
+;;
+}
+
+---- says
+test.phi:4:17: error: while each goes through an array, and this is an int
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+int n: 99999999999999999999;
+}
+
+---- says
+test.phi:3:8: error: number is not a valid 64-bit value
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+i64 n: 1;
+}
+
+---- says
+test.phi:3:1: error: i64 needs 32-bit code (a Kernel or a Program)
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+if Ok: 3
+ log 'y';
+;;
+[Ok: int n: 0;]
+[end: n > 1]
+}
+
+---- says
+test.phi:3:4: error: 'Ok' is a method; to use its result as a value, put the call in parentheses: (Ok: 3)
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+int a: 1 2;
+while each x a
+ log x;
+;;
+}
+
+---- says
+test.phi:4:14: error: expected 'in' and an array, like while each x in list
+test.phi:6:1: error: expected a statement but found ';;'
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+int enum: 1;
+}
+
+---- says
+test.phi:3:5: error: 'enum' is a keyword and can't be a variable name
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+int k: 1;
+when k
+ log 'x';
+;;
+}
+
+---- says
+test.phi:5:2: error: expected 'is' (a branch), 'else' or ';;' (the end of the when)
+test.phi:6:1: error: expected a statement but found ';;'
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+int n: Seven;
+[Seven]
+[end: 7]
+}
+
+---- says
+test.phi:3:8: error: 'Seven' is a method; to use its result as a value, put the call in parentheses: (Seven)
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+u8 text[8];
+log text;
+}
+
+---- says
+test.phi:4:5: error: can't print a u8 array; to print the text in it (up to a zero byte), write addr text
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+int when: 1;
+}
+
+---- says
+test.phi:3:5: error: 'when' is a keyword and can't be a variable name; try 'time' or 'moment'
+==== MistakesGetMessagesThatNameThem (phios test.phi)
+phi.Test:Bootloader
+{
+call M;
+[M]
+bln has: 1;
+if has
+ log 'y';
+;;
+[end]
+}
+
+---- says
+test.phi:5:5: error: 'has' is a keyword and can't be a variable name; try 'holds' or 'found'
+==== BootAndKernelBecomeSeparateUnits (phios test.phi)
+phi.B:Bootloader
+{
+ call Bootloader.JumpToSectorTwo;
+}
+phi.K:OS
+{
+ log 'k';
+}
+
+---- says
+==== MethodPointerErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call Show:x;
+int x: 1;
+[Show: int v: 0;]
+[end]
+}
+
+---- says
+test.phi:3:6: error: put a space after the ':' that starts the arguments: Show: ...
+==== MethodPointerErrors (phios test.phi)
+phi.Test:Bootloader
+{
+method<int: int> f;
+int x: (f: 1 2);
+}
+
+---- says
+test.phi:4:8: error: f is a method<int: int>, which takes 1 argument, but was given 2
+==== MethodPointerErrors (phios test.phi)
+phi.Test:Bootloader
+{
+method<int> f: 5;
+}
+
+---- says
+test.phi:3:16: error: 'f' needs a method<int>, like addr Name
+==== MethodPointerErrors (phios test.phi)
+phi.Test:Bootloader
+{
+method<int: int> f: addr Add;
+[Add: int a: 0; int b: 0;]
+[end: a + b]
+}
+
+---- says
+test.phi:3:21: error: 'f' needs a method<int: int>, but this is a method<int int: int>
+==== MethodPointerErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int n: 3;
+call n: 1;
+}
+
+---- says
+test.phi:4:6: error: 'n' is a int, not a method
+==== MethodPointerErrors (phios test.phi)
+phi.Test:Bootloader
+{
+method<int> f;
+int x: (f: 1);
+}
+
+---- says
+test.phi:4:9: error: f is a method<int>, which doesn't return a value, so it can't be used as one
+==== MethodPointerErrors (phios test.phi)
+phi.Test:Bootloader
+{
+method<: str> f;
+}
+
+---- says
+test.phi:3:10: error: a method called through a variable returns a str only in 32-bit code (a Kernel or a Program); return a number
+==== AnArgumentLeftOutInTheMiddleWarns (phios test.phi)
+phi.Test:Kernel
+{
+u32 shade: 7;
+int x: 1;
+int h: 2;
+call Edge: x h shade 4;
+[Edge: int x: 0; int y: 0; int h: 0; u32 color: 0; int z: 0;]
+[end]
+
+}
+
+---- says
+test.phi:6:16: warning: Edge has 5 parameters and this call gives 4, so 'shade' (a u32) goes to 'h' (an int), where it would fit 'color' (a u32); is an argument missing before it?
+==== AnArgumentLeftOutInTheMiddleWarns (phios test.phi)
+phi.Test:Kernel
+{
+u32 shade: 7;
+call Edge: 1 2;
+[Edge: int x: 0; int y: 0; int h: 0; u32 color: 0; int z: 0;]
+[end]
+
+}
+
+---- says
+==== AnArgumentLeftOutInTheMiddleWarns (phios test.phi)
+phi.Test:Kernel
+{
+u32 shade: 7;
+call Edge: 1 2 3 shade;
+[Edge: int x: 0; int y: 0; int h: 0; u32 color: 0; int z: 0;]
+[end]
+
+}
+
+---- says
+==== AnArgumentLeftOutInTheMiddleWarns (phios test.phi)
+phi.Test:Kernel
+{
+u32 shade: 7;
+call Edge: 1 2 3 shade 5;
+[Edge: int x: 0; int y: 0; int h: 0; u32 color: 0; int z: 0;]
+[end]
+
+}
+
+---- says
+==== AnArgumentLeftOutInTheMiddleWarns (phios test.phi)
+phi.Test:Kernel
+{
+u32 shade: 7;
+ptr<u8> text: 0;
+u32 from: 2;
+call Fetch: text + from shade 1;
+[Fetch: ptr<u8> url: 0; u32 n: 0; int kind: 0; int more: 0;]
+[end]
+
+[Edge: int x: 0; int y: 0; int h: 0; u32 color: 0; int z: 0;]
+[end]
+
+}
+
+---- says
+==== AnArgumentLeftOutInTheMiddleWarns (phios test.phi)
+phi.Test:Kernel
+{
+u32 shade: 7;
+call Scale: 0 3 3;
+[Scale: ptr<u8> image: 0; int w: 0; int h: 0; int how: 1;]
+[end]
+
+[Edge: int x: 0; int y: 0; int h: 0; u32 color: 0; int z: 0;]
+[end]
+
+}
+
+---- says
+==== PointersThatOutliveTheMethodAreFine (phios test.phi)
+phi.Test:Kernel
+{
+call W: 0;
+[W: ptr<u8> text: 0;]
+ ptr<u8> p: text + 1;
+[end: p]
+}
+
+---- says
+==== PointersThatOutliveTheMethodAreFine (phios test.phi)
+phi.Test:Kernel
+{
+str names: 'Ocean' 'Meadow';
+call W: 1;
+[W: int n: 0;]
+ ptr<u8> name: names:n;
+[end: name]
+}
+
+---- says
+==== PointersThatOutliveTheMethodAreFine (phios test.phi)
+phi.Test:Kernel
+{
+call W: 1;
+[W: int n: 0;]
+ str names: 'Ocean' 'Meadow';
+ str name: names:n;
+[end: name]
+}
+
+---- says
+==== TextParameterErrors (phios test.phi)
+phi.Test:Kernel
+{
+call Pass: 5;
+[Pass: str t;]
+ call Add: t;
+[end]
+[Add: str t;]
+ t++ '!';
+[end]
+}
+
+---- says
+test.phi:3:12: error: Pass writes 't', so it needs a str to write into (a str variable or field), not a number
+==== TextParameterErrors (phios test.phi)
+phi.Test:Kernel
+{
+ptr<u8> p: 'x';
+call Name: p;
+[Name: str target;]
+ target:0 is 'a';
+[end]
+}
+
+---- says
+test.phi:4:12: error: Name writes 'target', so it needs a str to write into (a str variable or field), not 'p', a ptr<u8>
+==== TextParameterErrors (phios test.phi)
+phi.Test:Kernel
+{
+str s: '';
+call Name: s;
+[Name: str target;]
+ ask target;
+[end]
+}
+
+---- says
+test.phi:6:6: error: ask into a str of this method's own, then copy it: str answer: [80]; ask answer; target is answer;
+==== TextParameterErrors (phios test.phi)
+phi.Test:Kernel
+{
+method<str> f: addr Name;
+[Name: str target;]
+[end]
+}
+
+---- says
+test.phi:3:16: error: 'f' needs a method<str>, but this is a method<str into>
+==== TextParameterErrors (phios test.phi)
+phi.Test:Kernel
+{
+call Name: 'x';
+[Name: str target;]
+ target is 'a';
+[end]
+}
+
+---- says
+test.phi:3:12: error: Name writes 'target', so it needs a str to write into (a str variable or field), not a string literal
+==== TextParameterErrors (phios test.phi)
+phi.Test:Kernel
+{
+str s: '';
+call Name: s;
+[Name: str target;]
+ log sizeof target;
+[end]
+}
+
+---- says
+test.phi:6:6: error: 'target' is the caller's str, so its room isn't known when the program is built; use target.max
+==== AStructThatHoldsItselfIsAnError (macos rows.phi)
+struct.A { B one; }
+struct.B { A two; }
+struct.C { ptr<A> p; A many[2]; }
+phi.T:Program { log 1; }
+---- says
+rows.phi:1:1: error: struct A contains itself; use a new A field (an object it owns) or a ptr<A> field instead
+==== AStructThatHoldsItselfIsAnError (macos rows.phi)
+struct.A { int many[]; A one; }
+phi.T:Program { log 1; }
+---- says
+rows.phi:1:1: error: struct A contains itself; use a new A field (an object it owns) or a ptr<A> field instead
+==== AStructThatHoldsItselfIsAnError (macos rows.phi)
+struct.A { int n; B grid[2][2]; }
+struct.B { A one; }
+phi.T:Program { log 1; }
+---- says
+rows.phi:1:1: error: struct A contains itself; use a new A field (an object it owns) or a ptr<A> field instead
+==== AStructThatHoldsItselfIsAnError (macos rows.phi)
+struct.A { int n; A grid[2][2]; }
+phi.T:Program { log 1; }
+---- says
+rows.phi:1:1: error: struct A contains itself; use a new A field (an object it owns) or a ptr<A> field instead
+==== AThreadWritingASharedVariableWarns (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+call Cores.Run: addr Work;
+[Work: int n: 0;]
+ where.x is n;
+[end]
+}
+
+---- says
+test.phi:15:2: warning: Cores.Run runs Work on another thread, which shares 'where' with the rest of the program: write it in a locked block, or with atomic
+==== AThreadWritingASharedVariableWarns (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+call Threads.Start: addr Work 0;
+[Work: int n: 0;]
+ locked guard
+  call Add: n;
+ ;;
+ call Add: 1;
+[end]
+[Add: int n: 0;]
+ total is total + n;
+[end]
+}
+
+---- says
+test.phi:13:6: warning: Threads.Start can fail (an answer below 0 says it did), and its answer is dropped here; guard it (if call Threads.Start ... throws err), or keep its answer and test it
+test.phi:21:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== AThreadWritingASharedVariableWarns (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+call Threads.Start: addr Work 0;
+method<int> f: addr Add;
+[Work: int n: 0;]
+ locked guard
+  call Add: n;
+ ;;
+[end]
+[Add: int n: 0;]
+ total is total + n;
+[end]
+}
+
+---- says
+test.phi:13:6: warning: Threads.Start can fail (an answer below 0 says it did), and its answer is dropped here; guard it (if call Threads.Start ... throws err), or keep its answer and test it
+test.phi:21:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== AThreadWritingASharedVariableWarns (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+call Threads.Start: addr Work 0;
+[Work: int n: 0;]
+ call Add: n;
+[end]
+[Add: int n: 0;]
+ total is total + n;
+[end]
+}
+
+---- says
+test.phi:13:6: warning: Threads.Start can fail (an answer below 0 says it did), and its answer is dropped here; guard it (if call Threads.Start ... throws err), or keep its answer and test it
+test.phi:18:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== AThreadWritingASharedVariableWarns (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+call Threads.Start: addr Work 0;
+[Work: int n: 0;]
+ total++;
+[end]
+}
+
+---- says
+test.phi:13:6: warning: Threads.Start can fail (an answer below 0 says it did), and its answer is dropped here; guard it (if call Threads.Start ... throws err), or keep its answer and test it
+test.phi:15:2: warning: Threads.Start runs Work on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== AThreadsGuardedOrOwnWritesDontWarn (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ atomic total++ n;
+ locked guard
+  total is total + 1;
+ ;;
+ sums:n is n;
+ int mine: n;
+ mine++;
+[end]
+}
+
+---- says
+==== AThreadsGuardedOrOwnWritesDontWarn (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ locked guard
+  call Add: n;
+ ;;
+[end]
+[Add: int n: 0;]
+ total is total + n;
+ call More;
+[end]
+[More]
+ total++;
+[end]
+}
+
+---- says
+==== AThreadsGuardedOrOwnWritesDontWarn (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+total++;
+call Work: 1;
+[Work: int n: 0;]
+ total++;
+[end]
+}
+
+---- says
+==== PointersIntoAMethodsOwnMemoryCantOutliveIt (phios test.phi)
+phi.Test:Kernel
+{
+call W;
+[W]
+ int x: 5;
+[end: addr x]
+}
+
+---- says
+test.phi:6:7: error: this points into 'x', which belongs to W and is let go when it ends, so it can't be handed back; declare 'x' in the class instead (outside the method), or return the text as a str
+==== PointersIntoAMethodsOwnMemoryCantOutliveIt (phios test.phi)
+phi.Test:Kernel
+{
+call W: 1;
+[W: int n: 0;]
+ str names: 'Ocean' 'Meadow';
+ ptr<u8> name: names:n;
+[end: name]
+}
+
+---- says
+test.phi:7:7: error: this points into 'names', which belongs to W and is let go when it ends, so it can't be handed back; declare 'names' in the class instead (outside the method), or return the text as a str
+==== PointersIntoAMethodsOwnMemoryCantOutliveIt (phios test.phi)
+phi.Test:Kernel
+{
+ptr<u8> kept: 0;
+call W;
+[W]
+ str s: 'hi';
+ kept is s;
+[end]
+}
+
+---- says
+test.phi:7:10: error: this points into 's', which belongs to W and is let go when it ends, so it can't be kept in a class variable; declare 's' in the class instead (outside the method), or return the text as a str
+==== PointersIntoAMethodsOwnMemoryCantOutliveIt (phios test.phi)
+phi.Test:Kernel
+{
+call W;
+[W]
+ str s: 'hi';
+ ptr<u8> p: s;
+ return p;
+[end: p]
+}
+
+---- says
+test.phi:7:9: error: this points into 's', which belongs to W and is let go when it ends, so it can't be handed back; declare 's' in the class instead (outside the method), or return the text as a str
+test.phi:8:7: error: this points into 's', which belongs to W and is let go when it ends, so it can't be handed back; declare 's' in the class instead (outside the method), or return the text as a str
+==== AStructWithTextThatGrowsIsManaged (phios test.phi)
+struct.Account
+{
+ new str bio;
+}
+phi.Test:Kernel
+{
+new Account a;
+log sizeof Account;
+}
+
+---- says
+test.phi:8:5: error: Account's bio is text that grows, so Account's bytes hold where it is, not the text, and can't be written or sent as they are; give it a size (str bio: [200];) for that
+==== AStructWithTextThatGrowsIsManaged (phios test.phi)
+struct.Account
+{
+ new str bio;
+}
+phi.Test:Kernel
+{
+new Account a;
+log sizeof a.bio;
+}
+
+---- says
+test.phi:8:5: error: this is text that grows (a new str field), so its room isn't known when the program is built; use .max
+==== AStructWithTextThatGrowsIsManaged (phios test.phi)
+struct.Account
+{
+ new str bio;
+}
+phi.Test:Kernel
+{
+Account a;
+}
+
+---- says
+test.phi:7:1: error: Account owns objects (new fields, or arrays without a size), so PHI has to manage it: declare it with new, like new Account a;
+==== AStructWithTextThatGrowsIsManaged (phios test.phi)
+struct.Account
+{
+ new str bio;
+}
+phi.Test:Kernel
+{
+Account list[4];
+}
+
+---- says
+test.phi:7:1: error: Account owns objects (new fields, or arrays without a size), so PHI has to manage it: declare it with new, like new Account list[...];
+==== AStrResultCanBePassedAsAPointer (phios test.phi)
+phi.Test:Bootloader
+{
+call Show: (Pick);
+str kept: [8];
+kept is (Pick);
+[Show: ptr<u8> text: 0;]
+ log text;
+[end]
+[Pick]
+[end: 'second']
+}
+
+---- says
+==== SizeofErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int s: sizeof str;
+}
+
+---- says
+test.phi:3:8: error: the size of a str depends on its declaration; use sizeof on a str variable
+==== SizeofErrors (phios test.phi)
+phi.Test:Bootloader
+{
+str days: 'Mon' 'Tue';
+int s: sizeof days;
+}
+
+---- says
+test.phi:4:8: error: the size of a str depends on its declaration; use sizeof on a str variable
+==== SizeofErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int s: sizeof Missing;
+}
+
+---- says
+test.phi:3:15: error: unknown name 'Missing'
+==== SizeofErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int sizeof: 1;
+}
+
+---- says
+test.phi:3:5: error: 'sizeof' is a keyword and can't be a variable name; try 'size'
+==== FrameErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call OS.SetInterruptHandler: 9 addr Handler;
+[Handler: int x: 0;]
+[end]
+}
+
+---- says
+test.phi:3:32: error: Handler takes parameters, so OS.SetInterruptHandler can't call it
+==== FrameErrors (phios test.phi)
+phi.Test:Bootloader
+{
+[Echo: str t: [8];]
+[end: t]
+[Name: int n: 0;]
+[end: (Echo: (Name: n))]
+}
+
+---- says
+test.phi:6:7: error: Name returns a str and uses its own result in [end: ...]; store that result in a variable first
+==== FrameErrors (phios test.phi)
+phi.Test:Bootloader
+{
+[Pad: int width: 0; int fill: width;]
+[end]
+}
+
+---- says
+test.phi:3:31: error: a parameter's default can't use the method's own variables or parameters ('width')
+==== CompoundAssignmentsBecomePlainOnes (phios test.phi)
+phi.Test:Bootloader
+{
+int a: 1;
+a++ 4;
+}
+
+---- says
+==== AStrFieldWithoutASizeSaysBothWays (phios test.phi)
+struct.A
+{
+ str bio;
+}
+phi.Test:Kernel
+{
+
+}
+
+---- says
+test.phi:3:2: error: a str field needs a size: str bio: [24]; holds up to 24 characters in the struct, or new str bio; is text that grows (and makes the struct one PHI manages, declared with new)
+==== NegativeValuesInLists (phios test.phi)
+phi.Test:Bootloader
+{
+int a: (3 -1) 4;
+}
+
+---- says
+==== NegativeValuesInLists (phios test.phi)
+phi.Test:Bootloader
+{
+int a: 3 - 1 -2;
+}
+
+---- says
+==== NegativeValuesInLists (phios test.phi)
+phi.Test:Bootloader
+{
+int a: 3-1 3 -1;
+}
+
+---- says
+==== NegativeValuesInLists (phios test.phi)
+phi.Test:Bootloader
+{
+int a: 3 -1 -2;
+}
+
+---- says
+==== EarlyExitAndCallErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call M: 1;
+[M: int c: 0;]
+if c is 1 return;
+else
+ log 'x';
+;;
+[end]
+}
+
+---- says
+test.phi:6:1: error: an if on one line can't have an else; write the if as a block, ending in ;;
+test.phi:8:1: error: expected a statement but found ';;'
+==== EarlyExitAndCallErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call Show;
+[Show]
+ return 1;
+[end]
+}
+
+---- says
+test.phi:5:9: error: Show doesn't return a value (it ends with [end]), so return can't take one
+==== EarlyExitAndCallErrors (phios test.phi)
+phi.Test:Bootloader
+{
+[Get]
+ return;
+[end: 1]
+}
+
+---- says
+test.phi:4:2: error: Get returns a value (it ends with [end: value]), so return needs one: return value;
+==== EarlyExitAndCallErrors (phios test.phi)
+phi.Test:Bootloader
+{
+break;
+}
+
+---- says
+test.phi:3:1: error: break can only be used inside a while loop
+==== EarlyExitAndCallErrors (phios test.phi)
+phi.Test:Bootloader
+{
+return;
+}
+
+---- says
+test.phi:3:1: error: return can only be used inside a method
+==== EarlyExitAndCallErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int x: (Missing: 1);
+}
+
+---- says
+test.phi:3:9: error: unknown method 'Missing'
+==== EarlyExitAndCallErrors (phios test.phi)
+phi.Test:Bootloader
+{
+continue;
+}
+
+---- says
+test.phi:3:1: error: continue can only be used inside a while loop
+==== EarlyExitAndCallErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int x: (Twice: 1 2);
+[Twice: int n: 0;]
+[end: n * 2]
+}
+
+---- says
+test.phi:3:18: error: Test.Twice takes 1 argument but was given 2
+==== EarlyExitAndCallErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int x: (Show);
+[Show]
+[end]
+}
+
+---- says
+test.phi:3:9: error: Test.Show doesn't return a value (it ends with [end]), so it can't be used as one
+==== EarlyExitAndCallErrors (phios test.phi)
+phi.Test:Bootloader
+{
+[Get]
+ return 'xy';
+[end: 1]
+}
+
+---- says
+test.phi:4:9: error: Get returns a number (from its [end: value]), but this is a str
+==== EarlyExitAndCallErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int list: 1 2;
+int x: (list: 1);
+}
+
+---- says
+test.phi:4:9: error: 'list' isn't a method; for an element, leave out the space after ':' (list:i)
+==== ClearlyWrittenCodeDoesNotWarn (phios test.phi)
+phi.Test:Bootloader
+{
+int x: 5;
+call Show: 5 -1;
+call Show: x - 1 (-1);
+[Show: int a: 0; int b: 0;]
+[end]
+}
+
+---- says
+==== ClearlyWrittenCodeDoesNotWarn (phios test.phi)
+phi.Test:Bootloader
+{
+int h: 64;
+bln b: 0;
+b is (h is 64);
+b = h is 64;
+}
+
+---- says
+==== ANameFromAnotherClassInTheSameFileDoesNotWarn (phios test.phi)
+phi.State:Library
+{
+ int dirty: 0;
+}
+phi.Main:Kernel
+{
+ dirty is 1;
+}
+
+---- says
+==== SemanticErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call Missing;
+}
+
+---- says
+test.phi:3:6: error: unknown method 'Missing'
+==== SemanticErrors (phios test.phi)
+phi.Test:Bootloader
+{
+[OS.Unknown]
+[end]
+}
+
+---- says
+test.phi:3:1: error: 'OS.Unknown' isn't an event PHI knows; method names can't contain '.' unless they are one of: OS.TimerEvent, OS.KeyboardEvent
+==== SemanticErrors (phios test.phi)
+phi.Test:Bootloader
+{
+str s: 'a';
+s-- 1;
+}
+
+---- says
+test.phi:4:1: error: -- only works on numbers, and 's' is a str
+==== SemanticErrors (phios test.phi)
+phi.Test:Bootloader
+{
+str home: 'HOME';
+str docs: home '/DOCS';
+}
+
+---- says
+test.phi:4:5: error: several values make 'docs' a str array of 2; for one text built from them, put them in parentheses: str docs: (home '/DOCS'); for an array, put each value that isn't a literal in its own: (home)
+==== SemanticErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int x: 1;
+int x: 2;
+}
+
+---- says
+test.phi:4:5: error: 'x' is already declared in class Test; a name can be declared again only in a separate block (another branch or loop)
+==== SemanticErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call OS.DrawPixel: 1;
+}
+
+---- says
+test.phi:3:1: error: OS.DrawPixel takes 3 arguments (x y color) but was given 1
+==== SemanticErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int log: 1;
+}
+
+---- says
+test.phi:3:5: error: 'log' is a keyword and can't be a variable name; try 'entry' or 'history'
+==== SemanticErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int x: 'abc';
+}
+
+---- says
+test.phi:3:8: error: 'x' needs a number, but this is a str
+==== SemanticErrors (phios test.phi)
+phi.Test:Bootloader
+{
+str a: 'x';
+a ^^ 2;
+}
+
+---- says
+test.phi:4:1: error: ^^ only works on numbers, and 'a' is a str
+==== SemanticErrors (phios test.phi)
+phi.Test:Bootloader
+{
+log nope;
+}
+
+---- says
+test.phi:3:5: error: unknown name 'nope'
+==== ParenthesizedVariablesStayVariables (phios test.phi)
+phi.Test:Bootloader
+{
+const int SIZE: 4;
+int list: 1 2 3 4;
+int a: (SIZE);
+int b: (list:1) + list:(SIZE - 1);
+}
+
+---- says
+==== AShiftByMoreThanItsWidthIsAnError (phios test.phi)
+phi.Test:Kernel
+{
+u64 a: 1 << 42;
+}
+
+---- says
+test.phi:3:13: error: a shift by 42 of an int, 32 bits: a count must be 0 to 31; to shift in 64 bits, make the value one first: (1 as u64) << 42
+==== AShiftByMoreThanItsWidthIsAnError (phios test.phi)
+phi.Test:Kernel
+{
+int n: 1;
+int a: n >> 32;
+}
+
+---- says
+test.phi:4:13: error: a shift by 32 of an int, 32 bits: a count must be 0 to 31; to shift in 64 bits, make the value one first: (n as u64) << 32
+==== AShiftByMoreThanItsWidthIsAnError (phios test.phi)
+phi.Test:Kernel
+{
+int n: 1;
+int a: n << -1;
+}
+
+---- says
+test.phi:4:13: error: a shift by -1 of an int, 32 bits: a count must be 0 to 31; to shift in 64 bits, make the value one first: (n as u64) << -1
+==== AShiftByMoreThanItsWidthIsAnError (phios test.phi)
+phi.Test:Kernel
+{
+u64 one: 1;
+u64 a: one << 64;
+}
+
+---- says
+test.phi:4:15: error: a shift by 64 of a u64, 64 bits: a count must be 0 to 63
+==== TheLeastIntDividedByMinusOneIsLeftForWhenItRuns (linux64 least.phi)
+phi.T:Program
+{
+	int x: (0 - 2147483647 - 1) / (0 - 1);
+	log x;
+}
+
+---- says
+==== TheLeastIntDividedByMinusOneIsLeftForWhenItRuns (linux64 least.phi)
+phi.T:Program
+{
+	int x: (0 - 2147483647 - 1) % (0 - 1);
+	log x;
+}
+
+---- says
+==== TextFieldErrors (phios test.phi)
+struct.A
+{
+ u64 big[16000000];
+}
+struct.B
+{
+ A all[16];
+}
+phi.Test:Kernel
+{
+
+}
+
+---- says
+test.phi:7:8: error: 16 of an A is 2048000000 bytes, and an array holds at most 1073741824 (1 GB)
+==== TextFieldErrors (phios test.phi)
+struct.A
+{
+ u8 big[20000000];
+}
+phi.Test:Kernel
+{
+
+}
+
+---- says
+test.phi:3:9: error: an array or str written in place holds at most 16777216; put a bigger one on the heap, like ptr<u8> buffer: new u8[20000000];
+==== TextFieldErrors (phios test.phi)
+struct.A
+{
+ int n: [4];
+}
+phi.Test:Kernel
+{
+
+}
+
+---- says
+test.phi:3:10: error: only text takes a size after ':'; for an array write n[...]
+==== TextFieldErrors (phios test.phi)
+struct.A
+{
+ str name;
+}
+phi.Test:Kernel
+{
+
+}
+
+---- says
+test.phi:3:2: error: a str field needs a size: str name: [24]; holds up to 24 characters in the struct, or new str name; is text that grows (and makes the struct one PHI manages, declared with new)
+==== MethodsCanCallThemselves (phios test.phi)
+phi.Test:Bootloader
+{
+[Count: int n: 0;]
+ if n > 0
+  call Count: n - 1;
+ ;;
+[end]
+}
+
+---- says
+==== MethodsCanCallThemselves (phios test.phi)
+phi.Test:Bootloader
+{
+[Ping: int n: 0;]
+ if n > 0
+  call Pong: n - 1;
+ ;;
+[end]
+[Pong: int n: 0;]
+ call Ping: n;
+[end]
+}
+
+---- says
+==== MethodsCanCallThemselves (phios test.phi)
+phi.Test:Bootloader
+{
+[Factorial: int n: 0;]
+ if n < 2
+  return 1;
+ ;;
+[end: n * (Factorial: n - 1)]
+}
+
+---- says
+==== BlockScopeErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call M: 1;
+[M: int c: 0;]
+while int q: 0; q < 3; q++;
+ while int q: 0; q < 2; q++;
+  c is q;
+ ;;
+;;
+[end]
+}
+
+---- says
+test.phi:6:12: error: 'q' is already declared in method Test.M; a name can be declared again only in a separate block (another branch or loop)
+==== BlockScopeErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call M: 1;
+[M: int c: 0;]
+while int q: 0; q < 2; q++;
+ c++;
+;;
+while int q: 0; q < 3; q++;
+ while int q: 0; q < 2; q++;
+  c is q;
+ ;;
+;;
+[end]
+}
+
+---- says
+test.phi:9:12: error: 'q' is already declared in method Test.M; a name can be declared again only in a separate block (another branch or loop)
+==== BlockScopeErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call M: 1;
+[M: int c: 0;]
+int t: 0;
+if c < 2
+ int t: 1;
+;;
+[end]
+}
+
+---- says
+test.phi:7:6: error: 't' is already declared in method Test.M; a name can be declared again only in a separate block (another branch or loop)
+==== BlockScopeErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call M: 1;
+[M: int c: 0;]
+while int q: 0; q < 2; q++;
+ c++;
+;;
+while int q: 0; q < 3; q++;
+ if c < 2
+  int q: 5;
+  c is q;
+ ;;
+;;
+[end]
+}
+
+---- says
+test.phi:10:7: error: 'q' is already declared in method Test.M; a name can be declared again only in a separate block (another branch or loop)
+==== BlockScopeErrors (phios test.phi)
+phi.Test:Bootloader
+{
+call M: 1;
+[M: int c: 0;]
+if c < 2
+ int t: 1;
+;;
+else
+ int t: 2;
+;;
+log t;
+[end]
+}
+
+---- says
+test.phi:11:5: error: 't' is declared only inside blocks (if, else, while) that have ended here; declare it before them to use it here
+==== ACharacterIsntAnAddress (phios test.phi)
+phi.Test:Bootloader
+{
+str s: 'text';
+call Takes: s:0;
+[Takes: ptr<u8> p: 0;]
+[end]
+}
+
+---- says
+test.phi:4:13: error: parameter 'p' of Takes is a ptr<u8>, an address, and this is a chr, a character; write `as ptr<u8>` if that's meant
+==== ACharacterIsntAnAddress (phios test.phi)
+phi.Test:Bootloader
+{
+chr c: 'x';
+ptr<u8> kept: c;
+}
+
+---- says
+test.phi:4:15: error: 'kept' is a ptr<u8>, an address, and this is a chr, a character; write `as ptr<u8>` if that's meant
+==== ACharacterIsntAnAddress (phios test.phi)
+phi.Test:Bootloader
+{
+ptr<u8> kept: (Name);
+[Name]
+[end: 'x']
+}
+
+---- says
+test.phi:3:16: error: 'kept' is a ptr<u8>, an address, and this is a chr, a character; write `as ptr<u8>` if that's meant
+==== CastErrors (phios test.phi)
+phi.Test:Bootloader
+{
+str s: 'x';
+int n: s as int;
+}
+
+---- says
+test.phi:4:8: error: a str can't be used as a int; only numbers, pointers and methods can
+==== CastErrors (phios test.phi)
+phi.Test:Bootloader
+{
+int n: 5 as str;
+}
+
+---- says
+test.phi:3:13: error: str can't be used here; use a u8 array (u8 name[16]) or ptr<u8>
+==== StorageIsWorkedOutFromTheDeclaration (phios test.phi)
+phi.Test:Bootloader
+{
+str name: 'abc';
+str buffer: [40];
+str fromNumber: 256;
+int list: 1 2 3;
+str days: 'Mon' 'Tuesday';
+var inferred: 'text';
+}
+
+---- says
+==== ErrorsHaveLineAndColumn (phios test.phi)
+phi.Test:Bootloader
+{
+log 'ok';
+  log nope;
+}
+
+---- says
+test.phi:4:7: error: unknown name 'nope'
+==== ATextParameterNeeds32BitCode (phios test.phi)
+phi.Test:Bootloader
+{
+str s: [4];
+call Name: s;
+[Name: str target;]
+[end]
+}
+
+---- says
+test.phi:5:12: error: a str parameter that's the caller's own text needs 32-bit code (a Kernel or a Program); give it a default to get a copy (str target: '';)
+test.phi:5:12: error: str parameter 'target' (the caller's str can grow) needs a heap, which only 32-bit kernels (phi.Name:Kernel) and user programs have
+test.phi:5:12: error: str parameter 'target' (the caller's str can grow) needs a heap, which only 32-bit kernels (phi.Name:Kernel) and user programs have
+==== AShiftWidenedAfterItsDoneWarns (phios test.phi)
+phi.Test:Kernel
+{
+int n: 3;
+i64 a: n << 31;
+}
+
+---- says
+test.phi:4:8: warning: this shift is done in 32 bits and its answer then made an i64, so what goes past bit 31 is lost; to shift in 64 bits, make the value 64 bits first: (n as i64) << 31
+==== AShiftWidenedAfterItsDoneWarns (phios test.phi)
+phi.Test:Kernel
+{
+int n: 42;
+u64 a: 1 << n;
+}
+
+---- says
+test.phi:4:8: warning: this shift is done in 32 bits and its answer then made a u64, so what goes past bit 31 is lost; to shift in 64 bits, make the value 64 bits first: (1 as u64) << n
+==== TextArraysNeed32BitCodeToGrow (phios test.phi)
+phi.Test:Bootloader
+{
+str rows: [4];
+call F: rows;
+[F: str rows[];]
+[end]
+}
+
+---- says
+test.phi:5:9: error: a str array parameter needs 32-bit code (a Kernel or a Program)
+==== TextArraysNeed32BitCodeToGrow (phios test.phi)
+phi.Test:Bootloader
+{
+str names[4];
+}
+
+---- says
+test.phi:3:5: error: texts that grow need 32-bit code (a Kernel or a Program); give each a size: str names[4]: [20];
+==== VariablesAreNotSharedBetweenBootAndKernel (phios test.phi)
+phi.B:Bootloader
+{
+ int x: 1;
+ call Bootloader.JumpToSectorTwo;
+}
+phi.K:OS
+{
+ log x;
+}
+
+---- says
+test.phi:8:6: error: 'x' is declared in the Bootloader class; the boot sector and the OS classes are built separately and can't share variables
+==== AKeywordAsANameIsReportedOnce (phios test.phi)
+phi.Test:Bootloader
+{
+u8 free[4];
+free:0 is 1;
+free:1 is free:0;
+}
+
+---- says
+test.phi:3:4: error: 'free' is a keyword and can't be a variable name; try 'spare' or 'unused'
+==== AKeywordAsANameIsReportedOnce (phios test.phi)
+phi.Test:Bootloader
+{
+call M;
+[M]
+bln has: 1;
+if has
+ log 'y';
+;;
+else
+ log 'n';
+;;
+[end]
+}
+
+---- says
+test.phi:5:5: error: 'has' is a keyword and can't be a variable name; try 'holds' or 'found'
+==== AKeywordAsANameIsReportedOnce (phios test.phi)
+phi.Test:Bootloader
+{
+call M: 1;
+[M: int out: 0;]
+out++;
+[end]
+}
+
+---- says
+test.phi:4:9: error: 'out' is a keyword and can't be a variable name; try 'output'
+==== AKeywordAsANameIsReportedOnce (phios test.phi)
+phi.Test:Bootloader
+{
+int out: 12;
+out++ 4;
+out is out * 2;
+out--;
+log out;
+}
+
+---- says
+test.phi:3:5: error: 'out' is a keyword and can't be a variable name; try 'output'
+==== StructMethodsInABootSectorStayInIt (phios test.phi)
+struct.Counter
+{
+ int count;
+ [Add: int n: 1;]
+  count++ n;
+ [end: count]
+}
+phi.Test:Bootloader
+{
+Counter c;
+int n: (c.Add: 2);
+}
+
+---- says
+==== AProgramsThreadWritingASharedVariableWarns (phios test.phi)
+use user.threads;
+phi.Test:Program
+{
+ int total: 0;
+ int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ total++;
+[end]
+}
+
+---- says
+test.phi:7:2: warning: Threads.Start runs Work on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== StructMethodErrors (phios test.phi)
+struct.Counter
+{
+ int count;
+ [Add: int n: 1;]
+  count++ n;
+ [end: count]
+}
+phi.Test:Bootloader
+{
+Counter c;
+call c.Add: 1 2;
+}
+
+---- says
+test.phi:11:15: error: Counter.Add takes 1 argument but was given 2
+==== StructMethodErrors (phios test.phi)
+struct.Counter
+{
+ int count;
+ [Add: int n: 1;]
+  count++ n;
+ [end: count]
+}
+phi.Test:Bootloader
+{
+Counter c;
+call c.Missing;
+}
+
+---- says
+test.phi:11:6: error: unknown method 'c.Missing'
+==== StructMethodErrors (phios test.phi)
+struct.Counter
+{
+ int count;
+ [Add: int n: 1;]
+  count++ n;
+ [end: count]
+}
+phi.Test:Bootloader
+{
+int x: (Counter.Add: 1);
+}
+
+---- says
+test.phi:10:9: error: Add is a method of struct Counter; call it on one, like value.Add
+==== SyntaxErrors (phios test.phi)
+phi.Test:Bootloader
+{
+log 'a'
+log 'b'
+}
+
+---- says
+test.phi:3:8: error: expected ';' but found 'log'
+test.phi:4:8: error: expected ';' but found '}'
+==== SyntaxErrors (phios test.phi)
+phi.Test:Bootloader
+{
+str s: [9];
+s is 'a'
+s is 'b';
+}
+
+---- says
+test.phi:4:9: error: expected ';' but found 's'
+==== SyntaxErrors (phios test.phi)
+phi.Test:Bootloader
+{
+else
+;;
+}
+
+---- says
+test.phi:3:1: error: 'else' must directly follow the ';;' that closes an if
+test.phi:4:1: error: expected a statement but found ';;'
+==== SyntaxErrors (phios test.phi)
+phi.Test:Bootloader
+{
+[M]
+ log 'a';
+}
+
+---- says
+test.phi:3:1: error: method M is missing its [end]
+==== SyntaxErrors (phios test.phi)
+phi.Test:Bootloader
+{
+if 1
+ log 'a';
+}
+
+---- says
+test.phi:5:1: error: expected ';;' to close the if
+==== EasilyMisreadCodeWarns (phios test.phi)
+phi.Test:Bootloader
+{
+int h: 64;
+bln b: 0;
+b is h is 64;
+}
+
+---- says
+test.phi:5:3: warning: this stores whether h is 64 in 'b'; write (h is 64) to make that clear
+==== EasilyMisreadCodeWarns (phios test.phi)
+phi.Test:Bootloader
+{
+str info: [24];
+call Fill: info info.len;
+[Fill: ptr<u8> to: 0; int size: 0;]
+[end]
+}
+
+---- says
+test.phi:4:17: warning: 'info.len' is how much text is in info now, not how much it can hold; for the size of its buffer write sizeof info (or info.max for the most characters it fits)
+==== EasilyMisreadCodeWarns (phios test.phi)
+phi.Test:Bootloader
+{
+int x: 5;
+call Show: x -1;
+[Show: int a: 0; int b: 0;]
+[end]
+}
+
+---- says
+test.phi:4:14: warning: 'x -1' is two arguments, x and -1; to subtract, write x - 1, or write (-1) if two are meant
+==== AnAssignmentInAOneLineIfIsReportedAtTheIf (phios test.phi)
+phi.Test:Bootloader
+{
+call M: 1;
+[M: int k: 0;]
+int tool: 0;
+if k is 1 tool is 2;
+if k is 2
+ log 'y';
+;;
+[end]
+}
+
+---- says
+test.phi:6:11: error: an if on one line can only return, break, continue, call or exit; for anything else, put it on the next line and close the if with ;;
+==== TextAMethodOnlyReadsCanBeAnything (phios test.phi)
+phi.Test:Kernel
+{
+call Show: 'x';
+call Show: 5;
+ptr<u8> p: 'y';
+call Show: p;
+[Show: str text;]
+ log text;
+[end]
+}
+
+---- says
+==== HandlersCantTakeParameters (phios test.phi)
+phi.K:Kernel
+{
+call OS.SetIrqHandler: 1 addr Key;
+[Key: int code: 0;]
+[end]
+}
+
+---- says
+test.phi:3:26: error: Key takes parameters, so OS.SetIrqHandler can't call it
+==== AStrArrayIsntTextWhereAPtrU8Goes (phios test.phi)
+phi.Test:Bootloader
+{
+str days: 'Mon' 'Tue';
+call Show: days;
+[Show: ptr<u8> text: 0;]
+[end]
+}
+
+---- says
+test.phi:4:12: error: parameter 'text' of Show is text (a ptr<u8>), but 'days' is a str array (several values make an array); pass one element (days:0), or to join values into one str, build it: s is a b;
+==== AStrArrayIsntTextWhereAPtrU8Goes (phios test.phi)
+phi.Test:Bootloader
+{
+str days: 'Mon' 'Tue';
+call Show: days:0;
+[Show: ptr<u8> text: 0;]
+[end]
+}
+
+---- says
+==== AStrArrayIsPassedAsItsTableOfPointers (phios test.phi)
+phi.Test:Bootloader
+{
+str rows: 'ab' 'c';
+call Lines: rows;
+[Lines: ptr<ptr<u8>> lines: 0;]
+log lines:0;
+[end]
+}
+
+---- says
+==== OnlyUsedLibraryRoutinesAreIncluded (phios test.phi)
+phi.Test:Bootloader
+{
+log 'hi';
+}
+
+---- says
+==== UnhandledEventsGetANoOp (phios test.phi)
+phi.Test:Bootloader
+{
+call OS.SetupInteruptTimer;
+}
+
+---- says
+==== ClassConstantsAreStaticButMethodLocalsAreSetEachCall (phios test.phi)
+phi.Test:Bootloader
+{
+int a: 5;
+call M;
+[M]
+ int b: 6;
+[end]
+}
+
+---- says
+==== AStrResultCantBeKeptByAPointer (phios test.phi)
+phi.Test:Bootloader
+{
+ptr<u8> kept: '';
+kept is (Pick: 1);
+[Pick: int n: 0;]
+ if n > 1 return 'first';
+[end: 'second']
+}
+
+---- says
+test.phi:4:9: error: Pick returns a str, which only lasts until the end of this statement, so 'kept' can't keep a pointer to it; store it in a str, or have Pick return a ptr<u8>
+==== AStrResultCantBeKeptByAPointer (phios test.phi)
+phi.Test:Bootloader
+{
+ptr<u8> kept: '';
+kept is (Name);
+[Name]
+[end: 'xy']
+[Pick: int n: 0;]
+ if n > 1 return 'first';
+[end: 'second']
+}
+
+---- says
+test.phi:4:10: error: Name returns a str, which only lasts until the end of this statement, so 'kept' can't keep a pointer to it; store it in a str, or have Name return a ptr<u8>
+==== AStrResultCantBeKeptByAPointer (phios test.phi)
+phi.Test:Bootloader
+{
+ptr<u8> kept: (Pick: 1);
+[Pick: int n: 0;]
+ if n > 1 return 'first';
+[end: 'second']
+}
+
+---- says
+test.phi:3:15: error: Pick returns a str, which only lasts until the end of this statement, so 'kept' can't keep a pointer to it; store it in a str, or have Pick return a ptr<u8>
+==== ANameCanBeDeclaredAgainInASeparateBlock (phios test.phi)
+phi.Test:Bootloader
+{
+call M: 1;
+[M: int c: 0;]
+if c < 2
+    while int i: 0; i < 3; i++;
+    ;;
+;;
+else
+    str i: 'x';
+    log i;
+;;
+int i: 7;
+[end]
+}
+
+---- says
+==== ACharacterCanBeAnAddressIfItSaysSo (phios test.phi)
+phi.Test:Bootloader
+{
+chr c: 'x';
+ptr<u8> kept: c as ptr<u8>;
+}
+
+---- says
+==== AnErrorAfterAnotherFilesStructIsSaidInTheFieldsFile (macos one.phi)
+use two;
+phi.T:Program { log 1; }
+struct.Plain { int a; }
+
+---- two.phi
+use one;
+struct.Outer
+{
+	Plain many[0];
+}
+
+---- says
+two.phi:4:13: error: a size must be between 1 and 16777216
+==== ParsesTheMainStatementForms (phios test.phi)
+phi.Test:Bootloader
+{
+int a: 1;
+a is 2;
+a++;
+a++ 3;
+a-- a;
+if a > 1 and not (a is 5)
+    log 'x' a;
+;;
+elif a < 0
+    log 'y';
+;;
+else
+    log 'z';
+;;
+while int i: 0; i < 3; i++;
+    debug i;
+;;
+call a is Twice: a;
+[Twice: int n: 0;]
+[end: n * 2]
+}
+
+---- says
+==== AShiftThatFitsDoesNotWarn (phios test.phi)
+phi.Test:Kernel
+{
+u64 a: 1 << 4;
+int n: 3;
+u64 b: (1 as u64) << n;
+u64 c: (n << 2) as u64;
+int d: 1 << 31;
+}
+
+---- says
+==== ArraysBecomePointersOnlyWhereAPointerIsExpected (phios test.phi)
+phi.Test:Bootloader
+{
+u8 buf[4];
+int n: 0;
+call n is Count: buf;
+[Count: int p: 0;]
+[end: p]
+}
+
+---- says
+test.phi:5:18: error: parameter 'p' of Count needs a number, but this is a u8 array
+==== AFailingAnswerDroppedWarnsAndOneKeptTestedOrGuardedDoesNot (phios test.phi)
+phi.Main:Kernel
+{
+call Save: 1;
+[Save: int n: 0;]
+[end: n is 1 throws false]
+[Draw: int n: 0;]
+[end: n * 8]
+}
+
+---- says
+test.phi:3:6: warning: Main.Save can fail (an answer of false says it did), and its answer is dropped here; guard it (if call Save ... throws err), or keep its answer and test it
+==== AFailingAnswerDroppedWarnsAndOneKeptTestedOrGuardedDoesNot (phios test.phi)
+phi.Main:Kernel
+{
+bln kept: (Save: 1);
+if (Save: 2)
+log 'saved';
+;;
+if call Save: 3 throws err
+log err;
+;;
+call Draw: 4;
+[Save: int n: 0;]
+[end: n is 1 throws false]
+[Draw: int n: 0;]
+[end: n * 8]
+}
+
+---- says
+==== HandledEventsUseTheProgramsMethod (phios test.phi)
+phi.Test:Bootloader
+{
+call OS.SetupInteruptTimer;
+[OS.TimerEvent]
+ log 't';
+[end]
+}
+
+---- says
+==== PointersOfDifferentKindsWarnUnlessCast (phios test.phi)
+struct.A
+{
+ int x;
+}
+struct.B
+{
+ int y;
+}
+phi.Test:Bootloader
+{
+A a;
+ptr<A> pa: addr a;
+ptr<B> pb: pa;
+}
+
+---- says
+test.phi:13:12: warning: 'pb' is a ptr<B>, but this is a ptr<A>; write `as ptr<B>` if that's meant
+==== PointersOfDifferentKindsWarnUnlessCast (phios test.phi)
+struct.A
+{
+ int x;
+}
+struct.B
+{
+ int y;
+}
+phi.Test:Bootloader
+{
+A a;
+ptr<A> pa: addr a;
+ptr<B> pb: pa as ptr<B>;
+ptr<u8> bytes: pa;
+ptr<B> pc: bytes;
+}
+
+---- says
+==== AListBoxTakesAStrArrayFilledAsItGoes (phios test.phi)
+use gui.widgets;
+phi.Test:Kernel
+{
+ListBox list;
+str names[atmost 8];
+names++ 'a' 'b';
+call list.SetList: names;
+}
+
+---- says
+==== ARegisterAMethodKeepsAVariableInIsTheCallersFirst (phios test.phi)
+use user.math;
+
+struct.Filter
+{
+	int strength;
+
+	[Clip: int v: 0;]
+	[end: (Math.Clamp: v (-128) 127)]
+
+	[Smooth: ptr<u8> q: 0; int step: 0;]
+		int p1: q:(-2 * step);
+		int p0: q:(0 - step);
+		int q0: q:0;
+		int q1: q:step;
+		int a: 3 * (q0 - p0) + (Clip: p1 - q1);
+		int a1: (Clip: (a + 4) >> 3);
+		q:(0 - step) is ((Clip: p0 + a1) & 255) as u8;
+		q:0 is ((Clip: q0 - a1) & 255) as u8;
+	[end]
+}
+
+phi.Test:Kernel
+{
+	Filter filter;
+	u8 pixels[16];
+	call filter.Smooth: (addr pixels:8) 2;
+}
+---- says
+==== AnAsmBlockInsideAClassSaysWhereItGoes (phios test.phi)
+phi.Test:Bootloader
+{
+asm.Beep
+{
+	ret
+}
+}
+
+---- says
+test.phi:3:1: error: asm. blocks go at the top level of the file, outside any class; write asm.Name { ... } there and call Name; from the class
+test.phi:4:1: error: expected a statement but found '{'
+test.phi:7:1: error: expected a class (phi.Name:Base { ... }) but found '}'
+==== ParametersAndLocalsLiveInTheFrame (phios test.phi)
+phi.Test:Bootloader
+{
+int r: 0;
+call r is Add: 2 3;
+[Add: int a: 0; int b: 0;]
+ int sum: a + b;
+[end: sum]
+}
+
+---- says
+==== ElseIfIsReportedWhereItIsWritten (phios test.phi)
+phi.Test:Bootloader
+{
+call M: 1;
+[M: int k: 0;]
+if k is 1
+ log 'a';
+;;
+else if k is 2
+ log 'b';
+;;
+[end]
+}
+
+---- says
+test.phi:8:6: error: else if is written elif here, as in elif count is 2
+==== ParserRecoversAndReportsSeveralErrors (phios test.phi)
+phi.Test:Bootloader
+{
+log 'a'
+int : 1;
+log 'fine';
+call ;
+}
+
+---- says
+test.phi:3:8: error: expected ';' but found 'int'
+test.phi:4:5: error: expected a variable name but found ':'
+test.phi:6:6: error: expected a name but found ';'
+==== SpacedMinusStillSubtractsOutsideLists (phios test.phi)
+phi.Test:Bootloader
+{
+int a: 5;
+a is a -1;
+}
+
+---- says
+==== BinaryOperatorsDoNotContinueOnTheNextLine (phios test.phi)
+phi.Test:Bootloader
+{
+bln flag: true;
+int x: 1;
+if flag
+ x is -x;
+;;
+}
+
+---- says
+==== ElifNestsInsideElse (phios test.phi)
+phi.Test:Bootloader
+{
+int a: 1;
+if a is 1
+ log 'a';
+;;
+elif a is 2
+ log 'b';
+;;
+}
+
+---- says
+==== ANameFromAnotherFilesClassWarnsUntilItsClassIsWritten (phios main.phi)
+use state;
+phi.Main:Kernel
+{
+ dirty is 1;
+ log dirty;
+}
+
+---- state.phi
+phi.State:Library
+{
+ int dirty: 0;
+}
+
+---- says
+main.phi:4:2: warning: 'dirty' is a variable of State, in state.phi; write State.dirty to say so
+==== ANameFromAnotherFilesClassWarnsUntilItsClassIsWritten (phios main.phi)
+use state;
+phi.Main:Kernel
+{
+ State.dirty is 1;
+ log State.dirty;
+}
+
+---- state.phi
+phi.State:Library
+{
+ int dirty: 0;
+}
+
+---- says

@@ -77,7 +77,7 @@ phi.TestFile:Library
 	# Whether it says it must be run its own way, or touches what the tests after it in one program would see: the
 	# system, memory, other threads.
 	[StaysAlone: ptr<u8> text: ''; : bln]
-		str comments: 'runs only on' 'runs alone' 'library:' 'takes up to' 'needs ';
+		str comments: 'runs only on' 'runs alone' 'runs phi' 'library:' 'takes up to' 'needs ';
 		while each one in comments
 			if (Comment: text one) >= 0 return true;
 		;;

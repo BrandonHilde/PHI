@@ -1,0 +1,567 @@
+# runs phi: this asks the phi whose tests these are what it makes of the cases in phi_itself/. What it says of a program
+# (messages.cases, by phi check), how it lays out a file (layout.cases, by phi fmt), what it answers an editor
+# (server.cases, conversations with phi lsp), and which programs its fuzzers make for a seed (phi fuzz).
+#
+# takes up to 180 seconds: the C# phi takes a fifth of a second to start, and there are 600 cases
+use data.buffer;
+use data.json;
+use crypto.sha256;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+struct.CasePart
+{
+	new str title;                  # what's after its ---- ('' for the first)
+	new str text;
+	int lines;
+}
+
+struct.Case
+{
+	new str name;
+	new str given;                  # what's in ( ) after it
+	new CasePart parts[];
+}
+
+struct.Cases
+{
+	new Case all[];
+
+	# a file of them: ==== NAME (GIVEN) before each, and ---- TITLE before each part of it but the first
+	[Load: str name;]
+		new Buffer whole;
+		str path: (Paths.Join: PhiItself.cases name);
+		if call Files.Read: path whole throws err
+			log 'can\'t read ' path ': ' err.text '\n';
+			exit 1;
+		;;
+		new Pieces lines;
+		call lines.Lines: (whole.Text);
+		while each line in lines.parts
+			bln starts: (Strings.Starts: line '==== ');
+			if starts
+				all++;
+				int c: all.len - 1;
+				int open_: (Strings.Find: line ' (');
+				if open_ < 0
+					open_ is line.len;
+				;;
+				else
+					all:c.given is (Strings.Part: line (open_ + 2) (line.len - open_ - 3));
+				;;
+				all:c.name is (Strings.Part: line 5 (open_ - 5));
+				all:c.parts++;
+				continue;
+			;;
+			if all.len is 0 continue;           # (what the file says of itself)
+			ref Case last: all:(all.len - 1) as ref;
+			if (Strings.Starts: line '---- ')
+				last.parts++;
+				last.parts:(last.parts.len - 1).title is (Strings.Part: line 5);
+				continue;
+			;;
+			ref CasePart part: last.parts:(last.parts.len - 1) as ref;
+			if part.lines > 0
+				part.text++ '\n';
+			;;
+			part.text++ line;
+			part.lines++;
+		;;
+	[end]
+}
+
+# a conversation with phi lsp, being replayed
+struct.Talk
+{
+	bln busy;
+	int which;
+	Command server;
+	Pieces lines;
+	int line;
+	int since;                      # when the server last did something
+	int read;                       # how much of what it wrote has been taken
+	new str answer;                 # its last answer that no line has asked for yet
+	str files[];                    # each file it has said the messages of, and those messages
+	str messages[];
+}
+
+phi.PhiItself:Program
+{
+	str phi_: '';
+	str cases: '';
+	str folder: '';
+	int wrong: 0;
+	const int AT_ONCE: 8;
+
+	call Main;
+
+	[Main]
+		ptr<u8> tested: (Environment.Find: 'PHI_TESTED');
+		ptr<u8> tests: (Environment.Find: 'PHI_TESTS');
+		if tested is 0 or tests is 0
+			log 'PHI_TESTED is the phi to ask, and PHI_TESTS the folder with phi_itself in it: phi test gives both\n';
+			exit 1;
+		;;
+		phi_ is tested;
+		cases is (Paths.Join: tests 'phi_itself');
+		if not (Environment.Temp: folder)
+			log 'there is no folder for temporary files\n';
+			exit 1;
+		;;
+		folder is (Paths.Full: (Paths.Join: folder ('phi-itself-' (OS.CurrentTask) '-' (OS.GetTicks))));
+		call Messages;
+		call Layout;
+		call Conversations;
+		call Fuzzers;
+		if not (Files.DeleteAll: folder)
+			log 'can\'t delete ' folder '\n';
+		;;
+	[end]
+
+	# a file made, and the folders it's in
+	[Write: str path; str text;]
+		if call Files.MakeFolders: (Paths.Folder: path) throws err
+			log 'can\'t make the folder of ' path ': ' err.text '\n';
+		;;
+		if call Files.WriteText: path text throws err2
+			log 'can\'t write ' path ': ' err2.text '\n';
+		;;
+	[end]
+
+	# a case that came out wrong: the first few of a kind are shown
+	[Wrong: str name; str wanted; str got;]
+		wrong++;
+		if wrong > 5 return;
+		log '** ' name '\n   wanted: ' (Strings.Replace: wanted '\n' '\n           ') '\n   got:    ' (Strings.Replace: got '\n' '\n           ') '\n';
+	[end]
+
+	[Told: str what; int count;]
+		log what ': ' count ' cases, ' wrong ' wrong\n';
+		wrong is 0;
+	[end]
+
+	# ---------------------------------------------------------------- what it says of a program
+
+	[Messages]
+		new Cases asked;
+		call asked.Load: 'messages.cases';
+		ref Command places[];
+		int which[AT_ONCE];
+		while int i: 0; i < AT_ONCE; i++;
+			ref Command one: new Command;
+			places++ one;
+			which:i is -1;
+		;;
+		int next: 0;
+		int done: 0;
+		while done < asked.all.len
+			bln moved: false;
+			while int p: 0; p < AT_ONCE; p++;
+				ref Command c: places:p;
+				if which:p < 0
+					if next >= asked.all.len continue;
+					which:p is next;
+					next++;
+					moved is true;
+					ref Case fresh: asked.all:(which:p) as ref;
+					str where: (Paths.Join: folder ('messages' which:p));
+					new Pieces given;
+					call given.Words: fresh.given;
+					while int f: 0; f < fresh.parts.len - 1; f++;
+						str file: fresh.parts:f.title;
+						if f is 0
+							file is given.parts:1;
+						;;
+						call Write: (Paths.Join: where file) fresh.parts:f.text;
+					;;
+					c.program is phi_;
+					c.folder is where;
+					c.keep is true;
+					c.together is true;
+					c.quiet is true;
+					c.arguments.len is 0;
+					c.arguments++ 'check' given.parts:1 '--target' given.parts:0;
+					if call c.Start throws err
+						log 'can\'t start ' phi_ ': ' err.text '\n';
+						exit 1;
+					;;
+					continue;
+				;;
+				if (c.Read: 0)
+					moved is true;
+				;;
+				if not (c.Wait: 0) continue;
+				while (c.Read: 0)
+				;;
+				call c.Finish;
+				call Checked: asked.all:(which:p) c;
+				which:p is -1;
+				done++;
+				moved is true;
+			;;
+			if not moved
+				call OS.Sleep: 1;
+			;;
+		;;
+		while each c in places
+			free c;
+		;;
+		call Told: 'messages' asked.all.len;
+	[end]
+
+	[Checked: Case one; ref Command c;]
+		new Pieces lines;
+		call lines.Lines: (c.output.Text);
+		str got: '';
+		bln errors: false;
+		bln unsaid: false;
+		while each line in lines.parts
+			if line.len is 0 or (Strings.Ends: line ': no errors') continue;
+			# (what the phi written in PHI says until it makes x86 code: it has found nothing wrong)
+			if (Strings.Starts: line 'error: this phi, the one written in PHI, can\'t check all of a 64-bit')
+				unsaid is true;
+				continue;
+			;;
+			if (Strings.Contains: line ': error: ')
+				errors is true;
+			;;
+			if got.len > 0
+				got++ '\n';
+			;;
+			got++ line;
+		;;
+		int code: 0;
+		if errors
+			code is 1;
+		;;
+		if c.code is not code and not unsaid
+			got++ ' (and it ended with ' c.code ')';
+		;;
+		str wanted: one.parts:(one.parts.len - 1).text;
+		if not (Strings.Same: wanted got)
+			call Wrong: one.name wanted got;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- how it lays out a file
+
+	# with every \r in a text that one, when the case says so
+	[Returns: Case one; int part; : str]
+		if (Strings.Same: one.given '\\r') return (Strings.Replace: one.parts:part.text '\\r' '\r');
+	[end: one.parts:part.text]
+
+	[Layout]
+		new Cases asked;
+		call asked.Load: 'layout.cases';
+		str where: (Paths.Join: folder 'layout');
+		int refused: 0;
+		while int i: 0; i < asked.all.len; i++;
+			call Write: (Paths.Join: where ('file' i '.phi')) (Returns: asked.all:i 0);
+			if (Strings.Same: asked.all:i.parts:1.title 'refused')
+				refused++;
+			;;
+		;;
+		new Command c;
+		c.program is phi_;
+		c.keep is true;
+		c.together is true;
+		c.quiet is true;
+		c.arguments++ 'fmt' where;
+		if call c.Run throws err
+			log 'can\'t start ' phi_ ': ' err.text '\n';
+			exit 1;
+		;;
+		while int k: 0; k < asked.all.len; k++;
+			new Buffer laid;
+			bln read: (Files.Read: (Paths.Join: where ('file' k '.phi')) laid);
+			str wanted: (Returns: asked.all:k 1);
+			str got: (laid.Text);
+			if (Strings.Same: asked.all:k.parts:1.title 'refused')
+				# (the file is as it was, and what's wrong in it is said)
+				if not (Strings.Same: got (Returns: asked.all:k 0))
+					call Wrong: asked.all:k.name (Returns: asked.all:k 0) got;
+				;;
+				if (Strings.Contains: (c.output.Text) ('file' k '.phi:')) continue;
+				got is (c.output.Text);
+			;;
+			if not (Strings.Same: got wanted)
+				call Wrong: asked.all:k.name wanted got;
+			;;
+		;;
+		if (c.code is 0) is (refused > 0)
+			log 'phi fmt ended with ' c.code '\n';
+		;;
+		call Told: 'layout' asked.all.len;
+	[end]
+
+	# ---------------------------------------------------------------- what it answers an editor
+
+	[Conversations]
+		new Cases asked;
+		call asked.Load: 'server.cases';
+		ref Talk places[];
+		while int i: 0; i < AT_ONCE; i++;
+			ref Talk one: new Talk;
+			places++ one;
+		;;
+		int next: 0;
+		int done: 0;
+		while done < asked.all.len
+			bln moved: false;
+			while each t in places
+				if not t.busy
+					if next >= asked.all.len continue;
+					call Begin: t asked.all:next next;
+					next++;
+					moved is true;
+					continue;
+				;;
+				str problem: '';
+				int before: t.line;
+				if (Step: t problem)
+					moved is true;
+				;;
+				if t.line > before
+					t.since is (OS.GetTicks);
+				;;
+				elif (OS.GetTicks) - t.since > 60000
+					problem is 'nothing for 60 seconds';
+				;;
+				if problem.len is 0 and t.line < t.lines.parts.len continue;
+				if problem.len > 0
+					str name: (asked.all:(t.which).name ', line ' t.line + 1);
+					call Wrong: name (Strings.Part: t.lines.parts:(t.line) 0 1500) (Strings.Part: problem 0 1500);
+				;;
+				call t.server.EndInput;
+				t.server.limit is 5000;
+				call t.server.Finish;
+				t.busy is false;
+				done++;
+				moved is true;
+			;;
+			if not moved
+				call OS.Sleep: 1;
+			;;
+		;;
+		while each t in places
+			free t;
+		;;
+		call Told: 'conversations' asked.all.len;
+	[end]
+
+	[Begin: ref Talk t; Case one; int which;]
+		t.busy is true;
+		t.which is which;
+		t.line is 0;
+		t.since is (OS.GetTicks);
+		t.read is 0;
+		t.answer is '';
+		t.files.len is 0;
+		t.messages.len is 0;
+		str root: (Paths.Join: folder ('talk' which));
+		if call Files.MakeFolders: root throws err
+			log 'can\'t make ' root ': ' err.text '\n';
+		;;
+		str address: root;
+		if not (Strings.Starts: root '/')
+			# (a drive: file:///C:/folder)
+			address is ('/' (Strings.Replace: root '\\' '/'));
+		;;
+		call t.lines.Lines: (Strings.Replace: one.parts:0.text 'file:///ROOT' ('file://' address));
+		t.server.program is phi_;
+		t.server.keep is true;
+		t.server.sends is true;
+		t.server.arguments.len is 0;
+		t.server.arguments++ 'lsp';
+		if call t.server.Start throws err2
+			log 'can\'t start ' phi_ ': ' err2.text '\n';
+			exit 1;
+		;;
+	[end]
+
+	# One conversation carried on as far as it goes without waiting: true if it did anything. What's wrong is problem's.
+	[Step: ref Talk t; str problem; : bln]
+		bln moved: (t.server.Read: 0);
+		while (Take: t)
+			moved is true;
+		;;
+		if t.line >= t.lines.parts.len return moved;
+		str line: t.lines.parts:(t.line);
+		if (Strings.Starts: line '{"send":')
+			str body: (Strings.Part: line 8 (line.len - 9));
+			str head: ('Content-Length: ' body.len '\r\n\r\n');
+			if not (t.server.Send: head head.len) or not (t.server.Send: body body.len)
+				problem is 'the server has ended';
+			;;
+			t.line++;
+			return true;
+		;;
+		if (Strings.Starts: line '{"answer":')
+			if t.answer.len is 0
+				if (t.server.Wait: 0) and not moved
+					problem is ('the server has ended with ' t.server.code);
+				;;
+				return moved;
+			;;
+			new Json wanted;
+			new Json got;
+			bln read: (wanted.Parse: line line.len) and (got.Parse: t.answer t.answer.len);
+			if not read or not (Same: wanted (wanted.Find: 0 'answer') got 0)
+				problem is t.answer;
+				return true;
+			;;
+			t.answer is '';
+			t.line++;
+			return true;
+		;;
+		new Json step;
+		if not (step.Parse: line line.len)
+			problem is ('this line can\'t be read: ' step.error);
+			return true;
+		;;
+		if (step.Has: (step.Find: 0 'file')) or (step.Has: (step.Find: 0 'gone'))
+			str place: (Paths.Join: folder ('talk' t.which));
+			if (step.Has: (step.Find: 0 'gone'))
+				call Files.Delete: (Paths.Join: place (step.Text: (step.Find: 0 'gone')));
+			;;
+			else
+				call Write: (Paths.Join: place (step.Text: (step.Find: 0 'file'))) (step.Text: (step.Find: 0 'text'));
+			;;
+			t.line++;
+			return true;
+		;;
+		# what a file's messages have to be in the end
+		while int f: 0; f < t.files.len; f++;
+			if not (Strings.Same: t.files:f (step.Text: (step.Find: 0 'uri'))) continue;
+			new Json said;
+			if not (said.Parse: t.messages:f t.messages:f.len) continue;
+			if (Same: step (step.Find: 0 'says') said (said.At: 0 'params.diagnostics'))
+				t.line++;
+				return true;
+			;;
+			if (OS.GetTicks) - t.since > 30000
+				problem is t.messages:f;
+			;;
+		;;
+	[end: moved]
+
+	# the next whole message the server wrote, if it's all there: kept when it's an answer or a file's messages
+	[Take: ref Talk t; : bln]
+		if t.answer.len > 0 return false;       # (the one before it hasn't been looked at)
+		ptr<u8> all: (t.server.output.Text);
+		int left: t.server.output.bytes.len - t.read;
+		if left < 20 return false;
+		ptr<u8> head: all + t.read;
+		int i: 0;
+		int size: 0;
+		while i < left and head:i is not '\r'
+			if head:i >= '0' and head:i <= '9'
+				size is size * 10 + (head:i - '0');
+			;;
+			i++;
+		;;
+		i is i + 4;
+		if i + size > left return false;
+		str body: (Strings.Part: head i size);
+		t.read is t.read + i + size;
+		new Json message;
+		if not (message.Parse: body body.len)
+			log 'the server wrote what isn\'t JSON: ' message.error '\n';
+			return true;
+		;;
+		int method_: (message.Find: 0 'method');
+		str called: '';
+		if (message.Has: method_)
+			called is (message.Text: method_);
+		;;
+		if (Strings.Same: called 'textDocument/publishDiagnostics')
+			str file: (message.Text: (message.At: 0 'params.uri'));
+			while int f: 0; f < t.files.len; f++;
+				if (Strings.Same: t.files:f file)
+					t.messages:f is body;
+					return true;
+				;;
+			;;
+			t.files++ file;
+			t.messages++ body;
+			return true;
+		;;
+		if (message.Has: (message.Find: 0 'id')) and called.len is 0
+			t.answer is body;
+		;;
+	[end: true]
+
+	# whether two values are the same, whatever order the names in an object are in
+	[Same: Json a; int x; Json b; int y; : bln]
+		if (a.Kind: x) is not (b.Kind: y) return false;
+		if (a.Is: x JsonKind.TEXT) or (a.Is: x JsonKind.NUMBER) return (Strings.Same: (a.Text: x) (b.Text: y));
+		if (a.Is: x JsonKind.LIST)
+			if (a.Count: x) is not (b.Count: y) return false;
+			int one: (a.First: x);
+			int other: (b.First: y);
+			while one >= 0
+				if not (Same: a one b other) return false;
+				one is (a.Next: one);
+				other is (b.Next: other);
+			;;
+		;;
+		if (a.Is: x JsonKind.OBJECT)
+			if (a.Count: x) is not (b.Count: y) return false;
+			int field: (a.First: x);
+			while field >= 0
+				if not (Same: a field b (b.Find: y (a.Name: field))) return false;
+				field is (a.Next: field);
+			;;
+		;;
+	[end: true]
+
+	# ---------------------------------------------------------------- the programs its fuzzers make
+
+	# The same seed makes the same programs, whichever phi and system it is: the SHA-256 of three of each, with what
+	# they have to print. They run here too, and none may be wrong.
+	[Fuzzers]
+		str kinds: 'code' 'numbers' 'objects' 'parsers';
+		while each kind in kinds
+			str where: (Paths.Join: folder ('fuzz-' kind));
+			new Command c;
+			c.program is phi_;
+			c.keep is true;
+			c.together is true;
+			c.quiet is true;
+			c.arguments++ 'fuzz' kind '--count' '3' '--seed' '20261223' '--keep' '--one-way' '-o' where;
+			c.settings++ 'PHI_LINUX_RUN=' 'PHI_WINDOWS_RUN=';   # (this computer's own programs are enough)
+			if call c.Run throws err
+				log 'can\'t start ' phi_ ': ' err.text '\n';
+				exit 1;
+			;;
+			if c.code is not 0
+				log (c.output.Text);
+			;;
+			new Listing made;
+			if call made.Read: where throws err2
+				log 'can\'t read ' where ': ' err2.text '\n';
+				continue;
+			;;
+			new Buffer whole;
+			while each name in made.names
+				call whole.Add: name;
+				call whole.AddByte: '\n';
+				new Buffer one;
+				bln read: (Files.Read: (Paths.Join: where name) one);
+				call whole.AddAll: one.bytes;
+			;;
+			u8 digest[32];
+			call Sha256.Hash: addr whole.bytes:0 whole.bytes.len digest;
+			log 'fuzz ' kind ': ' made.names.len ' files, ';
+			while int d: 0; d < 32; d++;
+				new Buffer hex;
+				call hex.AddHex: digest:d 2;
+				log (hex.Text);
+			;;
+			log '\n';
+		;;
+	[end]
+}
