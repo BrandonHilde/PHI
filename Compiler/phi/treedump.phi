@@ -5,6 +5,8 @@
 #   treedump LIST time        how long reading them all takes
 #   treedump LIST SYSTEM      a hash of the whole program each file is, with all it uses, on a system
 #   treedump FILE.phi SYSTEM  (macos, linux, linux64, windows, windows64, phios), or its text
+#   treedump FILE.phi SYSTEM STAGE, treedump LIST SYSTEM STAGE    what the binder makes of it too, up to a
+#                             stage: structs (see tools/port/dump/Bound.cs)
 #   treedump builtins         the built-ins' table
 #   treedump FILE.phi fold    each expression's value, if it's known when it's built, for types given in turn
 use words;
@@ -17,6 +19,10 @@ use syntax.templates;
 use syntax.refpaths;
 use syntax.nodes;
 use semantics.folding;
+use semantics.structs;
+use semantics.systems;
+use semantics.binder;
+use semantics.bounddump;
 use syntax.dump;
 use user.console;
 use user.environment;
@@ -27,6 +33,7 @@ use user.strings;
 
 phi.TreeDump:Program
 {
+	str stage: '';              # how far to bind it, if at all
 	bln whole: false;           # the program with all it uses, not the file alone
 	Host host: Host.MACOS;
 	str library: '';            # where lib/phi is, and vendor
@@ -57,6 +64,9 @@ phi.TreeDump:Program
 			whole is true;
 			host is (HostNamed: (Environment.Argument: 1));
 			call FindFolders;
+			if (Environment.Count) > 2 and not (Strings.Same: (Environment.Argument: 2) 'time')
+				stage is (Environment.Argument: 2);
+			;;
 		;;
 		if (Environment.Count) is 0
 			log 'treedump FILE.phi | LIST [time]\n';
@@ -84,7 +94,7 @@ phi.TreeDump:Program
 		;;
 		new Pieces paths;
 		call paths.Lines: (list.Text);
-		if (Environment.Count) > (1 + whole as int)
+		if (Strings.Same: (Environment.Argument: (Environment.Count) - 1) 'time')
 			while int round: 0; round < 3; round++;
 				call Time: paths;
 			;;
@@ -224,6 +234,10 @@ phi.TreeDump:Program
 			call parser.Read: file bag program;
 		;;
 		tree.file is file;
+		if stage.len > 0 and not (bag.HasErrors)
+			call Binding.Structs: program bag host;
+			call BoundDump.Structs: tree;
+		;;
 		call tree.Program: program;
 		call tree.Said: bag;
 	[end]

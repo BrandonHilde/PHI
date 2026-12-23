@@ -1,0 +1,64 @@
+# What the binder made of a program, as text, to compare with the C#'s (tools/port/dump/Bound.cs).
+use words;
+use data.buffer;
+use syntax.tree;
+use syntax.dump;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+
+phi.BoundDump:Library
+{
+	[Add: Dump target; ptr<u8> text: 0;]
+		call target.out_.AddByte: ' ';
+		call target.out_.Add: text;
+	[end]
+
+	[Number: Dump target; int n: 0;]
+		call target.out_.AddByte: ' ';
+		call target.out_.AddNumber: n;
+	[end]
+
+	[Structs: Dump target;]
+		while each e in Binder.enums
+			call target.out_.Add: 'enum';
+			call Add: target (Words.Text: e.name);
+			while each m in e.members
+				call Add: target (Words.Text: m.name);
+				str value: m.value;
+				call Add: target value;
+			;;
+			call target.out_.AddByte: '\n';
+		;;
+		while each s in Binder.structs
+			call target.out_.Add: 'struct';
+			call Add: target (Words.Text: s.name);
+			call Number: target s.size;
+			call Number: target s.alignment;
+			call Number: target s.table_start;
+			if s.is_interface call Add: target 'interface';
+			while each i in s.interfaces
+				call Add: target (Words.Text: i.name);
+			;;
+			call target.out_.AddByte: '\n';
+			while each m in s.members
+				call Add: target 'had by';
+				call Add: target (Words.Text: m.name);
+				call target.out_.AddByte: '\n';
+			;;
+			while each f in s.fields
+				call Add: target (Words.Text: f.name);
+				call Add: target (Types.Show: f.type);
+				call Number: target f.offset;
+				call target.out_.AddByte: '\n';
+			;;
+			while each o in s.owned_slots
+				call Add: target 'owns';
+				call Number: target o.offset;
+				call Add: target (Words.Text: o.of.name);
+				if o.array is not 0 call Add: target (Types.Show: o.array);
+				call target.out_.AddByte: '\n';
+			;;
+		;;
+	[end]
+}

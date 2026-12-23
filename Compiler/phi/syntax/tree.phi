@@ -7,6 +7,7 @@ use words;
 use source;
 use semantics.types;
 use semantics.symbols;
+use semantics.state;
 
 struct.StmtHead
 {
@@ -116,6 +117,10 @@ struct.ClassDecl
 	int finish;                      # where its closing brace ends
 	Stmts body;                      # statements at class level, which run in order when the class starts
 	ref StructDecl for_struct;       # for the class that holds a struct's methods, which take the struct they're called on first, as self
+
+	# set by the binder
+	ref Scope scope;                 # its names, once it has a unit
+	bln body_declared;               # its own variables are declared (Declaring.Body)
 }
 
 # asm.Name { raw }, x64.Name { raw } or arm.Name { raw }
@@ -212,6 +217,9 @@ struct.OutsideFunctionDecl has Callee
 	Word library_path;
 	ptr<PhiType> result_type;
 	ptr<PhiType> parameter_types[];
+	ptr<PhiType> declared_types[];   # what it takes as it's declared,
+	bln has_structs;                 # a struct by value among it, or given back: lowered at its first call,
+	bln lowered;                     # which has been
 	bln in_pieces[];                 # for each parameter as declared: a struct that goes as the pieces with its number, none meaning its address
 	StructPiece pieces[];
 	ptr<PhiType> struct_result;      # the struct it gives back by value, or 0
@@ -342,6 +350,8 @@ struct.MethodDecl
 	ref MethodSymbol symbol;
 	ref SourceFile own_file;         # made from one that takes types: the copy of the file it was read from
 	int finish;                      # where its [end] ends
+	ref Scope scope;                 # its names, once it's declared,
+	Names end_names;                 # and those declared again at its own level (not in a block), as they are at its end: what its [end: ...] sees
 	ref HeldError held_errors[];     # what's wrong with the types a call on an object gave it, said only if this is the method called
 }
 
@@ -1119,6 +1129,25 @@ struct.ObjectAssignStmt has Stmt
 	ObjectAssignKind kind;
 	ref StructSymbol of;
 	bln target_owned;                # the target holds an object PHI owns (a new variable or field), so it can be allocated or freed
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# From s is a b c; or s++ a b; when s is a str: each value is written into s as text (numbers in decimal),
+# one after another, cut to fit.
+struct.StringBuildStmt has Stmt
+{
+	StmtHead head;
+	ref Expr target;
+	Exprs parts;
+	bln append;                      # add to the end of what s holds (s++ ...), instead of starting it again
+
+	# Places among the values that are the target itself if their indexes come to the same element
+	# (texts:i++ texts:j). When one is, as it runs, the values are built into a text of their own first and
+	# that is stored, so each is read as it was. (When the binder can tell that one is, parts is already
+	# that one text: a TextExpr.)
+	Exprs aside_when;
 
 	[Head: : ptr<StmtHead>]
 	[end: addr head]

@@ -4,13 +4,19 @@
         --as macos,phios,linux,linux64,windows,windows64    the whole program each file is, on these systems
         --broken COUNT [--seed N]       instead of the files, COUNT made from them with their tokens
                                         deleted, doubled, swapped, replaced or cut off
+        --mixed COUNT [--seed N]        the same, but with a name, type or number changed for another here
+                                        and there: programs that read well and mean something else
+        --declared COUNT [--seed N]     programs of random structs, enums, interfaces, other names, outside
+                                        functions and system calls, right and wrong
+        --bound STAGE                   what the binder makes of the programs too, up to a stage (with --as):
+                                        structs, or all (tools/port/dump/Bound.cs)
         --time                          how long each compiler takes to read them all
         --port-only                     don't build the C# side again
 
 With no folder, it's the repository's own .phi files. It builds both sides first, in build/port. What
 differs is listed, and `diff` of the two texts is one command away (it's shown). See SelfHostPlan.md.
 """
-import argparse, os, random, re, subprocess, sys, time
+import argparse, os, random, re, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORK = os.path.join(ROOT, "build", "port")
@@ -90,6 +96,125 @@ def broken(files, count, seed):
     return made
 
 
+NAME = re.compile(rb"[A-Za-z_]")
+TYPES = b"int u8 u16 u32 i8 i16 i64 u64 bln chr str f64 f32 lock ptr<u8> ptr<int> vec<int> isz usz lng".split(b" ")
+KEPT = set(b"phi struct enum interface sys use asm x64 arm end if elif else while when is call return break continue".split(b" "))
+
+
+def mirror(folder, copy):
+    """A folder's .phi files as links in a real folder of ours, and its folders the same: a link to a
+    folder would let what's written in the copy land in the repository."""
+    if os.path.isdir(copy):
+        return
+    os.makedirs(copy)
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        if name.endswith(".phi") and os.path.isfile(path):
+            os.symlink(path, os.path.join(copy, name))
+        elif os.path.isdir(path) and not os.path.islink(path) and name not in ("build", "bin", "obj", ".git"):
+            mirror(path, os.path.join(copy, name))
+
+
+def mixed(files, count, seed):
+    r = random.Random(seed)
+    work = os.path.join(WORK, f"mixed{seed}")
+    if os.path.isdir(work):
+        shutil.rmtree(work)     # (one of an earlier run; links in it are taken away, not what they're to)
+    files = [f for f in files if 200 < os.path.getsize(f) < 30000]
+    made = []
+    for i in range(count):
+        source = r.choice(files)
+        t = TOKEN.findall(open(source, "rb").read())
+        names = [k for k, x in enumerate(t) if NAME.match(x) and x not in KEPT]
+        numbers = [k for k, x in enumerate(t) if x[:1].isdigit()]
+        for _ in range(r.choice([1, 1, 1, 2, 3, 5])):
+            way = r.randrange(8)
+            if way < 3 and names: t[r.choice(names)] = t[r.choice(names)]
+            elif way < 5 and names:
+                k = r.choice(names)
+                t[k] = r.choice(TYPES)
+            elif way == 5 and numbers: t[r.choice(numbers)] = r.choice([b"0", b"1", b"-1", b"300", b"70000", b"20000000", b"3000000000", b"'a'", b"1.5", b"true"])
+            elif way == 6 and names:
+                k = r.choice(names)
+                t[k] = r.choice([b"new ", b"ref ", b"volatile ", b"unsafe "]) + t[k]
+            elif way == 7:      # a line gone, or twice
+                lines = b"".join(t).split(b"\n")
+                k = r.randrange(len(lines))
+                lines[k:k + 1] = r.choice([[], [lines[k], lines[k]]])
+                t = TOKEN.findall(b"\n".join(lines))
+                names = [k for k, x in enumerate(t) if NAME.match(x) and x not in KEPT]
+                numbers = [k for k, x in enumerate(t) if x[:1].isdigit()]
+        # (beside the file it was made from, in a copy of its folder, so what it uses is found)
+        inside = os.path.relpath(os.path.dirname(source), ROOT)
+        folder = os.path.join(work, inside if not inside.startswith("..") else "elsewhere" + os.path.dirname(source))
+        mirror(os.path.dirname(source), folder)
+        path = os.path.join(folder, f"mixed_{i}.phi")
+        with open(path, "wb") as f:
+            f.write(b"".join(t))
+        made.append(path)
+    return made
+
+
+def declared(count, seed):
+    r = random.Random(seed)
+    folder = os.path.join(WORK, f"declared{seed}")
+    os.makedirs(folder, exist_ok=True)
+    made = []
+    pick = r.choice
+    for i in range(count):
+        names = r.sample(["Alpha", "Beta", "Gamma", "Delta", "Echo", "Omega", "Unit", "Item"], r.randrange(2, 7))
+        faces = r.sample(["Shape", "Named", "Drawn"], r.randrange(0, 3))
+        enums = r.sample(["Mode", "Level"], r.randrange(0, 3))
+        others = r.sample(["Other", "Also", "Alpha"], r.randrange(0, 3))
+        boxes = ["Box"] if r.random() < .5 else []
+
+        def type_(deep=0):
+            k = r.random()
+            if k < .35: return pick(["int", "u8", "u16", "u32", "i8", "i16", "i64", "u64", "bln", "f16", "f32", "f64", "byt", "i32", "isz", "usz", "lng", "ulng"])
+            if k < .42: return pick(["chr", "str", "lock", "str"])
+            if k < .72: return pick(names)
+            if k < .76 and faces: return pick(faces)
+            if k < .80 and enums: return pick(enums)
+            if k < .83 and others: return pick(others)
+            if deep > 2: return "int"
+            if k < .90: return "ptr<" + type_(deep + 1) + ">"
+            if k < .92: return "vec<" + type_(deep + 1) + ">"
+            if k < .95 and boxes: return "Box" + pick(["<" + type_(deep + 1) + ">", "<" + type_(deep + 1) + ">", ""])
+            if k < .98: return "method<" + " ".join(type_(deep + 1) + pick(["", "", " into"]) for _ in range(r.randrange(0, 3))) + pick(["", ": " + type_(deep + 1)]) + ">"
+            return pick(["ref " + pick(names), "Nothing", "ref int"])
+
+        def size(): return pick(["1", "2", "3", "5", "8", "atmost 4", "0", "-1", "17", "4096", "20000000", "2000000", "count"] if r.random() < .3 else ["2", "3", "7"])
+
+        def field(k):
+            name = pick(["a", "b", "c", "d", "e", "x", "y", "z", "next", "list"]) if r.random() < .3 else f"f{k}"
+            form = r.choices(["", f"[{size()}]", "[]", f"[{size()}][{size()}]", f": [{size()}]", f"[{size()}]: [{size()}]", "[]: [8]", f"[{size()}][{size()}][2]"], [50, 12, 12, 5, 9, 4, 1, 2])[0]
+            return "\t" + pick(["", "", "", "", "new ", "volatile " if r.random() < .2 else ""]) + type_() + " " + name + form + ";\n"
+
+        parts = []
+        for s in names + ([names[0]] if r.random() < .06 else []):
+            has = " has " + " ".join(pick(faces + names[:1] + ["Unknown"] * (r.random() < .1)) for _ in range(r.randrange(1, 3))) if faces and r.random() < .3 else ""
+            parts.append(f"struct.{s}{has}{' foreign' if r.random() < .25 else ''}\n{{\n" + "".join(field(k) for k in range(r.randrange(0, 6))) + "}\n")
+        for f in faces:
+            parts.append(f"interface.{f}\n{{\n" + "".join(f"\t[{pick(['Area', 'Name', 'Draw', 'Go'])}: " + " ".join(f"{type_()} p{k}{pick(['', '', '', ': 1', chr(58) + ' ' + chr(39) * 2])};" for k in range(r.randrange(0, 3))) + f" : {type_()}]\n"
+                                                            for _ in range(r.randrange(0, 4))) + "}\n")
+        for e in enums:
+            parts.append(f"enum.{e}\n{{\n" + "".join(f"\t{pick(['A', 'B', 'C', 'D', 'E'])}{pick(['', '', ': ' + pick(['3', '-1', '1 + 2', '1 << 4', '9 / 0', 'A', '5000000000'])])}\n" for _ in range(r.randrange(0, 5))) + "}\n")
+        for o in others:
+            parts.append(f"struct.{o} is {pick(names + faces + enums + others + ['Missing'])};\n")
+        for b in boxes:
+            parts.append("struct.Box<Item>\n{\n\tItem held;\n\t" + pick(["Item more[];", "new Item more[];", "ptr<Item> at_;", "Item two[2];", "Item grid[2][2];", "int n;"]) + "\n}\n")
+        if r.random() < .3:
+            parts.append(f"use {pick([chr(39) + 'libone.dylib' + chr(39), chr(39) + 'one.dll' + chr(39) + ' ' + chr(39) + 'one.dylib' + chr(39) + ' ' + chr(39) + 'one.so' + chr(39), chr(39) + 'one' + chr(39)])} as One;\n")
+            for k in range(r.randrange(1, 4)):
+                parts.append(f"One.{pick(['Go', 'Stop', 'Turn'])}: " + " ".join(f"{type_()} p{q}" for q in range(r.randrange(0, 4))) + f"{pick(['', ': ' + type_()])};\n")
+        r.shuffle(parts)
+        path = os.path.join(folder, f"{i}.phi")
+        with open(path, "w") as f:
+            f.write("".join(parts) + f"phi.T{pick([':Program', ':Program', ':Program', ':Program', ':Kernel', ':MacOS', ':Linux', ':Windows', ':PhiOS', ':Library', ''])}\n{{\n\tlog 'hi';\n}}\n")
+        made.append(path)
+    return made
+
+
 def run(program, files, extra, name):
     """Each file's hash, worked out in several parts at once; and how long that took."""
     files = random.Random(1).sample(files, len(files))
@@ -116,6 +241,9 @@ def main():
     given.add_argument("places", nargs="*", default=[ROOT])
     given.add_argument("--as", dest="systems", default="")
     given.add_argument("--broken", type=int, default=0)
+    given.add_argument("--mixed", type=int, default=0)
+    given.add_argument("--declared", type=int, default=0)
+    given.add_argument("--bound", default="")
     given.add_argument("--seed", type=int, default=1)
     given.add_argument("--time", action="store_true")
     given.add_argument("--port-only", action="store_true")
@@ -124,11 +252,15 @@ def main():
     files = files_in(args.places)
     if args.broken:
         files = broken(files, args.broken, args.seed)
+    if args.declared:
+        files = declared(args.declared, args.seed)
+    if args.mixed:
+        files = mixed(files, args.mixed, args.seed)
     if subprocess.run([CSHARP, "builtins"], capture_output=True).stdout != subprocess.run([PORT, "builtins"], capture_output=True).stdout:
         print("the built-ins' tables differ (dump builtins, treedump builtins)")
     wrong = 0
     for system in args.systems.split(",") if args.systems else [""]:
-        extra = [system] if system else []
+        extra = [system] + ([args.bound] if args.bound else []) if system else []
         if args.time:
             path = os.path.join(WORK, "time.txt")
             with open(path, "w") as f:
@@ -141,11 +273,13 @@ def main():
         differ = [f for f in files if theirs.get(f) != ours.get(f)]
         wrong += len(differ)
         print(f"{system or 'syntax'}: {len(files)} files, {len(files) - len(differ)} the same (C# {slow:.1f} s, port {quick:.1f} s)")
-        for f in sorted(differ, key=os.path.getsize)[:10]:
+        # (what uses a compiled library is known to differ until the port reads .philib files: listed last)
+        differ.sort(key=lambda f: (b"library" in open(f, "rb").read() or "library" in f, os.path.getsize(f)))
+        for f in differ[:10]:
             print(f"  {f}")
         if differ:
-            f = min(differ, key=os.path.getsize)
-            print(f"  diff <({CSHARP} {f} {system}) <({PORT} {f} {system})")
+            f = differ[0]
+            print(f"  diff <({CSHARP} {f} {' '.join(extra)}) <({PORT} {f} {' '.join(extra)})")
     sys.exit(1 if wrong else 0)
 
 

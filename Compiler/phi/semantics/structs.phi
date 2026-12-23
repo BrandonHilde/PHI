@@ -1,0 +1,942 @@
+# Structs, interfaces and enums: declaring them, where a struct's fields are, what a struct owns, and what
+# a type as it's written is (in Compiler/Phi.Compiler/Semantics/Binder.cs: structs, and ResolveType).
+use words;
+use source;
+use program;
+use syntax.parser;
+use syntax.tree;
+use syntax.nodes;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.folding;
+use semantics.expressions;
+
+phi.Structs:Library
+{
+	# What an owned slot of growing text holds, and one of an array of numbers or structs (not objects).
+	ref StructSymbol text;
+	ref StructSymbol elements;
+	int numbered;               # how many there have been: each struct and enum has a number of its own, for its type
+
+	# The one field of a row (see RowsOf): no program can write this name.
+	Word row_cells;
+
+	# The most elements of an array, or bytes of a str, kept in place: in a 16-bit program, whose memory is
+	# 64 KB, and elsewhere. (A class's variable is in the program's file, zeros and all, so a big one there
+	# makes a big file.) And the most bytes one array or struct takes: sizes are worked out in 32 bits.
+	const int MOST_16: 0x4000;
+	const int MOST: 0x1000000;
+	const i64 MOST_BYTES: 0x40000000;
+
+	[Start]
+		if text exists return;
+		text is new StructSymbol;
+		text.name is (Words.Of: '_text');
+		text.owned_slots_found is true;
+		elements is new StructSymbol;
+		elements.name is (Words.Of: '_elements');
+		elements.owned_slots_found is true;
+		row_cells is (Words.Of: 'cells of the row');
+	[end]
+
+	# ---------------------------------------------------------------- enums
+
+	# enum.Name { ... }: each name gets its number, one more than the last unless it says.
+	[DeclareEnums: ref ProgramNode program;]
+		while each d in program.enums
+			Binder.file is d.file;
+			if (Words.IsReserved: d.name)
+				str words: (KeywordNameMessage: d.name 'enum');
+				call Wrong: d.start d.stop words;
+				continue;
+			;;
+			ref EnumSymbol symbol: new EnumSymbol;
+			symbol.name is d.name;
+			numbered++;
+			symbol.number is numbered;
+			symbol.decl is d;
+			d.symbol is symbol;
+			if (Binder.enum_places.Get: d.name) is not 0
+				call Wrong: d.start d.stop ('an enum named ' (Words.Text: d.name) ' already exists');
+				continue;
+			;;
+			Binder.enums++ symbol;
+			call Binder.enum_places.Set: d.name Binder.enums.len;
+			call EnumValues: d symbol;
+			if d.members.len is 0
+				call Wrong: d.start d.stop ('enum ' (Words.Text: d.name) ' needs at least one value');
+			;;
+		;;
+	[end]
+
+	[EnumValues: ref EnumDecl d; ref EnumSymbol symbol;]
+		i64 next: 0;
+		while each m in d.members
+			if m.value exists
+				ref Expr given: m.value;
+				if given is NumberExpr n
+					n.head.type is Types.int_;
+				;;
+				i64 value: 0;
+				if not (Folding.Evaluate: given addr value)
+					call WrongIn: given 'an enum\'s value must be a number';
+					continue;
+				;;
+				next is value;
+			;;
+			bln already: false;
+			while each one in symbol.members
+				if one.name is m.name
+					already is true;
+				;;
+			;;
+			if already
+				call Wrong: m.start m.stop ((Words.Text: d.name) ' already has a value named ' (Words.Text: m.name));
+			;;
+			else
+				EnumValue made;
+				made.name is m.name;
+				made.value is next;
+				symbol.members++ made;
+			;;
+			next++;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- structs
+
+	[DeclareStructs: ref ProgramNode program;]
+		while each d in program.structs
+			Binder.file is d.file;
+			if (Words.IsReserved: d.name)
+				str words: (KeywordNameMessage: d.name 'struct');
+				call Wrong: d.start d.stop words;
+				continue;
+			;;
+			if (Binder.enum_places.Get: d.name) is not 0 or (Binder.struct_places.Get: d.name) is not 0
+				call Wrong: d.start d.stop ('a struct, interface or enum named ' (Words.Text: d.name) ' already exists');
+				continue;
+			;;
+			ref StructSymbol symbol;
+			call Add: d symbol;
+		;;
+		call DeclareAliases: program;
+
+		# struct.Circle has Shape: which interfaces each struct has
+		int table_start: 0;
+		int count: Binder.structs.len;
+		while int i: 0; i < count; i++;
+			ref StructSymbol s: Binder.structs:i;
+			Binder.file is s.decl.file;
+			if s.is_interface
+				s.table_start is table_start;
+				table_start++ s.decl.methods.len;
+				call CheckHeaders: s;
+			;;
+			else
+				call FindInterfaces: s;
+			;;
+		;;
+
+		# (a field with more than one size, int grid[3][2], makes a struct of its own: RowsOf)
+		while int i: 0; i < count; i++;
+			ref StructSymbol s: Binder.structs:i;
+			call Layout: s;
+		;;
+		count is Binder.structs.len;
+		while int i: 0; i < count; i++;
+			ref StructSymbol s: Binder.structs:i;
+			call FindOwnedSlots: s;
+		;;
+	[end]
+
+	# a struct's symbol, among the program's
+	[Add: ref StructDecl d; ref StructSymbol made_;]
+		ref StructSymbol symbol: new StructSymbol;
+		symbol.name is d.name;
+		numbered++;
+		symbol.number is numbered;
+		symbol.decl is d;
+		symbol.alignment is 1;
+		symbol.is_interface is d.is_interface;
+		d.symbol is symbol;
+		Binder.structs++ symbol;
+		call Binder.struct_places.Set: d.name Binder.structs.len;
+		made_ is symbol;
+	[end]
+
+	# struct.Texture2D is Texture: another name for a struct, wherever a type is named
+	[DeclareAliases: ref ProgramNode program;]
+		while each alias in program.struct_aliases
+			Binder.file is alias.file;
+			if (Words.IsReserved: alias.name)
+				str words: (KeywordNameMessage: alias.name 'struct');
+				call Wrong: alias.start alias.stop words;
+				continue;
+			;;
+			int place: (Binder.struct_places.Get: alias.target);
+			if place is 0
+				place is (Binder.alias_places.Get: alias.target);
+			;;
+			ptr<u8> target: (Words.Text: alias.target);
+			if place is 0
+				call Wrong: alias.start alias.stop ((Words.Text: alias.name) ' is to be another name for ' target ', and there\'s no struct named that (above this line or in a file used)');
+				continue;
+			;;
+			if Binder.structs:(place - 1).is_interface
+				call Wrong: alias.start alias.stop (target ' is an interface: another name is for a struct');
+				continue;
+			;;
+			int already: (Binder.alias_places.Get: alias.name);
+			if (Binder.enum_places.Get: alias.name) is not 0 or (Binder.struct_places.Get: alias.name) is not 0 or already is not 0
+				if already is not place
+					call Wrong: alias.start alias.stop ('a struct, interface or enum named ' (Words.Text: alias.name) ' already exists');
+				;;
+				continue;
+			;;
+			call Binder.alias_places.Set: alias.name place;
+		;;
+	[end]
+
+	[CheckHeaders: ref StructSymbol s;]
+		while int i: 0; i < s.decl.methods.len; i++;
+			ref MethodDecl m: s.decl.methods:i;
+			ref MethodSignature none;
+			s.signatures++ none;
+			while int before: 0; before < i; before++;
+				if s.decl.methods:before.name is m.name
+					call Wrong: m.start m.stop ('interface ' (Words.Text: s.name) ' already has a method named ' (Words.Text: m.name));
+					break;
+				;;
+			;;
+			# a str with a value is a copy (str name: '';), as in any method; nothing else has one
+			while each p in m.parameters
+				if p.values.list.len > 0 and p.type.name is not Word.STR
+					ref Expr first: p.values.list:0;
+					call WrongIn: first 'an interface\'s parameters have no defaults: a call through it gives every argument';
+				;;
+			;;
+		;;
+	[end]
+
+	[FindInterfaces: ref StructSymbol s;]
+		while int i: 0; i < s.decl.has_interfaces.len; i++;
+			StructHas named: s.decl.has_interfaces:i;
+			ptr<u8> name: (Words.Text: named.name);
+			int place: (Binder.struct_places.Get: named.name);
+			if place is 0
+				call Wrong: named.start named.stop ('unknown interface \'' name '\'');
+				continue;
+			;;
+			ref StructSymbol iface: Binder.structs:(place - 1);
+			if not iface.is_interface
+				call Wrong: named.start named.stop (name ' is a struct, not an interface; has names interfaces (interface.' name ' { ... })');
+				continue;
+			;;
+			if (HasInterface: s iface)
+				call Wrong: named.start named.stop ((Words.Text: s.name) ' already has ' name);
+				continue;
+			;;
+			s.interfaces++ iface;
+			iface.members++ s;
+		;;
+	[end]
+
+	[HasInterface: ref StructSymbol s; ref StructSymbol iface; : bln]
+		while each one in s.interfaces
+			if one is iface return true;
+		;;
+	[end: false]
+
+	# of is iface, or a struct that has it
+	[IsOrHas: ref StructSymbol of; ref StructSymbol iface; : bln]
+		if of is empty or iface is empty return false;
+		if of is iface return true;
+	[end: iface.is_interface and (HasInterface: of iface)]
+
+	# A when's is Player p (or is Player), where Player is a struct: a branch for when an interface value
+	# holds one, with p as that Player inside it. Done once the structs are known and before names are
+	# declared, since p is declared like any variable.
+	[FindTypeBranches: ref ProgramNode program;]
+		new Nodes all;
+		call all.Program: program;
+		while (all.Next)
+			if all.statement is empty continue;
+			ref Stmt one: all.statement;
+			if one is WhenStmt w
+				while each branch in w.branches
+					call FindTypeBranch: w branch;
+				;;
+			;;
+		;;
+	[end]
+
+	[FindTypeBranch: WhenStmt w; ref WhenBranch branch;]
+		int count: branch.values.list.len;
+		if count is 0 or count > 2 return;
+		ref Expr first: branch.values.list:0;
+		if first is NameExpr type
+			if (Naming.HasDot: type.name) return;
+			ref StructSymbol s;
+			if not (Binder.StructNamed: type.name s) return;
+			if s.is_interface return;
+			if count is 2
+				ref Expr second: branch.values.list:1;
+				if second is NameExpr n
+					if (Naming.HasDot: n.name) return;
+					ref VarDecl d: new VarDecl;
+					d.head.start is type.head.start;
+					d.head.stop is n.head.stop;
+					d.type is new TypeRef;
+					d.type.name is type.name;
+					d.type.start is type.head.start;
+					d.type.stop is type.head.stop;
+					d.name is n.name;
+					d.name_start is n.head.start;
+					d.name_stop is n.head.stop;
+					d.is_new is true;
+					d.narrows is w.subject;
+					ref Stmt made: d;
+					call InsertFirst: branch.body made;
+				;;
+				else
+					return;
+				;;
+			;;
+			branch.type_name is type.name;
+			branch.type_start is type.head.start;
+			branch.type_stop is type.head.stop;
+			branch.values.list.len is 0;
+		;;
+	[end]
+
+	[InsertFirst: Stmts body; ref Stmt one;]
+		body.list++ one;
+		int i: body.list.len - 1;
+		while i > 0
+			body.list:i is body.list:(i - 1);
+			i--;
+		;;
+		body.list:0 is one;
+	[end]
+
+	# ---------------------------------------------------------------- what a struct owns
+
+	# The objects a struct owns: its new fields, and those of the structs stored inside it. A struct that
+	# owns objects can't be an array element, because PHI frees and copies what it owns one slot at a time.
+	[FindOwnedSlots: ref StructSymbol s;]
+		if s.owned_slots_found return;
+		s.owned_slots_found is true;    # (from here: a struct that holds itself is an error of its layout, and reads what there is so far)
+		Binder.file is s.decl.file;
+		while each f in s.fields
+			ptr<PhiType> t: f.type;
+			OwnedSlot slot;
+			slot.offset is f.offset;
+			slot.array is 0;
+			if (t.IsObject)
+				slot.of is t.struct_;
+				s.owned_slots++ slot;
+				continue;
+			;;
+			if (t.IsHeapText)
+				slot.of is text;
+				s.owned_slots++ slot;
+				continue;
+			;;
+			if t.open
+				# an array that grows: its room, and the objects in it
+				slot.of is elements;
+				if (t.IsObjectArray)
+					slot.of is t.struct_;
+				;;
+				slot.array is (Types.Element: t);
+				s.owned_slots++ slot;
+				continue;
+			;;
+			if (t.IsObjectArray)
+				# each element is an object the struct owns
+				slot.of is t.struct_;
+				while int i: 0; i < t.length; i++;
+					slot.offset is f.offset + Types.address_size * i;
+					s.owned_slots++ slot;
+				;;
+				continue;
+			;;
+			if t.kind is not TypeKind.STRUCT continue;
+
+			ref StructSymbol inner: t.struct_;
+			call FindOwnedSlots: inner;
+			Binder.file is s.decl.file;
+			if not (inner.OwnsObjects) continue;
+			if (t.IsArray)
+				ptr<u8> name: (Words.Text: inner.name);
+				while each d in s.decl.fields
+					if d.name is f.name
+						call Wrong: d.start d.stop (name ' owns objects (new fields, or arrays without a size), so an array of them has to be objects too: new ' name ' ' (Words.Text: f.name) '[...];');
+						break;
+					;;
+				;;
+				continue;
+			;;
+			# (what's there now: one that holds itself, an error of its layout, adds to its own)
+			int count: inner.owned_slots.len;
+			while int i: 0; i < count; i++;
+				OwnedSlot moved: inner.owned_slots:i;
+				moved.offset++ f.offset;
+				s.owned_slots++ moved;
+			;;
+		;;
+	[end]
+
+	# Whether a struct will own objects, asked while structs are still being laid out (owned_slots comes
+	# after). One whose layout isn't finished is on the way to the field that asks, which is an array that
+	# grows: it owns that.
+	[WillOwnObjects: ref StructSymbol s; : bln]
+		if s.owned_slots_found
+			if s.owned_slots.len > 0 return true;
+		;;
+		if s.laying_out return true;
+		if not s.layout_done
+			call Layout: s;
+		;;
+		# (two structs that hold each other, an error of their layout, are asked about once)
+		if s.asked_owning return false;
+		s.asked_owning is true;
+		bln owns: false;
+		while each f in s.fields
+			ptr<PhiType> t: f.type;
+			owns is (t.IsObject) or (t.IsHeapText) or t.open or (t.IsObjectArray);
+			if not owns and t.kind is TypeKind.STRUCT
+				owns is (WillOwnObjects: t.struct_);
+			;;
+			if owns break;
+		;;
+		s.asked_owning is false;
+	[end: owns]
+
+	# The type of one element of an array with more than one size: for int table[3][2] a row, the struct
+	# int[2] with one field, its cells; for [4][3][2] a row of rows. Made here the first time a size is used,
+	# and the same struct every time after. 0 (and an error) when a size isn't a number known when the
+	# program is built, or the elements aren't numbers or plain structs.
+	[RowsOf: ptr<PhiType> element: 0; ref TypeRef written; Exprs sizes; ref Scope scope; : ptr<PhiType>]
+		bln plain: not (element.IsString) and not (element.IsObject) and not (element.IsArray);
+		if (element.IsStruct)
+			# (one that holds itself this way is an error of its layout, as with one size)
+			int before: Binder.said.items.len;
+			call Layout: element.struct_;
+			if Binder.said.items.len > before return 0;
+			plain is not (WillOwnObjects: element.struct_);
+		;;
+		if not plain
+			call Wrong: written.start written.stop ('an array of more than one size holds numbers, pointers or plain structs, kept in place, and this is ' (Binder.An: element));
+			return 0;
+		;;
+		ptr<PhiType> type: element;
+		ref TypeRef type_ref: written;
+		ref SourceFile in_file: Binder.file;
+		int i: sizes.list.len - 1;
+		while i >= 0
+			ref Expr size: sizes.list:i;
+			int n: (ConstantCount: size scope);
+			if n < 0 return 0;
+			ptr<ExprHead> at_: (size.Head);
+			if not (FitsMemory: type n at_.start at_.stop) return 0;
+			str name: ((Types.Show: type) '[' n ']');
+			Word named: (Words.Of: name);
+			ref StructSymbol row;
+			if not (Binder.StructNamed: named row)
+				ref StructDecl decl: new StructDecl;
+				decl.file is in_file;
+				decl.name is named;
+				decl.start is at_.start;
+				decl.stop is at_.stop;
+				decl.is_row is true;
+				ref NumberExpr count: new NumberExpr;
+				count.value is n;
+				count.head.start is at_.start;
+				count.head.stop is at_.stop;
+				ref FieldDecl cells: new FieldDecl;
+				cells.type is type_ref;
+				cells.name is row_cells;
+				cells.count is count;
+				cells.start is at_.start;
+				cells.stop is at_.stop;
+				decl.fields++ cells;
+				call Add: decl row;
+				call Layout: row;
+				call FindOwnedSlots: row;
+				Binder.file is in_file;
+			;;
+			type is (Types.Of: row);
+			type_ref is new TypeRef;
+			type_ref.name is named;
+			type_ref.start is at_.start;
+			type_ref.stop is at_.stop;
+			i--;
+		;;
+	[end: type]
+
+	# ---------------------------------------------------------------- layout
+
+	# Works out field offsets, each on a multiple of its type's alignment.
+	[Layout: ref StructSymbol s;]
+		if s.layout_done return;
+		# (a field's struct can be another file's: what's said after it is about this one's)
+		ref SourceFile was: Binder.file;
+		Binder.file is s.decl.file;
+		call LayOutFields: s;
+		Binder.file is was;
+	[end]
+
+	[LayOutFields: ref StructSymbol s;]
+		if s.laying_out
+			ptr<u8> name: (Words.Text: s.name);
+			call Wrong: s.decl.start s.decl.stop ('struct ' name ' contains itself; use a new ' name ' field (an object it owns) or a ptr<' name '> field instead');
+			s.layout_done is true;
+			return;
+		;;
+		s.laying_out is true;
+
+		# The one rule (Plan.md, "Atomics and struct layout"): each field on a multiple of its alignment
+		# (PhiType.Alignment), padding before it if it needs some, and the struct's size a multiple of its
+		# largest, as C lays a struct out; so every struct's shape is known from its declaration, and every
+		# word in it is aligned.
+		int offset: 0;
+		while each f in s.decl.fields
+			if f.is_volatile
+				Binder.volatiles is true;
+			;;
+			ref FieldSymbol before;
+			if (s.Find: f.name before)
+				call Wrong: f.start f.stop ('struct ' (Words.Text: s.name) ' already has a field named ' (Words.Text: f.name));
+				continue;
+			;;
+			ptr<PhiType> type: (FieldType: s f);
+			if type is 0 continue;
+			int alignment: (type.Alignment);
+			offset is (offset + alignment - 1) / alignment * alignment;
+			if alignment > s.alignment
+				s.alignment is alignment;
+			;;
+			ref FieldSymbol made: new FieldSymbol;
+			made.name is f.name;
+			made.type is type;
+			made.offset is offset;
+			s.fields++ made;
+			offset++ (type.ByteSize);
+		;;
+
+		# (so that in an array each one starts on a multiple of its alignment too)
+		s.size is (offset + s.alignment - 1) / s.alignment * s.alignment;
+		s.layout_done is true;
+		s.laying_out is false;
+	[end]
+
+	# What a field is, or 0 for one that isn't there because of an error in it.
+	[FieldType: ref StructSymbol s; ref FieldDecl f; : ptr<PhiType>]
+		ref Scope none;
+		ptr<u8> name: (Words.Text: f.name);
+		ptr<PhiType> type: (Resolve: f.type none true);
+		bln sized: f.count exists;
+		bln text_sized: f.text_size exists;
+
+		# int grid[3][2]: three rows of two
+		if f.more_sizes.list.len > 0 and not (type.IsError)
+			if f.is_new return 0;
+			type is (RowsOf: type f.type f.more_sizes none);
+			if type is 0 return 0;
+		;;
+		if s.decl.is_foreign and (f.is_new or text_sized or (type.IsString) or f.unsized)
+			call Wrong: f.start f.stop (name ': a foreign struct holds what C does: numbers, pointers, arrays of them, and other foreign structs');
+			return 0;
+		;;
+		if (type.IsChar) and sized and not text_sized and not f.is_new
+			# chr name[24]; (or [atmost 24]) is text, the same as str name: [24];
+			int characters: (ConstantCount: f.count none);
+			if characters < 0 return 0;
+			return (Types.TextOf: characters);
+		;;
+		if text_sized and not (type.IsString)
+			call WrongIn: f.text_size ('only text takes a size after \':\'; for an array write ' name '[...]');
+			return 0;
+		;;
+		if (type.IsString) and not f.is_new and not (f.unsized and not text_sized) return (TextField: f);
+		if f.unsized return (GrowingField: f type);
+		if f.is_new and (type.IsString)
+			# new str name; text that grows, owned by the struct
+			if sized or text_sized
+				call Wrong: f.start f.stop ('new str ' name '; is one text that grows; for an array of texts in a struct write str ' name '[8]: [40];');
+				return 0;
+			;;
+			return Types.heap_text;
+		;;
+		if f.is_new
+			# a separate object: the field holds its address
+			if (type.IsError) return 0;
+			if not (type.IsStruct)
+				call Wrong: f.type.start f.type.stop ('new is for structs; a ' (Types.Show: type) ' field is stored in the struct itself, so leave out new');
+				return 0;
+			;;
+			ptr<PhiType> object: (Types.ObjectOf: type.struct_);
+			if not sized return object;
+			# an array of objects the struct owns, each starting empty
+			int n: (ConstantCount: f.count none);
+			if n < 0 return 0;
+			return (Types.ArrayOf: object n f.filled);
+		;;
+		if (type.IsStruct)
+			ref StructSymbol inner: type.struct_;
+			if inner.is_interface
+				ptr<u8> shown: (Types.Show: type);
+				call Wrong: f.type.start f.type.stop ('a ' shown ' holds an object of whichever struct it is, so the field is new: new ' shown ' ' name ';');
+				return 0;
+			;;
+			call Layout: inner;
+		;;
+		if sized
+			int count: (ConstantCount: f.count none);
+			if count < 0 return 0;
+			ptr<ExprHead> at_: ((f.count).Head);
+			if not (FitsMemory: type count at_.start at_.stop) return 0;
+			type is (Types.ArrayOf: type count f.filled);
+		;;
+		if s.decl.is_foreign
+			if (ForeignAlignment: type) < 0
+				call Wrong: f.type.start f.type.stop (name ' is ' (Binder.An: type) ', but a foreign struct holds what C does: numbers, pointers, arrays of them, and other foreign structs');
+				return 0;
+			;;
+		;;
+	[end: type]
+
+	# str name: [24]; and str lines[8]: [40]; (eight texts of up to 40), kept in the struct
+	[TextField: ref FieldDecl f; : ptr<PhiType>]
+		ref Scope none;
+		ptr<u8> name: (Words.Text: f.name);
+		if f.count exists and f.text_size exists
+			int n: (ConstantCount: f.count none);
+			int each_: (ConstantCount: f.text_size none);
+			if n < 0 or each_ < 0 return 0;
+			ptr<PhiType> one: (Types.TextOf: each_);
+			ptr<ExprHead> at_: ((f.count).Head);
+			if not (FitsMemory: one n at_.start at_.stop) return 0;
+			return (Types.ArrayOf: one n f.filled);
+		;;
+		if f.count exists or f.unsized
+			call Wrong: f.start f.stop ('a str array in a struct needs a size for each text: str ' name '[8]: [40];');
+			return 0;
+		;;
+		if f.text_size is empty
+			str words: ('a str field needs a size: str ' name ': [24]; holds up to 24 characters in the struct, ');
+			words++ 'or new str ' name '; is text that grows (and makes the struct one PHI manages, declared with new)';
+			call Wrong: f.start f.stop words;
+			return 0;
+		;;
+		int characters: (ConstantCount: f.text_size none);
+		if characters < 0 return 0;
+	[end: (Types.TextOf: characters)]
+
+	# int scores[]; an array that grows, which the struct owns: where its elements are on the heap, how many
+	# there are, and the room (as an array variable without a size keeps them)
+	[GrowingField: ref FieldDecl f; ptr<PhiType> type: 0; : ptr<PhiType>]
+		if (type.IsError) return 0;
+		ptr<u8> name: (Words.Text: f.name);
+		ptr<u8> shown: (Types.Show: type);
+		ptr<PhiType> element: type;
+		if type.kind is TypeKind.STR
+			element is Types.str_;
+		;;
+		bln owns: false;
+		if (type.IsStruct)
+			ref StructSymbol held: type.struct_;
+			owns is held.is_interface;
+			if not owns
+				owns is (WillOwnObjects: held);
+			;;
+		;;
+		if f.is_new and not (type.IsStruct)
+			# (the field is there all the same, as numbers: one error, not one for each use of it)
+			if f.type.from_parameter
+				call Wrong: f.type.start f.type.stop ('new is for structs, and here the type is ' shown ': leave out new (without it the elements are objects all the same when the type is a struct PHI manages)');
+			;;
+			else
+				call Wrong: f.type.start f.type.stop ('new is for structs; for numbers, leave out new: ' shown ' ' name '[];');
+			;;
+		;;
+		elif f.is_new
+			element is (Types.ObjectOf: type.struct_);
+		;;
+		elif owns
+			# One of a struct's own types (Item items[];) is held as what it was given needs: a struct PHI
+			# manages as objects, as new Item items[]; would say.
+			if not f.type.from_parameter
+				# (and the field is there as that, so this is the only error for it)
+				str why: (shown ' owns objects (new fields, or arrays without a size)');
+				if type.struct_.is_interface
+					why is 'a ' shown ' holds an object';
+				;;
+				call Wrong: f.type.start f.type.stop (why ', so the elements are new: new ' shown ' ' name '[];');
+			;;
+			element is (Types.ObjectOf: type.struct_);
+		;;
+		elif (type.IsChar) or (type.kind is TypeKind.STR and f.text_size exists)
+			call Wrong: f.start f.stop ('an array of texts without a size holds texts that grow: str ' name '[];');
+			return 0;
+		;;
+		if (element.IsStruct)
+			ref StructSymbol of: element.struct_;
+			if not of.laying_out
+				call Layout: of;
+			;;
+		;;
+	[end: (Types.OpenOf: element)]
+
+	# What a foreign struct's field of this type starts on a multiple of; -1 if it can't be in one.
+	[ForeignAlignment: ptr<PhiType> t: 0; : int]
+		if (t.IsError) return 1;
+		if t.kind is TypeKind.STRUCT
+			ref StructSymbol s: t.struct_;
+			if s.decl.is_foreign return s.alignment;
+			return -1;
+		;;
+		if t.kind is TypeKind.STR or (t.IsObject) or t.open or t.filled return -1;
+		if (t.IsArray) return (t.ElementSize);
+	[end: (t.ByteSize)]
+
+	# ---------------------------------------------------------------- types as they're written
+
+	[ResolveError: ref TypeRef t; ptr<u8> message: 0; : ptr<PhiType>]
+		call Wrong: t.start t.stop message;
+	[end: Types.error]
+
+	# What a written type is. str is only allowed for variables.
+	[Resolve: ref TypeRef t; ref Scope scope; bln allow_str: false; : ptr<PhiType>]
+		Word name: t.name;
+		when name
+			is Word.INT Word.I32
+				return Types.int_;
+			;;
+			is Word.BYT Word.U8
+				return Types.u8_;
+			;;
+			is Word.BLN
+				return Types.bln_;
+			;;
+			is Word.CHR
+				return Types.chr_;
+			;;
+			is Word.U16
+				return Types.u16_;
+			;;
+			is Word.U32
+				return Types.u32_;
+			;;
+			is Word.I8
+				return Types.i8_;
+			;;
+			is Word.I16
+				return Types.i16_;
+			;;
+			is Word.LOCK
+				if (Binder.Is16: scope) return (ResolveError: t 'lock needs 32-bit code (a Kernel or a Program): 16-bit code has one core');
+				return Types.lock_;
+			;;
+			is Word.F16 Word.F32 Word.F64 Word.I64 Word.U64
+				return (Wider: t name scope);
+			;;
+			# C's ptrdiff_t and size_t: as wide as an address is in the program (64 bits in 64-bit code and on
+			# macOS, 32 elsewhere)
+			is Word.ISZ
+				if (Hosts.Is64: Binder.host) return Types.i64_;
+				return Types.int_;
+			;;
+			is Word.USZ
+				if (Hosts.Is64: Binder.host) return Types.u64_;
+				return Types.u32_;
+			;;
+			# C's long and unsigned long, as the system the program is for has them: 64 bits on macOS and
+			# 64-bit Linux, 32 on Windows (64-bit too) and the rest
+			is Word.LNG Word.ULNG
+				if Binder.host is Host.MACOS or Binder.host is Host.LINUX64 return (Wider: t name scope);
+				if name is Word.LNG return Types.int_;
+				return Types.u32_;
+			;;
+			is Word.STR
+				if allow_str return Types.str_;
+				return (ResolveError: t 'str can\'t be used here; use a u8 array (u8 name[16]) or ptr<u8>');
+			;;
+			is Word.VAR
+				return (ResolveError: t 'var needs a value to work out its type');
+			;;
+			is Word.PTR
+				ptr<PhiType> pointee: (Resolve: t.pointee scope false);
+				if (pointee.IsError) return Types.error;
+				return (Types.PointerTo: pointee);
+			;;
+			is Word.VEC
+				ptr<PhiType> lane: (Resolve: t.pointee scope false);
+				if (lane.IsError) return Types.error;
+				if not (lane.CanBeLane) return (ResolveError: t.pointee ('a vec\'s lanes are whole numbers (u8 to u64, int) or f32 or f64, and this is ' (Binder.An: lane)));
+				# (the intermediate form is what writes vector code: 64-bit programs, for now)
+				bln elsewhere: Types.address_size is not 8;
+				if scope exists
+					if scope.unit is not UnitKind.PROGRAM
+						elsewhere is true;
+					;;
+				;;
+				if elsewhere return (ResolveError: t 'vec is in 64-bit programs for now (--target linux64, windows64 or macos)');
+				return (Types.VecOf: lane);
+			;;
+			is Word.METHOD
+				return (MethodType: t scope);
+			;;
+			else
+			;;
+		;;
+
+		int place: (Binder.struct_places.Get: name);
+		if place is 0
+			place is (Binder.alias_places.Get: name);
+		;;
+		if place is not 0 return (Types.Of: Binder.structs:(place - 1));
+		place is (Binder.enum_places.Get: name);
+		if place is not 0 return (Types.EnumOf: Binder.enums:(place - 1));
+
+		ptr<u8> shown: (Words.Text: name);
+		place is (Binder.templates.Get: name);
+		if place is not 0
+			ref StructTemplate template: Binder.syntax_.templates:(place - 1);
+			str names: '';
+			str ints: '';
+			while int i: 0; i < template.parameters.len; i++;
+				if i > 0
+					names++ ' ';
+					ints++ ' ';
+				;;
+				names++ (Words.Text: template.parameters:i.name);
+				ints++ 'int';
+			;;
+			str many: 'a type';
+			if template.parameters.len is not 1
+				many is template.parameters.len ' types';
+			;;
+			return (ResolveError: t (shown ' takes ' many ': say which, as in ' shown '<' ints '> (it\'s declared struct.' shown '<' names '>)'));
+		;;
+	[end: (ResolveError: t ('unknown type \'' shown '\''))]
+
+	# the ones 16-bit code has no registers for
+	[Wider: ref TypeRef t; Word name: Word.NONE; ref Scope scope; : ptr<PhiType>]
+		if (Binder.Is16: scope) return (ResolveError: t ((Words.Text: name) ' needs 32-bit code (a Kernel or a Program)'));
+		when name
+			is Word.F16
+				return Types.f16_;
+			;;
+			is Word.F32
+				return Types.f32_;
+			;;
+			is Word.F64
+				return Types.f64_;
+			;;
+			is Word.I64 Word.LNG
+				return Types.i64_;
+			;;
+			else
+			;;
+		;;
+	[end: Types.u64_]
+
+	[MethodType: ref TypeRef t; ref Scope scope; : ptr<PhiType>]
+		new MethodSignature made;
+		bln wrong_: false;
+		bln arrays: false;
+		while each p in t.parameters
+			ptr<PhiType> one: (Resolve: p scope true);
+			# a struct parameter is the caller's object
+			if (one.IsStruct)
+				one is (Types.ObjectOf: one.struct_);
+			;;
+			if (one.IsError)
+				wrong_ is true;
+			;;
+			if (one.IsArray)
+				arrays is true;
+			;;
+			made.parameters++ one;
+		;;
+		ptr<PhiType> result: Types.void_;
+		if t.result exists
+			result is (Resolve: t.result scope true);
+		;;
+		if wrong_ or (result.IsError) return Types.error;
+		if (result.IsStruct)
+			result is (Types.ObjectOf: result.struct_);     # a new object, handed to the caller
+		;;
+		bln lends: false;
+		while int i: 0; i < made.parameters.len; i++;
+			bln lent: t.parameter_into:i;
+			ptr<PhiType> one: made.parameters:i;
+			if lent and not (one.IsString) return (ResolveError: t.parameters:i ('into is for a str parameter (the caller\'s own text), and this is ' (Binder.An: one)));
+			if lent
+				lends is true;
+			;;
+			made.lent++ lent;
+		;;
+		if lends and (Binder.Is16: scope) return (ResolveError: t 'a str into parameter needs 32-bit code (a Kernel or a Program)');
+		if arrays return (ResolveError: t 'a method called through a variable can\'t take an array yet');
+		if (result.IsString) and (Binder.Is16: scope) return (ResolveError: t.result 'a method called through a variable returns a str only in 32-bit code (a Kernel or a Program); return a number');
+		if not (result.IsNumeric) and not (result.IsWide) and not (result.IsFloat) and not (result.IsString) and not (result.IsObject) and not (result.IsVec) and result.kind is not TypeKind.VOID
+			return (ResolveError: t.result ('a method returns a number, a str or an object, not ' (Binder.An: result)));
+		;;
+		# (a number comes back as an int, whatever its size; a pointer or a method value stays what it is,
+		# which in 64-bit code is 64 bits)
+		made.result is (ResultKind: result);
+	[end: (Types.MethodOf: made)]
+
+	# What a method value's result is, as its type says it: a number of any size is an int (as a call by name
+	# hands it back in a register), but a pointer or a method value keeps its type, which is as wide as an
+	# address, and a u32 its own (as an int, one of 2 billion or more was a negative number to whatever used it).
+	[ResultKind: ptr<PhiType> result: 0; : ptr<PhiType>]
+		if (result.IsNumeric) and not (result.IsPointer) and not (result.IsMethod) and result is not Types.u32_ return Types.int_;
+	[end: result]
+
+	# ---------------------------------------------------------------- sizes
+
+	# Is count of these a size that can be? (Each fits; together they may not.)
+	[FitsMemory: ptr<PhiType> element: 0; int count: 0; int start: 0; int stop: 0; : bln]
+		i64 bytes: ((element.ElementSize) as i64) * count;
+		if bytes <= MOST_BYTES return true;
+		call Wrong: start stop (count ' of ' (Binder.An: element) ' is ' bytes ' bytes, and an array holds at most ' MOST_BYTES ' (1 GB)');
+	[end: false]
+
+	# An element count that must be known when the program is built, or -1 after an error.
+	[ConstantCount: ref Expr e; ref Scope scope; : int]
+		int most: MOST;
+		if (Binder.Is16: scope)
+			most is MOST_16;
+		;;
+		if scope exists
+			call Expressions.Bind: e scope;
+		;;
+		elif e is NumberExpr n
+			n.head.type is Types.int_;
+		;;
+		i64 value: 0;
+		if not (Folding.Evaluate: e addr value)
+			call WrongIn: e 'a size must be a number or a const known when the program is built';
+			return -1;
+		;;
+		if value > most
+			if most is MOST_16
+				call WrongIn: e ('an array or str written in place holds at most ' most ' in a 16-bit program');
+			;;
+			else
+				call WrongIn: e ('an array or str written in place holds at most ' most '; put a bigger one on the heap, like ptr<u8> buffer: new u8[' value '];');
+			;;
+			return -1;
+		;;
+		if value < 1
+			call WrongIn: e ('a size must be between 1 and ' most);
+			return -1;
+		;;
+	[end: value as int]
+}

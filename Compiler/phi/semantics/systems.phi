@@ -1,0 +1,820 @@
+# What's this system's and what's another's: the classes of a file for one system, its system calls, and
+# the functions of outside libraries (in Compiler/Phi.Compiler/Semantics/Binder.cs: KeepThisSystem on).
+use words;
+use source;
+use program;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.structs;
+
+# A class left out because it's for another system (phi.Name:Windows, built for Linux), and the systems
+# it has versions for, so using it says so.
+struct.OtherSystems
+{
+	Word name;
+	Word bases[];
+}
+
+# A plain value in a struct, and where.
+struct.Leaf
+{
+	int offset;
+	ptr<PhiType> type;
+}
+
+struct.EightBytes
+{
+	int offset;
+	int size;                   # the bytes of it the struct uses
+	bln floats;                 # they're all floats'
+}
+
+# (each a struct, so a method can be given one to fill)
+struct.LeafList
+{
+	Leaf list[];
+}
+
+struct.EightByteList
+{
+	EightBytes list[];
+}
+
+struct.PassedPieces
+{
+	StructPiece list[];
+	int where[];                # as OutsideFunctionDecl.piece_where; none when they all go as their types have it
+}
+
+phi.Systems:Library
+{
+	new OtherSystems elsewhere[];
+	new ByWord elsewhere_places;    # each name's place there, and 1
+	new ByWord kept_names;          # the names of the classes that are here
+	new ByWord sys_calls;           # by name: the place in the program's list, and 1; and so on
+	new ByWord libraries;
+	new ByWord functions;           # Library.Function
+	new ByWord raw_blocks;
+	new ByWord x64_blocks;
+	new ByWord arm_blocks;
+
+	[Start: ref ProgramNode program;]
+		elsewhere.len is 0;
+		call elsewhere_places.Clear;
+		call kept_names.Clear;
+		call sys_calls.Clear;
+		call libraries.Clear;
+		call functions.Clear;
+		call raw_blocks.Clear;
+		call x64_blocks.Clear;
+		call arm_blocks.Clear;
+		while each c in program.classes
+			c.file.system is Word.NONE;
+		;;
+	[end]
+
+	# Whether a file is in this build: one that's no system's own, or this one's.
+	[IsKept: ref SourceFile file; bln user_program: false; : bln]
+		if file.system is Word.NONE return true;
+		if not user_program return false;
+	[end: (Hosts.IsBase: Binder.host file.system)]
+
+	[CallsSystem: Word system; : bln]
+	[end: system is Word.LINUX or system is Word.LINUX32 or system is Word.LINUX64 or system is Word.PHI_OS]
+
+	# (:Windows and :MacOS modules call outside libraries' functions, as those that are no system's do)
+	[CallsOutside: Word system; : bln]
+	[end: system is Word.WINDOWS or system is Word.MAC_OS]
+
+	# Leaves out what's for another system: its classes, and its files' structs, enums, asm. blocks, system
+	# calls and outside functions. A file with a system's classes is that system's alone; a system call goes
+	# only in such a file, of a system that has them.
+	[Keep: ref ProgramNode program; bln user_program: false;]
+		while each c in program.classes
+			if c.for_struct is empty and c.file.system is Word.NONE and (Hosts.IsSystem: c.base)
+				c.file.system is c.base;
+			;;
+		;;
+		call CheckOneSystem: program;
+
+		while each c in program.classes
+			if c.for_struct exists continue;
+			if (IsKept: c.file user_program)
+				call kept_names.Set: c.name 1;
+				continue;
+			;;
+			int place: (elsewhere_places.Get: c.name);
+			if place is 0
+				elsewhere++;
+				place is elsewhere.len;
+				elsewhere:(place - 1).name is c.name;
+				call elsewhere_places.Set: c.name place;
+			;;
+			call AddOnce: elsewhere:(place - 1) c.base;
+		;;
+		call CheckVersions: program user_program;
+
+		while each sys_ in program.sys_calls
+			Binder.file is sys_.file;
+			Word system: sys_.file.system;
+			ptr<u8> name: (Words.Text: sys_.name);
+			if system is Word.NONE
+				call Wrong: sys_.start sys_.stop ('sys.' name ' goes in a module for the system it calls, one whose classes are :Linux, :Linux32, :Linux64 or :PhiOS (the system calls\' numbers are that system\'s own)');
+			;;
+			elif not (CallsSystem: system)
+				ptr<u8> its: (Words.Text: system);
+				call Wrong: sys_.start sys_.stop (its ' has no system calls a program makes itself, so sys.' name ' can\'t be in a :' its ' module');
+			;;
+		;;
+
+		# (a library named in a module that's no one system's is each system's it names a file for)
+		while each l in program.libraries
+			l.is_portable is (l.file.system is Word.NONE);
+			if l.is_portable or (CallsOutside: l.file.system) continue;
+			Binder.file is l.file;
+			call Wrong: l.start l.stop ('\'' (Words.Text: l.path) '\' is an outside library, named in a :Windows or :MacOS module, or in one that\'s no system\'s own (which Windows, macOS and 64-bit Linux programs all call)');
+		;;
+		call LeaveOut: program user_program;
+	[end]
+
+	[AddOnce: OtherSystems one; Word base;]
+		while int i: 0; i < one.bases.len; i++;
+			if one.bases:i is base return;
+		;;
+		one.bases++ base;
+	[end]
+
+	# each class of a file for one system is that system's (the first that isn't is said)
+	[CheckOneSystem: ref ProgramNode program;]
+		ref SourceFile told;
+		while each c in program.classes
+			Word system: c.file.system;
+			if c.for_struct exists or system is Word.NONE or c.base is system or c.file is told continue;
+			told is c.file;
+			Binder.file is c.file;
+			while each first in program.classes
+				if first.file is c.file and first.for_struct is empty and first.base is system
+					str words: ('this file is for :' (Words.Text: system) ' (' (Words.Text: first.name) '), so each of its classes is too; ');
+					words++ (Words.Text: c.name) ' (:' (Words.Text: c.base) ') goes in a file of its own';
+					call Wrong: c.base_start c.base_stop words;
+					break;
+				;;
+			;;
+		;;
+	[end]
+
+	# one version of each name for this system
+	[CheckVersions: ref ProgramNode program; bln user_program: false;]
+		new ByWord seen;
+		bln twice: false;
+		while each c in program.classes
+			if c.for_struct is empty and (Hosts.IsSystem: c.base) and (IsKept: c.file user_program)
+				int count: (seen.Get: c.name) + 1;
+				call seen.Set: c.name count;
+				if count > 1
+					twice is true;
+				;;
+			;;
+		;;
+		if not twice return;
+		while int i: 0; i < program.classes.len; i++;
+			ref ClassDecl first: program.classes:i;
+			if first.for_struct exists or not (Hosts.IsSystem: first.base) or not (IsKept: first.file user_program) or (seen.Get: first.name) < 2 continue;
+			call seen.Set: first.name 0;
+			while int k: i + 1; k < program.classes.len; k++;
+				ref ClassDecl second: program.classes:k;
+				if second.name is not first.name or second.for_struct exists or not (Hosts.IsSystem: second.base) or not (IsKept: second.file user_program) continue;
+				Binder.file is second.file;
+				str words: ((Words.Text: first.name) ' has a :' (Words.Text: first.base) ' and a :' (Words.Text: second.base) ' version, so which one ');
+				words++ (Hosts.Name: Binder.host) ' builds is unclear; keep one';
+				call Wrong: second.base_start second.base_stop words;
+				break;
+			;;
+		;;
+	[end]
+
+	[LeaveOut: ref ProgramNode program; bln user_program: false;]
+		int count: 0;
+		while int i: 0; i < program.classes.len; i++;
+			if (IsKept: program.classes:i.file user_program)
+				program.classes:count is program.classes:i;
+				count++;
+			;;
+		;;
+		program.classes.len is count;
+		count is 0;
+		while int i: 0; i < program.structs.len; i++;
+			if (IsKept: program.structs:i.file user_program)
+				program.structs:count is program.structs:i;
+				count++;
+			;;
+		;;
+		program.structs.len is count;
+		count is 0;
+		while int i: 0; i < program.enums.len; i++;
+			if (IsKept: program.enums:i.file user_program)
+				program.enums:count is program.enums:i;
+				count++;
+			;;
+		;;
+		program.enums.len is count;
+		count is 0;
+		while int i: 0; i < program.libraries.len; i++;
+			ref SourceFile f: program.libraries:i.file;
+			if (IsKept: f user_program) and (f.system is Word.NONE or (CallsOutside: f.system))
+				program.libraries:count is program.libraries:i;
+				count++;
+			;;
+		;;
+		program.libraries.len is count;
+		count is 0;
+		while int i: 0; i < program.outside_functions.len; i++;
+			ref SourceFile f: program.outside_functions:i.file;
+			if (IsKept: f user_program) and (f.system is Word.NONE or (CallsOutside: f.system))
+				program.outside_functions:count is program.outside_functions:i;
+				count++;
+			;;
+		;;
+		program.outside_functions.len is count;
+		count is 0;
+		while int i: 0; i < program.raw_blocks.len; i++;
+			if (IsKept: program.raw_blocks:i.file user_program)
+				program.raw_blocks:count is program.raw_blocks:i;
+				count++;
+			;;
+		;;
+		program.raw_blocks.len is count;
+		count is 0;
+		while int i: 0; i < program.sys_calls.len; i++;
+			ref SourceFile f: program.sys_calls:i.file;
+			if (IsKept: f user_program) and (CallsSystem: f.system)
+				program.sys_calls:count is program.sys_calls:i;
+				count++;
+			;;
+		;;
+		program.sys_calls.len is count;
+	[end]
+
+	# For a name (or Name.Member) whose class is only another system's: why it can't be used here; else ''.
+	[OnlyElsewhere: Word name; : str]
+		ptr<u8> text: (Words.Text: name);
+		int dot: 0;
+		while text:dot is not 0 and text:dot is not '.'
+			dot++;
+		;;
+		Word head: (Words.OfBytes: text dot);
+		int place: (elsewhere_places.Get: head);
+		if place is 0 or (kept_names.Get: head) is not 0 return '';
+		str why: ((Words.Text: head) ' has no version for ' (Hosts.Name: Binder.host) ': there\'s only ');
+		while int i: 0; i < elsewhere:(place - 1).bases.len; i++;
+			if i > 0
+				why++ ' and ';
+			;;
+			why++ ':' (Words.Text: elsewhere:(place - 1).bases:i);
+		;;
+	[end: why]
+
+	# ---------------------------------------------------------------- what's declared for the build
+
+	# asm.Name for 16-bit and 32-bit code, x64.Name beside it for 64-bit code, and arm.Name for ARM
+	[DeclareBlocks: ref ProgramNode program;]
+		while int i: 0; i < program.raw_blocks.len; i++;
+			ref RawBlockDecl raw: program.raw_blocks:i;
+			Binder.file is raw.file;
+			bln fresh: false;
+			when raw.language
+				is Word.X64
+					fresh is ((x64_blocks.Get: raw.name) is 0);
+					if fresh call x64_blocks.Set: raw.name i + 1;
+				;;
+				is Word.ARM
+					fresh is ((arm_blocks.Get: raw.name) is 0);
+					if fresh call arm_blocks.Set: raw.name i + 1;
+				;;
+				else
+					fresh is ((raw_blocks.Get: raw.name) is 0);
+					if fresh call raw_blocks.Set: raw.name i + 1;
+				;;
+			;;
+			if not fresh
+				call Wrong: raw.start raw.stop ('an assembly block named ' (Words.Text: raw.language) '.' (Words.Text: raw.name) ' already exists');
+			;;
+		;;
+	[end]
+
+	[TypeText: ref TypeRef t; : str]
+		if t.pointee is empty return ((Words.Text: t.name) '');
+	[end: ((Words.Text: t.name) '<' (TypeText: t.pointee) '>')]
+
+	# What a system call or outside function takes and gives, by type alone: 'int ptr<u8> u32: ptr<u8>'.
+	[Shape: ref OutsideParameter parameters[]; ref TypeRef result; : str]
+		str shape: '';
+		while int i: 0; i < parameters.len; i++;
+			if i > 0
+				shape++ ' ';
+			;;
+			shape++ (TypeText: parameters:i.type);
+		;;
+		if result exists
+			shape++ ': ' (TypeText: result);
+		;;
+	[end: shape]
+
+	[DeclareSysCalls: ref ProgramNode program;]
+		ref Scope none;
+		while int i: 0; i < program.sys_calls.len; i++;
+			ref SysCallDecl sys_: program.sys_calls:i;
+			Binder.file is sys_.file;
+			ptr<u8> name: (Words.Text: sys_.name);
+			str shape: (Shape: sys_.parameters sys_.result);
+			int place: (sys_calls.Get: sys_.name);
+			if place is not 0
+				# two modules may declare the same call the same way (a program's own, and lib/phi/host's)
+				ref SysCallDecl first: program.sys_calls:(place - 1);
+				str before: (Shape: first.parameters first.result);
+				if first.number is not sys_.number or not (Strings.Same: before shape)
+					str words: ('sys.' name ' is declared differently in ' (Words.Text: first.file.path) ' (number ' first.number ': ');
+					words++ before '); one name is one system call, declared the same way everywhere';
+					call Wrong: sys_.start sys_.stop words;
+				;;
+				continue;
+			;;
+			call sys_calls.Set: sys_.name i + 1;
+			if sys_.parameters.len > 6
+				call Wrong: sys_.start sys_.stop ('sys.' name ' takes ' sys_.parameters.len ' values, but a system call takes at most 6');
+			;;
+			sys_.parameter_types.len is 0;
+			while each p in sys_.parameters
+				sys_.parameter_types++ (Structs.Resolve: p.type none false);
+			;;
+			sys_.result_type is Types.int_;
+			if sys_.result exists
+				sys_.result_type is (Structs.Resolve: sys_.result none false);
+			;;
+		;;
+	[end]
+
+	[DeclareLibraries: ref ProgramNode program;]
+		while int i: 0; i < program.libraries.len; i++;
+			ref LibraryUseDecl l: program.libraries:i;
+			Binder.file is l.file;
+			if l.paths.len > 1 or l.is_portable
+				call ChooseFile: l;
+			;;
+			int place: (libraries.Get: l.name);
+			if place is 0
+				call libraries.Set: l.name i + 1;
+				continue;
+			;;
+			ref LibraryUseDecl named: program.libraries:(place - 1);
+			if (Words.Lower: named.path) is not (Words.Lower: l.path)
+				call Wrong: l.start l.stop ((Words.Text: l.name) ' is already the name of \'' (Words.Text: named.path) '\' (' (Words.Text: named.file.path) '); give \'' (Words.Text: l.path) '\' another');
+			;;
+		;;
+	[end]
+
+	# a library several systems have: this system's file of it, if one is named
+	[ChooseFile: ref LibraryUseDecl l;]
+		Word system: (Hosts.System: Binder.host);
+		int count: 0;
+		Word mine: Word.NONE;
+		Word second: Word.NONE;
+		Word unknown: Word.NONE;
+		while int i: 0; i < l.paths.len; i++;
+			Word its: (Hosts.SystemOf: l.paths:i);
+			if its is Word.NONE
+				if unknown is Word.NONE
+					unknown is l.paths:i;
+				;;
+				continue;
+			;;
+			if its is not system continue;
+			count++;
+			if count is 1
+				mine is l.paths:i;
+			;;
+			elif count is 2
+				second is l.paths:i;
+			;;
+		;;
+		if unknown is not Word.NONE
+			call Wrong: l.start l.stop ('\'' (Words.Text: unknown) '\' doesn\'t say which system it\'s on: a library\'s file ends in .dll (Windows) or .dylib (macOS), or is a framework\'s path');
+		;;
+		elif count > 1
+			call Wrong: l.start l.stop ('\'' (Words.Text: mine) '\' and \'' (Words.Text: second) '\' are both ' (Words.Text: system) '\'s; name one file for each system');
+		;;
+		l.path is Word.NONE;
+		if count is 1
+			l.path is mine;
+		;;
+	[end]
+
+	[DeclareFunctions: ref ProgramNode program;]
+		while int i: 0; i < program.outside_functions.len; i++;
+			ref OutsideFunctionDecl f: program.outside_functions:i;
+			Binder.file is f.file;
+			int library: (libraries.Get: f.library);
+			if library is 0
+				ptr<u8> its: (Words.Text: f.library);
+				call Wrong: f.start f.stop (its ' isn\'t an outside library\'s name here: one is named with use \'its file\' as ' its '; in this file or one it uses');
+				continue;
+			;;
+			Word full: (Naming.Joined: f.library f.name);
+			int place: (functions.Get: full);
+			if place is not 0
+				ref OutsideFunctionDecl first: program.outside_functions:(place - 1);
+				str before: (Shape: first.parameters first.result);
+				str shape: (Shape: f.parameters f.result);
+				if not (Strings.Same: before shape)
+					call Wrong: f.start f.stop ((Words.Text: full) ' is declared differently in ' (Words.Text: first.file.path) ' (' before '); one name is one function, declared the same way everywhere');
+				;;
+				continue;
+			;;
+			call functions.Set: full i + 1;
+			f.library_path is program.libraries:(library - 1).path;
+			call FunctionTypes: f full;
+		;;
+	[end]
+
+	[FunctionTypes: ref OutsideFunctionDecl f; Word full;]
+		ref Scope none;
+		f.parameter_types.len is 0;
+		f.declared_types.len is 0;
+		f.has_structs is false;
+		f.lowered is false;
+		while each p in f.parameters
+			ptr<PhiType> one: (Structs.Resolve: p.type none false);
+			f.parameter_types++ one;
+			f.declared_types++ one;
+			if (one.IsStruct)
+				f.has_structs is true;
+			;;
+		;;
+		f.result_type is Types.int_;
+		if f.result exists
+			f.result_type is (Structs.Resolve: f.result none false);
+			if (f.result_type.IsStruct)
+				f.has_structs is true;
+			;;
+		;;
+		while int i: 0; i < f.parameters.len; i++;
+			if (f.declared_types:i.IsStruct) continue;
+			str problem: (TypeProblem: f.declared_types:i);
+			if problem.len > 0
+				ref OutsideParameter p: f.parameters:i;
+				call Wrong: p.start p.stop ((Words.Text: full) '\'s \'' (Words.Text: p.name) '\' is ' problem);
+			;;
+		;;
+		if f.result exists and not (f.result_type.IsStruct)
+			str problem: (TypeProblem: f.result_type);
+			if problem.len > 0
+				call Wrong: f.result.start f.result.stop ('what ' (Words.Text: full) ' gives is ' problem);
+			;;
+		;;
+	[end]
+
+	# Why a type can't go to or come from an outside function yet, or '': a number, bln, chr, enum or pointer
+	# goes in one register, as the system's functions take them.
+	[TypeProblem: ptr<PhiType> t: 0; : str]
+		if (t.IsFloat) and t.kind is not TypeKind.F64 and t.kind is not TypeKind.F32
+			return ('a ' (Types.Show: t) ', and an outside function\'s floats are f64 and f32');
+		;;
+		if (not (t.IsNumeric) and not (t.IsWide) and not (t.IsFloat)) or (t.IsArray)
+			return ('a ' (Types.Show: t) ', but an outside function takes and gives only numbers, bln, chr, enums and pointers');
+		;;
+	[end: '']
+
+	# ---------------------------------------------------------------- structs C takes and gives by value
+
+	# The plain values a struct is made of, with where each is; false when it has an array or anything else in it.
+	[Leaves: ptr<PhiType> t: 0; int at_: 0; LeafList leaves; : bln]
+		while each f in t.struct_.fields
+			if (f.type.IsStruct)
+				if not (Leaves: f.type at_ + f.offset leaves) return false;
+				continue;
+			;;
+			if (f.type.IsArray) or (not (f.type.IsNumeric) and not (f.type.IsWide) and not (f.type.IsFloat)) return false;
+			Leaf one;
+			one.offset is at_ + f.offset;
+			one.type is f.type;
+			leaves.list++ one;
+		;;
+	[end: true]
+
+	# one to four floats of one size, which ARM passes as floats
+	[FewFloats: LeafList leaves; : bln]
+		if leaves.list.len < 1 or leaves.list.len > 4 return false;
+		TypeKind kind: leaves.list:0.type.kind;
+		if kind is not TypeKind.F32 and kind is not TypeKind.F64 return false;
+		while each one in leaves.list
+			if one.type.kind is not kind return false;
+		;;
+	[end: true]
+
+	# A struct of 16 bytes or fewer, 8 bytes at a time as System V sorts them.
+	[Eights: ptr<PhiType> t: 0; LeafList leaves; EightByteList parts;]
+		int size: t.struct_.size;
+		while int at_: 0; at_ < size; at_++ 8;
+			int count: 0;
+			bln floats: true;
+			int used: 0;
+			while each one in leaves.list
+				if one.offset < at_ or one.offset >= at_ + 8 continue;
+				count++;
+				if not (one.type.IsFloat)
+					floats is false;
+				;;
+				int finish: one.offset + (one.type.ElementSize) - at_;
+				if finish > used
+					used is finish;
+				;;
+			;;
+			int left: size - at_;
+			if left > 8
+				left is 8;
+			;;
+			if count is 0
+				floats is false;
+				used is left;
+			;;
+			if floats
+				if used > 4
+					used is 8;
+				;;
+			;;
+			else
+				# (whole bytes go as the register's width that holds them: 1, 2, 4 or 8)
+				if used <= 1
+					used is 1;
+				;;
+				elif used <= 2
+					used is 2;
+				;;
+				elif used <= 4
+					used is 4;
+				;;
+				else
+					used is 8;
+				;;
+				if at_ + used > size
+					used is left;
+				;;
+			;;
+			EightBytes part;
+			part.offset is at_;
+			part.size is used;
+			part.floats is floats;
+			parts.list++ part;
+		;;
+	[end]
+
+	# the whole number of this many bytes, or 0
+	[WholeOf: int bytes: 0; : ptr<PhiType>]
+		when bytes
+			is 1
+				return Types.u8_;
+			;;
+			is 2
+				return Types.u16_;
+			;;
+			is 4
+				return Types.u32_;
+			;;
+			is 8
+				return Types.u64_;
+			;;
+			else
+			;;
+		;;
+	[end: 0]
+
+	# A struct by value as this system's C passes it: its pieces, each in the place of one plain value (none:
+	# its address is passed), or why it can't be yet. On ARM, up to four floats of one size go as floats, up
+	# to 16 bytes as one or two whole registers, and more by address; 64-bit Windows passes 1, 2, 4 or 8 bytes
+	# whole and anything else by address; 32-bit Windows puts the struct itself on the stack.
+	[StructPieces: ptr<PhiType> t: 0; PassedPieces pieces; : str]
+		int size: t.struct_.size;
+		ptr<u8> name: (Types.Show: t);
+		if not t.struct_.decl.is_foreign
+			return ('a ' name ', and a struct C takes by value is one laid out as C\'s (struct.' (Words.Text: t.struct_.name) ' foreign)');
+		;;
+		new LeafList leaves;
+		bln plain: (Leaves: t 0 leaves);
+		if not plain
+			leaves.list.len is 0;
+		;;
+		StructPiece one;
+		one.parameter is 0;
+		if Binder.host is Host.LINUX64
+			# System V: 16 bytes or fewer go 8 at a time, in a float register when those 8 are all floats and
+			# a whole one otherwise; more go on the stack, the struct itself
+			if size > 16
+				while int at_: 0; at_ < size; at_++ 8;
+					one.offset is at_;
+					one.type is (WholeOf: (Least: 8 size - at_));
+					if one.type is 0 return ('a ' name ' of ' size ' bytes, which can\'t go by value yet (a multiple of 4 can)');
+					pieces.list++ one;
+					pieces.where++ 2;
+				;;
+				return '';
+			;;
+			new EightByteList parts;
+			call Eights: t leaves parts;
+			while each part in parts.list
+				one.offset is part.offset;
+				if part.floats
+					int count: 0;
+					ptr<PhiType> only: 0;
+					while each leaf in leaves.list
+						if leaf.offset >= part.offset and leaf.offset < part.offset + 8
+							count++;
+							if count is 1
+								only is leaf.type;
+							;;
+						;;
+					;;
+					one.type is Types.u64_;
+					if count is 1
+						one.type is only;
+					;;
+					pieces.list++ one;
+					pieces.where++ (count > 1) as int;
+					continue;
+				;;
+				one.type is (WholeOf: part.size);
+				if one.type is 0 return ('a ' name ' of ' size ' bytes, which can\'t go by value yet');
+				pieces.list++ one;
+				pieces.where++ 0;
+			;;
+			return '';
+		;;
+		if (Hosts.IsArm: Binder.host)
+			if (FewFloats: leaves)
+				while each leaf in leaves.list
+					one.offset is leaf.offset;
+					one.type is leaf.type;
+					pieces.list++ one;
+				;;
+				return '';
+			;;
+			if size > 16 return '';
+			while int at_: 0; at_ < size; at_++ 8;
+				one.offset is at_;
+				one.type is (WholeOf: (Least: 8 size - at_));
+				if one.type is 0 return ('a ' name ' of ' size ' bytes, which can\'t go by value yet (8, 12 and 16 can, and 1, 2 and 4)');
+				pieces.list++ one;
+			;;
+			return '';
+		;;
+		one.offset is 0;
+		one.type is (WholeOf: size);
+		if (Hosts.Is64: Binder.host)
+			if one.type is not 0
+				pieces.list++ one;
+			;;
+			return '';
+		;;
+		if size % 4 is 0
+			one.type is Types.u32_;
+			while int at_: 0; at_ < size; at_++ 4;
+				one.offset is at_;
+				pieces.list++ one;
+			;;
+			return '';
+		;;
+		if one.type is 0 return ('a ' name ' of ' size ' bytes, which can\'t go by value yet (1, 2 or a multiple of 4 can)');
+		pieces.list++ one;
+	[end: '']
+
+	[Least: int a: 0; int b: 0; : int]
+		if a < b return a;
+	[end: b]
+
+	# An outside function that takes or gives a struct by value, made what the generators call: parameter_types
+	# becomes what's really passed, and the rest says how. Done at its first call, when every struct is laid out.
+	[LowerOutside: ref OutsideFunctionDecl f;]
+		if not f.has_structs or f.lowered return;
+		f.lowered is true;
+		str full: ((Words.Text: f.library) '.' (Words.Text: f.name));
+		int variadic: f.variadic_from;
+		f.parameter_types.len is 0;
+		if (f.result_type.IsStruct)
+			call LowerResult: f full;
+			if f.result_address_first
+				f.piece_where++ 0;
+				f.copied++ 0;
+				f.parameter_types++ (Types.PointerTo: Types.u8_);
+				if variadic >= 0 and not (Hosts.IsArm: Binder.host)
+					variadic++;             # (ARM's isn't among C's values)
+				;;
+			;;
+		;;
+		while int i: 0; i < f.declared_types.len; i++;
+			ptr<PhiType> t: f.declared_types:i;
+			if not (t.IsStruct)
+				f.in_pieces++ false;
+				f.piece_where++ 0;
+				f.copied++ 0;
+				f.parameter_types++ t;
+				continue;
+			;;
+			new PassedPieces pieces;
+			str problem: (StructPieces: t pieces);
+			if problem.len > 0
+				call Wrong: f.parameters:i.start f.parameters:i.stop (full '\'s \'' (Words.Text: f.parameters:i.name) '\' is ' problem);
+			;;
+			f.in_pieces++ true;
+			if pieces.list.len is 0
+				f.parameter_types++ (Types.PointerTo: Types.u8_);
+				f.piece_where++ 0;
+				if problem.len > 0
+					f.copied++ 0;
+				;;
+				else
+					f.copied++ t.struct_.size;
+				;;
+				continue;
+			;;
+			while int k: 0; k < pieces.list.len; k++;
+				pieces.list:k.parameter is i;
+				f.pieces++ pieces.list:k;
+				f.parameter_types++ pieces.list:k.type;
+				int goes: 0;
+				if k < pieces.where.len
+					goes is pieces.where:k;
+				;;
+				f.piece_where++ goes;
+				f.copied++ 0;
+			;;
+			if variadic >= 0 and i < f.variadic_from
+				variadic++ pieces.list.len - 1;
+			;;
+		;;
+		f.variadic_from is variadic;
+	[end]
+
+	[LowerResult: ref OutsideFunctionDecl f; ptr<u8> full: 0;]
+		ptr<PhiType> result: f.result_type;
+		ptr<u8> name: (Types.Show: result);
+		int size: result.struct_.size;
+		f.struct_result is result;
+		f.result_type is Types.int_;
+		if not result.struct_.decl.is_foreign
+			call Wrong: f.result.start f.result.stop ('what ' full ' gives is a ' name ', and a struct C gives by value is one laid out as C\'s (struct.' (Words.Text: result.struct_.name) ' foreign)');
+			return;
+		;;
+		new LeafList leaves;
+		if not (Leaves: result 0 leaves)
+			leaves.list.len is 0;
+		;;
+		if (Hosts.IsArm: Binder.host)
+			f.result_address_first is true;
+			if (FewFloats: leaves)
+				f.arm_struct_kind is 3;
+				if leaves.list:0.type.kind is TypeKind.F32
+					f.arm_struct_kind is 2;
+				;;
+				f.arm_struct_size is leaves.list.len;
+				return;
+			;;
+			if size > 16
+				f.arm_struct_kind is 4;
+				return;
+			;;
+			int last: size;
+			if size > 8
+				last is size - 8;
+			;;
+			if (WholeOf: last) is not 0
+				f.arm_struct_kind is 1;
+				f.arm_struct_size is size;
+				return;
+			;;
+			call Wrong: f.result.start f.result.stop ('what ' full ' gives is a ' name ' of ' size ' bytes, which can\'t come back by value yet');
+			return;
+		;;
+		if Binder.host is Host.LINUX64
+			# (16 bytes or fewer come back in registers, which the generator stores; more, where the first value says)
+			f.result_address_first is true;
+			if size <= 16
+				new EightByteList parts;
+				call Eights: result leaves parts;
+				while each part in parts.list
+					RegisterPart one;
+					one.offset is part.offset;
+					one.size is part.size;
+					one.in_float is part.floats;
+					f.register_parts++ one;
+				;;
+			;;
+			return;
+		;;
+		if (WholeOf: size) is not 0
+			f.result_type is (WholeOf: size);
+			return;
+		;;
+		f.result_address_first is true;
+	[end]
+}

@@ -29,6 +29,10 @@ phi.Hosts:Library
 	[IsWindows: Host host; : bln]
 	[end: host is Host.WINDOWS or host is Host.WINDOWS64]
 
+	# one whose programs are 64-bit code: an address is 8 bytes
+	[Is64: Host host; : bln]
+	[end: host is Host.LINUX64 or host is Host.WINDOWS64 or host is Host.MACOS]
+
 	[IsLinux: Host host; : bln]
 	[end: host is Host.LINUX or host is Host.LINUX64]
 
@@ -36,22 +40,79 @@ phi.Hosts:Library
 	[CallsC: Host host; : bln]
 	[end: (IsWindows: host) or host is Host.MACOS or host is Host.LINUX64]
 
-	# whether an outside library's file is this system's: a .dll is Windows', a .dylib or a framework
-	# macOS's, a .so Linux's
-	[HasFile: Host host; Word file; : bln]
-		str lower: '';
-		ptr<u8> path: (Words.Text: file);
-		while int i: 0; path:i is not 0; i++;
-			u8 c: path:i;
-			if c >= 'A' and c <= 'Z'
-				c is (c + 32) as u8;
+	[IsArm: Host host; : bln]
+	[end: host is Host.MACOS]
+
+	[Name: Host host; : ptr<u8>]
+		when host
+			is Host.LINUX
+				return 'Linux';
 			;;
-			lower++ c as chr;
+			is Host.WINDOWS
+				return 'Windows';
+			;;
+			is Host.LINUX64
+				return '64-bit Linux';
+			;;
+			is Host.WINDOWS64
+				return '64-bit Windows';
+			;;
+			is Host.MACOS
+				return 'macOS';
+			;;
+			else
+			;;
 		;;
-		if (Strings.Ends: lower '.dll') return (IsWindows: host);
-		if (Strings.Ends: lower '.dylib') or (Strings.Contains: lower '.framework/') return host is Host.MACOS;
-		if (Strings.Ends: lower '.so') or (Strings.Contains: lower '.so.') return (IsLinux: host);
+	[end: 'PHI OS']
+
+	# a class's base that's a system's own (phi.Sockets:Windows), and whether it's this one's
+	[IsSystem: Word base; : bln]
+	[end: base >= Word.LINUX and base <= Word.PHI_OS]
+
+	[IsBase: Host host; Word base; : bln]
+		when base
+			is Word.LINUX
+				return (IsLinux: host);
+			;;
+			is Word.LINUX32
+				return host is Host.LINUX;
+			;;
+			is Word.LINUX64
+				return host is Host.LINUX64;
+			;;
+			is Word.WINDOWS
+				return (IsWindows: host);
+			;;
+			is Word.MAC_OS
+				return host is Host.MACOS;
+			;;
+			is Word.PHI_OS
+				return host is Host.PHI_OS;
+			;;
+			else
+			;;
+		;;
 	[end: false]
+
+	# the system's name where outside libraries' files are told apart, or NONE
+	[System: Host host; : Word]
+		if (IsWindows: host) return Word.WINDOWS;
+		if host is Host.MACOS return Word.MAC_OS;
+		if (IsLinux: host) return Word.LINUX;
+	[end: Word.NONE]
+
+	# the system an outside library's file is on, by how it's named: a .dll is Windows', a .dylib or a
+	# framework macOS's, a .so Linux's; NONE for any other
+	[SystemOf: Word file; : Word]
+		str lower: (Words.Text: (Words.Lower: file));
+		if (Strings.Ends: lower '.dll') return Word.WINDOWS;
+		if (Strings.Ends: lower '.dylib') or (Strings.Contains: lower '.framework/') return Word.MAC_OS;
+		if (Strings.Ends: lower '.so') or (Strings.Contains: lower '.so.') return Word.LINUX;
+	[end: Word.NONE]
+
+	[HasFile: Host host; Word file; : bln]
+		Word its: (SystemOf: file);
+	[end: its is not Word.NONE and its is (System: host)]
 
 	# Whether a C library's PHI library is used in place of it: where there's none of its files.
 	[StandsIn: ref LibraryUseDecl library; Host host; : bln]

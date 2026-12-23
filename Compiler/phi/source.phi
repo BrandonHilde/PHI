@@ -14,6 +14,7 @@ struct.SourceFile
 	Word path;
 	ptr<u8> text;               # with a zero after it
 	int size;
+	Word system;                # the system its classes are for (:Linux), or NONE: set by the binder (Systems.Keep)
 	bln is_compiled;            # a compiled library's: declarations with no code, from a .philib
 	bln ascii;                  # every character is one byte (and one unit)
 	int line_starts[];

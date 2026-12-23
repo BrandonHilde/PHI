@@ -1,0 +1,48 @@
+# Binding a program: names looked up, types and storage worked out, and all of it checked (BindProgram in
+# Compiler/Phi.Compiler/Semantics/Binder.cs). It also writes compound assignments as plain ones (x++ 2 as
+# x is x + 2) and such, so what comes after has less to know.
+use words;
+use source;
+use program;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.structs;
+use semantics.systems;
+
+phi.Binding:Library
+{
+	bln user_program;
+	bln protected_mode;
+
+	[HasBase: ref ProgramNode program; Word base; : bln]
+		while each c in program.classes
+			if c.base is base return true;
+		;;
+	[end: false]
+
+	# The structs and enums of what's this system's, which everything else needs known.
+	[Structs: ref ProgramNode program; ref DiagnosticBag bag; Host host;]
+		call Binder.Start: program bag host;
+		call Structs.Start;
+		call Systems.Start: program;
+
+		# Kernel classes make a 32-bit kernel, Program classes a user program (and a system's own classes,
+		# :Linux or :Windows, are a program's); otherwise it's a 16-bit program. What's for another system
+		# is left out first.
+		user_program is (HasBase: program Word.PROGRAM);
+		if not user_program
+			while each c in program.classes
+				if (Hosts.IsSystem: c.base)
+					user_program is true;
+				;;
+			;;
+		;;
+		call Systems.Keep: program user_program;
+		call Structs.DeclareEnums: program;
+		call Structs.DeclareStructs: program;
+		call Structs.FindTypeBranches: program;
+		protected_mode is not user_program and (HasBase: program Word.KERNEL);
+	[end]
+}

@@ -7,6 +7,7 @@
 //   dump FILE.phi SYSTEM    the whole program a file is, with all it uses, on a system
 //   dump LIST SYSTEM        (macos, linux, linux64, windows, windows64, phios)
 //   dump LIST SYSTEM time
+//   dump FILE.phi SYSTEM STAGE, dump LIST SYSTEM STAGE    what the binder makes of it too, up to a stage (Bound.cs)
 //   dump builtins           the built-ins' table
 //   dump FILE.phi fold      each expression's value, if it's known when it's built, for types given in turn
 using System.Diagnostics;
@@ -18,6 +19,7 @@ using Phi.Compiler.Syntax;
 
 bool timed = args.Length > 1 && args[^1] == "time";
 bool fold = args.Length > 1 && args[1] == "fold";
+string? stage = args.Length > 2 && args[2] != "time" ? args[2] : null;
 Host? whole = args.Length > 1 && args[1] != "time" && !fold ? args[1] switch
 {
     "phios" => Host.PhiOS, "linux" => Host.Linux, "linux64" => Host.Linux64, "windows" => Host.Windows, "windows64" => Host.Windows64, _ => Host.MacOS,
@@ -47,6 +49,12 @@ string Tree(string path)
     if (whole != null) program.Uses.Clear();    // (their places are in many files)
     var dump = new Dump();
     dump.Program(program);
+    if (stage != null && !bag.HasErrors)
+    {
+        dump.o.Clear();
+        new Bound(program, bag, whole!.Value, stage, dump.o);
+        dump.Program(program);
+    }
     dump.Said(bag);
     return dump.o.ToString();
 }

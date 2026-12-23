@@ -1,0 +1,366 @@
+# What the binder knows while it works, and what it hands on (the fields of Binder, and BoundProgram, in
+# Compiler/Phi.Compiler/Semantics/Binder.cs). The binder is several classes, each a part of the work on
+# the state here: Binder.file is the file what's being bound came from, and call Wrong: ... says an
+# error in it.
+use words;
+use source;
+use program;
+use user.strings;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+
+# Names and what each stands for, in the order they were declared.
+struct.Names
+{
+	Word words[];
+	ref Symbol symbols[];
+	int slots[];                # each word's place in words and 1, at its hash or after it; none while there are few
+
+	# where a name is, or -1
+	[Find: Word word: Word.NONE; : int]
+		if slots.len is 0
+			while int i: 0; i < words.len; i++;
+				if words:i is word return i;
+			;;
+			return -1;
+		;;
+		int slot: (word as int) & (slots.len - 1);
+		while slots:slot is not 0
+			if words:(slots:slot - 1) is word return slots:slot - 1;
+			slot is (slot + 1) & (slots.len - 1);
+		;;
+	[end: -1]
+
+	[Has: Word word: Word.NONE; : bln]
+	[end: (Find: word) >= 0]
+
+	# what a name stands for; false when it's nobody's
+	[Get: Word word: Word.NONE; ref Symbol found; : bln]
+		int at_: (Find: word);
+		if at_ < 0 return false;
+		found is symbols:at_;
+	[end: true]
+
+	# a name declared, or declared again as something else
+	[Set: Word word: Word.NONE; ref Symbol symbol;]
+		int at_: (Find: word);
+		if at_ >= 0
+			symbols:at_ is symbol;
+			return;
+		;;
+		words++ word;
+		symbols++ symbol;
+		if words.len > 8
+			if slots.len < words.len * 2
+				call Place;
+			;;
+			else
+				call Put: words.len - 1;
+			;;
+		;;
+	[end]
+
+	# the name in a place is another from now on
+	[Rename: int at_: 0; Word word: Word.NONE;]
+		words:at_ is word;
+		if slots.len > 0 call Place;
+	[end]
+
+	[Place]
+		int size: 32;
+		while size < words.len * 3
+			size is size * 2;
+		;;
+		slots.len is 0;
+		while slots.len < size
+			slots++ 0;
+		;;
+		while int i: 0; i < words.len; i++;
+			call Put: i;
+		;;
+	[end]
+
+	[Put: int i: 0;]
+		int slot: (words:i as int) & (slots.len - 1);
+		while slots:slot is not 0
+			slot is (slot + 1) & (slots.len - 1);
+		;;
+		slots:slot is i + 1;
+	[end]
+}
+
+# The names of a class, or of one of its methods.
+struct.Scope
+{
+	ref ClassDecl class_;       # none for the one struct methods are looked for from (Binder.main_scope)
+	UnitKind unit;
+	ref MethodSymbol method_;   # none for a class's own
+	Names names;
+}
+
+# A program has a 16-bit boot unit and maybe an OS unit, or a kernel's, or a program's.
+struct.BoundUnit
+{
+	UnitKind kind;
+	ref ClassDecl classes[];
+	ref MethodSymbol methods[];
+	ref VariableSymbol variables[];
+	ref RawBlockDecl raw_blocks[];
+	bln used_builtins[];        # by their place in Builtins.all
+	ref OutsideFunctionDecl outside_functions[];    # the outside libraries' functions the code calls, for the import table
+	ref MethodSymbol foreign_entries[];             # the methods outside code calls (addr foreign Name), each needing an entry
+
+	# Of those, the ones whose entry is taken the system's way (in a :Windows or :MacOS module: Windows'
+	# own callbacks are stdcall in 32-bit code) and C's (anywhere else: a C library's are cdecl there). The
+	# two differ only in 32-bit Windows code
+	ref MethodSymbol foreign_system[];
+	ref MethodSymbol foreign_c[];
+	Names class_names;          # class-level names, for {name} in asm blocks: variables and constants
+}
+
+struct.BoundProgram
+{
+	ref SourceFile file;
+	ref BoundUnit units[];      # those it has, in UnitKind's order
+	Host host;
+
+	# Something in it is volatile (a variable, a field, a pointer) or is at an address of its own: memory
+	# that changes by itself, whose every read goes to it. The optimiser uses no read of memory twice in
+	# such a program.
+	bln volatiles;
+}
+
+# The methods of the program by their whole names, Class.Name, in the order they were declared.
+struct.MethodEntry
+{
+	UnitKind unit;
+	Word full;
+	bln gone;                   # taken out again
+	ref MethodSymbol method_;   # one that's declared,
+	ref MethodDecl decl;        # or, in the table of those to come, what will be, and from where
+	ref Scope scope;
+	int next;                   # the next with this whole name, and 1
+	int next_same;              # the next whose name ends the same (.Name), and 1
+}
+
+struct.MethodTable
+{
+	MethodEntry entries[];
+	ByWord first;               # the first with a whole name, and 1,
+	ByWord first_same;          # and with an ending,
+	ByWord last_same;           # and its last
+
+	[Clear]
+		entries.len is 0;
+		call first.Clear;
+		call first_same.Clear;
+		call last_same.Clear;
+	[end]
+
+	# where one is, or -1
+	[Find: UnitKind unit; Word full: Word.NONE; : int]
+		int at_: (first.Get: full);
+		while at_ > 0
+			if entries:(at_ - 1).unit is unit and not entries:(at_ - 1).gone return at_ - 1;
+			at_ is entries:(at_ - 1).next;
+		;;
+	[end: -1]
+
+	[Add: MethodEntry one;]
+		Word ending: (Naming.Ending: one.full);
+		one.next is (first.Get: one.full);
+		one.next_same is 0;
+		entries++ one;
+		int place: entries.len;
+		call first.Set: one.full place;
+		int last: (last_same.Get: ending);
+		if last is 0
+			call first_same.Set: ending place;
+		;;
+		else
+			entries:(last - 1).next_same is place;
+		;;
+		call last_same.Set: ending place;
+	[end]
+}
+
+phi.Naming:Library
+{
+	# what's after a name's last dot, or all of it
+	[Ending: Word name: Word.NONE; : Word]
+		int dot: (LastDot: name);
+		if dot < 0 return name;
+		ptr<u8> text: (Words.Text: name);
+	[end: (Words.Of: text + dot + 1)]
+
+	# what's before it, or NONE
+	[Before: Word name: Word.NONE; : Word]
+		int dot: (LastDot: name);
+		if dot < 0 return Word.NONE;
+	[end: (Words.OfBytes: (Words.Text: name) dot)]
+
+	# where a name's last dot is, or -1
+	[LastDot: Word name: Word.NONE; : int]
+		ptr<u8> text: (Words.Text: name);
+		int i: (Words.Size: name) - 1;
+		while i >= 0
+			if text:i is '.' return i;
+			i--;
+		;;
+	[end: -1]
+
+	[HasDot: Word name: Word.NONE; : bln]
+	[end: (LastDot: name) >= 0]
+
+	# two names with a dot between them
+	[Joined: Word before: Word.NONE; Word after: Word.NONE; : Word]
+		str whole: ((Words.Text: before) '.' (Words.Text: after));
+	[end: (Words.Of: whole)]
+
+	# A struct's (or its methods' class's) name as part of an assembly label: Stack<int> is Stack_of_int,
+	# and Map<str ptr<u8>> is Map_of_str_ptr_of_u8 (Templates.Label). A name with none of that in it is itself.
+	[Label: Word name: Word.NONE; : Word]
+		ptr<u8> text: (Words.Text: name);
+		bln plain: true;
+		while int i: 0; i < (Words.Size: name); i++;
+			if text:i is '<' or text:i is '['
+				plain is false;
+				break;
+			;;
+		;;
+		if plain return name;
+		str label: '';
+		while int i: 0; i < (Words.Size: name); i++;
+			when text:i
+				is '<'
+					label++ '_of_';
+				;;
+				is '>' ']'
+				;;
+				is ' '
+					label++ '_';
+				;;
+				is ':'
+					label++ '_to';
+				;;
+				is '['
+					label++ '_by_';
+				;;
+				else
+					label++ text:i as chr;
+				;;
+			;;
+		;;
+	[end: (Words.Of: label)]
+}
+
+phi.Binder:Library
+{
+	ref SourceFile main_file;
+	ref DiagnosticBag said;
+	Host host;
+	ref SourceFile file;        # the file the code being checked came from, for errors
+	ref ProgramNode syntax_;    # the program being bound, all its files'
+	bln volatiles;              # a volatile declaration (or one at an address) was bound
+	bln said_no_outside;        # a program that calls a C library, for a system that can't: that's been said, and the rest would follow from it
+
+	bln has_units[4];           # by UnitKind
+	ref BoundUnit units[4];
+	ref Scope scopes[];         # each class's that has a unit, in order
+
+	new MethodTable methods;
+	new MethodTable to_come;        # while the classes are being declared: the methods still to be
+
+	# The structs and enums, in order, and each name's place in its list and 1; a struct's other names
+	# (struct.Name is Other) by themselves.
+	ref StructSymbol structs[];
+	new ByWord struct_places;
+	new ByWord alias_places;
+	ref EnumSymbol enums[];
+	new ByWord enum_places;
+	new ByWord templates;           # the structs that take types, by their place in the program's list and 1
+
+	int unsafe_depth;
+
+	# everything as it is before a program is bound
+	[Start: ref ProgramNode program; ref DiagnosticBag bag; Host for_;]
+		main_file is program.file;
+		file is program.file;
+		said is bag;
+		host is for_;
+		syntax_ is program;
+		volatiles is false;
+		said_no_outside is false;
+		while int i: 0; i < 4; i++;
+			has_units:i is false;
+		;;
+		scopes.len is 0;
+		call methods.Clear;
+		call to_come.Clear;
+		structs.len is 0;
+		call struct_places.Clear;
+		call alias_places.Clear;
+		enums.len is 0;
+		call enum_places.Clear;
+		call templates.Clear;
+		while int i: 0; i < program.templates.len; i++;
+			ref StructTemplate one: program.templates:i;
+			if (templates.Get: one.name) is 0
+				call templates.Set: one.name i + 1;
+			;;
+		;;
+		unsafe_depth is 0;
+		Types.address_size is 4;
+		if (Hosts.Is64: for_)
+			Types.address_size is 8;
+		;;
+	[end]
+
+	[Wrong: int start: 0; int stop: 0; ptr<u8> message: 0;]
+		if not said_no_outside
+			call said.Error: file start stop message;
+		;;
+	[end]
+
+	# the same, about an expression
+	[WrongIn: ref Expr e; ptr<u8> message: 0;]
+		ptr<ExprHead> head: (e.Head);
+		call Wrong: head.start head.stop message;
+	[end]
+
+	# what binding found an expression is; one that isn't bound is an error's
+	[TypeOf: ref Expr e; : ptr<PhiType>]
+		ptr<ExprHead> head: (e.Head);
+		if head.type is 0 return Types.error;
+	[end: head.type]
+
+	# a struct by its name (its own, not another it has)
+	[StructNamed: Word name: Word.NONE; ref StructSymbol found; : bln]
+		int place: (struct_places.Get: name);
+		if place is 0 return false;
+		found is structs:(place - 1);
+	[end: true]
+
+	# 16-bit code: the boot sector's, or the OS classes'
+	[Is16: ref Scope scope; : bln]
+		if scope is empty return false;
+	[end: scope.unit is UnitKind.BOOT or scope.unit is UnitKind.OS]
+
+	# a type's name with an a or an an before it
+	[An: ptr<PhiType> t: 0; : ptr<u8>]
+		ptr<u8> name: (Types.Show: t);
+		str text: 'a ';
+		when name:0
+			is 'a' 'e' 'i' 'o' 'A' 'E' 'I' 'O'
+				text is 'an ';
+			;;
+			else
+				if (t.IsFloat)              # an f64 ("eff")
+					text is 'an ';
+				;;
+			;;
+		;;
+		text++ name;
+	[end: (Words.Text: (Words.Of: text))]
+}

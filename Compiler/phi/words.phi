@@ -113,6 +113,14 @@ enum.Word
 	PROGRAM
 	LIBRARY
 	FLOAT
+	BOOTLOADER
+	OS
+	LINUX
+	LINUX32
+	LINUX64
+	WINDOWS
+	MAC_OS
+	PHI_OS
 }
 
 struct.WordEntry
@@ -136,7 +144,7 @@ phi.Words:Library
 		'takes' 'empty' 'below' 'above' 'atmost' 'atleast' 'at' 'phi' 'asm' 'x64' 'arm' 'struct'
 		'enum' 'interface' 'use' 'const' 'volatile' 'atomic' 'locked' 'into' 'throw' 'throws' 'sys' 'foreign'
 		'void' 'room' 'writes' 'len' 'self' 'Ref' 'Error' 'ref#none'
-		'Kernel' 'Program' 'Library' 'Float';
+		'Kernel' 'Program' 'Library' 'Float' 'Bootloader' 'OS' 'Linux' 'Linux32' 'Linux64' 'Windows' 'MacOS' 'PhiOS';
 
 	WordEntry entries[];        # by a Word's number
 	int places[];               # which Word is there, or 0 while it's free; a power of 2 of them
@@ -231,6 +239,19 @@ phi.Words:Library
 		room is room + size + 1;
 		left is left - size - 1;
 	[end: kept]
+
+	# a name with its capital letters small (A to Z)
+	[Lower: Word word: Word.NONE; : Word]
+		str lower: '';
+		ptr<u8> text: (Text: word);
+		while int i: 0; text:i is not 0; i++;
+			u8 c: text:i;
+			if c >= 'A' and c <= 'Z'
+				c is (c + 32) as u8;
+			;;
+			lower++ c as chr;
+		;;
+	[end: (Of: lower)]
 
 	[Grow]
 		int size: 4096;

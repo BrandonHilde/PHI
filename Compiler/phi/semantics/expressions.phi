@@ -1,0 +1,12 @@
+# What expressions are (BindExpr in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+
+phi.Expressions:Library
+{
+	[Bind: ref Expr e; ref Scope scope;]
+		throw 'binding expressions isn\'t written yet';
+	[end]
+}

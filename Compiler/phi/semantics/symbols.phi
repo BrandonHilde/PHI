@@ -76,6 +76,7 @@ struct.VariableSymbol has Symbol
 	# are (on the heap), how many there are, and the room there is; ++ makes more room as it's needed.
 	bln growing_array;
 
+	bln in_block;               # its name is declared more than once, in separate blocks of its method: it's seen only in its own
 	bln is_static;              # its values are known when the program is built, and go straight in the data:
 	StaticValue static_values[];
 	bln needs_init_code;        # its declaration runs code where it appears
@@ -220,6 +221,8 @@ struct.StructSymbol
 	ref FieldSymbol fields[];
 	int size;
 	bln layout_done;
+	bln laying_out;             # it's being laid out: one met again now holds itself
+	bln asked_owning;           # and what it will own is being asked
 	int alignment;              # what it starts on a multiple of: its largest field's (see PhiType.Alignment)
 
 	# Every object this struct owns, in address order: its new fields, including those of struct fields

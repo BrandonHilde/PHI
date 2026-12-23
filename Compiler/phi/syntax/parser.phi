@@ -14,6 +14,92 @@ use syntax.token;
 use syntax.lexer;
 use syntax.tree;
 
+phi.Keywords:Library
+{
+	# the error for a keyword used as a name, with other names to try when there are common ones
+	[KeywordNameMessage: Word word: Word.NONE; ptr<u8> what: 0; : str]
+		str message: ('\'' (Words.Text: word) '\' is a keyword and can\'t be a ' what ' name');
+		ptr<u8> others: (Alternatives: word);
+		if others is not 0
+			message++ '; try ' others;
+		;;
+	[end: message]
+
+	[Alternatives: Word word: Word.NONE; : ptr<u8>]
+		when word
+			is Word.AT
+				return '\'pos\' or \'offset\'';
+			;;
+			is Word.REF
+				return '\'link\', \'from\' or \'href\'';
+			;;
+			is Word.END
+				return '\'stop\' or \'last\'';
+			;;
+			is Word.ABOVE
+				return '\'upper\' or \'over\'';
+			;;
+			is Word.BELOW
+				return '\'lower\' or \'under\'';
+			;;
+			is Word.ATMOST
+				return '\'most\' or \'max\'';
+			;;
+			is Word.ATLEAST
+				return '\'least\' or \'min\'';
+			;;
+			is Word.IN
+				return '\'input\'';
+			;;
+			is Word.OUT
+				return '\'output\'';
+			;;
+			is Word.FREE
+				return '\'spare\' or \'unused\'';
+			;;
+			is Word.EMPTY
+				return '\'blank\' or \'none\'';
+			;;
+			is Word.LOG
+				return '\'entry\' or \'history\'';
+			;;
+			is Word.SIZEOF
+				return '\'size\'';
+			;;
+			is Word.LOCK
+				return '\'guard\' or \'mutex\'';
+			;;
+			is Word.LOCKED
+				return '\'held\' or \'taken\'';
+			;;
+			is Word.ATOMIC
+				return '\'shared\' or \'whole\'';
+			;;
+			is Word.INTO
+				return '\'target\'';
+			;;
+			is Word.RETURN
+				return '\'result\'';
+			;;
+			is Word.ASK
+				return '\'question\' or \'prompt\'';
+			;;
+			is Word.HAS
+				return '\'holds\' or \'found\'';
+			;;
+			is Word.EXISTS
+				return '\'present\' or \'found\'';
+			;;
+			is Word.WHEN
+				return '\'time\' or \'moment\'';
+			;;
+			is Word.EACH
+				return '\'item\' or \'every\'';
+			;;
+		;;
+	[end: 0]
+}
+
 # A token changed as it was read: the first half of a '>>' taken (ptr<ptr<u8>>).
 struct.SplitToken
 {
@@ -273,89 +359,6 @@ struct.Parser
 			if words:i is word return true;
 		;;
 	[end: false]
-
-	# the error for a keyword used as a name, with other names to try when there are common ones
-	[KeywordNameMessage: Word word: Word.NONE; ptr<u8> what: 0; : str]
-		str message: ('\'' (Words.Text: word) '\' is a keyword and can\'t be a ' what ' name');
-		ptr<u8> others: (Alternatives: word);
-		if others is not 0
-			message++ '; try ' others;
-		;;
-	[end: message]
-
-	[Alternatives: Word word: Word.NONE; : ptr<u8>]
-		when word
-			is Word.AT
-				return '\'pos\' or \'offset\'';
-			;;
-			is Word.REF
-				return '\'link\', \'from\' or \'href\'';
-			;;
-			is Word.END
-				return '\'stop\' or \'last\'';
-			;;
-			is Word.ABOVE
-				return '\'upper\' or \'over\'';
-			;;
-			is Word.BELOW
-				return '\'lower\' or \'under\'';
-			;;
-			is Word.ATMOST
-				return '\'most\' or \'max\'';
-			;;
-			is Word.ATLEAST
-				return '\'least\' or \'min\'';
-			;;
-			is Word.IN
-				return '\'input\'';
-			;;
-			is Word.OUT
-				return '\'output\'';
-			;;
-			is Word.FREE
-				return '\'spare\' or \'unused\'';
-			;;
-			is Word.EMPTY
-				return '\'blank\' or \'none\'';
-			;;
-			is Word.LOG
-				return '\'entry\' or \'history\'';
-			;;
-			is Word.SIZEOF
-				return '\'size\'';
-			;;
-			is Word.LOCK
-				return '\'guard\' or \'mutex\'';
-			;;
-			is Word.LOCKED
-				return '\'held\' or \'taken\'';
-			;;
-			is Word.ATOMIC
-				return '\'shared\' or \'whole\'';
-			;;
-			is Word.INTO
-				return '\'target\'';
-			;;
-			is Word.RETURN
-				return '\'result\'';
-			;;
-			is Word.ASK
-				return '\'question\' or \'prompt\'';
-			;;
-			is Word.HAS
-				return '\'holds\' or \'found\'';
-			;;
-			is Word.EXISTS
-				return '\'present\' or \'found\'';
-			;;
-			is Word.WHEN
-				return '\'time\' or \'moment\'';
-			;;
-			is Word.EACH
-				return '\'item\' or \'every\'';
-			;;
-		;;
-	[end: 0]
 
 	# A declaration starts with a type keyword, or with a struct name followed by a name.
 	[AtDeclaration: : bln]
