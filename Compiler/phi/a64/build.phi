@@ -1,0 +1,617 @@
+# A whole macOS program's assembly, from what the binder made of it (Compiler/Phi.Compiler/CodeGen/A64/A64Generator.cs).
+#
+# The contract between methods: a method's arguments are at [sp] when it's called (the last lowest, 8 bytes each), what
+# it gives is in x0 (d0 for a float, q0 for a vec); it keeps x19 to x27; x28 is the thread's block, x29 the frame's.
+use words;
+use source;
+use runtime;
+use syntax.tree;
+use semantics.binder;
+use semantics.builtins;
+use semantics.declare;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use ir.form;
+use ir.ir;
+use ir.options;
+use ir.registers;
+use a64.arm;
+use a64.data;
+use a64.emit;
+use a64.more;
+use a64.objects;
+use a64.order;
+use a64.shape;
+use a64.vecs;
+use a64.write;
+use data.buffer;
+use user.paths;
+use user.strings;
+
+phi.ArmBuild:Library
+{
+	const int NO_FILE: -1;
+
+	ref BoundUnit unit;
+	ref ProgramNode program;
+	ref DiagnosticBag bag;
+	new RegisterSet registers;
+	bln failed;
+
+	# Registers for values: x10-x15 are a call's to change, x19-x27 each method's to keep, v16-v27 the floats' and vecs'.
+	# (The emitter writes x4 and x5 only as it sets up a call of the library's; x0 to x3 are also the f16 routine's, and
+	# x6 to x9, x16, x17 its own in other places.)
+	[Give]
+		if registers.caller.len > 0 return;
+		registers.caller++ 10 11 12 13 14 15;
+		registers.callee++ 19 20 21 22 23 24 25 26 27;
+		while int k: 16; k < 28; k++;
+			registers.floats++ Registers.FLOATS + k;
+		;;
+		registers.spare++ 4 5;
+		registers.on_arm is true;
+		registers.reuse is true;
+	[end]
+
+	[NotYet: ref SourceFile file; int start: 0; int stop: 0; Word who: Word.NONE; ptr<u8> why: '';]
+		failed is true;
+		ptr<u8> name: 'the program';
+		if who is not Word.NONE
+			name is (Words.Text: who);
+		;;
+		call bag.Error: file start stop (name ' uses ' why ', which macOS programs can\'t do yet');
+	[end]
+
+	# The program's assembly into out_, or false: what's wrong is said.
+	[Program: ref ProgramNode of; ref BoundUnit its; ref DiagnosticBag said; bln debugs: false; Buffer out_; : bln]
+		program is of;
+		unit is its;
+		bag is said;
+		failed is false;
+		while each b in unit.raw_blocks
+			if b.language is Word.ARM continue;
+			call NotYet: b.file b.start b.stop Word.NONE ('an x86 assembly block (' (Words.Text: b.language) '.' (Words.Text: b.name) '; ARM\'s is arm.' (Words.Text: b.name) ')');
+			return false;
+		;;
+		call Give;
+		call A64.Start;
+		A64.debug_info is debugs;
+		ref RegisterSet all: registers as ref;
+		call Objects.Start: unit all;
+		call ArmVecs.Start;
+		call Arm.Start: unit;
+		call ArmOrder.Start: unit;
+		ArmMore.catches is Form.catches;
+
+		# each class's own statements, a method of their own, called in order from _main
+		Word starts[];
+		while each c in unit.classes
+			ref ClassDecl class_: c;
+			ref MethodSymbol m;
+			if not (Arm.OwnStatements: class_ m) continue;
+			A64.file is c.file;
+			if (Method: m ('class ' (Words.Text: c.name) '\'s own statements (' (Paths.Name: (Words.Text: c.file.path)) ')'))
+				starts++ m.label;
+			;;
+		;;
+		while each one in unit.methods
+			if one.is_outside continue;
+			ref MethodSymbol m: one;
+			A64.file is (Declaring.FileOf: m.decl);
+			bln made_: (Method: m ((Words.Text: m.name) ' (' (Paths.Name: (Words.Text: A64.file.path)) ')'));
+		;;
+		while each one in unit.foreign_entries
+			ref MethodSymbol m: one;
+			if not m.is_outside call ForeignEntry: m;
+		;;
+		while each b in unit.raw_blocks
+			ref RawBlockDecl block_: b;
+			call RawBlock: block_;
+		;;
+		if failed return false;
+
+		# what follows isn't PHI code: a fault in it has no line
+		call A64.Line: 'phi_line_end:';
+		MarkedLine last;
+		last.line is 0;
+		last.text is NO_FILE;
+		A64.marks++ last;
+		call Objects.Write;
+		call HeapEntries;
+		if failed return false;
+		call A64.Need: 'phi_exit';
+		call A64.Need: 'phi_fault_register';
+		call A64.Need: 'phi_main_thread';
+		new RuntimeFiles used;
+		if not (Library_: used) return false;
+
+		# the code, then the data after it: written in one text, and put in the program's order at the end
+		int code_ends: A64.code.bytes.len;
+		call A64.Line: '; ---- data';
+		call Objects.WriteTables;
+		call ArmVecs.WriteConstants;
+		call ArmData.Lines;
+		call ArmData.Variables: unit;
+		int data_ends: A64.code.bytes.len;
+		call Header: starts used;
+		int header_ends: A64.code.bytes.len;
+
+		call out_.Clear;
+		ptr<u8> text: (A64.code.Text);
+		call out_.AddBytes: text + data_ends header_ends - data_ends;
+		call Code: out_ code_ends;
+		call out_.Add: 'Lphi_line_end:\n';
+		while each f in used.list
+			call out_.Add: '\n; ---- library: ';
+			call out_.Add: (Words.Text: f.name);
+			call out_.AddByte: '\n';
+			call LibraryText: out_ f.text;
+		;;
+		call out_.AddByte: '\n';
+		call out_.AddBytes: text + code_ends data_ends - code_ends;
+		if debugs call DebugUnit: out_;
+	[end: true]
+
+	# the code, without the barriers after reads of class variables nothing writes (a64/order.phi)
+	[Code: Buffer out_; int size: 0;]
+		ptr<u8> text: (A64.code.Text);
+		int from: 0;
+		if ArmOrder.ordered
+			call ArmOrder.NoteReached: unit;
+			while each b in A64.barriers
+				if not (ArmOrder.Dropped: b) continue;
+				call out_.AddBytes: text + from b.from - from;
+				from is b.to;
+			;;
+		;;
+		call out_.AddBytes: text + from size - from;
+	[end]
+
+	# a runtime file's text: its lines' ends as this program's, and one at its end
+	[LibraryText: Buffer out_; ptr<u8> text: '';]
+		int size: 0;
+		while text:size is not 0
+			size++;
+		;;
+		int from: 0;
+		int to: size;
+		call A64.Trimmed: text addr from addr to;
+		while int k: 0; k < to; k++;
+			if text:k is '\r' and text:(k + 1) is '\n' continue;
+			call out_.AddByte: text:k;
+		;;
+		call out_.AddByte: '\n';
+	[end]
+
+	[Header: Word starts[]; RuntimeFiles used;]
+		call A64.Line: ('; macOS program (Apple Silicon) generated by phi from ' (Paths.Name: (Words.Text: program.file.path)));
+		call A64.Line: '\t.section __TEXT,__text,regular,pure_instructions';
+		call A64.Line: '\t.p2align 2';
+		call A64.Line: 'phi_image_base:';
+		call A64.Line: '\t.globl _main';
+		call A64.Line: '_main:';
+		call A64.Line: '\tstp x29, x30, [sp, #-32]!';
+		call A64.Line: '\tmov x29, sp';
+		call A64.Line: '\tstp x19, x20, [sp, #16]';
+		call A64.Line: '\tmov x19, x0                 ; argc';
+		call A64.Line: '\tmov x20, x1                 ; argv';
+		call A64.Line: '\tadrp x28, phi_main_thread@PAGE';
+		call A64.Line: '\tadd x28, x28, phi_main_thread@PAGEOFF   ; this thread\'s block';
+		call A64.Line: '\tstr x28, [x28]';
+		while each f in used.list
+			while each start in f.starts.list
+				call A64.Line: '\tmov x0, x19';
+				call A64.Line: '\tmov x1, x20';
+				call A64.Line: ('\tbl ' (Words.Text: start));
+			;;
+		;;
+		if unit.foreign_c.len > 0
+			# (it may be called on a thread of the library's own, at any time: its locks are taken as ones another thread may
+			# want from the start)
+			call A64.Line: '\tadrp x9, phi_threads_many@PAGE';
+			call A64.Line: '\tmov w10, #1';
+			call A64.Line: '\tstr w10, [x9, phi_threads_many@PAGEOFF]';
+		;;
+		while each start in starts
+			call A64.Line: ('\tbl ' (Words.Text: start));
+		;;
+		call A64.Line: 'phi_halt:';
+		call A64.Line: '\tmov w0, #0';
+		call A64.Line: '\tb phi_exit';
+	[end]
+
+	# ---------------------------------------------------------------- the runtime's files
+
+	# the files that define what the code needs, with what they need, each once
+	[Library_: RuntimeFiles used; : bln]
+		Word target: (Words.Of: 'arm64_macos');
+		ref RuntimeTarget its;
+		call Runtime.Load: target its;
+		# (as their names sort, a byte at a time; the program's own Heap is what the runtime calls phi_heap_alloc and
+		# phi_heap_free: HeapEntries)
+		Word sorted[];
+		while each symbol in A64.needed
+			if (Strings.Same: (Words.Text: symbol) 'phi_heap_alloc') or (Strings.Same: (Words.Text: symbol) 'phi_heap_free') continue;
+			sorted++ symbol;
+		;;
+		while int k: 1; k < sorted.len; k++;
+			Word one: sorted:k;
+			int j: k - 1;
+			while j >= 0
+				if not (Before: (Words.Text: one) (Words.Text: sorted:j)) break;
+				sorted:(j + 1) is sorted:j;
+				j--;
+			;;
+			sorted:(j + 1) is one;
+		;;
+		while each symbol in sorted
+			if (its.provided.Get: symbol) is 0
+				call NotYet: program.file 0 0 Word.NONE ('the library\'s ' (Words.Text: symbol));
+				return false;
+			;;
+		;;
+		while each symbol in sorted
+			call Visit: its symbol used;
+		;;
+	[end: true]
+
+	# whether a sorts before b, a byte at a time
+	[Before: ptr<u8> a: ''; ptr<u8> b: ''; : bln]
+		int k: 0;
+		while a:k is b:k and a:k is not 0
+			k++;
+		;;
+	[end: a:k < b:k]
+
+	[Visit: ref RuntimeTarget its; Word symbol: Word.NONE; RuntimeFiles used;]
+		int place: (its.provided.Get: symbol);
+		if place is 0
+			throw 'the ' (Words.Text: its.name) ' library has no \'' (Words.Text: symbol) '\'';
+		;;
+		ref RuntimeFile f: its.files:(place - 1);
+		while each had in used.list
+			if had is f return;
+		;;
+		used.list++ f;
+		while each more in f.requires.list
+			call Visit: its more used;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- one method
+
+	# One method, from the intermediate form; false (and an error) when it can't be.
+	[Method: ref MethodSymbol m; ptr<u8> what: ''; : bln]
+		str heading: what;
+		ref IrFunction fn;
+		str why: '';
+		ref SourceFile own: A64.file;
+		if not (Arm.Make: m fn why)
+			call NotYet: own m.decl.start m.decl.stop m.decl.name why;
+			return false;
+		;;
+		call Arm.Steps: m fn '';
+		while each tested in fn.type_tables
+			Word label: (Objects.TypeTable: tested);
+		;;
+		ref RegisterSet all: registers as ref;
+		call Registers.Give: fn all;
+		if Registers.used.list.len > 0
+			ref Block back;
+			ref Block rest;
+			if (Shape.EarlyReturn: fn back rest)
+				# (kept registers to save, and a way that returns at once: that way on values of its own)
+				call Shape.SplitEntry: fn;
+				call Registers.Give: fn all;
+			;;
+		;;
+		call Shape.ThroughX0: fn;
+		call A64.Line: '';
+		call A64.T: '; ---- ';
+		call A64.Line: heading;
+		call A64.Line: '\t.p2align 2';
+		call A64.T: (A64.Symbol: m.label);
+		call A64.Line: ':';
+		call Emit.Method: fn m.label;
+		if not A64.debug_info return true;
+		DebugMethod one;
+		one.name is m.name;
+		one.label is (Words.Of: (A64.Symbol: m.label));
+		one.finish is (A64.NewLabel: 'end');
+		call A64.Here: one.finish;
+		A64.debug_methods++ one;
+	[end: true]
+
+	# phi_heap_alloc and phi_heap_free, as the runtime calls them: the program's Heap's methods
+	[HeapEntries]
+		# (objects.s calls both, whichever of its routines the program has)
+		str callers: 'phi_str_room' 'phi_grow_store' 'phi_array_grow' 'phi_text_array_grow' 'phi_ask_grows';
+		while each caller in callers
+			if (A64.is_needed.Get: (Words.Of: caller)) is not 0 call Objects.NeedHeap;
+		;;
+		call HeapEntry: 'phi_heap_alloc' 'Heap.Alloc';
+		if not failed call HeapEntry: 'phi_heap_free' 'Heap.Free';
+	[end]
+
+	[HeapEntry: ptr<u8> routine: ''; ptr<u8> name: '';]
+		if (A64.is_needed.Get: (Words.Of: routine)) is 0 return;
+		Word wanted: (Words.Of: name);
+		while each m in unit.methods
+			if m.name is not wanted continue;
+			call A64.T: routine;
+			call A64.Line: ':';
+			call A64.To: 'b' (A64.Symbol: m.label);
+			return;
+		;;
+		call NotYet: program.file 0 0 Word.NONE ('objects or text that grows without ' name ' (use memory.program_heap;)');
+	[end]
+
+	# ---------------------------------------------------------------- where outside code calls
+
+	# Where outside code calls a method (addr foreign): its values come as C gives them (the first eight whole ones in x0 to
+	# x7, floats in d0 to d7, the rest on the stack, each at a multiple of its own size as Apple packs them) and go where a
+	# PHI method reads them, 8 bytes each with the first highest. What it gives is in x0 or d0 either way (an f32, which PHI
+	# keeps as an f64, made one). The registers C expects kept are the ones PHI's methods keep. x28 (the thread's block) is
+	# found for the thread it's called on, which may be the library's own (foreign.s), and put back after.
+	[ForeignEntry: ref MethodSymbol m;]
+		int n: m.parameters.len;
+		int room: (n * 8 + 15) / 16 * 16;
+		call A64.Line: '';
+		call A64.Line: ('; where outside code calls ' (Words.Text: m.name));
+		call A64.Line: '\t.p2align 2';
+		while each s in unit.foreign_system
+			if s is m call A64.Line: ((A64.Symbol: (Words.Of: ('phi_foreign_' (Words.Text: m.label)))) ':');
+		;;
+		while each s in unit.foreign_c
+			if s is m call A64.Line: ((A64.Symbol: (Words.Of: ('phi_foreign_c_' (Words.Text: m.label)))) ':');
+		;;
+		A64.pending is -1;
+		# (x28 is C's to have kept: the thread's block goes in it for the call, and it's put back)
+		call A64.E: 'stp x29, x30, [sp, #-32]!';
+		call A64.E: 'mov x29, sp';
+		call A64.E: 'str x28, [sp, #16]';
+		if room > 0 call A64.R2I: 'sub' A64.SP A64.SP room;
+		int whole: 0;
+		int floats: 0;
+		int stack: 0;
+		while int k: 0; k < n; k++;
+			MemKind kind: (Form.KindOf: m.parameters:k.type);
+			int to: 8 * (n - 1 - k);
+			bln is_float: kind is MemKind.F64 or kind is MemKind.F32;
+			int size: (Emit.SizeOf: kind);
+			if size > 8 or kind is MemKind.F16
+				size is 8;
+			;;
+			if is_float and floats < 8
+				int from: A64.D + floats;
+				if kind is MemKind.F32
+					from is A64.S + floats;
+				;;
+				floats++;
+				call A64.MAt: 'str' from A64.SP to;
+				continue;
+			;;
+			if not is_float and whole < 8
+				call A64.MAt: 'str' whole A64.SP to;
+				whole++;
+				continue;
+			;;
+			stack is (stack + size - 1) / size * size;
+			int place: 32 + stack;
+			stack is stack + size;
+			int through: 9;
+			str op: 'ldr';
+			when kind
+				is MemKind.F32
+					through is A64.S + 31;
+				;;
+				is MemKind.F64
+					through is A64.D + 31;
+				;;
+				is MemKind.U8
+					op is 'ldrb';
+					through is A64.W + 9;
+				;;
+				is MemKind.S8
+					op is 'ldrsb';
+				;;
+				is MemKind.U16
+					op is 'ldrh';
+					through is A64.W + 9;
+				;;
+				is MemKind.S16
+					op is 'ldrsh';
+				;;
+				is MemKind.D32
+					through is A64.W + 9;
+				;;
+				else
+				;;
+			;;
+			call A64.MAt: op through 29 place;
+			if through is A64.W + 9
+				through is 9;
+			;;
+			call A64.MAt: 'str' through A64.SP to;
+		;;
+		# the thread's block: its own if it's one of the program's, and one made for it the first time if it's the library's
+		# (foreign.s)
+		call A64.Need: 'phi_foreign_block';
+		call A64.E: 'bl phi_foreign_block';
+		call A64.To: 'bl' (A64.Symbol: m.label);
+		if m.return_type.kind is TypeKind.F32 call A64.E: 'fcvt s0, d0';
+		call A64.E: 'mov sp, x29';
+		call A64.E: 'ldr x28, [sp, #16]';
+		call A64.E: 'ldp x29, x30, [sp], #32';
+		call A64.E: 'ret';
+	[end]
+
+	# ---------------------------------------------------------------- assembly blocks
+
+	# An arm. block, as it's written: called (bl) from a method, with x29 that method's frame (its arguments at x29 + 16
+	# up), it may change any register but x28 (the thread's block), x29, x30 (where it returns to) and sp: the method that
+	# calls one keeps x19-x27 for its caller. It gives back what's in w0. {name} is a class variable's label (adrp x0,
+	# {name}@PAGE...) or a constant's value.
+	[RawBlock: ref RawBlockDecl raw;]
+		A64.file is raw.file;
+		call A64.Line: '';
+		call A64.Line: ('; ---- arm.' (Words.Text: raw.name));
+		call A64.Line: '\t.p2align 2';
+		call A64.Line: ((A64.Symbol: raw.name) ':');
+		ptr<u8> text: raw.file.text;
+		int line_from: A64.code.bytes.len;
+		int k: raw.text_start;
+		while k < raw.text_stop
+			if text:k is '\n' or (text:k is '\r' and k + 1 < raw.text_stop and text:(k + 1) is '\n')
+				if text:k is '\r'
+					k++;
+				;;
+				call EndLine: line_from;
+				line_from is A64.code.bytes.len;
+				k++;
+				continue;
+			;;
+			int close: -1;
+			if text:k is '{'
+				close is k;
+				while close < raw.text_stop and text:close is not '}'
+					close++;
+				;;
+				if close is raw.text_stop
+					close is -1;
+				;;
+			;;
+			if close < 0
+				call A64.code.AddByte: text:k;
+				k++;
+				continue;
+			;;
+			int from: k + 1;
+			int to: close;
+			call A64.Trimmed: text addr from addr to;
+			Word name: (Words.OfBytes: text + from to - from);
+			if not (AsmName: name)
+				failed is true;
+				str quoted: ('{' (Words.Text: name) '}');
+				call bag.Error: raw.file k close + 1 ('arm.' (Words.Text: raw.name) ' uses ' quoted ', but there is no class variable or constant named \'' (Words.Text: name) '\'');
+			;;
+			k is close + 1;
+		;;
+		call EndLine: line_from;
+	[end]
+
+	# a line's end, with no spaces before it
+	[EndLine: int from: 0;]
+		int start: from;
+		int stop: A64.code.bytes.len;
+		call A64.TrimmedEnd: (A64.code.Text) start addr stop;
+		A64.code.bytes.len is stop;
+		call A64.Stop;
+	[end]
+
+	# {name} in an arm. block: a class variable's label (a field's: label + offset), or a constant's value; false when it's
+	# neither
+	[AsmName: Word name: Word.NONE; : bln]
+		new Pieces parts;
+		call parts.Split: (Words.Text: name) '.';
+		ref Symbol symbol;
+		if not (unit.class_names.Get: (Words.Of: parts.parts:0) symbol)
+			int color: (Builtins.ColorOf: name);
+			if color < 0 return false;
+			call A64.N: color;
+			return true;
+		;;
+		if symbol is ConstantSymbol c
+			if parts.parts.len > 1 return false;
+			call A64.N: c.value;
+			return true;
+		;;
+		if symbol is VariableSymbol v
+			int offset: 0;
+			ptr<PhiType> type: v.type;
+			while int k: 1; k < parts.parts.len; k++;
+				if not (type.IsStruct) return false;
+				ref FieldSymbol f;
+				if not (type.struct_.Find: (Words.Of: parts.parts:k) f) return false;
+				offset is offset + f.offset;
+				type is f.type;
+			;;
+			call A64.T: (A64.Symbol: v.label);
+			if offset is 0 return true;
+			call A64.T: '+';
+			call A64.N: offset;
+			return true;
+		;;
+	[end: false]
+
+	# ---------------------------------------------------------------- --debug
+
+	[InQuotes: Buffer out_; ptr<u8> text: '';]
+		call out_.Add: '\t.asciz "';
+		while int k: 0; text:k is not 0; k++;
+			if text:k is '"' call out_.AddByte: '\\';
+			call out_.AddByte: text:k;
+		;;
+		call out_.Add: '"\n';
+	[end]
+
+	# --debug: a DWARF compile unit for the program's code, from phi_image_base to phi_line_end, whose lines are the table
+	# the .loc lines make (the only one in __debug_line, so at 0). The assembler makes the table; a debugger finds it
+	# through a unit, which only this says (the assembler's own, with -g, is for assembly's lines).
+	[DebugUnit: Buffer out_;]
+		str name: (Paths.Full: (Words.Text: program.file.path));
+		str lines:
+			'; ---- debug information (--debug)'
+			'\t.section __DWARF,__debug_abbrev,regular,debug'
+			'Lphi_debug_abbrev:'
+			'\t.byte 1, 0x11, 1            ; 1: a compile unit, with children'
+			'\t.byte 0x25, 0x08            ; producer, a string'
+			'\t.byte 0x13, 0x05            ; language, 2 bytes'
+			'\t.byte 0x03, 0x08            ; name, a string'
+			'\t.byte 0x10, 0x17            ; its lines, an offset in __debug_line'
+			'\t.byte 0x1B, 0x08            ; the folder, a string'
+			'\t.byte 0x11, 0x01            ; where its code starts, an address'
+			'\t.byte 0x12, 0x01            ; where it ends, an address'
+			'\t.byte 0, 0'
+			'\t.byte 2, 0x2E, 0            ; 2: a method (a subprogram), without children'
+			'\t.byte 0x03, 0x08            ; name, a string'
+			'\t.byte 0x11, 0x01            ; where its code starts'
+			'\t.byte 0x12, 0x01            ; where it ends'
+			'\t.byte 0, 0'
+			'\t.byte 0'
+			'\t.section __DWARF,__debug_info,regular,debug'
+			'Lphi_debug_info:'
+			'\t.long Lphi_debug_info_end - Lphi_debug_info_start'
+			'Lphi_debug_info_start:'
+			'\t.short 4                    ; DWARF 4'
+			'\t.long 0                     ; its abbreviations: the first'
+			'\t.byte 8                     ; addresses are 8 bytes'
+			'\t.byte 1'
+			'\t.asciz "phi"'
+			'\t.short 0x0C                 ; (C\'s, the nearest a debugger knows)';
+		while each line in lines
+			call out_.Add: line;
+			call out_.AddByte: '\n';
+		;;
+		call InQuotes: out_ name;
+		call out_.Add: '\t.long 0\n';
+		call InQuotes: out_ (Paths.Folder: name);
+		call out_.Add: '\t.quad phi_image_base\n\t.quad phi_line_end\n';
+		while each one in A64.debug_methods
+			call out_.Add: '\t.byte 2\n';
+			call InQuotes: out_ (Words.Text: one.name);
+			call out_.Add: '\t.quad ';
+			call out_.Add: (Words.Text: one.label);
+			call out_.Add: '\n\t.quad Lphi_end_';
+			call out_.AddNumber: one.finish;
+			call out_.AddByte: '\n';
+		;;
+		call out_.Add: '\t.byte 0                     ; (the unit\'s children end)\nLphi_debug_info_end:\n';
+	[end]
+}
+
+struct.RuntimeFiles
+{
+	ref RuntimeFile list[];
+}

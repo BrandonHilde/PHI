@@ -1,0 +1,969 @@
+# Apple's assembly as it's written: lines, registers' names, labels, the places the intermediate form names, and numbers
+# and addresses that don't fit an instruction made in a register first (Compiler/Phi.Compiler/CodeGen/A64/A64Generator.cs
+# and .Emit.cs). What each instruction of the form is written as is in a64/emit.phi.
+#
+# A register is a number: its own (x16 is X + 16) and which of its names: X and W are 64 and 32 bits of the same one,
+# V, Q, D, S, H and B a float's or vec's. 31 is xzr, or wzr. A value's register (Registers.of) is one too.
+use words;
+use source;
+use data.buffer;
+use ir.ir;
+use ir.registers;
+use user.paths;
+use user.strings;
+
+# a place the form names ("rbp - 40 + 8", "label + 12"), read once
+struct.Placed
+{
+	bln good;                       # it's one: a text or a method's name can be asked about too (ArmOrder)
+	bln frame;
+	Word label;                     # a label's, as the form has it
+	i64 offset;
+}
+
+# where a line's code starts, for an error's line: the line, and which of the texts its file's name is
+struct.MarkedLine
+{
+	int line;
+	int text;
+}
+
+# a barrier after a read of a class's variable, which goes if nothing writes the variable (ArmOrder)
+struct.Barrier
+{
+	int from;
+	int to;
+	Word label;
+}
+
+struct.DebugMethod
+{
+	Word name;
+	Word label;
+	int finish;
+}
+
+phi.A64:Library
+{
+	const int X: 0;
+	const int V: 32;
+	const int W: 64;
+	const int D: 96;
+	const int S: 128;
+	const int H: 160;
+	const int Q: 192;
+	const int B: 224;
+	const int SP: 256;
+	const int ZERO: 31;
+
+	Word names[];                   # each register's
+	new Buffer code;
+	ref SourceFile file;            # the one the code being written is from
+	ref SourceFile method_file;     # and the method's own
+	int pending: -1;                # where the line whose code comes next starts, or -1
+	int current: -1;                # where the line the code is for does (a text error names it)
+	bln debug_info;                 # --debug: each line's code says which line it is (.loc), for a debugger's DWARF
+
+	Word label_names[];             # what each label is for: Lphi_NAME_7
+	Word needed[];                  # the runtime's routines the program must have
+	new ByWord is_needed;
+	Word texts[];                   # the texts written in the program, in the order they were met
+	new ByWord text_places;         # and each one's place and 1
+	MarkedLine marks[];
+	Barrier barriers[];
+	new ByWord symbols;             # each label as the assembler takes it
+	Placed placed[];
+	new ByWord placed_at;           # by the place's Word, where it is in placed and 1
+	Word debug_files[];
+	new ByWord debug_places;
+	DebugMethod debug_methods[];
+
+	# Before the frame is made, an argument is 16 bytes nearer sp: true while the first block and the one that returns at
+	# once are written in a method whose frame is made only where the rest begins (Emit.Frameless).
+	bln no_frame;
+
+	# everything as it is before a program's code
+	[Start]
+		if names.len is 0
+			str kinds: 'xvwdshqb';
+			while int k: 0; k < 256; k++;
+				names++ (Words.Of: (kinds:(k / 32) k % 32));
+			;;
+			names:ZERO is (Words.Of: 'xzr');
+			names:(W + ZERO) is (Words.Of: 'wzr');
+			names++ (Words.Of: 'sp');
+		;;
+		call code.Clear;
+		pending is -1;
+		current is -1;
+		label_names.len is 0;
+		needed.len is 0;
+		call is_needed.Clear;
+		texts.len is 0;
+		call text_places.Clear;
+		marks.len is 0;
+		barriers.len is 0;
+		debug_files.len is 0;
+		call debug_places.Clear;
+		debug_methods.len is 0;
+		no_frame is false;
+	[end]
+
+	# ---------------------------------------------------------------- pieces of a line
+
+	[T: ptr<u8> text: 0;]
+		call code.Add: text;
+	[end]
+
+	[N: i64 n: 0;]
+		call code.AddNumber: n;
+	[end]
+
+	[R: int r: 0;]
+		call code.Add: (Words.Text: names:r);
+	[end]
+
+	[Comma]
+		call code.AddByte: ',';
+		call code.AddByte: ' ';
+	[end]
+
+	[Stop]
+		call code.AddByte: '\n';
+	[end]
+
+	# a line as it is
+	[Line: ptr<u8> text: '';]
+		call T: text;
+		call Stop;
+	[end]
+
+	# a label's own text
+	[LabelText: int label: 0;]
+		call T: 'Lphi_';
+		call T: (Words.Text: label_names:label);
+		call code.AddByte: '_';
+		call N: label;
+	[end]
+
+	[NewLabel: ptr<u8> what: ''; : int]
+		label_names++ (Words.Of: what);
+	[end: label_names.len - 1]
+
+	# the label, here
+	[Here: int label: 0;]
+		call LabelText: label;
+		call Line: ':';
+	[end]
+
+	# ---------------------------------------------------------------- instructions
+
+	# An instruction begins: the line of the source its code is for goes before it, and where that starts.
+	[Op: ptr<u8> op: '';]
+		if pending >= 0 call Mark;
+		call code.AddByte: '\t';
+		call T: op;
+		call code.AddByte: ' ';
+	[end]
+
+	# a whole one
+	[E: ptr<u8> text: '';]
+		if pending >= 0 call Mark;
+		call code.AddByte: '\t';
+		call Line: text;
+	[end]
+
+	[R2: ptr<u8> op: ''; int a: 0; int b: 0;]
+		call Op: op;
+		call R: a;
+		call Comma;
+		call R: b;
+		call Stop;
+	[end]
+
+	[R3: ptr<u8> op: ''; int a: 0; int b: 0; int c: 0;]
+		call Op: op;
+		call R: a;
+		call Comma;
+		call R: b;
+		call Comma;
+		call R: c;
+		call Stop;
+	[end]
+
+	[R4: ptr<u8> op: ''; int a: 0; int b: 0; int c: 0; int d: 0;]
+		call Op: op;
+		call R: a;
+		call Comma;
+		call R: b;
+		call Comma;
+		call R: c;
+		call Comma;
+		call R: d;
+		call Stop;
+	[end]
+
+	# three, the last shifted: add x9, x10, x11, lsl #2
+	[R3By: ptr<u8> op: ''; int a: 0; int b: 0; int c: 0; ptr<u8> how: ''; i64 n: 0;]
+		call Op: op;
+		call R: a;
+		call Comma;
+		call R: b;
+		call Comma;
+		call R: c;
+		call Comma;
+		call T: how;
+		call T: ' #';
+		call N: n;
+		call Stop;
+	[end]
+
+	[RI: ptr<u8> op: ''; int a: 0; i64 n: 0;]
+		call Op: op;
+		call R: a;
+		call T: ', #';
+		call N: n;
+		call Stop;
+	[end]
+
+	[R2I: ptr<u8> op: ''; int a: 0; int b: 0; i64 n: 0;]
+		call Op: op;
+		call R: a;
+		call Comma;
+		call R: b;
+		call T: ', #';
+		call N: n;
+		call Stop;
+	[end]
+
+	# with a condition after: csel w9, w10, w11, lt
+	[R3C: ptr<u8> op: ''; int a: 0; int b: 0; int c: 0; ptr<u8> cond: '';]
+		call Op: op;
+		call R: a;
+		call Comma;
+		call R: b;
+		call Comma;
+		call R: c;
+		call Comma;
+		call Line: cond;
+	[end]
+
+	[CSet: int a: 0; ptr<u8> cond: '';]
+		call Op: 'cset';
+		call R: a;
+		call Comma;
+		call Line: cond;
+	[end]
+
+	# to a label of the method's: b, b.eq, bl
+	[J: ptr<u8> op: ''; int label: 0;]
+		call Op: op;
+		call LabelText: label;
+		call Stop;
+	[end]
+
+	[BIf: ptr<u8> cond: ''; int label: 0;]
+		if pending >= 0 call Mark;
+		call T: '\tb.';
+		call T: cond;
+		call code.AddByte: ' ';
+		call LabelText: label;
+		call Stop;
+	[end]
+
+	# cbz, cbnz, adr
+	[RJ: ptr<u8> op: ''; int r: 0; int label: 0;]
+		call Op: op;
+		call R: r;
+		call Comma;
+		call LabelText: label;
+		call Stop;
+	[end]
+
+	# to a label elsewhere: b phi_exit
+	[To: ptr<u8> op: ''; ptr<u8> label: '';]
+		call Op: op;
+		call Line: label;
+	[end]
+
+	# a load or store at an offset of a register
+	[M: ptr<u8> op: ''; int r: 0; int base: 0; i64 offset: 0;]
+		call Op: op;
+		call R: r;
+		call T: ', [';
+		call R: base;
+		if offset is not 0
+			call T: ', #';
+			call N: offset;
+		;;
+		call Line: ']';
+	[end]
+
+	# or at a register's own offset: [x9, x10, lsl #3], [x9, w10, uxtw #2] (how '' for none, by 0 for no shift)
+	[MBy: ptr<u8> op: ''; int r: 0; int base: 0; int index: 0; ptr<u8> how: ''; int by: 0;]
+		call Op: op;
+		call R: r;
+		call T: ', [';
+		call R: base;
+		call Comma;
+		call R: index;
+		if how:0 is not 0
+			call Comma;
+			call T: how;
+			if by > 0
+				call T: ' #';
+				call N: by;
+			;;
+		;;
+		call Line: ']';
+	[end]
+
+	# at an offset said even when it's 0
+	[MAt: ptr<u8> op: ''; int r: 0; int base: 0; i64 offset: 0;]
+		call Op: op;
+		call R: r;
+		call T: ', [';
+		call R: base;
+		call T: ', #';
+		call N: offset;
+		call Line: ']';
+	[end]
+
+	# two registers there (stp)
+	[R2M: ptr<u8> op: ''; int a: 0; int b: 0; int base: 0; i64 offset: 0; bln says: true;]
+		call Op: op;
+		call R: a;
+		call Comma;
+		call R: b;
+		call T: ', [';
+		call R: base;
+		if says
+			call T: ', #';
+			call N: offset;
+		;;
+		call Line: ']';
+	[end]
+
+	# two, at an address (an atomic step)
+	[R2At: ptr<u8> op: ''; int a: 0; int b: 0; int base: 0;]
+		call R2M: op a b base 0 false;
+	[end]
+
+	# ---------------------------------------------------------------- vecs: v16.4s
+
+	# a register and how its lanes are arranged
+	[VA: int r: 0; ptr<u8> lanes: '';]
+		call R: V + (r & 31);
+		call code.AddByte: '.';
+		call T: lanes;
+	[end]
+
+	# one lane: v16.s[2]
+	[VLane: int r: 0; ptr<u8> kind: ''; int k: 0;]
+		call VA: r kind;
+		call code.AddByte: '[';
+		call N: k;
+		call code.AddByte: ']';
+	[end]
+
+	[V2: ptr<u8> op: ''; ptr<u8> lanes: ''; int a: 0; ptr<u8> other: ''; int b: 0;]
+		call Op: op;
+		call VA: a lanes;
+		call Comma;
+		call VA: b other;
+		call Stop;
+	[end]
+
+	[V3: ptr<u8> op: ''; ptr<u8> lanes: ''; int a: 0; int b: 0; int c: 0;]
+		call Op: op;
+		call VA: a lanes;
+		call Comma;
+		call VA: b lanes;
+		call Comma;
+		call VA: c lanes;
+		call Stop;
+	[end]
+
+	# by a number: sshr v16.4s, v17.4s, #3
+	[V2I: ptr<u8> op: ''; ptr<u8> lanes: ''; int a: 0; int b: 0; i64 n: 0;]
+		call Op: op;
+		call VA: a lanes;
+		call Comma;
+		call VA: b lanes;
+		call T: ', #';
+		call N: n;
+		call Stop;
+	[end]
+
+	# all of one's 16 bytes in another
+	[VMove: int a: 0; int b: 0;]
+		call V2: 'mov' '16b' a '16b' b;
+	[end]
+
+	# a lane from another's, or from a register; and a register from a lane
+	[LaneLane: int a: 0; ptr<u8> kind: ''; int k: 0; int b: 0; int from: 0;]
+		call Op: 'mov';
+		call VLane: a kind k;
+		call Comma;
+		call VLane: b kind from;
+		call Stop;
+	[end]
+
+	[LaneFrom: int a: 0; ptr<u8> kind: ''; int k: 0; int r: 0;]
+		call Op: 'mov';
+		call VLane: a kind k;
+		call Comma;
+		call R: r;
+		call Stop;
+	[end]
+
+	[FromLane: ptr<u8> op: ''; int r: 0; int a: 0; ptr<u8> kind: ''; int k: 0;]
+		call Op: op;
+		call R: r;
+		call Comma;
+		call VLane: a kind k;
+		call Stop;
+	[end]
+
+	# a register at a width
+	[Sized: int r: 0; bln wide: false; : int]
+		if wide return X + (r & 31);
+	[end: W + (r & 31)]
+
+	# ---------------------------------------------------------------- lines of the source
+
+	# the source's line as a comment, and where its code starts
+	[Mark]
+		int at_: pending;
+		pending is -1;
+		ref SourceFile whole: file;
+		if file.real exists
+			whole is file.real;
+		;;
+		int line: (whole.LineAt: at_);
+		call T: '\t; ';
+		call N: line + 1;
+		call T: ': ';
+		int from: whole.line_starts:line;
+		int to: whole.size;
+		if line + 1 < whole.line_starts.len
+			to is whole.line_starts:(line + 1) - 1;
+		;;
+		call Trimmed: whole.text addr from addr to;
+		call code.AddBytes: whole.text + from to - from;
+		call Stop;
+
+		MarkedLine one;
+		one.line is line + 1;
+		call Library_: 'line_' marks.len;
+		call Line: ':';
+		one.text is (TextPlace: (FileName: whole.path));
+		marks++ one;
+		if not debug_info return;
+		Word path: (Words.Of: (Paths.Full: (Words.Text: whole.path)));
+		int number: (debug_places.Get: path);
+		if number is 0
+			debug_files++ path;
+			number is debug_files.len;
+			call debug_places.Set: path number;
+			call T: '\t.file ';
+			call N: number;
+			call T: ' "';
+			call Quoted: path;
+			call Line: '"';
+		;;
+		call T: '\t.loc ';
+		call N: number;
+		call T: ' ';
+		call N: line + 1;
+		call Line: ' 0';
+	[end]
+
+	# a text inside quotes, as the assembler reads it (a path with / whatever it had)
+	[Quoted: Word word: Word.NONE;]
+		ptr<u8> text: (Words.Text: word);
+		while int k: 0; text:k is not 0; k++;
+			if text:k is '"'
+				call T: '\\"';
+			;;
+			elif text:k is '\\'
+				call T: '/';
+			;;
+			else
+				call code.AddByte: text:k;
+			;;
+		;;
+	[end]
+
+	# Lphi_line_7, the assembler's own: no symbol each, and phi_lines counts from the object's own code
+	[Library_: ptr<u8> what: ''; int n: 0;]
+		call T: 'Lphi_';
+		call T: what;
+		call N: n;
+	[end]
+
+	# a line without the spaces round it, as .NET's Trim takes them off
+	[Trimmed: ptr<u8> text: 0; ptr<int> from: 0; ptr<int> to: 0;]
+		while from:0 < to:0
+			int size: (Space: text + from:0 to:0 - from:0);
+			if size is 0 break;
+			from:0 is from:0 + size;
+		;;
+		call TrimmedEnd: text from:0 to;
+	[end]
+
+	[TrimmedEnd: ptr<u8> text: 0; int from: 0; ptr<int> to: 0;]
+		while to:0 > from
+			int back: 1;
+			while back < 4 and to:0 - back > from and (text:(to:0 - back) & 0xC0) is 0x80
+				back++;
+			;;
+			if (Space: text + (to:0 - back) back) is not back break;
+			to:0 is to:0 - back;
+		;;
+	[end]
+
+	# how many bytes the space text starts with takes, or 0
+	[Space: ptr<u8> text: 0; int count: 0; : int]
+		u8 c: text:0;
+		if c is ' ' or (c >= 9 and c <= 13) return 1;
+		if count >= 2 and c is 0xC2 and (text:1 is 0x85 or text:1 is 0xA0) return 2;
+		if count < 3 return 0;
+		if c is 0xE2 and text:1 is 0x80
+			u8 last: text:2;
+			if last <= 0x8A or last is 0xA8 or last is 0xA9 or last is 0xAF return 3;
+		;;
+		if c is 0xE2 and text:1 is 0x81 and text:2 is 0x9F return 3;
+		if c is 0xE3 and text:1 is 0x80 and text:2 is 0x80 return 3;
+		if c is 0xE1 and text:1 is 0x9A and text:2 is 0x80 return 3;
+	[end: 0]
+
+	# a file's name without its folder, as text written in the program: a byte a character, and ? for one that has none
+	[FileName: Word path: Word.NONE; : Word]
+		ptr<u8> text: (Words.Text: path);
+		int from: 0;
+		while int k: 0; text:k is not 0; k++;
+			if text:k is '/'
+				from is k + 1;
+			;;
+		;;
+		str name: '';
+		while int k: from; text:k is not 0; k++;
+			u8 c: text:k;
+			if c < 0x80
+				name++ c as chr;
+			;;
+			elif (c & 0xC0) is 0x80
+			;;
+			elif c is 0xC2 or c is 0xC3
+				name++ (((c & 3) << 6) | (text:(k + 1) & 0x3F)) as chr;
+			;;
+			else
+				name++ '?';
+				if c >= 0xF0
+					name++ '?';
+				;;
+			;;
+		;;
+	[end: (Words.Of: name)]
+
+	# a text written in the program: its place among them (phi_text_7)
+	[TextPlace: Word text: Word.NONE; : int]
+		int place: (text_places.Get: text);
+		if place is 0
+			texts++ text;
+			place is texts.len;
+			call text_places.Set: text place;
+		;;
+	[end: place - 1]
+
+	# the runtime's routine is one the program must have
+	[Need: ptr<u8> symbol: '';]
+		call NeedWord: (Words.Of: symbol);
+	[end]
+
+	[NeedWord: Word symbol: Word.NONE;]
+		if (is_needed.Get: symbol) is not 0 return;
+		call is_needed.Set: symbol 1;
+		needed++ symbol;
+	[end]
+
+	# ---------------------------------------------------------------- labels and places
+
+	# a label as the assembler takes it (a template's, say, has characters NASM takes and it doesn't)
+	[Symbol: Word label: Word.NONE; : ptr<u8>]
+		int known: (symbols.Get: label);
+		if known is not 0 return (Words.Text: known as Word);
+		str made_: '';
+		ptr<u8> text: (Words.Text: label);
+		while int k: 0; text:k is not 0; k++;
+			if (InLabel: text:k)
+				made_++ text:k as chr;
+			;;
+			elif (text:k & 0xC0) is not 0x80
+				made_++ '_';
+			;;
+		;;
+		known is (Words.Of: made_) as int;
+		call symbols.Set: label known;
+	[end: (Words.Text: known as Word)]
+
+	[InLabel: u8 c: 0; : bln]
+	[end: (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c is '_' or c is '$' or c is '.']
+
+	# A place as the intermediate form writes it ("rbp - 8", "rbp + 24", "rbp - 40 + 8", "label", "label + 12"), read: its
+	# number in placed.
+	[Read: Word place: Word.NONE; : int]
+		int known: (placed_at.Get: place);
+		if known > 0 return known - 1;
+		Placed one;
+		one.good is false;
+		one.frame is false;
+		one.label is Word.NONE;
+		one.offset is 0;
+		ptr<u8> text: (Words.Text: place);
+		int from: 0;
+		int to: (Words.Size: place);
+		while from < to and ((BareSpace: text:from) or ((text:from is 0xC2 and to - from > 1) and (text:(from + 1) is 0x85 or text:(from + 1) is 0xA0)))
+			from++;
+		;;
+		while to > from and (BareSpace: text:(to - 1))
+			to--;
+		;;
+		if to - from >= 3 and text:from is 'r' and text:(from + 1) is 'b' and text:(from + 2) is 'p'
+			one.good is (Terms: text from + 3 to true addr one.offset);
+			one.frame is one.good;
+		;;
+		if not one.good and to > from
+			u8 c: text:from;
+			if (InLabel: c) and (c < '0' or c > '9')
+				int k: from;
+				while k < to
+					if not (InLabel: text:k) and text:k is not '<' and text:k is not '>' break;
+					k++;
+				;;
+				one.label is (Words.OfBytes: text + from k - from);
+				one.good is (Terms: text k to false addr one.offset);
+			;;
+		;;
+		placed++ one;
+		call placed_at.Set: place placed.len;
+	[end: placed.len - 1]
+
+	[BareSpace: u8 c: 0; : bln]
+	[end: c is ' ' or (c >= 9 and c <= 13)]
+
+	# the numbers added to a place, all of the rest of it: + 8, - 40 (minus only where a frame's is read)
+	[Terms: ptr<u8> text: 0; int from: 0; int to: 0; bln minus: false; ptr<i64> sum: 0; : bln]
+		int k: from;
+		sum:0 is 0;
+		while k < to
+			while k < to and (BareSpace: text:k)
+				k++;
+			;;
+			if k is to return false;
+			bln takes_off: text:k is '-';
+			if text:k is not '+' and not (minus and takes_off) return false;
+			k++;
+			while k < to and (BareSpace: text:k)
+				k++;
+			;;
+			int first: k;
+			i64 n: 0;
+			while k < to and text:k >= '0' and text:k <= '9'
+				n is n * 10 + (text:k - '0');
+				k++;
+			;;
+			if k is first return false;
+			if takes_off
+				n is 0 - n;
+			;;
+			sum:0 is sum:0 + n;
+		;;
+	[end: true]
+
+	# a place's base register (x29, or temp holding the label's address), and its offset
+	[Place: Word place: Word.NONE; int temp: 16; ptr<i64> offset: 0; : int]
+		int its: (Read: place);
+		if not placed:its.good
+			throw 'a place the ARM code can\'t read: ' (Words.Text: place);
+		;;
+		offset:0 is placed:its.offset;
+		if placed:its.frame
+			if no_frame
+				offset:0 is offset:0 - 16;
+				return SP;
+			;;
+			return X + 29;
+		;;
+		call Address: temp placed:its.label;
+	[end: temp]
+
+	# a place's address into a register
+	[PlaceAddress: int reg: 0; Word place: Word.NONE;]
+		i64 offset: 0;
+		int base: (Place: place reg addr offset);
+		if base is not reg and offset is 0
+			call R2: 'mov' reg base;
+			return;
+		;;
+		call AddImm: reg base offset;
+	[end]
+
+	# Can a class's variable (or a place in one) be read or written in two instructions, its page and then
+	# [x16, label@PAGEOFF]? The linker needs the place to be a multiple of the size, which it is where the variable is
+	# (each starts at a multiple of 8) and the offset is one too.
+	[Direct: Word place: Word.NONE; int size: 0; : bln]
+		if size > 8 return false;
+		int its: (Read: place);
+		if placed:its.frame or not placed:its.good or placed:its.offset % size is not 0 return false;
+	[end: (Strings.Starts: (Words.Text: placed:its.label) 'VALUE_')]
+
+	# such a place's name, as the two instructions have it
+	[DirectName: Word place: Word.NONE;]
+		int its: (Read: place);
+		call T: (Symbol: placed:its.label);
+		if placed:its.offset is 0 return;
+		call T: '+';
+		call N: placed:its.offset;
+	[end]
+
+	[DirectPage: Word place: Word.NONE;]
+		call Op: 'adrp';
+		call T: 'x16, ';
+		call DirectName: place;
+		call Line: '@PAGE';
+	[end]
+
+	[DirectAt: ptr<u8> op: ''; int r: 0; Word place: Word.NONE;]
+		call Op: op;
+		call R: r;
+		call T: ', [x16, ';
+		call DirectName: place;
+		call Line: '@PAGEOFF]';
+	[end]
+
+	# a label's address into a register (position-independent: its page, then where in it)
+	[Address: int reg: 0; Word label: Word.NONE;]
+		call AddressOf: reg (Symbol: label);
+	[end]
+
+	[AddressOf: int reg: 0; ptr<u8> label: '';]
+		call Op: 'adrp';
+		call R: reg;
+		call Comma;
+		call T: label;
+		call Line: '@PAGE';
+		call Op: 'add';
+		call R: reg;
+		call Comma;
+		call R: reg;
+		call Comma;
+		call T: label;
+		call Line: '@PAGEOFF';
+	[end]
+
+	# a text's written in the program
+	[TextAddress: int reg: 0; Word text: Word.NONE;]
+		call AddressOf: reg ('phi_text_' (TextPlace: text));
+	[end]
+
+	# ---------------------------------------------------------------- where values are
+
+	# v in a register, read from its slot into temp if it has none; at a width
+	[GetAt: VReg v; int temp: 0; bln wide: false; : int]
+		int r: Registers.of:(v as int);
+		if r >= 0 return (Sized: r wide);
+		int into_: (Sized: temp wide);
+		int size: 4;
+		if wide
+			size is 8;
+		;;
+		# (a slot far down the frame has its address made first: in temp itself, as x16 may hold something already, an
+		# element's base while its index is read, say)
+		call Mem: 'ldr' into_ X + 29 0 - Registers.slots:(v as int) size (Sized: temp true);
+	[end: into_]
+
+	[Get: VReg v; int temp: 0; : int]
+	[end: (GetAt: v temp Registers.fn.values:(v as int).wide)]
+
+	# an operand in a register: a number made in temp (0 is the zero register)
+	[GetOp: Opnd o; int temp: 0; bln wide: false; : int]
+		if not (Ir.IsImm: o) return (GetAt: (Ir.Reg: o) temp wide);
+		if (Ir.Imm: o) is 0 return (Sized: ZERO wide);
+		call MovImm: temp (Ir.Imm: o) wide;
+	[end: (Sized: temp wide)]
+
+	# an operand into a given register (x0 for a call, say), whatever it is
+	[Into: int reg: 0; Opnd o; bln wide: false;]
+		int s: (GetOp: o reg wide);
+		if s is not (Sized: reg wide) call R2: 'mov' (Sized: reg wide) s;
+	[end]
+
+	[IntoV: int reg: 0; VReg v; bln wide: false;]
+		call Into: reg (Ir.Of: v) wide;
+	[end]
+
+	# the register v's value is made in: its own, or temp (then Put writes it to its slot)
+	[Target: VReg v; int temp: 0; : int]
+		int r: Registers.of:(v as int);
+		if r < 0
+			r is temp;
+		;;
+	[end: (Sized: r Registers.fn.values:(v as int).wide)]
+
+	# v's value, made in r (from Target), kept: written to v's slot when v has no register
+	[Put: VReg v; int r: 0;]
+		if Registers.of:(v as int) >= 0 return;
+		bln wide: Registers.fn.values:(v as int).wide;
+		int size: 4;
+		if wide
+			size is 8;
+		;;
+		call Mem: 'str' (Sized: r wide) X + 29 0 - Registers.slots:(v as int) size;
+	[end]
+
+	# the result of a routine (in w0 or x0) into a value
+	[Result: VReg dst;]
+		int t: (Target: dst X + 9);
+		int from: (Sized: 0 Registers.fn.values:(dst as int).wide);
+		if t is not from call R2: 'mov' t from;
+		call Put: dst t;
+	[end]
+
+	# an f64 in a d register, read from its slot into temp if it has none (v16 is d16)
+	[FGet: VReg v; int temp: 127; : int]
+		int r: Registers.of:(v as int);
+		if r >= 0 return D + (r & 31);
+		call Mem: 'ldr' temp X + 29 0 - Registers.slots:(v as int) 8;
+	[end: temp]
+
+	[FTarget: VReg v; int temp: 127; : int]
+		int r: Registers.of:(v as int);
+		if r >= 0 return D + (r & 31);
+	[end: temp]
+
+	[FPut: VReg v; int d: 0;]
+		if Registers.of:(v as int) >= 0 return;
+		call Mem: 'str' d X + 29 0 - Registers.slots:(v as int) 8;
+	[end]
+
+	# ---------------------------------------------------------------- numbers and addresses that fit
+
+	# A number into a register, 16 bits at a time: movz for the first part that isn't 0, movk for each other; or, for one
+	# that's mostly ones (a negative number), movn for the first part that isn't all ones, movk for each other.
+	[MovImm: int reg: 0; i64 value: 0; bln wide: false;]
+		int r: (Sized: reg wide);
+		int parts: 2;
+		if wide
+			parts is 4;
+		;;
+		int zeros: 0;
+		int ones: 0;
+		while int k: 0; k < parts; k++;
+			i64 part: (value >> (16 * k)) & 0xFFFF;
+			if part is 0
+				zeros++;
+			;;
+			elif part is 0xFFFF
+				ones++;
+			;;
+		;;
+		bln inverted: ones > zeros;
+		i64 skip: 0;
+		if inverted
+			skip is 0xFFFF;
+		;;
+		bln first: true;
+		while int k: 0; k < parts; k++;
+			i64 part: (value >> (16 * k)) & 0xFFFF;
+			if part is skip continue;
+			str op: 'movk';
+			if first
+				op is 'movz';
+				if inverted
+					op is 'movn';
+					part is ~part & 0xFFFF;
+				;;
+			;;
+			first is false;
+			call Op: op;
+			call R: r;
+			call T: ', #';
+			call N: part;
+			call T: ', lsl #';
+			call N: 16 * k;
+			call Stop;
+		;;
+		if not first return;
+		if inverted
+			call RI: 'movn' r 0;
+			return;
+		;;
+		call RI: 'movz' r 0;
+	[end]
+
+	# dst = src + n (64 bits, for addresses), however big n is
+	[AddImm: int dst: 0; int src: 0; i64 n: 0;]
+		if n < 0
+			call Step: 'sub' dst src 0 - n;
+			return;
+		;;
+		call Step: 'add' dst src n;
+	[end]
+
+	[SubImm: int dst: 0; int src: 0; i64 n: 0;]
+		if n < 0
+			call Step: 'add' dst src 0 - n;
+			return;
+		;;
+		call Step: 'sub' dst src n;
+	[end]
+
+	[Step: ptr<u8> op: ''; int dst: 0; int src: 0; i64 n: 0;]
+		if n < 4096
+			if n is not 0 or dst is not src call R2I: op dst src n;
+			return;
+		;;
+		if n < 0x1000000
+			call Op: op;
+			call R: dst;
+			call Comma;
+			call R: src;
+			call T: ', #';
+			call N: n >> 12;
+			call Line: ', lsl #12';
+			if (n & 0xFFF) is not 0 call R2I: op dst dst n & 0xFFF;
+			return;
+		;;
+		call MovImm: X + 17 n true;
+		call R3: op dst src X + 17;
+	[end]
+
+	# A load or store of size bytes at base + offset (op: ldr, ldrb, ldrsb, ldrh, ldrsh, str, strb, strh, with an x, w, s
+	# or d register): the scaled form where it fits, the unscaled (ldur...) for a small offset that doesn't, or the address
+	# worked out in x16.
+	[Mem: ptr<u8> op: ''; int reg: 0; int base: 0; i64 offset: 0; int size: 8; int via: 16;]
+		if offset >= 0 and offset % size is 0 and offset / size < 4096
+			call M: op reg base offset;
+			return;
+		;;
+		if offset >= -256 and offset <= 255
+			if pending >= 0 call Mark;
+			call code.AddByte: '\t';
+			call code.AddBytes: op 2;
+			call T: 'ur';
+			call T: op + 3;
+			call T: ' ';
+			call R: reg;
+			call T: ', [';
+			call R: base;
+			call T: ', #';
+			call N: offset;
+			call Line: ']';
+			return;
+		;;
+		call AddImm: via base offset;
+		call M: op reg via 0;
+	[end]
+}

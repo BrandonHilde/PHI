@@ -1,0 +1,399 @@
+# made by genir.py: what each instruction has in its fields, in the order they're declared, for the steps the C# does by
+# reflection (A64Generator's Rename and NoteWrites)
+use words;
+use ir.ir;
+use ir.walk;
+
+phi.FormFields:Library
+{
+	Word texts[];                   # Texts', until the next
+	new Slots places;               # and Named's
+
+	[Text: Word word: Word.NONE;]
+		if word is not Word.NONE
+			texts++ word;
+		;;
+	[end]
+
+	# another's places as Named's
+	[Take: Slots other;]
+		places.list.len is 0;
+		while each place in other.list
+			places.list++ place;
+		;;
+	[end]
+
+	[Held: ref HeldStores held;]
+		if held is empty return;
+		while each s in held.stores
+			call Text: s.place;
+		;;
+	[end]
+
+	# every text among its fields, and the places it writes what a loop holds back to
+	[Texts: ref Instr any;]
+		texts.len is 0;
+		when any
+			is X87I n
+				call Text: n.instruction;
+			;;
+			is TextI n
+				call Text: n.literal;
+				call Text: n.place;
+				call Held: n.held;
+			;;
+			is SysCallI n
+				call Text: n.name;
+			;;
+			is GrowStoreI n
+				call Text: n.length;
+				call Text: n.rooms;
+			;;
+			is TextReserveI n
+				call Text: n.length;
+				call Held: n.held;
+			;;
+			is TextEndI n
+				call Text: n.length;
+			;;
+			is FixedStoreI n
+				call Held: n.held;
+			;;
+			is ResultTextI n
+				call Held: n.held;
+			;;
+			is StopI n
+				call Text: n.text;
+				call Held: n.held;
+			;;
+			is ArrayRoutineI n
+				call Text: n.kind;
+			;;
+			is ExitI n
+				call Held: n.held;
+			;;
+			is FreeTextI n
+				call Text: n.place;
+			;;
+			is ThrowI n
+				call Held: n.held;
+			;;
+			is PrintI n
+				call Text: n.literal;
+				call Text: n.label;
+			;;
+			is RoutineI n
+				call Text: n.label;
+			;;
+			is LoadI n
+				call Text: n.place;
+			;;
+			is StoreI n
+				call Text: n.place;
+			;;
+			is ObjCallI n
+				call Text: n.kind;
+				call Text: n.home;
+			;;
+			is RawCallI n
+				call Text: n.label;
+			;;
+			is LockI n
+				call Text: n.label;
+			;;
+			is UnlockI n
+				call Text: n.label;
+			;;
+			is AddrI n
+				call Text: n.label;
+			;;
+			is SignCheckI n
+				call Held: n.held;
+				call Text: n.text;
+			;;
+			is CallI n
+				call Text: n.label;
+			;;
+			is CheckI n
+				call Held: n.held;
+			;;
+			is CatchI n
+				call Text: n.record;
+			;;
+			is UncatchI n
+				call Text: n.record;
+			;;
+			is CaughtI n
+				call Text: n.place;
+			;;
+			is ZeroI n
+				call Text: n.place;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# the places of every value it names, what it makes among them
+	[Named: ref Instr any;]
+		places.list.len is 0;
+		when any
+			is FConstI n
+				call places.V: addr n.dst;
+			;;
+			is FBinI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+				call places.V: addr n.b;
+			;;
+			is X87I n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+				call places.V: addr n.b;
+			;;
+			is FNegI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+			;;
+			is ToFloatI n
+				call places.V: addr n.dst;
+				call places.V: addr n.src;
+			;;
+			is ToWholeI n
+				call places.V: addr n.dst;
+				call places.V: addr n.src;
+			;;
+			is VecI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+				call places.V: addr n.b;
+				call places.V: addr n.c;
+				call places.O: addr n.count;
+			;;
+			is VecMakeI n
+				call places.V: addr n.dst;
+				while int k: 0; k < n.lanes.len; k++;
+					call places.O: addr n.lanes:k;
+				;;
+			;;
+			is VecGetI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+				call places.O: addr n.index;
+			;;
+			is VecSetI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+				call places.O: addr n.index;
+				call places.O: addr n.value;
+			;;
+			is VecReduceI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+				call places.V: addr n.b;
+			;;
+			is RoundF32I n
+				call places.V: addr n.dst;
+				call places.V: addr n.src;
+			;;
+			is TextI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+				call places.V: addr n.b;
+				call places.H: n.held;
+			;;
+			is ArrayGrowI n
+				call places.V: addr n.view;
+				call places.V: addr n.count;
+			;;
+			is SysCallI n
+				while int k: 0; k < n.args.len; k++;
+					call places.O: addr n.args:k;
+				;;
+				call places.V: addr n.dst;
+			;;
+			is AtomicI n
+				call places.V: addr n.address;
+				call places.O: addr n.value;
+				call places.O: addr n.expected;
+				call places.V: addr n.dst;
+			;;
+			is GrowStoreI n
+				call places.V: addr n.slot;
+				call places.O: addr n.value;
+			;;
+			is TextReserveI n
+				call places.V: addr n.dst;
+				call places.V: addr n.slot;
+				call places.V: addr n.more;
+				call places.H: n.held;
+			;;
+			is TextBytesI n
+				call places.V: addr n.at_;
+				call places.V: addr n.src;
+			;;
+			is TextIntI n
+				call places.V: addr n.dst;
+				call places.V: addr n.at_;
+				call places.O: addr n.value;
+			;;
+			is TextEndI n
+				call places.V: addr n.at_;
+				call places.V: addr n.slot;
+			;;
+			is FixedStoreI n
+				call places.V: addr n.dst;
+				call places.O: addr n.value;
+				call places.H: n.held;
+			;;
+			is ResultTextI n
+				call places.V: addr n.dst;
+				call places.V: addr n.value;
+				call places.H: n.held;
+			;;
+			is CompareBytesI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+				call places.V: addr n.b;
+				call places.V: addr n.count;
+			;;
+			is CopyBytesI n
+				call places.V: addr n.dst;
+				call places.V: addr n.src;
+				call places.V: addr n.count;
+			;;
+			is AddrOfI n
+				call places.V: addr n.dst;
+				call places.V: addr n.of;
+			;;
+			is InterfaceMethodI n
+				call places.V: addr n.dst;
+				call places.V: addr n.receiver;
+			;;
+			is HasTextI n
+				call places.V: addr n.dst;
+				call places.V: addr n.text;
+				call places.O: addr n.value;
+			;;
+			is StopI n
+				call places.H: n.held;
+			;;
+			is ArrayRoutineI n
+				call places.V: addr n.view;
+				call places.V: addr n.made;
+			;;
+			is ExitI n
+				call places.O: addr n.code;
+				call places.H: n.held;
+			;;
+			is NumberTextI n
+				call places.V: addr n.dst;
+				call places.O: addr n.value;
+			;;
+			is FreeTextI n
+				call places.V: addr n.value;
+			;;
+			is ThrowI n
+				call places.V: addr n.text;
+				call places.H: n.held;
+			;;
+			is PrintI n
+				call places.O: addr n.value;
+			;;
+			is ConstI n
+				call places.V: addr n.dst;
+			;;
+			is CopyI n
+				call places.V: addr n.dst;
+				call places.O: addr n.src;
+			;;
+			is BinI n
+				call places.V: addr n.dst;
+				call places.O: addr n.a;
+				call places.O: addr n.b;
+			;;
+			is UnI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+			;;
+			is ExtendI n
+				call places.V: addr n.dst;
+				call places.V: addr n.src;
+			;;
+			is NarrowI n
+				call places.V: addr n.dst;
+				call places.V: addr n.src;
+			;;
+			is SetCcI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+				call places.O: addr n.b;
+			;;
+			is SelectI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+				call places.O: addr n.b;
+				call places.O: addr n.if_true;
+				call places.O: addr n.if_false;
+			;;
+			is LoadI n
+				call places.V: addr n.dst;
+			;;
+			is StoreI n
+				call places.O: addr n.src;
+			;;
+			is ObjCallI n
+				call places.V: addr n.arg;
+				call places.V: addr n.second;
+				call places.V: addr n.dst;
+			;;
+			is RawCallI n
+				call places.V: addr n.dst;
+			;;
+			is LockI n
+				call places.V: addr n.at_;
+				call places.V: addr n.saved;
+			;;
+			is UnlockI n
+				call places.V: addr n.at_;
+				call places.V: addr n.saved;
+			;;
+			is LeaI n
+				call places.V: addr n.dst;
+				call places.V: addr n.a;
+			;;
+			is AddrI n
+				call places.V: addr n.dst;
+			;;
+			is LoadIdxI n
+				call places.V: addr n.dst;
+				call places.V: addr n.base;
+				call places.O: addr n.index;
+			;;
+			is StoreIdxI n
+				call places.V: addr n.base;
+				call places.O: addr n.index;
+				call places.O: addr n.src;
+			;;
+			is SignCheckI n
+				call places.H: n.held;
+				call places.V: addr n.value;
+			;;
+			is CallI n
+				call places.V: addr n.target;
+				while int k: 0; k < n.args.len; k++;
+					call places.O: addr n.args:k;
+				;;
+				call places.V: addr n.dst;
+				call places.V: addr n.struct_into;
+			;;
+			is CheckI n
+				call places.H: n.held;
+				call places.V: addr n.index;
+				call places.V: addr n.limit_value;
+			;;
+			else
+			;;
+		;;
+	[end]
+}

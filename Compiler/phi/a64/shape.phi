@@ -5,6 +5,8 @@
 use ir.ir;
 use ir.live;
 use ir.walk;
+use ir.fields;
+use ir.registers;
 
 # an if's or an else's instructions on values of its own, and what each variable it sets ends as
 struct.Side
@@ -324,4 +326,218 @@ phi.Shape:Library
 			;;
 		;;
 	[end: 16]
+
+	# ---------------------------------------------------------------- a way that returns at once
+
+	# A method whose first block ends in a test, one way of which returns at once: that block and the one the rest begins
+	# in (places in fn.blocks). fib's if n < 2 return n.
+	[EarlyReturn: ref IrFunction fn; ref Block back; ref Block rest; : bln]
+		if fn.blocks.len < 3 or fn.unwind_record is not 0 return false;
+		while each b in fn.blocks
+			if b.finish is empty continue;
+			ref Terminator last: b.finish;
+			if last is TryT t return false;
+		;;
+		ref Block entry: fn.blocks:0;
+		ref Terminator ends: entry.finish;
+		if ends is BranchT br
+			if br.then is br.otherwise return false;
+			call WaysIn: fn;
+			if into_:0 is not 0 return false;
+			while int k: 0; k < 2; k++;
+				ref Block one: br.then;
+				ref Block other: br.otherwise;
+				if k is 1
+					one is br.otherwise;
+					other is br.then;
+				;;
+				if one is entry or other is entry or into_:(one.place) is not 1 or into_:(other.place) is not 1 continue;
+				ref Terminator its: one.finish;
+				bln returns: false;
+				if its is RetT r
+					returns is true;
+				;;
+				if not returns or (HasRaw: entry) or (HasRaw: one) continue;
+				back is one;
+				rest is other;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	[HasRaw: ref Block b; : bln]
+		while each i in b.instrs
+			if i is RawCallI r return true;
+		;;
+	[end: false]
+
+	VReg own[];                     # by value: SplitEntry's own of it
+	VReg split[];                   # those that have one, as they were met
+
+	# For such a method: the first block and the one that returns work on values of their own, copied to the method's as
+	# the rest begins. A value that lives across the rest's calls is in a register every method keeps, which has to be
+	# saved first; the copies don't live that long, so the way that returns at once touches none, and saves none (the
+	# emitter saves them where the rest begins). fib returns at once half the time.
+	[SplitEntry: ref IrFunction fn;]
+		ref Block back;
+		ref Block rest;
+		if not (EarlyReturn: fn back rest) return;
+		if (Mixed: fn fn.blocks:0) or (Mixed: fn back) return;
+		own.len is 0;
+		split.len is 0;
+		while int k: 0; k < fn.values.len; k++;
+			own++ VReg.NONE;
+		;;
+		call OwnValues: fn fn.blocks:0;
+		call OwnValues: fn back;
+		new Liveness live;
+		call live.Of: fn;
+		new Sorted order;
+		while each v in split
+			call order.Add: fn.values:(v as int).id v as int;
+		;;
+		call order.Sort;
+		int at_: 0;
+		while each v in order.items
+			if not (live.In: rest.place v as VReg) continue;
+			ref CopyI copy: new CopyI;
+			copy.dst is v as VReg;
+			copy.src is (Ir.Of: own:v);
+			call rest.Insert: at_ copy;
+			at_++;
+		;;
+	[end]
+
+	# does a block name a vec, or a value that has its own place in the frame?
+	[Mixed: ref IrFunction fn; ref Block b; : bln]
+		while int k: 0; k <= b.instrs.len; k++;
+			if k < b.instrs.len
+				call FormFields.Named: b.instrs:k;
+			;;
+			else
+				call IrWalk.EndReads: b.finish;
+				call FormFields.Take: IrWalk.reads;
+			;;
+			while each place in FormFields.places.list
+				if fn.values:(place:0).is_vec or fn.values:(place:0).pinned return true;
+			;;
+		;;
+	[end: false]
+
+	[OwnValues: ref IrFunction fn; ref Block b;]
+		while int k: 0; k <= b.instrs.len; k++;
+			if k < b.instrs.len
+				call FormFields.Named: b.instrs:k;
+			;;
+			else
+				call IrWalk.EndReads: b.finish;
+				call FormFields.Take: IrWalk.reads;
+			;;
+			while each place in FormFields.places.list
+				int v: place:0;
+				if own:v is VReg.NONE
+					own:v is (fn.Made: fn.values:v.wide fn.values:v.is_float false fn.values:v.name);
+					if fn.values:v.is_float
+						fn.values:(own:v as int).wide is true;
+					;;
+					split++ v as VReg;
+				;;
+				place:0 is own:v as int;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- values made in x0
+
+	# A value made by one instruction and read only by the next (or by the return after it) is made in x0: a call's result
+	# is there already and a method's result goes there, so (F: n - 1) + (F: n - 2) given back is one add, with no copies
+	# round it. Only where neither instruction uses x0 for anything else.
+	[ThroughX0: ref IrFunction fn;]
+		call uses.Reads: fn;
+		call defs.Makes: fn;
+		while each one in fn.blocks
+			ref Block b: one;
+			int k: 0;
+			while k < b.instrs.len
+				ref Instr made_: b.instrs:k;
+				k++;
+				# (the next that isn't a line's mark)
+				while k < b.instrs.len
+					ref Instr next: b.instrs:k;
+					bln mark: false;
+					if next is LineMark m
+						mark is true;
+					;;
+					if not mark break;
+					k++;
+				;;
+				VReg d: (IrWalk.Def: made_);
+				if d is VReg.NONE continue;
+				int v: d as int;
+				if fn.values:v.is_float or fn.values:v.is_vec or fn.values:v.pinned continue;
+				if (uses.Get: d) is not 1 or (defs.Get: d) is not 1 continue;
+				if not (Simple: fn made_) and not (OwnCall: made_) continue;
+				bln read: false;
+				if k < b.instrs.len
+					ref Instr reads: b.instrs:k;
+					if (Simple: fn reads) or (Stores: reads)
+						call IrWalk.Reads: reads;
+						read is (IrWalk.reads.Has: d);
+					;;
+				;;
+				else
+					ref Terminator last: b.finish;
+					if last is RetT r
+						read is not r.is_float and not r.is_vec and r.has_value and (Ir.Reg: r.value) is d;
+					;;
+				;;
+				if not read continue;
+				Registers.of:v is 0;
+				Registers.slots:v is 0;
+			;;
+		;;
+	[end]
+
+	[OwnCall: ref Instr i; : bln]
+		if i is CallI c return not c.outside and c.result is not CallResult.ST0 and c.result is not CallResult.XMM0;
+	[end: false]
+
+	[Stores: ref Instr i; : bln]
+		if i is StoreI s return s.kind < MemKind.F64;
+		if i is StoreIdxI s return s.kind < MemKind.F64;
+	[end: false]
+
+	[Simple: ref IrFunction fn; ref Instr i; : bln]
+		when i
+			is BinI b
+				return true;
+			;;
+			is UnI u
+				return true;
+			;;
+			is ExtendI e
+				return true;
+			;;
+			is NarrowI n
+				return true;
+			;;
+			is LeaI l
+				return true;
+			;;
+			is CopyI c
+				return not fn.values:(c.dst as int).is_float and not fn.values:(c.dst as int).is_vec;
+			;;
+			is SetCcI s
+				return not s.is_float;
+			;;
+			is LoadIdxI l
+				return l.kind < MemKind.F64;
+			;;
+			is LoadI l
+				return l.kind < MemKind.F64;
+			;;
+			else
+			;;
+		;;
+	[end: false]
 }

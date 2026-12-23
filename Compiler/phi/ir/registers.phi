@@ -1,0 +1,720 @@
+# Registers for a method's values, by linear scan (Poletto and Sarkar): each value lives from where it's first given to
+# where it's last needed, in the order the blocks are written, made longer over the blocks it's live through (found by
+# liveness, so a loop's variables live round the whole loop). A value whose life spans a call gets one of the registers
+# every method keeps; any other prefers one a call may change. A value with no register free keeps its place in the
+# frame (the one that costs least there gives its register up).
+# (Compiler/Phi.Compiler/CodeGen/Ir/RegisterAllocator.cs)
+#
+# A register is a number here: ARM's xN is N, x64's are in the order x86/ has their names, and a float's or vec's are
+# FLOATS up.
+use ir.ir;
+use ir.walk;
+use ir.live;
+use ir.options;
+use words;
+use user.strings;
+
+# The registers a CPU's code has for values, and how its emitter works. (x86's in x86/, ARM's in a64/.)
+struct.RegisterSet
+{
+	int caller[];                   # those a call may change
+	int callee[];                   # those every method keeps
+	int floats[];                   # the f64s' and vecs': none is kept across a call
+
+	# More registers a call may change, which the emitter loads a call's own values into (ARM's x4 and x5): only for a
+	# value no call is made in the life of, or at either end of it.
+	int spare[];
+
+	bln x32;                        # 32-bit code: three registers, and an i64 is two halves in the frame
+	bln on_arm;                     # its instructions name three registers, and sin, cos and what's left of a division are calls
+	bln reuse;                      # of the registers every method keeps, one this one already saves comes first
+	bln shares_slots;               # a slot is another value's once its own value's life is over
+}
+
+# items sorted by a number each, those with the same one as they were
+struct.Sorted
+{
+	i64 keys[];
+	int items[];
+	i64 other_keys[];
+	int other_items[];
+
+	[Clear]
+		keys.len is 0;
+		items.len is 0;
+	[end]
+
+	[Add: i64 key: 0; int item: 0;]
+		keys++ key;
+		items++ item;
+	[end]
+
+	[Sort]
+		int n: keys.len;
+		other_keys.len is 0;
+		other_items.len is 0;
+		while int k: 0; k < n; k++;
+			other_keys++ 0 as i64;
+			other_items++ 0;
+		;;
+		while int width: 1; width < n; width is width * 2;
+			while int from: 0; from < n; from++ width * 2;
+				int middle: from + width;
+				int stop: from + width * 2;
+				if middle > n
+					middle is n;
+				;;
+				if stop > n
+					stop is n;
+				;;
+				int a: from;
+				int b: middle;
+				while int k: from; k < stop; k++;
+					bln first: a < middle;
+					if first and b < stop
+						first is keys:a <= keys:b;
+					;;
+					if first
+						other_keys:k is keys:a;
+						other_items:k is items:a;
+						a++;
+					;;
+					else
+						other_keys:k is keys:b;
+						other_items:k is items:b;
+						b++;
+					;;
+				;;
+			;;
+			while int k: 0; k < n; k++;
+				keys:k is other_keys:k;
+				items:k is other_items:k;
+			;;
+		;;
+	[end]
+}
+
+# registers, in order
+struct.RegisterList
+{
+	int list[];
+
+	[Has: int r: 0; : bln]
+		while each one in list
+			if one is r return true;
+		;;
+	[end: false]
+
+	[Remove: int r: 0;]
+		int left: 0;
+		while int k: 0; k < list.len; k++;
+			if list:k is r continue;
+			list:left is list:k;
+			left++;
+		;;
+		list.len is left;
+	[end]
+}
+
+phi.Registers:Library
+{
+	const int NONE: -1;
+	const int FLOATS: 32;           # v0, or xmm0
+	const int NEVER: 0x7FFFFFFF;
+
+	ref IrFunction fn;
+	ref RegisterSet set_;
+
+	# What's given: each value's register, or NONE and then its place below the frame's top (8, 16, ...); the registers
+	# used of those every method keeps, which the method saves and puts back; and how many 8-byte slots the method's homes
+	# and the values without registers take.
+	int of[];
+	int slots[];
+	new RegisterList used;
+	int slot_count;
+
+	# each value's life
+	int start[];
+	int stop[];
+	i64 weight[];                   # how much keeping it in memory would cost: its uses, ten times as many for each loop they're in (-1: it's in the frame)
+	bln crosses[];                  # a call is made in its life,
+	bln near[];                     # or where it starts or ends: no spare register
+	VReg hint_a[];                  # whose register it's best made in, when that one's read for the last time there
+	VReg hint_b[];
+	int order[];                    # the values, as they were first met
+	int calls[];                    # where each call is, and each assembly block, which may change any register
+	int raw_calls[];
+	int depth[];                    # how deep in loops each block is
+
+	[Touch: VReg v; int at_: 0;]
+		int n: v as int;
+		if start:n is NEVER
+			order++ n;
+		;;
+		if at_ < start:n
+			start:n is at_;
+		;;
+		if at_ > stop:n
+			stop:n is at_;
+		;;
+	[end]
+
+	# is there a place in list between two (not either of them)?
+	[Between: int list[]; int from: 0; int to: 0; : bln]
+		int low: 0;
+		int high: list.len;
+		while low < high
+			int middle: (low + high) / 2;
+			if list:middle > from
+				high is middle;
+			;;
+			else
+				low is middle + 1;
+			;;
+		;;
+		if low >= list.len return false;
+	[end: list:low < to]
+
+	# The instructions whose result may have the register of an operand read there for the last time: the emitter reads
+	# every operand before it writes the result (or works it out in a register of its own).
+	[Shares: ref Instr i; : bln]
+		when i
+			is BinI b
+				return true;
+			;;
+			is UnI u
+				return true;
+			;;
+			is ExtendI e
+				return true;
+			;;
+			is NarrowI n
+				return true;
+			;;
+			is LeaI l
+				return true;
+			;;
+			is FBinI f
+				return true;
+			;;
+			is FNegI n
+				return true;
+			;;
+			is SetCcI s
+				return not s.is_float;
+			;;
+			is CopyI c
+				if fn.values:(c.dst as int).is_vec return false;
+				if (Ir.IsImm: c.src) return true;
+				return fn.values:((Ir.Reg: c.src) as int).wide is fn.values:(c.dst as int).wide;
+			;;
+			is LoadIdxI l
+				return l.kind < MemKind.F64;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[Hint: VReg def; VReg from;]
+		int n: def as int;
+		if from is VReg.NONE return;
+		if hint_a:n is VReg.NONE
+			hint_a:n is from;
+		;;
+		else
+			hint_b:n is from;
+		;;
+	[end]
+
+	# The operands whose register an instruction's result is best made in, the best first: x86 works a + b out where a is
+	# (and where b is, when b + a is the same), so with a's register there's no copy first; ARM's instructions name all
+	# three, so either does.
+	[Hints: ref Instr i; VReg def;]
+		when i
+			is CopyI c
+				if (Ir.IsImm: c.src) return;
+				if fn.values:((Ir.Reg: c.src) as int).wide is fn.values:(c.dst as int).wide call Hint: def (Ir.Reg: c.src);
+			;;
+			is BinI b
+				call Hint: def (Ir.Reg: b.a);
+				bln either: b.op is BinOp.ADD or b.op is BinOp.MUL or b.op is BinOp.AND or b.op is BinOp.OR or b.op is BinOp.XOR;
+				if set_.on_arm or either call Hint: def (Ir.Reg: b.b);
+			;;
+			is UnI u
+				call Hint: def u.a;
+			;;
+			is ExtendI e
+				call Hint: def e.src;
+			;;
+			is NarrowI n
+				call Hint: def n.src;
+			;;
+			is LeaI l
+				call Hint: def l.a;
+			;;
+			is FBinI f
+				call Hint: def f.a;
+				if set_.on_arm or f.op is FOp.ADD or f.op is FOp.MUL call Hint: def f.b;
+			;;
+			is FNegI f
+				call Hint: def f.a;
+			;;
+			is LoadIdxI l
+				if set_.on_arm call Hint: def (Ir.Reg: l.index);
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# (libm's sin, cos and fmod: a call, which may change what a call changes)
+	[AlsoCall: ref Instr i; : bln]
+		if i is X87I x
+			if x.b is not VReg.NONE return true;
+			return (Strings.Same: (Words.Text: x.instruction) 'fsin') or (Strings.Same: (Words.Text: x.instruction) 'fcos');
+		;;
+	[end: false]
+
+	# Every value of a method given a register, or a place in the frame.
+	[Give: ref IrFunction of_; ref RegisterSet registers;]
+		fn is of_;
+		set_ is registers;
+		new Liveness live;
+		call live.Of: fn;                           # (and numbers the blocks)
+		bln x32: set_.x32;
+		bln hinted: (IrOptions.On: 'share');
+		bln shares: hinted or set_.on_arm or x32;   # (an ARM or 32-bit result starts after what's read there, hinted or not)
+		bln spares: set_.spare.len > 0 and (IrOptions.On: 'spare');
+		int count: fn.values.len;
+		of.len is 0;
+		slots.len is 0;
+		used.list.len is 0;
+		start.len is 0;
+		stop.len is 0;
+		weight.len is 0;
+		crosses.len is 0;
+		near.len is 0;
+		hint_a.len is 0;
+		hint_b.len is 0;
+		order.len is 0;
+		calls.len is 0;
+		raw_calls.len is 0;
+		depth.len is 0;
+		while int k: 0; k < count; k++;
+			of++ NONE;
+			slots++ 0;
+			start++ NEVER;
+			stop++ (-1);
+			weight++ 0 as i64;
+			crosses++ false;
+			near++ false;
+			hint_a++ VReg.NONE;
+			hint_b++ VReg.NONE;
+		;;
+		if count is 0
+			slot_count is fn.homes;
+			return;
+		;;
+
+		# how deep in loops each block is: a jump back to a block laid out before (or at) it is a loop, and the blocks from
+		# there to here are in it (blocks are laid out in the order of the source, so a loop's are together)
+		while each b in fn.blocks
+			depth++ 0;
+		;;
+		new BlockList ways;
+		while int k: 0; k < fn.blocks.len; k++;
+			call fn.blocks:k.Successors: ways;
+			while each next in ways.list
+				if next.place > k continue;
+				while int d: next.place; d <= k; d++;
+					depth:d++ 1;
+				;;
+			;;
+		;;
+
+		# each value's life, over the blocks in the order they're written
+		int at_: 0;
+		while int k: 0; k < fn.blocks.len; k++;
+			ref Block b: fn.blocks:k;
+			i64 costs: 1;
+			while int d: 0; d < depth:k and d < 6; d++;
+				costs is costs * 10;
+			;;
+			call TouchRow: live.come live.words k at_;
+			while each one in b.instrs
+				ref Instr i: one;
+				at_ is at_ + 2;
+				call IrWalk.Reads: i;
+				while each place in IrWalk.reads.list
+					call Touch: place:0 as VReg at_;
+					weight:(place:0) is weight:(place:0) + costs;
+				;;
+				VReg def: (IrWalk.Def: i);
+				if def is not VReg.NONE
+					# (an operand read here for the last time gives its register to what's made here: the result starts after it)
+					bln after_: x32;
+					if shares and not x32
+						after_ is (Shares: i);
+					;;
+					if x32
+						if hinted and (start:(def as int)) is NEVER call Hints: i def;
+					;;
+					elif after_ and hinted and (start:(def as int)) is NEVER
+						call Hints: i def;
+					;;
+					int from: at_;
+					if after_
+						from is at_ + 1;
+					;;
+					call Touch: def from;
+					weight:(def as int) is weight:(def as int) + costs;
+				;;
+				bln called: (IrWalk.IsCall: i);
+				if set_.on_arm and not called
+					called is (AlsoCall: i);
+				;;
+				if called
+					calls++ at_;
+				;;
+				# (in 32-bit code a library routine takes its arguments in esi and edi, the registers values are kept in across
+				# calls, and may change them: it's as an assembly block is, and so is anything else that isn't a method's call; and
+				# a 64-bit multiply, divide or remainder is the library's, in edx:eax and ebx:ecx)
+				if (Raw: i x32 called)
+					raw_calls++ at_;
+				;;
+			;;
+			at_ is at_ + 2;
+			call IrWalk.EndReads: b.finish;
+			while each place in IrWalk.reads.list
+				call Touch: place:0 as VReg at_;
+				weight:(place:0) is weight:(place:0) + costs;
+			;;
+			call TouchRow: live.go live.words k at_ + 1;
+			at_ is at_ + 2;
+		;;
+		while each v in order
+			crosses:v is (Between: calls start:v stop:v);
+			near:v is not spares or (Between: calls start:v - 2 stop:v + 2) or (Between: raw_calls start:v - 2 stop:v + 2);
+		;;
+
+		# (the method's homes are first, at the top of the frame)
+		int slots_first: fn.homes;
+		# where a throw comes back to, nothing is in a register: what's needed there is in the frame
+		int caught[];
+		while each b in fn.blocks
+			if b.finish is empty continue;
+			ref Terminator last: b.finish;
+			if last is TryT t
+				caught++ t.caught.place;
+			;;
+		;;
+		new Sorted sorted;
+		while each v in order
+			bln in_frame: fn.values:v.pinned or (x32 and (fn.values:v.Int64)) or (Between: raw_calls start:v stop:v);
+			while each place in caught
+				if (live.In: place v as VReg)
+					in_frame is true;
+				;;
+			;;
+			if in_frame call sorted.Add: fn.values:v.id v;
+		;;
+		call sorted.Sort;
+		while each v in sorted.items
+			slots_first++;
+			if fn.values:v.is_vec
+				slots_first++;
+			;;
+			slots:v is 8 * slots_first;
+			weight:v is -1;                         # (taken out of the scan below)
+		;;
+
+		new RegisterList free_;
+		while each r in set_.caller
+			free_.list++ r;
+		;;
+		if spares
+			while each r in set_.spare
+				free_.list++ r;
+			;;
+		;;
+		while each r in set_.callee
+			free_.list++ r;
+		;;
+		new RegisterList free_float;
+		while each r in set_.floats
+			# (32-bit code has xmm0 to xmm7: the emitter's own are xmm4 to xmm7 there, as its xmm12 to xmm15)
+			if not x32 or free_float.list.len < 4
+				free_float.list++ r;
+			;;
+		;;
+		int active[];                               # the values in a register now, in the order they were given one
+		int active_float[];
+		new RegisterList saved;
+		slot_count is slots_first;
+		call sorted.Clear;
+		while each v in order
+			if weight:v >= 0 call sorted.Add: (start:v as i64 << 32) + fn.values:v.id v;
+		;;
+		call sorted.Sort;
+		while each v in sorted.items
+			if fn.values:v.is_float or fn.values:v.is_vec
+				int left: 0;
+				while int k: 0; k < active_float.len; k++;
+					int a: active_float:k;
+					if stop:a < start:v
+						free_float.list++ of:a;
+						continue;
+					;;
+					active_float:left is a;
+					left++;
+				;;
+				active_float.len is left;
+				if crosses:v or free_float.list.len is 0
+					# (no register keeps an f64 across a call; with none free, whichever costs least goes)
+					int cheapest: -1;
+					if not crosses:v
+						while int k: 0; k < active_float.len; k++;
+							if cheapest < 0 or weight:(active_float:k) < weight:(active_float:cheapest)
+								cheapest is k;
+							;;
+						;;
+					;;
+					int goes: v;
+					if cheapest >= 0 and weight:(active_float:cheapest) < weight:v
+						goes is active_float:cheapest;
+						of:v is of:goes;
+						of:goes is NONE;
+						while int k: cheapest; k + 1 < active_float.len; k++;
+							active_float:k is active_float:(k + 1);
+						;;
+						active_float:(active_float.len - 1) is v;
+					;;
+					# (a vec's 16 bytes take two slots: its place is the lower one's)
+					slot_count++;
+					if fn.values:goes.is_vec
+						slot_count++;
+					;;
+					slots:goes is 8 * slot_count;
+					continue;
+				;;
+				int given: (Hinted: v free_float);
+				if given is NONE
+					given is free_float.list:0;
+				;;
+				of:v is given;
+				call free_float.Remove: given;
+				active_float++ v;
+				continue;
+			;;
+
+			# those that ended give their registers back
+			int left: 0;
+			while int k: 0; k < active.len; k++;
+				int a: active:k;
+				if stop:a < start:v
+					free_.list++ of:a;
+					continue;
+				;;
+				active:left is a;
+				left++;
+			;;
+			active.len is left;
+			# (an operand read for the last time where this value is made gives it its register: i + 1 worked out where i was, a
+			# copy that's no instruction at all)
+			int register: (Hinted: v free_);
+			if register is NONE
+				register is (Free: v free_ saved);
+			;;
+			if register is NONE
+				# none free: whichever costs least in memory (of those whose register this one can have, and this one) goes to
+				# the frame
+				int cheapest: -1;
+				while int k: 0; k < active.len; k++;
+					int a: active:k;
+					if not (MayHave: v of:a) continue;
+					if cheapest >= 0
+						int c: active:cheapest;
+						if weight:a > weight:c or (weight:a is weight:c and stop:a <= stop:c) continue;
+					;;
+					cheapest is k;
+				;;
+				bln better: false;
+				if cheapest >= 0
+					better is weight:(active:cheapest) < weight:v;
+				;;
+				slot_count++;
+				if not better
+					slots:v is 8 * slot_count;
+					continue;
+				;;
+				int gives: active:cheapest;
+				register is of:gives;
+				of:gives is NONE;
+				while int k: cheapest; k + 1 < active.len; k++;
+					active:k is active:(k + 1);
+				;;
+				active.len is active.len - 1;
+				slots:gives is 8 * slot_count;
+			;;
+			else
+				call free_.Remove: register;
+			;;
+			if (Kept: register) and not (saved.Has: register)
+				saved.list++ register;
+			;;
+			of:v is register;
+			active++ v;
+		;;
+		if set_.shares_slots and (IrOptions.On: 'slots') call ShareSlots: slots_first;
+
+		# the registers of those every method keeps that this one uses, in order; a method that catches keeps them all for
+		# its caller: a throw comes back past methods that would have put them back, so they hold whatever was in them down
+		# there; and so does one that calls an assembly block, which may change any of them
+		bln all_kept: caught.len > 0 or raw_calls.len > 0;
+		while each r in set_.callee
+			bln has_it: all_kept;
+			while each v in order
+				if of:v is r
+					has_it is true;
+					break;
+				;;
+			;;
+			if has_it
+				used.list++ r;
+			;;
+		;;
+	[end]
+
+	# those live as a block starts (or ends)
+	[TouchRow: u64 rows[]; int words: 0; int block_: 0; int at_: 0;]
+		while int w: 0; w < words; w++;
+			u64 bits: rows:(block_ * words + w);
+			int n: w * 64;
+			while bits is not 0
+				if (bits & 0xFF) is 0
+					bits is bits >> 8;
+					n is n + 8;
+					continue;
+				;;
+				if (bits & 1) is not 0 call Touch: n as VReg at_;
+				bits is bits >> 1;
+				n++;
+			;;
+		;;
+	[end]
+
+	[Raw: ref Instr i; bln x32: false; bln called: false; : bln]
+		when i
+			is RawCallI r
+				return true;
+			;;
+			is CallI c
+				return x32 and c.routine;
+			;;
+			is BinI b
+				if not x32 or not fn.values:(b.dst as int).wide return false;
+				return b.op is BinOp.MUL or b.op >= BinOp.DIV_S;
+			;;
+			else
+			;;
+		;;
+	[end: x32 and called]
+
+	[Kept: int register: 0; : bln]
+		while each r in set_.callee
+			if r is register return true;
+		;;
+	[end: false]
+
+	[Spare: int register: 0; : bln]
+		while each r in set_.spare
+			if r is register return true;
+		;;
+	[end: false]
+
+	# may a value have a register, with the calls round it?
+	[MayHave: int v: 0; int register: 0; : bln]
+		if crosses:v and not (Kept: register) return false;
+		if near:v and (Spare: register) return false;
+	[end: true]
+
+	# the register of what it's made from, when that's read for the last time there and it can have it
+	[Hinted: int v: 0; RegisterList free_; : int]
+		while int k: 0; k < 2; k++;
+			int from: hint_a:v as int;
+			if k is 1
+				from is hint_b:v as int;
+			;;
+			if from is 0 continue;
+			if start:from is NEVER or stop:from is not start:v - 1 or of:from is NONE continue;
+			if not (free_.Has: of:from) continue;
+			if fn.values:v.is_float or fn.values:v.is_vec or (MayHave: v of:from) return of:from;
+		;;
+	[end: NONE]
+
+	# (reuse: of the registers every method keeps, one this method already saves comes before one it doesn't yet, so a short
+	# method saves few; x86's order is as it was)
+	[Free: int v: 0; RegisterList free_; RegisterList saved; : int]
+		if not crosses:v
+			while each r in free_.list
+				while each c in set_.caller
+					if c is r return r;
+				;;
+			;;
+			if not near:v
+				while each r in free_.list
+					if (Spare: r) return r;
+				;;
+			;;
+		;;
+		if set_.reuse
+			while each r in free_.list
+				if (saved.Has: r) return r;
+			;;
+		;;
+		while each r in free_.list
+			if crosses:v
+				if (Kept: r) return r;
+			;;
+			elif not (Spare: r)
+				return r;
+			;;
+		;;
+	[end: NONE]
+
+	# x64: a slot of the frame is another value's once its own value's life is over, as a register is. Each value without a
+	# register had a slot of its own, so a method with many short-lived ones (small methods put in where it calls them,
+	# each with a value or two kept across a call) had a frame of hundreds of slots, and a parser that calls itself ran out
+	# of stack in a tenth of the depth. Not a vec's two slots, nor the slots given before the scan (what a catch or an
+	# assembly block needs in the frame). A slot is taken again only after an instruction between: a result written where
+	# an operand of the same instruction was would be read after it's written.
+	[ShareSlots: int first: 0;]
+		int until[];                                # each shared slot's value's end, from first + 1
+		int vecs: 0;
+		new Sorted in_frame;
+		while each v in order
+			if weight:v >= 0 and of:v is NONE and slots:v > 0 call in_frame.Add: (start:v as i64 << 32) + fn.values:v.id v;
+		;;
+		call in_frame.Sort;
+		while each v in in_frame.items
+			if fn.values:v.is_vec continue;
+			int at_: 0;
+			while at_ < until.len
+				if until:at_ + 1 < start:v break;
+				at_++;
+			;;
+			if at_ is until.len
+				until++ 0;
+			;;
+			until:at_ is stop:v;
+			slots:v is 8 * (first + at_ + 1);
+		;;
+		while each v in in_frame.items
+			if not fn.values:v.is_vec continue;
+			vecs is vecs + 2;
+			slots:v is 8 * (first + until.len + vecs);
+		;;
+		slot_count is first + until.len + vecs;
+	[end]
+}

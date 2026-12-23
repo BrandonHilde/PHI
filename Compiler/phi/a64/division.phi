@@ -1,0 +1,72 @@
+# Dividing a 32-bit number by a constant without the CPU's divide, which is many times slower than a multiply: x / d is
+# the top half of x times a "magic" number near 2^32 / d, shifted right (Compiler/Phi.Compiler/CodeGen/DivisionMagic.cs,
+# whose tests check every step against real division).
+#
+# The C# works these out with numbers of any size. Here 2^(32+s) / d is a long division done a bit at a time: what's
+# left stays below 2 * d, and the quotient below 2^33, so both fit an i64.
+phi.Division:Library
+{
+	i64 multiplier;                 # its low 32 bits, as the instruction that loads it has them
+	int shift;
+
+	# Unsigned: the true multiplier is 2^32 + multiplier, which doesn't fit. Signed: a multiplier of 2^31 or more is
+	# negative as an i32, and adding x makes up for it.
+	bln adds;
+
+	# For an unsigned x and a divisor of 2 or more that isn't a power of two: without adds, x / d = (the top 32 bits of x *
+	# multiplier) >> shift; with it, t = the top 32 bits of x * multiplier, and x / d = (((x - t) >> 1) + t) >> (shift - 1).
+	[ForUnsigned: u32 divisor: 0;]
+		i64 d: divisor;
+		i64 quotient: (0x100000000 as i64) / d;
+		i64 left: (0x100000000 as i64) % d;
+		# the smallest shift whose rounded-up multiplier is exact for every 32-bit x: m = ceil(2^(32+s) / d), and
+		# m * d - 2^(32+s) must be at most 2^s
+		while int s: 0; s <= 32; s++;
+			i64 m: quotient;
+			i64 over: 0;
+			if left > 0
+				m++;
+				over is d - left;
+			;;
+			if over <= (1 as i64) << s
+				shift is s;
+				adds is m >= 0x100000000;
+				multiplier is m & 0xFFFFFFFF;
+				return;
+			;;
+			quotient is quotient * 2;
+			left is left * 2;
+			if left >= d
+				left is left - d;
+				quotient++;
+			;;
+		;;
+		throw 'no multiplier for ' divisor;
+	[end]
+
+	# For a signed x and a divisor of 2 or more that isn't a power of two: t = the top 32 bits of x * multiplier (signed),
+	# plus x when adds; x / d = (t >> shift, keeping the sign) + 1 if that's negative.
+	[ForSigned: int divisor: 0;]
+		i64 d: divisor;
+		i64 quotient: (0x100000000 as i64) / d;
+		i64 left: (0x100000000 as i64) % d;
+		# the smallest shift whose multiplier m = floor(2^(32+s) / d) + 1 is exact for every x from -2^31 to 2^31 - 1:
+		# m * d - 2^(32+s) must be at most 2^(s+1)
+		while int s: 0; s <= 31; s++;
+			if d - left <= (1 as i64) << (s + 1)
+				shift is s;
+				i64 m: quotient + 1;
+				adds is m >= 0x80000000;
+				multiplier is ((m << 32) >> 32);
+				return;
+			;;
+			quotient is quotient * 2;
+			left is left * 2;
+			if left >= d
+				left is left - d;
+				quotient++;
+			;;
+		;;
+		throw 'no multiplier for ' divisor;
+	[end]
+}

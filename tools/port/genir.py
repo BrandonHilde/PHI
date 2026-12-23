@@ -523,3 +523,53 @@ def ph_method(method, base, which):
     return s + '\t\t\telse\n\t\t\t\tcall A: \'  ?\';\n\t\t\t;;\n\t\t;;\n\t\tcall A: \'\\n\';\n\t[end]\n'
 p += ph_method('One', 'Instr', [n for n in nodes if n[0] not in ENDS]) + '\n' + ph_method('End_', 'Terminator', [n for n in nodes if n[0] in ENDS]) + '}\n'
 open(os.path.join(ROOT, 'Compiler/phi/ir/formdump.phi'), 'w').write(p)
+
+# ---------------------------------------------------------------- what the port's own steps ask of every kind (the C# asks by reflection)
+f = '''# made by genir.py: what each instruction has in its fields, in the order they're declared, for the steps the C# does by
+# reflection (A64Generator's Rename and NoteWrites)
+use words;
+use ir.ir;
+use ir.walk;
+
+phi.FormFields:Library
+{
+	Word texts[];                   # Texts', until the next
+	new Slots places;               # and Named's
+
+	[Text: Word word: Word.NONE;]
+		if word is not Word.NONE
+			texts++ word;
+		;;
+	[end]
+
+	# another's places as Named's
+	[Take: Slots other;]
+		places.list.len is 0;
+		while each place in other.list
+			places.list++ place;
+		;;
+	[end]
+
+	[Held: ref HeldStores held;]
+		if held is empty return;
+		while each s in held.stores
+			call Text: s.place;
+		;;
+	[end]
+
+'''
+def fields_method(name, about, say):
+    s = '\t# %s\n\t[%s: ref Instr any;]\n\t\t%s\n\t\twhen any\n' % (about, name, 'texts.len is 0;' if name == 'Texts' else 'places.list.len is 0;')
+    for node, fields in nodes:
+        if node in ENDS: continue
+        lines = [x for x in (say(kind, phi) for _, phi, kind in fields) if x]
+        if lines: s += '\t\t\tis %s n\n' % node + ''.join('\t\t\t\t%s\n' % l for l in lines) + '\t\t\t;;\n'
+    return s + '\t\t\telse\n\t\t\t;;\n\t\t;;\n\t[end]\n'
+f += fields_method('Texts', 'every text among its fields, and the places it writes what a loop holds back to', lambda kind, name:
+                   'call Text: n.%s;' % name if kind in ('W', 'LIT') else 'call Held: n.%s;' % name if kind == 'HELD' else '')
+f += '\n' + fields_method('Named', 'the places of every value it names, what it makes among them', lambda kind, name:
+                          'call places.V: addr n.%s;' % name if kind == 'V' else 'call places.O: addr n.%s;' % name if kind in ('OP', 'QOP')
+                          else 'call places.H: n.%s;' % name if kind == 'HELD'
+                          else 'while int k: 0; k < n.%s.len; k++;\n\t\t\t\t\tcall places.O: addr n.%s:k;\n\t\t\t\t;;' % (name, name) if kind == 'LO' else '')
+f += '}\n'
+open(ROOT + '/Compiler/phi/ir/fields.phi', 'w').write(f)

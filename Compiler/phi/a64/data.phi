@@ -1,0 +1,329 @@
+# A macOS program's data: its classes' variables, the texts written in it, and where each line's code starts
+# (Compiler/Phi.Compiler/CodeGen/A64/A64Generator.cs, EmitData on).
+use words;
+use semantics.state;
+use semantics.symbols;
+use semantics.types;
+use a64.write;
+
+phi.ArmData:Library
+{
+	# a text's bytes, up to a count of them, then its zero
+	[Bytes: Word text: Word.NONE; int count: 0x7FFFFFFF;]
+		ptr<u8> bytes: (Words.Text: text);
+		call A64.T: '\t.byte ';
+		while int k: 0; k < (Words.Size: text) and k < count; k++;
+			call A64.N: bytes:k;
+			call A64.Comma;
+		;;
+		call A64.Line: '0';
+	[end]
+
+	# a text's bytes and zero, in capacity bytes (cut to fit), at a label
+	[Text: ptr<u8> label: ''; Word text: Word.NONE; int capacity: 0;]
+		int size: (Words.Size: text);
+		if size + 1 > capacity
+			size is capacity - 1;
+			if size < 0
+				size is 0;
+			;;
+		;;
+		call A64.T: label;
+		call A64.Line: ':';
+		call Bytes: text size;
+		call Space: capacity - size - 1;
+	[end]
+
+	[Space: int bytes: 0;]
+		if bytes <= 0 return;
+		call A64.T: '\t.space ';
+		call A64.N: bytes;
+		call A64.Stop;
+	[end]
+
+	# a value as text (a number written out)
+	[AsText: StaticValue v; : Word]
+		if v.is_text return v.text;
+		if v.is_float return Word.NONE;
+		str digits: v.number as int;
+	[end: (Words.Of: digits)]
+
+	# 0x and big letters, as each number's bits are written
+	[Hex: u64 n: 0;]
+		call A64.T: '0x';
+		int from: A64.code.bytes.len;
+		call A64.code.AddHex: n 1;
+		while int k: from; k < A64.code.bytes.len; k++;
+			if A64.code.bytes:k >= 'a'
+				A64.code.bytes:k is (A64.code.bytes:k - 32) as u8;
+			;;
+		;;
+	[end]
+
+	[LabelLine: ptr<u8> label: '';]
+		call A64.T: label;
+		call A64.Line: ':';
+	[end]
+
+	# a filled array's count, after its elements
+	[Filled: ptr<PhiType> t: 0;]
+		if t.filled call A64.Line: '\t.long 0                     ; how many are in it';
+	[end]
+
+	# a class's variable in the program's data, laid out as x86's generator lays it out
+	[Variable: ref VariableSymbol v;]
+		ptr<PhiType> t: v.type;
+		ptr<u8> label: (A64.Symbol: v.label);
+		int given: v.static_values.len;
+		if t.kind is TypeKind.VEC
+			# a vec starts as zeros (a class's is given its lanes in a method)
+			call LabelLine: label;
+			call A64.Line: ('\t.space ' (t.ByteSize));
+			return;
+		;;
+		if v.growing_array
+			# an array that grows: its elements (on the heap), how many, its room
+			call LabelLine: label;
+			call A64.Line: '\t.quad 0';
+			call A64.Line: '\t.long 0, 0';
+			return;
+		;;
+		if t.kind is TypeKind.F16 or t.kind is TypeKind.F32 or t.kind is TypeKind.F64
+			call Floats: v label;
+			return;
+		;;
+		if v.grows
+			# a str that grows: its text, its room (its first text here, in the data, until it needs more room than that: the
+			# room's top bit says so)
+			if given is not 1
+				call LabelLine: label;
+				call A64.Line: '\t.quad 0';
+				call A64.Line: '\t.long 0, 0';
+				return;
+			;;
+			Word text: (AsText: v.static_values:0);
+			int room: (Words.Size: text) + 1;
+			str buffer: (label '__text');
+			call Text: buffer text room;
+			call A64.Line: '\t.p2align 3';
+			call LabelLine: label;
+			call A64.Line: ('\t.quad ' buffer);
+			call OwnRoom: room;
+			return;
+		;;
+		if (t.IsString)
+			Word text: Word.NONE;
+			if given is 1
+				text is (AsText: v.static_values:0);
+			;;
+			call Text: label text v.capacity;
+			return;
+		;;
+		if t.kind is TypeKind.STR and t.room <= 0
+			call Texts: v label;
+			return;
+		;;
+		if t.kind is TypeKind.STR or t.kind is TypeKind.STRUCT
+			# (texts of up to room - 1 each, in place)
+			int size: (t.ByteSize);
+			if size < 1
+				size is 1;
+			;;
+			call LabelLine: label;
+			call A64.Line: ('\t.space ' size);
+			return;
+		;;
+		int size: (t.ElementSize);
+		call LabelLine: label;
+		if given > 0
+			str directive: '\t.long ';
+			i64 mask: 0xFFFFFFFF;
+			if size is 1
+				directive is '\t.byte ';
+				mask is 0xFF;
+			;;
+			elif size is 2
+				directive is '\t.short ';
+				mask is 0xFFFF;
+			;;
+			elif size is 8
+				directive is '\t.quad ';
+			;;
+			call A64.T: directive;
+			while int k: 0; k < given; k++;
+				if k > 0 call A64.Comma;
+				i64 n: v.static_values:k.number;
+				if v.static_values:k.is_text or v.static_values:k.is_float
+					n is 0;
+				;;
+				if size is 8
+					call Hex: n as u64;
+					continue;
+				;;
+				call A64.N: n & mask;
+			;;
+			call A64.Stop;
+		;;
+		call Space: size * ((v.Count) - given);
+		call Filled: t;
+	[end]
+
+	# a text's room while it's in its own buffer: the top bit says so
+	[OwnRoom: int room: 0;]
+		call A64.Line: ('\t.long ' (room | 0x80000000 as int) ', 0');
+	[end]
+
+	[Floats: ref VariableSymbol v; ptr<u8> label: '';]
+		ptr<PhiType> t: v.type;
+		int given: v.static_values.len;
+		int size: (t.ElementSize);
+		call LabelLine: label;
+		if given > 0
+			str directive: '\t.quad ';
+			if size is 4
+				directive is '\t.long ';
+			;;
+			elif size is 2
+				directive is '\t.short ';
+			;;
+			call A64.T: directive;
+			while int k: 0; k < given; k++;
+				if k > 0 call A64.Comma;
+				StaticValue one: v.static_values:k;
+				f64 number: 0.0;
+				if one.is_float
+					ptr<f64> bits: (addr one.number) as ptr<f64>;
+					number is bits:0;
+				;;
+				else
+					number is one.number as f64;
+				;;
+				if size is 8
+					ptr<u64> bits: (addr number) as ptr<u64>;
+					call Hex: bits:0;
+				;;
+				elif size is 4
+					f32 single: number as f32;
+					ptr<u32> bits: (addr single) as ptr<u32>;
+					call Hex: bits:0;
+				;;
+				else
+					f16 half: number as f16;
+					ptr<u16> bits: (addr half) as ptr<u16>;
+					call Hex: bits:0;
+				;;
+			;;
+			call A64.Stop;
+		;;
+		call Space: size * ((v.Count) - given);
+		call Filled: t;
+	[end]
+
+	# each element's text in a buffer of its own; then each one's address, then (when they grow) each one's room, 8 bytes
+	# each
+	[Texts: ref VariableSymbol v; ptr<u8> label: '';]
+		int count: (v.Count);
+		while int k: 0; k < count; k++;
+			Word text: Word.NONE;
+			if k < v.static_values.len
+				text is (AsText: v.static_values:k);
+			;;
+			call Text: (label '__' k) text v.capacity;
+		;;
+		call A64.Line: '\t.p2align 3';
+		call LabelLine: label;
+		if count > 0
+			call A64.T: '\t.quad ';
+			while int k: 0; k < count; k++;
+				if k > 0 call A64.Comma;
+				call A64.T: (label '__' k);
+			;;
+			call A64.Stop;
+		;;
+		if v.growing_elements
+			while int k: 0; k < count; k++;
+				call OwnRoom: v.capacity;
+			;;
+		;;
+		call Filled: v.type;
+	[end]
+
+	[Variables: ref BoundUnit unit;]
+		call A64.Line: '\t.section __DATA,__data';
+		while int k: 0; k < A64.texts.len; k++;
+			call A64.T: 'phi_text_';
+			call A64.N: k;
+			call A64.Line: ':';
+			call Bytes: A64.texts:k 0x7FFFFFFF;
+		;;
+		call A64.Line: '\t.section __DATA,__data';
+		new ByWord met;
+		while each v in unit.variables
+			if (v.type.IsError) or v.is_local or v.is_outside continue;
+			if (met.Get: v.label) is not 0 continue;
+			call met.Set: v.label 1;
+			if (v.type.Alignment) >= 16 call A64.Line: '\t.p2align 4';
+			if (v.type.Alignment) < 16 call A64.Line: '\t.p2align 3';
+			ref VariableSymbol one: v;
+			call Variable: one;
+		;;
+	[end]
+
+	# Where each line's code starts, for an error's line (throw.s's phi_line_at). Each object has a table of its own: where
+	# its code starts, its files' names, how many marks, then each mark in 8 bytes: its offset in the object's code, and
+	# its file (top 12 bits) and line (20 bits); the last one, of line 0, is where the code ends. The offsets are
+	# differences of labels in one section, which the assembler works out, and the labels are its own (L...): an 8-byte
+	# address a line would be the loader's to fix up, and a global symbol each. A program's phi_lines lists its table and
+	# each compiled library's.
+	[Lines]
+		int files[];                    # the texts their names are, as they come
+		int place_of[];                 # and by a text's place, its file's and 1
+		while int k: 0; k < A64.texts.len; k++;
+			place_of++ 0;
+		;;
+		while int k: 0; k < A64.marks.len; k++;
+			int text: A64.marks:k.text;
+			if text < 0 or place_of:text > 0 continue;
+			files++ text;
+			place_of:text is files.len;
+		;;
+		# (phi_line_end's mark is of no file: a name of its own in the C#'s list, after the others)
+		if files.len + 1 > 4095
+			throw 'code from ' (files.len + 1) ' files in one program or library (its line table holds 4095)';
+		;;
+		call A64.Line: '\t.section __DATA,__const';
+		call A64.Line: '\t.p2align 3';
+		call A64.Line: 'Lphi_own_lines:';
+		call A64.Line: '\t.quad phi_image_base, LLphi_own_lines_files';
+		call A64.Line: ('\t.long ' (A64.marks.len + 1) ', 0');
+		while int k: 0; k < A64.marks.len; k++;
+			MarkedLine one: A64.marks:k;
+			if one.text < 0
+				call A64.T: '\t.long phi_line_end - phi_image_base, ';
+				call A64.N: files.len << 20;
+				call A64.Stop;
+				continue;
+			;;
+			call A64.T: '\t.long Lphi_line_';
+			call A64.N: k;
+			call A64.T: ' - phi_image_base, ';
+			int line: one.line;
+			if line > 0xFFFFF
+				line is 0xFFFFF;
+			;;
+			call A64.N: ((place_of:(one.text) - 1) << 20) | line;
+			call A64.Stop;
+		;;
+		call A64.Line: '\t.long Lphi_line_end - phi_image_base, 0';
+		call A64.Line: 'LLphi_own_lines_files:';
+		while each text in files
+			call A64.T: '\t.quad phi_text_';
+			call A64.N: text;
+			call A64.Stop;
+		;;
+		call A64.Line: '\t.quad 0';
+		call A64.Line: 'phi_lines:';
+		call A64.Line: '\t.quad 1';
+		call A64.Line: '\t.quad Lphi_own_lines';
+	[end]
+}

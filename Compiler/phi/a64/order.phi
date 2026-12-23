@@ -1,0 +1,395 @@
+# The memory model's promises for plain reads and writes of a class's memory (its variables, and fields and elements of
+# them: docs/language.md, "What threads see of each other's writes"): each thread's writes are seen by the others in the
+# order it made them, and its reads happen in the order it made them (Compiler/Phi.Compiler/CodeGen/A64/
+# A64Generator.Order.cs, which says what was measured). x86 gives that by itself; ARM's CPUs don't. So a read of a
+# class's memory is followed by dmb ishld (what's read or written after it waits for it) and a write is stlur (what was
+# read or written before it is seen first). What's reached through a pointer is read and written plainly, as C#'s is. A
+# vec's 16 bytes have no ordered write: dmb ish goes before one.
+#
+# Only in a program that may have another thread: one with a single thread can't see an order, and pays nothing.
+use words;
+use syntax.tree;
+use syntax.nodes;
+use semantics.binder;
+use semantics.builtins;
+use semantics.callees;
+use semantics.state;
+use semantics.symbols;
+use ir.ir;
+use ir.walk;
+use ir.fields;
+use ir.registers;
+use a64.write;
+use a64.emit;
+use user.strings;
+
+struct.LabelSet
+{
+	Word list[];
+}
+
+phi.ArmOrder:Library
+{
+	const int X: 0;
+	const int W: 64;
+
+	# The program may have another thread: it starts one (OS.ThreadCreate, which user.threads calls, in its code or an
+	# assembly block's), or C may call it back, maybe from a thread of C's own. (And a compiled library always, as it can't
+	# know what program it goes into.)
+	bln ordered;
+
+	# The class variables (their labels) a method writes, or whose address goes anywhere but into a read of them: what may
+	# change once threads run. The others (a table written in as the program's data, read and never written) can't be seen
+	# to change, so a read of one is in order whenever it's made, and needs no barrier: Dropped.
+	new ByWord written;
+
+	# By value: the class's variable it's the address of, or that plus an offset, given once: an element or field named
+	# (data:i, many:k.y), its label. A pointer a loop steps or that's given another address (an interpreter's sp, made from
+	# addr stack) is what a pointer reaches, read and written plainly, as the memory model has it.
+	Word bases[];
+	bln seen[];
+	int many[];                     # how often each is given, and the last instruction that does
+	ref Instr given[];
+	new LabelSet froms[];           # by value: every class variable whose address it may be made from
+
+	ref IrFunction fn;
+
+	[Start: ref BoundUnit unit;]
+		call written.Clear;
+		ordered is (Threads: unit);
+	[end]
+
+	[Threads: ref BoundUnit unit; : bln]
+		if unit.foreign_c.len > 0 or unit.foreign_entries.len > 0 return true;
+		while each r in unit.raw_blocks
+			Word text: (Words.OfBytes: r.file.text + r.text_start r.text_stop - r.text_start);
+			if (Strings.Contains: (Words.Text: text) 'ThreadCreate') or (Strings.Contains: (Words.Text: text) 'pthread_create') return true;
+		;;
+		new Nodes all;
+		while each c in unit.classes
+			call all.Body: c.body;
+			if (AnyStart: all) return true;
+		;;
+		while each m in unit.methods
+			if m.is_outside continue;
+			call all.Body: m.decl.body;
+			if (AnyStart: all) return true;
+		;;
+	[end: false]
+
+	[AnyStart: Nodes all; : bln]
+		while (all.Next)
+			if all.expression exists
+				if all.expression is CallExpr c
+					if c.resolved exists
+						if (Starts: c.resolved) return true;
+					;;
+				;;
+			;;
+			elif all.statement exists
+				if all.statement is CallStmt s
+					if s.resolved exists
+						if (Starts: s.resolved) return true;
+					;;
+				;;
+			;;
+		;;
+	[end: false]
+
+	[Starts: ref Callee called; : bln]
+		if called is BuiltinCallee b return (Strings.Same: (Words.Text: Builtins.all:(b.place).label) 'OS_ThreadCreate');
+	[end: false]
+
+	# is a place in a class's memory (not the frame), in a program that keeps its order?
+	[ClassPlace: Word place: Word.NONE; : bln]
+		if not ordered return false;
+		int its: (A64.Read: place);
+	[end: A64.placed:its.good and not A64.placed:its.frame]
+
+	# a class's variable's label, from a place in it ("label + 8"), or none (the frame, or not a place)
+	[ClassLabel: Word place: Word.NONE; : Word]
+		int its: (A64.Read: place);
+		if not A64.placed:its.good or A64.placed:its.frame return Word.NONE;
+	[end: A64.placed:its.label]
+
+	[ClassBase: VReg v; : bln]
+		if not ordered return false;
+	[end: bases:(v as int) is not Word.NONE]
+
+	# a method, before its code
+	[Method: ref IrFunction of;]
+		if not ordered return;
+		fn is of;
+		bases.len is 0;
+		seen.len is 0;
+		many.len is 0;
+		given.len is 0;
+		froms.len is 0;
+		while int k: 0; k < fn.values.len; k++;
+			ref Instr none;
+			bases++ Word.NONE;
+			seen++ false;
+			many++ 0;
+			given++ none;
+			froms++;
+		;;
+		while each b in fn.blocks
+			while each i in b.instrs
+				int d: (IrWalk.Def: i) as int;
+				if d is 0 continue;
+				many:d++ 1;
+				given:d is i;
+			;;
+		;;
+		while each b in fn.blocks
+			while each i in b.instrs
+				VReg d: (IrWalk.Def: i);
+				if d is VReg.NONE continue;
+				Word root: (Root: d);
+			;;
+		;;
+		call NoteWrites;
+	[end]
+
+	[Root: VReg v; : Word]
+		int n: v as int;
+		if bases:n is not Word.NONE return bases:n;
+		if seen:n return Word.NONE;
+		seen:n is true;
+		if many:n is not 1 return Word.NONE;
+		Word root: Word.NONE;
+		ref Instr i: given:n;
+		when i
+			is AddrI a
+				root is (ClassLabel: a.label);
+			;;
+			is CopyI c
+				if not (Ir.IsImm: c.src)
+					root is (Root: (Ir.Reg: c.src));
+				;;
+			;;
+			is BinI b
+				if b.op is BinOp.ADD
+					if not (Ir.IsImm: b.a)
+						root is (Root: (Ir.Reg: b.a));
+					;;
+					if root is Word.NONE and not (Ir.IsImm: b.b)
+						root is (Root: (Ir.Reg: b.b));
+					;;
+				;;
+			;;
+			else
+			;;
+		;;
+		bases:n is root;
+	[end: root]
+
+	# the labels one value has given another too; true when any is new there
+	[Gives: VReg from; VReg to; : bln]
+		if from is VReg.NONE return false;
+		bln grew: false;
+		while int k: 0; k < froms:(from as int).list.len; k++;
+			if (Adds: to froms:(from as int).list:k)
+				grew is true;
+			;;
+		;;
+	[end: grew]
+
+	[Adds: VReg to; Word label: Word.NONE; : bln]
+		while each l in froms:(to as int).list
+			if l is label return false;
+		;;
+		froms:(to as int).list++ label;
+	[end: true]
+
+	[Escapes: VReg v;]
+		if v is VReg.NONE return;
+		while each l in froms:(v as int).list
+			call written.Set: l 1;
+		;;
+	[end]
+
+	# The class variables this method writes, or whose address it uses for anything but a read through it, into written: a
+	# store to one, its address stored, passed, compared or written through (data:i is ...), and any place another
+	# instruction names (text, objects, locks). Every value made from an address is followed, however often it's given.
+	[NoteWrites]
+		bln grew: true;
+		while grew
+			grew is false;
+			while each b in fn.blocks
+				while each i in b.instrs
+					ref Instr one: i;
+					when one
+						is AddrI a
+							Word label: (ClassLabel: a.label);
+							if label is not Word.NONE
+								if (Adds: a.dst label)
+									grew is true;
+								;;
+							;;
+						;;
+						is CopyI c
+							if (Gives: (Ir.Reg: c.src) c.dst)
+								grew is true;
+							;;
+						;;
+						is BinI s
+							if s.op is BinOp.ADD or s.op is BinOp.SUB
+								if (Gives: (Ir.Reg: s.a) s.dst)
+									grew is true;
+								;;
+								if (Gives: (Ir.Reg: s.b) s.dst)
+									grew is true;
+								;;
+							;;
+						;;
+						else
+						;;
+					;;
+				;;
+			;;
+		;;
+		while each b in fn.blocks
+			while each i in b.instrs
+				ref Instr one: i;
+				if (Followed: one) continue;
+				call IrWalk.Reads: one;
+				while each place in IrWalk.reads.list
+					call Escapes: place:0 as VReg;
+				;;
+				call FormFields.Texts: one;
+				while each text in FormFields.texts
+					Word label: (ClassLabel: text);
+					if label is not Word.NONE call written.Set: label 1;
+				;;
+			;;
+			call IrWalk.EndReads: b.finish;
+			while each place in IrWalk.reads.list
+				call Escapes: place:0 as VReg;
+			;;
+		;;
+	[end]
+
+	# an instruction whose own part in it is known
+	[Followed: ref Instr i; : bln]
+		when i
+			is LoadI l
+				return true;
+			;;
+			is AddrI a
+				return true;
+			;;
+			is StoreI s
+				Word label: (ClassLabel: s.place);
+				if label is not Word.NONE call written.Set: label 1;
+				call Escapes: (Ir.Reg: s.src);
+				return true;
+			;;
+			is LoadIdxI l
+				# (read through: fine; an index that's an address is used as a number)
+				call Escapes: (Ir.Reg: l.index);
+				return true;
+			;;
+			is CopyI c
+				return not (Ir.IsImm: c.src);
+			;;
+			is BinI b
+				return b.op is BinOp.ADD or b.op is BinOp.SUB;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# the barrier after a read of a class's memory, marked with the variable's label (Dropped)
+	[ReadOrdered: Word label: Word.NONE;]
+		if A64.pending >= 0 call A64.Mark;
+		Barrier one;
+		one.from is A64.code.bytes.len;
+		one.label is label;
+		call A64.T: '\tdmb ishld ; order ';
+		call A64.Line: (Words.Text: label);
+		one.to is A64.code.bytes.len;
+		A64.barriers++ one;
+	[end]
+
+	# Does a barrier go, in a whole program, because nothing writes its variable? (AV1's tables, which its inverse
+	# transforms read for every block: the decoder on four threads was 1.03 times slower with them.)
+	[Dropped: Barrier one; : bln]
+		if (written.Get: one.label) is not 0 return false;
+		ptr<u8> text: (Words.Text: one.label);
+		str bare: '';
+		int k: 0;
+		while text:k is not 0
+			if (Strings.Starts: text + k 'VALUE_')
+				k++ 6;
+				continue;
+			;;
+			bare++ text:k as chr;
+			k++;
+		;;
+	[end: (written.Get: (Words.Of: bare)) is 0]
+
+	# and those whose address is taken, or that something else may reach where they are
+	[NoteReached: ref BoundUnit unit;]
+		while each v in unit.variables
+			if v.reached call written.Set: v.label 1;
+		;;
+	[end]
+
+	# the address of base + index * scale, as Access reads it: a register and an offset
+	[ElementAt: VReg base; Opnd index; int scale: 1; int size: 1; bln extends: false; bln signed: false; ptr<i64> offset: 0; : int]
+		if not extends return (Emit.Element: base index scale offset);
+		int b: (A64.GetAt: base X + 16 true);
+		int x: (A64.GetAt: (Ir.Reg: index) X + 17 false);
+		int by: 0;
+		if scale is not 1
+			by is (Emit.ShiftOf: size);
+		;;
+		str how: 'uxtw';
+		if signed
+			how is 'sxtw';
+		;;
+		offset:0 is 0;
+		if by > 0
+			call A64.R3By: 'add' X + 16 b x how by;
+		;;
+		else
+			call A64.R3C: 'add' X + 16 b x how;
+		;;
+	[end: X + 16]
+
+	# what's to be written to a class's memory, in a register an ordered write takes
+	[StoredIn: Opnd src; MemKind kind; : int]
+		if (Emit.IsFloat: kind)
+			int d: (Emit.StoreFloat: src kind);
+			int s: W + 9;
+			if kind is MemKind.F64
+				s is X + 9;
+			;;
+			call A64.R2: 'fmov' s d;
+			return s;
+		;;
+	[end: (A64.GetOp: src X + 9 kind is MemKind.Q64)]
+
+	# and written at an address: an ordered write's offset is -256 to 255 (x16 made the address when it isn't)
+	[Store: int r: 0; MemKind kind; int base: 0; i64 offset: 0;]
+		str op: 'stlur';
+		when kind
+			is MemKind.U8 MemKind.S8
+				op is 'stlurb';
+			;;
+			is MemKind.U16 MemKind.S16 MemKind.F16
+				op is 'stlurh';
+			;;
+			else
+			;;
+		;;
+		if offset < -256 or offset > 255
+			call A64.AddImm: X + 16 base offset;
+			call A64.M: op r X + 16 0;
+			return;
+		;;
+		call A64.M: op r base offset;
+	[end]
+}

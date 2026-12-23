@@ -1,0 +1,1178 @@
+# What PHI allocates itself (objects, text and arrays that grow), for macOS programs: a routine for each struct's objects
+# (free, clone, assign, set, renew, equal, make), and for each kind of array without a size
+# (Compiler/Phi.Compiler/CodeGen/A64/A64Generator.Objects.cs). Each is a function in the intermediate form, built below
+# and written by the same emitter as the program's methods, so it's PHI's own contract: the arguments at [sp] when it's
+# called (the last lowest, 8 bytes each), what it gives in x0. A struct with interfaces has its type table's address in
+# the 8 bytes before each object; a type table is 8-byte addresses: free, clone and equal, then each interface's methods
+# at its place.
+use words;
+use syntax.tree;
+use semantics.state;
+use semantics.structs;
+use semantics.symbols;
+use semantics.types;
+use ir.ir;
+use ir.peephole;
+use ir.registers;
+use a64.write;
+use a64.emit;
+use a64.shape;
+use user.strings;
+
+struct.ObjectRoutine
+{
+	Word kind;
+	ref StructSymbol of;
+	Word label;
+}
+
+struct.ArrayRoutineOf
+{
+	Word kind;
+	ptr<PhiType> element;
+	Word label;
+}
+
+# one going round each element of a view
+struct.EachLoop
+{
+	VReg k;
+	ref Block again;
+	ref Block done;
+	bln exits;                      # done is a block given, not the one after
+}
+
+phi.Objects:Library
+{
+	const int TABLE_METHODS: 24;    # a type table's methods start after its free, clone and equal
+
+	new ObjectRoutine routines[];
+	new ByWord routine_places;
+	ArrayRoutineOf array_routines[];
+	new ByWord array_places;
+	ref StructSymbol type_tables[];
+	new ByWord table_places;        # by its label
+
+	ref BoundUnit unit;
+	ref RegisterSet registers;
+
+	# the routine being built, and the block its instructions go in
+	ref IrFunction fn;
+	ref Block now;
+	int parameters;
+
+	[Start: ref BoundUnit of; ref RegisterSet all;]
+		unit is of;
+		registers is all;
+		routines.len is 0;
+		call routine_places.Clear;
+		array_routines.len is 0;
+		call array_places.Clear;
+		type_tables.len is 0;
+		call table_places.Clear;
+	[end]
+
+	# ---------------------------------------------------------------- what's asked for
+
+	# a struct's name as part of a label
+	[NameOf: ref StructSymbol s; : ptr<u8>]
+	[end: (A64.Symbol: (Naming.Label: s.name))]
+
+	[Routine: Word kind: Word.NONE; ref StructSymbol s; : Word]
+		Word label: (Words.Of: ('phi_' (Words.Text: kind) '_' (NameOf: s)));
+		if (routine_places.Get: label) is 0
+			routines++;
+			routines:(routines.len - 1).kind is kind;
+			routines:(routines.len - 1).of is s;
+			routines:(routines.len - 1).label is label;
+			call routine_places.Set: label routines.len;
+		;;
+	[end: label]
+
+	[Named: ptr<u8> kind: ''; ref StructSymbol s; : Word]
+	[end: (Routine: (Words.Of: kind) s)]
+
+	[ArrayRoutine: Word kind: Word.NONE; ptr<PhiType> element: 0; : Word]
+		str what: 'text';
+		if (element.IsObject)
+			what is (NameOf: element.struct_);
+		;;
+		elif element.kind is not TypeKind.STR
+			what is ('b' (element.ElementSize));
+		;;
+		Word label: (Words.Of: ('phi_array_' (Words.Text: kind) '_' what));
+		if (array_places.Get: label) is 0
+			ArrayRoutineOf one;
+			one.kind is kind;
+			one.element is element;
+			one.label is label;
+			array_routines++ one;
+			call array_places.Set: label array_routines.len;
+		;;
+	[end: label]
+
+	[TypeTable: ref StructSymbol s; : Word]
+		Word label: (Words.Of: ('phi_type_' (NameOf: s)));
+		if (table_places.Get: label) is 0
+			type_tables++ s;
+			call table_places.Set: label type_tables.len;
+			Word made_: (Named: 'free' s);
+			made_ is (Named: 'clone' s);
+			made_ is (Named: 'equal' s);
+		;;
+	[end: label]
+
+	# the program's Heap.Alloc and Heap.Free: phi_heap_alloc and phi_heap_free, which go to them
+	[NeedHeap]
+		call A64.Need: 'phi_heap_alloc';
+		call A64.Need: 'phi_heap_free';
+	[end]
+
+	# ---------------------------------------------------------------- the routines
+
+	# every routine the code asked for, and those they ask for, until there are no more
+	[Write]
+		int arrays: 0;
+		int objects: 0;
+		while true
+			if arrays < array_routines.len
+				ArrayRoutineOf one: array_routines:arrays;
+				arrays++;
+				call ArrayBody: (Words.Text: one.kind) one.element;
+				call Finish: one.label ((Words.Text: one.kind) ' for an array of ' (Types.Show: one.element) ' without a size');
+				continue;
+			;;
+			if objects is routines.len return;
+			Word kind: routines:objects.kind;
+			ref StructSymbol of: routines:objects.of;
+			Word label: routines:objects.label;
+			objects++;
+			ptr<u8> name: (Words.Text: kind);
+			if of.is_interface and ((Strings.Same: name 'free') or (Strings.Same: name 'clone') or (Strings.Same: name 'equal'))
+				call Dispatch: label name;
+				continue;
+			;;
+			if of is Structs.text
+				call TextBody: name;
+			;;
+			elif of.is_interface
+				call InterfaceBody: name of;
+			;;
+			elif (Strings.Same: name 'free')
+				call FreeBody: of;
+			;;
+			elif (Strings.Same: name 'clone')
+				call CloneBody: of;
+			;;
+			elif (Strings.Same: name 'assign')
+				call AssignBody: of;
+			;;
+			elif (Strings.Same: name 'set')
+				call SetBody: of;
+			;;
+			elif (Strings.Same: name 'renew')
+				call RenewBody: of;
+			;;
+			elif (Strings.Same: name 'make')
+				call MakeBody: of;
+			;;
+			else
+				call EqualBody: of;
+			;;
+			ptr<u8> named: (Words.Text: of.name);
+			if of is Structs.text
+				named is '_text';
+			;;
+			call Finish: label (name ' for ' named ' objects');
+		;;
+	[end]
+
+	[Finish: Word label: Word.NONE; ptr<u8> what: '';]
+		call A64.Line: '';
+		call A64.T: '; ---- ';
+		call A64.Line: what;
+		call A64.Line: '\t.p2align 2';
+		call A64.T: (Words.Text: label);
+		call A64.Line: ':';
+		call IrPeephole.Run: fn false true false false 0;
+		call Shape.FoldIndexExtends: fn;
+		call Registers.Give: fn registers;
+		call Shape.ThroughX0: fn;
+		call Emit.Method: fn label;
+	[end]
+
+	# free, clone and equal for an interface's objects: to the routine of whichever struct the object is, from its type
+	# table (the arguments stay where they are, at [sp])
+	[Dispatch: Word label: Word.NONE; ptr<u8> kind: '';]
+		call A64.Line: '';
+		call A64.T: '; ---- ';
+		call A64.T: kind;
+		call A64.Line: ' for an interface\'s objects: the struct\'s own';
+		call A64.Line: '\t.p2align 2';
+		call A64.T: (Words.Text: label);
+		call A64.Line: ':';
+		if (Strings.Same: kind 'equal')
+			int same: (A64.NewLabel: 'same');
+			int different: (A64.NewLabel: 'different');
+			call A64.Line: '\tldr x9, [sp, #8]            ; a';
+			call A64.Line: '\tldr x10, [sp]               ; b';
+			call A64.Line: '\tcmp x9, x10';
+			call A64.T: '\tb.eq ';
+			call A64.LabelText: same;
+			call A64.Line: '                  ; the same object (or both empty)';
+			call A64.RJ: 'cbz' 9 different;
+			call A64.RJ: 'cbz' 10 different;
+			call A64.Line: '\tldur x11, [x9, #-8]';
+			call A64.Line: '\tldur x12, [x10, #-8]';
+			call A64.Line: '\tcmp x11, x12';
+			call A64.T: '\tb.ne ';
+			call A64.LabelText: different;
+			call A64.Line: '             ; different structs';
+			call A64.Line: '\tldr x11, [x11, #16]';
+			call A64.Line: '\tbr x11';
+			call A64.Here: same;
+			call A64.Line: '\tmov w0, #1';
+			call A64.Line: '\tret';
+			call A64.Here: different;
+			call A64.Line: '\tmov w0, #0';
+			call A64.Line: '\tret';
+			return;
+		;;
+		int none: (A64.NewLabel: 'none');
+		call A64.Line: '\tldr x9, [sp]';
+		call A64.T: '\tcbz x9, ';
+		call A64.LabelText: none;
+		call A64.Line: '                ; nothing to free or copy';
+		call A64.Line: '\tldur x9, [x9, #-8]';
+		if (Strings.Same: kind 'free') call A64.Line: '\tldr x9, [x9, #0]';
+		if (Strings.Same: kind 'clone') call A64.Line: '\tldr x9, [x9, #8]';
+		call A64.Line: '\tbr x9';
+		call A64.Here: none;
+		call A64.Line: '\tmov x0, #0';
+		call A64.Line: '\tret';
+	[end]
+
+	# each struct's type table, in the program's data (addresses: the loader moves them with it)
+	[WriteTables]
+		if type_tables.len is 0 return;
+		call A64.Line: '\t.section __DATA,__const';
+		call A64.Line: '\t.p2align 3';
+		while each s in type_tables
+			int count: 0;
+			while each has_ in s.interfaces
+				int to: has_.table_start + has_.decl.methods.len;
+				if to > count
+					count is to;
+				;;
+			;;
+			Word methods[];
+			methods.len is 0;
+			while int k: 0; k < count; k++;
+				methods++ (Words.Of: '0');
+			;;
+			while each has_ in s.interfaces
+				while int k: 0; k < has_.decl.methods.len; k++;
+					while each m in unit.methods
+						if m.decl.name is not has_.decl.methods:k.name or m.decl.owner is empty continue;
+						if m.decl.owner.for_struct is empty continue;
+						if m.decl.owner.for_struct.symbol is not s continue;
+						methods:(has_.table_start + k) is (Words.Of: (A64.Symbol: m.label));
+						break;
+					;;
+				;;
+			;;
+			ptr<u8> name: (NameOf: s);
+			call A64.Line: ('phi_type_' name ':');
+			call A64.Line: ('\t.quad phi_free_' name ', phi_clone_' name ', phi_equal_' name);
+			if count is 0 continue;
+			call A64.T: '\t.quad ';
+			while int k: 0; k < count; k++;
+				if k > 0 call A64.Comma;
+				call A64.T: (Words.Text: methods:k);
+			;;
+			call A64.Stop;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- building a routine
+
+	[Begin: int count: 0;]
+		fn is new IrFunction;
+		parameters is count;
+		call fn.NewBlock: now;
+	[end]
+
+	[Put: ref Instr one;]
+		now.instrs++ one;
+	[end]
+
+	# parameter k of the routine's (the last at x29 + 16, as a method's are)
+	[Param: int k: 0; : VReg]
+		VReg v: (fn.NewValue: true);
+		ref LoadI one: new LoadI;
+		one.dst is v;
+		one.place is (Words.Of: ('rbp + ' (16 + 8 * (parameters - 1 - k))));
+		one.kind is MemKind.Q64;
+		call Put: one;
+	[end: v]
+
+	[Indexed: VReg dst; VReg base; Opnd index; int scale: 1; MemKind kind;]
+		ref LoadIdxI one: new LoadIdxI;
+		one.dst is dst;
+		one.base is base;
+		one.index is index;
+		one.scale is scale;
+		one.kind is kind;
+		call Put: one;
+	[end]
+
+	[Load: VReg at_; i64 offset: 0; MemKind kind; : VReg]
+		VReg v: (fn.NewValue: kind is MemKind.Q64);
+		call Indexed: v at_ (Ir.Const: offset) 1 kind;
+	[end: v]
+
+	[LoadQ: VReg at_; i64 offset: 0; : VReg]
+	[end: (Load: at_ offset MemKind.Q64)]
+
+	[StoreAt: VReg base; Opnd index; int scale: 1; Opnd value; MemKind kind;]
+		ref StoreIdxI one: new StoreIdxI;
+		one.base is base;
+		one.index is index;
+		one.scale is scale;
+		one.src is value;
+		one.kind is kind;
+		call Put: one;
+	[end]
+
+	[Store: VReg at_; i64 offset: 0; Opnd value; MemKind kind;]
+		call StoreAt: at_ (Ir.Const: offset) 1 value kind;
+	[end]
+
+	[StoreQ: VReg at_; i64 offset: 0; Opnd value;]
+		call Store: at_ offset value MemKind.Q64;
+	[end]
+
+	[Worked: BinOp op; VReg dst; Opnd a; Opnd b;]
+		ref BinI one: new BinI;
+		one.op is op;
+		one.dst is dst;
+		one.a is a;
+		one.b is b;
+		call Put: one;
+	[end]
+
+	[Op: BinOp op; Opnd a; Opnd b; bln wide: true; : VReg]
+		VReg v: (fn.NewValue: wide);
+		call Worked: op v a b;
+	[end: v]
+
+	[Plus: VReg a; i64 n: 0; : VReg]
+	[end: (Op: BinOp.ADD (Ir.Of: a) (Ir.Const: n) true)]
+
+	[SetTo: VReg v; Opnd value;]
+		if (Ir.IsImm: value)
+			ref ConstI number: new ConstI;
+			number.dst is v;
+			number.value is (Ir.Imm: value);
+			call Put: number;
+			return;
+		;;
+		ref CopyI copy: new CopyI;
+		copy.dst is v;
+		copy.src is value;
+		call Put: copy;
+	[end]
+
+	[Number: i64 n: 0; : VReg]
+		VReg v: (fn.NewValue: true);
+		call SetTo: v (Ir.Const: n);
+	[end: v]
+
+	# a 32-bit count, as an address's 64
+	[Widened: VReg from; : VReg]
+		VReg v: (fn.NewValue: true);
+		ref ExtendI one: new ExtendI;
+		one.dst is v;
+		one.src is from;
+		one.signed is false;
+		call Put: one;
+	[end: v]
+
+	[Text: TextOp op; VReg dst; VReg a; VReg b;]
+		ref TextI one: new TextI;
+		one.op is op;
+		one.dst is dst;
+		one.a is a;
+		one.b is b;
+		call Put: one;
+	[end]
+
+	[CopyBytes: VReg dst; VReg src; VReg count;]
+		ref CopyBytesI one: new CopyBytesI;
+		one.dst is dst;
+		one.src is src;
+		one.count is count;
+		call Put: one;
+	[end]
+
+	[Same: VReg dst; VReg a; VReg b; VReg count;]
+		ref CompareBytesI one: new CompareBytesI;
+		one.dst is dst;
+		one.a is a;
+		one.b is b;
+		one.count is count;
+		call Put: one;
+	[end]
+
+	# a call: with nothing given back, 32 bits (EAX) or an address (RAX)
+	[Calls: Word label: Word.NONE; CallResult result; VReg first; VReg second; : VReg]
+		ref CallI one: new CallI;
+		one.label is label;
+		one.result is result;
+		one.dst is VReg.NONE;
+		if result is not CallResult.NONE
+			one.dst is (fn.NewValue: result is CallResult.RAX);
+		;;
+		if first is not VReg.NONE
+			one.args++ (Ir.Of: first);
+			one.arg_kinds++ MemKind.Q64;
+		;;
+		if second is not VReg.NONE
+			one.args++ (Ir.Of: second);
+			one.arg_kinds++ MemKind.Q64;
+		;;
+		call Put: one;
+	[end: one.dst]
+
+	[Does: Word label: Word.NONE; VReg first; VReg second;]
+		VReg none: (Calls: label CallResult.NONE first second);
+	[end]
+
+	# to then when a cond b, else to otherwise
+	[Branch: VReg a; Cond cond; Opnd b; ref Block then; ref Block otherwise;]
+		ref BranchT one: new BranchT;
+		one.a is a;
+		one.cond is cond;
+		one.b is b;
+		one.then is then;
+		one.otherwise is otherwise;
+		now.finish is one;
+	[end]
+
+	# to then when a's top bit isn't set: its text is on the heap
+	[OnHeap: VReg a; ref Block then; ref Block otherwise;]
+		ref BranchT one: new BranchT;
+		one.a is a;
+		one.cond is Cond.EQ;
+		one.b is Opnd.ZERO;
+		one.has_test_mask is true;
+		one.test_mask is 0x80000000;
+		one.then is then;
+		one.otherwise is otherwise;
+		now.finish is one;
+	[end]
+
+	[Jump: ref Block to;]
+		ref JumpT one: new JumpT;
+		one.target is to;
+		now.finish is one;
+	[end]
+
+	[Return]
+		ref RetT one: new RetT;
+		now.finish is one;
+	[end]
+
+	[Gives: Opnd value; bln pointer: false;]
+		ref RetT one: new RetT;
+		one.has_value is true;
+		one.value is value;
+		one.pointer is pointer;
+		now.finish is one;
+	[end]
+
+	# When a cond b, what comes next leaves the routine (until Enter: the block given): the rest of it runs in that one.
+	[Leaving: VReg a; Cond cond; Opnd b; ref Block rest;]
+		ref Block leaves;
+		call fn.NewBlock: leaves;
+		call fn.NewBlock: rest;
+		call Branch: a cond b leaves rest;
+		now is leaves;
+	[end]
+
+	[Enter: ref Block b;]
+		now is b;
+	[end]
+
+	[OutOfMemory]
+		call Does: (Words.Of: 'phi_out_of_memory') VReg.NONE VReg.NONE;
+		call Return;
+	[end]
+
+	# ---------------------------------------------------------------- objects
+
+	# the bytes before an object: its type table's address, for a struct with interfaces
+	[Header: ref StructSymbol s; : int]
+		if (s.Typed) return 8;
+	[end: 0]
+
+	[HeapAlloc: Opnd size; : VReg]
+		call A64.Need: 'phi_heap_alloc';
+		ref CallI one: new CallI;
+		one.label is (Words.Of: 'phi_heap_alloc');
+		one.result is CallResult.RAX;
+		one.dst is (fn.NewValue: true);
+		one.args++ size;
+		one.arg_kinds++ MemKind.Q64;
+		call Put: one;
+	[end: one.dst]
+
+	[HeapFree: VReg at_;]
+		call A64.Need: 'phi_heap_free';
+		call Does: (Words.Of: 'phi_heap_free') at_ VReg.NONE;
+	[end]
+
+	# a new object of s, zeroed (the heap's), its type table set; out of memory stops
+	[Alloc: ref StructSymbol s; : VReg]
+		call A64.Need: 'phi_out_of_memory';
+		int header: (Header: s);
+		VReg a: (HeapAlloc: (Ir.Const: s.size + header));
+		ref Block rest;
+		call Leaving: a Cond.EQ Opnd.ZERO rest;
+		call OutOfMemory;
+		call Enter: rest;
+		if header is 0 return a;
+		VReg table: (fn.NewValue: true);
+		call TableInto: table s;
+		call StoreQ: a 0 (Ir.Of: table);
+	[end: (Plus: a header)]
+
+	[TableInto: VReg table; ref StructSymbol s;]
+		ref AddrI one: new AddrI;
+		one.dst is table;
+		one.label is (TypeTable: s);
+		call Put: one;
+	[end]
+
+	# The slot of a struct's that holds another of the same (the last such, a list's next): followed round a loop, not by a
+	# call, so a long list doesn't use up the stack. -1 for none.
+	[Chain: ref StructSymbol s; : int]
+		int found: -1;
+		while int k: 0; k < s.owned_slots.len; k++;
+			if s.owned_slots:k.of is s and s.owned_slots:k.array is 0
+				found is k;
+			;;
+		;;
+	[end: found]
+
+	# the first slot the same as another one, which is the one C#'s != leaves out: slots are told apart by what they are
+	[SameSlot: ref StructSymbol s; int a: 0; int b: 0; : bln]
+		if b < 0 return false;
+	[end: s.owned_slots:a.offset is s.owned_slots:b.offset and s.owned_slots:a.of is s.owned_slots:b.of and s.owned_slots:a.array is s.owned_slots:b.array]
+
+	# a slot's free routine for the struct at object: an object's (or text's) with what it holds, an array's with where it is
+	[SlotFree: OwnedSlot slot; VReg object;]
+		if slot.array is not 0
+			Word frees: (ArrayRoutine: (Words.Of: 'free') slot.array);
+			call Does: frees (Plus: object slot.offset) VReg.NONE;
+			return;
+		;;
+		Word frees: (Named: 'free' slot.of);
+		call Does: frees (LoadQ: object slot.offset) VReg.NONE;
+	[end]
+
+	# after a struct's owned texts were copied: each copy's room is what its text takes
+	[TextRooms: ref StructSymbol s; VReg target;]
+		while each slot in s.owned_slots
+			if slot.of is not Structs.text continue;
+			VReg text: (LoadQ: target slot.offset);
+			VReg room: (fn.NewValue: false);
+			call SetTo: room Opnd.ZERO;
+			ref Block some;
+			ref Block after;
+			call fn.NewBlock: some;
+			call fn.NewBlock: after;
+			call Branch: text Cond.NE Opnd.ZERO some after;
+			call Enter: some;
+			VReg length: (fn.NewValue: false);
+			call Text: TextOp.LENGTH length text VReg.NONE;
+			call Worked: BinOp.ADD room (Ir.Of: length) (Ir.Const: 1);
+			call Jump: after;
+			call Enter: after;
+			call Store: target slot.offset + 8 (Ir.Of: room) MemKind.D32;
+		;;
+	[end]
+
+	[FreeBody: ref StructSymbol s;]
+		call Begin: 1;
+		int chain: (Chain: s);
+		VReg object: (Param: 0);
+		ref Block loop;
+		call fn.NewBlock: loop;
+		call Jump: loop;
+		call Enter: loop;
+		ref Block rest;
+		call Leaving: object Cond.EQ Opnd.ZERO rest;
+		call Return;
+		call Enter: rest;
+		while int k: 0; k < s.owned_slots.len; k++;
+			if not (SameSlot: s k chain) call SlotFree: s.owned_slots:k object;
+		;;
+		VReg next: VReg.NONE;
+		if chain >= 0
+			next is (LoadQ: object s.owned_slots:chain.offset);
+		;;
+		VReg whole: object;
+		if (s.Typed)
+			whole is (Plus: object -8);
+		;;
+		call HeapFree: whole;
+		if chain < 0
+			call Return;
+			return;
+		;;
+		# the next one, freed by going round again
+		call SetTo: object (Ir.Of: next);
+		call Jump: loop;
+	[end]
+
+	[CloneBody: ref StructSymbol s;]
+		call Begin: 1;
+		int chain: (Chain: s);
+		VReg source: (Param: 0);
+		ref Block rest;
+		call Leaving: source Cond.EQ Opnd.ZERO rest;
+		call Gives: Opnd.ZERO true;
+		call Enter: rest;
+		VReg copy: (Alloc: s);
+		VReg filling: (fn.NewValue: true);
+		call SetTo: filling (Ir.Of: copy);
+		ref Block fill;
+		call fn.NewBlock: fill;
+		call Jump: fill;
+		call Enter: fill;
+		call CopyBytes: filling source (Number: s.size);
+		while int k: 0; k < s.owned_slots.len; k++;
+			if (SameSlot: s k chain) continue;
+			OwnedSlot slot: s.owned_slots:k;
+			if slot.array is not 0
+				# its own room, with copies of the elements
+				Word clones: (ArrayRoutine: (Words.Of: 'clone') slot.array);
+				VReg from: (Plus: source slot.offset);
+				VReg to: (Plus: filling slot.offset);
+				call Does: clones from to;
+				continue;
+			;;
+			Word clones: (Named: 'clone' slot.of);
+			VReg made_: (Calls: clones CallResult.RAX (LoadQ: source slot.offset) VReg.NONE);
+			call StoreQ: filling slot.offset (Ir.Of: made_);
+		;;
+		call TextRooms: s filling;
+		if chain < 0
+			call Gives: (Ir.Of: copy) true;
+			return;
+		;;
+		int link: s.owned_slots:chain.offset;
+		call StoreQ: filling link Opnd.ZERO;
+		VReg next: (LoadQ: source link);
+		call Leaving: next Cond.EQ Opnd.ZERO rest;
+		call Gives: (Ir.Of: copy) true;
+		call Enter: rest;
+		call SetTo: source (Ir.Of: next);
+		VReg another: (Alloc: s);
+		call StoreQ: filling link (Ir.Of: another);
+		call SetTo: filling (Ir.Of: another);
+		call Jump: fill;
+	[end]
+
+	[AssignBody: ref StructSymbol s;]
+		call Begin: 2;
+		VReg into_: (Param: 0);
+		VReg from: (Param: 1);
+		if not (s.OwnsObjects)
+			call CopyBytes: into_ from (Number: s.size);
+			call Return;
+			return;
+		;;
+		bln arrays: false;
+		while each slot in s.owned_slots
+			if slot.array is not 0
+				arrays is true;
+			;;
+		;;
+		if arrays
+			# a whole copy of the source first (it may be inside the target); then the target lets go of what it owns and takes
+			# the copy's values, and the copy's memory goes back
+			VReg copy: (Calls: (Named: 'clone' s) CallResult.RAX from VReg.NONE);
+			while each slot in s.owned_slots
+				call SlotFree: slot into_;
+			;;
+			call CopyBytes: into_ copy (Number: s.size);
+			VReg whole: copy;
+			if (s.Typed)
+				whole is (Plus: copy -8);
+			;;
+			call HeapFree: whole;
+			call Return;
+			return;
+		;;
+		# copies of what the source owns are made before anything changes, because the source may be inside the target (head
+		# is head.next); the target's old objects are freed last
+		VReg copies[];
+		VReg old[];
+		while each slot in s.owned_slots
+			Word clones: (Named: 'clone' slot.of);
+			copies++ (Calls: clones CallResult.RAX (LoadQ: from slot.offset) VReg.NONE);
+		;;
+		while each slot in s.owned_slots
+			old++ (LoadQ: into_ slot.offset);
+		;;
+		call CopyBytes: into_ from (Number: s.size);
+		while int k: 0; k < copies.len; k++;
+			call StoreQ: into_ s.owned_slots:k.offset (Ir.Of: copies:k);
+		;;
+		call TextRooms: s into_;
+		while int k: 0; k < old.len; k++;
+			call Does: (Named: 'free' s.owned_slots:k.of) old:k VReg.NONE;
+		;;
+		call Return;
+	[end]
+
+	[SetBody: ref StructSymbol s;]
+		call Begin: 2;
+		VReg slot: (Param: 0);
+		VReg source: (Param: 1);
+		ref Block rest;
+		call Leaving: source Cond.EQ Opnd.ZERO rest;
+		# a copy of nothing: the slot is emptied
+		VReg had: (LoadQ: slot 0);
+		call StoreQ: slot 0 Opnd.ZERO;
+		call Does: (Named: 'free' s) had VReg.NONE;
+		call Return;
+		call Enter: rest;
+		VReg have: (LoadQ: slot 0);
+		call Leaving: have Cond.EQ Opnd.ZERO rest;
+		# an empty slot gets a fresh copy, made before the slot changes: the source may contain it (a.next is a)
+		VReg made_: (Calls: (Named: 'clone' s) CallResult.RAX source VReg.NONE);
+		call StoreQ: slot 0 (Ir.Of: made_);
+		call Return;
+		call Enter: rest;
+		call Does: (Named: 'assign' s) have source;
+		call Return;
+	[end]
+
+	# new Number;  into a pointer or a ref, where the struct has an interface: given the bytes, what's made
+	[MakeBody: ref StructSymbol s;]
+		call Begin: 1;
+		VReg bytes: (Plus: (Param: 0) (Header: s));
+		ref Block rest;
+		call Leaving: bytes Cond.GT_U (Ir.Const: 0xFFFFFFFF) rest;
+		call Gives: Opnd.ZERO true;
+		call Enter: rest;
+		VReg a: (HeapAlloc: (Ir.Of: bytes));
+		call Leaving: a Cond.EQ Opnd.ZERO rest;
+		call Gives: Opnd.ZERO true;
+		call Enter: rest;
+		VReg table: (fn.NewValue: true);
+		call TableInto: table s;
+		call StoreQ: a 0 (Ir.Of: table);
+		VReg object: (Plus: a (Header: s));
+		call Gives: (Ir.Of: object) true;
+	[end]
+
+	[RenewBody: ref StructSymbol s;]
+		call Begin: 1;
+		VReg slot: (Param: 0);
+		VReg have: (LoadQ: slot 0);
+		ref Block rest;
+		call Leaving: have Cond.EQ Opnd.ZERO rest;
+		VReg made_: (Alloc: s);
+		call StoreQ: slot 0 (Ir.Of: made_);
+		call Return;
+		call Enter: rest;
+		# the object emptied, to be used again
+		while each owned in s.owned_slots
+			call SlotFree: owned have;
+		;;
+		VReg count: (Number: s.size);
+		VReg k: (Number: 0);
+		ref Block loop;
+		ref Block body;
+		ref Block done;
+		call fn.NewBlock: loop;
+		call fn.NewBlock: body;
+		call fn.NewBlock: done;
+		call Jump: loop;
+		call Enter: loop;
+		call Branch: k Cond.LT_U (Ir.Of: count) body done;
+		call Enter: body;
+		call StoreAt: have (Ir.Of: k) 1 Opnd.ZERO MemKind.U8;
+		call Worked: BinOp.ADD k (Ir.Of: k) (Ir.Const: 1);
+		call Jump: loop;
+		call Enter: done;
+		call Return;
+	[end]
+
+	# on to a new block when match is set, to different when it isn't
+	[Go: VReg match; ref Block different;]
+		ref Block on_;
+		call fn.NewBlock: on_;
+		call Branch: match Cond.EQ Opnd.ZERO different on_;
+		call Enter: on_;
+	[end]
+
+	[EqualBody: ref StructSymbol s;]
+		call Begin: 2;
+		int chain: (Chain: s);
+		VReg a: (Param: 0);
+		VReg b: (Param: 1);
+		ref Block same;
+		ref Block different;
+		ref Block next;
+		call fn.NewBlock: same;
+		call fn.NewBlock: different;
+		call fn.NewBlock: next;
+		call Jump: next;
+		call Enter: next;
+		ref Block on_;
+		call fn.NewBlock: on_;
+		call Branch: a Cond.EQ (Ir.Of: b) same on_;         # the same object (or both empty)
+		call Enter: on_;
+		call Go: a different;
+		call Go: b different;
+		# the bytes between the owned slots, which hold addresses rather than values
+		int start: 0;
+		while int k: 0; k <= s.owned_slots.len; k++;
+			int to: s.size;
+			if k < s.owned_slots.len
+				to is s.owned_slots:k.offset;
+			;;
+			if to > start
+				VReg match: (fn.NewValue: false);
+				VReg here: (Plus: a start);
+				VReg there: (Plus: b start);
+				call Same: match here there (Number: to - start);
+				call Go: match different;
+			;;
+			# past the slot: an object's address, an array's view, or a text's address and its room
+			start is to + 8;
+			while each o in s.owned_slots
+				if o.offset is to and (o.array is not 0 or o.of is Structs.text)
+					start is to + 16;
+				;;
+			;;
+		;;
+		while int k: 0; k < s.owned_slots.len; k++;
+			if (SameSlot: s k chain) continue;
+			OwnedSlot slot: s.owned_slots:k;
+			if slot.array is not 0
+				Word equals: (ArrayRoutine: (Words.Of: 'equal') slot.array);
+				VReg here: (Plus: a slot.offset);
+				VReg there: (Plus: b slot.offset);
+				call Go: (Calls: equals CallResult.EAX here there) different;
+				continue;
+			;;
+			Word equals: (Named: 'equal' slot.of);
+			VReg here: (LoadQ: a slot.offset);
+			VReg there: (LoadQ: b slot.offset);
+			call Go: (Calls: equals CallResult.EAX here there) different;
+		;;
+		if chain >= 0
+			int link: s.owned_slots:chain.offset;
+			call SetTo: a (Ir.Of: (LoadQ: a link));
+			call SetTo: b (Ir.Of: (LoadQ: b link));
+			call Jump: next;
+		;;
+		else
+			call Jump: same;
+		;;
+		call Enter: same;
+		call Gives: (Ir.Const: 1) false;
+		call Enter: different;
+		call Gives: Opnd.ZERO false;
+	[end]
+
+	# The routines for a new str field's text, called as an owned object's are: free (the text), clone (a copy on the heap,
+	# or 0) and equal (1 when they match; none is '').
+	[TextBody: ptr<u8> kind: '';]
+		if (Strings.Same: kind 'free')
+			call Begin: 1;
+			VReg text: (Param: 0);
+			ref Block rest;
+			call Leaving: text Cond.EQ Opnd.ZERO rest;
+			call Return;
+			call Enter: rest;
+			call HeapFree: text;
+			call Return;
+			return;
+		;;
+		if (Strings.Same: kind 'clone')
+			call Begin: 1;
+			call A64.Need: 'phi_out_of_memory';
+			VReg text: (Param: 0);
+			ref Block rest;
+			call Leaving: text Cond.EQ Opnd.ZERO rest;
+			call Gives: Opnd.ZERO true;
+			call Enter: rest;
+			VReg length: (fn.NewValue: false);
+			call Text: TextOp.LENGTH length text VReg.NONE;
+			VReg room: (Op: BinOp.ADD (Ir.Of: length) (Ir.Const: 1) false);
+			VReg wide: (Widened: room);
+			VReg made_: (HeapAlloc: (Ir.Of: wide));
+			call Leaving: made_ Cond.EQ Opnd.ZERO rest;
+			call OutOfMemory;
+			call Enter: rest;
+			call CopyBytes: made_ text wide;
+			call Gives: (Ir.Of: made_) true;
+			return;
+		;;
+		call Begin: 2;
+		VReg a: (Param: 0);
+		VReg b: (Param: 1);
+		VReg of_a: (fn.NewValue: true);
+		VReg of_b: (fn.NewValue: true);
+		call Text: TextOp.OR_EMPTY of_a a VReg.NONE;
+		call Text: TextOp.OR_EMPTY of_b b VReg.NONE;
+		VReg differ: (fn.NewValue: false);
+		call Text: TextOp.EQUAL differ of_a of_b;
+		VReg same: (Op: BinOp.XOR (Ir.Of: differ) (Ir.Const: 1) false);
+		call Gives: (Ir.Of: same) false;
+	[end]
+
+	# set, renew and assign for an interface's objects (free, clone and equal go to the struct's own)
+	[InterfaceBody: ptr<u8> kind: ''; ref StructSymbol of;]
+		int count: 2;
+		if (Strings.Same: kind 'renew')
+			count is 1;
+		;;
+		call Begin: count;
+		if (Strings.Same: kind 'set')
+			# a copy of the source (made first: it may be inside what the slot had), and what it had freed
+			VReg slot: (Param: 0);
+			VReg source: (Param: 1);
+			VReg made_: (Calls: (Named: 'clone' of) CallResult.RAX source VReg.NONE);
+			VReg had: (LoadQ: slot 0);
+			call StoreQ: slot 0 (Ir.Of: made_);
+			call Does: (Named: 'free' of) had VReg.NONE;
+		;;
+		elif count is 1
+			# a new one starts empty
+			VReg slot: (Param: 0);
+			VReg had: (LoadQ: slot 0);
+			call StoreQ: slot 0 Opnd.ZERO;
+			call Does: (Named: 'free' of) had VReg.NONE;
+		;;
+		# (assign: the binder only lets a slot that owns its object get another one)
+		call Return;
+	[end]
+
+	# ---------------------------------------------------------------- arrays without a size
+
+	# Goes round each element from 0 to the count at a view's offset: what comes after, until Round, is done for each,
+	# loop.k its number. Its end is exit, or the block after.
+	[Each: EachLoop loop; VReg view; int offset: 8; ref Block exit_;]
+		loop.k is (fn.NewValue: true);
+		call SetTo: loop.k Opnd.ZERO;
+		ref Block again;
+		ref Block inside;
+		call fn.NewBlock: again;
+		call fn.NewBlock: inside;
+		loop.exits is exit_ exists;
+		if exit_ exists
+			loop.done is exit_;
+		;;
+		else
+			ref Block done;
+			call fn.NewBlock: done;
+			loop.done is done;
+		;;
+		loop.again is again;
+		call Jump: again;
+		call Enter: again;
+		VReg count: (Load: view offset MemKind.D32);
+		VReg limit: (Widened: count);
+		call Branch: loop.k Cond.LT_U (Ir.Of: limit) inside loop.done;
+		call Enter: inside;
+	[end]
+
+	[Round: EachLoop loop;]
+		call Worked: BinOp.ADD loop.k (Ir.Of: loop.k) (Ir.Const: 1);
+		call Jump: loop.again;
+		if not loop.exits call Enter: loop.done;
+	[end]
+
+	[Element: VReg view; VReg k; : VReg]
+		VReg elements: (LoadQ: view 0);
+		VReg v: (fn.NewValue: true);
+		call Indexed: v elements (Ir.Of: k) 8 MemKind.Q64;
+	[end: v]
+
+	# free, clone and equal for a struct's array without a size (its view: elements, how many (+8), room (+12)): its
+	# elements' room, and the objects or texts in it
+	[ArrayBody: ptr<u8> kind: ''; ptr<PhiType> element: 0;]
+		if (Strings.Same: kind 'free')
+			call ArrayFree: element;
+			return;
+		;;
+		call Begin: 2;
+		VReg array: (Param: 0);
+		VReg other: (Param: 1);
+		if (Strings.Same: kind 'clone')
+			call ArrayClone: element array other;
+			return;
+		;;
+		call ArrayEqual: element array other;
+	[end]
+
+	[ArrayFree: ptr<PhiType> element: 0;]
+		call Begin: 1;
+		VReg array: (Param: 0);
+		ref Block none;
+		EachLoop loop;
+		if (element.IsObject)
+			call Each: loop array 8 none;
+			Word frees: (Named: 'free' element.struct_);
+			call Does: frees (Element: array loop.k) VReg.NONE;
+			call Round: loop;
+		;;
+		elif element.kind is TypeKind.STR
+			call Each: loop array 8 none;
+			# (a text in the program's data, an empty one, is never freed)
+			VReg most: (Load: array 12 MemKind.D32);
+			VReg rooms_at: (Widened: most);
+			VReg elements: (LoadQ: array 0);
+			VReg past: (Op: BinOp.SHL (Ir.Of: rooms_at) (Ir.Const: 3) true);
+			VReg rooms: (Op: BinOp.ADD (Ir.Of: elements) (Ir.Of: past) true);
+			VReg room: (fn.NewValue: false);
+			call Indexed: room rooms (Ir.Of: loop.k) 8 MemKind.D32;
+			ref Block frees;
+			ref Block kept;
+			call fn.NewBlock: frees;
+			call fn.NewBlock: kept;
+			call OnHeap: room frees kept;
+			call Enter: frees;
+			call HeapFree: (Element: array loop.k);
+			call Jump: kept;
+			call Enter: kept;
+			call Round: loop;
+		;;
+		call HeapFree: (LoadQ: array 0);                    # (freeing 0 does nothing)
+		call StoreQ: array 0 Opnd.ZERO;
+		call Store: array 8 Opnd.ZERO MemKind.D32;
+		call Store: array 12 Opnd.ZERO MemKind.D32;
+		call Return;
+	[end]
+
+	[ArrayClone: ptr<PhiType> element: 0; VReg array; VReg copy;]
+		bln texts: element.kind is TypeKind.STR;
+		int size: 16;
+		if not texts
+			size is (element.ElementSize);
+		;;
+		call A64.Need: 'phi_out_of_memory';
+		call Store: copy 8 (Ir.Of: (Load: array 8 MemKind.D32)) MemKind.D32;
+		VReg most: (Load: array 12 MemKind.D32);
+		call Store: copy 12 (Ir.Of: most) MemKind.D32;
+		call StoreQ: copy 0 Opnd.ZERO;
+		ref Block rest;
+		call Leaving: most Cond.EQ Opnd.ZERO rest;          # no room: nothing to copy
+		call Return;
+		call Enter: rest;
+		VReg most_wide: (Widened: most);
+		VReg bytes: (Op: BinOp.MUL (Ir.Of: most_wide) (Ir.Const: size) true);
+		VReg made_: (HeapAlloc: (Ir.Of: bytes));
+		call Leaving: made_ Cond.EQ Opnd.ZERO rest;
+		call OutOfMemory;
+		call Enter: rest;
+		call StoreQ: copy 0 (Ir.Of: made_);
+		ref Block none;
+		EachLoop loop;
+		if texts
+			# every slot up to the room: one in the data stays as it is, one on the heap is copied
+			call Each: loop array 12 none;
+			VReg rooms: (Op: BinOp.SHL (Ir.Of: most_wide) (Ir.Const: 3) true);
+			VReg text: (Element: array loop.k);
+			VReg room: (fn.NewValue: false);
+			VReg elements: (LoadQ: array 0);
+			VReg past: (Op: BinOp.ADD (Ir.Of: elements) (Ir.Of: rooms) true);
+			call Indexed: room past (Ir.Of: loop.k) 8 MemKind.D32;
+			VReg copied: (fn.NewValue: true);
+			call SetTo: copied (Ir.Of: text);
+			ref Block heap;
+			ref Block keep;
+			call fn.NewBlock: heap;
+			call fn.NewBlock: keep;
+			call OnHeap: room heap keep;
+			call Enter: heap;
+			VReg cloned: (Calls: (Named: 'clone' Structs.text) CallResult.RAX text VReg.NONE);
+			call SetTo: copied (Ir.Of: cloned);
+			VReg length: (fn.NewValue: false);
+			call Text: TextOp.LENGTH length cloned VReg.NONE;
+			call Worked: BinOp.ADD room (Ir.Of: length) (Ir.Const: 1);
+			call Jump: keep;
+			call Enter: keep;
+			VReg into_: (LoadQ: copy 0);
+			call StoreAt: into_ (Ir.Of: loop.k) 8 (Ir.Of: copied) MemKind.Q64;
+			VReg into_rooms: (Op: BinOp.ADD (Ir.Of: into_) (Ir.Of: rooms) true);
+			call StoreAt: into_rooms (Ir.Of: loop.k) 8 (Ir.Of: room) MemKind.Q64;
+			call Round: loop;
+			call Return;
+			return;
+		;;
+		VReg count: (Load: array 8 MemKind.D32);
+		VReg count_wide: (Widened: count);
+		VReg from: (LoadQ: array 0);
+		VReg taken: (Op: BinOp.MUL (Ir.Of: count_wide) (Ir.Const: size) true);
+		call CopyBytes: made_ from taken;
+		if (element.IsObject)
+			# each object copied too, so the copy has its own
+			call Each: loop copy 8 none;
+			Word clones: (Named: 'clone' element.struct_);
+			VReg cloned: (Calls: clones CallResult.RAX (Element: copy loop.k) VReg.NONE);
+			VReg into_: (LoadQ: copy 0);
+			call StoreAt: into_ (Ir.Of: loop.k) 8 (Ir.Of: cloned) MemKind.Q64;
+			call Round: loop;
+		;;
+		call Return;
+	[end]
+
+	[ArrayEqual: ptr<PhiType> element: 0; VReg a; VReg b;]
+		bln texts: element.kind is TypeKind.STR;
+		ref Block same;
+		ref Block different;
+		call fn.NewBlock: same;
+		call fn.NewBlock: different;
+		VReg in_a: (Load: a 8 MemKind.D32);
+		VReg in_b: (Load: b 8 MemKind.D32);
+		ref Block on_;
+		call fn.NewBlock: on_;
+		call Branch: in_a Cond.NE (Ir.Of: in_b) different on_;      # not as many
+		call Enter: on_;
+		if texts or (element.IsObject)
+			ref StructSymbol of: Structs.text;
+			if not texts
+				of is element.struct_;
+			;;
+			EachLoop loop;
+			call Each: loop a 8 same;
+			Word equals: (Named: 'equal' of);
+			VReg here: (Element: a loop.k);
+			VReg there: (Element: b loop.k);
+			call Go: (Calls: equals CallResult.EAX here there) different;
+			call Round: loop;
+		;;
+		else
+			VReg n: (Widened: in_a);
+			VReg match: (fn.NewValue: false);
+			VReg here: (LoadQ: a 0);
+			VReg there: (LoadQ: b 0);
+			VReg taken: (Op: BinOp.MUL (Ir.Of: n) (Ir.Const: (element.ElementSize)) true);
+			call Same: match here there taken;
+			call Branch: match Cond.EQ Opnd.ZERO different same;
+		;;
+		call Enter: same;
+		call Gives: (Ir.Const: 1) false;
+		call Enter: different;
+		call Gives: Opnd.ZERO false;
+	[end]
+}

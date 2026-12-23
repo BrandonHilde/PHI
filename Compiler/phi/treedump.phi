@@ -27,6 +27,7 @@ use semantics.binder;
 use semantics.bounddump;
 use syntax.dump;
 use a64.arm;
+use a64.build;
 use ir.form;
 use ir.formdump;
 use ir.ir;
@@ -258,7 +259,7 @@ phi.TreeDump:Program
 					call BoundDump.Names: tree;
 				;;
 			;;
-			elif (Strings.Same: stage 'all') or (Strings.Starts: stage 'ir:')
+			elif (Strings.Same: stage 'all') or (Strings.Starts: stage 'ir:') or (Strings.Starts: stage 'asm')
 				if (Declaring.Program: program Binding.user_program Binding.protected_mode)
 					call Binding.Bodies: program;
 				;;
@@ -268,6 +269,16 @@ phi.TreeDump:Program
 				;;
 				if (Strings.Starts: stage 'ir:')
 					call FormOf: tree;
+					return;
+				;;
+				if (Strings.Starts: stage 'asm')
+					if Binder.has_units:(UnitKind.PROGRAM as int)
+						bln made_: (ArmBuild.Program: program Binder.units:(UnitKind.PROGRAM as int) bag (Strings.Same: stage 'asm:debug') tree.out_);
+						if not made_
+							call tree.out_.Clear;
+							call tree.Said: bag;
+						;;
+					;;
 					return;
 				;;
 				tree.bound is true;
