@@ -341,7 +341,7 @@ namespace Phi.Cli
         {
             string own = Path.GetDirectoryName(file) ?? "";
             for (string? dir = own; dir != null; dir = Path.GetDirectoryName(dir))
-                if (Directory.Exists(Path.Combine(dir, ".git"))) return dir;
+                if (Path.Exists(Path.Combine(dir, ".git"))) return dir;     // (a file, in a worktree or a submodule)
             if (top != null) return top;
 
             string highest = own;
