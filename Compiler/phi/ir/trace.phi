@@ -1,0 +1,582 @@
+# What the intermediate form did with each method, said on standard error when it's asked for: PHI_IR_TRACE=1 names each
+# method that went through it, why another didn't, and what was done with each loop; 2 shows its form too, as text.
+# PHI_INLINE_TRACE=1 shows each method put in where it's called. PHI_IR_REGS=1 says how long each value
+# lives and where it's kept. PHI_IR_VERIFY=1 says where a value is made in a register
+# that another live value has, which is a mistake in the allocator. (Ir.cs's Dump and Text, and what the C#'s generators say.)
+use words;
+use command.say;
+use data.buffer;
+use data.numbers;
+use ir.ir;
+use ir.form;
+use ir.live;
+use ir.registers;
+use ir.walk;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use user.environment;
+use user.strings;
+
+phi.IrTrace:Library
+{
+	bln asked;
+	int level_: 0;                  # PHI_IR_TRACE
+	bln inlines_;                   # PHI_INLINE_TRACE
+	bln verifies_;                  # PHI_IR_VERIFY
+	bln lives_;                     # PHI_IR_REGS
+
+	str BIN: 'Add' 'Sub' 'Mul' 'And' 'Or' 'Xor' 'Shl' 'Shr' 'Sar' 'DivS' 'DivU' 'RemS' 'RemU';
+	str UN: 'Neg' 'Not';
+	str CONDITION: 'Eq' 'Ne' 'LtS' 'LeS' 'GtS' 'GeS' 'LtU' 'LeU' 'GtU' 'GeU';
+	str MEMORY: 'U8' 'S8' 'U16' 'S16' 'D32' 'Q64' 'F64' 'F32' 'V128' 'F16' 'V32' 'V64';
+	str FLOATING: 'Add' 'Sub' 'Mul' 'Div';
+	str VECTOR: 'Add' 'Sub' 'Mul' 'Div' 'And' 'Or' 'Xor' 'Neg' 'Not' 'Shl' 'Shr' 'Min' 'Max' 'Abs' 'Sqrt' 'AddSat' 'SubSat' 'Average' 'Less' 'Equal' 'Greater' 'Pick' 'Widen' 'WidenHigh' 'Narrow' 'Convert';
+	str REDUCE: 'Sum' 'Smallest' 'Largest' 'Any' 'All' 'Same';
+	str TEXT_: 'Literal' 'OrEmpty' 'Copy' 'Length' 'Equal' 'Order';
+	str PRINT: 'Text' 'Int' 'Uint' 'Int64' 'Uint64' 'Float' 'Char';
+	str ATOMIC: 'Add' 'Subtract' 'Swap' 'CompareSwap';
+	str WHOLE: 'rax' 'rcx' 'rdx' 'rbx' 'rsp' 'rbp' 'rsi' 'rdi' 'r8' 'r9' 'r10' 'r11' 'r12' 'r13' 'r14' 'r15';
+	str KIND: 'Error' 'Void' 'I8' 'U8' 'I16' 'U16' 'I32' 'U32' 'Bool' 'Str' 'Pointer' 'Struct' 'Method' 'Object' 'Enum' 'I64' 'U64' 'F16' 'F32' 'F64' 'Chr' 'Lock' 'Vec';
+
+	ref IrFunction fn_;             # whose values V names
+
+	[Ask]
+		if asked return;
+		asked is true;
+		ptr<u8> given: (Environment.Find: 'PHI_IR_TRACE');
+		if given is not 0
+			u64 n: 0;
+			int digits: (Numbers.Whole: given 10 addr n);
+			if digits > 0 and given:digits is 0
+				level_ is n as int;
+			;;
+		;;
+		inlines_ is (IsOne: 'PHI_INLINE_TRACE');
+		verifies_ is (IsOne: 'PHI_IR_VERIFY');
+		lives_ is (IsOne: 'PHI_IR_REGS');
+	[end]
+
+	[IsOne: ptr<u8> name: ''; : bln]
+		ptr<u8> given: (Environment.Find: name);
+		if given is 0 return false;
+	[end: (Strings.Same: given '1')]
+
+	[Level: : int]
+		call Ask;
+	[end: level_]
+
+	# ---------------------------------------------------------------- what's said of a method
+
+	[Tell: ref MethodSymbol m; ptr<u8> what: '';]
+		call Say.ToErrors: ('ir: ' (Words.Text: m.name) what '\n');
+	[end]
+
+	# it stays the generator's, and why
+	[Refused: ref MethodSymbol m; ptr<u8> why: '';]
+		if (Level) > 0 call Say.ToErrors: ('ir: not ' (Words.Text: m.name) ': ' why '\n');
+	[end]
+
+	# how many of its index checks can't fail
+	[Proved: ref MethodSymbol m; int count: 0;]
+		if count <= 0 return;
+		if (Level) is 0 return;
+		str those: ' index checks can\'t fail, and aren\'t made';
+		if count is 1
+			those is ' index check can\'t fail, and isn\'t made';
+		;;
+		call Tell: m (': ' count those);
+	[end]
+
+	# a method that went through it, once its values have their registers
+	[Made: ref MethodSymbol m; ref IrFunction fn; int slots: 0;]
+		if (Level) is 0 return;
+		call Tell: m (' (' fn.numbered ' values, ' slots ' in the frame)');
+	[end]
+
+	# a loop's note: its line is 0 when the step that made it didn't know the loop's statement
+	[Loop: ref MethodSymbol m; int line: 0; Word note;]
+		if (Level) is 0 return;
+		str which: 'a loop';
+		if line > 0
+			which is ('the loop on line ' line);
+		;;
+		call Tell: m (': ' which ' ' (Words.Text: note));
+	[end]
+
+	[Form_: ref IrFunction fn;]
+		if (Level) < 2 return;
+		new Buffer text;
+		fn_ is fn;
+		call Dump: fn text;
+		call Say.ToErrors: ((text.Text) '\n');
+	[end]
+
+	# a method's form, put in where it's called: its values are the caller's by then
+	[Inlined: ref MethodSymbol m; Word inside; ref IrFunction body; ref IrFunction caller;]
+		call Ask;
+		if not inlines_ return;
+		new Buffer text;
+		fn_ is caller;
+		call Dump: body text;
+		call Say.ToErrors: ('inline: ' (Words.Text: m.name) ' in ' (Words.Text: inside) '\n' (text.Text) '\n');
+	[end]
+
+	# the name a number's value goes by in the form's text; none when it isn't to be shown
+	[NameOf: f64 value: 0.0; : Word]
+		if (Level) < 2 and not inlines_ return Word.NONE;
+		str name: (F: value);
+	[end: (Words.Of: name)]
+
+	# ---------------------------------------------------------------- the allocator's work, checked
+
+	# a register, by its name (x86's by its whole one, in 32-bit code too)
+	[Register: int r: 0; : str]
+		int floating: r - Registers.FLOATS;
+		if Form.on_arm
+			if floating >= 0 return ('v' floating);
+			return ('x' r);
+		;;
+		if floating >= 0 return ('xmm' floating);
+	[end: WHOLE:r]
+
+	# With PHI_IR_REGS=1: each value's life, from where it's made to where it's last read, how much keeping it in memory would
+	# cost, and the register it's in, or its place in the frame.
+	[Lives: ref IrFunction fn;]
+		call Ask;
+		if not lives_ return;
+		fn_ is fn;
+		new Sorted by_start;
+		while each v in Registers.order
+			call by_start.Add: Registers.start:v v;
+		;;
+		call by_start.Sort;
+		while each v in by_start.items
+			str where: '-';
+			if Registers.of:v >= 0
+				where is (Register: Registers.of:v);
+			;;
+			elif Registers.slots:v > 0
+				where is ('[' Registers.slots:v ']');
+			;;
+			i64 weight: Registers.weight:v;
+			call Say.ToErrors: ('  ' (V: v as VReg) ': ' Registers.start:v '..' Registers.stop:v ' weight ' weight ' ' (If: Registers.crosses:v 'crosses a call ' '') where '\n');
+		;;
+	[end]
+
+	# With PHI_IR_VERIFY=1: two values that are both live and in one register are said.
+	[Verify: ref IrFunction fn;]
+		call Ask;
+		if not verifies_ return;
+		fn_ is fn;
+		new Liveness live;
+		call live.Of: fn;
+		while int at_: 0; at_ < fn.blocks.len; at_++;
+			ref Block b: fn.blocks:at_;
+			bln alive[];
+			while int v: 0; v < fn.values.len; v++;
+				alive++ (live.Out: at_ v as VReg);
+			;;
+			ref Terminator last: b.finish;
+			call IrWalk.EndReads: last;
+			call Mark: alive;
+			int k: b.instrs.len - 1;
+			while k >= 0
+				ref Instr i: b.instrs:k;
+				VReg d: (IrWalk.Def: i);
+				if d is not VReg.NONE
+					int one: d as int;
+					alive:one is false;
+					int r: Registers.of:one;
+					while int v: 1; v < alive.len and r >= 0; v++;
+						if not alive:v or Registers.of:v is not r continue;
+						call Say.ToErrors: ('CLASH ' (Register: r) ': ' (V: d) ' made by ' (Line: i) ' while ' (V: v as VReg) ' is live\n');
+					;;
+				;;
+				call IrWalk.Reads: i;
+				call Mark: alive;
+				k--;
+			;;
+		;;
+	[end]
+
+	[Mark: bln alive[];]
+		while each place in IrWalk.reads.list
+			VReg v: place:0 as VReg;
+			if v is not VReg.NONE
+				alive:(v as int) is true;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- the form as text
+
+	# (fn_ is the function whose values it names)
+	[Dump: ref IrFunction fn; Buffer to;]
+		call to.Add: ('ir ' (Words.Text: fn.name) '\n');
+		while each b in fn.blocks
+			call to.Add: ('  ' (B: b) ':\n');
+			while each i in b.instrs
+				call to.Add: '    ';
+				call to.Add: (Line: i);
+				call to.Add: '\n';
+			;;
+			call to.Add: '    ';
+			str last: '(no end)';
+			if b.finish exists
+				last is (Finish: b.finish);
+			;;
+			call to.Add: (last '\n');
+		;;
+	[end]
+
+	# a value, or '' for none
+	[V: VReg v; : str]
+		if v is VReg.NONE return '';
+		int at_: v as int;
+		str name: ('v' fn_.values:at_.id);
+		if fn_.values:at_.name is not Word.NONE
+			if (Words.Size: fn_.values:at_.name) > 0
+				name++ '(' (Words.Text: fn_.values:at_.name) ')';
+			;;
+		;;
+	[end: name]
+
+	[O: Opnd v; : str]
+		if (Ir.IsImm: v)
+			i64 n: (Ir.Imm: v);
+			return ('' n);
+		;;
+	[end: (V: (Ir.Reg: v))]
+
+	[W: Word w; : str]
+		if w is Word.NONE return '';
+	[end: ('' (Words.Text: w))]
+
+	[B: ref Block b; : str]
+		if b is empty return '';
+	[end: ('b' b.id)]
+
+	[F: f64 value: 0.0; : str]
+		new Buffer text;
+		call Numbers.AddShortest: value text;
+	[end: ('' (text.Text))]
+
+	[All: Opnd list[]; ptr<u8> between: ''; : str]
+		str text: '';
+		while int i: 0; i < list.len; i++;
+			if i > 0
+				text++ between;
+			;;
+			text++ (O: list:i);
+		;;
+	[end: text]
+
+	# a value, or a name when there isn't one
+	[Either: VReg v; Word w; : str]
+		if v is VReg.NONE return (W: w);
+	[end: (V: v)]
+
+	# ', ' and a value that needn't be there
+	[More: VReg v; : str]
+		if v is VReg.NONE return '';
+	[end: (', ' (V: v))]
+
+	[If: bln test: false; ptr<u8> yes: ''; ptr<u8> no: ''; : str]
+		if test return ('' yes);
+	[end: ('' no)]
+
+	[Finish: ref Terminator last; : str]
+		when last
+			is JumpT j
+				return ('jump ' (B: j.target));
+			;;
+			is BranchT b
+				return ('if ' (V: b.a) ' ' CONDITION:(b.cond as int) ' ' (O: b.b) ' then ' (B: b.then) ' else ' (B: b.otherwise));
+			;;
+			is RetT r
+				str given: '';
+				if r.has_value
+					given is (O: r.value);
+				;;
+				return ('ret ' given);
+			;;
+			is SwitchT s
+				str cases: '';
+				while int k: 0; k < s.case_targets.len; k++;
+					if k > 0
+						cases++ ' ';
+					;;
+					i64 value: s.case_values:k;
+					cases++ ('' value) ':' (B: s.case_targets:k);
+				;;
+				return ('switch ' (V: s.value) ' ' cases ' else ' (B: s.default));
+			;;
+			is TryT t
+				return ('try ' (B: t.body) ' caught ' (B: t.caught));
+			;;
+			else
+			;;
+		;;
+	[end: '(no end)']
+
+	[Line: ref Instr i; : str]
+		when i
+			is LineMark
+				return 'line';
+			;;
+			is ConstI c
+				i64 value: c.value;
+				return ((V: c.dst) ' = ' value);
+			;;
+			is CopyI c
+				return ((V: c.dst) ' = ' (O: c.src));
+			;;
+			is BinI b
+				return ((V: b.dst) ' = ' BIN:(b.op as int) ' ' (O: b.a) ', ' (O: b.b));
+			;;
+			is UnI u
+				return ((V: u.dst) ' = ' UN:(u.op as int) ' ' (V: u.a));
+			;;
+			is ExtendI e
+				return ((V: e.dst) ' = extend' (If: e.signed 's' 'z') ' ' (V: e.src));
+			;;
+			is NarrowI n
+				return ((V: n.dst) ' = narrow ' MEMORY:(n.kind as int) ' ' (V: n.src));
+			;;
+			is SetCcI s
+				return ((V: s.dst) ' = ' (V: s.a) ' ' CONDITION:(s.cond as int) ' ' (O: s.b));
+			;;
+			is LoadI l
+				return ((V: l.dst) ' = load ' MEMORY:(l.kind as int) ' [' (W: l.place) ']');
+			;;
+			is StoreI s
+				return ('store ' MEMORY:(s.kind as int) ' [' (W: s.place) '] = ' (O: s.src));
+			;;
+			is CallI c
+				return ((V: c.dst) ' = call ' (Either: c.target c.label) '(' (All: c.args ', ') ')');
+			;;
+			is LoadIdxI l
+				return ((V: l.dst) ' = load ' MEMORY:(l.kind as int) ' [' (V: l.base) ' + ' (O: l.index) ' * ' l.scale ']');
+			;;
+			is StoreIdxI s
+				return ('store ' MEMORY:(s.kind as int) ' [' (V: s.base) ' + ' (O: s.index) ' * ' s.scale '] = ' (O: s.src));
+			;;
+			is SignCheckI c
+				return ('check ' (V: c.value));
+			;;
+			is CheckI c
+				if c.limit_value is not VReg.NONE return ('check ' (V: c.index) ' below ' (V: c.limit_value));
+				i64 limit: c.limit;
+				return ('check ' (V: c.index) ' below ' limit);
+			;;
+			is AddrI a
+				return ((V: a.dst) ' = addr ' (W: a.label));
+			;;
+			is LeaI l
+				i64 add_: l.add;
+				return ((V: l.dst) ' = ' (V: l.a) ' * ' l.factor ' + ' add_);
+			;;
+			is RawCallI r
+				return ('call asm ' (W: r.label));
+			;;
+			is ObjCallI o
+				return ('call ' (W: o.kind) ' ' (W: o.struct_.name) ' (' (Either: o.arg o.home) ')');
+			;;
+			is ObjectLineI
+				return 'object line';
+			;;
+			is UnwindI u
+				return (If: u.on 'unwind on' 'unwind off');
+			;;
+			is LockI l
+				return ((V: l.saved) ' = lock ' (W: l.label));
+			;;
+			is UnlockI u
+				return ('unlock ' (W: u.label) ' (' (V: u.saved) ')');
+			;;
+			else
+			;;
+		;;
+	[end: (Number: i)]
+
+	# floats and vecs
+	[Number: ref Instr i; : str]
+		when i
+			is FConstI f
+				return ((V: f.dst) ' = ' (F: f.value) 'f');
+			;;
+			is FBinI f
+				return ((V: f.dst) ' = f' FLOATING:(f.op as int) ' ' (V: f.a) ', ' (V: f.b));
+			;;
+			is FNegI f
+				return ((V: f.dst) ' = fneg ' (V: f.a));
+			;;
+			is ToFloatI f
+				return ((V: f.dst) ' = tofloat' (If: f.signed 's' 'u') ' ' (V: f.src));
+			;;
+			is ToWholeI f
+				return ((V: f.dst) ' = towhole ' (V: f.src));
+			;;
+			is VecI v
+				str count: '';
+				if v.op is VOp.SHL or v.op is VOp.SHR
+					count is (', ' (O: v.count));
+				;;
+				return ((V: v.dst) ' = v' VECTOR:(v.op as int) '.' KIND:(v.lane as int) ' ' (V: v.a) (More: v.b) (More: v.c) count);
+			;;
+			is VecMakeI m
+				str lanes: (All: m.lanes ' ');
+				if m.has_bytes
+					lanes is '[';
+					while int k: 0; k < 16; k++;
+						if k > 0
+							lanes++ ' ';
+						;;
+						lanes++ m.bytes:k;
+					;;
+					lanes++ ']';
+				;;
+				return ((V: m.dst) ' = vmake.' KIND:(m.lane as int) ' ' lanes);
+			;;
+			is VecGetI g
+				return ((V: g.dst) ' = ' (V: g.a) ':' (O: g.index));
+			;;
+			is VecSetI s
+				return ((V: s.dst) ' = ' (V: s.a) ' with :' (O: s.index) ' = ' (O: s.value));
+			;;
+			is VecReduceI r
+				return ((V: r.dst) ' = v' REDUCE:(r.op as int) '.' KIND:(r.lane as int) ' ' (V: r.a) (More: r.b));
+			;;
+			is RoundF32I r
+				return ((V: r.dst) ' = roundf32 ' (V: r.src));
+			;;
+			is X87I x
+				if x.b is not VReg.NONE return ((V: x.dst) ' = ' (V: x.a) ' fprem ' (V: x.b));
+				str rounding: '';
+				if x.rounding >= 0
+					rounding is (' (' x.rounding ')');
+				;;
+				return ((V: x.dst) ' = ' (W: x.instruction) rounding ' ' (V: x.a));
+			;;
+			else
+			;;
+		;;
+	[end: (Text_: i)]
+
+	# texts, arrays, and what a program asks its system for
+	[Text_: ref Instr i; : str]
+		when i
+			is PrintI p
+				str what: (O: p.value);
+				if p.has_literal
+					what is (W: p.literal);
+				;;
+				elif p.label is not Word.NONE
+					what is (W: p.label);
+				;;
+				return ('print ' PRINT:(p.kind as int) ' ' what);
+			;;
+			is RoutineI r
+				return ('call ' (W: r.label));
+			;;
+			is TextI t
+				str of_: (V: t.a);
+				if t.has_literal
+					of_ is (W: t.literal);
+				;;
+				str place: '';
+				if t.place is not Word.NONE
+					place is (' into [' (W: t.place) '] ' t.room);
+				;;
+				return ((V: t.dst) ' = text' TEXT_:(t.op as int) ' ' of_ (More: t.b) place);
+			;;
+			is CatchI c
+				return ('catch [' (W: c.record) '] at ' (B: c.caught));
+			;;
+			is ArrayGrowI g
+				return ('grow [' (V: g.view) '] to ' (V: g.count) ' of ' g.size);
+			;;
+			is GrowStoreI s
+				return ('text [' (V: s.slot) '] ' (If: s.append '++' 'is') ' ' (O: s.value) (If: s.source_is_string '' ' as a number'));
+			;;
+			is TextReserveI t
+				return ((V: t.dst) ' = room in text [' (V: t.slot) '] for ' t.most ' more' (If: t.append ' after it' ''));
+			;;
+			is TextBytesI t
+				return ('text at ' (V: t.at_) ' = ' t.count ' bytes at ' (V: t.src));
+			;;
+			is TextIntI t
+				return ((V: t.dst) ' = text at ' (V: t.at_) ' of ' (O: t.value) (If: t.unsigned ' unsigned' ''));
+			;;
+			is TextEndI t
+				return ('text [' (V: t.slot) '] ends at ' (V: t.at_));
+			;;
+			is NumberTextI n
+				return ((V: n.dst) ' = text of ' PRINT:(n.kind as int) ' ' (O: n.value));
+			;;
+			is ExitI e
+				return ('exit ' (O: e.code));
+			;;
+			is ArrayRoutineI a
+				str into_: '';
+				if a.made is not VReg.NONE
+					into_ is (' into [' (V: a.made) ']');
+				;;
+				return ('array ' (W: a.kind) ' [' (V: a.view) ']' into_);
+			;;
+			is StopI s
+				return ('stop: ' (W: s.text));
+			;;
+			is HasTextI h
+				return ((V: h.dst) ' = ' (V: h.text) ' has ' (O: h.value));
+			;;
+			is InterfaceMethodI m
+				return ((V: m.dst) ' = ' (W: m.interface_.name) ' method ' m.index ' of ' (V: m.receiver));
+			;;
+			is FreeTextI f
+				if f.value is not VReg.NONE return ('free text ' (V: f.value));
+				return ('free text [' (W: f.place) ']');
+			;;
+			is AddrOfI a
+				return ((V: a.dst) ' = addr ' (V: a.of));
+			;;
+			is CopyBytesI c
+				return ('copy ' (V: c.count) ' bytes from ' (V: c.src) ' to ' (V: c.dst));
+			;;
+			is CompareBytesI c
+				return ((V: c.dst) ' = ' (V: c.count) ' bytes at ' (V: c.a) ' and ' (V: c.b) ' the same');
+			;;
+			is ResultTextI r
+				return ((V: r.dst) ' = result text ' (V: r.value));
+			;;
+			is FixedStoreI f
+				return ('text [' (V: f.dst) '] (' f.room ') ' (If: f.append '++' 'is') ' ' (O: f.value) (If: f.source_is_string '' ' as a number'));
+			;;
+			is ThrowI t
+				return ('throw ' (V: t.text));
+			;;
+			is SysCallI s
+				return ((V: s.dst) ' = sys.' (W: s.name) '(' (All: s.args ', ') ')');
+			;;
+			is AtomicI a
+				str when_: '';
+				if a.op is AtomicOp.COMPARE_SWAP
+					when_ is (' when ' (O: a.expected));
+				;;
+				return ((V: a.dst) ' = atomic ' ATOMIC:(a.op as int) ' [' (V: a.address) '] ' (O: a.value) when_);
+			;;
+			is UncatchI u
+				return ('uncatch [' (W: u.record) ']');
+			;;
+			is CaughtI c
+				return ('caught into [' (W: c.place) ']');
+			;;
+			is ZeroI z
+				return ('zero [' (W: z.place) '] ' z.size);
+			;;
+			else
+			;;
+		;;
+	[end: ('' (i.Name))]
+}

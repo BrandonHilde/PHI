@@ -12,6 +12,7 @@ use ir.ir;
 use ir.form;
 use ir.walk;
 use ir.peephole;
+use ir.trace;
 use syntax.tree;
 use source;
 use semantics.declare;
@@ -351,6 +352,7 @@ phi.IrInline:Library
 				;;
 			;;
 		;;
+		call IrTrace.Inlined: m inside:(inside.len - 1) body fn;
 	[end: true]
 
 	# N, of a place that's rbp + N; -1 for another

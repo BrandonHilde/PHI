@@ -198,9 +198,6 @@ file), `mac/link.phi` (the program) and `mac/sign.phi` (its signature, and an ap
 instruction it doesn't know in an `arm.` block, thread variables, or a C library that isn't a `.dylib`. `--assembler both`
 compares them. How the assembler and the linker were compared: `tools/port/arm/README.md`.
 
-Left from **a** to **d** for step **e**: what only the x86 code's part finds wrong in a 64-bit Linux or Windows program:
-`phi check` of one says that it can't say. And a library's parts for the x86 systems, which are read past.
-
 **To build it and use it** (on a Mac, in the repository's folder):
 
 ```
@@ -249,7 +246,25 @@ programs made at random that bind, `--broken 8000 --seed 5` for broken files, `-
   others can;
 - a fault inside one of phi's own routines in a Mac program named a line of another file;
 - a character of a text in a list (`names:1:2`, `names` a `str names[]` or a parameter) stopped the program as out of range,
-  wherever it was; of one in a struct's list, x86 didn't check it at all, and a Mac program couldn't have it.
+  wherever it was; of one in a struct's list, x86 didn't check it at all, and a Mac program couldn't have it;
+- two structs compared in a 64-bit program, in a method the plain generator writes: the second one's address lost its upper
+  half, so one on the stack stopped the program;
+- `if (x & MASK) is 0` of an `i64` in 32-bit code, a pointer compared with an address of 2 GB or more or moved that far, and
+  a pointer moved by a number and made a number on the left of another sum in 64-bit code, stopped `phi` with a .NET exception;
+- `(-1) as ptr<u8>` in 64-bit x86 code was 4294967295 in a method the plain generator writes, and all of an address's bits in
+  one the intermediate form takes; and `when` on a `ptr<u8>` was refused there;
+- a call of an empty interface's method in an x86 program was 'memory that is not there', not the error that using an empty
+  object is; a fault in `str s: number / 4;` said line 1; and a source line with `«` in it, in a method with variables in
+  registers, stopped `phi`;
+- the lines of a compiled library that are at one address could change places, so that an error there said a wrong one;
+- a check of a module took a program that stopped before the module was looked at, or one for another system, as saying that
+  the module is right; and of two files' mistakes at the same place one was said;
+- a program with two of the library's modules for one system that call the same function of it (`LibC.ioctl`) was refused;
+- an input script's `expect` was done before its line was, so that a reboot after it could cut the line short; and a program
+  on PHI OS's disk had its kernel's modules in its listing by their whole path when `phi` was run from another folder;
+- `phi lsp` gave a folder named `ü%41` the address of one named `üA`, said a closed file's error once for each open program
+  that has it, and ended badly at a `Content-Length` that's no number;
+- `phi fuzz` took a program that prints what it must and then ends badly as right; `phi serve --https` didn't work on a Mac.
 
 At each gate, time and memory are no more than the C#'s on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and
 260 MB to read and check PHI Media, on the M1 Mac; both to be measured again at the freeze).

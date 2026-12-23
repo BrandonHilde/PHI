@@ -12,6 +12,7 @@ use ir.walk;
 use ir.live;
 use ir.options;
 use words;
+use ir.trace;
 use user.strings;
 
 # The registers a CPU's code has for values, and how its emitter works. (x86's in x86/, ARM's in a64/.)
@@ -527,6 +528,7 @@ phi.Registers:Library
 				used.list++ r;
 			;;
 		;;
+		call IrTrace.Lives: fn;
 	[end]
 
 	# those live as a block starts (or ends)

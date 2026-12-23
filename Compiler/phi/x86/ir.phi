@@ -17,6 +17,7 @@ use ir.ranges;
 use ir.registers;
 use ir.strides;
 use ir.tails;
+use ir.trace;
 use ir.walk;
 use semantics.binder;
 use semantics.state;
@@ -101,6 +102,7 @@ phi.X86Ir:Library
 		ref IrFunction fn;
 		str why: '';
 		if not (Form.Build: m fn why)
+			call IrTrace.Refused: m why;
 			if not vectors return false;
 			# (the generator has no vectors: the build stops here, with why)
 			call X86.bag.Error: X86.file m.decl.start m.decl.stop ((X86.T: m.decl.name) ' uses a vec, and what writes vector code doesn\'t take ' why ' yet; put that part in a method of its own and call it');
@@ -113,7 +115,7 @@ phi.X86Ir:Library
 		if in64 and (IrOptions.On: 'join') call IrPeephole.JoinBlocks: fn;
 		call IrPeephole.Run: fn x32 false not x32 not Binder.volatiles 2 in64;
 		# (an index check the form shows can't fail, with the methods put in: left out)
-		if in64 call IrRanges.Run: fn;
+		if in64 call IrTrace.Proved: m (IrRanges.Run: fn);
 		# (a loop's test, or a when's dispatch, written again at the end of each block that jumps to it; then, in a loop that's
 		# one block, index arithmetic kept as running totals)
 		if not x32
@@ -121,7 +123,10 @@ phi.X86Ir:Library
 			call IrStrides.Run: fn;
 		;;
 		if x32
-			if not (Fits32: fn) return false;
+			if not (Fits32: fn)
+				call IrTrace.Refused: m ('in 32-bit code, ' not32);
+				return false;
+			;;
 		;;
 		ref RegisterSet all: wide as ref;
 		if x32
@@ -139,17 +144,22 @@ phi.X86Ir:Library
 			;;
 		;;
 		if not x32 and (IrOptions.On: 'rax') call ThroughRax: fn;
+		call IrTrace.Verify: fn;
+		call IrTrace.Made: m fn Registers.slot_count;
 		# (as the generator's frames: no more than the stack it runs on takes)
 		call X86Methods.CheckFrame: m (8 * (Registers.slot_count + Registers.used.list.len));
 		# (what was done with each loop, in the listing too)
 		while each note in fn.notes
 			if note.at_ >= 0
+				call IrTrace.Loop: m (X86.LineOf: note.at_) note.note;
 				call X86.Comment: ('the loop on line ' (X86.LineOf: note.at_) ' ' (X86.T: note.note));
 			;;
 			else
+				call IrTrace.Loop: m 0 note.note;
 				call X86.Comment: ('a loop ' (X86.T: note.note));
 			;;
 		;;
+		call IrTrace.Form_: fn;
 		call X86Emit.Method: fn m.label x32;
 	[end: true]
 
@@ -245,7 +255,10 @@ phi.X86Ir:Library
 	[end: k is TypeKind.F32 or k is TypeKind.F64]
 
 	# What the emitter writes in 32-bit code so far: whether it writes all of a method.
+	str not32: '';                  # what doesn't
+
 	[Fits32: ref IrFunction fn; : bln]
+		not32 is 'a float or a vec, on a system without SSE';
 		# (a PHI OS program has no SSE: its kernel doesn't turn it on, and the generator's floats are the FPU's)
 		if not (Hosts.IsLinux: X86.host) and not (Hosts.IsWindows: X86.host)
 			while int k: 1; k < fn.values.len; k++;
@@ -255,12 +268,15 @@ phi.X86Ir:Library
 		while each one in fn.blocks
 			while each i in one.instrs
 				ref Instr its: i;
+				not32 is ('a ' (its.Name));
 				if not (Fits: its) return false;
 				# (an i64 is two halves there: only what X86Halves and the calls work on with them)
+				not32 is ('an i64 in a ' (its.Name));
 				if (HasWide: fn its) and not (TakesWide: its) return false;
 			;;
 			ref Terminator last: one.finish;
 			if last is RetT r
+				not32 is 'a RetT';
 				if r.is_vec return false;
 			;;
 		;;

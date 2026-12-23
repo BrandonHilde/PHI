@@ -17,6 +17,7 @@ use ir.form;
 use ir.ir;
 use ir.options;
 use ir.registers;
+use ir.trace;
 use a64.arm;
 use a64.data;
 use a64.emit;
@@ -485,6 +486,16 @@ phi.ArmBuild:Library
 			;;
 		;;
 		call Shape.ThroughX0: fn;
+		call IrTrace.Verify: fn;
+		call IrTrace.Made: m fn Registers.slot_count;
+		while each note in fn.notes
+			int line: 0;
+			if note.at_ >= 0
+				line is (own.Line: note.at_);
+			;;
+			call IrTrace.Loop: m line note.note;
+		;;
+		call IrTrace.Form_: fn;
 		call A64.Line: '';
 		call A64.T: '; ---- ';
 		call A64.Line: heading;

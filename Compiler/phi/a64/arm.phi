@@ -9,6 +9,7 @@ use ir.inline;
 use ir.peephole;
 use ir.ranges;
 use ir.tails;
+use ir.trace;
 use ir.unroll;
 use a64.shape;
 use syntax.tree;
@@ -109,7 +110,11 @@ phi.Arm:Library
 		if (Strings.Same: until 'peephole') return;
 		# (an index check the form shows can't fail, with the methods put in: left out; then what only the checks read, an
 		# index made 64 bits or a big limit given a value)
-		if (IrRanges.Run: fn) > 0 call IrPeephole.RemoveDead: fn;
+		int proved: (IrRanges.Run: fn);
+		if proved > 0
+			call IrPeephole.RemoveDead: fn;
+			call IrTrace.Proved: m proved;
+		;;
 		if (Strings.Same: until 'ranges') return;
 		# (a when's dispatch written again where each case jumps back to it; a loop's test not, which measured slower on an M1)
 		call IrTails.Run: fn false;

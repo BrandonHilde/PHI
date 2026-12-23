@@ -6,6 +6,7 @@
 use words;
 use ir.ir;
 use ir.put;
+use ir.trace;
 use ir.form;
 use ir.places;
 use ir.objects;
@@ -1322,7 +1323,7 @@ phi.FormValues:Library
 		ptr<f64> its: (addr kept) as ptr<f64>;
 		FloatConstant one;
 		one.bits is bits;
-		one.value is (Put.Float);
+		one.value is (Put.Float: (IrTrace.NameOf: its:0));
 		Form.float_constants++ one;
 		ref FConstI made_: new FConstI;
 		made_.dst is one.value;
