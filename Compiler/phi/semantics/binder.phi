@@ -12,6 +12,7 @@ use semantics.structs;
 use semantics.systems;
 use semantics.lookup;
 use semantics.ranges;
+use semantics.callees;
 use semantics.convert;
 use semantics.declare;
 
@@ -33,6 +34,7 @@ phi.Binding:Library
 		call Systems.Start: program;
 		call Lookup.Start;
 		call Ranges.Start;
+		call Callees.Start;
 		call Converting.Start;
 		call Declaring.Start;
 

@@ -1,0 +1,642 @@
+# What a call calls, and what's said of a name that's nothing (ResolveCallee, FindCallee, MethodHint and
+# DescribeMissing in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use source;
+use program;
+use casing;
+use user.strings;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.builtins;
+use semantics.state;
+use semantics.systems;
+use semantics.lookup;
+use semantics.convert;
+use semantics.declare;
+
+# One of the language's own methods, as what a call calls: its place in Builtins.all.
+struct.BuiltinCallee has Callee
+{
+	Word name;
+	int place;
+
+	[CalleeName: : Word]
+	[end: name]
+}
+
+# What a call would call but can't on this system, and why, said where it's called.
+struct.MissingCallee has Callee
+{
+	ref RawBlockDecl block;     # the assembly block for other code, or none
+	Word why;
+
+	[CalleeName: : Word]
+	[end: Word.NONE]
+}
+
+struct.ShownTypes
+{
+	ptr<PhiType> list[];
+}
+
+struct.MethodList
+{
+	ref MethodSymbol list[];
+}
+
+struct.WordList
+{
+	Word list[];
+
+	[AddOnce: Word one: Word.NONE;]
+		while each w in list
+			if w is one return;
+		;;
+		list++ one;
+	[end]
+
+	# by their texts, a byte at a time
+	[Sort]
+		while int i: 1; i < list.len; i++;
+			Word one: list:i;
+			int k: i - 1;
+			while k >= 0
+				if not (IsBefore: one list:k) break;
+				list:(k + 1) is list:k;
+				k--;
+			;;
+			list:(k + 1) is one;
+		;;
+	[end]
+
+	[IsBefore: Word a: Word.NONE; Word b: Word.NONE; : bln]
+		ptr<u8> x: (Words.Text: a);
+		ptr<u8> y: (Words.Text: b);
+		int i: 0;
+		while x:i is not 0 and x:i is y:i
+			i++;
+		;;
+	[end: x:i < y:i]
+
+	# as many as there are, up to a most, with something between them, and each before a name if one's given
+	[Join: ptr<u8> between: 0; int most: 0; Word after: Word.NONE; : str]
+		str whole: '';
+		while int i: 0; i < list.len and i < most; i++;
+			if i > 0
+				whole++ between;
+			;;
+			whole++ (Words.Text: list:i);
+			if after is not Word.NONE
+				whole++ '.' (Words.Text: after);
+			;;
+		;;
+	[end: whole]
+}
+
+phi.Callees:Library
+{
+	const int EVERY: 0x7FFFFFFF;
+
+	new ByWord builtin_places;              # each built-in's callee, once it's called, and 1
+	ref BuiltinCallee builtins[];
+	new ByWord vec_methods;                 # how many values each of a vec's own methods takes, and 1
+	Word warned_names[];                    # names of another class already warned about, and in which class
+	ref ClassDecl warned_in[];
+
+	[Start]
+		warned_names.len is 0;
+		warned_in.len is 0;
+		if (vec_methods.Get: (Words.Of: 'Sum')) > 0 return;
+		call VecMethods;
+	[end]
+
+	# a vec's own methods, and how many values each is given
+	[VecMethods]
+		call VecMethod: 'Min' 1;
+		call VecMethod: 'Max' 1;
+		call VecMethod: 'Abs' 0;
+		call VecMethod: 'Sqrt' 0;
+		call VecMethod: 'AddSat' 1;
+		call VecMethod: 'SubSat' 1;
+		call VecMethod: 'Average' 1;
+		call VecMethod: 'Sum' 0;
+		call VecMethod: 'Smallest' 0;
+		call VecMethod: 'Largest' 0;
+		call VecMethod: 'Less' 1;
+		call VecMethod: 'Equal' 1;
+		call VecMethod: 'Greater' 1;
+		call VecMethod: 'Pick' 2;
+		call VecMethod: 'Any' 0;
+		call VecMethod: 'All' 0;
+		call VecMethod: 'Widen' 0;
+		call VecMethod: 'WidenHigh' 0;
+		call VecMethod: 'Narrow' 1;
+	[end]
+
+	[VecMethod: ptr<u8> name: 0; int values: 0;]
+		call vec_methods.Set: (Words.Of: name) values + 1;
+	[end]
+
+	# their names in order, for saying what a vec has
+	[VecNames: : ptr<u8>]
+	[end: 'Abs, AddSat, All, Any, Average, Equal, Greater, Largest, Less, Max, Min, Narrow, Pick, Smallest, Sqrt, SubSat, Sum, Widen, WidenHigh']
+
+	# ---------------------------------------------------------------- methods
+
+	# what uses a method: the method whose code is being checked, or a class's own code
+	[NoteUse: ref MethodSymbol m; ref Scope scope;]
+		if scope.method_ is empty
+			m.used_outside_methods is true;
+			return;
+		;;
+		if scope.method_ is m return;
+		# (from the end: a method's uses are bound one after another)
+		int i: m.used_by.len - 1;
+		while i >= 0
+			if m.used_by:i is scope.method_ return;
+			i--;
+		;;
+		m.used_by++ scope.method_;
+	[end]
+
+	# the methods called `name` in any class of a unit
+	[Called: UnitKind unit; Word name: Word.NONE; MethodList found;]
+		new WordList coming;
+		int next: (Binder.to_come.first_same.Get: name);
+		while next > 0
+			if Binder.to_come.entries:(next - 1).unit is unit and not Binder.to_come.entries:(next - 1).gone
+				coming.list++ Binder.to_come.entries:(next - 1).full;
+			;;
+			next is Binder.to_come.entries:(next - 1).next_same;
+		;;
+		while each full in coming.list
+			ref MethodSymbol one;
+			bln there: (Declaring.MethodNamed: unit full one);
+		;;
+		next is (Binder.methods.first_same.Get: name);
+		while next > 0
+			if Binder.methods.entries:(next - 1).unit is unit and not Binder.methods.entries:(next - 1).gone
+				found.list++ Binder.methods.entries:(next - 1).method_;
+			;;
+			next is Binder.methods.entries:(next - 1).next_same;
+		;;
+	[end]
+
+	# the method `name` of a struct, if it has one in this unit
+	[StructMethod: ref StructSymbol s; Word name: Word.NONE; ref Scope scope; ref MethodSymbol found; : bln]
+		if not (Declaring.MethodNamed: scope.unit (Naming.Joined: s.name name) found) return false;
+		ref StructDecl of: found.decl.owner.for_struct;
+		if of is empty return false;
+		if of.symbol is not s return false;
+		call NoteUse: found scope;
+	[end: true]
+
+	# whether a struct has a method of this name (an interface's own list says what it has)
+	[HasMethod: ref StructSymbol s; Word name: Word.NONE; ref Scope scope; : bln]
+		if s.is_interface
+			while each m in s.decl.methods
+				if m.name is name return true;
+			;;
+			return false;
+		;;
+		ref MethodSymbol found;
+	[end: (StructMethod: s name scope found)]
+
+	# the type of the place before a name's last dot, or 0 when that's no variable or field
+	[TypeBefore: Word name: Word.NONE; ref Scope scope; : ptr<PhiType>]
+		if (Naming.LastDot: name) <= 0 return 0;
+		ref Symbol symbol;
+		if not (Lookup.Find: (Naming.Before: name) scope symbol) return 0;
+		when symbol
+			is VariableSymbol v
+				return v.type;
+			;;
+			is FieldPathSymbol f
+				return f.type;
+			;;
+			is SelfFieldSymbol s
+				return s.type;
+			;;
+			is PathSymbol p
+				return p.type;
+			;;
+			else
+			;;
+		;;
+	[end: 0]
+
+	# value.Method, where value's struct has it
+	[IsStructMethodName: Word name: Word.NONE; ref Scope scope; : bln]
+		ptr<PhiType> type: (TypeBefore: name scope);
+		if type is 0 return false;
+		ref StructSymbol fields;
+		if not (Lookup.FieldsOf: type fields) return false;
+	[end: (HasMethod: fields (Naming.Ending: name) scope)]
+
+	# value.Method, where value is a vec and Method one of its own
+	[IsVecMethodName: Word name: Word.NONE; ref Scope scope; : bln]
+		if (Naming.LastDot: name) <= 0 return false;
+		if (vec_methods.Get: (Naming.Ending: name)) is 0 return false;
+		ptr<PhiType> type: (TypeBefore: name scope);
+		if type is 0 return false;
+	[end: (type.IsVec)]
+
+	# ---------------------------------------------------------------- what a name calls
+
+	[Builtin: int place: 0; ref Callee found;]
+		Word name: Builtins.all:place.name;
+		int at_: (builtin_places.Get: name);
+		if at_ is 0
+			ref BuiltinCallee made_: new BuiltinCallee;
+			made_.name is name;
+			made_.place is place;
+			builtins++ made_;
+			at_ is builtins.len;
+			call builtin_places.Set: name at_;
+		;;
+		found is builtins:(at_ - 1);
+	[end]
+
+	[Missing: ref RawBlockDecl block; ptr<u8> why: 0; ref Callee found;]
+		ref MissingCallee made_: new MissingCallee;
+		made_.block is block;
+		made_.why is (Words.Of: why);
+		found is made_;
+	[end]
+
+	[Resolve: Word name: Word.NONE; ref Scope scope; ref Callee found; : bln]
+		if not (Find: name scope found) return false;
+		if found is MethodSymbol m
+			ref MethodSymbol method_: m as ref;
+			call NoteUse: method_ scope;
+		;;
+	[end: true]
+
+	[FindMethod: UnitKind unit; Word full: Word.NONE; ref Callee found; : bln]
+		ref MethodSymbol m;
+		if full is Word.NONE return false;
+		if not (Declaring.MethodNamed: unit full m) return false;
+		found is m;
+	[end: true]
+
+	[Find: Word name: Word.NONE; ref Scope scope; ref Callee found; : bln]
+		# a C library's function where its PHI library stands in, checked first: the PHI library's class may
+		# have the library's name, and its method is held to the function's
+		int outside: (Systems.functions.Get: name);
+		if outside > 0
+			ref OutsideFunctionDecl f: Binder.syntax_.outside_functions:(outside - 1);
+			int library: (Systems.libraries.Get: f.library);
+			if library > 0
+				ref LibraryUseDecl its: Binder.syntax_.libraries:(library - 1);
+				if (Hosts.StandsIn: its Binder.host)
+					call StandIn: f its scope found;
+					return true;
+				;;
+			;;
+		;;
+		if (FindMethod: scope.unit name found) return true;
+
+		# a plain name: a method of this class first, then any class in the unit
+		if not (Naming.HasDot: name)
+			if (FindMethod: scope.unit (Naming.Joined: scope.class_.name name) found) return true;
+			new MethodList matches;
+			call Called: scope.unit name matches;
+			if matches.list.len is 1
+				found is matches.list:0;
+				return true;
+			;;
+		;;
+
+		int place: (Builtins.Find: name);
+		if place >= 0
+			# a program on another system: its system's own PHI module does it (OS.Sleep -> HostTime.Sleep;
+			# and on PHI OS, a call that takes or gives an i64: host/files_phios.phi)
+			if scope.unit is UnitKind.PROGRAM and (Binder.host is not Host.PHI_OS or Builtins.all:place.on_phi_os)
+				if (FindMethod: scope.unit Builtins.all:place.on_host found) return true;
+			;;
+			# a program's call in a kernel goes to the kernel's own version (OS.ReadFile -> Fat.ReadFile)
+			Word in_kernel: Builtins.all:place.in_kernel;
+			if in_kernel is not Word.NONE and scope.unit is UnitKind.KERNEL
+				if (FindMethod: scope.unit in_kernel found) return true;
+				int instead: (Builtins.Find: in_kernel);
+				if instead >= 0
+					place is instead;
+				;;
+			;;
+			call Builtin: place found;
+			return true;
+		;;
+
+		ptr<u8> text: (Words.Text: name);
+		if (Strings.Starts: text 'sys.')
+			int sys_: (Systems.sys_calls.Get: (Words.Of: text + 4));
+			if sys_ > 0
+				found is Binder.syntax_.sys_calls:(sys_ - 1);
+				return true;
+			;;
+		;;
+		if outside > 0
+			found is Binder.syntax_.outside_functions:(outside - 1);
+			return true;
+		;;
+		if (FindBlock: name scope found) return true;
+
+		# a method in the other unit, for a better error message
+		UnitKind other: UnitKind.BOOT;
+		if scope.unit is UnitKind.BOOT
+			other is UnitKind.OS;
+		;;
+		int at_: (Binder.methods.Find: other name);
+		if at_ >= 0
+			found is Binder.methods.entries:at_.method_;
+			return true;
+		;;
+		if (Naming.HasDot: name) return false;
+		int count: 0;
+		int next: (Binder.methods.first_same.Get: name);
+		while next > 0
+			if Binder.methods.entries:(next - 1).unit is other and not Binder.methods.entries:(next - 1).gone
+				count++;
+				at_ is next - 1;
+			;;
+			next is Binder.methods.entries:(next - 1).next_same;
+		;;
+		if count is not 1 return false;
+		found is Binder.methods.entries:at_.method_;
+	[end: true]
+
+	# an assembly block: the version for the code this is, 64-bit (x64.Name) or not (asm.Name), or ARM's
+	[FindBlock: Word name: Word.NONE; ref Scope scope; ref Callee found; : bln]
+		ptr<u8> text: (Words.Text: name);
+		Word raw: name;
+		if (Strings.Starts: text 'asm.') or (Strings.Starts: text 'x64.') or (Strings.Starts: text 'arm.')
+			raw is (Words.Of: text + 4);
+		;;
+		int arm_: (Systems.arm_blocks.Get: raw);
+		int plain: (Systems.raw_blocks.Get: raw);
+		int wide: (Systems.x64_blocks.Get: raw);
+		ptr<u8> its: (Words.Text: raw);
+		bln in_program: scope.unit is UnitKind.PROGRAM;
+		if in_program and (Hosts.IsArm: Binder.host)
+			if arm_ > 0
+				found is Binder.syntax_.raw_blocks:(arm_ - 1);
+				return true;
+			;;
+			int x86: wide;
+			if x86 is 0
+				x86 is plain;
+			;;
+			if x86 > 0
+				ref RawBlockDecl block: Binder.syntax_.raw_blocks:(x86 - 1);
+				call Missing: block ((Words.Text: block.language) '.' its ' has no ARM version (a macOS program\'s): write arm.' its ' beside it') found;
+				return true;
+			;;
+		;;
+		int mine: plain;
+		int others: wide;
+		str why: ('x64.' its ' is for 64-bit code: this code needs asm.' its);
+		if in_program and (Hosts.Is64: Binder.host)
+			mine is wide;
+			others is plain;
+			why is ('asm.' its ' has no 64-bit version: write x64.' its ' beside it');
+		;;
+		if mine > 0
+			found is Binder.syntax_.raw_blocks:(mine - 1);
+			return true;
+		;;
+		if others is 0 return false;
+		ref RawBlockDecl other: Binder.syntax_.raw_blocks:(others - 1);
+		call Missing: other why found;
+	[end: true]
+
+	# A C library's function, on a system where its PHI library stands in for it: the PHI library's method of
+	# the same name, which takes and gives what the function does. Or why not, said where it's called (a
+	# program that never calls it builds).
+	[StandIn: ref OutsideFunctionDecl f; ref LibraryUseDecl library; ref Scope scope; ref Callee found;]
+		ref RawBlockDecl none;
+		Word full: (Naming.Joined: f.library f.name);
+		ptr<u8> whole: (Words.Text: full);
+		ptr<u8> theirs: (Words.Text: library.phi_library);
+		ptr<u8> its: (Words.Text: f.library);
+		ptr<u8> system: (Hosts.Name: Binder.host);
+		str on_: (theirs ', which is ' its ' on ' system);
+		if library.phi_file is empty
+			call Missing: none (whole ' is in ' on_ ', which isn\'t there') found;
+			return;
+		;;
+		new WordList classes;
+		while each c in Binder.syntax_.classes
+			if c.for_struct is empty and c.base is Word.LIBRARY and c.file.path is library.phi_file.path
+				classes.list++ c.name;
+			;;
+		;;
+		if classes.list.len is 0
+			call Missing: none (theirs ' has no phi.Name:Library class, and ' its ' is its class\'s methods on ' system) found;
+			return;
+		;;
+		if classes.list.len > 1
+			call Missing: none (theirs ' has ' classes.list.len ' :Library classes (' (classes.Join: ', ' EVERY Word.NONE) '), and ' its ' on ' system ' is one library\'s: one class, in a file of its own') found;
+			return;
+		;;
+		Word method_: (Naming.Joined: classes.list:0 f.name);
+		ref MethodSymbol m;
+		if not (Declaring.MethodNamed: scope.unit method_ m)
+			call Missing: none (whole ' isn\'t in ' on_ ': it has no ' (Words.Text: method_) ', so a program that calls it builds only where the C library is') found;
+			return;
+		;;
+
+		# the same values in, the same one out: the program's calls don't change with the system
+		int wanted: f.declared_types.len;
+		bln same: m.decl.parameters.len is wanted and m.parameters.len >= wanted;
+		while int i: 0; same and i < wanted; i++;
+			same is (SameValue: f.declared_types:i m.parameters:i.type);
+		;;
+		if same
+			if f.result exists
+				same is (SameValue: f.result_type m.return_type);
+			;;
+			else
+				same is m.return_type is Types.void_ or m.return_type is Types.int_;
+			;;
+		;;
+		if same
+			call NoteUse: m scope;
+			found is m;
+			return;
+		;;
+		new ShownTypes given;
+		while each t in f.declared_types
+			given.list++ t;
+		;;
+		ptr<PhiType> gives: 0;
+		if f.result exists
+			gives is f.result_type;
+		;;
+		new ShownTypes has_;
+		while int i: 0; i < m.decl.parameters.len and i < m.parameters.len; i++;
+			has_.list++ m.parameters:i.type;
+		;;
+		call Missing: none (whole ' ' (TakesAndGives: given gives) ', but on ' system ' it\'s ' (Words.Text: method_) ', which ' (TakesAndGives: has_ m.return_type)
+			': a PHI library\'s method takes and gives what its C library\'s function does, so a call is the same on every system') found;
+	[end]
+
+	[TakesAndGives: ShownTypes types; ptr<PhiType> result: 0; : str]
+		str shape: 'takes (';
+		while int i: 0; i < types.list.len; i++;
+			if i > 0
+				shape++ ' ';
+			;;
+			shape++ (Types.Show: types.list:i);
+		;;
+		shape++ ') and gives ';
+		if result is 0 or result is Types.void_ return (shape 'nothing');
+	[end: (shape (Binder.An: result))]
+
+	# whether a C function's value and a PHI method's are the same: a struct is, whether the method borrows it
+	# or gives a new one
+	[SameValue: ptr<PhiType> c: 0; ptr<PhiType> phi_: 0; : bln]
+		if c is phi_ return true;
+		if not (c.HasFields) or not (phi_.HasFields) return false;
+	[end: c.struct_ is phi_.struct_]
+
+	# ---------------------------------------------------------------- what's said of a name
+
+	# a plain method name that several classes have, which Find can't choose between: what to write, or ''
+	[SeveralClasses: Word name: Word.NONE; ref Scope scope; : str]
+		if (Naming.HasDot: name) return '';
+		new MethodList methods;
+		call Called: scope.unit name methods;
+		new WordList having;
+		while each m in methods.list
+			call having.AddOnce: (Naming.Before: m.name);
+		;;
+		if having.list.len < 2 return '';
+		call having.Sort;
+	[end: ('\'' (Words.Text: name) '\' is a method of ' having.list.len ' classes (' (having.Join: ', ' EVERY Word.NONE) '), so it needs its class: write ' (having.Join: ' or ' 3 name))]
+
+	# a name used as a value that is really a method: how to call it there, or ''
+	[Hint: Word name: Word.NONE; ptr<u8> arguments: 0; ref Scope scope; : str]
+		bln calls: false;
+		ref Callee callee;
+		if (Resolve: name scope callee)
+			when callee
+				is MethodSymbol m
+					calls is true;
+				;;
+				is BuiltinCallee b
+					calls is true;
+				;;
+				else
+				;;
+			;;
+		;;
+		if not calls
+			if not (IsStructMethodName: name scope) return '';
+		;;
+		ptr<u8> its: (Words.Text: name);
+	[end: ('\'' its '\' is a method; to use its result as a value, put the call in parentheses: (' its arguments ')')]
+
+	# what's wrong with a name that's nothing here
+	[Describe: Word name: Word.NONE; ref Scope scope; : str]
+		int dot: (Lookup.FirstDot: name);
+		ptr<u8> whole: (Words.Text: name);
+		Word head: name;
+		if dot >= 0
+			head is (Words.OfBytes: whole dot);
+		;;
+		ptr<u8> first: (Words.Text: head);
+		Word again: (Declaring.Numbered: head 0);
+		bln in_blocks: false;
+		if scope.method_ exists
+			in_blocks is (scope.method_.decl.scope.names.Has: again);
+		;;
+		else
+			in_blocks is (scope.class_.scope.names.Has: again);
+		;;
+		if in_blocks return ('\'' first '\' is declared only inside blocks (if, else, while) that have ended here; declare it before them to use it here');
+
+		if dot >= 0
+			ref Symbol symbol;
+			if (Lookup.Simple: head scope symbol)
+				if symbol is VariableSymbol v
+					ptr<u8> after: whole + dot + 1;
+					ptr<u8> its: (Types.Show: v.type);
+					if (v.type.IsVec)
+						return ('\'' first '\' is a ' its ', which has no method ' after '; it has .len (its lanes) and ' (VecNames));
+					;;
+					# (a ref the name goes through, which wasn't seen before the binder: see RefPaths)
+					if (Converting.IsRefCell: v.type)
+						return ('\'' first '\' is a ' its ', and what\'s after it is in the object it refers to: write (' first ').' after);
+					;;
+					ref StructSymbol fields;
+					if (Lookup.FieldsOf: v.type fields) return ((Words.Text: fields.name) ' has no field \'' after '\'');
+					return ('\'' first '\' is a ' its ', which has no \'' after '\'');
+				;;
+			;;
+		;;
+
+		str elsewhere: (Systems.OnlyElsewhere: name);
+		if elsewhere.len > 0 return elsewhere;
+
+		# a name without its class is found in another class only while one class has it
+		if dot < 0
+			new WordList having;
+			while each s in Binder.scopes
+				if s.unit is scope.unit and s.class_ is not scope.class_
+					if (s.names.Has: head)
+						call having.AddOnce: s.class_.name;
+					;;
+				;;
+			;;
+			if having.list.len > 1
+				call having.Sort;
+				return ('\'' whole '\' is in ' having.list.len ' classes (' (having.Join: ', ' EVERY Word.NONE) '), so it needs its class: write ' (having.Join: ' or ' 3 name));
+			;;
+		;;
+		if scope.unit is UnitKind.KERNEL return ('unknown name \'' whole '\'');
+
+		UnitKind other: UnitKind.BOOT;
+		ptr<u8> where: 'the Bootloader class';
+		if scope.unit is UnitKind.BOOT
+			other is UnitKind.OS;
+			where is 'an OS class';
+		;;
+		while each s in Binder.scopes
+			if s.unit is other
+				if (s.names.Has: head) return ('\'' first '\' is declared in ' where '; the boot sector and the OS classes are built separately and can\'t share variables');
+			;;
+		;;
+	[end: ('unknown name \'' whole '\'')]
+
+	# A name written without its class that is found in another file's class: convenient, but a typo or a
+	# missing declaration binds to it without a word, so it's a warning. Once per name in each class.
+	[WarnOtherClass: Word name: Word.NONE; ptr<ExprHead> at_: 0; ref Scope scope;]
+		int dot: (Lookup.FirstDot: name);
+		Word head: name;
+		if dot >= 0
+			head is (Words.OfBytes: (Words.Text: name) dot);
+		;;
+		ref Symbol symbol;
+		if (Lookup.Here: head scope symbol) return;
+		int place: (Lookup.OtherClassWith: head scope);
+		if place < 0 return;
+		ref ClassDecl other: Binder.scopes:place.class_;
+		if other.file is Binder.file return;
+		if not (Binder.scopes:place.names.Get: head symbol) return;
+		bln variable: false;
+		if symbol is VariableSymbol v
+			variable is true;
+		;;
+		if not variable return;
+		while int i: 0; i < warned_names.len; i++;
+			if warned_names:i is head and warned_in:i is scope.class_ return;
+		;;
+		warned_names++ head;
+		warned_in++ scope.class_;
+		ptr<u8> its: (Words.Text: head);
+		ptr<u8> class_: (Words.Text: other.name);
+		str file: (Paths.Name: (Words.Text: other.file.path));
+		call Binder.said.Warning: Binder.file at_.start at_.stop ('\'' its '\' is a variable of ' class_ ', in ' file '; write ' class_ '.' its ' to say so');
+	[end]
+}

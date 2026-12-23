@@ -6,6 +6,7 @@ use semantics.symbols;
 use semantics.state;
 use semantics.lookup;
 use semantics.arithmetic;
+use semantics.callees;
 
 phi.Expressions:Library
 {
@@ -92,13 +93,42 @@ phi.Expressions:Library
 	[Name: NameExpr n; ref Scope scope;]
 		ref Symbol symbol;
 		if not (Lookup.Find: n.name scope symbol)
-			call Unwritten: 'a name that is none';
+			# (OS.GetTicks) or (c.Area): a call with no arguments, when no variable has the name
+			if n.in_parens
+				if (IsCallable: n.name scope)
+					call Unwritten: 'a call';
+					return;
+				;;
+			;;
+			n.head.type is Types.error;
+			str message: (Callees.Hint: n.name '' scope);
+			if message.len is 0
+				message is (Callees.Describe: n.name scope);
+			;;
+			call Wrong: n.head.start n.head.stop message;
 			return;
 		;;
-		if n.in_parens call Unwritten: 'a name in parentheses';
+		ptr<PhiType> type: (TypeOfSymbol: symbol);
+		# (next): a method variable that takes nothing is called, like (Name)
+		if n.in_parens and (CalledInParens: type)
+			call Unwritten: 'a call';
+			return;
+		;;
 		n.symbol is symbol;
-		n.head.type is (TypeOfSymbol: symbol);
+		n.head.type is type;
+		call Callees.WarnOtherClass: n.name addr n.head scope;
 	[end]
+
+	[IsCallable: Word name: Word.NONE; ref Scope scope; : bln]
+		ref Callee callee;
+		if (Callees.Resolve: name scope callee) return true;
+		if (Callees.IsStructMethodName: name scope) return true;
+	[end: (Callees.IsVecMethodName: name scope)]
+
+	# whether a value in parentheses by itself is called: a method value that takes nothing and gives something
+	[CalledInParens: ptr<PhiType> type: 0; : bln]
+		if not (type.IsMethod) return false;
+	[end: type.signature.parameters.len is 0 and type.signature.result.kind is not TypeKind.VOID]
 
 	[TypeOfSymbol: ref Symbol symbol; : ptr<PhiType>]
 		when symbol
