@@ -196,7 +196,13 @@ broken files, `--time`). `tools/port/gen.py` makes both sides' dumpers from one 
 - `while each x in r.list` with `r` a `ref`, and one over what a method declared later gives, were refused;
 - a `while each` or a name with a `ref` in it could take the wrong one of two variables of one name;
 - a `ref` given to a `ptr` parameter pointed at the `ref` itself, with only a warning;
-- text in an error message had its letters past ASCII garbled.
+- text in an error message had its letters past ASCII garbled;
+- a field reached through another class's `ref` (`Holder.said.count`, `said` a `ref`) was the `ref`'s own `count`, not its
+  object's: what was stored there was lost without a word, and any other field was an unknown name;
+- `phi` ended with a stack overflow or a .NET exception at structs that hold themselves by rows (`A grid[2][2];` in `A`),
+  by each other in an array, or beside an array that grows: each is an error now;
+- an error in a struct, after a field whose struct is another file's, named that other file;
+- `phi check` of a program that its own module uses back said there were no errors, whatever was wrong in the module.
 
 At each gate, time and memory are no more than the C#'s on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and
 260 MB to read and check PHI Media, on the M1 Mac; both to be measured again at the freeze).

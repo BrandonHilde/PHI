@@ -473,6 +473,7 @@ namespace Phi.Compiler.Semantics
             methodsToCome.Clear();
 
             AssignVariableLabels();
+            declared?.Invoke();
 
             foreach (var (cls, scope) in classScopes)
             {
@@ -3717,6 +3718,9 @@ namespace Phi.Compiler.Semantics
                     }
             }
         }
+
+        /// <summary>Called once everything is declared and nothing is bound: tools/port/dump looks at it there, by reflection.</summary>
+        readonly Action? declared = null;
 
         // ================================================================ lookup
 

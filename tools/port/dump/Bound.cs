@@ -3,6 +3,8 @@
 // them are written:
 //
 //   structs    what's this system's, and the enums and structs: where fields are, and what's owned
+//   names      also what's declared: units, classes, methods, variables with their types and storage, constants,
+//              system calls and outside functions
 //   all        the whole program, bound
 using System.Reflection;
 using System.Text;
@@ -32,9 +34,16 @@ sealed class Bound
             Call("DeclareStructs", program.Structs, program.StructAliases);
             Call("FindTypeBranches", program);
         }
-        else Call("BindProgram", program);
+        else
+        {
+            if (stage == "names") Set("declared", (Action)(() => throw new Declared()));
+            try { Call("BindProgram", program); }
+            catch (Declared) { Names(); }
+        }
         Structs();
     }
+
+    sealed class Declared : Exception { }
 
     object Get(string field) => typeof(Binder).GetField(field, Any)!.GetValue(binder)!;
     void Set(string field, object value) => typeof(Binder).GetField(field, Any)!.SetValue(binder, value);
@@ -42,6 +51,47 @@ sealed class Bound
     {
         try { typeof(Binder).GetMethod(method, Any)!.Invoke(binder, args); }
         catch (TargetInvocationException e) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException!).Throw(); }
+    }
+
+    static object Of(object from, string name) =>
+        from.GetType().GetProperty(name, Any)?.GetValue(from) ?? from.GetType().GetField(name, Any)?.GetValue(from)!;
+
+    static string Bit(bool on, string name) => on ? " " + name : "";
+
+    void Names()
+    {
+        foreach (System.Collections.DictionaryEntry e in (System.Collections.IDictionary)Get("classScopes"))
+        {
+            o.Append($"class {((ClassDecl)e.Key).Name} {(int)(UnitKind)Of(e.Value!, "Unit")}\n");
+            NamesOf(e.Value!);
+        }
+        foreach (System.Collections.DictionaryEntry e in (System.Collections.IDictionary)Get("methodScopes"))
+        {
+            MethodSymbol m = ((MethodDecl)e.Key).Symbol!;
+            o.Append($"method {m.Name} {m.Label} {m.ReturnType}{Bit(m.IsHook, "hook")}{Bit(m.IsInterruptHandler, "isr")} takes{string.Concat(m.Parameters.Select(p => " " + p.Name))}\n");
+            NamesOf(e.Value!);
+            foreach (VariableSymbol v in m.Locals) o.Append($" local {v.Label}\n");
+            var ends = (Dictionary<MethodDecl, Dictionary<string, VariableSymbol>>)Get("endNames");
+            foreach (var (name, v) in ends[m.Decl].OrderBy(p => p.Key, StringComparer.Ordinal)) o.Append($" at end {name} {v.Label}\n");
+        }
+        foreach (SysCallDecl s in ((Dictionary<string, SysCallDecl>)Get("sysCalls")).Values)
+            o.Append($"sys {s.Name} {s.Number}{string.Concat(s.ParameterTypes.Select(t => " " + t))} : {s.ResultType}\n");
+        foreach (OutsideFunctionDecl f in ((Dictionary<string, OutsideFunctionDecl>)Get("outsideFunctions")).Values)
+            o.Append($"outside {f.Library}.{f.Name} {f.LibraryPath}{string.Concat(f.ParameterTypes.Select(t => " " + t))} : {f.ResultType}\n");
+    }
+
+    void NamesOf(object scope)
+    {
+        foreach (var (key, symbol) in (Dictionary<string, Symbol>)Of(scope, "Names"))
+            o.Append($" {key} " + symbol switch
+            {
+                VariableSymbol v => $"{v.Type} {v.Label} {v.Capacity} {(int)v.Ownership}{Bit(v.IsParameter, "parameter")}{Bit(v.IsLocal, "local")}{Bit(v.Grows, "grows")}"
+                    + $"{Bit(v.TextRef, "text")}{Bit(v.GrowingElements, "elements")}{Bit(v.GrowingArray, "array")}{Bit(v.NeedsInitCode, "init")}"
+                    + (v.Decl.EachOfText != null ? " each " + v.Decl.EachOfText : ""),
+                ConstantSymbol c => $"const {c.Type} {c.Value}",
+                FloatConstantSymbol f => $"const {f.Type} {BitConverter.DoubleToInt64Bits(f.Value)}",
+                _ => symbol.GetType().Name,
+            } + "\n");
     }
 
     void Structs()
