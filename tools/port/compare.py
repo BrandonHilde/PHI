@@ -8,6 +8,7 @@
                                         and there: programs that read well and mean something else
         --declared COUNT [--seed N]     programs of random structs, enums, interfaces, other names, outside
                                         functions and system calls, right and wrong
+        --sums COUNT [--seed N]         programs of constants and sizes that are random expressions over every type
         --bound STAGE                   what the binder makes of the programs too, up to a stage (with --as):
                                         structs, or all (tools/port/dump/Bound.cs)
         --time                          how long each compiler takes to read them all
@@ -215,6 +216,54 @@ def declared(count, seed):
     return made
 
 
+def sums(count, seed):
+    r = random.Random(seed)
+    folder = os.path.join(WORK, f"sums{seed}")
+    os.makedirs(folder, exist_ok=True)
+    pick = r.choice
+    whole = ["int", "u8", "u16", "u32", "i8", "i16", "i64", "u64", "chr", "bln"]
+    types = whole + ["f16", "f32", "f64", "ptr<u8>", "ptr<int>", "ptr<Spot>", "method<: int>", "method<int>", "Mode", "Level", "str", "Spot"]
+    # (v_int is a variable of each type, V_int a constant of each that can be one)
+    variables = ["int v_int: 0;", "u8 v_u8: 0;", "u16 v_u16: 0;", "u32 v_u32: 0;", "i8 v_i8: 0;", "i16 v_i16: 0;", "i64 v_i64: 0;", "u64 v_u64: 0;", "chr v_chr: 'a';",
+                 "bln v_bln: true;", "f32 v_f32: 0.0;", "f64 v_f64: 0.0;", "ptr<u8> v_pu8: 0;", "ptr<int> v_pint: 0;", "ptr<Spot> v_pspot: 0;", "method<: int> v_m: 0;",
+                 "Mode v_mode: Mode.ON;", "Level v_level: Level.LOW;", "str v_str: 'text';", "str v_room: [20];", "Spot v_spot;", "new Spot v_own;", "int v_array[4];",
+                 "int v_many[];", "u8 v_bytes[8];", "str v_texts: 'a' 'b';", "ref Spot v_ref;", "int v_grid[2][3];"]
+    constants = ["const int V_INT: -7;", "const u32 V_U32: 3000000000;", "const i64 V_I64: 5000000000;", "const u64 V_U64: 18446744073709551615;", "const u8 V_U8: 200;", "const f64 V_F64: 1.5;",
+                 "const f32 V_F32: 0.1;", "const Mode V_MODE: Mode.OFF;", "const int V_LEAST: -2147483648;"]
+    names = [re.search(r"\b[vV]_\w+", x).group(0) for x in variables + constants]
+
+    def number(): return pick(["0", "1", "2", "3", "7", "10", "31", "32", "33", "63", "64", "100", "127", "128", "255", "256", "65535", "65536", "0x7FFFFFFF", "0x80000000", "0xFFFFFFFF",
+                               "4294967296", "0x7FFFFFFFFFFFFFFF", "0x8000000000000000", "18446744073709551615", "1.5", "0.0", "2.0", "1000000.25", "'a'", "'é'", "'text'", "''", "'\\x80'",
+                               "true", "false", "empty", "Mode.ON", "Mode.OFF", "Level.HIGH", "Colors.Red"])
+
+    def value(deep):
+        k = r.random()
+        if deep <= 0 or k < .15: return number() if r.random() < .5 else pick(names)
+        if k < .70:
+            # (more often of a kind that goes together than not)
+            op = pick(["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "is", "is not", "<", ">", "<=", ">=", "and", "or", "+", "-", "*"])
+            return f"({value(deep - 1)} {op} {value(deep - 1)})"
+        if k < .78: return f"({pick(['-', '~', 'not '])}{value(deep - 1)})"
+        if k < .88: return f"({value(deep - 1)} as {pick(types)})"
+        if k < .92: return f"(sizeof {pick(types + names)})"
+        if k < .95: return f"({value(deep - 1)} exists)"
+        return f"{pick(names)}.{pick(['len', 'max', 'x', 'y', 'nothing'])}" if r.random() < .3 else pick(names)
+
+    made = []
+    for i in range(count):
+        lines = []
+        for k in range(r.randrange(1, 7)):
+            e = value(r.randrange(0, 4))
+            if e.startswith("(") and r.random() < .5: e = e[1:-1]
+            lines.append(f"\tconst {pick(types)} N{k}: {e};" if r.random() < .75 else f"\tint a{k}[{e}];")
+        path = os.path.join(folder, f"{i}.phi")
+        with open(path, "w") as f:
+            f.write("struct.Spot\n{\n\tint x;\n\tint y;\n}\nenum.Mode\n{\n\tON\n\tOFF\n}\nenum.Level\n{\n\tLOW: 3\n\tHIGH\n}\n"
+                    f"phi.T:{'Program' if i % 8 else pick(['Kernel', 'Bootloader'])}\n{{\n" + "".join(f"\t{x}\n" for x in variables + constants) + "\n".join(lines) + "\n}\n")
+        made.append(path)
+    return made
+
+
 def run(program, files, extra, name):
     """Each file's hash, worked out in several parts at once; and how long that took."""
     files = random.Random(1).sample(files, len(files))
@@ -243,6 +292,7 @@ def main():
     given.add_argument("--broken", type=int, default=0)
     given.add_argument("--mixed", type=int, default=0)
     given.add_argument("--declared", type=int, default=0)
+    given.add_argument("--sums", type=int, default=0)
     given.add_argument("--bound", default="")
     given.add_argument("--seed", type=int, default=1)
     given.add_argument("--time", action="store_true")
@@ -254,6 +304,8 @@ def main():
         files = broken(files, args.broken, args.seed)
     if args.declared:
         files = declared(args.declared, args.seed)
+    if args.sums:
+        files = sums(args.sums, args.seed)
     if args.mixed:
         files = mixed(files, args.mixed, args.seed)
     if subprocess.run([CSHARP, "builtins"], capture_output=True).stdout != subprocess.run([PORT, "builtins"], capture_output=True).stdout:
