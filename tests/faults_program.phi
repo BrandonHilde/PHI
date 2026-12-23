@@ -3,9 +3,17 @@
 # down with text there to give back, many times over, on every system it runs on (the
 # PHI OS one, with an uncaught one at its end, is kernel32_program_faults.rootfs).
 
-struct.Node
+interface.Shape
+{
+	[Area]
+}
+
+struct.Node has Shape
 {
 	int value;
+
+	[Area]
+	[end: value]
 }
 
 use memory.mem;
@@ -29,6 +37,14 @@ phi.FaultsProgram:Program
 	if call Deep: 2 4 throws err
 		log 'copied: ' (err.kind is ErrorKind.EMPTY) ' ' err '\n';
 	;;
+	# an interface that holds nothing: its method's address is found just before an object
+	if call Deep: 2 5 throws err
+		log 'interface: ' (err.kind is ErrorKind.EMPTY) ' ' err '\n';
+	;;
+	# (written out as text by a statement phi makes itself, which had no line of its own)
+	if call Shown throws err
+		log 'written out: ' err '\n';
+	;;
 	int caught: 0;
 	while int i: 0; i < 50; i++;
 		if call Deep: 3 (i % 4) throws err
@@ -36,6 +52,12 @@ phi.FaultsProgram:Program
 		;;
 	;;
 	log 'again: ' caught ' caught\n';
+
+	[Shown]
+		ptr<f64> nothing: 0;
+		str far: nothing:0 / 4;
+		log far '\n';
+	[end]
 
 	[Deep: int depth: 0; int what: 0;]
 		str held: ('held at ' depth);
@@ -60,6 +82,10 @@ phi.FaultsProgram:Program
 				u8 room[64];
 				ptr<u8> from: 0;
 				call Mem.Copy: room from 40;
+			;;
+			is 5
+				ref Shape none;
+				int v: (none.Area);
 			;;
 			else
 				# the last page there is, which no system gives a program. (Not 0xFFFF0000: a

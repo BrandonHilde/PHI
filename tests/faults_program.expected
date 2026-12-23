@@ -1,6 +1,8 @@
-divide: 1 division by zero on line 48 in faults_program.phi
-empty: 1 an empty object or a null pointer was used on line 53 in faults_program.phi
+divide: 1 division by zero on line 70 in faults_program.phi
+empty: 1 an empty object or a null pointer was used on line 75 in faults_program.phi
 null: 1
-not its own: 1 memory that is not there was used, or the CPU refused an instruction on line 69 in faults_program.phi
+not its own: 1 memory that is not there was used, or the CPU refused an instruction on line 95 in faults_program.phi
 copied: 1 an empty object or a null pointer was used
+interface: 1 an empty object or a null pointer was used on line 88 in faults_program.phi
+written out: an empty object or a null pointer was used on line 58 in faults_program.phi
 again: 50 caught

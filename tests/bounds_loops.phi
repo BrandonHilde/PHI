@@ -12,7 +12,7 @@ phi.BoundsLoops:Library
 	# below a constant that's the array's length
 	[Sum:]
 		int total: 0;
-		while u32 i: 0; i < 4; i++;
+		while u32 i: 0; i < 4; i++;		# « a mark in a comment » is the source's own
 			total++ numbers:i;
 		;;
 	[end: total]

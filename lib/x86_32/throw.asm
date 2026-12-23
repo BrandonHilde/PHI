@@ -197,7 +197,8 @@ phi_fault:
     cmp edx, 14
     jne .not
     mov eax, cr2
-    cmp eax, 4096
+    add eax, 16                         ; just before 0 too: a call of an empty interface's
+    cmp eax, 4096 + 16                  ; method reads the type table before its object
     jae .access
     mov dword [ecx + FRAME_EBX], ERROR_KIND_EMPTY
     mov dword [ecx + FRAME_EDX], .empty

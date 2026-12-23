@@ -50,6 +50,7 @@ sealed class Bound
                     {
                         foreach (BoundUnit u in bound.Units)
                             o.Append(Phi.Compiler.CodeGen.X86Generator.Generate(bound, u, bag, stage == "asm:debug").Text);
+                        if (bag.HasErrors) o.Clear();       // (they're said instead)
                         return;
                     }
                     foreach (BoundUnit u in bound.Units.Where(u => u.Kind == UnitKind.Program))

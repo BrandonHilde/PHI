@@ -708,7 +708,8 @@ phi_task_fault:
     cmp eax, 14
     jne .stop
     mov eax, cr2
-    cmp eax, 4096
+    add eax, 16                               ; just before 0 too: a call of an empty interface's
+    cmp eax, 4096 + 16                        ; method reads the type table before its object
     jae .send
     mov ebx, ERROR_EMPTY
 .send:

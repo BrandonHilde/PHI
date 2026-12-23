@@ -398,8 +398,10 @@ phi_fault_handler:
     cmp r8, r10
     jae .stack
 .memory:
+    mov rax, [rdx + 40]
+    add rax, 16                         ; just before 0 too: a call of an empty interface's
+    cmp rax, 4096 + 16                  ; method reads the type table before its object
     mov eax, ERROR_ACCESS
-    cmp qword [rdx + 40], 4096
     jae .send
     mov eax, ERROR_EMPTY
     jmp .send

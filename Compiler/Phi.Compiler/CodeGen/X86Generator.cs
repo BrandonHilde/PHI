@@ -1467,7 +1467,7 @@ namespace Phi.Compiler.CodeGen
         static readonly System.Text.RegularExpressions.Regex StackRegisters = new(@"\be(sp|bp)\b");
         static readonly System.Text.RegularExpressions.Regex PushPop = new(@"^(push|pop)\s+e(ax|bx|cx|dx|si|di|sp|bp)\b");
         // (a register variable, pushed whole: its top half is zero, and what takes it reads 32 bits)
-        static readonly System.Text.RegularExpressions.Regex PushVariable = new(@"^push\s+(‹r1[2-5])d›");
+        static readonly System.Text.RegularExpressions.Regex PushVariable = new(@"^push\s+(\uE001r1[2-5])d\uE002");
         static readonly System.Text.RegularExpressions.Regex LeaInto = new(@"^lea\s+e(ax|bx|cx|dx|si|di)\b");
         static readonly System.Text.RegularExpressions.Regex MemoryOperand = new(@"\[[^\]]*\]");
         static readonly System.Text.RegularExpressions.Regex Register32 = new(@"\be(ax|bx|cx|dx|si|di)\b");
@@ -1486,7 +1486,7 @@ namespace Phi.Compiler.CodeGen
             string s = MemoryOperand.Replace(instruction, m => Register32.Replace(m.Value, "r$1"));
             s = StackRegisters.Replace(s, "r$1");
             s = PushPop.Replace(s, "$1 r$2");
-            s = PushVariable.Replace(s, "push $1›");
+            s = PushVariable.Replace(s, "push $1\uE002");
             s = LeaInto.Replace(s, "lea r$1");
             if (s.StartsWith("push dword ")) s = "push qword " + s["push dword ".Length..];
             else if (s.StartsWith("pushfd")) s = "pushfq" + s[6..];
@@ -1783,7 +1783,7 @@ namespace Phi.Compiler.CodeGen
             // place and never used it, lost the caller's variable. Found 2026-11-30, by imagelib's
             // lossy WebP on 32-bit Linux with every method the generator's.)
             var saved = bits32 && !m.IsInterruptHandler
-                ? VariableRegisters.Where(r => MayChange(start + bodyText, r) || inRegisters.Any(kept => kept.Register == r)).ToList()
+                ? VariableRegisters.Where(r => MayChange(start + bodyText, r) || inRegisters.Any(kept => Whole(kept.Register) == Whole(r))).ToList()
                 : new List<string>();
             if (hasFrame) EmitFrameSetup();
             foreach (string register in saved) Emit($"push {Whole(register)}                ; the caller's");
@@ -1973,7 +1973,7 @@ namespace Phi.Compiler.CodeGen
         string IndexRegister(string held, Expr index, bool knownPositive)
         {
             if (!bits64) return held;
-            string whole = held.Replace("d›", "›");
+            string whole = held.Replace("d\uE002", "\uE002");
             if (knownPositive || !index.Type.IsSigned) return whole;
             Emit($"movsxd {IndexScratch}, {held}");
             return IndexScratch;
@@ -1985,19 +1985,20 @@ namespace Phi.Compiler.CodeGen
         /// <summary>True while the variables are in their registers (false inside a fence).</summary>
         bool registersLive;
 
-        // Generated code marks: a register variable is written ‹esi› (so a stray esi is easy to
+        // Generated code marks (with characters no source text has: \uE001 to \uE004 are ‹ › « » here,
+        // which a comment in the source may have): a register variable is written ‹esi› (so a stray esi is easy to
         // find), a fence's code sits between the two fence marks, and while the variables are in
         // registers their labels are «name», which nothing may use as memory. All are taken out
         // (or checked for) when the method is done.
-        const string FenceStart = "    ; «memory»";
-        const string FenceEnd = "    ; «registers»";
+        const string FenceStart = "    ; \uE003memory\uE004";
+        const string FenceEnd = "    ; \uE003registers\uE004";
 
         /// <summary>A variable's register while it's in one, or null.</summary>
         string? RegisterOf(VariableSymbol v)
         {
             if (!registersLive) return null;
             foreach (var (variable, register, _) in inRegisters)
-                if (variable == v) return $"‹{register}›";
+                if (variable == v) return $"\uE001{register}\uE002";
             return null;
         }
 
@@ -2008,7 +2009,7 @@ namespace Phi.Compiler.CodeGen
         void SetRegistersLive(bool live)
         {
             registersLive = live;
-            foreach (var (v, _, home) in inRegisters) v.Label = live ? $"«{v.Name}»" : home;
+            foreach (var (v, _, home) in inRegisters) v.Label = live ? $"\uE003{v.Name}\uE004" : home;
         }
 
         void StoreRegisters()
@@ -2174,7 +2175,7 @@ namespace Phi.Compiler.CodeGen
         bool WholeVariable(VariableSymbol v) => bits64 && v.Type.IsPointer && StorageType(v.Type).ElementSize == 8;
 
         /// <summary>True for a whole 64-bit register that a variable is in.</summary>
-        static bool IsWhole(string register) => register.StartsWith("‹r") && !register.EndsWith("d›");
+        static bool IsWhole(string register) => register.StartsWith("\uE001r", StringComparison.Ordinal) && !register.EndsWith("d\uE002", StringComparison.Ordinal);
 
         /// <summary>A value that's worked on in eax alone: a number, bln, chr, enum or pointer.</summary>
         static bool OneRegister(PhiType t) => t.IsNumeric;
@@ -2343,9 +2344,9 @@ namespace Phi.Compiler.CodeGen
                 if (text == FenceEnd) { fenced = false; continue; }
                 if (!fenced && !text.Contains("it stops here") && System.Text.RegularExpressions.Regex.IsMatch(WithoutComment(text), StrayRegister))
                     throw new InvalidOperationException($"{where}: generated code changes a variable's register: {text.Trim()}");
-                if (text.Contains('«'))
+                if (text.Contains('\uE003'))
                     throw new InvalidOperationException($"{where}: generated code reads a variable in a register from memory: {text.Trim()}");
-                kept.Append(text.Replace("‹", "").Replace("›", "")).Append('\n');
+                kept.Append(text.Replace("\uE001", "").Replace("\uE002", "")).Append('\n');
             }
             return kept.ToString();
         }
@@ -2367,7 +2368,7 @@ namespace Phi.Compiler.CodeGen
         }
 
         /// <summary>esi or edi named outside a ‹›, an instruction that uses them itself, or a library routine.</summary>
-        const string StrayRegister = @"(?<!‹)\b(esi|edi|r1[2-5][dwb]?)\b|\b(rep|repe|repne|movs[bwd]|stos[bwd]|lods[bwd]|cmps[bwd]|scas[bwd]|pushad|popad)\b|\bcall phi_";
+        const string StrayRegister = @"(?<!\uE001)\b(esi|edi|r1[2-5][dwb]?)\b|\b(rep|repe|repne|movs[bwd]|stos[bwd]|lods[bwd]|cmps[bwd]|scas[bwd]|pushad|popad)\b|\bcall phi_";
 
         sealed class Frame
         {
@@ -3735,7 +3736,7 @@ namespace Phi.Compiler.CodeGen
                 // str s: f; with f a float or 64-bit number writes it out as text
                 if (v.Type.IsString && (values[0].Type.IsFloat || values[0].Type.IsWide))
                 {
-                    var build = new StringBuildStmt { Target = NameOf(v) };
+                    var build = new StringBuildStmt { Target = NameOf(v), Span = values[0].Span };    // (its line is the declaration's)
                     build.Parts.Add(values[0]);
                     EmitStatement(build);
                     return;
@@ -3956,7 +3957,7 @@ namespace Phi.Compiler.CodeGen
                         if (bits32 && !p.Type.IsString && value != null && DirectOperand(value, constantOnly: false) is string asIs)
                         {
                             // a constant or a 32-bit variable is pushed as it is
-                            Emit(asIs.Contains('[') || asIs.Contains('‹') ? $"push {asIs}" : $"push dword {asIs}");
+                            Emit(asIs.Contains('[') || asIs.Contains('\uE001') ? $"push {asIs}" : $"push dword {asIs}");
                             pushedBytes += Slot;
                             continue;
                         }
@@ -4654,7 +4655,7 @@ namespace Phi.Compiler.CodeGen
                     continue;
                 }
                 inRegisters.Add((v, register, label));
-                v.Label = $"«{v.Name}»";
+                v.Label = $"\uE003{v.Name}\uE004";
                 aliases++;
             }
             inlining.Add(m);
@@ -7222,7 +7223,7 @@ namespace Phi.Compiler.CodeGen
             // (a constant into a pointer's whole register, as it's stored into a pointer in memory:
             // one that fits in 32 bits with its sign, and a bigger one through the low half, which
             // clears the top as loading it into eax and storing rax would)
-            string low = IsWhole(register) ? register.Replace("›", "d›") : register;
+            string low = IsWhole(register) ? register.Replace("\uE002", "d\uE002") : register;
             string? instruction = ConstantFolder.Evaluate(e) is long k
                 ? (k == 0 ? $"xor {low}, {low}" : k is >= int.MinValue and <= int.MaxValue ? $"mov {register}, {(int)k}" : $"mov {low}, {(int)k}")
                 : e switch

@@ -74,8 +74,11 @@ Lfault_handler:
 	cmp w0, #10                 ; SIGBUS
 	b.ne Lfault_send
 Lfault_memory:
+	cmn x9, #16                 ; just before 0 too: a call of an empty interface's method
+	b.hs Lfault_empty           ; reads the type table before its object
 	cmp x9, #4096
 	b.hs Lfault_stack
+Lfault_empty:
 	mov w13, #4                 ; ErrorKind.EMPTY
 	b Lfault_send
 Lfault_stack:

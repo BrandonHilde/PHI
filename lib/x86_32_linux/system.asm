@@ -294,9 +294,11 @@ phi_fault_handler:
     mov eax, ERROR_STACK
     jmp .send
 .memory:
-    mov eax, ERROR_ACCESS
     mov edx, [esp + 8]
-    cmp dword [edx + 12], 4096
+    mov eax, [edx + 12]
+    add eax, 16                         ; just before 0 too: a call of an empty interface's
+    cmp eax, 4096 + 16                  ; method reads the type table before its object
+    mov eax, ERROR_ACCESS
     jae .send
     mov eax, ERROR_EMPTY
 .send:

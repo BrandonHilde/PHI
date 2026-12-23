@@ -387,8 +387,10 @@ phi_fault_common:
     add eax, 65536
     cmp eax, 65536 + 4096
     jbe .stack
+    mov eax, [edx + 24]
+    add eax, 16                         ; just before 0 too: a call of an empty interface's
+    cmp eax, 4096 + 16                  ; method reads the type table before its object
     mov eax, ERROR_ACCESS
-    cmp dword [edx + 24], 4096
     jae .send
     mov eax, ERROR_EMPTY
     jmp .send

@@ -722,12 +722,10 @@ phi.X86Held:Library
 		bln small_left: (Narrow: b.left left);
 		bln small_right: (Narrow: b.right right);
 		if not small_left and not small_right return false;
-		ptr<PhiType> a: (Binder.TypeOf: left);
-		ptr<PhiType> c: (Binder.TypeOf: right);
-		if small_left and small_right return (a.IsSigned) is (c.IsSigned);
+		if small_left and small_right return ((Binder.TypeOf: left).IsSigned) is ((Binder.TypeOf: right).IsSigned);
 		i64 known: 0;
-		if small_right return not (c.IsSigned) and not (Folding.Evaluate: b.left addr known);
-	[end: not (a.IsSigned) and not (Folding.Evaluate: b.right addr known)]
+		if small_right return not ((Binder.TypeOf: right).IsSigned) and not (Folding.Evaluate: b.left addr known);
+	[end: not ((Binder.TypeOf: left).IsSigned) and not (Folding.Evaluate: b.right addr known)]
 
 	# working the expression out may call something (which could change memory)
 	[HasCall: ref Expr e; : bln]
