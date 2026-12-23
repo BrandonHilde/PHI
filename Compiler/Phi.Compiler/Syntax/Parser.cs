@@ -819,22 +819,27 @@ namespace Phi.Compiler.Syntax
         /// <summary>
         /// The struct a template is for one use: its text read again with each of its types'
         /// names standing for the type given, under the use's whole name (Stack&lt;int&gt;). Its
-        /// errors of syntax were reported when the template was read, so they aren't again.
+        /// errors of syntax were reported when the template was read, so they aren't again (and one
+        /// that can't be read to its end isn't made).
         /// </summary>
-        public static StructDecl Instantiate(StructTemplate template, IReadOnlyList<TypeRef> arguments, string fullName, ProgramNode program, SourceFile copy)
+        public static StructDecl? Instantiate(StructTemplate template, IReadOnlyList<TypeRef> arguments, string fullName, ProgramNode program, SourceFile copy)
         {
             var parser = new Parser(copy, new DiagnosticBag()) { reading = program, pos = template.StartToken };
             parser.given = new Dictionary<string, TypeRef>();
             for (int i = 0; i < template.Parameters.Count; i++) parser.given[template.Parameters[i].Name] = arguments[i];
 
-            Token start = parser.Advance();   // struct
-            parser.Advance();                 // .
-            Token name = parser.Advance();
-            parser.ParseTemplateParameters(name, "struct." + name.Text);
-            var named = new Token(TokenKind.Identifier, name.Span, fullName, null, name.StartsLine);
-            StructDecl decl = parser.ParseStruct(start, named, program);
-            program.Structs.Add(decl);
-            return decl;
+            try
+            {
+                Token start = parser.Advance();   // struct
+                parser.Advance();                 // .
+                Token name = parser.Advance();
+                parser.ParseTemplateParameters(name, "struct." + name.Text);
+                var named = new Token(TokenKind.Identifier, name.Span, fullName, null, name.StartsLine);
+                StructDecl decl = parser.ParseStruct(start, named, program);
+                program.Structs.Add(decl);
+                return decl;
+            }
+            catch (ParseError) { return null; }
         }
 
         /// <summary>

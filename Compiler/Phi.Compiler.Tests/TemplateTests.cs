@@ -182,6 +182,19 @@ namespace Phi.Compiler.Tests
             Assert.Contains("M_Stack_of_int_Push", result.Units.Single().Text);
         }
 
+        [Theory]
+        // one with an error of syntax: it's said once, and a use of it isn't an error of its own (it ended phi)
+        [InlineData("struct.Bag<Item>\n\tItem items[];\n}\n")]
+        [InlineData("struct.Bag<Item>\n{\n\tItem items[;\n}\n")]
+        [InlineData("struct.Bag<Item>\n{\n\tItem items[];\n\t[Add: Item item;]\n\t\titems++ item;\n\t[end\n}\n")]
+        public void AUseOfOneThatCantBeReadIsNoErrorOfItsOwn(string template)
+        {
+            CompileResult alone = Compile(template + "\nphi.T:Program\n{\n\tlog 1;\n}\n");
+            CompileResult used = Compile(template + "\nphi.T:Program\n{\n\tnew Bag<int> b;\n}\n");
+            Assert.False(alone.Success);
+            Assert.Equal(Errors(alone), Errors(used));
+        }
+
         [Fact]
         public void OneThatUsesItselfWithABiggerTypeEachTimeIsStopped()
         {

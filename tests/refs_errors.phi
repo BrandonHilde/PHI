@@ -38,6 +38,7 @@ phi.Test:Kernel
 	free root;
 	free (Top);
 	ptr<Node> where: addr top;
+	ask top.tag;
 
 	[Use: ref Node n;]
 		ptr<Node> its: n;

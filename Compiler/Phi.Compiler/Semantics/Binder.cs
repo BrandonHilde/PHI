@@ -4164,8 +4164,11 @@ namespace Phi.Compiler.Semantics
                     return log;
 
                 case AskStmt ask:
-                    BindExpr(ask.Target, scope);
-                    if (!ask.Target.Type.IsError && (!ask.Target.Type.IsString || ask.Target.Symbol is not VariableSymbol))
+                    // (who.name, who a ref: a name isn't found through one, and this one can't be written another way)
+                    bool throughRef = ask.Target.Name.IndexOf('.') is int dot and > 0 && Lookup(ask.Target.Name, scope) == null
+                                      && Lookup(ask.Target.Name[..dot], scope) is VariableSymbol head && IsRefCell(head.Type);
+                    if (!throughRef) BindExpr(ask.Target, scope);
+                    if (throughRef || !ask.Target.Type.IsError && (!ask.Target.Type.IsString || ask.Target.Symbol is not VariableSymbol))
                         Error(ask.Target.Span, "ask needs a str variable to store the answer in, like: str name:[40]; ask name;");
                     else if (ask.Target.Symbol is VariableSymbol { TextRef: true } caller)
                         Error(ask.Target.Span, $"ask into a str of this method's own, then copy it: str answer: [80]; ask answer; {caller.Name} is answer;");

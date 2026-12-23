@@ -14,7 +14,8 @@
 38:7: error: PHI frees root itself when it goes away; to empty a new field now, write root is empty;
 39:8: error: this call gives a ref Node, which goes in a ref before it's used: ref Node found: (...); and then found where this is
 40:19: error: 'top' is a ref, and addr top would be where the ref is kept, not its object: a method that takes a ptr<Node> is given top itself (its object's address while it's there, 0 once it's gone)
-43:18: error: 'its' is a ptr<Node>, and a ref Node isn't one: a pointer can't tell when its object has gone. Keep it as a ref Node, or give it to a method that takes a ptr<Node>
-44:10: error: 'its' is a ptr<Node>, and a ref Node isn't one: a pointer can't tell when its object has gone. Keep it as a ref Node, or give it to a method that takes a ptr<Node>
-53:19: error: 'mine' is this method's own, and is gone when the method ends: a ref refers to an object (new Other ...) or to a class's variable
-54:19: error: 'lent' is lent to this method for the call, and a ref may outlive that: take a ref parameter instead ([Keep: Node lent;] with ref before the type), and the caller gives it one
+41:6: error: ask needs a str variable to store the answer in, like: str name:[40]; ask name;
+44:18: error: 'its' is a ptr<Node>, and a ref Node isn't one: a pointer can't tell when its object has gone. Keep it as a ref Node, or give it to a method that takes a ptr<Node>
+45:10: error: 'its' is a ptr<Node>, and a ref Node isn't one: a pointer can't tell when its object has gone. Keep it as a ref Node, or give it to a method that takes a ptr<Node>
+54:19: error: 'mine' is this method's own, and is gone when the method ends: a ref refers to an object (new Other ...) or to a class's variable
+55:19: error: 'lent' is lent to this method for the call, and a ref may outlive that: take a ref parameter instead ([Keep: Node lent;] with ref before the type), and the caller gives it one

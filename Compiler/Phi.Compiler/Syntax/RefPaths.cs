@@ -242,7 +242,8 @@ namespace Phi.Compiler.Syntax
                 object? value = p.GetValue(node);
                 if (value is Node child)
                 {
-                    if (replace != null && child is Expr e && replace(e) is Expr now && p.SetMethod != null)
+                    // (ask's target can only be a variable's name, so it's left whole for the binder to say so)
+                    if (replace != null && child is Expr e && p.SetMethod != null && replace(e) is Expr now && p.PropertyType.IsInstanceOfType(now))
                     {
                         p.SetValue(node, now);
                         child = now;
