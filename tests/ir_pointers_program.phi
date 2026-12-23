@@ -37,7 +37,23 @@ phi.IrPointersProgram:Program
 	h.inside.big is 6000000000;
 	log (Borrowed: h) ' ' (Deep: h) ' ' (Methods: h.inside) ' ' h.inside.value ' ' h.inside.mark '\n';
 	log (High: 0xFFFFFFF8 addr shared.mark) '\n';
+	log (Zeros: '\x00\x01\x02' 3) ' ' (Zeros: '\x00\x05\x06' 3) ' ' (Two: 3) '\n';
 	exit 0;
+
+	# bytes written as a text, which may begin with a zero: two that do aren't the same text
+	[Zeros: ptr<u8> p: 0; int n: 0;]
+		int sum: 0;
+		while int i: 0; i < n; i++;
+			sum is sum * 10 + p:i;
+		;;
+	[end: sum]
+
+	[Two: int n: 0;]
+		ptr<u8> p: '\x00\x07\x08';
+		if n is 4
+			p is '\x00\x09\x09';
+		;;
+	[end: (Zeros: p n) + (Zeros: '\x00\x01\x00\x02' 4)]
 
 	# addresses past 2 GB, and -1, which is C's for one that isn't there: every bit of it, as wide as an address is
 	[High: u32 n: 0; ptr<u8> p: 0; : str]

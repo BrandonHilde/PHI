@@ -37,9 +37,9 @@ phi.X86More:Library
 	[S: int offset: 0; : str]
 	[end: ('[' (Words.Text: X86Emit.fn.scratch) ' + ' offset ']')]
 
-	# a text written in the program, as the address of it
-	[Literal: ptr<u8> text: ''; : str]
-	[end: ('[rel ' (Words.Text: (X86.String: (Words.Of: text))) ']')]
+	# a text written in the program, as the address of it (a Word, as its bytes may have zeros among them)
+	[Literal: Word text: Word.NONE; : str]
+	[end: ('[rel ' (Words.Text: (X86.String: text)) ']')]
 
 	# a field of this thread's block into a register, and a register (or 0) into it
 	[ReadBlock: ptr<u8> register_: 'eax'; ptr<u8> field: '';]
@@ -406,7 +406,7 @@ phi.X86More:Library
 		when t.op
 			is TextOp.LITERAL
 				int r: (X86Emit.Target: t.dst);
-				call E: ('lea ' (X86Emit.Sub: r) ', ' (Literal: (Words.Text: t.literal)));
+				call E: ('lea ' (X86Emit.Sub: r) ', ' (Literal: t.literal));
 				call X86Emit.Store: t.dst r;
 			;;
 			is TextOp.OR_EMPTY
@@ -417,7 +417,7 @@ phi.X86More:Library
 				call X86Emit.Get: r t.a 64;
 				call E: ('test ' name ', ' name);
 				call X86Emit.To: 'jnz' some;
-				call E: ('lea ' name ', ' (Literal: ''));
+				call E: ('lea ' name ', ' (Literal: Word.NONE));
 				call X86.Here: some;
 				call X86Emit.Store: t.dst r;
 			;;
@@ -496,7 +496,7 @@ phi.X86More:Library
 		when p.kind
 			is PrintKind.TEXT
 				if p.has_literal
-					call E: ('lea rsi, ' (Literal: (Words.Text: p.literal)));
+					call E: ('lea rsi, ' (Literal: p.literal));
 				;;
 				elif p.label is not Word.NONE
 					call E: ('lea rsi, [rel ' (Words.Text: p.label) ']');
@@ -605,7 +605,7 @@ phi.X86More:Library
 			call E: 'mov rax, [rax]';
 			call E: 'test rax, rax';
 			call X86Emit.To: 'jnz' place;
-			call E: ('lea rax, ' (Literal: ''));
+			call E: ('lea rax, ' (Literal: Word.NONE));
 		;;
 		else
 			call X86.Need: 'phi_strcpy';
@@ -635,7 +635,7 @@ phi.X86More:Library
 			call E: 'mov rsi, [rdi]          ; what\'s there now';
 			call E: 'test rsi, rsi';
 			call X86Emit.To: 'jnz' some;
-			call E: ('lea rsi, ' (Literal: ''));
+			call E: ('lea rsi, ' (Literal: Word.NONE));
 			call X86.Here: some;
 			call E: ('mov eax, dword ' (X86Emit.Place: t.length));
 			call E: 'dec eax';
