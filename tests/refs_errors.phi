@@ -40,6 +40,8 @@ phi.Test:Kernel
 	ptr<Node> where: addr top;
 
 	[Use: ref Node n;]
+		ptr<Node> its: n;
+		its is top;
 	[end: n.tag]
 
 	[Make]

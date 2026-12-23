@@ -1,4 +1,18 @@
-struct.Node
+interface.Tagged
+{
+	[Tag: : int]
+}
+
+struct.Shelf has Tagged
+{
+	int marks[];
+	ref Node nodes[];
+
+	[Tag: : int]
+	[end: 0]
+}
+
+struct.Node has Tagged
 {
 	int tag;
 	ref Node kids[3];
@@ -8,6 +22,8 @@ struct.Node
 		child.parent is me;
 	[end]
 
+	[Tag: : int]
+	[end: tag]
 }
 
 phi.RefEach:Program
@@ -17,6 +33,8 @@ phi.RefEach:Program
 	new Node b: 20;
 	root.kids:0 is a as ref;
 	root.kids:1 is b as ref;
+	a.parent is root as ref;
+	b.parent is root as ref;
 	int sum: 0;
 	while each kid in root.kids
 		if kid exists
@@ -25,5 +43,87 @@ phi.RefEach:Program
 		;;
 	;;
 	log sum ' ' a.tag ' ' b.tag '\n';
+
+	# through a ref, whose own methods are declared after this class (until 1.5: Ref<Node> has no field 'Live')
+	ref Shelf shelf: new Shelf;
+	shelf.marks++ 4;
+	shelf.marks++ 5;
+	ref Node first: a as ref;
+	ref Node second: b as ref;
+	shelf.nodes++ first;
+	shelf.nodes++ second;
+	call Marks: shelf;
+	if shelf.marks has m when m > 4
+		log 'found ' m '\n';
+	;;
+
+	# through what a method declared later gives (until 1.5: unknown method 'Library.Same')
+	while each m in (Library.Same: shelf).marks
+		log m ' ';
+	;;
+	while each m in (Mine: shelf).marks
+		log m ' ';
+	;;
+	log '\n';
+	call Lists: 1;
+	call Lists: 2;
+	call Which: shelf;
+	ref Node top: root as ref;
+	call Which: top;
 	exit 0;
+
+	[Marks: ref Shelf s;]
+		while each m in s.marks
+			log m ' ';
+		;;
+		while each n in s.nodes
+			log n.tag ' ';
+		;;
+		log '\n';
+	[end]
+
+	# a name declared again in another branch is the one in sight (until 1.5: 'list' is declared only
+	# inside blocks that have ended here)
+	[Lists: int which;]
+		if which is 1
+			int list: 1 2 3;
+			while each x in list
+				log x ' ';
+			;;
+		;;
+		else
+			str list: 'a' 'b';
+			while each x in list
+				log x '\n';
+			;;
+		;;
+	[end]
+
+	# and the same with what a when says it holds, up to the refs in its lists
+	[Which: ref Tagged thing;]
+		when thing
+			is Node t
+				log 'node ' t.tag '\n';
+			;;
+			is Shelf t
+				while each n in t.nodes
+					log n.tag ' ' n.parent.tag ' ';
+				;;
+				log 'shelf\n';
+			;;
+		;;
+	[end]
+
+	[Mine: ref Shelf s; : ptr<Shelf>]
+	[end: (Address: s)]
+
+	# (a ref given to a method that takes a pointer is its object's address)
+	[Address: ptr<Shelf> s; : ptr<Shelf>]
+	[end: s]
+}
+
+phi.Library:Library
+{
+	[Same: ref Shelf s; : ptr<Shelf>]
+	[end: (RefEach.Address: s)]
 }

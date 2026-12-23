@@ -135,6 +135,10 @@ namespace Phi.Compiler.Semantics
         readonly Dictionary<MethodDecl, Scope> methodScopes = new();
         readonly Dictionary<UnitKind, BoundUnit> units = new();
         readonly Dictionary<(UnitKind, string), MethodSymbol> methodsByFullName = new();
+        // while the classes are being declared: the methods still to come, by the same names, and
+        // the classes whose own variables are declared (see MethodNamed)
+        readonly Dictionary<(UnitKind, string), (Scope Scope, MethodDecl Method)> methodsToCome = new();
+        readonly HashSet<ClassDecl> bodiesDeclared = new();
         readonly Dictionary<string, RawBlockDecl> rawBlocks = new();
         readonly Dictionary<string, RawBlockDecl> x64Blocks = new();
         readonly Dictionary<string, RawBlockDecl> armBlocks = new();
@@ -458,20 +462,15 @@ namespace Phi.Compiler.Semantics
             }
 
             foreach (var (cls, scope) in classScopes)
-            {
-                file = cls.File;
-                // as in a method: a name declared again in a separate block is a variable of its own
-                DeclareLocals(scope, cls.Body);
-                NewObjectsNeverReached(cls);
                 foreach (MethodDecl m in cls.Methods)
-                {
-                    int said = diagnostics.Count;
-                    file = m.File;
-                    DeclareMethod(scope, m);
-                    file = cls.File;
-                    HoldTemplateMethodErrors(cls, m, said);
-                }
+                    if (!m.Name.Contains('.')) methodsToCome.TryAdd((scope.Unit, $"{cls.Name}.{m.Name}"), (scope, m));
+            foreach (var (cls, scope) in classScopes)
+            {
+                DeclareBody(scope);
+                foreach (MethodDecl m in cls.Methods)
+                    if (m.Symbol == null) DeclareMethodOf(scope, m);   // (or it was needed already)
             }
+            methodsToCome.Clear();
 
             AssignVariableLabels();
 
@@ -1241,10 +1240,55 @@ namespace Phi.Compiler.Semantics
         static StructSymbol? FieldsOf(PhiType t) =>
             t.Fields ?? (t.IsPointer && !t.IsArray && t.Pointee!.IsStruct ? t.Pointee.Struct : null);
 
+        /// <summary>
+        /// A method by its whole name. While the classes are being declared, one that's still to
+        /// come is declared here, when it's asked for: the x of while each x in r.list (r a ref)
+        /// and in (Shelf.Pick: b).marks has the type of what's gone through, which takes the
+        /// ref's Live and Shelf's Pick to work out, whichever class comes first.
+        /// </summary>
+        bool MethodNamed(UnitKind unit, string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out MethodSymbol? method)
+        {
+            if (methodsByFullName.TryGetValue((unit, name), out method)) return true;
+            if (!methodsToCome.TryGetValue((unit, name), out var wanted)) return false;
+            SourceFile was = file;
+            DeclareBody(wanted.Scope);
+            if (wanted.Method.Symbol == null) DeclareMethodOf(wanted.Scope, wanted.Method);
+            file = was;
+            return methodsByFullName.TryGetValue((unit, name), out method);
+        }
+
+        /// <summary>The methods called `name` in any class of a unit.</summary>
+        List<KeyValuePair<(UnitKind, string), MethodSymbol>> MethodsCalled(UnitKind unit, string name)
+        {
+            foreach (var (of, full) in methodsToCome.Keys.Where(k => k.Item1 == unit && k.Item2.EndsWith("." + name)).ToList())
+                MethodNamed(of, full, out _);
+            return methodsByFullName.Where(p => p.Key.Item1 == unit && p.Key.Item2.EndsWith("." + name)).ToList();
+        }
+
+        /// <summary>Declares a class's own variables, once.</summary>
+        void DeclareBody(Scope scope)
+        {
+            if (!bodiesDeclared.Add(scope.Class)) return;
+            file = scope.Class.File;
+            // as in a method: a name declared again in a separate block is a variable of its own
+            DeclareLocals(scope, scope.Class.Body);
+            NewObjectsNeverReached(scope.Class);
+        }
+
+        void DeclareMethodOf(Scope scope, MethodDecl m)
+        {
+            methodsToCome.Remove((scope.Unit, $"{scope.Class.Name}.{m.Name}"));
+            int said = diagnostics.Count;
+            file = m.File;
+            DeclareMethod(scope, m);
+            file = scope.Class.File;
+            HoldTemplateMethodErrors(scope.Class, m, said);
+        }
+
         /// <summary>The method `name` of a struct, if it has one in this unit.</summary>
         MethodSymbol? FindStructMethod(StructSymbol s, string name, Scope scope)
         {
-            if (!methodsByFullName.TryGetValue((scope.Unit, $"{s.Name}.{name}"), out MethodSymbol? m) || m.Decl.Owner.ForStruct?.Symbol != s) return null;
+            if (!MethodNamed(scope.Unit, $"{s.Name}.{name}", out MethodSymbol? m) || m.Decl.Owner.ForStruct?.Symbol != s) return null;
             NoteUse(m, scope);
             return m;
         }
@@ -2854,9 +2898,27 @@ namespace Phi.Compiler.Semantics
             // in sight inside each of them too
             var sharedBy = new Dictionary<VariableSymbol, List<Block>>();
             bool InsideALoopOf(VariableSymbol counter, Block block) => sharedBy.TryGetValue(counter, out var loops) && loops.Any(block.Within);
+            // while each x in list, where list is declared again in another branch: the one in
+            // sight where the loop is (what's gone through is worked out here, for x's type)
+            void ShowInSight(Stmt stmt, Block block)
+            {
+                blockNames.Clear();
+                if (stmt is not VarDecl { EachOf: not null }) return;
+                var inSight = new Dictionary<string, VariableSymbol>();
+                foreach (var (name, list) in declaredIn)
+                    foreach (var (symbol, its) in list)
+                        if (blockScoped.Contains(symbol) && (block.Within(its) || InsideALoopOf(symbol, block))) inSight[name] = symbol;
+                blockNames.Add(inSight);
+            }
+            // (a method can be declared while another is: see MethodNamed)
+            var outerNames = blockNames.ToList();
+            var (outerMethod, outerClass) = (blockMethod, blockClass);
+            blockMethod = scope.Method;
+            blockClass = scope.Method == null ? scope.Class : null;
 
             foreach (var (stmt, block) in CollectBlockDeclarations(body, methodLevel).ToList())
             {
+                ShowInSight(stmt, block);
                 if (stmt is not VarDecl decl || !declaredIn.TryGetValue(decl.Name, out var earlier))
                 {
                     DeclareNames(scope, new[] { stmt }, isParameter: false);
@@ -2903,6 +2965,9 @@ namespace Phi.Compiler.Semantics
                 units[scope.Unit].Variables.Add(symbol);
                 DetermineStorage(symbol, scope);
             }
+            blockNames.Clear();
+            blockNames.AddRange(outerNames);
+            (blockMethod, blockClass) = (outerMethod, outerClass);
 
             // what's in sight at the method's end: the one declared at its own level, for each name
             // that's declared again (one declared once is in the method's scope by name)
@@ -5586,6 +5651,7 @@ namespace Phi.Compiler.Semantics
             NameExpr n => n.Name,
             IndexExpr i => Describe(i.Target),
             MemberExpr { Member: RowCells } row => "a row of " + Describe(row.Target),
+            MemberExpr { OfRef: true } m => Describe(m.Target),   // (r.Live, which nobody wrote: it's r)
             MemberExpr m => Describe(m.Target) + "." + m.Member,
             _ => "value",
         };
@@ -6650,7 +6716,7 @@ namespace Phi.Compiler.Semantics
         string? MethodInSeveralClasses(string name, Scope scope)
         {
             if (name.Contains('.')) return null;
-            var having = methodsByFullName.Where(p => p.Key.Item1 == scope.Unit && p.Key.Item2.EndsWith("." + name))
+            var having = MethodsCalled(scope.Unit, name)
                                           .Select(p => p.Key.Item2[..^(name.Length + 1)]).Distinct().Order(StringComparer.Ordinal).ToList();
             return having.Count > 1
                 ? $"'{name}' is a method of {having.Count} classes ({string.Join(", ", having)}), so it needs its class: write " +
@@ -6666,14 +6732,14 @@ namespace Phi.Compiler.Semantics
                 && PhiLibraryStandsIn(its, host))
                 return StandIn(function, its, scope);
 
-            if (methodsByFullName.TryGetValue((scope.Unit, name), out MethodSymbol? m)) return m;
+            if (MethodNamed(scope.Unit, name, out MethodSymbol? m)) return m;
 
             // a plain name: a method of this class first, then any class in the unit
             if (!name.Contains('.'))
             {
-                if (methodsByFullName.TryGetValue((scope.Unit, $"{scope.Class.Name}.{name}"), out m)) return m;
+                if (MethodNamed(scope.Unit, $"{scope.Class.Name}.{name}", out m)) return m;
 
-                var matches = methodsByFullName.Where(p => p.Key.Item1 == scope.Unit && p.Key.Item2.EndsWith("." + name)).ToList();
+                var matches = MethodsCalled(scope.Unit, name);
                 if (matches.Count == 1) return matches[0].Value;
             }
 
@@ -6682,11 +6748,11 @@ namespace Phi.Compiler.Semantics
                 // a program on another system: its system's own PHI module does it (OS.Sleep -> HostTime.Sleep)
                 // (and on PHI OS, a call that takes or gives an i64: host/files_phios.phi)
                 if (builtin.OnHost != null && scope.Unit == UnitKind.Program && (host != Host.PhiOS || builtin.OnPhiOS)
-                    && methodsByFullName.TryGetValue((scope.Unit, builtin.OnHost), out m)) return m;
+                    && MethodNamed(scope.Unit, builtin.OnHost, out m)) return m;
                 // a program's call in a kernel goes to the kernel's own version (OS.ReadFile -> Fat.ReadFile)
                 if (builtin.InKernel != null && scope.Unit == UnitKind.Kernel)
                 {
-                    if (methodsByFullName.TryGetValue((scope.Unit, builtin.InKernel), out m)) return m;
+                    if (MethodNamed(scope.Unit, builtin.InKernel, out m)) return m;
                     if (Builtins.Find(builtin.InKernel) is BuiltinFunction instead) return instead;
                 }
                 return builtin;
@@ -6736,7 +6802,7 @@ namespace Phi.Compiler.Semantics
                     ? $"{library.PhiLibrary} has no phi.Name:Library class, and {f.Library} is its class's methods on {host.Name()}"
                     : $"{library.PhiLibrary} has {classes.Count} :Library classes ({string.Join(", ", classes.Select(c => c.Name))}), and {f.Library} on {host.Name()} is one library's: one class, in a file of its own");
             string method = $"{classes[0].Name}.{f.Name}";
-            if (!methodsByFullName.TryGetValue((scope.Unit, method), out MethodSymbol? m))
+            if (!MethodNamed(scope.Unit, method, out MethodSymbol? m))
                 return new MissingBlock(null, $"{full} isn't in {on}: it has no {method}, so a program that calls it builds only where the C library is");
 
             // the same values in, the same one out: the program's calls don't change with the system
@@ -7139,12 +7205,14 @@ namespace Phi.Compiler.Semantics
                 case AddrExpr addr:
                     BindAddr(addr, scope);
                     // addr r, written: where the ref is kept, which is never what's meant (a struct
-                    // method's self, SelfArgument, is the one addr of a ref, and doesn't come here)
-                    if (IsRefCell(addr.Operand.Type))
+                    // method's self, SelfArgument, is one addr of a ref, and doesn't come here; a ref
+                    // given where a parameter borrows one is the other, and does when what it's
+                    // in is bound again: while each x in (Pick: r).list)
+                    if (IsRefCell(addr.Operand.Type) && !addr.Borrows)
                     {
                         string what = Describe(addr.Operand);
                         Error(addr.Span, $"'{what}' is a ref, and addr {what} would be where the ref is kept, not its object: "
-                            + $"where a ptr<{RefersTo(addr.Operand.Type)!.Name}> is wanted, give {what} itself (its object's address while it's there, 0 once it's gone)");
+                            + $"a method that takes a ptr<{RefersTo(addr.Operand.Type)!.Name}> is given {what} itself (its object's address while it's there, 0 once it's gone)");
                         addr.Type = PhiType.Error;
                     }
                     break;
@@ -8283,10 +8351,19 @@ namespace Phi.Compiler.Semantics
                     return e;
                 }
                 if (e.Type.IsStruct && RefFits(e.Type.Struct, target.Struct) && e is NameExpr or IndexExpr or MemberExpr)
-                    return new AddrExpr { Operand = e, Span = e.Span, Type = PhiType.PointerTo(e.Type) };
+                    return new AddrExpr { Operand = e, Span = e.Span, Borrows = true, Type = PhiType.PointerTo(e.Type) };
                 if (e.Type.IsPointer && (e.Type.Pointee!.Struct == target.Struct || e.Type.Pointee == PhiType.U8)) return e;
                 if (e is EmptyExpr || ConstantFolder.Evaluate(e) == 0) return e; // no object
                 Error(e.Span, $"{what} needs a {target}, but this is a {e.Type}");
+                return e;
+            }
+
+            // a ref where a pointer goes: the address would be the ref's own (until 1.5 a parameter
+            // got that, with a warning); a method's ptr<Node> takes a ref Node's object (RefArgument)
+            if (target.IsPointer && IsRefCell(e.Type))
+            {
+                string of = RefersTo(e.Type)!.Name;
+                Error(e.Span, $"{what} is a {target}, and a ref {of} isn't one: a pointer can't tell when its object has gone. Keep it as a ref {of}, or give it to a method that takes a ptr<{of}>");
                 return e;
             }
 

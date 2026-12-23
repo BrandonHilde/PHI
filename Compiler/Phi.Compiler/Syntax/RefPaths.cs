@@ -26,14 +26,45 @@ namespace Phi.Compiler.Syntax
         sealed class Program
         {
             public Dictionary<string, StructDecl> Structs = new();
-            public Dictionary<string, Dictionary<string, TypeRef>> ClassVariables = new();
+            public Dictionary<string, Variables> ClassVariables = new();
+        }
+
+        /// <summary>
+        /// Variables, with the type each is declared as. A name can be declared again in another
+        /// block (is WhileStmt w in one branch of a when, is WhenStmt w in the next), so each has
+        /// where it's declared: a name means the last one declared before it.
+        /// </summary>
+        sealed class Variables
+        {
+            readonly Dictionary<string, List<(int At, TypeRef Type)>> all = new();
+
+            public void Add(string name, int at, TypeRef type)
+            {
+                if (!all.TryGetValue(name, out var list)) all[name] = list = new();
+                if (!list.Any(d => d.At == at)) list.Add((at, type));
+            }
+
+            public void Add(Variables more)
+            {
+                foreach (var (name, list) in more.all)
+                    foreach (var (at, type) in list) Add(name, at, type);
+            }
+
+            public TypeRef? Find(string name, int from)
+            {
+                if (!all.TryGetValue(name, out var list)) return null;
+                (int At, TypeRef Type) best = list[0];
+                foreach (var d in list)
+                    if (d.At <= from && (best.At > from || d.At > best.At)) best = d;
+                return best.Type;
+            }
         }
 
         /// <summary>What names mean where an expression is: the method's variables, the struct its method is of, its class.</summary>
         sealed class Place
         {
             public Program Program = null!;
-            public Dictionary<string, TypeRef> Locals = new();
+            public Variables Locals = new();
             public StructDecl? Self;
             public string Class = "";
         }
@@ -47,8 +78,7 @@ namespace Phi.Compiler.Syntax
             // (and what a while each in a class's own code goes through, now each class's variables are known)
             foreach (ClassDecl c in program.Classes)
                 if (c.ForStruct == null && all.ClassVariables.TryGetValue(c.Name, out var known))
-                    foreach (var (name, type) in Declared(c.Body, all, new Place { Program = all, Class = c.Name }))
-                        known.TryAdd(name, type);
+                    known.Add(Declared(c.Body, all, new Place { Program = all, Class = c.Name }));
 
             foreach (ClassDecl c in program.Classes)
             {
@@ -57,21 +87,22 @@ namespace Phi.Compiler.Syntax
                 var seen = new HashSet<object>(ReferenceEqualityComparer.Instance) { c };
                 foreach (StructDecl s in program.Structs) seen.Add(s);
                 foreach (ClassDecl other in program.Classes) seen.Add(other);
+                if (c.ForStruct == null && all.ClassVariables.TryGetValue(c.Name, out var mine)) here.Locals = mine;
                 foreach (Stmt s in c.Body) Cut(s, here, seen);
                 foreach (MethodDecl m in c.Methods)
                 {
                     var inMethod = new Place { Program = all, Self = c.ForStruct, Class = c.Name };
-                    foreach (VarDecl p in m.Parameters) inMethod.Locals.TryAdd(p.Name, p.Type);
-                    foreach (var (name, type) in Declared(m.Body, all, inMethod)) inMethod.Locals.TryAdd(name, type);
+                    foreach (VarDecl p in m.Parameters) inMethod.Locals.Add(p.Name, p.Span.Start, p.Type);
+                    inMethod.Locals.Add(Declared(m.Body, all, inMethod));
                     Cut(m, inMethod, seen);
                 }
             }
         }
 
         /// <summary>Every variable these statements declare, with the type it's declared as (a while each's element: its array's).</summary>
-        static Dictionary<string, TypeRef> Declared(List<Stmt> body, Program all, Place? place)
+        static Variables Declared(List<Stmt> body, Program all, Place? place)
         {
-            var found = new Dictionary<string, TypeRef>();
+            var found = new Variables();
             var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
             foreach (Stmt s in body)
                 Walk(s, seen, node =>
@@ -79,21 +110,26 @@ namespace Phi.Compiler.Syntax
                     switch (node)
                     {
                         case WhileEachStmt each when each.Array is NameExpr list && place != null
-                                                     && TypeOf(list.Name.Split('.'), list.Name.Split('.').Length, PlaceWith(place, found)) is TypeRef element:
-                            found.TryAdd(each.Element.Name, element);
+                                                     && TypeOf(list.Name.Split('.'), list.Name.Split('.').Length, PlaceWith(place, found), list.Span.Start) is TypeRef element:
+                            found.Add(each.Element.Name, each.Element.Span.Start, element);
+                            break;
+                        // (in a when on an interface: is WhenStmt w, which the binder makes a variable of)
+                        case WhenBranch { Values: [NameExpr kind, NameExpr given] } when all.Structs.ContainsKey(kind.Name):
+                            found.Add(given.Name, given.Span.Start, new TypeRef { Name = kind.Name, Span = kind.Span });
                             break;
                         case VarDecl v when v.EachOf == null && v.Type.Name != "var":
-                            found.TryAdd(v.Name, v.Type);
+                            found.Add(v.Name, v.Span.Start, v.Type);
                             break;
                     }
                 }, null);
             return found;
         }
 
-        static Place PlaceWith(Place place, Dictionary<string, TypeRef> more)
+        static Place PlaceWith(Place place, Variables more)
         {
-            var with = new Place { Program = place.Program, Self = place.Self, Class = place.Class, Locals = new(place.Locals) };
-            foreach (var (name, type) in more) with.Locals.TryAdd(name, type);
+            var with = new Place { Program = place.Program, Self = place.Self, Class = place.Class };
+            with.Locals.Add(place.Locals);
+            with.Locals.Add(more);
             return with;
         }
 
@@ -117,7 +153,7 @@ namespace Phi.Compiler.Syntax
         {
             if (!name.Name.Contains('.') || name.Name.Contains('<')) return null;
             string[] parts = name.Name.Split('.');
-            int at = FirstRef(parts, parts.Length - 1, place);
+            int at = FirstRef(parts, parts.Length - 1, place, name.Span.Start);
             return at < 0 ? null : Fields(parts, at, name.Span, name.InParens);
         }
 
@@ -127,16 +163,16 @@ namespace Phi.Compiler.Syntax
             if (!callee.Contains('.') || callee.Contains('<')) return null;
             string[] parts = callee.Split('.');
             // (a ref that's the last part before the method is one the binder sees whole)
-            int at = FirstRef(parts, parts.Length - 2, place);
+            int at = FirstRef(parts, parts.Length - 2, place, span.Start);
             return at < 0 ? null : (MemberExpr)Fields(parts, at, span, inParens: false);
         }
 
         /// <summary>The first of parts[0..before] that's a ref, or -1.</summary>
-        static int FirstRef(string[] parts, int before, Place place)
+        static int FirstRef(string[] parts, int before, Place place, int from)
         {
             for (int count = 1; count <= before; count++)
             {
-                TypeRef? type = TypeOf(parts, count, place);
+                TypeRef? type = TypeOf(parts, count, place, from);
                 if (type == null) return -1;
                 if (Parser.IsRefName(type.Name)) return count - 1;
             }
@@ -144,14 +180,14 @@ namespace Phi.Compiler.Syntax
         }
 
         /// <summary>What the first count parts of a name are declared as, or null when they can't be followed.</summary>
-        static TypeRef? TypeOf(string[] parts, int count, Place place)
+        static TypeRef? TypeOf(string[] parts, int count, Place place, int from)
         {
             int next;
             TypeRef? type;
-            if (place.Locals.TryGetValue(parts[0], out type)) next = 1;
+            if (place.Locals.Find(parts[0], from) is TypeRef local) (type, next) = (local, 1);
             else if (place.Self?.Fields.FirstOrDefault(f => f.Name == parts[0]) is FieldDecl own) (type, next) = (own.Type, 1);
-            else if (place.Program.ClassVariables.TryGetValue(place.Class, out var mine) && mine.TryGetValue(parts[0], out type)) next = 1;
-            else if (parts.Length > 1 && place.Program.ClassVariables.TryGetValue(parts[0], out var theirs) && theirs.TryGetValue(parts[1], out type)) next = 2;
+            else if (place.Program.ClassVariables.TryGetValue(place.Class, out var mine) && mine.Find(parts[0], from) is TypeRef ours) (type, next) = (ours, 1);
+            else if (parts.Length > 1 && place.Program.ClassVariables.TryGetValue(parts[0], out var theirs) && theirs.Find(parts[1], from) is TypeRef other) (type, next) = (other, 2);
             else return null;
             if (count < next) return null;
 

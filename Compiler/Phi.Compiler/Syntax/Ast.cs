@@ -1117,6 +1117,9 @@ namespace Phi.Compiler.Syntax
         /// <summary>When the operand names a method or asm block.</summary>
         public string? CodeLabel { get; set; }
 
+        /// <summary>The binder's own, for a struct where a parameter borrows one: not written, so not judged as if it were.</summary>
+        public bool Borrows { get; init; }
+
         /// <summary>addr foreign Name: where outside code calls the method, the way it calls things.</summary>
         public bool Foreign { get; init; }
 
