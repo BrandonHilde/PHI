@@ -109,8 +109,7 @@ namespace Phi.Compiler.Syntax
                 {
                     switch (node)
                     {
-                        case WhileEachStmt each when each.Array is NameExpr list && place != null
-                                                     && TypeOf(list.Name.Split('.'), list.Name.Split('.').Length, PlaceWith(place, found), list.Span.Start) is TypeRef element:
+                        case WhileEachStmt each when place != null && TypeOf(each.Array, PlaceWith(place, found)) is TypeRef element:
                             found.Add(each.Element.Name, each.Element.Span.Start, element);
                             break;
                         // (in a when on an interface: is WhenStmt w, which the binder makes a variable of)
@@ -194,17 +193,31 @@ namespace Phi.Compiler.Syntax
             else return null;
             if (count < next) return null;
 
-            for (; next < count; next++)
-            {
-                // a field of the struct this is, or of the one it points at or refers to
-                string of = type!.Name is "ptr" && type.Pointee != null ? type.Pointee.Name
-                          : Parser.IsRefName(type.Name) ? type.Name[(Parser.RefStruct.Length + 1)..^1] : type.Name;
-                if (!place.Program.Structs.TryGetValue(of, out StructDecl? s) || s.Fields.FirstOrDefault(f => f.Name == parts[next]) is not FieldDecl field)
-                    return null;
-                type = field.Type;
-            }
+            for (; next < count && type != null; next++) type = FieldOf(type, parts[next], place);
             return type;
         }
+
+        /// <summary>What a field of the struct this is, or of the one it points at or refers to, is declared as.</summary>
+        static TypeRef? FieldOf(TypeRef type, string name, Place place)
+        {
+            string of = type.Name is "ptr" && type.Pointee != null ? type.Pointee.Name
+                      : Parser.IsRefName(type.Name) ? type.Name[(Parser.RefStruct.Length + 1)..^1] : type.Name;
+            return place.Program.Structs.TryGetValue(of, out StructDecl? s) ? s.Fields.FirstOrDefault(f => f.Name == name)?.Type : null;
+        }
+
+        /// <summary>
+        /// What a place is declared as, or null when it can't be followed: a name, a field of an
+        /// element (units:u.items, whose while each's element was left unknown until 2026-12-23,
+        /// so a ref's fields weren't found by its name), or an element, which is declared as its
+        /// array is.
+        /// </summary>
+        static TypeRef? TypeOf(Expr e, Place place) => e switch
+        {
+            NameExpr n => TypeOf(n.Name.Split('.'), n.Name.Split('.').Length, place, n.Span.Start),
+            IndexExpr i => TypeOf(i.Target, place),
+            MemberExpr m => TypeOf(m.Target, place) is TypeRef of ? FieldOf(of, m.Member, place) : null,
+            _ => null,
+        };
 
         /// <summary>parts[0..at] as a name, and each part after as a field of what's before it.</summary>
         static Expr Fields(string[] parts, int at, Span span, bool inParens)

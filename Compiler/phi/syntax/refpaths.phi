@@ -151,15 +151,11 @@ struct.RefPaths
 				;;
 				is WhileEachStmt e
 					if look
-						ref Expr array: e.array;
-						if array is NameExpr list
-							call SplitName: list.name;
-							ref TypeRef element: empty;
-							call TypeOf: parts.len list.head.start element;
-							if element is not empty
-								ref VarDecl one: e.element;
-								call locals.Add: one.name one.head.start element;
-							;;
+						ref TypeRef element: empty;
+						call TypeOfPlace: e.array element;
+						if element is not empty
+							ref VarDecl one: e.element;
+							call locals.Add: one.name one.head.start element;
 						;;
 					;;
 					call Declares: e.body look;
@@ -283,26 +279,53 @@ struct.RefPaths
 			return;
 		;;
 		while next < count
-			# a field of the struct this is, or of the one it points at or refers to
-			Word of: (Referred: type.name);
-			if of is Word.NONE
-				of is type.name;
-				if of is Word.PTR and type.pointee is not empty
-					of is (type.pointee).name;
-				;;
-			;;
-			int s: (structs.Get: of) - 1;
-			type is empty;
-			if s < 0 return;
-			ref StructDecl holder: program.structs:s;
-			while each f in holder.fields
-				if f.name is parts:next
-					type is f.type;
-					break;
-				;;
-			;;
+			call FieldOf: type parts:next;
 			if type is empty return;
 			next++;
+		;;
+	[end]
+
+	# What a place is declared as, or empty when it can't be followed: a name, a field of an element
+	# (units:u.items), or an element, which is declared as its array is.
+	[TypeOfPlace: ref Expr e; ref TypeRef type;]
+		type is empty;
+		when e
+			is NameExpr n
+				call SplitName: n.name;
+				call TypeOf: parts.len n.head.start type;
+			;;
+			is IndexExpr i
+				call TypeOfPlace: i.target type;
+			;;
+			is MemberExpr m
+				call TypeOfPlace: m.target type;
+				if type is not empty
+					call FieldOf: type m.member;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# a field of the struct a type is, or of the one it points at or refers to: what it's declared as, or empty
+	[FieldOf: ref TypeRef type; Word name: Word.NONE;]
+		Word of: (Referred: type.name);
+		if of is Word.NONE
+			of is type.name;
+			if of is Word.PTR and type.pointee is not empty
+				of is (type.pointee).name;
+			;;
+		;;
+		int s: (structs.Get: of) - 1;
+		type is empty;
+		if s < 0 return;
+		ref StructDecl holder: program.structs:s;
+		while each f in holder.fields
+			if f.name is name
+				type is f.type;
+				break;
+			;;
 		;;
 	[end]
 

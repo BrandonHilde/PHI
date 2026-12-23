@@ -75,6 +75,15 @@ phi.RefEach:Program
 		log m ' ';
 	;;
 	log '\n';
+	# through a ref in an array (until 1.5: 'n' is a ref Node, and what's after it is in the object it refers to)
+	ref Shelf shelves[2];
+	shelves:1 is shelf;
+	while int i: 1; i < 2; i++;
+		while each n in shelves:i.nodes
+			log n.tag ' ' n.parent.tag ' ';
+		;;
+	;;
+	log '\n';
 	call Lists: 1;
 	call Lists: 2;
 	call Which: shelf;
