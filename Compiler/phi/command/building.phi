@@ -1,5 +1,8 @@
 # From a .phi file to a finished program (Compiler/Phi.Cli/Builder.cs).
+use asm.asm;
 use assemble.object;
+use command.assembling;
+use command.images;
 use command.linking;
 use command.say;
 use command.tools;
@@ -13,6 +16,7 @@ use source;
 use standard;
 use syntax.tree;
 use words;
+use x86.object;
 use crypto.random;
 use data.buffer;
 use memory.mem;
@@ -188,9 +192,10 @@ phi.Building:Library
 		call source.Read: (Short: file) whole size;
 	[end: true throws false]
 
-	# phi build NAME.phi --library --target macos: NAME.philib in out_, with its version for macOS (the only system this phi
-	# builds one for so far). built.executable is where it is.
-	[Library: ptr<u8> file: ''; ptr<u8> out_: ''; Built built;]
+	# phi build NAME.phi --library: NAME.philib in out_, with a version for each system the library builds for (or, given,
+	# only one's). One that doesn't build for a system (a driver on Linux, say) just has no version for it; if none builds,
+	# those are the errors. built.executable is where it is, and made_ which it was built for; not_ has each it wasn't, and why.
+	[Library: ptr<u8> file: ''; ptr<u8> out_: ''; bln given: false; Host only; Built built; Pieces made_; Pieces not_;]
 		if not (Files.IsFile: file)
 			built.errors++ ('File not found: ' file);
 			return;
@@ -198,18 +203,61 @@ phi.Building:Library
 		str name: (Paths.Stem: file);
 		built.executable is (Paths.Join: out_ (name '.philib'));
 		call Say.MakeFolder: out_;
+		ref CompiledTarget targets[];
+		str first_errors[];
+		while int system: 0; system < LibrarySystems.COUNT; system++;
+			if given and (LibrarySystems.HostOf: system) is not only continue;
+			new Built its;
+			ref CompiledTarget target;
+			bln good: (LibraryFor: file name out_ system target its);
+			while each w in its.warnings
+				if not (Images.Holds: built.warnings w)
+					built.warnings++ w;
+				;;
+			;;
+			str description: LibrarySystems.descriptions:system;
+			if good
+				targets++ target;
+				made_.parts++ description;
+				continue;
+			;;
+			if first_errors.len is 0
+				first_errors++ its.errors;
+			;;
+			str why: '';
+			if its.errors.len > 0
+				why is its.errors:0;
+			;;
+			not_.parts++ (description ': ' why);
+		;;
+		if targets.len is 0
+			built.errors++ first_errors;
+			if built.errors.len is 0
+				built.errors++ 'nothing to build';
+			;;
+			return;
+		;;
+		new Buffer bytes;
+		call Libraries.Write: name targets bytes;
+		if call Files.Write: built.executable bytes throws err
+			call Say.Fail: ('can\'t write ' built.executable ': ' err.text);
+		;;
+	[end]
+
+	# a library's version for one system, into target
+	[LibraryFor: ptr<u8> file: ''; ptr<u8> name: ''; ptr<u8> out_: ''; int system: 0; ref CompiledTarget target; Built built; : bln]
 		ref SourceFile source: new SourceFile;
 		if call Load: source file '' throws err
 			call Say.Fail: ('can\'t read ' file ': ' err.text);
 		;;
 		ref Compiled one: new Compiled;
-		call Prepare: one Host.MACOS;
-		ref CompiledTarget target;
-		bln good: (one.Library: source (LibrarySystems.For: Host.MACOS) name target);
+		call Prepare: one (LibrarySystems.HostOf: system);
+		bln good: (one.Library: source system name target);
 		call built.Take: one.said;
-		if not good return;
+		if not good return false;
+		if not (Hosts.IsArm: (LibrarySystems.HostOf: system)) return (X86Object: one.assembly name out_ target built);
 
-		# its object file, kept whole, for the linker
+		# macOS's: its object file, kept whole, for the linker
 		LibrarySection section;
 		section.align is 16;
 		bln own: Tools.assembler is not Assembler.CLANG and (Linking.Object: one.assembly (name '.s'));
@@ -220,28 +268,16 @@ phi.Building:Library
 		;;
 		elif Tools.assembler is Assembler.PHI
 			built.errors++ (Linking.why);
-			return;
-		;;
-		if not own or Tools.assembler is Assembler.BOTH
-			if not (ClangObject: one.assembly name out_ (LibrarySystems.descriptions:(target.system)) section own built) return;
-		;;
-		target.sections++ section;
-		ref CompiledTarget targets[];
-		targets++ target;
-		new Buffer bytes;
-		call Libraries.Write: name targets bytes;
-		if call Files.Write: built.executable bytes throws err
-			call Say.Fail: ('can\'t write ' built.executable ': ' err.text);
-		;;
-	[end]
-
-	# A library's object file as Apple's clang makes it, into section; or with checks, whether it's the one there already.
-	[ClangObject: Buffer text; ptr<u8> name: ''; ptr<u8> out_: ''; ptr<u8> system: ''; LibrarySection section; bln checks: false; Built built; : bln]
-		str clang: '';
-		if not (Tools.Clang: clang)
-			built.errors++ Tools.why;
 			return false;
 		;;
+		if not own or Tools.assembler is Assembler.BOTH
+			if not (ClangObject: one.assembly name out_ (LibrarySystems.descriptions:system) section own built) return false;
+		;;
+		target.sections++ section;
+	[end: true]
+
+	# a folder of its own for what's only needed while a library is built
+	[LibraryWork: ptr<u8> out_: ''; : str]
 		str work: '';
 		if not (Environment.Temp: work)
 			work is out_;
@@ -253,6 +289,42 @@ phi.Building:Library
 		call own.AddHex: number 16;
 		work is (Paths.Join: work (own.Text));
 		call Say.MakeFolder: work;
+	[end: work]
+
+	# an x86 library's object file, and what's in it into target
+	[X86Object: Buffer text; ptr<u8> name: ''; ptr<u8> out_: ''; ref CompiledTarget target; Built built; : bln]
+		Host host: (LibrarySystems.HostOf: target.system);
+		int format: Asm.ELF32;
+		if (Hosts.Is64: host)
+			format is Asm.ELF64;
+		;;
+		str work: (LibraryWork: out_);
+		str key: LibrarySystems.keys:(target.system);
+		str source: (Paths.Join: work (key '.asm'));
+		if call Files.Write: source text throws err
+			call Say.Fail: ('can\'t write ' source ': ' err.text);
+		;;
+		bln good: (Assembling.File: text source (Paths.Join: work (key '.o')) format '' 0 false);
+		bln gone: (Files.DeleteAll: work);
+		str system: LibrarySystems.descriptions:(target.system);
+		if not good
+			built.errors++ (Assembling.tool ' failed on ' name ' for ' system ' (this is a bug in phi, or in an asm. block):\n' Assembling.why);
+			return false;
+		;;
+		if not (ElfObject.Read: target Assembling.bytes Assembling.size)
+			built.errors++ ('the object file of ' name ' for ' system ': ' ElfObject.why);
+			return false;
+		;;
+	[end: true]
+
+	# A library's object file as Apple's clang makes it, into section; or with checks, whether it's the one there already.
+	[ClangObject: Buffer text; ptr<u8> name: ''; ptr<u8> out_: ''; ptr<u8> system: ''; LibrarySection section; bln checks: false; Built built; : bln]
+		str clang: '';
+		if not (Tools.Clang: clang)
+			built.errors++ Tools.why;
+			return false;
+		;;
+		str work: (LibraryWork: out_);
 		str assembly: (Paths.Join: work 'macos.s');
 		str object: (Paths.Join: work 'macos.o');
 		if call Files.Write: assembly text throws err

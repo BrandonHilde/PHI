@@ -22,6 +22,7 @@ use x86.floats;
 use x86.headers;
 use x86.held;
 use x86.ir;
+use x86.library;
 use x86.methods;
 use x86.objects;
 use x86.places;
@@ -34,8 +35,8 @@ phi.X86Build:Library
 	# built for x86-64-v2 (phi build --x86-64-v2): the program may use what it adds to x86-64
 	bln v2;
 
-	# The assembly of one of the program's units into out_, or false: what's wrong is said.
-	[Unit: ref ProgramNode of; ref BoundUnit its; ref DiagnosticBag said; bln debugs: false; Buffer out_; : bln]
+	# everything as it is before a unit's code; false if there's something 64-bit code can't do
+	[Begin: ref ProgramNode of; ref BoundUnit its; ref DiagnosticBag said; bln debugs: false; : bln]
 		call X86.Start: of its said debugs;
 		if X86.bits64
 			call Check64.Program: its said;
@@ -53,10 +54,32 @@ phi.X86Build:Library
 		call X86Headers.Start;
 		call X86Ir.Start;
 		call Lengths.Start: its;
-		if its.compiled_libraries.len > 0
-			call said.Error: of.file 0 0 'compiled libraries in x86 programs aren\'t done yet';
-			return false;
+	[end: true]
+
+	# a class's own statements
+	[ClassCode: ref ClassDecl c;]
+		X86.file is c.file;
+		call X86.Comment: ('---- class ' (X86.T: c.name) ' (' (X86.FilePath: X86.file) ')');
+		X86Statements.owner is c;
+		while each one in c.body.list
+			ref Stmt s: one;
+			call X86Statements.OfClass: s;
 		;;
+	[end]
+
+	# the methods other code calls
+	[ForeignEntries]
+		while each one in X86.unit.foreign_entries
+			if one.is_outside continue;
+			ref MethodSymbol m: one;
+			if (Within: m X86.unit.foreign_system) call X86Calls.ForeignEntry: m false;
+			if (Within: m X86.unit.foreign_c) call X86Calls.ForeignEntry: m true;
+		;;
+	[end]
+
+	# The assembly of one of the program's units into out_, or false: what's wrong is said.
+	[Unit: ref ProgramNode of; ref BoundUnit its; ref DiagnosticBag said; bln debugs: false; Buffer out_; : bln]
+		if not (Begin: of its said debugs) return false;
 
 		# every 32-bit kernel gets an interrupt table, so exceptions show the panic screen
 		if its.kind is UnitKind.KERNEL call X86.Need: 'phi_interrupts_init';
@@ -65,6 +88,7 @@ phi.X86Build:Library
 		# the CPU stopping a program is an error like any other, which ends it with the error's message (and its line) whether or
 		# not the program catches any
 		if its.kind is UnitKind.PROGRAM call X86.Need: 'phi_throw';
+		call X86Library.Needs: its;
 
 		# the FPU (floating point numbers) starts clean, working in f64s: with its own more exact numbers, a result would be
 		# rounded twice, and not always be the nearest f64 to the answer
@@ -72,14 +96,25 @@ phi.X86Build:Library
 		if v2 and X86.bits64 call CpuCheck;
 
 		# the program's own code first: it decides which library routines are needed
+		ref CompiledTarget started[];
 		while each c in its.classes
-			X86.file is c.file;
-			call X86.Comment: ('---- class ' (X86.T: c.name) ' (' (X86.FilePath: X86.file) ')');
-			X86Statements.owner is c;
-			while each one in c.body.list
-				ref Stmt s: one;
-				call X86Statements.OfClass: s;
+			ref ClassDecl class_: c;
+			if not c.file.is_compiled
+				call ClassCode: class_;
+				continue;
 			;;
+			# a compiled library's classes run together, in the order they're in in it
+			bln had: false;
+			while each one in started
+				if one is c.file.compiled
+					had is true;
+				;;
+			;;
+			if had continue;
+			started++ c.file.compiled;
+			X86.file is c.file;
+			call X86.Comment: ('---- the classes of the library ' (X86.T: c.file.compiled.name));
+			call X86.E: ('call ' (c.file.compiled.StartLabel));
 		;;
 		X86Statements.owner is empty;
 		call Halt;
@@ -90,19 +125,17 @@ phi.X86Build:Library
 			call X86Methods.Method: m;
 		;;
 		call VecStatements;
-		while each one in its.foreign_entries
-			if one.is_outside continue;
-			ref MethodSymbol m: one;
-			if (Within: m its.foreign_system) call X86Calls.ForeignEntry: m false;
-			if (Within: m its.foreign_c) call X86Calls.ForeignEntry: m true;
-		;;
+		call ForeignEntries;
+		# the compiled libraries' code goes here, once it's known what of it the rest reaches
+		int libraries_at: X86.code.bytes.len;
 		# what follows isn't PHI code: an exception in it has no line
 		str last: '';
-		if X86.marks.len > 0
+		if X86.marks.len > 0 or (X86Library.HasLines: its)
 			last is 'phi_line_end';
 			call X86.Label: last;
 		;;
 		while each b in its.raw_blocks
+			if b.file.is_compiled continue;             # (it's in the library's code)
 			ref RawBlockDecl raw: b;
 			call RawBlock: raw;
 		;;
@@ -114,10 +147,13 @@ phi.X86Build:Library
 
 		new RuntimeFiles used;
 		call Library_: used;
+		call X86Library.FileNames: its;
+		# (written now, as the libraries' code is only what these reach too)
 		call X86Data.Variables;
 		if X86Objects.used call X86Data.Line: 'phi_object_line: dd 0';
 		call X86Objects.Tables: X86Data.out_;
 		call X86Data.Written;
+		call X86Library.Code: its used libraries_at;
 		call X86Data.Lines: last;
 		call Hooks: used;
 
@@ -391,6 +427,7 @@ phi.X86Build:Library
 		;;
 		call out_.Add: '; ---- data\n';
 		call out_.AddAll: X86Data.out_.bytes;
+		call X86Library.Variables: X86.unit out_;
 		if (Hosts.IsWindows: X86.host) call out_.Add: 'align 4096, db 0             ; the file is whole pages (its file alignment)\n';
 		if X86.host is not Host.PHI_OS call out_.Add: 'phi_image_end:\n';
 		if kind is not UnitKind.BOOT return;

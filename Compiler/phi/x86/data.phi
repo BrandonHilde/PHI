@@ -378,6 +378,10 @@ phi.X86Data:Library
 		;;
 		call X86.Line: (size count);
 		while int k: 0; k < X86.marks.len; k++;
+			if X86.marks:k.at_ is not Word.NONE
+				call X86.Line: (size (Words.Text: X86.marks:k.at_) ', ' X86.marks:k.line ', phi_string_' X86.marks:k.text);
+				continue;
+			;;
 			call X86.Line: (size 'phi_line_' k ', ' X86.marks:k.line ', phi_string_' X86.marks:k.text);
 		;;
 		if last:0 is not 0 call X86.Line: (size last ', 0, 0');

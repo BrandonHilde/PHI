@@ -1,0 +1,385 @@
+# Reads the ELF object file (32 or 64-bit) an x86 library's assembly is made into, for its .philib
+# (Compiler/Phi.Compiler/Libraries/CompiledLibrary.cs, ElfObject).
+use words;
+use library;
+use memory.mem;
+use user.strings;
+
+struct.ElfSection
+{
+	Word name;
+	int type;
+	int offset;
+	int size;
+	int link;
+	int info;
+	int align;
+}
+
+struct.ElfSymbol
+{
+	Word name;
+	i64 value;
+	int section;
+}
+
+phi.ElfObject:Library
+{
+	const int PROGBITS: 1;
+	const int SYMTAB: 2;
+	const int RELA: 4;
+	const int REL: 9;
+
+	str why: '';                    # what's wrong, when it isn't read
+	ptr<u8> d;
+	bln wide;                       # elf64
+	int part_of[];                  # which of the library's sections each of the file's is, or -1
+	ElfSection sections[];
+	ElfSymbol symbols[];
+
+	[N16: int i: 0; : int]
+	[end: d:i | d:(i + 1) << 8]
+
+	[N32: int i: 0; : int]
+	[end: d:i | d:(i + 1) << 8 | d:(i + 2) << 16 | d:(i + 3) << 24]
+
+	[N64: int i: 0; : i64]
+		u64 low: (N32: i) as u32;
+	[end: (low | ((N32: i + 4) as u32 as u64) << 32) as i64]
+
+	# a number that's as wide as the file's addresses
+	[Wide: int i: 0; : int]
+		if wide return (N64: i) as int;
+	[end: (N32: i)]
+
+	[Name: int i: 0; : Word]
+	[end: (Words.Of: (d + i))]
+
+	# The machine code, the addresses it needs, and where its labels and lines are, into target, whose labels and lines have
+	# their names already (X86Library.Lists).
+	[Read: ref CompiledTarget target; ptr<u8> bytes: 0; int size: 0; : bln]
+		why is '';
+		d is bytes;
+		if size < 0x40 or (N32: 0) is not 0x464C457F
+			why is 'it isn\'t an object file';
+			return false;
+		;;
+		wide is d:4 is 2;
+		call Sections;
+
+		# .text and .data first, then each method's (.t0, .t1 ...)
+		part_of.len is 0;
+		while part_of.len < sections.len
+			part_of++ (-1);
+		;;
+		target.sections.len is 0;
+		str two: '.text' '.data';
+		while each name in two
+			while int i: 0; i < sections.len; i++;
+				if not (Strings.Same: (Words.Text: sections:i.name) name) continue;
+				call Part: target i;
+				break;
+			;;
+		;;
+		while int i: 0; i < sections.len; i++;
+			if sections:i.type is PROGBITS and part_of:i < 0 and (Strings.Starts: (Words.Text: sections:i.name) '.t') call Part: target i;
+		;;
+		call Symbols;
+		if not (Addresses: target) return false;
+
+		new ByWord by_name;
+		while int i: 0; i < symbols.len; i++;
+			if symbols:i.name is Word.NONE or (by_name.Get: symbols:i.name) is not 0 continue;
+			call by_name.Set: symbols:i.name (i + 1);
+		;;
+		call Labels: target by_name;
+		call Lines: target by_name;
+	[end: true]
+
+	[Sections]
+		int from: (N32: 0x20);
+		int each_: (N16: 0x2E);
+		int count: (N16: 0x30);
+		int names: (N16: 0x32);
+		if wide
+			from is (N64: 0x28) as int;
+			each_ is (N16: 0x3A);
+			count is (N16: 0x3C);
+			names is (N16: 0x3E);
+		;;
+		sections.len is 0;
+		int name_places[];
+		while int i: 0; i < count; i++;
+			int o: from + i * each_;
+			ElfSection one;
+			one.name is Word.NONE;
+			one.type is (N32: o + 4);
+			if wide
+				one.offset is (N64: o + 24) as int;
+				one.size is (N64: o + 32) as int;
+				one.link is (N32: o + 40);
+				one.info is (N32: o + 44);
+				one.align is (N64: o + 48) as int;
+			;;
+			else
+				one.offset is (N32: o + 16);
+				one.size is (N32: o + 20);
+				one.link is (N32: o + 24);
+				one.info is (N32: o + 28);
+				one.align is (N32: o + 32);
+			;;
+			sections++ one;
+			name_places++ (N32: o);
+		;;
+		while int i: 0; i < count; i++;
+			sections:i.name is (Name: sections:names.offset + name_places:i);
+		;;
+	[end]
+
+	[Part: ref CompiledTarget target; int i: 0;]
+		part_of:i is target.sections.len;
+		LibrarySection one;
+		one.align is sections:i.align;
+		if one.align < 1
+			one.align is 1;
+		;;
+		one.size is 0;
+		one.bytes is 0;
+		if sections:i.type is PROGBITS
+			one.size is sections:i.size;
+			one.bytes is new u8[one.size + 1];
+			if one.size > 0 call Mem.Copy: one.bytes (d + sections:i.offset) one.size as u32;
+		;;
+		target.sections++ one;
+	[end]
+
+	[PartOf: int section: 0; : int]
+		if section < 0 or section >= part_of.len return -1;         # (0xFFF1: a number, not a place)
+	[end: part_of:section]
+
+	[Symbols]
+		symbols.len is 0;
+		while each table in sections
+			if table.type is not SYMTAB continue;
+			int names: sections:(table.link).offset;
+			int entry: 16;
+			if wide
+				entry is 24;
+			;;
+			while int i: 0; i < table.size / entry; i++;
+				int o: table.offset + i * entry;
+				ElfSymbol one;
+				one.name is (Name: names + (N32: o));
+				if wide
+					one.value is (N64: o + 8);
+					one.section is (N16: o + 6);
+				;;
+				else
+					one.value is (N32: o + 4) as u32;
+					one.section is (N16: o + 14);
+				;;
+				symbols++ one;
+			;;
+			return;
+		;;
+	[end]
+
+	# how many bytes a kind of address takes, negative when it's relative; 0 for one that isn't known
+	[Width: int type: 0; : int]
+		if wide
+			when type
+				is 1
+					return 8;               # R_X86_64_64
+				;;
+				is 2 4
+					return -4;              # PC32, PLT32
+				;;
+				is 10 11
+					return 4;               # 32, 32S
+				;;
+				is 12
+					return 2;
+				;;
+				is 13
+					return -2;
+				;;
+				is 14
+					return 1;
+				;;
+				is 15
+					return -1;
+				;;
+				else
+				;;
+			;;
+			return 0;
+		;;
+		when type
+			is 1
+				return 4;                       # R_386_32
+			;;
+			is 2
+				return -4;                      # R_386_PC32
+			;;
+			is 20
+				return 2;
+			;;
+			is 21
+				return -2;
+			;;
+			is 22
+				return 1;
+			;;
+			is 23
+				return -1;
+			;;
+			else
+			;;
+		;;
+	[end: 0]
+
+	# the addresses each section needs, by section and place
+	[Addresses: ref CompiledTarget target; : bln]
+		target.addresses.len is 0;
+		while int part: 0; part < target.sections.len; part++;
+			int first: target.addresses.len;
+			while each s in sections
+				if (s.type is not RELA and s.type is not REL) or (PartOf: s.info) is not part continue;
+				if not (Section: target s part) return false;
+			;;
+			# (they're in order already, but for an assembler that says otherwise)
+			while int k: first + 1; k < target.addresses.len; k++;
+				LibraryAddress one: target.addresses:k;
+				int j: k - 1;
+				while j >= first
+					if target.addresses:j.offset <= one.offset break;
+					target.addresses:(j + 1) is target.addresses:j;
+					j--;
+				;;
+				target.addresses:(j + 1) is one;
+			;;
+		;;
+	[end: true]
+
+	[Section: ref CompiledTarget target; ElfSection s; int part: 0; : bln]
+		bln adds: s.type is RELA;
+		int entry: 8;
+		if wide
+			entry is 16;
+		;;
+		if adds
+			entry is entry + entry / 2;
+		;;
+		ptr<u8> bytes: target.sections:part.bytes;
+		while int i: 0; i < s.size / entry; i++;
+			int o: s.offset + i * entry;
+			LibraryAddress one;
+			one.section is part;
+			one.offset is (N32: o);
+			int symbol: (N32: o + 4) as u32 >> 8;
+			int type: d:(o + 4);
+			i64 add: 0;
+			if wide
+				symbol is (N32: o + 12);
+				type is (N32: o + 8);
+				if adds
+					add is (N64: o + 16);
+				;;
+			;;
+			elif adds
+				add is (N32: o + 8);
+			;;
+			int width: (Width: type);
+			if width is 0
+				why is ('it has a kind of address phi doesn\'t know (relocation ' type '), which is a bug in phi');
+				return false;
+			;;
+			one.relative is width < 0;
+			if width < 0
+				width is -width;
+			;;
+			one.width is width;
+			if not adds
+				ptr<u8> at_: bytes + one.offset;
+				if width is 4
+					add is at_:0 | at_:1 << 8 | at_:2 << 16 | at_:3 << 24;
+				;;
+				elif width is 2
+					add is (at_:0 | at_:1 << 8) as i16;
+				;;
+				else
+					add is at_:0 as i8;
+				;;
+			;;
+			int to: (PartOf: symbols:symbol.section);
+			one.symbol is Word.NONE;
+			one.target is 0;
+			one.add is add;
+			if to >= 0
+				one.target is to;
+				one.add is add + symbols:symbol.value;
+			;;
+			else
+				one.symbol is symbols:symbol.name;
+			;;
+			target.addresses++ one;
+		;;
+	[end: true]
+
+	# where each label it gives is: one that isn't in the file isn't given
+	[Labels: ref CompiledTarget target; ByWord by_name;]
+		int kept: 0;
+		while int i: 0; i < target.labels.len; i++;
+			int place: (by_name.Get: target.labels:i.name);
+			if place is 0 continue;
+			int part: (PartOf: symbols:(place - 1).section);
+			if part < 0 continue;
+			target.labels:kept.name is target.labels:i.name;
+			target.labels:kept.section is part;
+			target.labels:kept.offset is symbols:(place - 1).value as int;
+			kept++;
+		;;
+		target.labels.len is kept;
+	[end]
+
+	# and each line's code, by section and place (lines at the same one in the order they were written)
+	[Lines: ref CompiledTarget target; ByWord by_name;]
+		LibraryLine all[];
+		int counts[];
+		while counts.len <= target.sections.len
+			counts++ 0;
+		;;
+		while each line in target.lines
+			int place: (by_name.Get: (Words.Of: ('phi_line_' line.offset)));
+			if place is 0 continue;
+			int part: (PartOf: symbols:(place - 1).section);
+			if part < 0 continue;
+			LibraryLine one: line;
+			one.section is part;
+			one.offset is symbols:(place - 1).value as int;
+			all++ one;
+			counts:(part + 1) is counts:(part + 1) + 1;
+		;;
+		while int k: 1; k < counts.len; k++;
+			counts:k is counts:k + counts:(k - 1);
+		;;
+		target.lines.len is 0;
+		while each line in all
+			target.lines++ line;
+		;;
+		while each line in all
+			target.lines:(counts:(line.section)) is line;
+			counts:(line.section) is counts:(line.section) + 1;
+		;;
+		while int k: 1; k < target.lines.len; k++;
+			LibraryLine one: target.lines:k;
+			int j: k - 1;
+			while j >= 0
+				if target.lines:j.section is not one.section or target.lines:j.offset <= one.offset break;
+				target.lines:(j + 1) is target.lines:j;
+				j--;
+			;;
+			target.lines:(j + 1) is one;
+		;;
+	[end]
+}

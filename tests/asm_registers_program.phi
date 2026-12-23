@@ -1,9 +1,12 @@
 # A method the optimiser builds that calls an assembly block gives its caller r12 to r15 back as
 # they were, though the block may change them (this one does; PHI-Code-Library's crypto's
 # BigMontMul found it). A 32-bit program's block changes esi and edi, which its methods keep.
+# So does one with no variables or values at all, whose only line is that block, a log (in 32-bit
+# code the library's routine takes its text in esi) or a call that throws past the block.
 phi.AsmRegistersProgram:Program
 {
 	call Outer;
+	call NoneOfItsOwn;
 	exit 0;
 
 	[Outer:]
@@ -13,6 +16,40 @@ phi.AsmRegistersProgram:Program
 		int d: 14;
 		int got: (Calls: 5);
 		log a ' ' b ' ' c ' ' d ' ' got '\n';
+	[end]
+
+	[NoneOfItsOwn:]
+		int a: 21;
+		int b: 22;
+		int c: 23;
+		int d: 24;
+		while int i: 0; i < 3; i++;
+			call Bare;
+			call Says;
+			call Catches;
+			a++ i;
+			d++ a;
+		;;
+		log a ' ' b ' ' c ' ' d '\n';
+	[end]
+
+	[Bare:]
+		call asm.Scramble;
+	[end]
+
+	[Says:]
+		log 'says ';
+	[end]
+
+	[Catches:]
+		if call Fails throws err
+			log 'caught ';
+		;;
+	[end]
+
+	[Fails:]
+		call asm.Scramble;
+		throw 'it failed';
 	[end]
 
 	[Calls: int n: 0;]

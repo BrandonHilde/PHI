@@ -392,7 +392,11 @@ namespace Phi.Compiler.Libraries
             foreach (var (label, line, file) in lines)
                 if (byName.TryGetValue(label, out Symbol? y) && PartOf(y.Index) is var part and >= 0)
                     target.Lines.Add(new LibraryLine(part, (int)y.Value, line, file));
-            target.Lines.Sort((a, b) => a.Section != b.Section ? a.Section.CompareTo(b.Section) : a.Offset.CompareTo(b.Offset));
+            // (lines at the same place stay in the order they were written: List.Sort may not keep it, and
+            // the last of them is the one an error there says)
+            List<LibraryLine> inOrder = target.Lines.OrderBy(l => l.Section).ThenBy(l => l.Offset).ToList();
+            target.Lines.Clear();
+            target.Lines.AddRange(inOrder);
         }
     }
 }

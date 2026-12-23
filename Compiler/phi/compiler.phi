@@ -13,6 +13,7 @@ use semantics.state;
 use semantics.symbols;
 use a64.build;
 use x86.build;
+use x86.library;
 use x86.check64;
 use data.buffer;
 use user.paths;
@@ -163,9 +164,13 @@ struct.Compiled
 		target is its;
 		its.system is system;
 		its.name is (Libraries.LabelName: name);
-		if not (Hosts.IsArm: loader.host) return false;
-		ref BoundUnit unit: Binder.units:(UnitKind.PROGRAM as int);
-		if not (ArmBuild.Library: program unit bag name its assembly) return false;
+		ref BoundUnit unit: Binder.units:(Binder.main_unit as int);
+		if (Hosts.IsArm: loader.host)
+			if not (ArmBuild.Library: program unit bag name its assembly) return false;
+		;;
+		elif not (X86Library.Build: program unit bag name its assembly)
+			return false;
+		;;
 
 		new InterfaceWriter writer;
 		call writer.Write: program loader its;

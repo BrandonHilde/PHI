@@ -335,19 +335,33 @@ phi.ArmBuild:Library
 		new WordRow needed;
 		call Sorted: needed;
 		target.runtime_symbols is needed.list;
-		while each b in unit.raw_blocks
+		while each s in Objects.type_tables
+			target.type_tables++ s.name;
+		;;
+		call Outside: unit target;
+		target.uses_objects is ((A64.is_needed.Get: (Words.Of: 'phi_object_line')) is not 0);
+		while int k: 0; k < A64.marks.len; k++;
+			LibraryLine line;
+			line.section is 0;
+			line.offset is k;
+			line.line is A64.marks:k.line;
+			line.file is A64.texts:(A64.marks:k.text);
+			target.lines++ line;
+		;;
+	[end]
+
+	# what it uses of the program's (x86's say the same)
+	[Outside: ref BoundUnit its; ref CompiledTarget target;]
+		while each b in its.raw_blocks
 			if (Binder.IsOutside: b.file)
 				target.raw_blocks++ (Words.Of: ((Words.Text: b.language) '.' (Words.Text: b.name)));
 			;;
 		;;
-		while each f in unit.outside_functions
+		while each f in its.outside_functions
 			target.outside_functions++ (Words.Of: ((Words.Text: f.library) '.' (Words.Text: f.name)));
 		;;
-		while each s in Objects.type_tables
-			target.type_tables++ s.name;
-		;;
 		new ByWord seen;
-		while each m in unit.methods
+		while each m in its.methods
 			if not m.is_outside or m.decl.own_file is empty continue;
 			ptr<u8> name: (Words.Text: m.decl.name);
 			int size: (Words.Size: m.decl.name);
@@ -358,15 +372,6 @@ phi.ArmBuild:Library
 			if (seen.Get: made_) is not 0 continue;
 			call seen.Set: made_ 1;
 			target.made_methods++ made_;
-		;;
-		target.uses_objects is ((A64.is_needed.Get: (Words.Of: 'phi_object_line')) is not 0);
-		while int k: 0; k < A64.marks.len; k++;
-			LibraryLine line;
-			line.section is 0;
-			line.offset is k;
-			line.line is A64.marks:k.line;
-			line.file is A64.texts:(A64.marks:k.text);
-			target.lines++ line;
 		;;
 	[end]
 

@@ -714,7 +714,7 @@ struct.Tests
 			;;
 			if k is libraries.len
 				new Command phi_;
-				phi_.arguments++ 'build' source '--library' '--target' (Hosts.FlagName: Host.MACOS) '-o' to;
+				phi_.arguments++ 'build' source '--library' '-o' to;
 				call Testing.Ask: phi_;
 				str problem: '';
 				if call phi_.Run throws err

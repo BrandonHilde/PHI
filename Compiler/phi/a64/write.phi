@@ -26,6 +26,7 @@ struct.MarkedLine
 {
 	int line;
 	int text;
+	Word at_;                       # (x86) where its code is, when that isn't at a label of its own: in a compiled library's
 }
 
 # a barrier after a read of a class's variable, which goes if nothing writes the variable (ArmOrder)

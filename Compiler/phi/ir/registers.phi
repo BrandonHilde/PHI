@@ -251,11 +251,6 @@ phi.Registers:Library
 			hint_a++ VReg.NONE;
 			hint_b++ VReg.NONE;
 		;;
-		if count is 0
-			slot_count is fn.homes;
-			return;
-		;;
-
 		# how deep in loops each block is: a jump back to a block laid out before (or at) it is a loop, and the blocks from
 		# there to here are in it (blocks are laid out in the order of the source, so a loop's are together)
 		while each b in fn.blocks

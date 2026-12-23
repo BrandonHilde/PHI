@@ -18,12 +18,35 @@ struct.InterfaceFile
 	Word text;
 }
 
-# Part of a library's code or data. For macOS there's one: the object file Apple's clang made, whole.
+# Part of a library's code or data. For macOS there's one: its object file, whole. For x86 the first is the code that's
+# always there (its classes' code), the second its variables, and then each method has one, so a program only gets those it
+# reaches.
 struct.LibrarySection
 {
 	ptr<u8> bytes;
 	int size;
 	int align;
+}
+
+# (x86) A place in a library's code or data that needs an address the library doesn't know: the final build writes it as
+# dd label + add, or dd label + add - $ when it's relative.
+struct.LibraryAddress
+{
+	int section;
+	int offset;
+	int width;
+	bln relative;
+	Word symbol;                    # a label outside the library, or none:
+	int target;                     # it's in this section of its own
+	i64 add;
+}
+
+# (x86) a label the library gives other code: a method's or a class variable's
+struct.LibraryLabel
+{
+	Word name;
+	int section;
+	int offset;
 }
 
 # where a source line's code starts, for an error's line
@@ -52,6 +75,8 @@ struct.CompiledTarget
 	Word made_methods[];            # those made from ones that take types that it left to the program: the class or struct, the method's name and the types, with tabs between
 	bln uses_objects;
 	LibrarySection sections[];
+	LibraryAddress addresses[];
+	LibraryLabel labels[];
 	LibraryLine lines[];
 	Word mark;                      # Marks.OfLibrary, once it's been worked out
 
@@ -60,6 +85,10 @@ struct.CompiledTarget
 
 	[StartLabel: : str]
 	[end: ('phi_lib_' (Words.Text: name) '_start')]
+
+	# a section's label
+	[SectionLabel: int section: 0; : str]
+	[end: ('phi_lib_' (Words.Text: name) '_s' section)]
 
 	[HasModule: ptr<u8> wanted: ''; : bln]
 		while each m in modules
@@ -73,6 +102,8 @@ phi.LibrarySystems:Library
 {
 	const int COUNT: 7;
 	const int KERNEL: 1;
+	const int ALWAYS: 0;            # an x86 library's sections: the code that's always there,
+	const int VARIABLES: 1;         # and its variables
 	str keys: 'program' 'kernel' 'linux' 'linux64' 'windows' 'windows64' 'macos';
 	str descriptions: 'PHI OS programs' 'PHI OS kernels' '32-bit Linux' '64-bit Linux' '32-bit Windows' '64-bit Windows' 'macOS (Apple Silicon)';
 
@@ -289,17 +320,27 @@ phi.Libraries:Library
 			call from.Skip: section.size;
 			one.sections++ section;
 		;;
-		# (x86's: addresses its code needs, and the labels it gives. An object file of Apple's has its own)
+		# (x86's: a Mac's object file has its own)
 		count is (from.Number);
 		while int i: 0; i < count and not from.over; i++;
-			call from.Skip: 13;
-			Word symbol: (from.Text);
-			call from.Skip: 12;
+			LibraryAddress address;
+			address.section is (from.Number);
+			address.offset is (from.Number);
+			address.width is (from.Number);
+			address.relative is (from.Byte) is not 0;
+			address.symbol is (from.Text);
+			address.target is (from.Number);
+			u64 low: (from.Number) as u32;
+			address.add is (low | ((from.Number) as u32 as u64) << 32) as i64;
+			one.addresses++ address;
 		;;
 		count is (from.Number);
 		while int i: 0; i < count and not from.over; i++;
-			Word symbol: (from.Text);
-			call from.Skip: 8;
+			LibraryLabel label;
+			label.name is (from.Text);
+			label.section is (from.Number);
+			label.offset is (from.Number);
+			one.labels++ label;
 		;;
 		count is (from.Number);
 		while int i: 0; i < count and not from.over; i++;
@@ -369,9 +410,28 @@ phi.Libraries:Library
 				call PutNumber: out_ s.size;
 				call out_.AddBytes: s.bytes s.size;
 			;;
-			# (no addresses to fill in and no labels: the object file has them)
-			call PutNumber: out_ 0;
-			call PutNumber: out_ 0;
+			# (for macOS neither of these: the object file has them)
+			call PutNumber: out_ t.addresses.len;
+			while each a in t.addresses
+				call PutNumber: out_ a.section;
+				call PutNumber: out_ a.offset;
+				call PutNumber: out_ a.width;
+				u8 relative: 0;
+				if a.relative
+					relative is 1;
+				;;
+				call out_.AddByte: relative;
+				call PutText: out_ a.symbol;
+				call PutNumber: out_ a.target;
+				call PutNumber: out_ a.add as int;
+				call PutNumber: out_ (a.add >> 32) as int;
+			;;
+			call PutNumber: out_ t.labels.len;
+			while each l in t.labels
+				call PutText: out_ l.name;
+				call PutNumber: out_ l.section;
+				call PutNumber: out_ l.offset;
+			;;
 			call PutNumber: out_ t.lines.len;
 			while each l in t.lines
 				call PutNumber: out_ l.section;
