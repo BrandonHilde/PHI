@@ -16,7 +16,7 @@ namespace Phi.Compiler.Tests
         public void AnotherNameIsAnErrorThatListsThem()
         {
             var e = Assert.Throws<ArgumentException>(() => Toolchain.ParseAssembler("gas", "PHI_ASSEMBLER"));
-            Assert.StartsWith("PHI_ASSEMBLER takes the assembler: nasm, phi", e.Message);
+            Assert.StartsWith("PHI_ASSEMBLER takes the assembler: nasm (for x86) or clang (for ARM), phi", e.Message);
         }
 
         [Fact]

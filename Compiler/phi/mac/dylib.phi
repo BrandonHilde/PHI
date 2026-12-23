@@ -1,0 +1,101 @@
+# A macOS library in a file (a .dylib), as the linker needs it: the name programs find it by, its versions, and the names it
+# gives. A file for several kinds of computer (a universal one) has one of these for each.
+use data.buffer;
+use user.files;
+use user.strings;
+
+struct.MacDylib
+{
+	new str path;                   # what programs load it by: @rpath/libSDL3.0.dylib
+	u32 version;
+	u32 oldest;
+	bln passes_on;                  # it gives another library's names as its own as well
+	ptr<u8> bytes;                  # the file
+	int from;                       # where its names are,
+	int count;                      # how many,
+	int text;                       # their text,
+	int text_size;
+	int size;
+
+	[Word: int at_; : u32]
+		if at_ < 0 or at_ > size - 4 return 0;
+		ptr<u32> its: (bytes + at_) as ptr<u32>;
+	[end: its:0]
+
+	# numbers of a universal file are the highest byte first
+	[Big: int at_; : u32]
+		u32 n: (Word: at_);
+	[end: (n >> 24) | ((n >> 8) & 0xFF00) | ((n << 8) & 0xFF0000) | (n << 24)]
+
+	# Reads it; false if it isn't one for macOS on ARM.
+	[Read: ptr<u8> file; : bln]
+		bytes is (Files.Load: file addr size);
+		if bytes is 0 return false;
+		int start: 0;
+		if (Big: 0) is 0xCAFEBABE
+			int kinds: (Big: 4) as int;
+			start is -1;
+			while int k: 0; k < kinds and k < 32; k++;
+				if (Big: 8 + k * 20) is 0x0100000C
+					start is (Big: 16 + k * 20) as int;
+				;;
+			;;
+			if start < 0 return false;
+		;;
+		if (Word: start) is not 0xFEEDFACF or (Word: start + 4) is not 0x0100000C or (Word: start + 12) is not 6 return false;
+		int commands: (Word: start + 16) as int;
+		int p: start + 32;
+		while int c: 0; c < commands; c++;
+			u32 kind: (Word: p) & 0x7FFFFFFF;
+			int its: (Word: p + 4) as int;
+			if its < 8 or its > size - p break;
+			if kind is 0x0D and its > 24
+				path is (Text: p + (Word: p + 8) as int);
+				version is (Word: p + 16);
+				oldest is (Word: p + 20);
+			;;
+			elif kind is 0x1F
+				passes_on is true;
+			;;
+			elif kind is 2
+				from is start + (Word: p + 8) as int;
+				count is (Word: p + 12) as int;
+				text is start + (Word: p + 16) as int;
+				text_size is (Word: p + 20) as int;
+			;;
+			p is p + its;
+		;;
+		if text < 0 or text_size < 0 or text_size > size - text
+			count is 0;
+		;;
+	[end: path.len > 0]
+
+	[Text: int at_; : str]
+		str said: '';
+		int i: at_;
+		while i >= 0 and i < size
+			if bytes:i is 0 break;
+			said++ bytes:i as chr;
+			i++;
+		;;
+	[end: said]
+
+	# whether it gives this name (_InitWindow)
+	[Has: ptr<u8> name; : bln]
+		while int k: 0; k < count; k++;
+			int its: from + k * 16;
+			if its < 0 or its > size - 16 return false;
+			u32 kind: (Word: its + 4) & 0xFF;
+			# (one others see, that's somewhere)
+			if (kind & 1) is 0 or (kind & 14) is 0 or (kind & 0xE0) is not 0 continue;
+			int place: (Word: its) as int;
+			if place < 0 or place >= text_size continue;
+			ptr<u8> said: bytes + text + place;
+			int i: 0;
+			while name:i is not 0 and place + i < text_size and said:i is name:i
+				i++;
+			;;
+			if name:i is 0 and place + i < text_size and said:i is 0 return true;
+		;;
+	[end: false]
+}

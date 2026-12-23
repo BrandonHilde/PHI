@@ -7,17 +7,19 @@ use user.paths;
 use user.programs;
 use user.strings;
 
-# what turns x86 assembly into machine code
+# what turns assembly into a program
 enum.Assembler
 {
+	USUAL                           # NASM for x86; for ARM phi's own, or Apple's clang for what that can't do
 	NASM
+	CLANG
 	PHI
 	BOTH
 }
 
 phi.Tools:Library
 {
-	Assembler assembler: Assembler.NASM;
+	Assembler assembler: Assembler.USUAL;
 	str output: '';                 # what the last one run wrote, both its outputs, trimmed
 	str why: '';                    # why one couldn't be found or started
 
@@ -27,6 +29,9 @@ phi.Tools:Library
 		if (Strings.Same: lower 'nasm')
 			assembler is Assembler.NASM;
 		;;
+		elif (Strings.Same: lower 'clang')
+			assembler is Assembler.CLANG;
+		;;
 		elif (Strings.Same: lower 'phi')
 			assembler is Assembler.PHI;
 		;;
@@ -34,7 +39,7 @@ phi.Tools:Library
 			assembler is Assembler.BOTH;
 		;;
 		else
-			call Usage.Refuse: (from ' takes the assembler: nasm, phi (PHI Assembler), or both (which checks that they make the same bytes)');
+			call Usage.Refuse: (from ' takes the assembler: nasm (for x86) or clang (for ARM), phi (PHI\'s own), or both (which checks that they make the same bytes)');
 		;;
 	[end]
 

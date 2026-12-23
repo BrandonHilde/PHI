@@ -1,0 +1,67 @@
+# The Mac's own libraries (/usr/lib, /System/Library/Frameworks), asked of the Mac phi runs on: most of them aren't files
+# there, but the system can load any of them and say where a name is.
+use user.strings;
+
+use 'libSystem.B.dylib' as Dyld;
+
+Dyld.dlopen: ptr<u8> path int how: ptr<u8>;
+Dyld.dlsym: ptr<u8> library ptr<u8> name: ptr<u8>;
+Dyld.dladdr: ptr<u8> address ptr<u64> about: int;
+Dyld._dyld_image_count: : u32;
+Dyld._dyld_get_image_name: u32 which: ptr<u8>;
+Dyld._dyld_get_image_header: u32 which: ptr<u8>;
+
+phi.MacSystem:MacOS
+{
+	const bln KNOWS: true;          # whether it can be asked
+
+	u32 version: 0;                 # Its: the library's versions
+	u32 oldest: 0;
+
+	# the library, or 0 if this Mac has none of that name
+	[Open: ptr<u8> path: 0; : ptr<u8>]
+	[end: (Dyld.dlopen: path 1)]
+
+	# where a function is (its name as C has it, without the _), or 0
+	[Find: ptr<u8> library: 0; ptr<u8> name: 0; : ptr<u8>]
+	[end: (Dyld.dlsym: library name)]
+
+	# the library a place is in: the name programs load it by, and its versions
+	[Its: ptr<u8> place: 0; : str]
+		u64 about[4];
+		if (Dyld.dladdr: place about) is 0 return '';
+	[end: (Name: about:1 as ptr<u8>)]
+
+	# an open one, by what the name of its file starts and ends with: the name programs load it by, or nothing
+	[Named: ptr<u8> start: ''; ptr<u8> stop: ''; : str]
+		u32 count: (Dyld._dyld_image_count);
+		while u32 k: 0; k < count; k++;
+			ptr<u8> file: (Dyld._dyld_get_image_name: k);
+			if file is 0 continue;
+			if not (Strings.Starts: file start) or not (Strings.Ends: file stop) continue;
+			# (not one inside it: /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/...)
+			if (Strings.Contains: (file + (Strings.Length: start)) '/Frameworks/') continue;
+			return (Name: (Dyld._dyld_get_image_header: k));
+		;;
+	[end: '']
+
+	# what a library in memory says of itself
+	[Name: ptr<u8> start: 0; : str]
+		version is 0;
+		oldest is 0;
+		ptr<u32> head: start as ptr<u32>;
+		if head:0 is not 0xFEEDFACF return '';
+		int commands: head:4 as int;
+		ptr<u8> p: start + 32;
+		while int c: 0; c < commands; c++;
+			ptr<u32> its: p as ptr<u32>;
+			if its:0 is 0x0D
+				version is its:4;
+				oldest is its:5;
+				str path: p + its:2;
+				return path;
+			;;
+			p is p + its:1;
+		;;
+	[end: '']
+}

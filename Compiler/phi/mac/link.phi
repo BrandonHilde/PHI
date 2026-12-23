@@ -141,7 +141,12 @@ phi.MacLink:Library
 		inputs is 0;
 		wrong is 0;
 		call errors.Clear;
+		first_symbols.len is 0;
 		text_ is -1;
+		stubs is -1;
+		helper is -1;
+		got is -1;
+		lazy is -1;
 		data is -1;
 	[end]
 
@@ -164,12 +169,21 @@ phi.MacLink:Library
 		libraries++ one;
 	[end: libraries.len]
 
-	# a name that's a library's
-	[From: ptr<u8> name: ''; int library: 1;]
+	# whether the object files want what's called this from a library
+	[Needs: ptr<u8> name: ''; : bln]
+		int which: (Said: name);
+	[end: names:which.symbol < 0 and names:which.wanted]
+
+	# the number of a name that isn't in an object file's text
+	[Said: ptr<u8> name: ''; : int]
 		int length: (Strings.Length: name);
 		ptr<u8> kept: new u8[length + 1];
 		call Mem.Copy: kept name length as u32;
-		int which: (NameOf: kept length);
+	[end: (NameOf: kept length)]
+
+	# a name that's a library's
+	[From: ptr<u8> name: ''; int library: 1;]
+		int which: (Said: name);
 		names:which.library is library;
 	[end]
 
@@ -348,6 +362,41 @@ phi.MacLink:Library
 	[end]
 
 	# ---------------------------------------------------------------- the program
+
+	# Whether another linker's program (Apple's) is this one, but for what can't be: its UUID, the hash of the page that's on,
+	# and which version a library is (its SDK's, where this one says the running system's).
+	[Same: ptr<u8> its: 0; int its_size: 0; : bln]
+		if its_size is not size return false;
+		int commands: (Word: bytes + 16) as int;
+		int p: 32;
+		int hash: 0;
+		while int c: 0; c < commands; c++;
+			u32 kind: (Word: bytes + p);
+			if kind is not (Word: its + p) return false;
+			int from: p + 8;
+			int stop: p + 8;
+			if kind is 0x1B
+				stop is p + 24;
+			;;
+			elif kind is 0x0C
+				from is p + 16;
+				stop is p + 24;
+			;;
+			elif kind is 0x1D
+				int sign: (Word: bytes + p + 8) as int;
+				hash is sign + 20 + (bytes:(sign + 38) as int << 8) + bytes:(sign + 39) as int;
+			;;
+			while from < stop
+				its:from is bytes:from;
+				from++;
+			;;
+			p is p + (Word: bytes + p + 4) as int;
+		;;
+		while int i: 0; i < size; i++;
+			if its:i is bytes:i continue;
+			if i < hash or i >= hash + 32 return false;
+		;;
+	[end: true]
 
 	# The program, whose file is to be called identity. False: errors says why.
 	[Make: ptr<u8> identity: ''; : bln]

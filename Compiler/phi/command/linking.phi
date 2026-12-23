@@ -1,0 +1,299 @@
+# A macOS program from its ARM code, by phi itself: assembled (assemble/), linked and signed (mac/). No tool of Apple's is
+# needed for it.
+use assemble.lines;
+use assemble.object;
+use compiler;
+use library;
+use mac.dylib;
+use mac.link;
+use mac.system_linux;
+use mac.system_macos;
+use mac.system_windows;
+use program;
+use source;
+use words;
+use data.buffer;
+use user.files;
+use user.paths;
+use user.strings;
+
+# a library the program's linked with
+struct.LinkedLibrary
+{
+	Word said;                      # as the program names it
+	int number;                     # the linker's, from 1
+	ptr<u8> open;                   # the Mac's own, for asking it what's in it: or 0
+	ref MacDylib dylib;             # one that's a file
+}
+
+phi.Linking:Library
+{
+	const u32 MACOS_11: 0x000B0000;
+
+	new LinkedLibrary libraries[];
+	str why: '';                    # what's wrong
+	bln files: false;               # one of them may be a file: the program looks for those beside itself
+
+	# The object file of assembly (whose file is what an error calls it), in AsmObject.bytes. False: why says what's wrong.
+	[Object: Buffer assembly; ptr<u8> file: ''; : bln]
+		why is '';
+		bln good: (AsmLines.Assemble: (assembly.Text) file);
+		if good
+			good is (AsmObject.Make: MACOS_11);
+		;;
+		if not good
+			why is (Strings.TrimEnd: (AsmLines.errors.Text));
+		;;
+	[end: good]
+
+	# The program, from AsmObject's object file and those of the compiled libraries it uses, written to executable. False: why
+	# says what's wrong.
+	[Program: ref Compiled one; ptr<u8> object: ''; ptr<u8> executable: ''; : bln]
+		why is '';
+		libraries.len is 0;
+		files is false;
+		call MacLink.Begin;
+		str beside: (Paths.Folder: executable);
+		# (every library before any function: they're in the order the program names them)
+		while each f in one.outside
+			if (Which: f.library_path) >= 0 continue;
+			if not (Library: one f.library_path beside) return false;
+		;;
+		call MacLink.Object: AsmObject.bytes AsmObject.size object;
+		while each library in one.program.compiled_libraries
+			if library.sections.len is 0 continue;
+			call MacLink.Object: library.sections:0.bytes library.sections:0.size (Words.Text: library.name);
+		;;
+		while each f in one.outside
+			Word name: f.name;
+			if f.has_symbol
+				name is f.symbol;
+			;;
+			# (one may be the program's own, in an arm. block: what a library calls back)
+			if not (MacLink.Needs: ('_' (Words.Text: name))) continue;
+			if not (Function: (Which: f.library_path) (Words.Text: name)) return false;
+		;;
+		if not (Others) return false;
+		if files
+			MacLink.paths++ '@executable_path' '@executable_path/../Frameworks';
+		;;
+		int last: (MacLink.Library: '/usr/lib/libSystem.B.dylib' system_version system_oldest);
+		if not (MacLink.Make: (Paths.Name: executable))
+			why is (Strings.TrimEnd: (MacLink.errors.Text));
+			return false;
+		;;
+		# (a new file: the system remembers the signature of the one that was there, and stops a program that's written over it)
+		if (Files.IsFile: executable)
+			call Files.Delete: executable;
+		;;
+		if (OS.WriteFile: executable MacLink.bytes MacLink.size) is not 1 or not (Files.MakeRunnable: executable)
+			why is ('can\'t write ' executable);
+			return false;
+		;;
+	[end: true]
+
+	# libSystem's, as macOS 27 has it, for a computer that can't be asked
+	u32 system_version: 0x054F2803;
+	u32 system_oldest: 0x10000;
+
+	[Which: Word said; : int]
+		while int k: 0; k < libraries.len; k++;
+			if libraries:k.said is said return k;
+		;;
+	[end: -1]
+
+	# ---------------------------------------------------------------- libraries
+
+	# One of the program's, as it names it: a framework ('/System/Library/Frameworks/AppKit.framework/AppKit'), one of the
+	# system's ('libobjc.A.dylib') or a file: beside the program, or where Homebrew and others put theirs.
+	[Library: ref Compiled one; Word said; ptr<u8> beside: ''; : bln]
+		ptr<u8> path: (Words.Text: said);
+		str name: (Paths.Name: path);
+		str framework: (one.Framework: path);
+		new LinkedLibrary its;
+		its.said is said;
+		if framework.len > 0
+			str own: ('/Library/Frameworks/' framework '.framework/' framework);
+			if (Files.IsFile: own) return (File: its own);
+			return (System: its ('/System/Library/Frameworks/' framework '.framework/') framework);
+		;;
+		if (Strings.Contains: path '/') and not (Strings.Starts: path '/usr/lib/') return (File: its path);
+		if not (Strings.Starts: name 'lib') or name.len < 4 return (File: its path);
+		if name:3 is '.' return (File: its path);
+		int stop: 3;
+		while name:stop is not 0 and name:stop is not '.'
+			stop++;
+		;;
+		str short_: (Strings.Part: name 0 stop);
+		if (Strings.Same: short_ 'libSystem')
+			its.number is 0;                         # (the last one: every program has it)
+			libraries++ its;
+			return true;
+		;;
+		str here: (Beside: beside short_);
+		if here.len > 0 return (File: its here);
+		str folders: (beside) '/opt/homebrew/lib' '/usr/local/lib';
+		while each folder in folders
+			str file: ((Paths.Join: folder short_) '.dylib');
+			if (Files.IsFile: file) return (File: its file);
+			file is ((Paths.Join: folder short_) '.a');
+			if (Files.IsFile: file) return (File: its file);
+		;;
+	[end: (System: its ('/usr/lib/' short_ '.') '.dylib')]
+
+	# the file of a library (libraylib: libraylib.dylib, or libraylib.5.dylib) in a folder, the shortest name first; or nothing
+	[Beside: ptr<u8> folder: ''; ptr<u8> library: ''; : str]
+		str found: '';
+		new Listing all;
+		if call all.Read: folder throws err return '';
+		while each name in all.names
+			if not (Strings.Starts: name (library '.')) or not (Strings.Ends: name '.dylib') continue;
+			if found.len is 0 or name.len < found.len
+				found is name;
+			;;
+		;;
+		if found.len is 0 return '';
+	[end: (Paths.Join: folder found)]
+
+	[File: LinkedLibrary its; ptr<u8> path: ''; : bln]
+		ref MacDylib one: new MacDylib;
+		if not (one.Read: path)
+			why is ('phi can\'t link the program with ' path ': it isn\'t a macOS library (.dylib) for Apple Silicon');
+			return false;
+		;;
+		files is true;
+		its.dylib is one;
+		its.number is (MacLink.Library: one.path one.version one.oldest);
+		libraries++ its;
+	[end: true]
+
+	# One of the Mac's own: start and stop are what its file's name starts and ends with.
+	[System: LinkedLibrary its; ptr<u8> start: ''; ptr<u8> stop: ''; : bln]
+		bln framework: not (Strings.Starts: start '/usr/');
+		str path: (start stop);
+		if not framework
+			path is ((Strings.Part: start 0 ((Strings.Length: start) - 1)) stop);
+		;;
+		if not MacSystem.KNOWS
+			# (what it's called there can't be asked, but there's a rule)
+			if framework
+				str version: 'A';
+				if (Strings.Same: stop 'AppKit') or (Strings.Same: stop 'Foundation')
+					version is 'C';
+				;;
+				path is (start 'Versions/' version '/' stop);
+			;;
+			else
+				path is ('/usr/lib/' (Paths.Name: (Words.Text: its.said)));
+				files is true;
+			;;
+			its.number is (MacLink.Library: path 0x10000 0);
+			libraries++ its;
+			return true;
+		;;
+		its.open is (MacSystem.Open: path);
+		if its.open is 0
+			# (it may have no name without its version: libncurses.5.4.dylib)
+			its.open is (MacSystem.Open: ('/usr/lib/' (Paths.Name: (Words.Text: its.said))));
+		;;
+		if its.open is 0
+			why is ('the program uses \'' (Words.Text: its.said) '\', which isn\'t on this Mac');
+			return false;
+		;;
+		str named: (MacSystem.Named: start stop);
+		if named.len > 0
+			its.number is (MacLink.Library: named MacSystem.version MacSystem.oldest);
+		;;
+		else
+			its.number is (MacLink.Library: path 0x10000 0);
+		;;
+		if not framework
+			files is true;
+		;;
+		libraries++ its;
+	[end: true]
+
+	# ---------------------------------------------------------------- functions
+
+	# Which library a function the program calls is really in: the one it says, or one that library gets it from.
+	[Function: int which: 0; ptr<u8> name: ''; : bln]
+		int number: (In: which name);
+		while int k: 0; k < libraries.len and number < 0; k++;
+			if k is not which
+				number is (In: k name);
+			;;
+		;;
+		if number < 0
+			why is ('there\'s no function \'' name '\' in \'' (Words.Text: libraries:which.said) '\'');
+			return false;
+		;;
+		if number > 0
+			call MacLink.From: ('_' name) number;
+		;;
+	[end: true]
+
+	# the number of the library that gives name when it's asked of this one (0: libSystem), or -1
+	[In: int which: 0; ptr<u8> name: ''; : int]
+		int number: libraries:which.number;
+		if libraries:which.dylib is not empty
+			if (libraries:which.dylib.Has: ('_' name)) or libraries:which.dylib.passes_on return number;
+			return -1;
+		;;
+		if not MacSystem.KNOWS return number;
+		ptr<u8> open: libraries:which.open;
+		if number is 0
+			open is (Own);
+		;;
+		ptr<u8> place: (MacSystem.Find: open name);
+		if place is 0 return -1;
+		if number is 0 return 0;
+		str its: (MacSystem.Its: place);
+		if its.len is 0 return number;
+		if (Strings.Starts: its '/usr/lib/system/') or (Strings.Starts: its '/usr/lib/libSystem.') return 0;
+		# (a part of a library that isn't to be used by itself is that library's)
+		if (Strings.Starts: its '/System/Library/Frameworks/')
+			if (Strings.FindLast: its '/Frameworks/') > 16 return number;
+		;;
+		elif not (Strings.Starts: its '/usr/lib/') or (Strings.FindLast: its '/') > 8
+			return number;
+		;;
+	[end: (MacLink.Library: its MacSystem.version MacSystem.oldest)]
+
+	ptr<u8> own_: 0;
+
+	# libSystem, open
+	[Own: : ptr<u8>]
+		if own_ is 0
+			own_ is (MacSystem.Open: '/usr/lib/libSystem.B.dylib');
+			str named: (MacSystem.Named: '/usr/lib/libSystem.B' '.dylib');
+			if named.len > 0
+				system_version is MacSystem.version;
+				system_oldest is MacSystem.oldest;
+			;;
+		;;
+	[end: own_]
+
+	# The names the code uses that no function of the program's says the library of: the runtime's, which are libSystem's, and
+	# those an arm. block calls.
+	[Others: : bln]
+		if not MacSystem.KNOWS return true;
+		while int n: 0; n < MacLink.names.len; n++;
+			if MacLink.names:n.symbol >= 0 or not MacLink.names:n.wanted or MacLink.names:n.library > 0 continue;
+			str name: (MacLink.TextOf: n);
+			if (MacLink.IsMade: name) or (Strings.Same: name 'dyld_stub_binder') continue;
+			if name:0 is '_'
+				if (MacSystem.Find: (Own) (Strings.Part: name 1)) is not 0 continue;
+				int number: -1;
+				while int k: 0; k < libraries.len and number < 0; k++;
+					number is (In: k (Strings.Part: name 1));
+				;;
+				if number > 0
+					MacLink.names:n.library is number;
+					continue;
+				;;
+			;;
+			why is ('the program\'s code uses \'' name '\', which isn\'t in it or in a library it uses');
+			return false;
+		;;
+	[end: true]
+}

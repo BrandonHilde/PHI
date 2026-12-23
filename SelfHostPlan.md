@@ -35,7 +35,7 @@ and each system's own libraries (`kernel32.dll`, `libSystem`). **PHI building it
 |---|---|---|
 | NASM | all x86 code | `phiasm`: written, and the same bytes as NASM for 1,913 of 1,913 programs |
 | .NET | the compiler, the command, the tests' programs | the port, below |
-| Apple's clang, ld and codesign | assembling, linking and signing a Mac program | an ARM encoder and a writer of finished Mac programs |
+| Apple's clang, ld and codesign | assembling, linking and signing a Mac program | an ARM encoder and a writer of finished Mac programs (done: step **f**) |
 | Python | packing a release, bindings for C libraries | `phi` commands. Only PHI's own developers need them |
 
 | Part of the C# | Lines |
@@ -184,12 +184,19 @@ After **a** it's plain what the rest will be like. If it went badly, that's the 
 | **b** | 2026-12-23 | what every name, call and expression in a program is, where everything is kept, and each error and warning word for word: 936 programs for each of the six systems, 1,709 more of the other projects, and made at random 31,000 that bind with something in them changed, 9,000 of expressions, 3,000 of declarations and 6,000 broken ones: all the same | 3.8 s for 938 programs, 2.5 times faster than the C#. For the port's own source, the largest, 0.34 s and 92 MB; the C#'s 1.94 s and 173 MB |
 | **c** | 2026-12-23 | each method's intermediate form after each step over it (23,700 methods), and then the whole assembly, byte for byte: 303 of 303 macOS programs, 960 of 974 of PHI's own files and 1,560 of 1,709 of the other projects' (the rest use compiled libraries), 300 of 300 programs made at random, and 76 of 76 with `--debug` | the port's own source, 2.1 million lines of assembly: 6.1 s and 711 MB, 4.6 times faster than the C# (28.0 s and 1,320 MB) |
 | **d** | 2026-12-23 | the finished programs: the macOS suite with every program built by both, 261 of 269 the same and passing (the 8 others use compiled libraries); `phi check` of 936 files and 2,758 broken ones, `phi fmt` of files as they are and with their layout spoiled, and 150 command lines with all they write, make and exit with. **It builds itself:** three builds, one from the next, are the same file, and so is one made by a `phi` with the optimiser off | building itself: 19.9 s and 754 MB, of which 13.5 s is clang's; the C# takes 38.3 s and 793 MB |
+| **f** | 2026-12-23 | the assembler: 1.6 million instructions made at random, each spelled four ways, and 203 whole object files, byte for byte clang's. The linker: 182 programs byte for byte what Apple's makes, then the macOS suite with every program assembled and linked by both, 269 of 269 (what can't be the same is put aside: the UUID, and the version of a system library, which Apple's takes from its SDK), and 28 programs with C libraries (raylib, SDL3, SQLite, Lua, Vulkan and others). Apps signed as `codesign` signs them, byte for byte. 10,000 damaged object files: an error or a program, never a crash. The suite passes with no tool of Apple's to be found | building itself: 7.0 s, where the same `phi` with clang takes 22.8 s and the C# 44.7 s; weblib 5.4 s, 8 times faster than the C#; hello, 5 ms |
 
 **Compiled libraries (`.philib`), of step e, for macOS: 2026-12-23.** The port uses them and builds them (`phi build x.phi --library
 --target macos`). The same byte for byte: the tests' 10 libraries, and the code library's 10 (weblib's 21.8 MB in 17.4 s, 2.6
 times faster than the C#; medialib's 10.3 MB in 10.0 s, 3 times). The same assembly: 107 of the code library's tests and 41
 files of PHI Media, PHI OS and the test projects, each with the libraries compiled beside it. The macOS suite with every
 program and library built by both: 269 of 269. Wrong, old and stale libraries, and 240 damaged at random, are answered in the same words.
+
+**What a Mac program is made with (step f).** `phi` does it all itself: `Compiler/phi/assemble/` (ARM's instructions and the object
+file), `mac/link.phi` (the program) and `mac/sign.phi` (its signature, and an app's). Apple's clang is used when it's asked for
+(`--assembler clang`), for `--debug` (lldb, which that is for, comes with it), and when a program has what PHI's can't do: an
+instruction it doesn't know in an `arm.` block, thread variables, or a C library that isn't a `.dylib`. `--assembler both`
+compares them. How the assembler and the linker were compared: `tools/port/arm/README.md`.
 
 Left from **a** to **d** for step **e**: what only the x86 code's part finds wrong in a 64-bit Linux or Windows program:
 `phi check` of one says that it can't say. And a library's parts for the x86 systems, which are read past.

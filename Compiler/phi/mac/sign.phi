@@ -1,6 +1,8 @@
 # The signature a Mac's linker gives a program, which Apple Silicon won't start one without: nobody's (ad hoc), only the
-# SHA-256 of each 4096 bytes of the file, and what the file's called.
+# SHA-256 of each 4096 bytes of the file, and what the file's called. And an app's, as Apple's codesign makes it: that of the
+# program in it, with the hashes of what says what the app is.
 use crypto.sha256;
+use data.buffer;
 use memory.mem;
 use user.strings;
 
@@ -9,6 +11,8 @@ phi.MacSign:Library
 	const int BLOCK: 4096;
 	const int HEAD: 20;             # what's before the list, which is a list of lists
 	const int FIELDS: 88;
+	const u32 LIST: 0xFADE0CC0;
+	const u32 DIRECTORY: 0xFADE0C02;
 
 	# how long the signature of a file of length bytes called a name that long is
 	[Size: int length: 0; int name: 0; : int]
@@ -23,6 +27,23 @@ phi.MacSign:Library
 		to:3 is n as u8;
 	[end]
 
+	# What every signature starts with: how long this is, where its blocks' hashes are, how much of the file it's of, in how
+	# many blocks, and how much of the file is code.
+	[Fields: ptr<u8> to: 0; int list: 0; int hashes: 0; int length: 0; int blocks: 0; u64 code: 0;]
+		call Big: to DIRECTORY;
+		call Big: (to + 4) list as u32;
+		call Big: (to + 8) 0x20400;
+		call Big: (to + 16) hashes as u32;
+		call Big: (to + 20) FIELDS as u32;
+		call Big: (to + 28) blocks as u32;
+		call Big: (to + 32) length as u32;
+		to:36 is 32;                                 # SHA-256: 32 bytes each
+		to:37 is 2;
+		call Big: (to + 72) (code >> 32) as u32;
+		call Big: (to + 76) code as u32;
+		call Big: (to + 84) 1;                       # a program, not a library
+	[end]
+
 	# Signs the program in bytes, up to length, where its signature goes; code is how long its code is. Its UUID, at uuid, is
 	# what's in it too: the SHA-256 of the blocks' own, before it's there.
 	[Write: ptr<u8> bytes: 0; int length: 0; int uuid: 0; ptr<u8> name: ''; u64 code: 0;]
@@ -30,31 +51,18 @@ phi.MacSign:Library
 		int blocks: (length + BLOCK - 1) / BLOCK;
 		int list: FIELDS + named + blocks * 32;
 		ptr<u8> to: bytes + length;
-		call Big: to 0xFADE0CC0;
+		call Big: to LIST;
 		call Big: (to + 4) (HEAD + list) as u32;
 		call Big: (to + 8) 1;
-		call Big: (to + 12) 0;
 		call Big: (to + 16) HEAD as u32;
 		to is to + HEAD;
-		call Big: to 0xFADE0C02;
-		call Big: (to + 4) list as u32;
-		call Big: (to + 8) 0x20400;
-		call Big: (to + 12) 0x20002;                   # nobody's, and a linker's
-		call Big: (to + 16) (FIELDS + named) as u32;
-		call Big: (to + 20) FIELDS as u32;
-		call Big: (to + 24) 0;
-		call Big: (to + 28) blocks as u32;
-		call Big: (to + 32) length as u32;
-		to:36 is 32;                                 # SHA-256: 32 bytes each
-		to:37 is 2;
+		call Fields: to list (FIELDS + named) length blocks code;
+		call Big: (to + 12) 0x20002;                 # nobody's, and a linker's
 		to:39 is 12;                                 # of 1 << 12 bytes
-		call Big: (to + 72) (code >> 32) as u32;
-		call Big: (to + 76) code as u32;
-		call Big: (to + 84) 1;                         # a program, not a library
 		call Mem.Copy: (to + FIELDS) name named as u32;
 		ptr<u8> hashes: to + FIELDS + named;
 		while int i: 0; i < blocks; i++;
-			call Block: bytes length i hashes;
+			call Block: bytes length i BLOCK hashes;
 		;;
 		u8 all[32];
 		call Sha256.Hash: hashes (blocks * 32) as u32 addr all;
@@ -63,14 +71,98 @@ phi.MacSign:Library
 		;;
 		bytes:(uuid + 6) is (bytes:(uuid + 6) & 15) | 0x30;
 		bytes:(uuid + 8) is (bytes:(uuid + 8) & 63) | 0x80;
-		call Block: bytes length (uuid / BLOCK) hashes;
+		call Block: bytes length (uuid / BLOCK) BLOCK hashes;
 	[end]
 
-	[Block: ptr<u8> bytes: 0; int length: 0; int which: 0; ptr<u8> hashes: 0;]
-		int size: length - which * BLOCK;
-		if size > BLOCK
-			size is BLOCK;
+	[Block: ptr<u8> bytes: 0; int length: 0; int which: 0; int unit: 0; ptr<u8> hashes: 0;]
+		int long_: length - which * unit;
+		if long_ > unit
+			long_ is unit;
 		;;
-		call Sha256.Hash: (bytes + which * BLOCK) size as u32 (hashes + which * 32);
+		call Sha256.Hash: (bytes + which * unit) long_ as u32 (hashes + which * 32);
 	[end]
+
+	# ---------------------------------------------------------------- an app's
+
+	const int APP_BLOCK: 16384;
+
+	# The program an app starts, signed as the app: a linked program (length bytes) as it's to be written, into signed. about is
+	# the app's Info.plist, seal its CodeResources, and identifier what the app is known by. False: it's not a program.
+	[App: ptr<u8> program: 0; int length: 0; ptr<u8> identifier: ''; Buffer about; Buffer seal; Buffer signed; : bln]
+		call signed.Clear;
+		if length < 32 return false;
+		ptr<u32> words: program as ptr<u32>;
+		if words:0 is not 0xFEEDFACF return false;
+		int count: words:4 as int;
+		int at_link: 0;                 # the last segment (__LINKEDIT), the first (__TEXT), and the signature's command
+		int at_code: 0;
+		int at_sign: 0;
+		int p: 32;
+		while int c: 0; c < count; c++;
+			if p > length - 8 return false;
+			words is (program + p) as ptr<u32>;
+			int its: words:1 as int;
+			if its < 8 or its > length - p return false;
+			if words:0 is 0x19 and its >= 72
+				if (Strings.Same: (program + p + 8) '__LINKEDIT')
+					at_link is p;
+				;;
+				elif (Strings.Same: (program + p + 8) '__TEXT')
+					at_code is p;
+				;;
+			;;
+			elif words:0 is 0x1D and its >= 16
+				at_sign is p;
+			;;
+			p is p + its;
+		;;
+		if at_link is 0 or at_code is 0 or at_sign is 0 return false;
+		words is (program + at_sign) as ptr<u32>;
+		int start: words:2 as int;
+		if start < p or start > length return false;
+
+		int named: (Strings.Length: identifier) + 1;
+		int blocks: (start + APP_BLOCK - 1) / APP_BLOCK;
+		int hashes: FIELDS + named + 3 * 32;         # (three before the blocks': the app's own)
+		int list: hashes + blocks * 32;
+		int whole: 36 + list + 12 + 8;
+		int size: (whole + 8 + 15) & ~15;
+		call signed.AddBytes: program start;
+		call signed.AddRepeated: 0 size;
+		ptr<u8> bytes: addr signed.bytes:0;
+		words is (bytes + at_sign) as ptr<u32>;
+		words:3 is size as u32;
+		ptr<u64> link: (bytes + at_link) as ptr<u64>;
+		link:6 is (start + size) as u64 - link:5;
+		link:4 is (link:6 + 0x3FFF) & ~(0x3FFF as u64);
+		ptr<u64> code: (bytes + at_code) as ptr<u64>;
+
+		ptr<u8> to: bytes + start;
+		call Big: to LIST;
+		call Big: (to + 4) whole as u32;
+		call Big: (to + 8) 3;
+		call Big: (to + 16) 36;
+		call Big: (to + 20) 2;                       # what it asks of whoever runs it: nothing
+		call Big: (to + 24) (36 + list) as u32;
+		call Big: (to + 28) 0x10000;                 # and whose it is: nobody's
+		call Big: (to + 32) (36 + list + 12) as u32;
+		ptr<u8> asks: to + 36 + list;
+		call Big: asks 0xFADE0C01;
+		call Big: (asks + 4) 12;
+		call Big: (asks + 12) 0xFADE0B01;
+		call Big: (asks + 16) 8;
+		to is to + 36;
+		call Fields: to list hashes start blocks code:6;
+		call Big: (to + 12) 2;                       # nobody's
+		call Big: (to + 24) 3;
+		to:39 is 14;                                 # of 1 << 14 bytes
+		call Mem.Copy: (to + FIELDS) identifier named as u32;
+		to is to + hashes;
+		call Sha256.Hash: addr about.bytes:0 about.bytes.len as u32 (to - 32);
+		call Sha256.Hash: asks 12 (to - 64);
+		call Sha256.Hash: addr seal.bytes:0 seal.bytes.len as u32 (to - 96);
+		while int i: 0; i < blocks; i++;
+			call Block: bytes start i APP_BLOCK to;
+		;;
+	[end: true]
 }

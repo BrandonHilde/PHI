@@ -1,8 +1,13 @@
 # From a .phi file to a finished program (Compiler/Phi.Cli/Builder.cs).
+use assemble.object;
+use command.linking;
 use command.say;
 use command.tools;
 use compiler;
 use library;
+use mac.link;
+use mac.seal;
+use mac.sign;
 use program;
 use source;
 use standard;
@@ -94,7 +99,7 @@ phi.Building:Library
 		if not (Strings.Starts: dotted 'vendor.') return false;
 		str folder: (Vendor);
 		if folder.len is 0 return false;
-		str part: (Strings.Replace: dotted + 7 '.' '/');
+		str part: (Strings.Replace: (dotted + 7) '.' '/');
 		if not (Strings.Contains: part '/')
 			part is (part '/' part);
 		;;
@@ -145,7 +150,7 @@ phi.Building:Library
 		call BringLibraries: one.program file out_ built;
 		built.executable is (Paths.Join: out_ name);
 		str work: (Work: out_);
-		if not (Assemble: one work built) return;
+		if not (Assemble: one work debugs built) return;
 		if debugs
 			if not (DebugSymbols: built) return;
 		;;
@@ -200,11 +205,38 @@ phi.Building:Library
 		;;
 		if not good return;
 
-		# the object file Apple's clang makes, kept whole, for the linker
+		# its object file, kept whole, for the linker
+		LibrarySection section;
+		section.align is 16;
+		bln own: Tools.assembler is not Assembler.CLANG and (Linking.Object: one.assembly (name '.s'));
+		if own
+			section.bytes is AsmObject.bytes;
+			section.size is AsmObject.size;
+			AsmObject.bytes is 0;                    # (it's this one's now)
+		;;
+		elif Tools.assembler is Assembler.PHI
+			built.errors++ (Linking.why);
+			return;
+		;;
+		if not own or Tools.assembler is Assembler.BOTH
+			if not (ClangObject: one.assembly name out_ (LibrarySystems.descriptions:(target.system)) section own built) return;
+		;;
+		target.sections++ section;
+		ref CompiledTarget targets[];
+		targets++ target;
+		new Buffer bytes;
+		call Libraries.Write: name targets bytes;
+		if call Files.Write: built.executable bytes throws err
+			call Say.Fail: ('can\'t write ' built.executable ': ' err.text);
+		;;
+	[end]
+
+	# A library's object file as Apple's clang makes it, into section; or with checks, whether it's the one there already.
+	[ClangObject: Buffer text; ptr<u8> name: ''; ptr<u8> out_: ''; ptr<u8> system: ''; LibrarySection section; bln checks: false; Built built; : bln]
 		str clang: '';
 		if not (Tools.Clang: clang)
 			built.errors++ Tools.why;
-			return;
+			return false;
 		;;
 		str work: '';
 		if not (Environment.Temp: work)
@@ -219,30 +251,35 @@ phi.Building:Library
 		call Say.MakeFolder: work;
 		str assembly: (Paths.Join: work 'macos.s');
 		str object: (Paths.Join: work 'macos.o');
-		if call Files.Write: assembly one.assembly throws err
+		if call Files.Write: assembly text throws err
 			call Say.Fail: ('can\'t write ' assembly ': ' err.text);
 		;;
 		new Command assembler;
 		assembler.program is clang;
 		assembler.arguments++ '-arch' 'arm64' '-mmacosx-version-min=11.0' '-c' assembly '-o' object;
 		int code: (Tools.Run: assembler);
-		LibrarySection section;
-		section.align is 16;
-		section.bytes is (Files.Load: object addr section.size);
+		int size: 0;
+		ptr<u8> bytes: (Files.Load: object addr size);
 		bln gone: (Files.DeleteAll: work);
-		if code is not 0 or section.bytes is 0
-			built.errors++ ('clang failed on ' name ' for ' LibrarySystems.descriptions:(target.system) ' (this is a bug in phi\'s ARM code, or in an arm. block):\n' Tools.output);
-			return;
+		if code is not 0 or bytes is 0
+			built.errors++ ('clang failed on ' name ' for ' system ' (this is a bug in phi\'s ARM code, or in an arm. block):\n' Tools.output);
+			return false;
 		;;
-		target.sections++ section;
-		ref CompiledTarget targets[];
-		targets++ target;
-		new Buffer bytes;
-		call Libraries.Write: name targets bytes;
-		if call Files.Write: built.executable bytes throws err
-			call Say.Fail: ('can\'t write ' built.executable ': ' err.text);
+		if checks
+			if (Same: bytes size section.bytes section.size) return true;
+			built.errors++ ('phi\'s assembler and clang make different object files of ' name ' (this is a bug in phi)');
+			return false;
 		;;
-	[end]
+		section.bytes is bytes;
+		section.size is size;
+	[end: true]
+
+	[Same: ptr<u8> a: 0; int a_size: 0; ptr<u8> b: 0; int b_size: 0; : bln]
+		if a_size is not b_size return false;
+		while int i: 0; i < a_size; i++;
+			if a:i is not b:i return false;
+		;;
+	[end: true]
 
 	# Where a program's assembly and what the assembler makes of it go: a folder obj in the one it's built into, so that
 	# folder itself holds the program and the libraries it needs beside it, and is what's given to someone else.
@@ -259,14 +296,53 @@ phi.Building:Library
 		;;
 	[end: work]
 
-	# Apple's clang assembles the program's ARM code, then links it with libSystem (and signs it). Two steps, so an
-	# assembler's complaint (phi's mistake) and a linker's (a function that isn't anywhere) are told apart.
-	[Assemble: ref Compiled one; ptr<u8> work: ''; Built built; : bln]
+	# The program from its ARM code: by phi's own assembler and linker, or Apple's clang when that's asked for (--assembler
+	# clang), for a debugger's lines (--debug), or for what phi's can't do: instructions it doesn't know in an arm. block, a
+	# C library that isn't a .dylib.
+	[Assemble: ref Compiled one; ptr<u8> work: ''; bln debugs: false; Built built; : bln]
 		str source: (Paths.Full: (Paths.Join: work 'program.s'));
 		str object: (Paths.WithExtension: source '.o');
+		str executable: (Paths.Full: built.executable);
 		if call Files.Write: source one.assembly throws err
 			call Say.Fail: ('can\'t write ' source ': ' err.text);
 		;;
+		if debugs or Tools.assembler is Assembler.CLANG return (Clang: one source object executable built);
+		bln good: (Linking.Object: one.assembly source);
+		if good
+			if (OS.WriteFile: object AsmObject.bytes AsmObject.size) is not 1
+				call Say.Fail: ('can\'t write ' object);
+			;;
+			good is (Linking.Program: one object executable);
+		;;
+		if good and Tools.assembler is not Assembler.BOTH return true;
+		if not good
+			str why: Linking.why;
+			str clang: '';
+			if Tools.assembler is Assembler.USUAL
+				if (Tools.Clang: clang) return (Clang: one source object executable built);
+			;;
+			built.errors++ why;
+			return false;
+		;;
+
+		# both: the same object file, and the same program
+		if not (Clang: one source object executable built) return false;
+		int size: 0;
+		ptr<u8> bytes: (Files.Load: object addr size);
+		if not (Same: bytes size AsmObject.bytes AsmObject.size)
+			built.errors++ ('phi\'s assembler and clang make different object files of ' source ' (this is a bug in phi)');
+			return false;
+		;;
+		bytes is (Files.Load: executable addr size);
+		if not (MacLink.Same: bytes size)
+			built.errors++ ('phi\'s linker and Apple\'s make different programs of ' object ' (this is a bug in phi)');
+			return false;
+		;;
+	[end: true]
+
+	# Apple's clang assembles it, then links it with libSystem (and signs it). Two steps, so an assembler's complaint (phi's
+	# mistake) and a linker's (a function that isn't anywhere) are told apart.
+	[Clang: ref Compiled one; str source; str object; str executable; Built built; : bln]
 		str clang: '';
 		if not (Tools.Clang: clang)
 			built.errors++ (Tools.why ' (Apple\'s Command Line Tools: xcode-select --install)');
@@ -281,7 +357,6 @@ phi.Building:Library
 		;;
 
 		new Command linker;
-		str executable: (Paths.Full: built.executable);
 		linker.program is clang;
 		linker.arguments++ '-arch' 'arm64' '-mmacosx-version-min=11.0' object;
 		# (with the compiled libraries' object files, each written out beside it)
@@ -403,33 +478,34 @@ phi.Building:Library
 			call Say.Fail: ('can\'t write ' bundle);
 		;;
 		str contents: (Paths.Join: bundle 'Contents');
-		new Command lint;
-		lint.program is '/usr/bin/plutil';
-		lint.arguments++ '-lint' (Paths.Join: contents 'Info.plist');
-		if (Tools.Run: lint) is not 0
-			built.errors++ ('the app\'s Info.plist isn\'t right (a bug in phi):\n' Tools.output);
-			return;
-		;;
-		new Command sign;
-		sign.program is '/usr/bin/codesign';
-		sign.arguments++ '--force' '--sign' '-' bundle;
-		if (Tools.Run: sign) is not 0
-			built.errors++ ('codesign couldn\'t sign ' bundle ':\n' Tools.output);
-			return;
-		;;
+		if not (SignApp: contents name) call Say.Fail: ('can\'t sign ' bundle);
 		built.executable is (Paths.Join: contents ('MacOS/' name));
 		built.app is bundle;
 	[end]
 
-	# the app's folder, with everything in it but its signature
-	[Fill: ptr<u8> bundle: ''; ptr<u8> name: ''; ptr<u8> program: ''; : bln]
-		if (Files.Exists: bundle)
-			if not (Files.DeleteAll: bundle) return false;
-		;;
-		str contents: (Paths.Join: bundle 'Contents');
-		if not (Files.MakeFolders: (Paths.Join: contents 'MacOS')) return false;
-		if not (Files.MakeFolders: (Paths.Join: contents 'Resources')) return false;
-		if not (Files.Copy: program (Paths.Join: contents ('MacOS/' name))) return false;
+	# The app's signature: nobody's (ad hoc), as the linker's of the program alone. It's in the program's file, with the hashes of
+	# Info.plist and CodeResources.
+	[SignApp: ptr<u8> contents: ''; ptr<u8> name: ''; : bln]
+		str program: (Paths.Join: contents ('MacOS/' name));
+		new Buffer about;
+		new Buffer seal;
+		new Buffer signed;
+		if not (Files.Read: (Paths.Join: contents 'Info.plist') about) return false;
+		call MacSeal.Rules: seal;
+		int size: 0;
+		ptr<u8> bytes: (Files.Load: program addr size);
+		if bytes is 0 return false;
+		if not (MacSign.App: bytes size (Identifier: name) about seal signed) return false;
+		str folder: (Paths.Join: contents '_CodeSignature');
+		if not (Files.MakeFolders: folder) return false;
+		if not (Files.Write: (Paths.Join: folder 'CodeResources') seal) return false;
+		# (a new file, as Linking.Program says)
+		call Files.Delete: program;
+		if not (Files.Write: program signed) return false;
+	[end: (Files.MakeRunnable: program)]
+
+	# what an app is known by: org.phi.NAME
+	[Identifier: ptr<u8> name: ''; : str]
 		str identifier: 'org.phi.';
 		while int i: 0; name:i is not 0; i++;
 			u8 c: name:i;
@@ -442,13 +518,24 @@ phi.Building:Library
 				identifier++ '-';
 			;;
 		;;
+	[end: identifier]
+
+	# the app's folder, with everything in it but its signature
+	[Fill: ptr<u8> bundle: ''; ptr<u8> name: ''; ptr<u8> program: ''; : bln]
+		if (Files.Exists: bundle)
+			if not (Files.DeleteAll: bundle) return false;
+		;;
+		str contents: (Paths.Join: bundle 'Contents');
+		if not (Files.MakeFolders: (Paths.Join: contents 'MacOS')) return false;
+		if not (Files.MakeFolders: (Paths.Join: contents 'Resources')) return false;
+		if not (Files.Copy: program (Paths.Join: contents ('MacOS/' name))) return false;
 		new Buffer plist;
 		call plist.Add: '<?xml version="1.0" encoding="UTF-8"?>\n';
 		call plist.Add: '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n';
 		call plist.Add: '<plist version="1.0">\n<dict>\n';
 		call Key: plist 'CFBundleDevelopmentRegion' 'en';
 		call Key: plist 'CFBundleExecutable' name;
-		call Key: plist 'CFBundleIdentifier' identifier;
+		call Key: plist 'CFBundleIdentifier' (Identifier: name);
 		call Key: plist 'CFBundleInfoDictionaryVersion' '6.0';
 		call Key: plist 'CFBundleName' name;
 		call Key: plist 'CFBundlePackageType' 'APPL';

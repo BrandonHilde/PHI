@@ -8,7 +8,7 @@ namespace Phi.Cli
     /// </summary>
     public static class SelfHosted
     {
-        public static BuildResult Build(string phiFile, string outDir, string appendSource, bool debug, bool app)
+        public static BuildResult Build(string phiFile, string outDir, string appendSource, bool debug, bool app, bool withClang = false)
         {
             string name = Path.GetFileNameWithoutExtension(phiFile);
             var result = new BuildResult { ImagePath = Path.Combine(outDir, name + ".img") };
@@ -24,6 +24,7 @@ namespace Phi.Cli
                     File.WriteAllText(added, appendSource);
                     arguments.AddRange(new[] { "--added", added });
                 }
+                if (withClang) arguments.AddRange(new[] { "--assembler", "clang" });
                 var (code, output) = Toolchain.Run(Toolchain.SelfHosted, arguments);
                 foreach (string line in output.Split('\n'))
                 {
@@ -52,7 +53,8 @@ namespace Phi.Cli
         public static void Compare(BuildResult built, string phiFile, string outDir, string appendSource, bool debug, bool app)
         {
             string folder = Path.Combine(outDir, Builder.WorkFolderName, "self");
-            BuildResult other = Build(phiFile, folder, appendSource, debug, app);
+            // (with Apple's assembler and linker, as this one's was: its own make the same program but for its UUID)
+            BuildResult other = Build(phiFile, folder, appendSource, debug, app, withClang: true);
             string? differs = Different("error", built.Errors, other.Errors) ?? Different("warning", built.Warnings, other.Warnings);
             if (differs == null && built.Success)
             {

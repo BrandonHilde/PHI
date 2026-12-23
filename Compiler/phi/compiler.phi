@@ -29,6 +29,7 @@ struct.Compiled
 	Loader loader;                  # the files in it, and where they're looked for
 	Buffer assembly;                # the program's, when it's wanted
 	str links[];                    # what the linker is told of the outside libraries it calls
+	ref OutsideFunctionDecl outside[];  # and which functions of theirs
 
 	# a file being checked as part of a program: a mistake in it is said where it is, even in the standard library
 	Word checked;
@@ -148,6 +149,7 @@ struct.Compiled
 	[Links: ref BoundUnit unit;]
 		new ByWord seen;
 		while each f in unit.outside_functions
+			outside++ f;
 			if (seen.Get: f.library_path) is not 0 continue;
 			call seen.Set: f.library_path 1;
 			ptr<u8> path: (Words.Text: f.library_path);
@@ -164,7 +166,7 @@ struct.Compiled
 				while name:stop is not 0 and name:stop is not '.'
 					stop++;
 				;;
-				str short_: (Strings.Part: name 3 stop - 3);
+				str short_: (Strings.Part: name 3 (stop - 3));
 				if not (Strings.Same: short_ 'System')
 					links++ ('-l' short_);
 				;;
@@ -261,7 +263,7 @@ struct.Compiled
 
 	# lib/phi/user/files.phi as a use names it
 	[Dotted: ptr<u8> path: ''; : str]
-		str name: (Strings.Part: path 8 (Strings.Length: path) - 12);
+		str name: (Strings.Part: path 8 ((Strings.Length: path) - 12));
 	[end: (Strings.Replace: name '/' '.')]
 }
 
@@ -428,7 +430,7 @@ struct.SyntaxErrors
 		while to < file.size and file.text:to is not '\n'
 			to++;
 		;;
-	[end: (Strings.Part: file.text + from 0 to - from)]
+	[end: (Strings.Part: (file.text + from) 0 (to - from))]
 
 	# the next name in a text from at_ on (letters, digits and _, from a letter on), and how long it is
 	[NextName: ptr<u8> text: ''; ptr<int> at_: 0; ptr<int> size: 0; : bln]
@@ -475,7 +477,7 @@ struct.SyntaxErrors
 			while (IsLetter: line:i) or (line:i >= '0' and line:i <= '9')
 				i++;
 			;;
-			Word word: (Words.OfBytes: line + from i - from);
+			Word word: (Words.OfBytes: (line + from) (i - from));
 			if not (Words.IsReserved: word)
 				found++ word;
 			;;
@@ -506,7 +508,7 @@ struct.SyntaxErrors
 				i++;
 				continue;
 			;;
-			found++ (Words.OfBytes: message + from to - from);
+			found++ (Words.OfBytes: (message + from) (to - from));
 			i is stop + 1;
 		;;
 	[end]

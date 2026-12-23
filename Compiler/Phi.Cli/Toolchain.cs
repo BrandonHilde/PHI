@@ -42,10 +42,10 @@ namespace Phi.Cli
         /// <summary>The one a name says (nasm, phi or both), or an error that lists them.</summary>
         public static Assembler ParseAssembler(string name, string from) => name.Trim().ToLowerInvariant() switch
         {
-            "nasm" => Assembler.Nasm,
+            "nasm" or "clang" => Assembler.Nasm,
             "phi" => Assembler.Phi,
             "both" => Assembler.Both,
-            _ => throw new ArgumentException($"{from} takes the assembler: nasm, phi (PHI Assembler), or both (which checks that they make the same bytes)"),
+            _ => throw new ArgumentException($"{from} takes the assembler: nasm (for x86) or clang (for ARM), phi (PHI's own), or both (which checks that they make the same bytes)"),
         };
 
         /// <summary>What to say of phiasm's bytes beside NASM's: nothing (null) when they're the same.</summary>

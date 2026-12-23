@@ -69,6 +69,10 @@ the environment variable `PHI_ASSEMBLER=phi` does it without typing it each time
 `--assembler both` runs the two and fails if a byte differs, which is a way to check
 `phiasm`. NASM is used unless you say.
 
+A Mac program for Apple Silicon has its own: PHI assembles, links and signs it itself, and
+needs none of Apple's tools. `--assembler clang` uses Apple's (its Command Line Tools), which
+make the same program, and `both` compares them.
+
 > PHI is developed and tested on Linux and on a Mac with Apple Silicon; on Windows it's
 > checked by hand, less often. The compiler is plain .NET and runs on all three; if
 > something doesn't work, please open an issue.
