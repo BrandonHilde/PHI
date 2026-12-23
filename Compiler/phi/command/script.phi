@@ -1,0 +1,647 @@
+# Drives a test program's keyboard and mouse through the QEMU monitor (Compiler/Phi.Cli/InputScript.cs). One command per
+# line in NAME.input:
+#
+#   expect TEXT       wait until the serial output contains TEXT (up to 10 s)
+#   expect next TEXT  the same, but only in the output after what the last expect saw, so a scenario that logs in twice waits
+#                     for the second login
+#   wait MS           pause
+#   type TEXT         press the keys for TEXT, one at a time
+#   pixel X Y RRGGBB  check the color on the screen at (X, Y), in hex
+#   screenshot NAME   save the screen as NAME.png in the test's build folder
+#   mouse_to X Y      move the mouse pointer to (X, Y) on the screen
+#   click X Y         move there and click the left button
+#   dclick X Y        move there and double-click
+#   drag X1 Y1 X2 Y2  press the left button at (X1, Y1), move to (X2, Y2) and let go
+#   reboot            restart the machine on the same disk, so what the kernel saved is still there (the serial output carries
+#                     on from before)
+#   tls PORT HOST ROOT TEXT
+#                     connect to the guest's TCP PORT over TLS 1.3, check its certificate is for HOST and goes back to ROOT
+#                     (a root certificate's DER in hex), send TEXT and a newline, and expect them back (QEMU forwards the port
+#                     from the start). The client is this program's own (net.tls13): the C# phi's is .NET's
+#   anything else     sent to the QEMU monitor as-is, e.g. sendkey ret, mouse_move 10 -5, mouse_button 1
+#
+# QEMU only moves the mouse by amounts, so the first of mouse_to, click, dclick and drag first pushes the pointer into the
+# top left corner, where a driver stops it at (0, 0) (lib/phi/drivers/input.phi does); after that the script keeps track of
+# where it is. Lines starting with # are comments.
+#
+# It never waits: each Step does what there is to do now, so one loop looks after several machines and their network.
+use command.monitor;
+use command.screen;
+use command.testing;
+use crypto.x509;
+use host.net;
+use net.tls13;
+use data.buffer;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+# one thing to do for a line, and how long to leave it before the next
+struct.ScriptAct
+{
+	new str text;                   # a line for the monitor ('' for only a pause)
+	int pause;
+}
+
+struct.InputScript
+{
+	str lines[];
+	new str folder;                 # where its pictures go
+	QemuMonitor monitor;
+	int guest_ports[];              # each of the guest's ports a tls line reaches,
+	int here_ports[];               # and the one here QEMU forwards to it
+
+	new ScriptAct acts[];           # what's left to do for the line it's at
+	int done;
+	int line;                       # that line's number, from 1 (0 before the first)
+	new str running;                # and its text
+	int until;                      # when the pause it's in ends
+	bln paused;
+
+	bln waits;                      # it's at an expect:
+	new str wanted;
+	bln after_last;                 # an expect next
+	int seen;                       # where the text the last expect saw ends
+	int since;
+
+	bln shoots;                     # it's waiting for a picture of the screen:
+	new str picture;                # QEMU's file
+	new str png;                    # what it's saved as (or it's for a pixel)
+	Screen screen;                  # consecutive pixel checks share one
+	bln has_screen;
+	int pixel_x;
+	int pixel_y;
+	int colour;
+
+	bln placed;                     # whether where the pointer is is known, and where
+	int mouse_x;
+	int mouse_y;
+
+	bln matched;                    # an expect's text is there, and the rest of its line isn't yet,
+	int matched_at;                 # since then
+	bln ended;                      # the machine has: that can happen at any point in a line, if that line is what made it
+	# end (a click that shuts it down has nothing to let go of), and the line is as done as it gets
+	bln finished;
+	new str problem;                # what went wrong, once it's finished
+
+	# more of it: whether it did anything. stopped is the machine's end, or its time's.
+	[Step: Command qemu; bln stopped: false; : bln]
+		if finished return false;
+		if stopped
+			call Cut;
+			return true;
+		;;
+		if not monitor.open and not ended
+			if not (monitor.Connect)
+				if monitor.failed
+					call Finish: 'the input script was stopped';
+				;;
+				return false;
+			;;
+		;;
+		if (monitor.Hear)
+			call monitor.answer.Clear;
+		;;
+		if not monitor.open
+			ended is true;                  # (QEMU closes it a moment before it ends itself)
+		;;
+		bln moved: false;
+		while not finished
+			if paused
+				if (OS.GetTicks) - until < 0 return moved;
+				paused is false;
+			;;
+			if done < acts.len
+				call Act;
+				moved is true;
+				continue;
+			;;
+			if waits
+				if not (Expected: qemu.output) return moved;
+				moved is true;
+				continue;
+			;;
+			if shoots
+				if not (Shot) return moved;
+				moved is true;
+				continue;
+			;;
+			call Next: qemu;
+			moved is true;
+		;;
+	[end: moved]
+
+	[Finish: ptr<u8> why: '';]
+		finished is true;
+		problem is why;
+		call monitor.Shut;
+	[end]
+
+	# the machine stopped with this still going: what's left of its line ends at once, and it says where it was
+	[Cut]
+		if waits
+			call Finish: ('the input script was at line ' line ': ' running);
+			return;
+		;;
+		if shoots
+			call Finish: 'input script: QEMU didn\'t save the screen';
+			return;
+		;;
+		# (a line that hasn't run, so what happened is the program stopping before it)
+		int next: line;
+		while next < lines.len
+			str text: (Strings.Trim: lines:next);
+			if text.len > 0 and text:0 is not '#'
+				call Finish: ('the input script hadn\'t got to line ' (next + 1) ': ' text);
+				return;
+			;;
+			next++;
+		;;
+		call Finish: '';
+	[end]
+
+	[Send: ptr<u8> text: '';]
+		acts++;
+		acts:(acts.len - 1).text is text;
+		acts:(acts.len - 1).pause is 150;                       # (sendkey holds a key for 100 ms)
+	[end]
+
+	[Pause: int ms: 0;]
+		acts++;
+		acts:(acts.len - 1).pause is ms;
+	[end]
+
+	[Act]
+		int ms: acts:done.pause;
+		if acts:done.text.len > 0 and not ended
+			if not (monitor.Say: acts:done.text)
+				ended is true;
+			;;
+		;;
+		done++;
+		if ms > 0 and not ended
+			paused is true;
+			until is (OS.GetTicks) + ms;
+		;;
+	[end]
+
+	# whether the text an expect waits for has come (or never will, which is the script's end)
+	[Expected: Buffer serial; : bln]
+		int found: (Script.FindExpected: serial wanted after_last seen);
+		if found >= 0
+			# (the rest of its line first: what comes next may restart the machine in the middle of it. A prompt never ends
+			# its line, so not for long.)
+			int stop: found + wanted.len;
+			while stop < serial.bytes.len and serial.bytes:stop is not '\n'
+				stop++;
+			;;
+			if stop >= serial.bytes.len
+				if not matched
+					matched is true;
+					matched_at is (OS.GetTicks);
+				;;
+				if (OS.GetTicks) - matched_at < 50 return false;
+			;;
+			matched is false;
+			waits is false;
+			if found + wanted.len > seen
+				seen is found + wanted.len;
+			;;
+			return true;
+		;;
+		if (OS.GetTicks) - since <= Script.EXPECT return false;
+		str more: '';
+		if after_last
+			more is ' after what the last expect saw';
+		;;
+		call Finish: ('input script: never saw "' wanted '"' more);
+	[end: true]
+
+	# whether QEMU has saved the screen (or hasn't in 5 seconds)
+	[Shot: : bln]
+		if since is 0
+			since is (OS.GetTicks);
+		;;
+		bln there: (Files.IsFile: picture);
+		if there
+			there is (screen.Read: picture);
+		;;
+		if not there
+			if (OS.GetTicks) - since < 5000
+				paused is true;
+				until is (OS.GetTicks) + 50;
+				return false;
+			;;
+			call Finish: 'input script: QEMU didn\'t save the screen';
+			return true;
+		;;
+		call Files.Delete: picture;
+		shoots is false;
+		if png.len > 0
+			call screen.SavePng: png;
+			return true;
+		;;
+		has_screen is true;
+		call CheckPixel;
+	[end: true]
+
+	[Shoot: ptr<u8> name: '';]
+		picture is (Paths.Full: (Paths.Join: folder (name '.ppm')));
+		if (Files.IsFile: picture) call Files.Delete: picture;
+		call Send: ('screendump ' (Strings.Replace: picture '\\' '/'));
+		shoots is true;
+		since is 0;
+	[end]
+
+	[CheckPixel]
+		if pixel_x < 0 or pixel_y < 0 or pixel_x >= screen.width or pixel_y >= screen.height
+			call Finish: ('input script: (' pixel_x ', ' pixel_y ') is off the ' screen.width 'x' screen.height ' screen');
+			return;
+		;;
+		int got: (screen.Pixel: pixel_x pixel_y);
+		if got is colour return;
+		new Buffer said;
+		call said.Add: ('input script: the pixel at (' pixel_x ', ' pixel_y ') is ');
+		call Script.AddColour: said got;
+		call said.Add: ', not ';
+		call Script.AddColour: said colour;
+		call Finish: (said.Text);
+	[end]
+
+	# in steps: QEMU holds on to a move bigger than it can send at once, and would take what's left of it off the moves that
+	# come next, or a click right after it could be pressed while the pointer is still on its way
+	[MoveTo: int x: 0; int y: 0;]
+		if not placed
+			while int i: 0; i < 10; i++;
+				call Send: 'mouse_move -250 -250';
+			;;
+			call Pause: 200;
+			placed is true;
+			mouse_x is 0;
+			mouse_y is 0;
+		;;
+		int right: x - mouse_x;
+		int down: y - mouse_y;
+		bln more: true;
+		while more
+			int by: (Script.Within: right Script.STEP);
+			int by_down: (Script.Within: down Script.STEP);
+			call Send: ('mouse_move ' by ' ' by_down);
+			right is right - by;
+			down is down - by_down;
+			more is right is not 0 or down is not 0;
+		;;
+		mouse_x is x;
+		mouse_y is y;
+		call Pause: 60;
+	[end]
+
+	# the next line that says anything
+	[Next: Command qemu;]
+		acts.len is 0;
+		done is 0;
+		str text: '';
+		while line < lines.len
+			text is (Strings.Trim: lines:line);
+			line++;
+			if text.len > 0
+				if text:0 is not '#' break;
+			;;
+			text is '';
+		;;
+		if text.len is 0
+			call Finish: '';
+			return;
+		;;
+		if ended
+			call Finish: ('the input script hadn\'t got to line ' line ': ' text);
+			return;
+		;;
+		running is text;
+		int space: (Strings.Find: text ' ');
+		str word: text;
+		str rest: '';
+		if space >= 0
+			word is (Strings.Part: text 0 space);
+			rest is (Strings.Part: text (space + 1));
+		;;
+		if not (Strings.Same: word 'pixel')
+			has_screen is false;
+		;;
+
+		if (Strings.Same: word 'expect')
+			after_last is (Strings.Starts: rest 'next ');
+			wanted is rest;
+			if after_last
+				wanted is (Strings.Part: rest 5);
+			;;
+			waits is true;
+			since is (OS.GetTicks);
+			return;
+		;;
+		if (Strings.Same: word 'wait')
+			call Pause: (Script.Number: rest);
+			return;
+		;;
+		if (Strings.Same: word 'tls')
+			str failed: (Tls: rest qemu);
+			if failed.len > 0
+				call Finish: ('input script: tls: ' failed);
+			;;
+			return;
+		;;
+		if (Strings.Same: word 'reboot')
+			call Send: 'system_reset';
+			placed is false;                                    # (the mouse driver starts again in the middle)
+			return;
+		;;
+		if (Strings.Same: word 'type')
+			while int i: 0; i < rest.len; i++;
+				call Send: ('sendkey ' (Script.Key: rest i));
+			;;
+			return;
+		;;
+		if (Strings.Same: word 'pixel')
+			new Pieces parts;
+			call parts.Words: rest;
+			bln good: parts.parts.len is 3;
+			if good
+				pixel_x is (Script.Number: parts.parts:0);
+				pixel_y is (Script.Number: parts.parts:1);
+				colour is (Script.Hex: parts.parts:2);
+				good is pixel_x >= 0 and pixel_y >= 0 and colour >= 0;
+			;;
+			if not good
+				call Finish: ('input script: expected \'pixel X Y RRGGBB\' but found "' text '"');
+				return;
+			;;
+			if has_screen
+				call CheckPixel;
+				return;
+			;;
+			png is '';
+			call Shoot: 'pixel-check';
+			return;
+		;;
+		if (Strings.Same: word 'screenshot')
+			png is (Paths.Join: folder (rest '.png'));
+			call Shoot: rest;
+			return;
+		;;
+		bln drag: (Strings.Same: word 'drag');
+		bln double: (Strings.Same: word 'dclick');
+		bln click: double or (Strings.Same: word 'click');
+		if drag or click or (Strings.Same: word 'mouse_to')
+			new Pieces parts;
+			call parts.Words: rest;
+			int count: 2;
+			ptr<u8> usage: 'X Y';
+			if drag
+				count is 4;
+				usage is 'X1 Y1 X2 Y2';
+			;;
+			bln good: parts.parts.len is count;
+			while each one in parts.parts
+				if (Script.Number: one) < 0
+					good is false;
+				;;
+			;;
+			if not good
+				call Finish: ('input script: expected \'' word ' ' usage '\' but found "' text '"');
+				return;
+			;;
+			call MoveTo: (Script.Number: parts.parts:0) (Script.Number: parts.parts:1);
+			if not drag and not click return;
+			call Send: 'mouse_button 1';
+			if drag call MoveTo: (Script.Number: parts.parts:2) (Script.Number: parts.parts:3);
+			call Send: 'mouse_button 0';
+			if double
+				call Send: 'mouse_button 1';
+				call Send: 'mouse_button 0';
+			;;
+			call Pause: 100;
+			return;
+		;;
+		# (a relative move written in the script keeps the position known)
+		if placed and (Strings.Same: word 'mouse_move')
+			new Pieces parts;
+			call parts.Words: rest;
+			if parts.parts.len >= 2
+				mouse_x is (Script.AtLeastZero: mouse_x + (Script.Signed: parts.parts:0));
+				mouse_y is (Script.AtLeastZero: mouse_y + (Script.Signed: parts.parts:1));
+			;;
+		;;
+		call Send: text;
+	[end]
+
+	# ---------------------------------------------------------------- tls PORT HOST ROOT TEXT
+
+	# what went wrong with it, or ''. (It waits: up to 10 seconds, reading what the machine prints meanwhile.)
+	[Tls: str rest; Command qemu; : str]
+		str parts[];
+		str left: rest;
+		while parts.len < 3
+			int space: (Strings.Find: left ' ');
+			if space < 0 break;
+			parts++ (Strings.Part: left 0 space);
+			left is (Strings.Part: left (space + 1));
+		;;
+		if parts.len < 3 return 'expected \'tls PORT HOST ROOT TEXT\'';
+		int guest: (Script.Number: parts:0);
+		if guest < 0 return 'expected \'tls PORT HOST ROOT TEXT\'';
+		int port: 0;
+		while int i: 0; i < guest_ports.len; i++;
+			if guest_ports:i is guest
+				port is here_ports:i;
+			;;
+		;;
+		if port is 0 return ('port ' guest ' isn\'t forwarded');
+		new Buffer root;
+		str digits: parts:2;
+		while int i: 0; i + 1 < digits.len; i is i + 2;
+			call root.AddByte: (Script.Hex: (Strings.Part: digits i 2)) as u8;
+		;;
+		call X509.Untrust;
+		if not (X509.Trust: (root.Text) root.bytes.len) return ('the root can\'t be read: ' X509.error);
+
+		ptr<u8> socket: (NetSystem.Open: true);
+		if socket is 0 return 'no socket could be made';
+		ref TlsSession session: new TlsSession;
+		str failed: (Echo: socket session port parts:1 (left '\n') qemu);
+		call Tls13.Free: session;
+		call NetSystem.Close: socket;
+		call X509.Untrust;
+	[end: failed]
+
+	[Echo: ptr<u8> socket: 0; ref TlsSession session; int port: 0; ptr<u8> host: ''; str line; Command qemu; : str]
+		int began: (OS.GetTicks);
+		int how: (NetSystem.Connect: socket 0x7F000001 port);
+		while how is 0 and (OS.GetTicks) - began < 10000
+			bln read: (qemu.Read: 1);
+			how is (NetSystem.Connected: socket);
+		;;
+		if how is not 1 return ('can\'t connect to 127.0.0.1 port ' port);
+		bln good: (Tls13.Client: session host '');
+		new Buffer back;
+		bln sent: false;
+		bln closed: false;
+		u8 some[4096];
+		began is (OS.GetTicks);
+		while back.bytes.len < line.len
+			if session.failed return ('the handshake failed: ' session.error);
+			if closed break;
+			if (OS.GetTicks) - began > 10000 return 'no answer in 10 seconds';
+			bln moved: false;
+			if session.connected and not sent
+				ptr<u8> text: line;
+				int taken: (Tls13.Write: session text line.len);
+				sent is true;
+				moved is true;
+			;;
+			while (Tls13.Pending: session) > 0
+				int gone: (NetSystem.Send: socket (Tls13.Outgoing: session) (Tls13.Pending: session));
+				if gone <= 0 break;
+				call Tls13.Sent: session gone;
+				moved is true;
+			;;
+			int got: (NetSystem.Receive: socket (Tls13.Room: session) session.room);
+			if got < 0
+				closed is true;
+			;;
+			if got > 0
+				good is (Tls13.Received: session got);
+				moved is true;
+			;;
+			while true
+				int n: (Tls13.Read: session some 4096);
+				if n < 0
+					closed is true;
+				;;
+				if n <= 0 break;
+				call back.AddBytes: some n;
+			;;
+			if not moved
+				bln read: (qemu.Read: 1);
+			;;
+		;;
+		if not session.verified
+			if session.failed return ('the handshake failed: ' session.error);
+			return 'the handshake failed: the connection closed';
+		;;
+		if back.bytes.len is not line.len or not (Strings.Same: (back.Text) line)
+			return ('sent "' (Strings.TrimEnd: line) '" and got "' (Strings.TrimEnd: (back.Text)) '" back');
+		;;
+		call Tls13.Close: session;
+		if (Tls13.Pending: session) > 0
+			int gone: (NetSystem.Send: socket (Tls13.Outgoing: session) (Tls13.Pending: session));
+		;;
+	[end: '']
+}
+
+phi.Script:Library
+{
+	const int EXPECT: 10000;        # ms
+	const int STEP: 200;            # the most a single mouse_move goes along each axis; QEMU sends this much at once
+
+	str SYMBOLS: ' .,-=/;\'[]\\`:?_+!@#$%^&*()"<>~{}|';
+	# (the ones after ` are typed with Shift, on a US keyboard)
+	str KEYS: 'spc' 'dot' 'comma' 'minus' 'equal' 'slash' 'semicolon' 'apostrophe' 'bracket_left' 'bracket_right' 'backslash' 'grave_accent'
+		'shift-semicolon' 'shift-slash' 'shift-minus' 'shift-equal' 'shift-1' 'shift-2' 'shift-3' 'shift-4' 'shift-5' 'shift-6' 'shift-7'
+		'shift-8' 'shift-9' 'shift-0' 'shift-apostrophe' 'shift-comma' 'shift-dot' 'shift-grave_accent' 'shift-bracket_left'
+		'shift-bracket_right' 'shift-backslash';
+
+	# QEMU's name for the key (or keys) that types the character at i in a text
+	[Key: str text; int i: 0; : str]
+		while int k: 0; k < SYMBOLS.len; k++;
+			if SYMBOLS:k is text:i return KEYS:k;
+		;;
+		str its: (Strings.Part: text i 1);
+		if text:i >= 'A' and text:i <= 'Z' return ('shift-' (Strings.Lower: its));
+	[end: its]
+
+	# whether a line restarts the machine, which QEMU has to be started ready for
+	[IsReboot: ptr<u8> line: ''; : bln]
+	[end: (Strings.Same: (Strings.Trim: line) 'reboot')]
+
+	# the guest port a tls line connects to (QEMU forwards it from the start), or 0
+	[TlsPort: ptr<u8> line: ''; : int]
+		str text: (Strings.Trim: line);
+		if not (Strings.Starts: text 'tls ') return 0;
+		str rest: (Strings.Part: text 4);
+		int space: (Strings.Find: rest ' ');
+		if space >= 0
+			rest is (Strings.Part: rest 0 space);
+		;;
+		int port: (Number: rest);
+		if port < 0 return 0;
+	[end: port]
+
+	# Where an expect finds text in the output: the first time it shows up after seen (where the last expect's text ended),
+	# or for a plain expect anywhere; -1 if it isn't there yet.
+	[FindExpected: Buffer output; ptr<u8> text: ''; bln after_last: false; int seen: 0; : int]
+		int from: seen;
+		if from > output.bytes.len
+			from is output.bytes.len;
+		;;
+		int found: (Printed.Find: output text from);
+		if found < 0 and not after_last return (Printed.Find: output text 0);
+	[end: found]
+
+	# a whole number, or -1
+	[Number: ptr<u8> text: ''; : int]
+		if text:0 is 0 return -1;
+		int value: 0;
+		while int i: 0; text:i is not 0; i++;
+			if text:i < '0' or text:i > '9' or value > 100000000 return -1;
+			value is value * 10 + (text:i - '0');
+		;;
+	[end: value]
+
+	# one that may be below zero (0 for what isn't one)
+	[Signed: ptr<u8> text: ''; : int]
+		if text:0 is '-'
+			int value: (Number: (text + 1));
+			if value < 0 return 0;
+			return 0 - value;
+		;;
+	[end: (AtLeastZero: (Number: text))]
+
+	[AtLeastZero: int n: 0; : int]
+		if n < 0 return 0;
+	[end: n]
+
+	[Within: int n: 0; int most: 0; : int]
+		if n > most return most;
+		if n < 0 - most return 0 - most;
+	[end: n]
+
+	# a number in hex, or -1
+	[Hex: ptr<u8> text: ''; : int]
+		if text:0 is 0 return -1;
+		int value: 0;
+		while int i: 0; text:i is not 0; i++;
+			u8 c: text:i;
+			int digit: -1;
+			if c >= '0' and c <= '9'
+				digit is c - '0';
+			;;
+			elif c >= 'a' and c <= 'f'
+				digit is c - 'a' + 10;
+			;;
+			elif c >= 'A' and c <= 'F'
+				digit is c - 'A' + 10;
+			;;
+			if digit < 0 or i > 6 return -1;
+			value is value * 16 + digit;
+		;;
+	[end: value]
+
+	str DIGITS: '0123456789ABCDEF';
+
+	[AddColour: Buffer to; int colour: 0;]
+		while int shift: 20; shift >= 0; shift is shift - 4;
+			call to.AddByte: DIGITS:((colour >> shift) & 15);
+		;;
+	[end]
+}

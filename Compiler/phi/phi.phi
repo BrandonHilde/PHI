@@ -1,11 +1,11 @@
-# The phi command, in PHI (Compiler/Phi.Cli/Program.cs). For now it builds and runs macOS programs; what isn't here yet
-# says so.
+# The phi command, in PHI (Compiler/Phi.Cli/Program.cs). What isn't here yet says so.
 #
 #   phi run Compiler/phi/embed.phi --target macos       # the library, into inside.phi: once, and when lib changes
 #   phi build Compiler/phi/phi.phi --target macos
 use inside;
 use standard;
 use program;
+use command.benching;
 use command.building;
 use command.checking;
 use command.comparing;
@@ -14,7 +14,11 @@ use fuzz.fuzzing;
 use command.helper;
 use command.images;
 use command.loading;
+use command.network;
 use command.options;
+use command.profiling;
+use command.qemu;
+use command.runner;
 use command.say;
 use command.server;
 use command.serving;
@@ -22,14 +26,17 @@ use command.testing;
 use command.tools;
 use command.usage;
 use command.vendoring;
+use crypto.sha256;
 use data.numbers;
 use disk.kept;
 use disk.space;
+use memory.mem;
 use user.environment;
 use user.files;
 use user.paths;
 use user.programs;
 use user.strings;
+use x86.headers;
 
 phi.Phi:Program
 {
@@ -125,7 +132,8 @@ phi.Phi:Program
 			return;
 		;;
 		if (Strings.Same: command 'profile')
-			call Say.Fail: 'phi profile isn\'t in this phi yet: it\'s the one written in PHI, which builds and runs macOS programs so far';
+			call Profile_;
+			return;
 		;;
 		call Usage.Refuse: ('unknown command \'' command '\'');
 	[end]
@@ -157,7 +165,10 @@ phi.Phi:Program
 		if bytes < 65536 or bytes > 1073741824
 			call Usage.Refuse: '--stack takes normal, large or huge (lang.stack\'s StackSize), or bytes from 65536 to 1073741824';
 		;;
-		if (Hosts.IsWindows: host) return;
+		if (Hosts.IsWindows: host)
+			X86Headers.main_stack is bytes as u64;
+			return;
+		;;
 		if host is Host.PHI_OS
 			call Say.Warning: '--stack is for a Windows program: a program on PHI OS has the 64 KB its kernel gives it (for more, start the work as a thread with a bigger StackSize)';
 			return;
@@ -165,14 +176,32 @@ phi.Phi:Program
 		call Say.Warning: '--stack is for a Windows program: Linux gives a program\'s main stack the system\'s (ulimit -s, usually 8 MB), as for a C program';
 	[end]
 
-	# one of a list, for an option that takes a name
-	[OneOf: ptr<u8> name: ''; str all[]; ptr<u8> why: '';]
+	# one of a list, for an option that takes a name: false when it isn't given
+	[OneOf: ptr<u8> name: ''; str all[]; ptr<u8> why: ''; str chosen; : bln]
 		str given: '';
-		if not (options.Value: name given) return;
+		if not (options.Value: name given) return false;
 		while each one in all
-			if (Strings.Same: one given) return;
+			if (Strings.Same: one given)
+				chosen is one;
+				return true;
+			;;
 		;;
 		call Usage.Refuse: why;
+	[end: false]
+
+	# a kernel's disk's size, or 0
+	[Disk_: : int]
+	[end: (options.Number: '--disk-mb' 16 131071 '--disk-mb takes the size of a kernel\'s disk in MB, from 16 to 131071 (FAT16 up to 2047, FAT32 past it; an IDE disk\'s sectors reach 128 GB)')]
+
+	# the machine QEMU makes: --memory, --cores, --nic and --disk
+	[Machine_]
+		Qemu.memory is (options.Number: '--memory' 32 Qemu.MOST_MEMORY '--memory takes the machine\'s memory in MB, from 32 to 1024');
+		int cores: (options.Number: '--cores' 1 8 '--cores takes how many cores the machine has, from 1 to 8');
+		if cores > 0
+			Qemu.cores is cores;
+		;;
+		Qemu.card_chosen is (OneOf: '--nic' Qemu.CARDS '--nic takes the network card: rtl8139 or virtio' Qemu.card);
+		Qemu.disk_chosen is (OneOf: '--disk' Qemu.DISKS '--disk takes the kind of disk: ide or virtio or nvme' Qemu.disk);
 	[end]
 
 	[Check]
@@ -224,12 +253,23 @@ phi.Phi:Program
 		tests.options.again is not (options.Flag: '--no-retry');
 		tests.options.apart is (options.Flag: '--apart');
 		tests.options.debugs is (options.Flag: '--debug-builds');
-		bln saves: (options.Flag: '--save-bench');
-		bln bench: (options.Flag: '--bench') or saves;
-		Host host: Host.PHI_OS;
-		bln chosen: (options.Target: addr host);
-		if host is not Host.MACOS or bench or scripted
-			call Say.Fail: 'this phi, the one written in PHI, runs macOS tests so far (phi test --target macos)';
+		Benching.saves is (options.Flag: '--save-bench');
+		tests.options.bench is (options.Flag: '--bench') or Benching.saves;
+		if (options.Value: '--tolerance' given)
+			f64 percent: 0.0;
+			int used: (Numbers.F64: given addr percent);
+			if used is not given.len or percent < 0.0 call Usage.Refuse: '--tolerance takes a percentage, such as 5';
+			Benching.tolerance is percent;
+		;;
+		call Machine_;
+		tests.options.megabytes is (Disk_);
+		if scripted
+			if not (Files.IsFile: input) call Usage.Refuse: ('file not found: ' input);
+			tests.options.input is (Paths.Full: input);
+		;;
+		tests.options.has_only is (options.Target: addr tests.options.only);
+		if tests.options.has_only and tests.options.only is not Host.PHI_OS
+			if not (Runner.CanRun: tests.options.only) call Usage.Refuse: Runner.why;
 		;;
 		bln everywhere: options.rest.len is 0;
 		if everywhere
@@ -461,6 +501,17 @@ phi.Phi:Program
 
 	# phi build and phi run, for every system but macOS
 	[Made: BuildWanted wanted; bln runs: false; bln keeps: false;]
+		# NAME.machines: the program and the machines it lists, on one network
+		if wanted.host is Host.PHI_OS
+			str manifest: (Machines.ManifestFor: wanted.file);
+			if manifest.len > 0
+				int code: (Machines.Build: wanted.file manifest wanted.added runs);
+				if code is not 0
+					exit code;
+				;;
+				return;
+			;;
+		;;
 		new Built built;
 		call Images.Build: wanted built;
 		call built.Show;
@@ -469,7 +520,14 @@ phi.Phi:Program
 		;;
 		if wanted.checks return;
 		if wanted.host is not Host.PHI_OS
-			if runs call Say.Fail: 'this phi, the one written in PHI, doesn\'t run programs of other systems yet';
+			if runs
+				if not (Runner.CanRun: wanted.host) call Usage.Refuse: Runner.why;
+				int code: (Runner.Interactive: built.executable wanted.host options.program_arguments);
+				if code is not 0
+					exit code;
+				;;
+				return;
+			;;
 			log 'built the ' (Hosts.Name: wanted.host) ' program ' (Building.Short: built.executable) '\n';
 			return;
 		;;
@@ -482,6 +540,7 @@ phi.Phi:Program
 			return;
 		;;
 		log 'built ' (Building.Short: built.image) '\n';
+		str image: built.image;
 		# (build --keep-disk makes or brings up to date the kept disk too, for whoever starts QEMU themselves)
 		if keeps
 			new KeptDisk disk;
@@ -494,6 +553,7 @@ phi.Phi:Program
 				;;
 				exit 1;
 			;;
+			image is kept;
 			kept is (Building.Short: kept);
 			if new_
 				log 'made a disk that keeps its files between runs: ' kept '\n';
@@ -512,7 +572,68 @@ phi.Phi:Program
 				log '\n';
 			;;
 		;;
-		if runs call Say.Fail: 'this phi, the one written in PHI, doesn\'t start QEMU yet';
+		if not runs return;
+		# a fresh disk every run: say so when the kernel saved something on it
+		u8 before[32];
+		u8 after[32];
+		if not keeps call HashOf: image addr before;
+		int code: (Qemu.Interactive: image wanted.debugs);
+		if not keeps
+			call HashOf: image addr after;
+			if not (Mem.Equal: addr before addr after 32)
+				log 'note: the kernel changed its disk, and the next phi run starts from a fresh one; use phi run --keep-disk to keep what it saved\n';
+			;;
+		;;
+		if code is not 0
+			exit code;
+		;;
+	[end]
+
+	[HashOf: ptr<u8> path: ''; ptr<u8> digest: 0;]
+		Sha256State state;
+		call Sha256.Init: addr state;
+		ptr<u8> some: new u8[1048576];
+		i64 place: 0;
+		while true
+			int got: (OS.ReadFileAt: path place some 1048576);
+			if got <= 0 break;
+			call Sha256.Update: addr state some got;
+			place is place + got;
+		;;
+		free some;
+		call Sha256.Final: addr state digest;
+	[end]
+
+	# phi profile
+	[Profile_]
+		new Profile profile;
+		profile.top is 15;
+		str input: '';
+		bln scripted: (options.Value: '--input' input);
+		str seconds: '';
+		bln timed: (options.Value: '--seconds' seconds);
+		str top: '';
+		if (options.Value: '--top' top)
+			i64 lines: (options.Whole: top);
+			if lines < 1 or lines > 1000000 call Usage.Refuse: '--top takes a number of lines';
+			profile.top is lines as int;
+		;;
+		# a program on this computer, not a kernel in QEMU: it runs as phi run --target would
+		Host host: Host.PHI_OS;
+		if (options.Target: addr host)
+			if options.rest.len is not 1 call Usage.Refuse: 'profile needs exactly one .phi file';
+			if scripted or timed call Usage.Refuse: '--input and --seconds are for a kernel in QEMU; a program with --target runs until it ends';
+			exit (profile.Program: options.rest:0 host options.program_arguments);
+		;;
+		call Machine_;
+		if options.rest.len is not 1 call Usage.Refuse: 'profile needs exactly one .phi file';
+		if scripted and not (Files.IsFile: input) call Usage.Refuse: ('file not found: ' input);
+		int ms: 0;
+		if timed
+			ms is (Milliseconds: seconds);
+			if ms <= 0 call Usage.Refuse: '--seconds takes a number of seconds';
+		;;
+		exit (profile.Kernel: options.rest:0 input ms);
 	[end]
 
 	# phi build and phi run
@@ -533,13 +654,8 @@ phi.Phi:Program
 		if newer and host is not Host.LINUX64 and host is not Host.WINDOWS64
 			call Usage.Refuse: '--x86-64-v2 is for a 64-bit program (--target linux64 or windows64)';
 		;;
-		int memory: (options.Number: '--memory' 32 1024 '--memory takes the machine\'s memory in MB, from 32 to 1024');
-		int cores: (options.Number: '--cores' 1 8 '--cores takes how many cores the machine has, from 1 to 8');
-		str cards: 'rtl8139' 'virtio';
-		call OneOf: '--nic' cards '--nic takes the network card: rtl8139 or virtio';
-		str disks: 'ide' 'virtio' 'nvme';
-		call OneOf: '--disk' disks '--disk takes the kind of disk: ide or virtio or nvme';
-		int disk: (options.Number: '--disk-mb' 16 131071 '--disk-mb takes the size of a kernel\'s disk in MB, from 16 to 131071 (FAT16 up to 2047, FAT32 past it; an IDE disk\'s sectors reach 128 GB)');
+		call Machine_;
+		int disk: (Disk_);
 		# (what phi test adds to a program it builds with this phi: PHI_COMPILER)
 		new Buffer added;
 		str added_file: '';
@@ -549,6 +665,7 @@ phi.Phi:Program
 			;;
 		;;
 		bln dry: (options.Flag: '--dry');       # (and what stops a build is found, with nothing built)
+		bln listing: (options.Flag: '--listing');   # (and what each address is, for one that ran out of time)
 		ptr<u8> command: 'build';
 		if runs
 			command is 'run';
@@ -592,10 +709,12 @@ phi.Phi:Program
 			wanted.debugs is debugs;
 			wanted.v2 is newer;
 			wanted.checks is dry;
+			wanted.list is listing;
 			wanted.megabytes is Fat.USUAL;
 			if disk > 0
 				wanted.megabytes is disk;
 			;;
+			if debugs and (Hosts.IsLinux: host) call Say.Warning: '--debug makes a .pdb, for Windows, or a .dSYM, for macOS; a Linux program has no debug information yet';
 			call Made: wanted runs keeps;
 			return;
 		;;

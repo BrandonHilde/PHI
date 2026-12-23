@@ -1,9 +1,14 @@
 # What phi needs of Windows that the library has no call for.
+use program;
 use user.utf8;
 use 'kernel32.dll' as Kernel32;
 
 phi.OwnSystem:Windows
 {
+	# the system this phi runs on (its 64-bit programs')
+	[Kind: : Host]
+	[end: Host.WINDOWS64]
+
 	# where this program's standard input is, for HostPrograms.Ready
 	[Input: : ptr<u8>]
 	[end: (Kernel32.GetStdHandle: -10)]

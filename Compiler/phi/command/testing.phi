@@ -1,19 +1,48 @@
-# phi test (Compiler/Phi.Cli/TestRunner.cs): each test is NAME.phi with what it must print in NAME.expected, or lines
-# that must be in it in NAME.contains. It's built and run as a program of each system it can be one of; where what it
-# printed differs, that's in NAME.SYSTEM.actual. For now that's macOS: a kernel, and the other systems' programs, need x86
-# code, which this phi doesn't make yet.
+# phi test (Compiler/Phi.Cli/TestRunner.cs): each test is NAME.phi with what it must print in NAME.expected, or lines that
+# must be in it in NAME.contains. It boots in QEMU with no display; where what it printed differs (or always, with
+# --keep-output), that's in NAME.actual. NAME.input scripts keyboard and mouse input (see InputScript); NAME.errors instead
+# lists compile errors the program must produce. A folder NAME.web/ is served over HTTP and HTTPS while the test runs (see
+# WebServer); the program gets the addresses as TestWeb.url and TestWeb.secure_url. With NAME.sound, what the sound card plays
+# is recorded and checked (see Sounds); such a test should end with exit, so QEMU finishes the recording.
+#
+# A test whose classes are all :Library runs twice, as a 16-bit program and as a 32-bit kernel, so both code generators are
+# checked against the same expected output. A kernel test that uses the disk itself (use fs.fat16, drivers.disk or
+# drivers.block) runs on each kind of disk, IDE, virtio-blk and NVMe, so every driver is checked (--disk picks one).
+#
+# A test that can also be an ordinary program (its classes are all :Library, or it is a :Program) runs as a Linux, a Windows
+# and a macOS program too, where this computer can run them, so the targets can't drift apart. It is left to PHI OS when it
+# can't be built for the other system (it uses a driver, say), or needs what only QEMU gives a test: an input script, a web
+# server, recorded sound, other machines.
+#
+# NAME.build lists options for building it as a program, a line each; for now --x86-64-v2 (vec_lanes_v2_program runs every vec
+# operation built that way).
+#
+# A test named bench_NAME is a benchmark: its "bench WHAT COUNT" lines are left out when the output is compared, and with
+# --bench the counts are compared with NAME.bench (see Benching). NAME.machines boots more machines on one network.
 #
 # The C# compiles in its own process, one test after another. Here phi starts itself for each (phi build), a few at a
 # time: what a compile used is given back when it ends, and one that stops badly is that test's failure. The tests
 # themselves run one at a time, with nothing else going on, as some measure time.
+use command.benching;
 use command.checking;
+use command.monitor;
+use command.network;
+use command.own_linux;
+use command.own_macos;
+use command.own_windows;
+use command.qemu;
+use command.runner;
 use command.running;
 use command.say;
+use command.script;
+use command.sound;
 use command.testfile;
 use command.together;
 use command.tools;
 use command.usage;
+use command.where;
 use program;
+use web.server;
 use crypto.random;
 use data.buffer;
 use user.console;
@@ -31,10 +60,18 @@ struct.TestRun
 	new str name;                   # and its name there, without .phi
 	new str shown;                  # how it's reported: its name, or a sample's with its folder (mmo/server)
 	bln sample;
-	new str mode;                   # which way it runs, when there's more than one: the system's name
+	new str mode;                   # which way it runs, when there's more than one: 16-bit or 32-bit, a network card, a kind
+	# of disk, or a system's name
 	Host host;
-	bln wrapped;                    # it's only :Library classes, and gets an empty program to be in
+	new str card;                   # (a network test) the card the machines get
+	new str disk;                   # (a disk test) the disk
+	bln network;                    # it has other machines (NAME.machines)
+	bln fails;                      # it must fail to compile (NAME.errors)
+	new str wrapper;                # what makes a test of only :Library classes a whole program
+	ref WebServer web;              # what serves NAME.web/ while it runs, over HTTP,
+	ref WebServer secure;           # and over HTTPS
 
+	bln sure;                       # it's a test for that system whether or not it builds
 	bln built;                      # whether it built (or, checked, whether it would)
 	new str why;                    # and what was said when it didn't
 	bln together;                   # it passed as one of many
@@ -55,9 +92,24 @@ struct.TestRun
 	[BuildFolder: : str]
 	[end: (Paths.Join: (Paths.Join: folder 'build') (Variant))]
 
-	# what was built, once it is
+	# what was built, once it is: a program, or a disk image
 	[Executable: : str]
+		if (Hosts.IsWindows: host) return (Paths.Join: (BuildFolder) (name '.exe'));
+		if host is Host.PHI_OS return (Paths.Join: (BuildFolder) (name '.img'));
 	[end: (Paths.Join: (BuildFolder) name)]
+
+	# what makes it a whole program: more PHI text, after its own
+	[Added: : str]
+		str text: wrapper;
+		if web exists
+			new Buffer root;
+			while each b in secure.certificate.bytes
+				call root.Add: ' 0x';
+				call root.AddHex: b 2;
+			;;
+			text++ '\nphi.TestWeb:Library\n{\n\tstr url: \'http://10.0.2.2:' web.port '\';\n\tstr secure_url: \'https://10.0.2.2:' secure.port '\';\n\tu8 root:' (root.Text) ';\n}\n';
+		;;
+	[end: text]
 }
 
 struct.TestOptions
@@ -65,6 +117,11 @@ struct.TestOptions
 	new str target;                 # a folder of tests, or one
 	new str filter;                 # only those with this in their names
 	int timeout;                    # in ms, for each
+	bln has_only;                   # they run only on one system (--target):
+	Host only;
+	int megabytes;                  # a kernel's disk's, or 0 for the usual
+	bln bench;                      # only the benchmarks, whose counts are compared
+	new str input;                  # an input script, in place of each test's own
 	new str contains;               # lines the output must have, in place of each test's own
 	bln keeps;                      # NAME.actual is written when it passes too
 	bln again;                      # one that fails runs once more
@@ -73,11 +130,10 @@ struct.TestOptions
 	bln samples;                    # the samples that are tests run too
 }
 
-# a compiled library a test wanted, and what stopped its build ('' when nothing did)
-struct.TestLibrary
+# lines to show under a test's result (a benchmark's counts)
+struct.TestReport
 {
-	new str key;
-	new str why;
+	str lines[];
 }
 
 # one phi started to build or check a test
@@ -95,7 +151,8 @@ struct.Tests
 	int found;                      # how many tests there are, whatever they run on
 	str libraries[];                # each compiled library built for a test, as SOURCE|FOLDER,
 	str library_problems[];         # and what stopped it
-	new str wrapper;                # the file with a library test's empty program, once it's written
+	str added[];                    # each text added to a test that's built,
+	str added_files[];              # and the file it was written in
 	new str samples_folder;         # where the samples that are tests are, when they run too
 
 	# all of it: phi's exit code
@@ -107,6 +164,10 @@ struct.Tests
 		new FileNames tests;
 		call Find: tests;
 		if tests.list.len is 0
+			if options.bench
+				log 'No benchmarks (bench_NAME.phi) found in ' options.target '\n';
+				return 1;
+			;;
 			log 'No tests found in ' options.target '\n';
 			return 1;
 		;;
@@ -114,31 +175,33 @@ struct.Tests
 		call AllRuns: tests;
 		int finding: (OS.GetTicks) - begun;
 
-		int with: 0;
-		str last: '';
-		while each r in runs
-			if not (Strings.Same: last r.file)
-				with++;
+		if options.has_only and options.only is not Host.PHI_OS
+			int with: 0;
+			str last: '';
+			while each r in runs
+				if not (Strings.Same: last r.file)
+					with++;
+				;;
+				last is r.file;
 			;;
-			last is r.file;
-		;;
-		int left: found - with;
-		log runs.len ' of ' found ' tests run as ' (Hosts.Name: Host.MACOS) ' programs';
-		if left > 0
-			str are: 'aren\'t';
-			if left is 1
-				are is 'isn\'t';
+			int left: found - with;
+			log runs.len ' of ' found ' tests run as ' (Hosts.Name: options.only) ' programs';
+			if left > 0
+				str are: 'aren\'t';
+				if left is 1
+					are is 'isn\'t';
+				;;
+				log ' (' left ' ' are ' a program for it: PHI OS\'s own, or of a library that names no file there)';
 			;;
-			log ' (' left ' ' are ' a program for it: PHI OS\'s own, or of a library that names no file there)';
-		;;
-		log '\n';
-		if runs.len is 0
-			call Finished;
-			return 1;
+			log '\n';
+			if runs.len is 0
+				call Finished;
+				return 1;
+			;;
 		;;
 
 		# the tests that can share a program run as one first: what passes there has passed, and everything else runs alone
-		bln own_way: options.contains.len > 0 or options.keeps or options.debugs;
+		bln own_way: options.contains.len > 0 or options.input.len > 0 or options.bench or options.keeps or options.debugs;
 		int joined: 0;
 		if not options.apart and not own_way and runs.len >= 8
 			new Joining joining;
@@ -164,7 +227,8 @@ struct.Tests
 				continue;
 			;;
 			int started: (OS.GetTicks);
-			str failure: (One: r);
+			new TestReport report;
+			str failure: (One: r report);
 			# a test of a C library this computer hasn't got says nothing about PHI: set aside, and named
 			if (Strings.Starts: failure Running.NO_LIBRARY)
 				r.took is (OS.GetTicks) - started;
@@ -181,21 +245,26 @@ struct.Tests
 				if (Files.IsFile: (r.Actual))
 					bln copied: (Files.Copy: (r.Actual) (Paths.Join: r.folder ((r.Variant) '.first.actual')));
 				;;
-				failure is (One: r);
+				report.lines.len is 0;
+				failure is (One: r report);
 			;;
+			call Release: r;
 			r.took is (OS.GetTicks) - started;
 			if failure.len > 0
 				call Result: Colour.RED 'FAIL ' name;
+				call Under: report;
 				call Lines: failure '     ' false;
 				continue;
 			;;
 			passed++;
 			if first.len is 0
 				call Result: Colour.GREEN 'PASS ' name;
+				call Under: report;
 				continue;
 			;;
 			second++ name;
 			call Result: Colour.YELLOW 'PASS ' (name ' (on its second run)');
+			call Under: report;
 			call Lines: first '     the first run: ' true;
 			str kept: ((r.Variant) '.first.actual');
 			if (Files.IsFile: (Paths.Join: r.folder kept))
@@ -226,8 +295,24 @@ struct.Tests
 	[end: 0]
 
 	[Finished]
-		if wrapper.len > 0
-			call Files.Delete: wrapper;
+		while each file in added_files
+			call Files.Delete: file;
+		;;
+	[end]
+
+	# what was served to a test, once it's done
+	[Release: ref TestRun r;]
+		if r.web exists
+			call r.web.Stop;
+			call r.secure.Stop;
+			r.web is empty;
+			r.secure is empty;
+		;;
+	[end]
+
+	[Under: TestReport report;]
+		while each line in report.lines
+			log '     ' line '\n';
 		;;
 	[end]
 
@@ -322,7 +407,7 @@ struct.Tests
 			while int i: 0; i < here.names.len; i++;
 				if (here.IsFolder: i) continue;
 				if (Strings.Ends: here.names:i '.phi')
-					call AddInOrder: tests (Paths.Full: (Paths.Join: target here.names:i));
+					call Checking.AddInOrder: tests (Paths.Full: (Paths.Join: target here.names:i));
 				;;
 				elif (Strings.Ends: here.names:i '.machines')
 					call Checking.Machines: (Paths.Join: target here.names:i) machines;
@@ -336,6 +421,15 @@ struct.Tests
 		;;
 		if options.samples
 			call SamplesIn: (Paths.Join: (Paths.Folder: (Paths.Full: target)) 'samples') tests;
+		;;
+		if options.bench
+			int benches: 0;
+			while int i: 0; i < tests.list.len; i++;
+				if not (Benching.IsBenchmark: (Paths.Name: tests.list:i)) continue;
+				tests.list:benches is tests.list:i;
+				benches++;
+			;;
+			tests.list.len is benches;
 		;;
 		if options.filter.len is 0 return;
 		str wanted: (Strings.Lower: options.filter);
@@ -359,18 +453,6 @@ struct.Tests
 
 	[IsSample: ptr<u8> file: ''; : bln]
 	[end: samples_folder.len > 0 and (Strings.Starts: file (samples_folder '/'))]
-
-	# by name, whatever its letters' case
-	[AddInOrder: FileNames all; ptr<u8> file: '';]
-		all.list++ file;
-		int k: all.list.len - 1;
-		while k > 0
-			if not (Checking.Sooner: file all.list:(k - 1)) break;
-			all.list:k is all.list:(k - 1);
-			k--;
-		;;
-		all.list:k is file;
-	[end]
 
 	[LeaveOut: FileNames all; FileNames those;]
 		if those.list.len is 0 return;
@@ -409,7 +491,7 @@ struct.Tests
 			if not (Strings.Ends: path '.phi') continue;
 			str bare: (Paths.WithExtension: full '');
 			if not (Files.IsFile: (bare '.expected')) and not (Files.IsFile: (bare '.contains')) and not (Files.IsFile: (bare '.machines')) continue;
-			call AddInOrder: own_ full;
+			call Checking.AddInOrder: own_ full;
 		;;
 		call LeaveOut: own_ machines;
 		while each one in own_.list
@@ -419,57 +501,183 @@ struct.Tests
 
 	# ---------------------------------------------------------------- what each runs as
 
+	ref TestRun tried[];            # what may be a test for a system, if it builds for it: all of them in order
+
 	[AllRuns: FileNames tests;]
 		while each file in tests.list
 			# (which systems it runs on is found by compiling it, which needs its libraries; one that won't build is
 			# reported when the test runs)
 			new Buffer text;
 			if not (Files.Read: file text) continue;
-			str problem: (BuildLibraries: file (text.Text));
-			call HostRuns: file (text.Text) (problem.len > 0);
+			bln broken: (BuildLibraries: file (text.Text)).len > 0;
+			int before: tried.len;
+			if not options.has_only or options.only is Host.PHI_OS call PhiOsRuns: file (text.Text);
+			if options.bench continue;
+			if not options.has_only or options.only is not Host.PHI_OS call HostRuns: file (text.Text);
+			# (with --target, a program that doesn't build for that system isn't that system's test; but one whose library
+			# didn't build is nobody's until it does: it runs there, and says so)
+			if not broken or not options.has_only or options.only is Host.PHI_OS continue;
+			if tried.len is before or not (TestFile.HasClass: (text.Text) 'Program') continue;
+			tried:(tried.len - 1).sure is true;
 		;;
-		call Make: tried true;
+		ref TestRun asked[];
+		while each r in tried
+			if r.sure or r.why.len > 0 continue;
+			asked++ r;
+		;;
+		call Make: asked true;
+		call Homeless;
 		bln tells: (Together.Tells);
 		while each r in tried
-			if r.built
+			if r.sure or r.built
 				runs++ r;
 			;;
-			elif tells
+			elif tells and r.why.len > 0
 				call Say.ToErrors: ('why ' r.mode ' ' r.name '.phi: ' (FirstMistake: r.why) '\n');
 			;;
 		;;
 	[end]
 
-	ref TestRun tried[];            # what may be a test for a system, if it builds for it
+	# A program that builds for none of the systems it could run on here runs on none, which would pass by saying nothing: it
+	# runs on the first (an x86 system's, or, on a computer that runs only arm64 ones, as a Mac without a Linux machine to
+	# hand does, that one's), where its build fails and says why. One that builds only for systems this computer can't run (a
+	# Windows program, on Linux) is a test for those computers instead.
+	[Homeless]
+		if options.has_only return;
+		ref TestRun first[];
+		ref TestRun others[];
+		int i: 0;
+		while i < tried.len
+			str file: tried:i.file;
+			bln good: false;
+			ref TestRun its;
+			while i < tried.len
+				ref TestRun r: tried:i;
+				if not (Strings.Same: r.file file) break;
+				i++;
+				if r.sure or r.built
+					good is true;
+				;;
+				if r.host is Host.PHI_OS or r.wrapper.len > 0 continue;
+				if its is empty
+					its is r;
+				;;
+				elif (Hosts.IsArm: its.host) and not (Hosts.IsArm: r.host)
+					its is r;
+				;;
+			;;
+			if good or its is empty continue;
+			new Buffer text;
+			if not (Files.Read: file text) continue;
+			if (TestFile.Says: (text.Text) 'runs only on macOS') continue;
+			first++ its;
+			while each host in Tests_.HOSTS
+				if (Runner.CanRun: host) continue;
+				ref TestRun other: new TestRun;
+				call Fill: other file host;
+				others++ other;
+			;;
+		;;
+		call Make: others true;
+		while each one in first
+			bln elsewhere: false;
+			while each other in others
+				if other.built and (Strings.Same: other.file one.file)
+					elsewhere is true;
+				;;
+			;;
+			if not elsewhere
+				one.sure is true;
+			;;
+		;;
+	[end]
 
-	# The systems a test may run on as an ordinary program: macOS so far. With broken, a library it uses didn't build: a
-	# program with one is nobody's test until it does, so it runs, and says so.
-	[HostRuns: ptr<u8> file: ''; ptr<u8> text: ''; bln broken: false;]
+	[Fill: ref TestRun one; ptr<u8> file: ''; Host host;]
+		one.file is file;
+		one.folder is (Paths.Folder: file);
+		one.name is (Paths.Stem: file);
+		one.shown is (Shown: file);
+		one.sample is (IsSample: file);
+		one.host is host;
+		if host is not Host.PHI_OS
+			one.mode is (Hosts.FlagName: host);
+		;;
+	[end]
+
+	# another way a test runs
+	[Way: ptr<u8> file: ''; ptr<u8> mode: ''; : ref TestRun]
+		ref TestRun one: new TestRun;
+		call Fill: one file Host.PHI_OS;
+		one.mode is mode;
+		one.sure is true;
+		one.fails is (Files.IsFile: (one.Beside: '.errors'));
+		tried++ one;
+	[end: one]
+
+	# how it runs on PHI OS, in QEMU: both modes for a test made only of :Library classes; and each network card for a network
+	# test whose NAME.machines doesn't choose one, so both drivers are tested (--nic picks just one)
+	[PhiOsRuns: ptr<u8> file: ''; ptr<u8> text: '';]
+		str manifest: (Machines.ManifestFor: file);
+		if manifest.len > 0
+			new MachineList list;
+			call list.Read: file manifest;
+			if list.card.len > 0 or Qemu.card_chosen
+				ref TestRun only_: (Way: file '');
+				only_.network is true;
+				return;
+			;;
+			while each card in Qemu.CARDS
+				ref TestRun one: (Way: file card);
+				one.network is true;
+				one.card is card;
+			;;
+			return;
+		;;
+		# a program boots only inside a kernel (from its rootfs), so on its own it's a test for the other systems
+		if (TestFile.HasClass: text 'Program') return;
+		bln library: (Tests_.OnlyLibrary: text);
+		if library
+			if not (TestFile.Says: text 'runs only in 32 and 64 bits')
+				ref TestRun small: (Way: file '16-bit');
+				small.wrapper is '\nphi.PhiTestBoot:Bootloader\n{\n\tcall Bootloader.JumpToSectorTwo;\n}\n';
+			;;
+			ref TestRun big: (Way: file '32-bit');
+			big.wrapper is '\nphi.PhiTestKernel:Kernel\n{\n}\n';
+			return;
+		;;
+		if not Qemu.disk_chosen and (TestFile.Uses: text Tests_.DISK_MODULES)
+			while each disk in Qemu.DISKS
+				ref TestRun one: (Way: file disk);
+				one.disk is disk;
+			;;
+			return;
+		;;
+		ref TestRun plain: (Way: file '');
+	[end]
+
+	# the other systems a test may run on as an ordinary program
+	[HostRuns: ptr<u8> file: ''; ptr<u8> text: '';]
 		str bare: (Paths.WithExtension: file '');
 		while each ending in Together.IN_QEMU
 			if (Files.Exists: (bare ending)) return;
 		;;
 		if (TestFile.Says: text 'runs only on PHI OS') return;
 		bln program: (TestFile.HasClass: text 'Program');
-		if not program
-			if not (TestFile.HasClass: text 'Library') return;
-			if (TestFile.HasClass: text 'Bootloader') or (TestFile.HasClass: text 'OS') or (TestFile.HasClass: text 'Kernel') return;
+		if not program and not (Tests_.OnlyLibrary: text) return;
+		bln mac_only: (TestFile.Says: text 'runs only on macOS');
+		bln runs_phi: (TestFile.Says: text 'runs phi');
+		while each host in Tests_.HOSTS
+			if options.has_only and options.only is not host continue;
+			if mac_only and host is not Host.MACOS continue;
+			if runs_phi and host is not (OwnSystem.Kind) continue;
+			if not (Runner.CanRun: host) continue;
+			ref TestRun one: new TestRun;
+			call Fill: one file host;
+			if not program
+				one.wrapper is '\nphi.PhiTestProgram:Program\n{\n}\n';
+			;;
+			tried++ one;
 		;;
-		ref TestRun one: new TestRun;
-		one.file is file;
-		one.folder is (Paths.Folder: file);
-		one.name is (Paths.Stem: file);
-		one.shown is (Shown: file);
-		one.sample is (IsSample: file);
-		one.host is Host.MACOS;
-		one.mode is (Hosts.FlagName: one.host);
-		one.wrapped is not program;
-		if broken and program
-			one.built is true;
-			runs++ one;
-			return;
-		;;
-		tried++ one;
 	[end]
 
 	# a compiler's first error, without where it is
@@ -567,36 +775,11 @@ struct.Tests
 	[Begin: ref TestWork place; ref TestRun r; bln checks: false; : bln]
 		place.run is r;
 		place.command.arguments.len is 0;
-		place.command.arguments++ 'build' r.file '--target' (Hosts.FlagName: r.host);
-		if checks
-			place.command.arguments++ '--dry';
+		str wrong: (Arguments: place.command r checks);
+		if wrong.len > 0
+			r.why is wrong;
+			return false;
 		;;
-		else
-			place.command.arguments++ '-o' (r.BuildFolder);
-			if options.debugs
-				place.command.arguments++ '--debug';
-			;;
-			# NAME.build: options for building it, a line each
-			new Buffer lines;
-			if (Files.Read: (r.Beside: '.build') lines)
-				new Pieces more;
-				call more.Words: (lines.Text);
-				while each one in more.parts
-					if not (Strings.Same: one '--x86-64-v2')
-						r.why is (r.name '.build has ' one ', which isn\'t an option it knows (--x86-64-v2)');
-						return false;
-					;;
-					if r.host is Host.LINUX64 or r.host is Host.WINDOWS64
-						place.command.arguments++ one;
-					;;
-				;;
-			;;
-		;;
-		if r.wrapped
-			call WriteWrapper;
-			place.command.arguments++ '--added' wrapper;
-		;;
-		call Testing.Ask: place.command;
 		if call place.command.Start throws err
 			r.why is ('can\'t start phi: ' err.text);
 			return false;
@@ -604,12 +787,71 @@ struct.Tests
 		place.busy is true;
 	[end: true]
 
-	# a program with nothing in it, for the tests that are only :Library classes
-	[WriteWrapper]
-		if wrapper.len > 0 return;
+	# what phi is asked to build a test: what's wrong with that, or ''
+	[Arguments: Command phi_; ref TestRun r; bln checks: false; : str]
+		phi_.arguments++ 'build' r.file;
+		if r.host is not Host.PHI_OS
+			phi_.arguments++ '--target' (Hosts.FlagName: r.host);
+		;;
+		str web_: (r.Beside: '.web');
+		if r.host is Host.PHI_OS and r.web is empty and (Files.IsFolder: web_)
+			# NAME.web/: files the program can fetch, at TestWeb.url ('http://10.0.2.2:PORT') and TestWeb.secure_url
+			# ('https://10.0.2.2:PORT'), whose certificate is TestWeb.root (DER, for X509.Trust)
+			ref WebServer web: new WebServer;
+			ref WebServer secure: new WebServer;
+			if not (web.Start: web_) or not (secure.Start: web_ true) call Say.Fail: ('can\'t listen on a port to serve ' web_);
+			r.web is web;
+			r.secure is secure;
+		;;
+		if checks
+			phi_.arguments++ '--dry';
+		;;
+		else
+			if not r.network
+				phi_.arguments++ '-o' (r.BuildFolder);
+			;;
+			if options.debugs and r.host is not Host.PHI_OS
+				phi_.arguments++ '--debug';
+			;;
+			# NAME.build: options for building it as a program, a line each
+			new Buffer lines;
+			if r.host is not Host.PHI_OS and (Files.Read: (r.Beside: '.build') lines)
+				new Pieces more;
+				call more.Words: (lines.Text);
+				while each one in more.parts
+					if not (Strings.Same: one '--x86-64-v2') return (r.name '.build has ' one ', which isn\'t an option it knows (--x86-64-v2)');
+					if r.host is Host.LINUX64 or r.host is Host.WINDOWS64
+						phi_.arguments++ one;
+					;;
+				;;
+			;;
+			new Buffer text;
+			if r.host is Host.PHI_OS and (Files.Read: r.file text)
+				# (a disk bigger than phi build's 16 MB)
+				int megabytes: (TestFile.Amount: (text.Text) 'needs a ' ' MB disk');
+				if megabytes <= 0
+					megabytes is options.megabytes;
+				;;
+				if megabytes > 0
+					phi_.arguments++ '--disk-mb' ('' megabytes);
+				;;
+			;;
+		;;
+		str more_: (r.Added);
+		if more_.len > 0
+			phi_.arguments++ '--added' (AddedFile: more_);
+		;;
+		call Testing.Ask: phi_;
+	[end: '']
+
+	# the file with a text that's added to tests
+	[AddedFile: str text; : str]
+		while int i: 0; i < added.len; i++;
+			if (Strings.Same: added:i text) return added_files:i;
+		;;
 		str folder: '';
 		if not (Environment.Temp: folder)
-			folder is (Paths.Folder: runs:0.file);
+			folder is options.target;
 		;;
 		u64 number: 0;
 		call Random.Fill: (addr number) as ptr<u8> 8;
@@ -617,11 +859,13 @@ struct.Tests
 		call name.Add: 'phi-test-';
 		call name.AddHex: number 16;
 		call name.Add: '.phi';
-		wrapper is (Paths.Join: folder (name.Text));
-		if call Files.WriteText: wrapper '\nphi.PhiTestProgram:Program\n{\n}\n' throws err
-			call Say.Fail: ('can\'t write ' wrapper ': ' err.text);
+		str file: (Paths.Join: folder (name.Text));
+		if call Files.WriteText: file text throws err
+			call Say.Fail: ('can\'t write ' file ': ' err.text);
 		;;
-	[end]
+		added++ text;
+		added_files++ file;
+	[end: file]
 
 	# the tests that didn't pass together, all built before the first is run: nothing else goes on while one runs
 	[BuildAlone]
@@ -629,6 +873,8 @@ struct.Tests
 		while each r in runs
 			if r.together continue;
 			r.built is false;
+			# (the machines of a network test may be another's too, built another way: it's built when it's to run)
+			if r.network continue;
 			new Buffer text;
 			if (Files.Read: r.file text)
 				str problem: (BuildLibraries: r.file (text.Text));
@@ -645,21 +891,158 @@ struct.Tests
 	# ---------------------------------------------------------------- one test by itself
 
 	[IsBuildFailure: ptr<u8> failure: ''; : bln]
-		if (Strings.Starts: failure 'build failed') or (Strings.Starts: failure 'the library ') return true;
+		str starts: 'build failed' 'the library ' 'expected compile errors' 'missing errors';
+		while each one in starts
+			if (Strings.Starts: failure one) return true;
+		;;
 	[end: (Strings.Starts: failure 'missing ') and (Strings.Contains: failure '.expected')]
 
-	# A test that's built, run and checked: why it failed, or ''.
-	[One: ref TestRun r; : str]
+	# A test that's built, run and checked: why it failed, or ''. What's to be shown under its result goes into report.
+	[One: ref TestRun r; TestReport report; : str]
 		str actual_file: (r.Actual);
 		if (Files.IsFile: actual_file)
 			call Files.Delete: actual_file;
 		;;
+		if r.network
+			new Command phi_;
+			str wrong: (Arguments: phi_ r false);
+			if call phi_.Run throws err return ('can\'t start phi: ' err.text);
+			if phi_.code is not 0 return (Testing.Mistakes: phi_);
+			return (Network: r);
+		;;
+		# NAME.errors: the program must fail to compile, with each listed message
+		if r.fails return (Failing: r);
 		if not r.built
 			if (Strings.Starts: r.why 'the library ') or (Strings.Contains: r.why '.build has ') return r.why;
-			str unlinked: (Running.MissingLibrary: r.why);
+			str unlinked: (Running.MissingLibrary: r.why 0 r.host);
 			if unlinked.len > 0 return (Running.NO_LIBRARY unlinked ' isn\'t on this computer, so the program couldn\'t be linked');
 			return ('build failed:\n' r.why);
 		;;
+		if r.host is Host.PHI_OS return (Machine_: r report);
+	[end: (Hosted: r)]
+
+	[Failing: ref TestRun r; : str]
+		if r.built return 'expected compile errors, but the build succeeded';
+		new Pieces wanted;
+		call Testing.LinesOf: (r.Beside: '.errors') true wanted;
+		str missing: '';
+		while each line in wanted.parts
+			if (Strings.Contains: r.why line) continue;
+			missing++ '\n  ' line;
+		;;
+		if missing.len is 0 return '';
+	[end: ('missing errors:' missing '\ngot:\n  ' (Strings.Replace: r.why '\n' '\n  '))]
+
+	# a test booted in QEMU, and checked
+	[Machine_: ref TestRun r; TestReport report; : str]
+		str actual_file: (r.Actual);
+		new QemuRun run;
+		run.image is (r.Executable);
+		run.limit is (TimeFor: r);
+		run.disk is r.disk;
+		run.looks is true;
+		run.counts is options.bench;
+		str place: (r.BuildFolder);
+		new Buffer own;
+		if (Files.Read: r.file own)
+			# (a machine that needs more memory than QEMU's 128 MB: a program with a big heap)
+			int megabytes: (TestFile.Amount: (own.Text) 'needs ' ' MB of memory');
+			if megabytes > 0
+				if megabytes < Qemu.memory
+					megabytes is Qemu.memory;
+				;;
+				if megabytes > Qemu.MOST_MEMORY
+					megabytes is Qemu.MOST_MEMORY;
+				;;
+				run.memory is megabytes;
+			;;
+		;;
+		if r.web exists
+			run.servers++ r.web;
+			run.servers++ r.secure;
+		;;
+		str input: options.input;
+		if input.len is 0
+			input is (r.Beside: '.input');
+		;;
+		if (Files.IsFile: input)
+			run.has_script is true;
+			run.script.folder is place;
+			new Pieces its;
+			call Testing.LinesOf: input false its;
+			run.script.lines++ its.parts;
+		;;
+
+		# NAME.contains: each line must appear somewhere in the output (for output that changes from build to build, like
+		# addresses on a panic screen)
+		str contains_file: options.contains;
+		if contains_file.len is 0
+			contains_file is (r.Beside: '.contains');
+		;;
+		bln contains: (Files.IsFile: contains_file);
+		str expected_file: (r.Beside: '.expected');
+		if contains
+			new Pieces its;
+			call Testing.LinesOf: contains_file false its;
+			run.lines++ its.parts;
+		;;
+		elif (Files.IsFile: expected_file)
+			run.has_expected is true;
+			call Printed.Load: expected_file run.expected;
+			# NAME.sound: what the sound card plays is recorded, and checked afterwards
+			if (Files.IsFile: (r.Beside: '.sound'))
+				run.record is (Paths.Join: place (r.name '.wav'));
+				if (Files.IsFile: run.record) call Files.Delete: run.record;
+			;;
+		;;
+		call run.Run;
+
+		new Buffer actual;
+		call Printed.Normal: (run.qemu.output.Text) run.qemu.output.bytes.len actual;
+		if options.keeps call Testing.Write: actual_file actual;
+		str saved: (' (saved to ' (Paths.Name: actual_file) ')\n');
+		if contains
+			str missing: (Printed.Missing: actual run.lines);
+			if missing.len is 0 and run.script.problem.len is 0 return '';
+			call Testing.Write: actual_file actual;
+			return ((run.Explain: ('missing from the output: ' missing)) (WhereIt: r run.stopped) '\n--- actual' saved (actual.Text));
+		;;
+		if not run.has_expected
+			call Testing.Write: actual_file actual;
+			return (Unexpected: r);
+		;;
+		if (Printed.Same: actual run.expected) and run.script.problem.len is 0
+			if run.record.len > 0
+				str sound: (Sounds.Check: run.record (r.Beside: '.sound'));
+				if sound.len > 0 return ('the sound was wrong (' (Paths.Name: run.record) ' is the recording):\n' sound);
+			;;
+			if not options.bench return '';
+			return (Benching.Check: (r.Beside: '.bench') run.qemu.output report);
+		;;
+		call Testing.Write: actual_file actual;
+	[end: ((run.Explain: 'output did not match') (WhereIt: r run.stopped) '\n--- expected\n' (run.expected.Text) '\n--- actual' saved (actual.Text))]
+
+	# what's said of a test with nothing that says what it must print
+	[Unexpected: ref TestRun r; : str]
+	[end: ('missing ' r.name '.expected; the output was saved to ' (Paths.Name: (r.Actual)) ' (rename it to .expected if it is correct)')]
+
+	# For a run that timed out: where it was (see Where), on lines of its own after the reason; else ''. What it was built
+	# into is built once more, with the assembler's listing, which says what each address is.
+	[WhereIt: ref TestRun r; StoppedThreads stopped; : str]
+		if stopped.list.len is 0 return '';
+		new Command phi_;
+		str wrong: (Arguments: phi_ r false);
+		phi_.arguments++ '--listing';
+		if call phi_.Run throws err return '';
+		new NamedMaps maps;
+		call Where.MapsIn: (r.BuildFolder) maps;
+		str said: (Where.Report: stopped maps);
+		if said.len is 0 return '';
+	[end: ('\n' said)]
+
+	# a test built as an ordinary program, run here, and checked like one in QEMU
+	[Hosted: ref TestRun r; : str]
+		str actual_file: (r.Actual);
 		int limit: (TimeFor: r);
 		new RanProgram ran;
 		new Buffer own;
@@ -669,9 +1052,9 @@ struct.Tests
 				ran.settings++ ('PHI_TESTED=' Testing.own) ('PHI_TESTS=' r.folder);
 			;;
 		;;
-		call ran.Run: (r.Executable) limit;
+		call ran.Run: (r.Executable) r.host limit;
 		if not ran.timed_out
-			str unloaded: (Running.MissingLibrary: (ran.output.Text));
+			str unloaded: (Running.MissingLibrary: (ran.output.Text) ran.code r.host);
 			if unloaded.len > 0 return (Running.NO_LIBRARY unloaded ' isn\'t on this computer (or beside the program), so the program couldn\'t start');
 		;;
 		new Buffer actual;
@@ -680,8 +1063,10 @@ struct.Tests
 			call Testing.Write: actual_file actual;
 		;;
 		str stopped: ('the program ended with ' ran.code);
+		str where: '';
 		if ran.timed_out
 			stopped is ('timed out after ' (Seconds: limit false) 's');
+			where is (WhereIt: r ran.stopped);
 		;;
 		str saved: (' (saved to ' (Paths.Name: actual_file) ')\n');
 
@@ -690,35 +1075,110 @@ struct.Tests
 		if contains_file.len is 0
 			contains_file is (r.Beside: '.contains');
 		;;
-		new Buffer wanted;
-		if (Files.Read: contains_file wanted)
+		if (Files.IsFile: contains_file)
 			new Pieces lines;
-			call lines.Lines: (wanted.Text);
-			str missing: '';
-			while each raw in lines.parts
-				str line: (Strings.TrimEnd: raw);
-				if line.len is 0 or (Printed.Find: actual line 0) >= 0 continue;
-				if missing.len > 0
-					missing++ ' | ';
-				;;
-				missing++ line;
-			;;
+			call Testing.LinesOf: contains_file false lines;
+			str missing: (Printed.Missing: actual lines.parts);
 			if missing.len is 0 return '';
 			call Testing.Write: actual_file actual;
-			return ('missing from the output (' stopped '): ' missing '\n--- actual' saved (actual.Text));
+			return ('missing from the output (' stopped '): ' missing where '\n--- actual' saved (actual.Text));
 		;;
 
 		str expected_file: (Testing.ExpectedFile: r);
-		new Buffer raw;
-		if not (Files.Read: expected_file raw)
+		if not (Files.IsFile: expected_file)
 			call Testing.Write: actual_file actual;
-			return ('missing ' r.name '.expected; the output was saved to ' (Paths.Name: actual_file) ' (rename it to .expected if it is correct)');
+			return (Unexpected: r);
 		;;
 		new Buffer expected;
-		call Printed.Normal: (raw.Text) raw.bytes.len expected;
+		call Printed.Load: expected_file expected;
 		if (Printed.Same: actual expected) and not ran.timed_out return '';
 		call Testing.Write: actual_file actual;
-	[end: ('output did not match (' stopped ')\n--- expected\n' (expected.Text) '\n--- actual' saved (actual.Text))]
+	[end: ('output did not match (' stopped ')' where '\n--- expected\n' (expected.Text) '\n--- actual' saved (actual.Text))]
+
+	# A test with NAME.machines: it and the machines it lists boot at once on one network. Each machine is checked like a test
+	# of its own, with its file's .expected or .contains (copies of one file share them), and its .input script if it has one.
+	[Network: ref TestRun r; : str]
+		new MachineList list;
+		call list.Read: r.file (Machines.ManifestFor: r.file);
+		new VirtualNetwork network;
+		call network.Start: list r.card;
+		ref QemuRun machines[];
+		while int i: 0; i < list.files.len; i++;
+			str file: list.files:i;
+			str bare: (Paths.WithExtension: file '');
+			ref QemuRun one: new QemuRun;
+			str place: (Machines.Folder: file (i + 1));
+			one.image is (Paths.Join: place ((Paths.Stem: file) '.img'));
+			one.limit is (TimeFor: r);
+			new Pieces card;
+			call network.Arguments: (i + 1) card;
+			one.network++ card.parts;
+			if (Files.IsFile: (bare '.contains'))
+				new Pieces its;
+				call Testing.LinesOf: (bare '.contains') false its;
+				one.lines++ its.parts;
+			;;
+			elif (Files.IsFile: (bare '.expected'))
+				one.has_expected is true;
+				call Printed.Load: (bare '.expected') one.expected;
+			;;
+			if (Files.IsFile: (bare '.input'))
+				one.has_script is true;
+				one.script.folder is place;
+				new Pieces its;
+				call Testing.LinesOf: (bare '.input') false its;
+				one.script.lines++ its.parts;
+			;;
+			call one.Start;
+			machines++ one;
+		;;
+		int going: machines.len;
+		while going > 0
+			bln moved: (network.Step);
+			going is 0;
+			while each one in machines
+				if (one.Step)
+					moved is true;
+				;;
+				if not one.over
+					going++;
+				;;
+			;;
+			if not moved call OS.Sleep: 1;
+		;;
+		call network.Stop;
+
+		str failures: '';
+		while int i: 0; i < machines.len; i++;
+			str failure: (CheckMachine: machines:i list.files:i (i + 1));
+			if failure.len is 0 continue;
+			failures++ 'machine ' (i + 1) ' (' (Paths.Name: list.files:i) '): ' failure '\n';
+		;;
+		if failures.len is 0 return '';
+	[end: (failures '(' network.frames ' frames went over the network, ' network.lost ' lost on purpose, ' network.too_big ' too big)')]
+
+	# '' if a machine did what it should, otherwise why not
+	[CheckMachine: ref QemuRun run; ptr<u8> file: ''; int number: 0; : str]
+		str actual_file: (Paths.Join: (Paths.Folder: file) ((Machines.Variant: file number) '.actual'));
+		if (Files.IsFile: actual_file) call Files.Delete: actual_file;
+		new Buffer actual;
+		call Printed.Normal: (run.qemu.output.Text) run.qemu.output.bytes.len actual;
+		str why: '';
+		if run.lines.len > 0
+			str missing: (Printed.Missing: actual run.lines);
+			if missing.len > 0 or run.script.problem.len > 0
+				why is (run.Explain: ('missing from the output: ' missing));
+			;;
+		;;
+		elif not run.has_expected
+			why is ('missing ' (Paths.Stem: file) '.expected (or .contains)');
+		;;
+		elif not (Printed.Same: actual run.expected) or run.script.problem.len > 0
+			why is ((run.Explain: 'output did not match') '\n--- expected\n' (run.expected.Text));
+		;;
+		if options.keeps or why.len > 0 call Testing.Write: actual_file actual;
+		if why.len is 0 return '';
+	[end: (why '\n--- actual (saved to ' (Paths.Name: actual_file) ')\n' (actual.Text))]
 
 	# what --timeout gives, or more if the test asks for it: # takes up to 60 seconds: why
 	[TimeFor: ref TestRun r; : int]
@@ -728,6 +1188,17 @@ struct.Tests
 		if asked > 100000 or asked * 1000 <= options.timeout return options.timeout;
 	[end: asked * 1000]
 
+}
+
+phi.Tests_:Library
+{
+	Host HOSTS: Host.LINUX Host.WINDOWS Host.LINUX64 Host.WINDOWS64 Host.MACOS;
+	str DISK_MODULES: 'fs.fat16' 'drivers.disk' 'drivers.block';
+
+	# whether its classes are all :Library
+	[OnlyLibrary: ptr<u8> text: ''; : bln]
+		if not (TestFile.HasClass: text 'Library') return false;
+	[end: not ((TestFile.HasClass: text 'Bootloader') or (TestFile.HasClass: text 'OS') or (TestFile.HasClass: text 'Kernel'))]
 }
 
 # What the tests that run alone and those that run together both need.
@@ -766,6 +1237,23 @@ phi.Testing:Library
 			all is ('phi ended with ' phi_.code ', and said nothing');
 		;;
 	[end: all]
+
+	# a file's lines (none when there's no such file), without the empty ones and # comments when said
+	[LinesOf: ptr<u8> path: ''; bln said: false; Pieces to;]
+		new Buffer text;
+		if not (Files.Read: path text) return;
+		new Pieces lines;
+		call lines.Lines: (text.Text);
+		while each raw in lines.parts
+			if not said
+				to.parts++ (Strings.TrimEnd: raw);
+				continue;
+			;;
+			str line: (Strings.Trim: raw);
+			if line.len is 0 or line:0 is '#' continue;
+			to.parts++ line;
+		;;
+	[end]
 
 	[Write: ptr<u8> path: ''; Buffer text;]
 		if call Files.Write: path text throws err
@@ -816,6 +1304,34 @@ phi.Printed:Library
 			to.bytes.len is to.bytes.len - 1;
 		;;
 	[end]
+
+	# without the returns before its line ends
+	[Plain: Buffer all; Buffer to;]
+		while each b in all.bytes
+			if b is not '\r'
+				call to.AddByte: b;
+			;;
+		;;
+	[end]
+
+	# what a file says must be printed
+	[Load: ptr<u8> path: ''; Buffer to;]
+		new Buffer raw;
+		if not (Files.Read: path raw) return;
+		call Normal: (raw.Text) raw.bytes.len to;
+	[end]
+
+	# those of the lines that aren't in what was printed, with | between them
+	[Missing: Buffer all; str lines[]; : str]
+		str missing: '';
+		while each line in lines
+			if line.len is 0 or (Find: all line 0) >= 0 continue;
+			if missing.len > 0
+				missing++ ' | ';
+			;;
+			missing++ line;
+		;;
+	[end: missing]
 
 	# bench WHAT COUNT
 	[IsCount: Buffer text; int from: 0; : bln]

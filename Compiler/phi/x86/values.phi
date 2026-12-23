@@ -549,7 +549,7 @@ phi.X86Values:Library
 			# rax would)
 			str low: ('' register);
 			if (X86Held.IsWhole: register)
-				low is (Strings.Part: register 0 (Strings.Length: register) - 1);
+				low is (Strings.Part: register 0 ((Strings.Length: register) - 1));
 				low++ 'd';
 				low++ X86.HELD_END as chr;
 			;;

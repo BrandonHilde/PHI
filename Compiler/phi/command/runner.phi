@@ -1,0 +1,273 @@
+# Running a program built for another system on this computer (Compiler/Phi.Cli/HostRunner.cs): a Windows program directly on
+# Windows, a Linux program directly on Linux, under WSL on Windows, or on a Mac in a Linux machine named by PHI_LINUX_RUN; a
+# macOS program on a Mac.
+use command.own_linux;
+use command.own_macos;
+use command.own_windows;
+use command.say;
+use program;
+use data.buffer;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+phi.Runner:Library
+{
+	str why: '';                    # why this computer can't run one
+
+	# On a Mac, the command that runs one command in a Linux machine which sees this Mac's files at the same paths, from
+	# PHI_LINUX_RUN split at its spaces: "lima" (Lima), "orb" (OrbStack), or "docker run --rm -i -v /Users:/Users -w /Users
+	# ubuntu". Its arguments are the command's, as given. On Apple Silicon the machine is ARM, and a PHI program in it is run
+	# by qemu-user (or Rosetta) through binfmt_misc.
+	str linux[];
+
+	# Off Windows, the command that runs a Windows program in a Windows machine, from PHI_WINDOWS_RUN split at its spaces. It's
+	# given the program's path here and then the program's arguments; what the program writes is what it writes, and the
+	# program's exit code its own. The machine needn't see this computer's files: the command takes the program there (and, when
+	# PHI_RUN_FOLDER is set, the files in that folder, to run among them). With PHI_RUN_MERGE set, the program's standard error
+	# goes where its standard output does, in order. "--check" as the one argument asks whether the machine answers (exit code
+	# 0), and "--end" before the program's path ends what still runs of it. (MacPlan.md has one for a machine reached by ssh.)
+	str windows[];
+
+	bln looked: false;              # whether those two have been read
+	bln asked: false;               # whether the Linux machine (or WSL) has been asked if it's there,
+	str processor: '';              # and what it answered (uname -m)
+	bln asked_windows: false;
+	bln windows_answers: false;
+
+	[Look]
+		if looked return;
+		looked is true;
+		if (OwnSystem.Kind) is Host.MACOS
+			ptr<u8> said: (Environment.Find: 'PHI_LINUX_RUN');
+			if said is not 0
+				new Pieces words;
+				call words.Words: said;
+				linux++ words.parts;
+			;;
+		;;
+		if (OwnSystem.Kind) is not Host.WINDOWS64
+			ptr<u8> said: (Environment.Find: 'PHI_WINDOWS_RUN');
+			if said is not 0
+				new Pieces words;
+				call words.Words: said;
+				windows++ words.parts;
+			;;
+		;;
+	[end]
+
+	# whether a Linux or Windows program runs here in another machine, where its time isn't one to compare
+	[InAnotherMachine: : bln]
+		call Look;
+	[end: linux.len > 0 or windows.len > 0]
+
+	# whether this computer can run a program built for a system; if not, why says why not
+	[CanRun: Host host; : bln]
+		call Look;
+		Host here: (OwnSystem.Kind);
+		if (Hosts.IsWindows: host)
+			if here is Host.WINDOWS64 return true;
+			if windows.len > 0
+				if not asked_windows
+					asked_windows is true;
+					windows_answers is (AskWindows: '--check' '' 60000) is 0;
+				;;
+				if windows_answers return true;
+				why is ('PHI_WINDOWS_RUN is \'' (Joined: windows) '\', but it didn\'t answer \'--check\': is the Windows machine started?');
+				return false;
+			;;
+		;;
+		if (Hosts.IsLinux: host)
+			if here is Host.LINUX64 return true;
+			if not asked and (here is Host.WINDOWS64 or linux.len > 0)
+				asked is true;
+				processor is (Answered);
+			;;
+			if processor.len > 0 return true;
+			if here is Host.WINDOWS64
+				why is 'Linux programs run here under WSL, which isn\'t installed (wsl --install)';
+			;;
+			elif linux.len is 0
+				why is 'Linux programs run here in a Linux machine: set PHI_LINUX_RUN to the command that runs one in it (lima, say; see MacPlan.md)';
+			;;
+			else
+				why is ('PHI_LINUX_RUN is \'' (Joined: linux) '\', but \'uname -m\' didn\'t run with it: is the Linux machine started?');
+			;;
+			return false;
+		;;
+		if host is Host.MACOS
+			if here is Host.MACOS return true;
+			why is 'macOS programs run on a Mac with Apple Silicon';
+			return false;
+		;;
+		why is ((Hosts.Name: host) ' programs can\'t run on this computer');
+	[end: false]
+
+	[Joined: str words[]; : str]
+		str all: '';
+		while each one in words
+			if all.len > 0
+				all++ ' ';
+			;;
+			all++ one;
+		;;
+	[end: all]
+
+	# PHI_WINDOWS_RUN's command with these arguments, nothing read from it: its exit code, or -1
+	[AskWindows: ptr<u8> first: ''; ptr<u8> second: ''; int limit: 0; : int]
+		new Command one;
+		call Words_: one windows;
+		one.arguments++ first;
+		if second:0 is not 0
+			one.arguments++ second;
+		;;
+		one.keep is true;
+		one.quiet is true;
+		one.limit is limit;
+		if call one.Run throws err return -1;
+		if one.timed_out return -1;
+	[end: one.code]
+
+	# what the Linux machine's processor is, or '' when it didn't answer (its standard output alone: the machine's own
+	# warnings go to its standard error)
+	[Answered: : str]
+		new Command one;
+		if linux.len > 0
+			call Words_: one linux;
+		;;
+		else
+			one.program is 'wsl.exe';
+			one.arguments++ '-e';
+		;;
+		one.arguments++ 'uname' '-m';
+		one.keep is true;
+		one.quiet is true;
+		one.limit is 60000;
+		if call one.Run throws err return '';
+		if one.timed_out or one.code is not 0 return '';
+	[end: (Strings.Trim: (one.output.Text))]
+
+	# a command that starts with these words: the program, and its first arguments
+	[Words_: Command one; str words[];]
+		while int i: 0; i < words.len; i++;
+			if i is 0
+				one.program is words:i;
+				continue;
+			;;
+			one.arguments++ words:i;
+		;;
+	[end]
+
+	# Whether a stopped Linux program's /proc says where it was: not when an emulator runs it (an ARM machine's qemu-user or
+	# Rosetta), whose system call and registers are its own.
+	[ProcIsTheProgram: : bln]
+		if linux.len is 0 return true;
+	[end: (Strings.Same: processor 'x86_64') or (Strings.Same: processor 'i686') or (Strings.Same: processor 'i386')]
+
+	# A shell command that uses a folder just made here, as the Linux machine runs it. Its shared folders (Lima's virtiofs)
+	# remember for a moment that a name wasn't there, so a build folder made a moment ago can be "Directory nonexistent" to
+	# the machine: tried again for up to 3 s, quietly, before it's let fail. Elsewhere, as it is.
+	# (The quiet tries are in braces with their 2>/dev/null outside: a redirection that fails is reported before one after it
+	# on the same command takes effect. The last try speaks, and the whole is its status.)
+	[Retried: ptr<u8> command: ''; : str]
+		if linux.len is 0 return ('' command);
+	[end: ('{ n=0; until { ' command '; } 2>/dev/null; do n=$((n+1)); [ $n -ge 30 ] && break; sleep 0.1; done; [ $n -lt 30 ] || ' command '; }')]
+
+	# a path on this computer as the Linux shell sees it: under WSL, C:\a\b is /mnt/c/a/b
+	[LinuxPath: ptr<u8> path: ''; : str]
+		str full: (Paths.Full: path);
+		if (OwnSystem.Kind) is not Host.WINDOWS64 return full;
+	[end: ('/mnt/' (Strings.Lower: (Strings.Part: full 0 1)) (Strings.Replace: (Strings.Part: full 2) '\\' '/'))]
+
+	# a Linux shell, to be given its own arguments (-c SCRIPT ...)
+	[Shell: Command one;]
+		if linux.len > 0
+			call Words_: one linux;
+			one.arguments++ '/bin/sh';
+			return;
+		;;
+		if (OwnSystem.Kind) is Host.WINDOWS64
+			one.program is 'wsl.exe';
+			one.arguments++ '-e' '/bin/sh';
+			return;
+		;;
+		one.program is '/bin/sh';
+	[end]
+
+	# A command that runs the program, with its standard error going where its standard output does when together is set
+	# (in order, as a PHI OS program's debug lines are among its log lines on the serial port). A Linux program's process
+	# number is written to the file pid, so it can be found if it has to be stopped. With a folder, it runs there (where the
+	# files it opens are).
+	[Prepare: Command one; ptr<u8> program: ''; Host host; bln together: false; ptr<u8> pid: ''; ptr<u8> folder: '';]
+		call Look;
+		one.together is together;
+		if (Hosts.IsWindows: host) and windows.len > 0
+			call Words_: one windows;
+			one.arguments++ (Paths.Full: program);
+			if together
+				one.settings++ 'PHI_RUN_MERGE=1';
+			;;
+			if folder:0 is not 0
+				one.settings++ ('PHI_RUN_FOLDER=' (Paths.Full: folder));
+			;;
+			return;
+		;;
+		if not (Hosts.IsLinux: host) or (host is Host.LINUX64 and (OwnSystem.Kind) is Host.LINUX64 and pid:0 is 0)
+			one.program is (Paths.Full: program);
+			if folder:0 is not 0
+				one.folder is (Paths.Full: folder);
+			;;
+			return;
+		;;
+		call Shell: one;
+		str script: '';
+		if folder:0 is not 0
+			script is ((Retried: ('cd \'' (LinuxPath: folder) '\'')) ' || exit 1; ');
+		;;
+		if pid:0 is not 0
+			script++ (Retried: ('echo $$ > \'' (LinuxPath: pid) '\'')) '; ';
+		;;
+		script++ 'exec "$0" "$@"';
+		if together
+			script++ ' 2>&1';
+		;;
+		one.arguments++ '-c' script (LinuxPath: program);
+	[end]
+
+	# runs the program in this console: its exit code
+	[Interactive: ptr<u8> program: ''; Host host; str arguments[]; : int]
+		new Command one;
+		call Prepare: one program host false '' '';
+		one.arguments++ arguments;
+		if call one.Run throws err
+			call Say.Fail: ('can\'t start ' program ': ' err.text);
+		;;
+	[end: one.code]
+
+	# ends what a program that was stopped may have left: in a Linux machine, ending the command that started it here needn't
+	# end it there, and a Windows machine's is asked for
+	[EndLeft: ptr<u8> program: ''; Host host; ptr<u8> pid: '';]
+		if (Hosts.IsLinux: host)
+			if linux.len is 0 and (OwnSystem.Kind) is not Host.WINDOWS64 return;
+			if not (Files.IsFile: pid) return;
+			str said: (Script: 'kill -KILL $(cat "$1") 2>/dev/null' pid);
+			return;
+		;;
+		if (Hosts.IsWindows: host) and windows.len > 0
+			int code: (AskWindows: '--end' (Paths.Full: program) 20000);
+		;;
+	[end]
+
+	# runs a shell script on Linux with one argument, a file's path, and gives what it printed
+	[Script: ptr<u8> script: ''; ptr<u8> file: ''; : str]
+		new Command one;
+		call Shell: one;
+		one.arguments++ '-c' script 'where' (LinuxPath: file);
+		one.keep is true;
+		one.quiet is true;
+		one.limit is 20000;
+		if call one.Run throws err return '';
+	[end: ('' (one.output.Text))]
+}

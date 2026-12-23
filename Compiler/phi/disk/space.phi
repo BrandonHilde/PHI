@@ -44,7 +44,7 @@ struct.FatSpace
 			return true;
 		;;
 		if path.len > 0
-			return (OwnSystem.WriteAt: file origin + place bytes count);
+			return (OwnSystem.WriteAt: file (origin + place) bytes count);
 		;;
 		# (each write is a cluster, a sector or a table: none overlaps another but by being the same place again, and the
 		# later one is written over the first)
@@ -62,13 +62,13 @@ struct.FatSpace
 			call Mem.Copy: into_ (whole + (place as int)) count as u32;
 			return true;
 		;;
-	[end: (OS.ReadFileAt: path origin + place into_ count) is count throws false]
+	[end: (OS.ReadFileAt: path (origin + place) into_ count) is count throws false]
 
 	# into a file, from here on: every byte, or only what's been written (the rest reads as zeros)
 	[WriteTo: ptr<u8> into_: 0; i64 from: 0; : bln]
 		if whole is not 0 return (OwnSystem.WriteAt: into_ from whole length as int);
 		while each one in pieces
-			if not (OwnSystem.WriteAt: into_ from + one.place one.bytes one.count) return false;
+			if not (OwnSystem.WriteAt: into_ (from + one.place) one.bytes one.count) return false;
 		;;
 	[end: true]
 }

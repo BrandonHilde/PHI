@@ -1,0 +1,115 @@
+# The screen of a test machine, from QEMU's screendump (a PPM file): reading pixels for `pixel` checks, and saving it as a
+# PNG for `screenshot` (Compiler/Phi.Cli/Screenshot.cs).
+use command.say;
+use data.buffer;
+use data.crc32;
+use data.zlib;
+use user.files;
+use user.strings;
+
+struct.Screen
+{
+	int width;
+	int height;
+	int from;                       # where its colours start in data: red, green and blue for each pixel, a row at a time
+	Buffer data;
+
+	# a binary PPM (P6, 8 bits per channel) read; false if it isn't one, or isn't all there yet
+	[Read: ptr<u8> path: ''; : bln]
+		call data.Clear;
+		if not (Files.Read: path data) return false;
+		int at_: 0;
+		if not (Strings.Same: (Word_: addr at_) 'P6') return false;
+		width is (Number: addr at_);
+		height is (Number: addr at_);
+		if (Number: addr at_) is not 255 or width <= 0 or height <= 0 return false;
+		from is at_ + 1;                # (the one blank after the header)
+	[end: data.bytes.len - from >= width * height * 3]
+
+	# the next word of the header, past blanks and # comments
+	[Word_: ptr<int> at_: 0; : str]
+		int i: at_:0;
+		int size: data.bytes.len;
+		while i < size
+			if data.bytes:i is '#'
+				while i < size and data.bytes:i is not '\n'
+					i++;
+				;;
+			;;
+			elif not (Strings.IsBlank: data.bytes:i)
+				break;
+			;;
+			else
+				i++;
+			;;
+		;;
+		new Buffer word;
+		while i < size and word.bytes.len < 20
+			if (Strings.IsBlank: data.bytes:i) break;
+			call word.AddByte: data.bytes:i;
+			i++;
+		;;
+		at_:0 is i;
+	[end: ('' (word.Text))]
+
+	[Number: ptr<int> at_: 0; : int]
+		str word: (Word_: at_);
+		if word.len is 0 or word.len > 6 return -1;
+		int value: 0;
+		while int i: 0; i < word.len; i++;
+			if word:i < '0' or word:i > '9' return -1;
+			value is value * 10 + (word:i - '0');
+		;;
+	[end: value]
+
+	# 0xRRGGBB at (x, y)
+	[Pixel: int x: 0; int y: 0; : int]
+		int i: from + (y * width + x) * 3;
+	[end: (data.bytes:i << 16) | (data.bytes:(i + 1) << 8) | data.bytes:(i + 2)]
+
+	[SavePng: ptr<u8> path: '';]
+		# each row: filter type 0 (none), then the colours
+		new Buffer rows;
+		ptr<u8> first: (data.Text) + from;
+		while int y: 0; y < height; y++;
+			call rows.AddByte: 0;
+			call rows.AddBytes: (first + y * width * 3) (width * 3);
+		;;
+		new Buffer packed;
+		call Zlib.Pack: (rows.Text) rows.bytes.len packed;
+
+		new Buffer png;
+		call png.AddByte: 0x89;
+		call png.Add: 'PNG\r\n';
+		call png.AddByte: 0x1A;
+		call png.AddByte: '\n';
+		new Buffer header;
+		call Big: header width as u32;
+		call Big: header height as u32;
+		call header.AddByte: 8;          # bits per channel
+		call header.AddByte: 2;          # RGB
+		call header.AddRepeated: 0 3;
+		call Chunk: png 'IHDR' header;
+		call Chunk: png 'IDAT' packed;
+		new Buffer nothing;
+		call Chunk: png 'IEND' nothing;
+		if call Files.Write: path png throws err
+			call Say.Fail: ('can\'t write ' path ': ' err.text);
+		;;
+	[end]
+
+	[Big: Buffer to; u32 value: 0;]
+		call to.AddByte: (value >> 24) as u8;
+		call to.AddByte: (value >> 16) as u8;
+		call to.AddByte: (value >> 8) as u8;
+		call to.AddByte: value as u8;
+	[end]
+
+	[Chunk: Buffer to; ptr<u8> kind: ''; Buffer body;]
+		call Big: to body.bytes.len as u32;
+		int start: to.bytes.len;
+		call to.AddBytes: kind 4;
+		call to.AddAll: body.bytes;
+		call Big: to (Crc32.Of: ((to.Text) + start) (to.bytes.len - start) as u32) as u32;
+	[end]
+}

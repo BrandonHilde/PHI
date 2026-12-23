@@ -1,0 +1,234 @@
+# Checks what a test's sound card played, from QEMU's recording of it (a 16-bit WAV file), against NAME.sound
+# (Compiler/Phi.Cli/SoundCheck.cs). Each line of NAME.sound is one check:
+#
+#   sound at least 0.8      at least this many seconds weren't silent
+#   sound at most 1.2       and no more than this many
+#   tones 440 880 440       the steady pitches heard, in order, each within 3% (a pitch heard again straight after itself
+#                           counts once)
+#
+# Blank lines and lines starting with # are skipped.
+use data.buffer;
+use data.numbers;
+use user.files;
+use user.strings;
+
+struct.Recording
+{
+	int rate;
+	int samples[];                  # left and right averaged
+	f64 sounding;                   # how many seconds of it aren't silent
+	f64 tones[];                    # its steady pitches, in Hz,
+	f64 lasting[];                  # and how many seconds each lasts
+
+	# The samples of a WAV file: why not, or ''. QEMU fills in the header's sizes only when it closes the file, so the data
+	# runs to the end of the file whatever the header says.
+	[Read: ptr<u8> path: ''; : str]
+		new Buffer wav;
+		if not (Files.Read: path wav) return 'it isn\'t there';
+		int size: wav.bytes.len;
+		ptr<u8> p: (wav.Text);
+		if size < 12 or not (Strings.Starts: p 'RIFF') return 'not a WAV file';
+		int channels: 0;
+		int bits: 0;
+		int at_: 12;
+		while at_ + 8 <= size
+			ptr<u8> chunk: p + at_;
+			int length: chunk:4 | (chunk:5 << 8) | (chunk:6 << 16) | (chunk:7 << 24);
+			if (Strings.Starts: chunk 'fmt ') and at_ + 24 <= size
+				channels is chunk:10 | (chunk:11 << 8);
+				rate is chunk:12 | (chunk:13 << 8) | (chunk:14 << 16) | (chunk:15 << 24);
+				bits is chunk:22 | (chunk:23 << 8);
+			;;
+			elif (Strings.Starts: chunk 'data')
+				if bits is not 16 or channels < 1 return (bits '-bit, ' channels ' channels (expected 16-bit)');
+				int frames: (size - at_ - 8) / (2 * channels);
+				while int f: 0; f < frames; f++;
+					int sum: 0;
+					while int c: 0; c < channels; c++;
+						ptr<u8> s: chunk + 8 + (f * channels + c) * 2;
+						int value: s:0 | (s:1 << 8);
+						if value >= 32768
+							value is value - 65536;
+						;;
+						sum is sum + value;
+					;;
+					samples++ sum / channels;
+				;;
+				return '';
+			;;
+			if length < 0 break;
+			at_ is at_ + 8 + length + (length & 1);
+		;;
+	[end: 'no data chunk']
+
+	# how long it sounds, and its steady pitches
+	[Listen]
+		int window: rate / 50;                          # 20 ms
+		if window < 1
+			window is 1;
+		;;
+		int windows: samples.len / window;
+		f64 pitches[];                                  # each window's, or 0 when it has none
+		int loud: 0;
+		while int w: 0; w < windows; w++;
+			int start: w * window;
+			f64 sum: 0.0;
+			while int i: start; i < start + window; i++;
+				f64 s: samples:i as f64;
+				sum is sum + s * s;
+			;;
+			if sum / (window as f64) < 90000.0          # (a root mean square of 300, out of 32767)
+				pitches++ 0.0;
+				continue;
+			;;
+			loud++;
+			# the pitch over two windows, so low notes still have a few cycles
+			int stop: start + 2 * window;
+			if stop > samples.len
+				stop is samples.len;
+			;;
+			pitches++ (Pitch: start stop);
+		;;
+		sounding is (loud as f64) * 0.02;
+
+		# runs of windows with the same pitch become tones
+		int from: 0;
+		while from < windows
+			f64 first: pitches:from;
+			if first is 0.0
+				from++;
+				continue;
+			;;
+			int to: from + 1;
+			while to < windows
+				if pitches:to is 0.0 or not (Sounds.Near: pitches:to first) break;
+				to++;
+			;;
+			if to - from >= 3                           # 60 ms
+				f64 run[];
+				while int i: from; i < to; i++;
+					run++ pitches:i;
+					int k: run.len - 1;
+					while k > 0
+						if run:(k - 1) <= pitches:i break;
+						run:k is run:(k - 1);
+						k--;
+					;;
+					run:k is pitches:i;
+				;;
+				f64 hz: run:(run.len / 2);
+				f64 seconds: ((to - from) as f64) * 0.02;
+				bln again: false;
+				if tones.len > 0
+					again is (Sounds.Near: tones:(tones.len - 1) hz);
+				;;
+				if again
+					lasting:(lasting.len - 1) is lasting:(lasting.len - 1) + seconds;
+				;;
+				else
+					tones++ hz;
+					lasting++ seconds;
+				;;
+			;;
+			from is to;
+		;;
+	[end]
+
+	# the frequency from where the signal rises through zero (interpolated between samples, with a little hysteresis); 0 if
+	# there are too few crossings to tell
+	[Pitch: int start: 0; int stop: 0; : f64]
+		bln ready_: false;
+		int count: 0;
+		f64 first: 0.0;
+		f64 last: 0.0;
+		while int i: start + 1; i < stop; i++;
+			if samples:i < -1000
+				ready_ is true;
+			;;
+			if not ready_ or samples:(i - 1) >= 0 or samples:i < 0 continue;
+			int before: 0 - samples:(i - 1);
+			last is ((i - 1) as f64) + (before as f64) / ((samples:i + before) as f64);
+			if count is 0
+				first is last;
+			;;
+			count++;
+			ready_ is false;
+		;;
+		if count < 3 return 0.0;
+	[end: ((count - 1) as f64) / (last - first) * (rate as f64)]
+
+	[Describe: : str]
+		new Buffer text;
+		call text.Add: 'heard ';
+		call Numbers.AddFixed: sounding 2 text;
+		call text.Add: ' s of sound; tones: ';
+		if tones.len is 0 call text.Add: 'none';
+		while int i: 0; i < tones.len; i++;
+			if i > 0 call text.Add: ', ';
+			call Numbers.AddFixed: tones:i 1 text;
+			call text.Add: ' Hz (';
+			call Numbers.AddFixed: lasting:i 2 text;
+			call text.Add: ' s)';
+		;;
+	[end: ('' (text.Text))]
+}
+
+phi.Sounds:Library
+{
+	# within 3% of what it should be
+	[Near: f64 heard: 0.0; f64 wanted: 0.0; : bln]
+		f64 off: heard - wanted;
+		if off < 0.0
+			off is 0.0 - off;
+		;;
+	[end: off <= wanted * 0.03]
+
+	[Number: ptr<u8> text: ''; : f64]
+		f64 value: 0.0;
+		call Numbers.F64: text addr value;
+	[end: value]
+
+	# '' if every check passes, otherwise what went wrong
+	[Check: ptr<u8> wav: ''; ptr<u8> checks: ''; : str]
+		if not (Files.IsFile: wav) return 'QEMU didn\'t record any sound';
+		new Recording heard;
+		str why: (heard.Read: wav);
+		if why.len > 0 return ('the recording can\'t be read: ' why);
+		call heard.Listen;
+		new Buffer text;
+		if not (Files.Read: checks text) return ('can\'t read ' checks);
+		new Pieces lines;
+		call lines.Lines: (text.Text);
+		str failures: '';
+		while each raw in lines.parts
+			str line: (Strings.Trim: raw);
+			if line.len is 0 or line:0 is '#' continue;
+			new Pieces words;
+			call words.Words: line;
+			int count: words.parts.len;
+			bln least: (Strings.Starts: line 'sound at least ');
+			if count is 4 and (least or (Strings.Starts: line 'sound at most '))
+				f64 limit: (Number: words.parts:3);
+				if least and heard.sounding < limit
+					failures++ 'expected sound at least ' words.parts:3 ' s\n';
+				;;
+				if not least and heard.sounding > limit
+					failures++ 'expected sound at most ' words.parts:3 ' s\n';
+				;;
+				continue;
+			;;
+			if count >= 2 and (Strings.Same: words.parts:0 'tones')
+				bln good: count - 1 is heard.tones.len;
+				while int i: 1; i < count and good; i++;
+					good is (Near: heard.tones:(i - 1) (Number: words.parts:i));
+				;;
+				if not good
+					failures++ 'expected the ' line '\n';
+				;;
+				continue;
+			;;
+			failures++ 'unknown check in the .sound file: ' line '\n';
+		;;
+		if failures.len is 0 return '';
+	[end: (failures (heard.Describe))]
+}

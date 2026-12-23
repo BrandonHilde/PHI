@@ -1,0 +1,390 @@
+# Running a kernel, or a 16-bit program, in QEMU: with a window, or without one for a test (Compiler/Phi.Cli/Qemu.cs).
+use command.monitor;
+use command.profiling;
+use command.say;
+use command.script;
+use command.testing;
+use command.tools;
+use command.where;
+use web.listen_linux;
+use web.listen_macos;
+use web.listen_windows;
+use web.server;
+use host.net;
+use data.buffer;
+use user.dates;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+phi.Qemu:Library
+{
+	int cores: 4;                   # how many the machine has (--cores)
+	str card: 'rtl8139';            # the network card machines get (--nic),
+	bln card_chosen: false;
+	str disk: 'ide';                # and their disk (--disk): an IDE one (drivers.ata), a virtio-blk one (drivers.virtio_blk) or
+	bln disk_chosen: false;         # an NVMe one (drivers.nvme). The BIOS boots from any of them
+	int memory: 0;                  # its memory in MB (--memory), or 0 for QEMU's 128
+	str CARDS: 'rtl8139' 'virtio';
+	str DISKS: 'ide' 'virtio' 'nvme';
+
+	# The most --memory allows: a kernel maps all of RAM at its own address, and programs start at 1 GB (0x40000000).
+	const int MOST_MEMORY: 1024;
+
+	# The network: an RTL8139 card (drivers.rtl8139), or a virtio-net card with --nic virtio (drivers.virtio_net), on QEMU's
+	# user-mode network, which gives the guest 10.0.2.15, a gateway at 10.0.2.2 (that is also the host's 127.0.0.1) and a DNS
+	# server at 10.0.2.3. romfile= leaves out the card's boot ROM (iPXE). The CPU is QEMU's usual one plus RDRAND, which
+	# crypto.random uses for random numbers (QEMU answers it with the host's random numbers). The sound card is an AC'97
+	# (drivers.ac97); audio is the -audiodev that says where its sound goes (always with id=snd0). The host's time zone goes
+	# to the guest as the fw_cfg file opt/phi/zone (minutes from UTC, as text), which drivers.rtc reads, since QEMU's clock is
+	# in UTC. Writing a value v to port 0xF4 (isa-debug-exit) makes QEMU exit with code (v << 1) | 1.
+	#   network: the card and what it's plugged into, in place of QEMU's user network (several machines on one network)
+	#   guest and here: each guest TCP port 127.0.0.1's port here reaches (an input script's tls lines), on the user network
+	#   kind: ide, virtio or nvme, in place of disk; megabytes: in place of memory
+	#   restarts: a reset restarts the machine, where it (and a triple fault) would end QEMU
+	[Machine: Command one; ptr<u8> image: ''; ptr<u8> audio: ''; str network[]; int guest[]; int here[]; ptr<u8> kind: ''; int megabytes: 0; bln restarts: false;]
+		str program: '';
+		if not (Tools.Qemu: program) call Say.Fail: Tools.why;
+		one.program is program;
+		one.arguments++ '-cpu' 'qemu32,+rdrand' '-device' 'isa-debug-exit,iobase=0xf4,iosize=0x04';
+		str which: kind;
+		if which.len is 0
+			which is disk;
+		;;
+		if (Strings.Same: which 'virtio')
+			one.arguments++ '-drive' ('file=' image ',format=raw,if=virtio');
+		;;
+		elif (Strings.Same: which 'nvme')
+			one.arguments++ '-drive' ('file=' image ',format=raw,if=none,id=disk0') '-device' 'nvme,serial=phi0,drive=disk0';
+		;;
+		else
+			one.arguments++ '-drive' ('file=' image ',format=raw,if=ide,index=0');
+		;;
+		if network.len > 0
+			one.arguments++ network;
+		;;
+		else
+			str user: 'user,id=net0';
+			while int i: 0; i < guest.len; i++;
+				user++ ',hostfwd=tcp:127.0.0.1:' here:i '-:' guest:i;
+			;;
+			one.arguments++ '-netdev' user '-device' ((Device: card) ',netdev=net0,romfile=');
+		;;
+		one.arguments++ '-audiodev' audio '-device' 'AC97,audiodev=snd0';
+		if not restarts
+			one.arguments++ '-no-reboot';       # (a triple fault stops QEMU instead of looping forever)
+		;;
+		int zone: (Dates.Offset: (OS.Now)) / 60;
+		one.arguments++ '-fw_cfg' ('name=opt/phi/zone,string=' zone);
+		int mb: megabytes;
+		if mb is 0
+			mb is memory;
+		;;
+		if mb > 0
+			one.arguments++ '-m' (mb 'M');
+		;;
+		# the other cores wait in the BIOS until a kernel starts them (proc.cores)
+		if cores > 1
+			one.arguments++ '-smp' ('' cores);
+		;;
+	[end]
+
+	# QEMU's name for a network card
+	[Device: ptr<u8> name: ''; : ptr<u8>]
+		if (Strings.Same: name 'virtio') return 'virtio-net-pci';
+	[end: 'rtl8139']
+
+	# Where the sound goes when QEMU has a window: PHI_AUDIO if it's set (a QEMU audio driver, such as none, sdl or wav),
+	# otherwise the first of these that this QEMU has.
+	[Speakers: : str]
+		str chosen: '';
+		ptr<u8> named: (Environment.Find: 'PHI_AUDIO');
+		if named is not 0
+			chosen is (Strings.Trim: named);
+		;;
+		if chosen.len is 0
+			chosen is 'none';
+			str program: '';
+			if not (Tools.Qemu: program) call Say.Fail: Tools.why;
+			new Command one;
+			one.program is program;
+			one.arguments++ '-audiodev' 'help';
+			int code: (Tools.Run: one);
+			new Pieces lines;
+			call lines.Lines: Tools.output;
+			str drivers: 'dsound' 'coreaudio' 'pipewire' 'pa' 'alsa' 'sdl';
+			while each driver in drivers
+				bln has_: false;
+				while each line in lines.parts
+					if (Strings.Same: (Strings.Trim: line) driver)
+						has_ is true;
+					;;
+				;;
+				if not has_ continue;
+				chosen is driver;
+				break;
+			;;
+		;;
+		if (Strings.Contains: chosen 'id=') return chosen;
+	[end: (chosen ',id=snd0')]
+
+	# QEMU with a window, its serial output in this terminal (or in a file): everything but starting it
+	[Window: Command one; ptr<u8> image: ''; bln debugs: false; str network[]; ptr<u8> serial: ''; int monitor: 0;]
+		int none[];
+		call Machine: one image (Speakers) network none none '' 0 false;
+		str to: 'stdio';
+		if serial:0 is not 0
+			to is ('file:' serial);
+		;;
+		one.arguments++ '-serial' to;
+		if monitor > 0
+			one.arguments++ '-monitor' ('tcp:127.0.0.1:' monitor ',server,nowait');
+		;;
+		if debugs
+			# -s: gdb server on tcp::1234, -S: wait for the debugger before running
+			str trace: (Paths.WithExtension: image '.qemu.log');
+			one.arguments++ '-s' '-S' '-d' 'int,cpu_reset' '-D' trace;
+			log 'QEMU is paused, waiting for a debugger on localhost:1234.\n';
+			log '  gdb -ex "target remote localhost:1234" -ex "set architecture i8086" -ex "break *0x7c00" -ex continue\n';
+			log 'Interrupt/reset trace: ' trace '\n';
+		;;
+	[end]
+
+	# with a window, until it's closed or the program exits: QEMU's exit code
+	[Interactive: ptr<u8> image: ''; bln debugs: false; : int]
+		new Command one;
+		str none[];
+		call Window: one image debugs none '' 0;
+		if call one.Run throws err
+			call Say.Fail: ('can\'t start ' one.program ': ' err.text);
+		;;
+	[end: one.code]
+
+	# a TCP port of this computer that nothing has
+	[FreePort: : int]
+		ptr<u8> s: (NetSystem.Open: true);
+		if s is 0 call Say.Fail: 'no socket could be made';
+		int port: (WebListen.On: s 0);
+		call NetSystem.Close: s;
+		if port is 0 call Say.Fail: 'there\'s no port to be had';
+	[end: port]
+}
+
+# A run with no display: its serial output is collected until the guest exits through isa-debug-exit, what it was to print has
+# been printed, or its time runs out. Step does what there is to do and never waits, so one loop looks after several
+# machines; Run is start to finish.
+struct.QemuRun
+{
+	new str image;
+	int limit;                      # ms
+	bln has_expected;               # what ends it early: this in its output (as Printed.Normal leaves both),
+	Buffer expected;
+	str lines[];                    # or each of these,
+	bln any;                        # or anything at all (it's the input script's end that counts)
+	bln has_script;
+	InputScript script;             # keys and clicks (see InputScript)
+	new str record;                 # what the sound card plays is saved here as a WAV file, and QEMU gets a few seconds to
+	# exit by itself (which finishes the file) once the output is done
+	bln counts;                     # the timestamp counter counts instructions (for benchmarks)
+	str network[];                  # what the network card is plugged into, in place of QEMU's user network
+	new str disk;                   # the kind of disk, in place of --disk's
+	int memory;                     # in MB, in place of --memory's
+	bln looks;                      # when its time runs out, each CPU's registers and stack are read before it's ended
+	ref WebServer servers[];        # what it can fetch from while it runs
+	ref Sampler sampler;            # phi profile's
+
+	Command qemu;                   # (its serial output is qemu.output)
+	int begun;
+	int looked;                     # how much of the output had been compared,
+	bln matched;                    # and whether it was what it should be
+	bln has_all;                    # it was, with the input script at its end:
+	int since;                      # since when
+	int where_port;
+	bln over;
+
+	bln timed_out;
+	int value;                      # what was written to isa-debug-exit, or -1 if QEMU didn't exit that way
+	bln by_itself;                  # QEMU ended without that: a triple fault (which -no-reboot turns into an exit), a reboot,
+	# or QEMU failing to start
+	StoppedThreads stopped;
+
+	[Start]
+		value is -1;
+		int guest[];
+		int here[];
+		bln restarts: false;
+		if has_script
+			while each line in script.lines
+				# a script that restarts the machine needs a reset to restart it rather than stop QEMU; a triple fault then
+				# restarts it too, and the limit catches that
+				if (Script.IsReboot: line)
+					restarts is true;
+				;;
+				# a guest port the script reaches over TLS is forwarded from a free one here
+				int port: (Script.TlsPort: line);
+				if port is 0 continue;
+				bln known: false;
+				while each one in guest
+					if one is port
+						known is true;
+					;;
+				;;
+				if known continue;
+				guest++ port;
+				here++ (Qemu.FreePort);
+			;;
+			script.guest_ports++ guest;
+			script.here_ports++ here;
+			script.monitor.port is (Qemu.FreePort);
+		;;
+		str audio: 'none,id=snd0';
+		if record.len > 0
+			audio is ('wav,id=snd0,path=' (Strings.Replace: record ',' ',,'));
+		;;
+		call Qemu.Machine: qemu image audio network guest here disk memory restarts;
+		if counts
+			# the virtual clock, and so the timestamp counter, goes up 1 ns for each instruction run (shift=0), and time spent
+			# halted is skipped (sleep=off), so a benchmark's counts are the same on every computer
+			qemu.arguments++ '-icount' 'shift=0,sleep=off';
+		;;
+		if sampler exists
+			sampler.monitor.port is (Qemu.FreePort);
+			call Listens: sampler.monitor.port;
+		;;
+		if looks
+			where_port is (Qemu.FreePort);
+			call Listens: where_port;
+		;;
+		qemu.arguments++ '-display' 'none' '-serial' 'stdio';
+		if has_script
+			call Listens: script.monitor.port;
+		;;
+		else
+			qemu.arguments++ '-monitor' 'none';
+		;;
+		qemu.keep is true;
+		qemu.sends is true;             # (nothing's sent: but at the end of its input, QEMU's serial port would close)
+		begun is (OS.GetTicks);
+		if call qemu.Start throws err
+			call Say.Fail: ('can\'t start ' qemu.program ': ' err.text);
+		;;
+	[end]
+
+	[Listens: int port: 0;]
+		qemu.arguments++ '-monitor' ('tcp:127.0.0.1:' port ',server,nowait');
+	[end]
+
+	[Run]
+		call Start;
+		while not over
+			if (Step) continue;
+			int ms: 10;
+			if servers.len > 0 or has_script or sampler exists
+				ms is 1;
+			;;
+			bln more: (qemu.Read: ms);
+			if not (qemu.Open) call OS.Sleep: 1;
+		;;
+	[end]
+
+	[Step: : bln]
+		if over return false;
+		bln moved: (qemu.Read: 0);
+		while each server in servers
+			if (server.Step)
+				moved is true;
+			;;
+		;;
+		if sampler exists
+			if (sampler.Step)
+				moved is true;
+			;;
+		;;
+		bln ended: (qemu.Wait: 0);
+		if ended
+			while (qemu.Read: 0)
+			;;
+		;;
+		if has_script
+			if (script.Step: qemu ended)
+				moved is true;
+			;;
+		;;
+		if ended
+			if qemu.code % 2 is 1
+				value is qemu.code >> 1;        # (isa-debug-exit always produces an odd exit code)
+			;;
+			else
+				by_itself is true;
+			;;
+			call Finish;
+			return true;
+		;;
+		if qemu.output.bytes.len is not looked or (any and not matched)
+			looked is qemu.output.bytes.len;
+			matched is (IsDone);
+		;;
+		bln at_end: not has_script or script.finished;
+		int now: (OS.GetTicks);
+		if not has_all and matched and at_end
+			has_all is true;
+			since is now;
+		;;
+		# after the expected output shows up, wait a moment to catch anything extra
+		int grace: 300;
+		if record.len > 0
+			grace is 3000;
+		;;
+		if has_all and now - since > grace
+			call Finish;
+			return true;
+		;;
+		# the right output with the input script still going isn't a hang: let the script finish (each of its lines ends by
+		# itself)
+		if now - begun > limit and not (matched and not at_end)
+			timed_out is true;
+			if looks call Where.FromQemu: where_port stopped;
+			call Finish;
+			return true;
+		;;
+	[end: moved]
+
+	[IsDone: : bln]
+		if any return true;
+		if not has_expected and lines.len is 0 return false;
+		new Buffer normal;
+		call Printed.Normal: (qemu.output.Text) qemu.output.bytes.len normal;
+		if has_expected return (Printed.Find: normal (expected.Text) 0) >= 0;
+	[end: (Printed.Missing: normal lines).len is 0]
+
+	[Finish]
+		over is true;
+		if qemu.going call qemu.Stop;
+		if has_script
+			bln cut: (script.Step: qemu true);
+		;;
+		if sampler exists call sampler.monitor.Shut;
+		call qemu.Finish;
+	[end]
+
+	# Why a run that didn't produce the right output stopped, so a timeout or a triple fault isn't taken for something else;
+	# otherwise when it stopped normally.
+	[Explain: ptr<u8> otherwise: ''; : str]
+		str input: '';
+		if script.problem.len > 0
+			input is (' (' script.problem ')');
+		;;
+		if timed_out return ('timed out after ' (limit / 1000) 's; use --timeout <sec> to allow longer' input);
+		if by_itself
+			str why: 'QEMU stopped by itself before the program called exit: most likely a triple fault (phi run --debug logs interrupts and resets to find it)';
+			str said: (Strings.Trim: (qemu.errors.Text));
+			if said.len > 0
+				why++ '\nQEMU said: ' said;
+			;;
+			return (why input);
+		;;
+		if script.problem.len > 0 return script.problem;
+	[end: ('' otherwise)]
+}

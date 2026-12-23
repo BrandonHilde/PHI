@@ -1,6 +1,12 @@
-# Running a program that was built, for a test (Compiler/Phi.Cli/HostRunner.cs). For now it's this computer's own: a
-# macOS program on a Mac.
+# Running a program that was built, for a test (Compiler/Phi.Cli/HostRunner.cs).
+use command.own_linux;
+use command.own_macos;
+use command.own_windows;
+use command.runner;
+use command.where;
+use program;
 use data.buffer;
+use user.files;
 use user.programs;
 use user.strings;
 
@@ -8,26 +14,63 @@ struct.RanProgram
 {
 	Buffer output;                  # what it wrote, its errors among the rest in their order
 	int code;
-	bln timed_out;                  # it was stopped when its time ran out
+	bln timed_out;                  # it was stopped when its time ran out,
+	StoppedThreads stopped;         # and where each of its threads was then
 	str settings[];                 # NAME=value, added to its environment
 
 	# start to finish, with nothing to read, for at most limit ms
-	[Run: ptr<u8> path: ''; int limit: 0;]
+	[Run: ptr<u8> path: ''; Host host; int limit: 0;]
+		str pid: '';
+		if (Hosts.IsLinux: host)
+			pid is (path '.pid');
+			if (Files.IsFile: pid) call Files.Delete: pid;
+		;;
 		new Command program;
-		program.program is path;
+		call Runner.Prepare: program path host true pid '';
 		program.keep is true;
-		program.together is true;
 		program.quiet is true;
-		program.limit is limit;
 		program.settings++ settings;
-		if call program.Run throws err
+		if call program.Start throws err
 			call output.Add: ('can\'t start ' path ': ' err.text);
 			code is -1;
 			return;
 		;;
+		int begun: (OS.GetTicks);
+		int still: 0;
+		while true
+			int left: limit - ((OS.GetTicks) - begun);
+			if left <= 0
+				timed_out is true;
+				break;
+			;;
+			if left > 100
+				left is 100;
+			;;
+			if not (program.Open)
+				if (program.Wait: left) break;
+				continue;
+			;;
+			if (program.Read: left)
+				still is 0;
+			;;
+			elif (program.Wait: 0)
+				# (it's ended, but one it started has its pipe: a second for anything more)
+				still++;
+				if still > 10 break;
+			;;
+		;;
+		if timed_out
+			call Where.Read: path host pid stopped;
+			call Runner.EndLeft: path host pid;
+			call program.Stop;
+			if (Hosts.IsWindows: host) call Runner.EndLeft: path host pid;
+		;;
+		call program.Finish;
 		call output.AddAll: program.output.bytes;
 		code is program.code;
-		timed_out is program.timed_out;
+		if timed_out
+			code is -1;
+		;;
 	[end]
 }
 
@@ -38,14 +81,20 @@ phi.Running:Library
 
 	# The C library a program couldn't be built or started without, when that's why it didn't run: what a Mac's linker says
 	# of one it can't find, and what each system's loader says when the program starts. '' when it's anything else.
-	[MissingLibrary: ptr<u8> text: ''; : str]
+	[MissingLibrary: ptr<u8> text: ''; int code: 0; Host host; : str]
 		str found: (After: text 'library not found for -l' '');
 		if found.len > 0 return found;
 		found is (After: text 'library \'' '\' not found');
 		if found.len > 0 return found;
 		found is (After: text 'Library not loaded: ' '');
 		if found.len > 0 return found;
-	[end: (After: text 'error while loading shared libraries: ' ': cannot open shared object')]
+		found is (After: text 'error while loading shared libraries: ' ': cannot open shared object');
+		if found.len > 0 or not (Hosts.IsWindows: host) return found;
+		# (Windows says it in a box, not in what the program writes: its exit code is STATUS_DLL_NOT_FOUND. From a Windows
+		# machine reached by ssh only the code's low byte comes back, and nothing written.)
+		if code is (0xC0000135 as u32) as int return 'a DLL it names';
+		if (OwnSystem.Kind) is not Host.WINDOWS64 and code is 0x35 and (Strings.Trim: text).len is 0 return 'a DLL it names';
+	[end: '']
 
 	# the word after a text, or what's between it and another on its line
 	[After: ptr<u8> text: ''; ptr<u8> before: ''; ptr<u8> stop: ''; : str]

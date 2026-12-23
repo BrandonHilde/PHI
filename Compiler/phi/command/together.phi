@@ -8,11 +8,13 @@
 # Library; the `exit 0;` that ends a program's code is blanked; and a struct, enum or class whose name another test of the
 # suite has too gets the test's number after it, wherever that file names it.
 use command.checking;
+use command.qemu;
 use command.running;
 use command.say;
 use command.testfile;
 use command.testing;
 use command.tools;
+use program;
 use source;
 use syntax.lexer;
 use syntax.nodes;
@@ -45,11 +47,14 @@ struct.JoinedTest
 	TestEdit edits[];
 	bln catches;
 	bln has_volatile;
+	bln program;                    # it has a Program class,
+	bln kernel;                     # or a Kernel
 }
 
 struct.JoinedGroup
 {
 	new str key;
+	bln kernel;                     # built as a kernel, for QEMU
 	ref JoinedTest tests[];
 }
 
@@ -66,12 +71,18 @@ struct.Joining
 		limit is timeout;
 		ref JoinedGroup groups[];
 		while each r in runs
-			if r.sample continue;
+			if r.sample or r.card.len > 0 or r.disk.len > 0 or r.network or r.fails continue;
+			if (Strings.Same: r.mode '16-bit') continue;            # (a program of 64 KB holds few)
+			bln kernel: r.host is Host.PHI_OS;
 			ref JoinedTest test: new JoinedTest;
 			if not (AsOneOfMany: r test) continue;
+			if (kernel and test.program) or (not kernel and test.kernel) continue;
 			# (a program that catches errors, or has a volatile, is built another way all through: tests that don't are kept
 			# among themselves, so each is built as it is alone)
 			str key: r.mode;
+			if kernel
+				key is ('kernel ' r.mode);
+			;;
 			if test.catches
 				key++ ' catching';
 			;;
@@ -86,6 +97,7 @@ struct.Joining
 			if g is groups.len
 				ref JoinedGroup made: new JoinedGroup;
 				made.key is key;
+				made.kernel is kernel;
 				groups++ made;
 				while g > 0
 					if not (Before: key groups:(g - 1).key) break;
@@ -177,7 +189,9 @@ struct.Joining
 				return false;
 			;;
 		;;
-		if programs_ + kernels > 1 or kernels > 0 return false;
+		if programs_ + kernels > 1 return false;
+		made.program is programs_ > 0;
+		made.kernel is kernels > 0;
 
 		# the exit that ends a program's own code is the one exit a test of many may have
 		ref Stmt last;
@@ -312,6 +326,12 @@ struct.Joining
 		programs++;
 		ref JoinedTest first: group.tests:from;
 		str way: first.run.mode;
+		if group.kernel
+			way is 'kernel';
+			if first.run.mode.len > 0
+				way++ '.' first.run.mode;
+			;;
+		;;
 		str place: (Paths.Join: (Paths.Join: (Paths.Join: first.run.folder 'build') 'together') (way '.' first.run.name));
 		if (Files.Exists: place)
 			if call Files.DeleteAll: place throws err
@@ -324,7 +344,10 @@ struct.Joining
 		str suite: (Paths.Join: place 'phi_suite.phi');
 		str built: (Paths.Join: place 'build');
 		new Command phi_;
-		phi_.arguments++ 'build' suite '--target' (Hosts.FlagName: first.run.host) '-o' built;
+		phi_.arguments++ 'build' suite '-o' built;
+		if not group.kernel
+			phi_.arguments++ '--target' (Hosts.FlagName: first.run.host);
+		;;
 		call Testing.Ask: phi_;
 		str problem: '';
 		if call phi_.Run throws err
@@ -349,16 +372,33 @@ struct.Joining
 		if most < 20000
 			most is 20000;
 		;;
-		new RanProgram ran;
-		call ran.Run: (Paths.Join: built 'phi_suite') (most + 2000 * count);
-		call Testing.Write: (Paths.Join: place 'printed.txt') ran.output;     # (to look at when a test of it didn't pass)
+		most is most + 2000 * count;
+		new Buffer output;
+		if group.kernel
+			new QemuRun machine;
+			machine.image is (Paths.Join: built 'phi_suite.img');
+			machine.limit is most;
+			machine.lines++ '=== suite done';
+			call machine.Run;
+			call Printed.Plain: machine.qemu.output output;
+		;;
+		else
+			new RanProgram ran;
+			str program: (Paths.Join: built 'phi_suite');
+			if (Hosts.IsWindows: first.run.host)
+				program++ '.exe';
+			;;
+			call ran.Run: program first.run.host most;
+			call Printed.Plain: ran.output output;
+		;;
+		call Testing.Write: (Paths.Join: place 'printed.txt') output;     # (to look at when a test of it didn't pass)
 
 		int again: count;               # where a suite of what's left starts, when this one stopped early
 		while int i: 0; i < count; i++;
 			ref JoinedTest test: group.tests:(from + i);
 			str name: test.run.name;
 			str begin: ('=== suite begin ' name '\n');
-			int start: (Printed.Find: ran.output begin);
+			int start: (Printed.Find: output begin);
 			if start < 0
 				call Why: ('(' way '): the suite from ' first.run.name ' stopped before ' name);
 				again is i;
@@ -366,7 +406,7 @@ struct.Joining
 			;;
 			start is start + begin.len;
 			# (a test that printed nothing has its end where its begin ended)
-			int stop: (Printed.Find: ran.output ('\n=== suite end ' name '\n') (start - 1));
+			int stop: (Printed.Find: output ('\n=== suite end ' name '\n') (start - 1));
 			if stop < 0
 				# (it stopped the suite: it runs alone, and what's after it together again)
 				call Why: ('(' way '): ' name ' stopped the suite from ' first.run.name ' (' place '/printed.txt)');
@@ -379,7 +419,7 @@ struct.Joining
 			call Printed.Normal: (raw.Text) raw.bytes.len expected;
 			new Buffer actual;
 			if stop > start
-				call Printed.Normal: (addr ran.output.bytes:start) (stop - start) actual;
+				call Printed.Normal: (addr output.bytes:start) (stop - start) actual;
 			;;
 			if (Printed.Same: actual expected)
 				test.run.together is true;
@@ -431,7 +471,13 @@ struct.Joining
 			call uses.Add: ('use phi_mark_' i ';\nuse ' name ';\n');
 			before is ('\\n=== suite end ' name '\\n');
 		;;
-		call uses.Add: ('\nphi.PhiSuite:Program\n{\n\tlog \'' before '=== suite done\\n\';\n\texit 0;\n}\n');
+		str ending: ('{\n\tlog \'' before '=== suite done\\n\';\n');
+		if group.kernel
+			call uses.Add: ('\nphi.PhiSuite:Kernel\n' ending '}\n');
+		;;
+		else
+			call uses.Add: ('\nphi.PhiSuite:Program\n' ending '\texit 0;\n}\n');
+		;;
 		call Testing.Write: (Paths.Join: place 'phi_suite.phi') uses;
 	[end]
 

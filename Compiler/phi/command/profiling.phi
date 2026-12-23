@@ -1,0 +1,365 @@
+# phi profile (Compiler/Phi.Cli/Profiler.cs): runs a program in QEMU while reading the CPU's registers through a monitor, many
+# times a second, then reports which PHI lines and methods the samples landed in. The program needs no changes, and runs at
+# (nearly) its usual speed. A Linux program on Linux is built with a handler that notes where it is for every millisecond of
+# CPU time it uses (test.profile_linux64).
+use command.addresses;
+use command.building;
+use command.images;
+use command.monitor;
+use command.own_linux;
+use command.own_macos;
+use command.own_windows;
+use command.qemu;
+use command.runner;
+use command.say;
+use command.testing;
+use command.where;
+use disk.space;
+use program;
+use words;
+use data.buffer;
+use data.numbers;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+# reads the registers through a monitor, over and over, until QEMU closes it
+struct.Sampler
+{
+	QemuMonitor monitor;
+	bln asked;
+	bln first;                      # its banner has been read
+	CpuState samples[];
+
+	[Step: : bln]
+		if not monitor.open
+			if monitor.failed return false;
+			if not (monitor.Connect) return false;
+		;;
+		bln moved: (monitor.Hear);
+		if not (monitor.Prompted) return moved;
+		if asked
+			CpuState one;
+			if (one.Read: (monitor.answer.Text))
+				samples++ one;
+			;;
+		;;
+		call monitor.answer.Clear;
+		asked is (monitor.Say: 'info registers');
+	[end: true]
+}
+
+# how many samples were in one place, or in one routine
+struct.ProfileCount
+{
+	MappedPlace place;
+	int count;
+}
+
+struct.ProfileCounts
+{
+	ProfileCount list[];
+}
+
+struct.Profile
+{
+	int top;                        # how many lines, and how many methods
+	Buffer report;
+	MappedPlace places[];             # where each sample that's in the program's code was
+
+	# of a kernel or a 16-bit program in QEMU, until its window is closed, an input script ends (or ''), or for this many ms
+	# (or 0): phi's exit code
+	[Kernel: ptr<u8> file: ''; ptr<u8> input: ''; int ms: 0; : int]
+		new BuildWanted wanted;
+		wanted.file is (Paths.Full: file);
+		wanted.out_ is (Paths.Join: (Paths.Join: (Paths.Folder: wanted.file) 'build') (Paths.Stem: file));
+		wanted.host is Host.PHI_OS;
+		wanted.list is true;
+		wanted.megabytes is Fat.USUAL;
+		new Built built;
+		call Images.Build: wanted built;
+		call built.Show;
+		if not (built.Good) return 1;
+		if built.is_program
+			call Say.Error: 'a user program can\'t boot by itself; profile a kernel whose rootfs has it';
+			return 1;
+		;;
+		ref Sampler sampler: new Sampler;
+		int began: (OS.GetTicks);
+		if input:0 is not 0 or ms > 0
+			new QemuRun run;
+			run.image is built.image;
+			run.limit is 600000;
+			run.sampler is sampler;
+			if input:0 is not 0
+				new Buffer text;
+				if not (Files.Read: input text) call Say.Fail: ('can\'t read ' input);
+				new Pieces lines;
+				call lines.Lines: (text.Text);
+				run.has_script is true;
+				run.any is true;
+				run.script.lines++ lines.parts;
+				run.script.folder is wanted.out_;
+				log 'profiling until the input script ends...\n';
+			;;
+			else
+				run.limit is ms;
+				new Buffer seconds;
+				call Numbers.AddShortest: ((ms as f64) / 1000.0) seconds;
+				log 'profiling for ' (Benching.Whole: (seconds.Text)) ' s...\n';
+			;;
+			call run.Run;
+			if run.script.problem.len > 0 call Say.Warning: run.script.problem;
+		;;
+		else
+			log 'profiling: close the QEMU window (or let the program exit) to see where the time went\n';
+			sampler.monitor.port is (Qemu.FreePort);
+			new Command one;
+			str none[];
+			call Qemu.Window: one built.image false none '' sampler.monitor.port;
+			if call one.Start throws err
+				call Say.Fail: ('can\'t start ' one.program ': ' err.text);
+			;;
+			while not (one.Wait: 0)
+				if not (sampler.Step) call OS.Sleep: 1;
+			;;
+		;;
+		int took: (OS.GetTicks) - began;
+
+		new NamedMaps maps;
+		str units: 'kernel.lst' 'os.lst' 'boot.lst';
+		while each unit in units
+			call Where.Add: (Paths.Join: wanted.out_ unit) '' false maps;
+		;;
+		call Tell: sampler maps took;
+		call Keep: wanted.out_;
+	[end: 0]
+
+	# the report, shown and saved
+	[Keep: ptr<u8> folder: '';]
+		log (report.Text);
+		str saved: (Paths.Join: folder 'profile.txt');
+		call Testing.Write: saved report;
+		log '(saved to ' (Building.Short: saved) ')\n';
+	[end]
+
+	[Tell: ref Sampler sampler; NamedMaps maps; int took: 0;]
+		int all: sampler.samples.len;
+		call report.Add: '\n';
+		if all is 0
+			call report.Add: 'phi profile: no samples (QEMU stopped before the first one?)\n';
+			return;
+		;;
+		int halted: 0;
+		int user: 0;
+		int elsewhere: 0;
+		while each s in sampler.samples
+			if s.halted
+				halted++;
+				continue;
+			;;
+			if s.ring is 3
+				user++;
+				continue;
+			;;
+			if not (Place: s.address maps)
+				elsewhere++;
+			;;
+		;;
+		int busy: all - halted - user;
+		call report.Add: 'phi profile: ';
+		call Numbers.AddGrouped: all as u64 report;
+		call report.Add: ' samples in ';
+		call Seconds: took;
+		call report.Add: '\n\nWhere the time went\n  ';
+		call Percent: busy all;
+		call report.Add: '  busy (the kernel, or a 16-bit program)\n';
+		if user > 0
+			call report.Add: '  ';
+			call Percent: user all;
+			call report.Add: '  busy in user programs (not broken down further yet)\n';
+		;;
+		call report.Add: '  ';
+		call Percent: halted all;
+		call report.Add: '  waiting for an interrupt (hlt)\n';
+		if places.len > 0 call Breakdown: busy;
+		if elsewhere > 0
+			call report.Add: '\n  ';
+			call Percent: elsewhere busy;
+			call report.Add: ' of the busy samples were outside the program\'s code (in the BIOS, or the 32-bit loader)\n';
+		;;
+	[end]
+
+	# the code at an address noted; false if it's in none of the program's
+	[Place: u64 address: 0; NamedMaps maps; : bln]
+		while each m in maps.list
+			int found: (m.map.Find: address);
+			if found < 0 continue;
+			places++ m.map.places:found;
+			return true;
+		;;
+	[end: false]
+
+	[Seconds: int ms: 0;]
+		call Numbers.AddFixed: ((ms as f64) / 1000.0) 1 report;
+		call report.Add: ' s';
+	[end]
+
+	[Percent: int n: 0; int of_: 0;]
+		if of_ < 1
+			of_ is 1;
+		;;
+		new Buffer text;
+		call Numbers.AddFixed: (100.0 * (n as f64) / (of_ as f64)) 1 text;
+		call report.Add: ((Strings.PadLeft: (text.Text) 6) '%');
+	[end]
+
+	[Breakdown: int busy: 0;]
+		call report.Add: '\nBusiest lines (share of the ';
+		call Numbers.AddGrouped: busy as u64 report;
+		call report.Add: ' busy samples)\n';
+		new ProfileCounts counts;
+		call Count: counts true;
+		while int i: 0; i < counts.list.len and i < top; i++;
+			MappedPlace p: counts.list:i.place;
+			str file: (Words.Text: p.file);
+			str where: '(generated)';
+			str what: (Words.Text: p.routine);
+			if file.len > 0
+				where is file;
+			;;
+			if p.line > 0
+				where is (file ':' p.line);
+				what++ ': ' (Words.Text: p.text);
+			;;
+			if what.len > 70
+				what is ((Strings.Part: what 0 67) '...');
+			;;
+			call report.Add: '  ';
+			call Percent: counts.list:i.count busy;
+			call report.Add: ('  ' (Strings.PadRight: where 36) '  ' what '\n');
+		;;
+		call report.Add: '\nBusiest methods and routines\n';
+		counts.list.len is 0;
+		call Count: counts false;
+		while int i: 0; i < counts.list.len and i < top; i++;
+			MappedPlace p: counts.list:i.place;
+			call report.Add: '  ';
+			call Percent: counts.list:i.count busy;
+			call report.Add: ('  ' (Words.Text: p.routine));
+			str file: (Words.Text: p.file);
+			if file.len > 0 call report.Add: ('  (' file ')');
+			call report.Add: '\n';
+		;;
+	[end]
+
+	# how many samples each line (or each routine) has, most first
+	[Count: ProfileCounts counts; bln by_line: false;]
+		while each p in places
+			int k: 0;
+			while k < counts.list.len
+				if counts.list:k.place.routine is p.routine and counts.list:k.place.file is p.file and (not by_line or counts.list:k.place.line is p.line) break;
+				k++;
+			;;
+			if k is counts.list.len
+				ProfileCount fresh;
+				fresh.place is p;
+				fresh.count is 0;
+				counts.list++ fresh;
+			;;
+			counts.list:k.count++;
+		;;
+		while int i: 1; i < counts.list.len; i++;
+			ProfileCount one: counts.list:i;
+			int k: i;
+			while k > 0
+				if counts.list:(k - 1).count >= one.count break;
+				counts.list:k is counts.list:(k - 1);
+				k--;
+			;;
+			counts.list:k is one;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- a Linux program
+
+	# phi profile x.phi --target linux (or linux64): run here as phi run would run it, and when it ends what the handler noted
+	# is counted by line and by method
+	[Program: ptr<u8> file: ''; Host host; str arguments[]; : int]
+		if not (Hosts.IsLinux: host) or (OwnSystem.Kind) is not Host.LINUX64
+			call Say.Error: 'phi profile --target profiles a Linux program on Linux (linux or linux64); a kernel is profiled without --target';
+			return 1;
+		;;
+		new BuildWanted wanted;
+		wanted.file is (Paths.Full: file);
+		wanted.out_ is (Paths.Join: (Paths.Join: (Paths.Folder: wanted.file) 'build') ((Paths.Stem: file) '.' (Hosts.FlagName: host) '.profile'));
+		wanted.added is '\nuse test.profile_linux32;\nuse test.profile_linux64;\n';
+		wanted.host is host;
+		wanted.list is true;
+		wanted.megabytes is Fat.USUAL;
+		new Built built;
+		call Images.Build: wanted built;
+		call built.Show;
+		if not (built.Good) return 1;
+
+		str here: '';
+		if not (Environment.Folder: here)
+			here is '.';
+		;;
+		str noted: (Paths.Join: here 'phi-profile.samples');            # where the program writes where it was
+		if (Files.IsFile: noted) call Files.Delete: noted;
+		int began: (OS.GetTicks);
+		int code: (Runner.Interactive: built.executable host arguments);
+		int took: (OS.GetTicks) - began;
+		new Buffer bytes;
+		bln some: (Files.Read: noted bytes);
+		if some call Files.Delete: noted;
+		new NamedMaps maps;
+		call Where.MapsIn: wanted.out_ maps;
+		int width: 4;
+		if (Hosts.Is64: host)
+			width is 8;
+		;;
+		int all: 0;
+		while int i: 0; i + width <= bytes.bytes.len; i is i + width;
+			u64 address: 0;
+			while int b: width - 1; b >= 0; b--;
+				address is (address << 8) | bytes.bytes:(i + b);
+			;;
+			all++;
+			bln mapped: (Place: address maps);
+		;;
+		call TellProgram: all took code;
+		call Keep: wanted.out_;
+	[end: 0]
+
+	[TellProgram: int all: 0; int took: 0; int code: 0;]
+		call report.Add: '\n';
+		if all is 0
+			call report.Add: 'phi profile: no samples in ';
+			call Seconds: took;
+			call report.Add: ': the program used under a millisecond of CPU time (waiting uses none)\n';
+			return;
+		;;
+		# a sample for each millisecond of CPU time; the rest of the time it was waiting
+		call report.Add: 'phi profile: ';
+		call Numbers.AddGrouped: all as u64 report;
+		call report.Add: ' samples, one for each millisecond of CPU time, in ';
+		call Seconds: took;
+		if code is not 0 call report.Add: (' (the program ended with ' code ')');
+		call report.Add: '\n';
+		if took > 50 and all < took * 9 / 10
+			call report.Add: '  (busy for about ';
+			call Seconds: all;
+			call report.Add: '; waiting the rest, for input, files, the network or a sleep)\n';
+		;;
+		if places.len > 0 call Breakdown: all;
+		if places.len < all
+			call report.Add: '\n  ';
+			call Percent: (all - places.len) all;
+			call report.Add: ' of the samples were outside the program\'s code (in Linux\'s own, on its way into or out of a system call)\n';
+		;;
+	[end]
+}

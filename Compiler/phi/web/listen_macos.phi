@@ -20,6 +20,12 @@ phi.WebListen:MacOS
 		if (LibC.getsockname: (s as int) addr place addr length) is not 0 return 0;
 	[end: (HostNet.PortOf: addr place) as int]
 
+	# what's sent goes at once, however little it is (TCP_NODELAY)
+	[AtOnce: ptr<u8> s: 0;]
+		int yes: 1;
+		call LibC.setsockopt: (s as int) 6 1 addr yes 4;
+	[end]
+
 	[DoneSending: ptr<u8> s: 0;]
 		call LibC.shutdown: (s as int) 1;
 	[end]

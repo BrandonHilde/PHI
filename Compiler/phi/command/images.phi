@@ -69,10 +69,14 @@ struct.DiskPrograms
 		call Images.Build: one built;
 		# (a mistake in code that several programs use is said once, not once for each)
 		while each e in built.errors
-			call Once: errors e;
+			if not (Images.Holds: errors e)
+				errors++ e;
+			;;
 		;;
 		while each w in built.warnings
-			call Once: warnings w;
+			if not (Images.Holds: warnings w)
+				warnings++ w;
+			;;
 		;;
 		if not (built.Good) return false;
 		if not built.is_program
@@ -82,17 +86,6 @@ struct.DiskPrograms
 		bytes:0 is built.bytes;
 		size:0 is built.size;
 	[end: true]
-
-	[Once: str list_[]; ptr<u8> text: '';]
-		while each one in list_
-			if (Strings.Same: one text) return;
-		;;
-		if list_ is errors
-			errors++ text;
-			return;
-		;;
-		warnings++ text;
-	[end]
 }
 
 phi.Images:Library
@@ -113,6 +106,12 @@ phi.Images:Library
 	# A PHI OS program's code and variables, at most: 16 MB less its stack (16 pages), the gap under it (2) and the spare its
 	# running out becomes an error on (2). See Process.Spawn.
 	const int MOST_PROGRAM: 16695296;
+
+	[Holds: str all[]; ptr<u8> text: ''; : bln]
+		while each one in all
+			if (Strings.Same: one text) return true;
+		;;
+	[end: false]
 
 	[Build: BuildWanted w; Built built;]
 		if not (Files.IsFile: w.file)
@@ -195,10 +194,10 @@ phi.Images:Library
 	[end]
 
 	# A program that was just ended can keep its file open a moment longer on Windows: up to 5 seconds are waited for it.
+	# It's written over the old one, not put in its place: a Linux machine that shares this folder remembers for a second
+	# that the old file is gone, and would say there's no such program.
 	[WriteWhenFree: ptr<u8> path: ''; ptr<u8> bytes: 0; int size: 0; : bln]
 		while int tries: 0; tries < 50; tries++;
-			# (a Mac keeps what it knows of a program's signature with its file: a new file, not the old one written over)
-			call Files.Delete: path;
 			if (OS.WriteFile: path bytes size) is 1 return true;
 			call OS.Sleep: 100;
 		;;
@@ -313,7 +312,7 @@ phi.Images:Library
 		ptr<u8> file: (OwnSystem.Open: built.image);
 		if file is (-1) as ptr<u8> call Say.Fail: ('can\'t write ' built.image);
 		u8 zero: 0;
-		bln good: (OwnSystem.WriteAt: file head_size + partition.length - 1 addr zero 1);
+		bln good: (OwnSystem.WriteAt: file (head_size + partition.length - 1) addr zero 1);
 		if good
 			good is (OwnSystem.WriteAt: file 0 head head_size);
 		;;

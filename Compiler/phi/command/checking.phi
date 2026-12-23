@@ -716,6 +716,18 @@ phi.Checking:Library
 		;;
 	[end: false]
 
+	# by name, whatever its letters' case
+	[AddInOrder: FileNames all; ptr<u8> file: '';]
+		all.list++ file;
+		int k: all.list.len - 1;
+		while k > 0
+			if not (Sooner: file all.list:(k - 1)) break;
+			all.list:k is all.list:(k - 1);
+			k--;
+		;;
+		all.list:k is file;
+	[end]
+
 	# the .phi files in a folder and in those in it, but for what's built or hidden (.NAME.phi: an editor's copy of unsaved
 	# text, here for a moment), whatever case their names are written in
 	[PhiFiles: ptr<u8> folder: ''; FileNames files;]

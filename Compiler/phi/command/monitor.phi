@@ -1,0 +1,152 @@
+# QEMU's monitor, on a TCP port of this computer: an input script presses keys through it, and the CPUs' registers are read
+# from it. Nothing here waits but Ask.
+use host.net;
+use data.buffer;
+use user.strings;
+
+struct.QemuMonitor
+{
+	int port;
+	ptr<u8> socket;
+	bln open;
+	bln failed;                     # it never answered, or it has closed
+	bln begun;
+	int since;                      # when connecting began
+	int tried;
+	Buffer answer;                  # what it has said since this was last emptied
+
+	# connected yet? QEMU is given 5 seconds to start listening
+	[Connect: : bln]
+		if open return true;
+		if failed return false;
+		int now: (OS.GetTicks);
+		if not begun
+			begun is true;
+			since is now;
+			tried is now - 1000;
+		;;
+		if socket is not 0
+			int how: (NetSystem.Connected: socket);
+			if how is 0 and now - since < 5000 return false;
+			if how is 1
+				open is true;
+				return true;
+			;;
+			call NetSystem.Close: socket;
+			socket is 0;
+		;;
+		if now - since > 5000
+			failed is true;
+			return false;
+		;;
+		if now - tried < 50 return false;
+		tried is now;
+		socket is (NetSystem.Open: true);
+		if socket is 0 return false;
+		int how: (NetSystem.Connect: socket 0x7F000001 port);
+		if how is 1
+			open is true;
+			return true;
+		;;
+		if how < 0
+			call NetSystem.Close: socket;
+			socket is 0;
+		;;
+	[end: false]
+
+	# a line to it; false once it has closed
+	[Say: ptr<u8> line: ''; : bln]
+		if not open return false;
+		str whole: (line '\n');
+		int done: 0;
+		int began: (OS.GetTicks);
+		while done < whole.len
+			ptr<u8> from: whole;
+			int gone: (NetSystem.Send: socket (from + done) (whole.len - done) as u32);
+			if gone < 0
+				call Shut;
+				return false;
+			;;
+			done is done + gone;
+			if gone is 0
+				if (OS.GetTicks) - began > 3000 return false;
+				call OS.Sleep: 1;
+			;;
+		;;
+	[end: true]
+
+	# what it has said by now, into answer: whether there was anything (its banner, prompts and echo are read even when nobody
+	# wants them, so it never waits to write more)
+	[Hear: : bln]
+		if not open return false;
+		bln some: false;
+		u8 bytes[4096];
+		while true
+			int got: (NetSystem.Receive: socket bytes 4096);
+			if got < 0
+				call Shut;
+				break;
+			;;
+			if got is 0 break;
+			call answer.AddBytes: bytes got;
+			some is true;
+		;;
+	[end: some]
+
+	# whether it has said all it will, and waits: its prompt is the last of it
+	[Prompted: : bln]
+		int i: answer.bytes.len;
+		while i > 0
+			if not (Strings.IsBlank: answer.bytes:(i - 1)) break;
+			i--;
+		;;
+		if i < 6 return false;
+		str prompt: '(qemu)';
+		while int k: 0; k < 6; k++;
+			if answer.bytes:(i - 6 + k) is not prompt:k return false;
+		;;
+	[end: true]
+
+	# waits until it's ready for a line; false if it closes, or takes 3 seconds
+	[Ready: : bln]
+		int began: (OS.GetTicks);
+		while not (Prompted)
+			if (Hear) continue;
+			if not open or (OS.GetTicks) - began > 3000 return false;
+			call OS.Sleep: 1;
+		;;
+	[end: true]
+
+	# what it says to a line, without the codes it draws its line with
+	[Ask: ptr<u8> line: ''; : str]
+		call answer.Clear;
+		if not (Say: line) return '';
+		if not (Ready) return '';
+		new Buffer plain;
+		int i: 0;
+		while i < answer.bytes.len
+			if answer.bytes:i is 27 and i + 1 < answer.bytes.len
+				if answer.bytes:(i + 1) is '['
+					i is i + 2;
+					while i < answer.bytes.len
+						u8 c: answer.bytes:i;
+						i++;
+						if (c >= 'A' and c <= 'Z') or (c >= 'a' and c <= 'z') break;
+					;;
+					continue;
+				;;
+			;;
+			call plain.AddByte: answer.bytes:i;
+			i++;
+		;;
+	[end: ('' (plain.Text))]
+
+	[Shut]
+		if socket is not 0
+			call NetSystem.Close: socket;
+			socket is 0;
+		;;
+		open is false;
+		failed is true;
+	[end]
+}

@@ -1,0 +1,313 @@
+# Maps addresses in a unit (a kernel, or a 16-bit program's OS classes or boot sector) to the PHI line or library routine
+# that produced them (Compiler/Phi.Cli/Profiler.cs, AddressMap). It reads the assembler's listing of the generated .asm,
+# which has each instruction's offset, and the generator's comments: "; N: text" above each line's code, and "; method
+# Class.Name (file)", "; ---- class Name (file)", "; asm.Name" and "; ---- library: file.asm" where each piece of code starts.
+use words;
+use data.buffer;
+use user.files;
+use user.strings;
+
+# Where a piece of code came from: a PHI source line, or a routine with no line (library assembly).
+struct.MappedPlace
+{
+	Word routine;                   # the method (Class.Method), class body, asm. block or library routine
+	Word file;                      # the .phi file, or the library's .asm file
+	int line;                       # the PHI source line, or 0 for code that has none
+	Word text;
+}
+
+struct.AddressMap
+{
+	MappedPlace places[];             # each stretch of code: what it is,
+	u32 from[];                     # and where it starts
+	u32 returns[];                  # the address right after each call instruction, where its call returns to: in order
+	u32 stop;                       # where the code ends
+
+	# (while it's read)
+	MappedPlace now;
+	MappedPlace callers[];            # where each method written out in place was written
+	int column;                     # the source text starts in the same column on every line: where the header comment is
+	u32 org;
+	bln library;
+	bln labelled;                   # the comment just read named the code, so its label doesn't
+	bln begun;
+
+	[Load: ptr<u8> path: ''; : bln]
+		new Buffer text;
+		if not (Files.Read: path text) return false;
+		ptr<u8> all: (text.Text);
+		int size: text.bytes.len;
+		now.routine is (Words.Of: '(start)');
+		now.file is (Words.Of: '');
+		now.text is now.file;
+		int i: 0;
+		while i < size
+			int start: i;
+			while i < size and all:i is not '\n'
+				i++;
+			;;
+			int finish: i;
+			i++;
+			while finish > start and (Strings.IsBlank: all:(finish - 1))
+				finish--;
+			;;
+			all:finish is 0;
+			if not begun
+				begun is true;
+				column is (Strings.Find: (all + start) ';');
+				if column < 0
+					column is 0;
+				;;
+			;;
+			if finish - start <= column continue;
+			if not (Line: (all + start) (finish - start)) break;
+		;;
+	[end: true]
+
+	# false at the variables: no more code
+	[Line: ptr<u8> raw: ''; int size: 0; : bln]
+		ptr<u8> source: raw + column;
+		ptr<u8> line: source;
+		while (Strings.IsBlank: line:0)
+			line is line + 1;
+		;;
+		if line:0 is ';'
+			return (Comment: line);
+		;;
+		if (Strings.Starts: line 'org ')
+			org is (Addresses.Number: (line + 4));
+			return true;
+		;;
+		int name: (Addresses.WordLength: source);
+		if name > 0 and source:name is ':' and (source:0 < '0' or source:0 > '9')
+			# a label at the start of a line begins a routine of its own, except a method's own label and the generator's jump
+			# targets
+			str label: (Strings.Part: source 0 name);
+			if labelled
+				labelled is false;
+			;;
+			elif library or not (Addresses.IsJump: label)
+				call Begin: label '';
+				if library
+					now.file is library_file;
+				;;
+			;;
+		;;
+
+		# the offset: a line's number, then eight digits in hex, then the instruction's bytes
+		int k: 0;
+		while k < column and (Strings.IsBlank: raw:k)
+			k++;
+		;;
+		int digits: k;
+		while k < column and raw:k >= '0' and raw:k <= '9'
+			k++;
+		;;
+		if k is digits or raw:k is not ' ' or k + 10 >= column return true;
+		k++;
+		u32 offset: 0;
+		while int d: 0; d < 8; d++;
+			int digit: (Addresses.HexDigit: raw:(k + d));
+			if digit < 0 return true;
+			offset is (offset * 16 + digit) as u32;
+		;;
+		if raw:(k + 8) is not ' ' or (Strings.IsBlank: raw:(k + 9)) return true;
+		u32 address: org + offset;
+		if from.len is 0
+			call Stretch: address;
+		;;
+		elif not (Addresses.SamePlace: places:(places.len - 1) now)
+			call Stretch: address;
+		;;
+		stop is address + 1;
+		# (NASM lists a macro's lines with how deep they are in front: <1>)
+		if line:0 is '<'
+			int close: (Strings.Find: line '>');
+			if close > 0
+				line is line + close + 1;
+				while (Strings.IsBlank: line:0)
+					line is line + 1;
+				;;
+			;;
+		;;
+		if not (Strings.Starts: (Strings.Lower: (Strings.Part: line 0 4)) 'call') or (Addresses.WordLength: line) is not 4 return true;
+		# (an address the assembler fills in later is in [] or ())
+		int bytes: 0;
+		int b: k + 9;
+		while b < column
+			if (Strings.IsBlank: raw:b) break;
+			if (Addresses.HexDigit: raw:b) >= 0
+				bytes++;
+			;;
+			b++;
+		;;
+		returns++ address + (bytes / 2) as u32;
+	[end: true]
+
+	Word library_file;
+
+	[Stretch: u32 address: 0;]
+		from++ address;
+		places++ now;
+	[end]
+
+	[Begin: ptr<u8> routine: ''; ptr<u8> file: '';]
+		now.routine is (Words.Of: routine);
+		now.file is (Words.Of: file);
+		now.line is 0;
+		now.text is (Words.Of: '');
+	[end]
+
+	# what a comment says of the code after it
+	[Comment: ptr<u8> line: ''; : bln]
+		if (Strings.Same: line '; ---- data') return false;
+		if line:1 is not ' ' return true;
+		ptr<u8> said: line + 2;
+		# a name, and the file in brackets at the end
+		int size: (Strings.Length: said);
+		int open: -1;
+		if size > 2 and said:(size - 1) is ')'
+			open is (Strings.FindLast: said ' (');
+		;;
+		if said:0 >= '0' and said:0 <= '9' and not library
+			int k: 0;
+			while said:k >= '0' and said:k <= '9'
+				k++;
+			;;
+			if said:k is ':' and said:(k + 1) is ' '
+				now.line is (Addresses.Number: said) as int;
+				now.text is (Words.Of: (Strings.Trim: (said + k + 2)));
+				return true;
+			;;
+		;;
+		if not library
+			if open > 0
+				int out_: (Strings.Find: said ', written out here (');
+				if out_ > 0
+					callers++ now;
+					str where: (Words.Text: now.routine);
+					call Begin: ((Strings.Part: said 0 out_) ' (written out in ' where ')') (Strings.Part: said (open + 2) (size - open - 3));
+					return true;
+				;;
+			;;
+			if (Strings.Ends: said ', written out up to here') and callers.len > 0
+				now is callers:(callers.len - 1);
+				callers.len is callers.len - 1;
+				return true;
+			;;
+		;;
+		if (Strings.Starts: said '---- class ') and open > 11
+			call Begin: ((Strings.Part: said 11 (open - 11)) ' (class body)') (Strings.Part: said (open + 2) (size - open - 3));
+			return true;
+		;;
+		if open > 0
+			str kinds: 'method ' 'event ' 'interrupt handler ';
+			while each kind in kinds
+				if not (Strings.Starts: said kind) continue;
+				# (a name may have a space in it: Map<str int>.Set, a method of a struct made from a template)
+				call Begin: (Strings.Part: said kind.len (open - kind.len)) (Strings.Part: said (open + 2) (size - open - 3));
+				labelled is true;
+				return true;
+			;;
+		;;
+		if (Strings.Starts: said 'asm.') and not (Strings.Contains: said ' ')
+			call Begin: said '';
+			labelled is true;
+			return true;
+		;;
+		if (Strings.Starts: said '---- library: ')
+			library is true;
+			str name: (Strings.Part: said 14);
+			int space: (Strings.Find: name ' ');
+			if space > 0
+				name is (Strings.Part: name 0 space);
+			;;
+			call Begin: ('(' name ')') name;
+			library_file is now.file;
+		;;
+	[end: true]
+
+	# Whether a value is where one of this unit's calls returns to, so a value found on a stack is (most likely) a call that
+	# hasn't returned yet.
+	[IsReturn: u64 value: 0; : bln]
+		if returns.len is 0 or value > 0xFFFFFFFF return false;
+		int low: 0;
+		int high: returns.len - 1;
+		while low < high
+			int middle: (low + high) / 2;
+			if returns:middle < value
+				low is middle + 1;
+				continue;
+			;;
+			high is middle;
+		;;
+	[end: returns:low is value]
+
+	# the code at an address: its place in places, or -1 if it isn't in this unit's code
+	[Find: u64 address: 0; : int]
+		if from.len is 0 or address >= stop return -1;
+		if address < from:0 return -1;
+		int low: 0;
+		int high: from.len - 1;
+		while low < high
+			int middle: (low + high + 1) / 2;
+			if from:middle <= address
+				low is middle;
+				continue;
+			;;
+			high is middle - 1;
+		;;
+	[end: low]
+}
+
+phi.Addresses:Library
+{
+	[SamePlace: MappedPlace a; MappedPlace b; : bln]
+	[end: a.line is b.line and a.routine is b.routine and a.file is b.file and a.text is b.text]
+
+	# a number, in hex after 0x
+	[Number: ptr<u8> text: ''; : u32]
+		u32 value: 0;
+		if (Strings.Starts: text '0x')
+			int i: 2;
+			while (HexDigit: text:i) >= 0
+				value is (value * 16 + (HexDigit: text:i)) as u32;
+				i++;
+			;;
+			return value;
+		;;
+		int i: 0;
+		while text:i >= '0' and text:i <= '9'
+			value is (value * 10 + (text:i - '0')) as u32;
+			i++;
+		;;
+	[end: value]
+
+	[HexDigit: u8 c: 0; : int]
+		if c >= '0' and c <= '9' return c - '0';
+		if c >= 'A' and c <= 'F' return c - 'A' + 10;
+		if c >= 'a' and c <= 'f' return c - 'a' + 10;
+	[end: -1]
+
+	# how many letters, digits and _ a text starts with
+	[WordLength: ptr<u8> text: ''; : int]
+		int i: 0;
+		while text:i is '_' or (text:i >= 'a' and text:i <= 'z') or (text:i >= 'A' and text:i <= 'Z') or (text:i >= '0' and text:i <= '9')
+			i++;
+		;;
+	[end: i]
+
+	# a label the generator makes for jumps inside a method (phi_while_3, phi_inbounds_12)
+	[IsJump: ptr<u8> label: ''; : bln]
+		if not (Strings.Starts: label 'phi_') return false;
+		int i: 4;
+		while label:i >= 'a' and label:i <= 'z'
+			i++;
+		;;
+		if i is 4 or label:i is not '_' or label:(i + 1) is 0 return false;
+		i++;
+		while label:i >= '0' and label:i <= '9'
+			i++;
+		;;
+	[end: label:i is 0]
+}

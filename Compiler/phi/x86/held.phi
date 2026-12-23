@@ -1280,7 +1280,7 @@ phi.X86Held:Library
 		if long < 3 or long > 4 or name:0 is not 'r' or name:1 is not '1' or name:2 < '2' or name:2 > '5' return false;
 	[end: long is 3 or name:3 is 'd' or name:3 is 'w' or name:3 is 'b']
 
-	# an instruction that uses esi or edi itself: rep, movsb, stosd, pushad ... 
+	# an instruction that uses esi or edi itself: rep, movsb, stosd, pushad ...
 	[UsesBoth: ptr<u8> name: 0; int long: 0; : bln]
 	[end: (StringOp: name long) > 0]
 

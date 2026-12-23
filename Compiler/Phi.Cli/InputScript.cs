@@ -234,6 +234,11 @@ namespace Phi.Cli
                             Thread.Sleep(20);
                         }
                         seen = Math.Max(seen, found + text.Length);
+                        // the rest of its line first: what comes next may restart the machine in the middle
+                        // of it. A prompt never ends its line, so not for long.
+                        clock.Restart();
+                        while (clock.ElapsedMilliseconds < 50 && !cancel.IsCancellationRequested
+                               && serial().IndexOf('\n', found + text.Length) < 0) Thread.Sleep(5);
                         break;
                     }
 

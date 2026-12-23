@@ -97,8 +97,9 @@ namespace Phi.Cli
             Directory.CreateDirectory(outDir);
 
             var source = SourceFile.Load(phiFile);
+            // (both named from here, so what the kernel's folder has is called the same in every program of its disk)
             CompileResult compiled = PhiCompiler.Compile(new SourceFile(Path.GetRelativePath(Environment.CurrentDirectory, phiFile), source.Text + appendSource),
-                                                         kernel: kernel, host: host, debug: debug && (host.IsWindows() || host.IsMacOS()));
+                                                         kernel: kernel != null ? Path.GetRelativePath(Environment.CurrentDirectory, kernel) : null, host: host, debug: debug && (host.IsWindows() || host.IsMacOS()));
 
             foreach (Diagnostic d in compiled.Diagnostics)
                 (d.Severity == Severity.Error ? result.Errors : result.Warnings).Add(d.ToString());

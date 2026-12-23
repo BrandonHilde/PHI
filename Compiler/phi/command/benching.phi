@@ -1,0 +1,210 @@
+# Benchmarks (Compiler/Phi.Cli/BenchCheck.cs). One is a test named bench_NAME that writes "bench WHAT COUNT" lines to COM1
+# (lib/phi/test/bench.phi does). phi test --bench runs it under QEMU's -icount, where the timestamp counter goes up with the
+# instructions run, so a count is the same on any computer, and compares each count with the one saved in NAME.bench: a count
+# more than the tolerance above its baseline fails the test. The first run, and --save-bench, save the counts as the baselines.
+use command.say;
+use command.testing;
+use data.buffer;
+use data.numbers;
+use user.files;
+use user.paths;
+use user.strings;
+
+struct.BenchCount
+{
+	new str name;
+	u64 count;
+}
+
+struct.BenchCounts
+{
+	new BenchCount list[];
+
+	[Add: ptr<u8> name: ''; u64 count: 0;]
+		list++;
+		list:(list.len - 1).name is name;
+		list:(list.len - 1).count is count;
+	[end]
+
+	# the last with that name, or -1
+	[Of: ptr<u8> name: ''; : int]
+		int found: -1;
+		while int i: 0; i < list.len; i++;
+			if (Strings.Same: list:i.name name)
+				found is i;
+			;;
+		;;
+	[end: found]
+
+	[Width: : int]
+		int width: 0;
+		while each one in list
+			if one.name.len > width
+				width is one.name.len;
+			;;
+		;;
+	[end: width]
+
+	# the counts in a run's output, in the order they were written
+	[Parse: Buffer output;]
+		new Pieces lines;
+		call lines.Lines: (output.Text);
+		while each raw in lines.parts
+			str line: (Strings.Trim: raw);
+			if not (Strings.Starts: line 'bench ') continue;
+			call Take: (Strings.Part: line 6);
+		;;
+	[end]
+
+	# NAME.bench: a name and its count on each line (the count is the last word); # starts a comment
+	[Load: ptr<u8> path: '';]
+		new Buffer text;
+		if not (Files.Read: path text) return;
+		new Pieces lines;
+		call lines.Lines: (text.Text);
+		while each raw in lines.parts
+			str line: (Strings.Trim: raw);
+			if line.len is 0 or line:0 is '#' continue;
+			call Take: line;
+		;;
+	[end]
+
+	# a line's name and the count after its last space, if it has one
+	[Take: str line;]
+		int space: (Strings.FindLast: line ' ');
+		if space <= 0 return;
+		u64 count: 0;
+		str digits: (Strings.Part: line (space + 1));
+		if digits.len is 0 return;
+		if (Numbers.Whole: digits 10 addr count) is not digits.len return;
+		call Add: (Strings.Trim: (Strings.Part: line 0 space)) count;
+	[end]
+
+	[Save: ptr<u8> path: '';]
+		new Buffer text;
+		call text.Add: '# Counts from phi test --bench (instructions run, under QEMU\'s -icount).\n';
+		call text.Add: '# phi test --bench --save-bench replaces them with the latest counts.\n';
+		int width: (Width);
+		while each one in list
+			call text.Add: ((Strings.PadRight: one.name width) '  ');
+			call text.AddUnsigned: one.count;
+			call text.AddByte: '\n';
+		;;
+		call Testing.Write: path text;
+	[end]
+}
+
+phi.Benching:Library
+{
+	f64 tolerance: 2.0;             # how much more than its baseline (in percent) a count may be before the test fails
+	bln saves: false;               # the counts are saved as the new baselines
+
+	[IsBenchmark: ptr<u8> name: ''; : bln]
+	[end: (Strings.Starts: (Strings.Lower: name) 'bench_')]
+
+	# Compares a benchmark's counts with its baseline (saving them when there is none, or with saves), adding a line per count
+	# to report. '' when no count got worse than the tolerance allows, otherwise why it failed.
+	[Check: ptr<u8> path: ''; Buffer output; TestReport report; : str]
+		new BenchCounts now;
+		call now.Parse: output;
+		str file: (Paths.Name: path);
+		if now.list.len is 0 return 'a benchmark has to write bench lines (use test.bench; call Bench.Start; ... call Bench.Stop: \'name\';)';
+		while int i: 0; i < now.list.len; i++;
+			if (now.Of: now.list:i.name) is not i return ('two counts are called \'' now.list:i.name '\'; give each one its own name');
+		;;
+		int width: (now.Width);
+		bln first: not (Files.IsFile: path);
+		if first or saves
+			call now.Save: path;
+			while each one in now.list
+				report.lines++ ((Strings.PadRight: one.name width) '  ' (Strings.PadLeft: (Grouped: one.count) 15));
+			;;
+			if first
+				report.lines++ ('(the first counts: saved to ' file ')');
+				return '';
+			;;
+			report.lines++ ('(saved to ' file ')');
+			return '';
+		;;
+
+		new BenchCounts before;
+		call before.Load: path;
+		str slower: '';
+		bln faster: false;
+		bln fresh: false;
+		while each one in now.list
+			str line: ((Strings.PadRight: one.name width) '  ' (Strings.PadLeft: (Grouped: one.count) 15));
+			int k: (before.Of: one.name);
+			if k < 0
+				report.lines++ (line '  (new: not in ' file ')');
+				fresh is true;
+				continue;
+			;;
+			u64 was: before.list:k.count;
+			f64 change: 0.0;
+			if was is not 0
+				change is ((one.count as f64) - (was as f64)) / (was as f64) * 100.0;
+			;;
+			str by: (Signed: change);
+			line++ '  ' (Strings.PadLeft: by 7) '%  (was ' (Grouped: was) ')';
+			if change > tolerance
+				line++ '  SLOWER';
+				if slower.len > 0
+					slower++ ', ';
+				;;
+				slower++ one.name ': ' by '%';
+			;;
+			if change < 0.0 - tolerance
+				line++ '  faster';
+				faster is true;
+			;;
+			report.lines++ line;
+		;;
+		str gone: '';
+		while int i: 0; i < before.list.len; i++;
+			str name: before.list:i.name;
+			if (now.Of: name) >= 0 or (before.Of: name) is not i continue;
+			if gone.len > 0
+				gone++ ', ';
+			;;
+			gone++ name;
+		;;
+		if slower.len is 0 and gone.len is 0
+			if faster or fresh
+				report.lines++ '(phi test --bench --save-bench keeps these as the new counts)';
+			;;
+			return '';
+		;;
+		str why: '';
+		if slower.len > 0
+			new Buffer percent;
+			call Numbers.AddShortest: tolerance percent;
+			why is ('more than ' (Whole: (percent.Text)) '% over the counts in ' file ': ' slower);
+		;;
+		if gone.len > 0
+			if why.len > 0
+				why++ '\n';
+			;;
+			why++ 'not measured any more: ' gone ' (--save-bench forgets them)';
+		;;
+	[end: why]
+
+	# a number without the .0 a whole one has
+	[Whole: ptr<u8> text: ''; : str]
+		if (Strings.Ends: text '.0') return (Strings.Part: text 0 ((Strings.Length: text) - 2));
+	[end: ('' text)]
+
+	[Grouped: u64 count: 0; : str]
+		new Buffer text;
+		call Numbers.AddGrouped: count text;
+	[end: ('' (text.Text))]
+
+	# +1.2, -0.3 or 0.0
+	[Signed: f64 change: 0.0; : str]
+		new Buffer text;
+		call Numbers.AddFixed: change 1 text;
+		str said: (text.Text);
+		if (Strings.Same: said '-0.0') return '0.0';
+		if change > 0.0 and not (Strings.Same: said '0.0') return ('+' said);
+	[end: said]
+}

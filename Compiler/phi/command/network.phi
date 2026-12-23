@@ -1,0 +1,552 @@
+# The machines of a program that has a NAME.machines file, and the network between them (Compiler/Phi.Cli/VirtualNetwork.cs).
+# The program is machine 1, and each line of NAME.machines names a .phi file next to it and how many copies of it run (1 if
+# left out); # starts a comment. Each machine gets a disk of its own and a class Machine saying which it is: Machine.number
+# (1, 2, 3, ... in that order), Machine.count, Machine.address (10.0.3.number, for Net.Start) and Machine.first (machine 1's
+# address). phi run and phi test boot them all at once on one network. A line "lose 1 in N" makes the network lose every Nth
+# frame, to test what happens when frames go missing, and "card virtio" gives every machine a virtio-net card in place of an
+# RTL8139. As a cloud's network might: "mtu N" drops every frame whose IP packet is more than N bytes, and "dhcp" has the
+# network answer DHCP itself, giving machine N its address (10.0.3.N) and the MTU, so a machine can Net.Start with DHCP.
+use command.building;
+use command.images;
+use command.qemu;
+use command.say;
+use command.script;
+use disk.space;
+use program;
+use web.listen_linux;
+use web.listen_macos;
+use web.listen_windows;
+use host.net;
+use data.buffer;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+struct.MachineList
+{
+	str files[];                    # each machine's .phi file: number 1's is files:0
+	str images[];                   # and the disk image it was built into
+	int loses;                      # one frame in this many is lost, or 0
+	new str card;                   # what card says, or ''
+	int mtu;                        # the most an IP packet may hold, or 0
+	bln dhcp;                       # the network answers DHCP itself
+
+	# what a manifest says of the network, and its machines after the program itself
+	[Read: ptr<u8> program: ''; ptr<u8> manifest: '';]
+		files++ (Paths.Full: program);
+		new Buffer text;
+		if not (Files.Read: manifest text) call Say.Fail: ('can\'t read ' manifest);
+		str folder: (Paths.Folder: (Paths.Full: manifest));
+		new Pieces lines;
+		call lines.Lines: (text.Text);
+		while each raw in lines.parts
+			str line: (Strings.Trim: raw);
+			if line.len is 0 or line:0 is '#' continue;
+			new Pieces words;
+			call words.Words: line;
+			str first: words.parts:0;
+			int count: words.parts.len;
+			if (Strings.Same: first 'lose') and count > 1
+				if count is 4 and loses is 0
+					int n: (Script.Number: words.parts:3);
+					if n > 1 and (Strings.Same: words.parts:1 '1') and (Strings.Same: words.parts:2 'in')
+						loses is n;
+					;;
+				;;
+				continue;
+			;;
+			if (Strings.Same: first 'card') and count > 1
+				if count is 2 and card.len is 0
+					while each known in Qemu.CARDS
+						if (Strings.Same: known words.parts:1)
+							card is known;
+						;;
+					;;
+				;;
+				continue;
+			;;
+			if (Strings.Same: first 'mtu') and count > 1
+				if count is 2 and mtu is 0
+					int n: (Script.Number: words.parts:1);
+					if n >= 576 and n <= 1500
+						mtu is n;
+					;;
+				;;
+				continue;
+			;;
+			if (Strings.Same: line 'dhcp')
+				dhcp is true;
+				continue;
+			;;
+			int copies: 1;
+			if count > 1
+				int n: (Script.Number: words.parts:1);
+				if n > 0
+					copies is n;
+				;;
+			;;
+			while int i: 0; i < copies; i++;
+				files++ (Paths.Full: (Paths.Join: folder first));
+			;;
+		;;
+	[end]
+
+	# Every machine built, each into build/FILE (machine 1) or build/FILE.N next to its file; false, with the errors in built,
+	# if one doesn't build. added is more PHI text for every machine (the test runner's).
+	[Build: ptr<u8> manifest: ''; ptr<u8> added: ''; Built built; bln checks: false; : bln]
+		while each file in files
+			if (Files.IsFile: file) continue;
+			built.errors++ ((Paths.Name: manifest) ' lists ' file ', which isn\'t there');
+			return false;
+		;;
+		if files.len > 254
+			built.errors++ 'a network can have at most 254 machines';
+			return false;
+		;;
+		while int i: 0; i < files.len; i++;
+			int number: i + 1;
+			str file: files:i;
+			new BuildWanted one;
+			one.file is file;
+			one.out_ is (Machines.Folder: file number);
+			one.added is (added (Machines.Class: number files.len (0x0A000300 + number) as u32 0x0A000301));
+			one.host is Host.PHI_OS;
+			one.checks is checks;
+			one.megabytes is Fat.USUAL;
+			new Built its;
+			call Images.Build: one its;
+			while each said in its.warnings
+				bln known: false;
+				while each other in built.warnings
+					if (Strings.Same: other said)
+						known is true;
+					;;
+				;;
+				if not known
+					built.warnings++ said;
+				;;
+			;;
+			if not (its.Good)
+				built.errors++ ('machine ' number ' (' (Paths.Name: file) ') didn\'t build:');
+				built.errors++ its.errors;
+				return false;
+			;;
+			images++ its.image;
+		;;
+	[end: true]
+}
+
+phi.Machines:Library
+{
+	# NAME.machines next to the program, or '' if it has none
+	[ManifestFor: ptr<u8> file: ''; : str]
+		str manifest: (Paths.WithExtension: (Paths.Full: file) '.machines');
+		if (Files.IsFile: manifest) return manifest;
+	[end: '']
+
+	# FILE for machine 1, FILE.N for the others: their build folders and .actual files
+	[Variant: ptr<u8> file: ''; int number: 0; : str]
+		str name: (Paths.Stem: file);
+		if number is 1 return name;
+	[end: (name '.' number)]
+
+	[Folder: ptr<u8> file: ''; int number: 0; : str]
+	[end: (Paths.Join: (Paths.Join: (Paths.Folder: file) 'build') (Variant: file number))]
+
+	# the class Machine with these values (phi load gives a server QEMU's user-network address)
+	[Class: int number: 0; int count: 0; u32 address: 0; u32 first: 0; : str]
+		new Buffer text;
+		call text.Add: ('\nphi.Machine:Library\n{\n\tu32 number: ' number ';\n\tu32 count: ' count ';\n\tu32 address: 0x');
+		call text.AddHex: address 8;
+		call text.Add: ';\n\tu32 first: 0x';
+		call text.AddHex: first 8;
+		call text.Add: ';\n}\n';
+	[end: ('' (text.Text))]
+
+	# builds a program with NAME.machines and the machines it lists; with runs, boots them all on one network, each in a
+	# window of its own (machine 1's serial output comes here, the others' goes to serial.txt in their build folders).
+	# phi's exit code.
+	[Build: ptr<u8> file: ''; ptr<u8> manifest: ''; ptr<u8> added: ''; bln runs: false; : int]
+		new MachineList list;
+		call list.Read: file manifest;
+		new Built built;
+		bln good: (list.Build: manifest added built false);
+		call built.Show;
+		if not good return 1;
+		while int i: 0; i < list.images.len; i++;
+			log 'built machine ' (i + 1) ': ' (Building.Short: list.images:i) '\n';
+		;;
+		if not runs return 0;
+
+		new VirtualNetwork network;
+		call network.Start: list '';
+		ref Command windows[];
+		while int i: 0; i < list.images.len; i++;
+			str serial: '';
+			if i > 0
+				serial is (Paths.Join: (Paths.Folder: list.images:i) 'serial.txt');
+				log 'machine ' (i + 1) '\'s output: ' (Building.Short: serial) '\n';
+			;;
+			ref Command one: new Command;
+			new Pieces card;
+			call network.Arguments: (i + 1) card;
+			call Qemu.Window: one list.images:i false card.parts serial 0;
+			if call one.Start throws err
+				call Say.Fail: ('can\'t start ' one.program ': ' err.text);
+			;;
+			windows++ one;
+		;;
+		int going: windows.len;
+		while going > 0
+			bln moved: (network.Step);
+			going is 0;
+			while each one in windows
+				if not (one.Wait: 0)
+					going++;
+				;;
+			;;
+			if not moved call OS.Sleep: 1;
+		;;
+		call network.Stop;
+	[end: windows:0.code]
+}
+
+# one machine's connection to the network
+struct.NetworkPlug
+{
+	ptr<u8> socket;
+	Buffer come;                    # what it has sent, up to a frame that isn't whole yet
+	Buffer going;                   # what's for it and hasn't been taken yet
+	u64 addresses[];                # the Ethernet addresses it has sent from
+}
+
+# One network for several QEMU machines: each connects to it with -netdev socket,connect=..., and it passes frames between
+# them like a switch: a frame goes to the machine with its destination address, or to every other machine when that's a
+# broadcast or an address it hasn't seen yet. QEMU's socket network sends a frame as its length (4 bytes, big endian)
+# followed by the frame.
+struct.VirtualNetwork
+{
+	ptr<u8> listener;
+	int port;
+	ref NetworkPlug plugs[];
+	new str card;                   # what every machine gets: rtl8139 or virtio
+	int loses;                      # every this many frames, one is lost on purpose (0: none)
+	int mtu;                        # the most an IP packet may hold here (0: as much as Ethernet takes); bigger ones are dropped
+	bln dhcp;                       # whether the network answers DHCP itself (see DhcpAnswer)
+	int frames;                     # passed on so far (each counted once, however many machines got it),
+	int lost;                       # lost on purpose,
+	int too_big;                    # and dropped for being bigger than the MTU
+
+	# with the card a test is run on, when the list doesn't choose one
+	[Start: MachineList list; ptr<u8> usual: '';]
+		card is list.card;
+		if usual:0 is not 0
+			card is usual;
+		;;
+		if card.len is 0
+			card is Qemu.card;
+		;;
+		loses is list.loses;
+		mtu is list.mtu;
+		dhcp is list.dhcp;
+		listener is (NetSystem.Open: true);
+		if listener is not 0
+			port is (WebListen.On: listener 0);
+		;;
+		if port is 0 call Say.Fail: 'can\'t listen on a port for the machines\' network';
+	[end]
+
+	# QEMU's arguments for machine number n (1 and up) on this network: its card, with an address of its own
+	[Arguments: int n: 0; Pieces to;]
+		new Buffer device;
+		call device.Add: ((Qemu.Device: card) ',netdev=net0,romfile=,mac=52:54:00:12:34:');
+		call device.AddHex: n as u64 2;
+		to.parts++ '-netdev' ('socket,id=net0,connect=127.0.0.1:' port) '-device' ('' (Strings.Lower: (device.Text)));
+	[end]
+
+	[Stop]
+		while each one in plugs
+			call NetSystem.Close: one.socket;
+		;;
+		plugs.len is 0;
+		call NetSystem.Close: listener;
+	[end]
+
+	# what there is to pass on now: whether there was anything
+	[Step: : bln]
+		bln moved: false;
+		while true
+			ptr<u8> socket: (NetSystem.Accept: listener);
+			if socket is 0 break;
+			call WebListen.AtOnce: socket;
+			ref NetworkPlug fresh: new NetworkPlug;
+			fresh.socket is socket;
+			plugs++ fresh;
+			moved is true;
+		;;
+		int kept: 0;
+		while int i: 0; i < plugs.len; i++;
+			ref NetworkPlug one: plugs:i;
+			bln stays: true;
+			u8 some[16384];
+			while one.come.bytes.len < 1000000
+				int got: (NetSystem.Receive: one.socket some 16384);
+				if got is 0 break;
+				moved is true;
+				if got < 0
+					stays is false;
+					break;
+				;;
+				call one.come.AddBytes: some got;
+			;;
+			if not (Frames: one)
+				stays is false;
+			;;
+			if stays
+				plugs:kept is one;
+				kept++;
+				continue;
+			;;
+			call NetSystem.Close: one.socket;
+		;;
+		plugs.len is kept;
+		while each one in plugs
+			if (Give: one)
+				moved is true;
+			;;
+		;;
+	[end: moved]
+
+	# what's for it, as much as it takes now
+	[Give: ref NetworkPlug one; : bln]
+		if one.going.bytes.len is 0 return false;
+		int gone: (NetSystem.Send: one.socket (one.going.Text) one.going.bytes.len as u32);
+		if gone is 0 return false;
+		if gone < 0
+			call one.going.Clear;               # (it has closed: the next look at it says so)
+			return false;
+		;;
+		call Frames_.Drop: one.going gone;
+	[end: true]
+
+	# the whole frames a machine has sent, passed on; false when what it sends isn't frames
+	[Frames: ref NetworkPlug from; : bln]
+		int at_: 0;
+		bln good: true;
+		while from.come.bytes.len - at_ >= 4
+			ptr<u8> p: (from.come.Text) + at_;
+			int length: (Frames_.Big32: p) as int;
+			if length <= 0 or length > 65536
+				good is false;
+				break;
+			;;
+			if from.come.bytes.len - at_ < 4 + length break;
+			call Pass: from p length;
+			at_ is at_ + 4 + length;
+		;;
+		if at_ > 0 call Frames_.Drop: from.come at_;
+	[end: good]
+
+	# one frame: its length at p, then its bytes
+	[Pass: ref NetworkPlug from; ptr<u8> p: 0; int length: 0;]
+		frames++;
+		if loses > 0
+			if frames % loses is 0
+				lost++;
+				return;
+			;;
+		;;
+		if mtu > 0 and length - 14 > mtu
+			too_big++;
+			return;
+		;;
+		ptr<u8> frame: p + 4;
+		if dhcp
+			if (DhcpAnswer: from frame length) return;
+		;;
+		# a switch: it learns which machine has each Ethernet address from what they send, and sends a frame only to its
+		# destination once it knows it (broadcasts, and addresses it hasn't seen yet, go to every machine)
+		if length < 12 return;
+		u64 source: (Frames_.Address: (frame + 6));
+		u64 destination: (Frames_.Address: frame);
+		if not (Frames_.Has: from source)
+			while each one in plugs
+				call Frames_.Forget: one source;
+			;;
+			from.addresses++ source;
+		;;
+		if (frame:0 & 1) is 0
+			while each one in plugs
+				if not (Frames_.Has: one destination) continue;
+				if one is not from call one.going.AddBytes: p (4 + length);
+				return;
+			;;
+		;;
+		while each one in plugs
+			if one is not from call one.going.AddBytes: p (4 + length);
+		;;
+	[end]
+
+	# The network's answer to a DHCP Discover (an Offer) or Request (an Ack): false for any other frame. Machine N (its
+	# Ethernet address ends in N) gets 10.0.3.N, a /24 network with 10.0.3.254 as the router and DNS server, and the MTU if
+	# there is one.
+	[DhcpAnswer: ref NetworkPlug from; ptr<u8> f: 0; int length: 0; : bln]
+		if length < 282 return false;
+		if f:12 is not 8 or f:13 is not 0 or f:23 is not 17 return false;                   # IPv4, UDP
+		int udp: 14 + (f:14 & 15) * 4;
+		int bootp: udp + 8;
+		if length < bootp + 240 return false;
+		if ((f:(udp + 2) << 8) | f:(udp + 3)) is not 67 or f:bootp is not 1 return false;
+		if (Frames_.Big32: (f + bootp + 236)) is not 0x63825363 return false;
+		int type: 0;
+		int p: bootp + 240;
+		while p + 1 < length
+			if f:p is 255 break;
+			if f:p is 0
+				p++;
+				continue;
+			;;
+			if f:p is 53 and f:(p + 1) >= 1 and p + 2 < length
+				type is f:(p + 2);
+			;;
+			p is p + 2 + f:(p + 1);
+		;;
+		if type is not 1 and type is not 3 return false;
+
+		# BOOTP: a reply, with the address, then the options
+		new Buffer reply;
+		call reply.AddRepeated: 0 236;
+		reply.bytes:0 is 2;
+		reply.bytes:1 is 1;
+		reply.bytes:2 is 6;
+		while int i: 0; i < 4; i++;
+			reply.bytes:(4 + i) is f:(bootp + 4 + i);                 # the transaction
+		;;
+		reply.bytes:10 is f:(bootp + 10);                             # flags
+		reply.bytes:11 is f:(bootp + 11);
+		u32 given: (0x0A000300 + f:11) as u32;
+		while int i: 0; i < 4; i++;
+			reply.bytes:(16 + i) is (given >> ((24 - i * 8) as int)) as u8;
+			reply.bytes:(20 + i) is (Frames_.SERVER >> ((24 - i * 8) as int)) as u8;
+		;;
+		while int i: 0; i < 16; i++;
+			reply.bytes:(28 + i) is f:(bootp + 28 + i);               # the client's hardware address
+		;;
+		call Frames_.Put32: reply 0x63825363;
+		call reply.AddByte: 53;
+		call reply.AddByte: 1;
+		if type is 1 call reply.AddByte: 2;
+		if type is 3 call reply.AddByte: 5;
+		call Frames_.Option: reply 54 Frames_.SERVER;
+		call Frames_.Option: reply 51 86400;                        # a lease of a day
+		call Frames_.Option: reply 1 0xFFFFFF00;
+		call Frames_.Option: reply 3 Frames_.SERVER;
+		call Frames_.Option: reply 6 Frames_.SERVER;
+		if mtu > 0
+			call reply.AddByte: 26;
+			call reply.AddByte: 2;
+			call Frames_.Put16: reply mtu;
+		;;
+		call reply.AddByte: 255;
+
+		# in UDP (no checksum), in IP, to everyone, in Ethernet
+		int total: 28 + reply.bytes.len;
+		new Buffer ip;
+		call ip.AddByte: 0x45;
+		call ip.AddByte: 0;
+		call Frames_.Put16: ip total;
+		call ip.AddRepeated: 0 4;
+		call ip.AddByte: 64;
+		call ip.AddByte: 17;
+		call ip.AddRepeated: 0 2;
+		call Frames_.Put32: ip Frames_.SERVER;
+		call Frames_.Put32: ip 0xFFFFFFFF;
+		int sum: 0;
+		while int i: 0; i < 20; i is i + 2;
+			sum is sum + ((ip.bytes:i << 8) | ip.bytes:(i + 1));
+		;;
+		while sum > 0xFFFF
+			sum is (sum & 0xFFFF) + (sum >> 16);
+		;;
+		sum is 0xFFFF - sum;
+		ip.bytes:10 is (sum >> 8) as u8;
+		ip.bytes:11 is sum as u8;
+
+		call Frames_.Put32: from.going (14 + total) as u32;
+		call from.going.AddRepeated: 0xFF 6;
+		call from.going.AddByte: 2;
+		call from.going.AddRepeated: 0 3;
+		call from.going.AddByte: 3;
+		call from.going.AddByte: 0xFE;
+		call from.going.AddByte: 8;
+		call from.going.AddByte: 0;
+		call from.going.AddAll: ip.bytes;
+		call Frames_.Put16: from.going 67;
+		call Frames_.Put16: from.going 68;
+		call Frames_.Put16: from.going (8 + reply.bytes.len);
+		call Frames_.Put16: from.going 0;
+		call from.going.AddAll: reply.bytes;
+	[end: true]
+}
+
+# numbers and addresses in frames
+phi.Frames_:Library
+{
+	# the network's own address, which its DHCP answers come from and name as the router and DNS server
+	const u32 SERVER: 0x0A0003FE;   # 10.0.3.254
+
+	[Big32: ptr<u8> p: 0; : u32]
+	[end: ((p:0 as u32) << 24) | ((p:1 as u32) << 16) | ((p:2 as u32) << 8) | p:3]
+
+	[Put32: Buffer to; u32 value: 0;]
+		call to.AddByte: (value >> 24) as u8;
+		call to.AddByte: (value >> 16) as u8;
+		call to.AddByte: (value >> 8) as u8;
+		call to.AddByte: value as u8;
+	[end]
+
+	[Put16: Buffer to; int value: 0;]
+		call to.AddByte: (value >> 8) as u8;
+		call to.AddByte: value as u8;
+	[end]
+
+	[Option: Buffer to; int code: 0; u32 value: 0;]
+		call to.AddByte: code as u8;
+		call to.AddByte: 4;
+		call Put32: to value;
+	[end]
+
+	# a 6-byte Ethernet address, as a number
+	[Address: ptr<u8> p: 0; : u64]
+		u64 address: 0;
+		while int i: 0; i < 6; i++;
+			address is (address << 8) | p:i;
+		;;
+	[end: address]
+
+	[Has: ref NetworkPlug one; u64 address: 0; : bln]
+		while each its in one.addresses
+			if its is address return true;
+		;;
+	[end: false]
+
+	[Forget: ref NetworkPlug one; u64 address: 0;]
+		int kept: 0;
+		while int i: 0; i < one.addresses.len; i++;
+			if one.addresses:i is address continue;
+			one.addresses:kept is one.addresses:i;
+			kept++;
+		;;
+		one.addresses.len is kept;
+	[end]
+
+	# the first bytes of a buffer taken off it
+	[Drop: Buffer all; int count: 0;]
+		int left: all.bytes.len - count;
+		while int i: 0; i < left; i++;
+			all.bytes:i is all.bytes:(count + i);
+		;;
+		all.bytes.len is left;
+	[end]
+}

@@ -341,7 +341,7 @@ phi.X86:Library
 		else
 			return 0;
 		;;
-		if size is 5 and (Strings.Starts: text + 5 'dword ')
+		if size is 5 and (Strings.Starts: (text + 5) 'dword ')
 			call code.Add: 'push qword ';
 			return 11;
 		;;

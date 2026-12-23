@@ -65,14 +65,14 @@ struct.FatReader
 		;;
 		int size: count * width;
 		ptr<u8> table: new u8[size];
-		if not (space.Read: (shape.reserved as i64) * 512 table size) return 'its table can\'t be read';
+		if not (space.Read: ((shape.reserved as i64) * 512) table size) return 'its table can\'t be read';
 		fat is new u32[count];
 		while int i: 0; i < count; i++;
 			if shape.fat32
-				fat:i is ((Fat.Get32: table i * 4) & 0x0FFFFFFF) as u32;
+				fat:i is ((Fat.Get32: table (i * 4)) & 0x0FFFFFFF) as u32;
 			;;
 			else
-				fat:i is (Fat.Get16: table i * 2) as u32;
+				fat:i is (Fat.Get16: table (i * 2)) as u32;
 			;;
 		;;
 		free table;
@@ -87,7 +87,7 @@ struct.FatReader
 		;;
 		int size: shape.roots * 32;
 		ptr<u8> entries: new u8[size];
-		if (space.Read: ((shape.RootStart) as i64) * 512 entries size)
+		if (space.Read: (((shape.RootStart) as i64) * 512) entries size)
 			call Entries: entries size root;
 		;;
 		free entries;
@@ -113,7 +113,7 @@ struct.FatReader
 				call Folder: first one;
 			;;
 			elif (kind & Fat.LABEL) is 0
-				i64 its: (Fat.Get32: e k + 28);
+				i64 its: (Fat.Get32: e (k + 28));
 				if its > 0x7FFFFFFF
 					its is 0x7FFFFFFF;
 				;;
@@ -265,7 +265,7 @@ struct.KeptDisk
 			ref FatItem item: one;
 			int first: 0;
 			if item.folder
-				first is (maker.Take: ((item.items.len + 2) * 32 + step_ - 1) / step_ (item.Said));
+				first is (maker.Take: (((item.items.len + 2) * 32 + step_ - 1) / step_) (item.Said));
 				if first is 0 continue;
 				new Buffer inside;
 				call Dots: item first parent inside;
@@ -273,7 +273,7 @@ struct.KeptDisk
 				call maker.Chain: first (inside.Text) inside.bytes.len;
 			;;
 			elif item.size > 0
-				first is (maker.Take: (item.size + step_ - 1) / step_ (item.Said));
+				first is (maker.Take: ((item.size + step_ - 1) / step_) (item.Said));
 				if first is 0 continue;
 				call maker.Chain: first item.bytes item.size;
 			;;
@@ -342,7 +342,7 @@ struct.KeptDisk
 					if inside is 0 return;
 					new Buffer dots;
 					call Dots: item inside parent dots;
-					call dots.AddRepeated: 0 step_ - 64;
+					call dots.AddRepeated: 0 (step_ - 64);
 					call maker.Chain: inside (dots.Text) step_;
 					if not (AddEntry: cluster item inside path) return;
 				;;
@@ -367,7 +367,7 @@ struct.KeptDisk
 			;;
 			int start: 0;
 			if item.size > 0
-				start is (TakeFree: (item.size + step_ - 1) / step_ path);
+				start is (TakeFree: ((item.size + step_ - 1) / step_) path);
 				if start is 0 return;
 				call maker.Chain: start item.bytes item.size;
 			;;
@@ -392,7 +392,7 @@ struct.KeptDisk
 		while c >= 2 and c < old.count and most > 0
 			i64 start: (maker.shape.PlaceOf: c);
 			while int s: 0; s < maker.shape.per_cluster; s++;
-				if not (maker.space.Read: start + s * 512 addr sector 512) return;
+				if not (maker.space.Read: (start + s * 512) addr sector 512) return;
 				while int k: 0; k < 512; k is k + 32;
 					if sector:k is 0 return;
 					u8 kind: sector:(k + 11);
@@ -421,10 +421,10 @@ struct.KeptDisk
 			last is c;
 			i64 start: (maker.shape.PlaceOf: c);
 			while int s: 0; s < maker.shape.per_cluster; s++;
-				if not (maker.space.Read: start + s * 512 addr sector 512) return false;
+				if not (maker.space.Read: (start + s * 512) addr sector 512) return false;
 				while int k: 0; k < 512; k is k + 32;
 					if sector:k is not 0 and sector:k is not 0xE5 continue;
-					return (maker.space.Write: start + s * 512 + k (entry.Text) 32);
+					return (maker.space.Write: (start + s * 512 + k) (entry.Text) 32);
 				;;
 			;;
 			c is maker.fat:c as int;
@@ -433,7 +433,7 @@ struct.KeptDisk
 		int more: (TakeFree: 1 path);
 		if more is 0 return false;
 		maker.fat:last is more as u32;
-		call entry.AddRepeated: 0 (maker.shape.ClusterBytes) - 32;
+		call entry.AddRepeated: 0 ((maker.shape.ClusterBytes) - 32);
 		call maker.Chain: more (entry.Text) entry.bytes.len;
 	[end: true]
 

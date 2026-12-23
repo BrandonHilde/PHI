@@ -1,0 +1,409 @@
+# Where a run that timed out was (Compiler/Phi.Cli/Where.cs): each thread's next instruction and the calls that led there,
+# as PHI lines (or library routines). The calls come from the thread's stack: each value on it that is where one of the
+# program's calls returns to. That finds them through assembly and system code, which keep no chain of frames, though once in
+# a while a value a call left behind shows up too.
+use command.addresses;
+use command.checking;
+use command.monitor;
+use command.runner;
+use command.script;
+use program;
+use words;
+use data.buffer;
+use data.numbers;
+use user.files;
+use user.paths;
+use user.strings;
+
+# one thread (or CPU) as it was when a run was stopped
+struct.StoppedThread
+{
+	new str name;                   # how the report names it: "cpu 0", "thread 2"
+	u64 ip;                         # the address of its next instruction
+	u64 stack[];                    # the words from the top of its stack up, as many as could be read
+	new str note;                   # what else is known about it: "waiting for an interrupt (hlt)", "in system call 240"
+	bln user;                       # a PHI OS program's code (ring 3), not the kernel's
+	bln always;                     # shown even with no PHI code anywhere on it (a CPU; not a thread the system made)
+}
+
+# a unit's address map, and the name a report gives it (a PHI OS program's, say)
+struct.NamedMap
+{
+	new str name;
+	AddressMap map;
+	bln user;
+}
+
+struct.StoppedThreads
+{
+	ref StoppedThread list[];
+}
+
+struct.NamedMaps
+{
+	ref NamedMap list[];
+}
+
+# threads that were in the same place, shown together
+struct.StoppedGroup
+{
+	new str names;
+	new str lines;
+}
+
+# what the monitor's "info registers" says of a CPU
+struct.CpuState
+{
+	u32 address;                    # the linear address of the next instruction (cs base + eip)
+	int ring;                       # 0 for the kernel, 3 for a user program
+	bln halted;                     # it was waiting at a hlt for an interrupt
+	u32 top;                        # of its stack (ss base + esp)
+
+	# false if the text isn't that
+	[Read: ptr<u8> text: ''; : bln]
+		int eip: (Strings.Find: text 'EIP=');
+		int code: (Strings.Find: text 'CS =');
+		if eip < 0 or code < 0 return false;
+		address is (Hex32: (text + code + 9)) + (Hex32: (text + eip + 4));
+		int level: (Strings.Find: text 'CPL=');
+		if level >= 0
+			ring is text:(level + 4) - '0';
+		;;
+		int hlt: (Strings.Find: text 'HLT=');
+		if hlt >= 0
+			halted is text:(hlt + 4) is '1';
+		;;
+		int esp: (Strings.Find: text 'ESP=');
+		int stack: (Strings.Find: text 'SS =');
+		if esp >= 0
+			top is (Hex32: (text + esp + 4));
+			if stack >= 0
+				top is top + (Hex32: (text + stack + 9));        # (real mode: ss * 16)
+			;;
+		;;
+	[end: true]
+
+	[Hex32: ptr<u8> text: ''; : u32]
+		u32 value: 0;
+		while int i: 0; i < 8; i++;
+			int digit: (Addresses.HexDigit: text:i);
+			if digit < 0 break;
+			value is (value * 16 + digit) as u32;
+		;;
+	[end: value]
+}
+
+phi.Where:Library
+{
+	const int MOST_CALLS: 8;
+
+	# the report, or '' when there's nothing to say
+	[Report: StoppedThreads threads; NamedMaps maps; : str]
+		if threads.list.len is 0 or maps.list.len is 0 return '';
+		ref StoppedGroup shown[];
+		int others: 0;
+		while each t in threads.list
+			# every PHI OS program's code starts at the same address: the one whose code fits best
+			ref NamedMap best;
+			int most: 0;
+			while each m in maps.list
+				if m.user is not t.user continue;
+				int fits: (Score: t m);
+				if fits > most
+					most is fits;
+					best is m;
+				;;
+			;;
+			if best is empty and not t.always
+				others++;
+				continue;
+			;;
+			str lines: '';
+			int here: -1;
+			if best exists
+				if best.name.len > 0
+					lines++ '(in ' best.name ') ';
+				;;
+				here is (best.map.Find: t.ip);
+			;;
+			if here >= 0
+				lines++ (Describe: best.map.places:here);
+			;;
+			else
+				new Buffer address;
+				call address.AddHex: t.ip;
+				if t.always
+					lines++ 'outside the program\'s code (0x' (Strings.Upper: (address.Text)) ')';
+				;;
+				else
+					lines++ 'in the system\'s code (0x' (Strings.Upper: (address.Text)) ')';
+				;;
+			;;
+			if t.note.len > 0
+				lines++ ', ' t.note;
+			;;
+			lines++ '\n';
+			if best exists
+				int last: -1;
+				int calls: 0;
+				while each value in t.stack
+					if not (best.map.IsReturn: value) continue;
+					int from: (best.map.Find: value - 1);
+					if from < 0 continue;
+					if last >= 0
+						if (Addresses.SamePlace: best.map.places:from best.map.places:last) continue;
+					;;
+					if calls is MOST_CALLS
+						lines++ '      ...\n';
+						break;
+					;;
+					lines++ '      called from ' (Describe: best.map.places:from) '\n';
+					last is from;
+					calls++;
+				;;
+			;;
+			bln known: false;
+			while each s in shown
+				if not (Strings.Same: s.lines lines) continue;
+				s.names++ ', ' t.name;
+				known is true;
+			;;
+			if known continue;
+			ref StoppedGroup one: new StoppedGroup;
+			one.names is t.name;
+			one.lines is lines;
+			shown++ one;
+		;;
+		str text: '';
+		while each s in shown
+			text++ '  ' s.names ': ' s.lines;
+		;;
+		if others is 1
+			text++ '  (1 other thread, with no PHI code on its stack: the system\'s own)\n';
+		;;
+		elif others > 1
+			text++ '  (' others ' other threads, with no PHI code on their stack: the system\'s own)\n';
+		;;
+		if text.len is 0 return '';
+	[end: ('where it was when it was stopped:\n' (Strings.TrimEnd: text))]
+
+	[Score: ref StoppedThread t; ref NamedMap m; : int]
+		int score: 0;
+		if (m.map.Find: t.ip) >= 0
+			score is 2;
+		;;
+		while each value in t.stack
+			if (m.map.IsReturn: value)
+				score++;
+			;;
+		;;
+	[end: score]
+
+	[Describe: MappedPlace p; : str]
+		str routine: (Words.Text: p.routine);
+		str file: (Words.Text: p.file);
+		# (a file as the compiler was given it, or just its name when that was a long way round)
+		if (Strings.Starts: file '../') or (Paths.Root: file) > 0
+			file is (Paths.Name: file);
+		;;
+		if p.line > 0 return (routine ', ' file ':' p.line ': ' (Words.Text: p.text));
+		if file.len > 0 return (routine ' (' file ')');
+	[end: routine]
+
+	# the maps of what a test built: a kernel's (or a 16-bit program's) units, and the PHI OS programs on its disk
+	# (programs/NAME/program.lst), or an ordinary program's own
+	[MapsIn: ptr<u8> folder: ''; NamedMaps maps;]
+		str units: 'kernel.lst' 'os.lst' 'boot.lst' 'program.lst' 'obj/program.lst';
+		while each unit in units
+			call Add: (Paths.Join: folder unit) '' false maps;
+		;;
+		str programs: (Paths.Join: folder 'programs');
+		if not (Files.IsFolder: programs) return;
+		new Listing here;
+		if call here.Read: programs throws err return;
+		new FileNames names;
+		while int i: 0; i < here.names.len; i++;
+			if (here.IsFolder: i) call Checking.AddInOrder: names here.names:i;
+		;;
+		while each name in names.list
+			call Add: (Paths.Join: (Paths.Join: programs name) 'program.lst') name true maps;
+		;;
+	[end]
+
+	[Add: ptr<u8> listing: ''; ptr<u8> name: ''; bln user: false; NamedMaps maps;]
+		if not (Files.IsFile: listing) return;
+		ref NamedMap one: new NamedMap;
+		one.name is name;
+		one.user is user;
+		if not (one.map.Load: listing) return;
+		maps.list++ one;
+	[end]
+
+	# ---------------------------------------------------------------- QEMU: each CPU, through a monitor
+
+	# stops the machine, then reads each CPU's registers and the top of its stack through the monitor at port
+	[FromQemu: int port: 0; StoppedThreads threads;]
+		new QemuMonitor monitor;
+		monitor.port is port;
+		while not (monitor.Connect)
+			if monitor.failed return;
+			call OS.Sleep: 1;
+		;;
+		if not (monitor.Ready) return;                  # the banner
+		str said: (monitor.Ask: 'stop');                # every CPU's registers from the same moment
+		str cpus: (monitor.Ask: 'info cpus');
+		int numbers[];
+		int from: (Strings.Find: cpus 'CPU #');
+		while from >= 0
+			numbers++ (Addresses.Number: ((addr cpus:0) + from + 5)) as int;
+			from is (Strings.Find: cpus 'CPU #' (from + 5));
+		;;
+		while each number in numbers
+			said is (monitor.Ask: ('cpu ' number));
+			str registers: (monitor.Ask: 'info registers');
+			CpuState cpu;
+			if not (cpu.Read: registers) continue;
+			ref StoppedThread one: new StoppedThread;
+			one.name is ('cpu ' number);
+			one.ip is cpu.address;
+			one.user is cpu.ring is 3;
+			one.always is true;
+			if cpu.halted
+				one.note is 'waiting for an interrupt (hlt)';
+			;;
+			if cpu.top is not 0
+				new Buffer place;
+				call place.Add: 'x /256xw 0x';
+				call place.AddHex: cpu.top;
+				str memory: (monitor.Ask: (place.Text));
+				# each line is an address and a colon, then words, each after 0x
+				int k: (Strings.Find: memory ' 0x');
+				while k >= 0
+					one.stack++ (Addresses.Number: ((addr memory:0) + k + 1)) as u64;
+					k is (Strings.Find: memory ' 0x' (k + 3));
+				;;
+			;;
+			threads.list++ one;
+		;;
+		call monitor.Shut;
+	[end]
+
+	# ---------------------------------------------------------------- a program of this computer's
+
+	# Stops the program (SIGSTOP) and, for each of its threads, prints "T tid" and what /proc/PID/task/TID/syscall says (the
+	# system call it's in, or -1, then its stack pointer and next instruction), then the top of its stack in hex; then ends it.
+	str LINUX: 'p=$(cat "$1") || exit 0
+kill -STOP "$p" 2>/dev/null || exit 0
+sleep 0.2
+for t in /proc/$p/task/*; do
+  s=$(cat "$t/syscall" 2>/dev/null)
+  echo "T ${t##*/} $s"
+  set -- $s
+  if [ "$1" != running ] && [ $# -ge 3 ]; then
+    eval sp=\\${$(($# - 1))}
+    dd if=/proc/$p/mem bs=512 iflag=skip_bytes,count_bytes skip=$((sp)) count=4096 2>/dev/null | od -An -v -tx1
+  fi
+done
+kill -KILL "$p" 2>/dev/null
+';
+
+	# where each thread of a program that ran out of time was, read before it's ended
+	[Read: ptr<u8> program: ''; Host host; ptr<u8> pid: ''; StoppedThreads threads;]
+		if not (Hosts.IsLinux: host) or not (Files.IsFile: pid) return;
+		if not (Runner.ProcIsTheProgram) return;
+		str output: (Runner.Script: LINUX pid);
+		bln wide: (Hosts.Is64: host);
+		int size: 4;
+		if wide
+			size is 8;
+		;;
+		new Pieces lines;
+		call lines.Lines: output;
+		int numbers[];                          # each one's own number
+		ref StoppedThread one;
+		u8 bytes[];
+		while each line in lines.parts
+			new Pieces parts;
+			call parts.Words: line;
+			if parts.parts.len is 0 continue;
+			if (Strings.Same: parts.parts:0 'T') and parts.parts.len >= 3
+				if one exists call Words_: one bytes size;
+				bytes.len is 0;
+				ref StoppedThread fresh: new StoppedThread;
+				one is fresh;
+				int n: (Script.Number: parts.parts:1);
+				# (in the order of their numbers)
+				int k: threads.list.len;
+				threads.list++ one;
+				numbers++ n;
+				while k > 0
+					if numbers:(k - 1) < n break;
+					threads.list:k is threads.list:(k - 1);
+					numbers:k is numbers:(k - 1);
+					k--;
+				;;
+				threads.list:k is one;
+				numbers:k is n;
+				int count: parts.parts.len - 2;
+				if count < 3
+					one.note is 'running';
+					continue;
+				;;
+				one.ip is (Hex: parts.parts:(parts.parts.len - 1));
+				int number: (Script.Number: parts.parts:2);
+				if number >= 0
+					one.note is ('in system call ' (SystemCall: number wide));
+				;;
+				continue;
+			;;
+			if one is empty continue;
+			while each part in parts.parts
+				bytes++ (Script.Hex: part) as u8;
+			;;
+		;;
+		if one exists call Words_: one bytes size;
+		while int i: 0; i < threads.list.len; i++;
+			threads.list:i.name is ('thread ' (i + 1));
+		;;
+	[end]
+
+	[Words_: ref StoppedThread one; u8 bytes[]; int size: 0;]
+		while int i: 0; i + size <= bytes.len; i is i + size;
+			u64 word: 0;
+			while int b: size - 1; b >= 0; b--;
+				word is (word << 8) | bytes:(i + b);
+			;;
+			one.stack++ word;
+		;;
+	[end]
+
+	[Hex: ptr<u8> text: ''; : u64]
+		int i: 0;
+		if (Strings.Starts: text '0x')
+			i is 2;
+		;;
+		u64 value: 0;
+		while (Addresses.HexDigit: text:i) >= 0
+			value is value * 16 + (Addresses.HexDigit: text:i) as u64;
+			i++;
+		;;
+	[end: value]
+
+	int CALLS_32: 3 4 162 267 240 168 142 158 102;
+	str NAMES_32: 'read' 'write' 'nanosleep' 'clock_nanosleep' 'futex' 'poll' 'select' 'sched_yield' 'socketcall';
+	int CALLS_64: 0 1 35 230 202 7 23 24 45 43;
+	str NAMES_64: 'read' 'write' 'nanosleep' 'clock_nanosleep' 'futex' 'poll' 'select' 'sched_yield' 'recvfrom' 'accept';
+
+	# a Linux system call's number, with its name if it's one a program waits in
+	[SystemCall: int number: 0; bln wide: false; : str]
+		if wide
+			while int i: 0; i < CALLS_64.len; i++;
+				if CALLS_64:i is number return (number ' (' NAMES_64:i ')');
+			;;
+			return ('' number);
+		;;
+		while int i: 0; i < CALLS_32.len; i++;
+			if CALLS_32:i is number return (number ' (' NAMES_32:i ')');
+		;;
+	[end: ('' number)]
+}

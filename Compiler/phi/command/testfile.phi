@@ -4,9 +4,10 @@ use user.strings;
 
 phi.TestFile:Library
 {
-	# After a line's comment that starts with these words (# runs only on PHI OS): the place after them, or -1.
-	[Comment: ptr<u8> text: ''; ptr<u8> words: ''; : int]
-		int i: 0;
+	# After a line's comment that starts with these words (# runs only on PHI OS): the place after them, or -1. from is where
+	# a line starts.
+	[Comment: ptr<u8> text: ''; ptr<u8> words: ''; int from: 0; : int]
+		int i: from;
 		while text:i is not 0
 			if text:i is '#'
 				int k: i + 1;
@@ -32,16 +33,51 @@ phi.TestFile:Library
 	# the number in one like `# takes up to 60 seconds`, or -1
 	[Amount: ptr<u8> text: ''; ptr<u8> before: ''; ptr<u8> unit: ''; : int]
 		int i: (Comment: text before);
-		if i < 0 or text:i < '0' or text:i > '9' return -1;
-		i64 value: 0;
-		while text:i >= '0' and text:i <= '9'
-			if value < 100000000
-				value is value * 10 + (text:i - '0');
+		while i >= 0
+			if text:i >= '0' and text:i <= '9'
+				i64 value: 0;
+				while text:i >= '0' and text:i <= '9'
+					if value < 100000000
+						value is value * 10 + (text:i - '0');
+					;;
+					i++;
+				;;
+				if (Strings.Starts: (text + i) unit) and not (Checking.IsWordByte: text:(i + (Strings.Length: unit))) return value as int;
 			;;
-			i++;
+			while text:i is not 0 and text:i is not '\n'
+				i++;
+			;;
+			if text:i is 0 break;
+			i is (Comment: text before (i + 1));
 		;;
-		if not (Strings.Starts: (text + i) unit) or (Checking.IsWordByte: text:(i + (Strings.Length: unit))) return -1;
-	[end: value as int]
+	[end: -1]
+
+	# whether a line of it uses one of these modules
+	[Uses: ptr<u8> text: ''; str modules[]; : bln]
+		int i: 0;
+		while text:i is not 0
+			while (Checking.IsSpace: text:i)
+				i++;
+			;;
+			if (Strings.Starts: (text + i) 'use') and (Checking.IsSpace: text:(i + 3))
+				i is i + 3;
+				while (Checking.IsSpace: text:i)
+					i++;
+				;;
+				while each one in modules
+					if not (Strings.Starts: (text + i) one) continue;
+					int k: i + one.len;
+					while (Checking.IsSpace: text:k)
+						k++;
+					;;
+					if text:k is ';' return true;
+				;;
+			;;
+			while text:i is not 0 and text:i is not '\n'
+				i++;
+			;;
+		;;
+	[end: false]
 
 	# whether it has a class with this base: a line that starts phi.Name:Base
 	[HasClass: ptr<u8> text: ''; ptr<u8> base: ''; : bln]

@@ -55,7 +55,7 @@ struct.FatMaker
 		call BootSector: addr boot;
 		call space.Write: 0 addr boot 512;
 		if shape.fat32
-			call space.Write: 6 * 512 addr boot 512;      # (its copy, where FAT32's says)
+			call space.Write: (6 * 512) addr boot 512;      # (its copy, where FAT32's says)
 		;;
 		new Buffer root;
 		u8 label[32];
@@ -130,9 +130,9 @@ struct.FatMaker
 		;;
 		p:more is 0x80;                            # drive number
 		p:(more + 2) is 0x29;                      # extended boot signature
-		call Fat.Put32: p more + 3 0x50484921;     # the volume's serial number
-		call Fat.PutText: p more + 7 'PHI DISK   ';
-		call Fat.PutText: p more + 18 kind;
+		call Fat.Put32: p (more + 3) 0x50484921;     # the volume's serial number
+		call Fat.PutText: p (more + 7) 'PHI DISK   ';
+		call Fat.PutText: p (more + 18) kind;
 		p:510 is 0x55;
 		p:511 is 0xAA;
 	[end]
@@ -159,7 +159,7 @@ struct.FatMaker
 			errors++ (name ' has ' (size / 32 - 1) ' entries, but the root directory holds at most ' (shape.roots - 1));
 		;;
 		else
-			call space.Write: ((shape.RootStart) as i64) * 512 (root.Text) size;
+			call space.Write: (((shape.RootStart) as i64) * 512) (root.Text) size;
 		;;
 		call Tables;
 		if shape.fat32
@@ -173,16 +173,16 @@ struct.FatMaker
 		call Mem.Fill: table 0 size as u32;
 		if shape.fat32
 			while int i: 0; i < count and (i + 1) * 4 <= size; i++;
-				call Fat.Put32: table i * 4 fat:i;
+				call Fat.Put32: table (i * 4) fat:i;
 			;;
 		;;
 		else
 			while int i: 0; i < count and (i + 1) * 2 <= size; i++;
-				call Fat.Put16: table i * 2 fat:i as int;
+				call Fat.Put16: table (i * 2) fat:i as int;
 			;;
 		;;
 		while int copy: 0; copy < shape.fats; copy++;
-			call space.Write: ((shape.reserved + copy * shape.per_fat) as i64) * 512 table size;
+			call space.Write: (((shape.reserved + copy * shape.per_fat) as i64) * 512) table size;
 		;;
 		free table;
 	[end]
@@ -207,8 +207,8 @@ struct.FatMaker
 		call Fat.Put32: addr info 492 first;
 		info:510 is 0x55;
 		info:511 is 0xAA;
-		call space.Write: (shape.info as i64) * 512 addr info 512;
-		call space.Write: ((shape.info + 6) as i64) * 512 addr info 512;
+		call space.Write: ((shape.info as i64) * 512) addr info 512;
+		call space.Write: (((shape.info + 6) as i64) * 512) addr info 512;
 	[end]
 
 	# clusters in a row: the first of them, or 0 when the partition is full
@@ -314,7 +314,7 @@ struct.FatMaker
 			;;
 			int first: 0;
 			if size > 0
-				first is (Take: (size + (shape.ClusterBytes) - 1) / (shape.ClusterBytes) path);
+				first is (Take: ((size + (shape.ClusterBytes) - 1) / (shape.ClusterBytes)) path);
 				if first is 0 continue;
 				call Chain: first bytes size;
 			;;
@@ -338,7 +338,7 @@ struct.FatMaker
 				n++;
 			;;
 		;;
-		int first: (Take: (n * 32 + (shape.ClusterBytes) - 1) / (shape.ClusterBytes) path);
+		int first: (Take: ((n * 32 + (shape.ClusterBytes) - 1) / (shape.ClusterBytes)) path);
 		if first is 0 return;
 		i64 seconds: (Files.Written: path) / 1000;
 		new Buffer its;
@@ -406,8 +406,8 @@ struct.FatMaker
 
 	# an entry's first cluster: the low half at 26, and the high half at 20 (always 0 on FAT16)
 	[SetCluster: ptr<u8> e: 0; int cluster: 0;]
-		call Fat.Put16: e 26 cluster & 0xFFFF;
-		call Fat.Put16: e 20 cluster >> 16;
+		call Fat.Put16: e 26 (cluster & 0xFFFF);
+		call Fat.Put16: e 20 (cluster >> 16);
 	[end]
 }
 
