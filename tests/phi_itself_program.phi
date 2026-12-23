@@ -758,9 +758,11 @@ phi.PhiItself:Program
 		;;
 	[end: true]
 
-	# whether two values are the same, whatever order the names in an object are in
+	# Whether two values are the same, whatever order the names in an object are in. A wanted text that starts with * is
+	# what the other has to end with: where a computer keeps the library is its own.
 	[Same: Json a; int x; Json b; int y; : bln]
 		if (a.Kind: x) is not (b.Kind: y) return false;
+		if (a.Is: x JsonKind.TEXT) and (Strings.Starts: (a.Text: x) '*') return (Strings.Ends: (b.Text: y) (Strings.Part: (a.Text: x) 1 1000));
 		if (a.Is: x JsonKind.TEXT) or (a.Is: x JsonKind.NUMBER) return (Strings.Same: (a.Text: x) (b.Text: y));
 		if (a.Is: x JsonKind.LIST)
 			if (a.Count: x) is not (b.Count: y) return false;
@@ -785,7 +787,8 @@ phi.PhiItself:Program
 	# ---------------------------------------------------------------- the programs its fuzzers make
 
 	# The same seed makes the same programs, whichever phi and system it is: the SHA-256 of three of each, with what
-	# they have to print. They run here too, and none may be wrong.
+	# they have to print. They run here too, and none may be wrong. (Any seed would do but for qemu-user, which runs some x86
+	# programs wrongly on an ARM computer, 20261227 of the numbers for one: these it runs as it should.)
 	[Fuzzers]
 		str kinds: 'code' 'numbers' 'objects' 'parsers';
 		while each kind in kinds
@@ -795,7 +798,7 @@ phi.PhiItself:Program
 			c.keep is true;
 			c.together is true;
 			c.quiet is true;
-			c.arguments++ 'fuzz' kind '--count' '3' '--seed' '20261223' '--keep' '--one-way' '-o' where;
+			c.arguments++ 'fuzz' kind '--count' '3' '--seed' '7000' '--keep' '--one-way' '-o' where;
 			c.settings++ 'PHI_LINUX_RUN=' 'PHI_WINDOWS_RUN=';   # (this computer's own programs are enough)
 			if call c.Run throws err
 				log 'can\'t start ' phi_ ': ' err.text '\n';

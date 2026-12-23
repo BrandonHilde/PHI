@@ -381,7 +381,7 @@ phi.Images:Library
 			if written - place < n
 				n is (written - place) as int;
 			;;
-			good is (OS.ReadFileAt: image place piece n) is n;
+			good is ((OS.ReadFileAt: image place piece n) is n);
 			if good
 				good is (OwnSystem.WriteAt: file place piece n);
 			;;

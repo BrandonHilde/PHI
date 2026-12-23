@@ -1,7 +1,7 @@
 # Conversations between an editor and phi lsp: replayed by phi_itself_program.phi. They're those of the language server's
 # unit tests (LanguageServerTests.cs), whose names they have. After a line ==== NAME each line is one thing: what's sent,
 # the answer that has to come, the messages a file has to have in the end (says), or a file written or deleted (gone).
-# /ROOT is the folder it all happens in.
+# /ROOT is the folder it all happens in, and a text that starts with * is only how the answer's has to end.
 
 ==== .ctor
 {"send":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":"file:///ROOT","capabilities":{}}}}
@@ -390,7 +390,7 @@
 {"send":{"jsonrpc":"2.0","method":"initialized","params":{}}}
 {"send":{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///ROOT/main.phi","languageId":"phi","version":1,"text":"use memory.mem;\nphi.Main:Kernel\n{\n\tcall Mem.Copy: 0 0 0;\n}\n"}}}}
 {"send":{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///ROOT/main.phi"},"position":{"line":3,"character":12}}}}
-{"answer":{"jsonrpc":"2.0","id":2,"result":{"uri":"file:///var/folders/s_/khlt89x54bs4klhjpdwdn6k40000gn/T/phi-lib/5DF3F15B045E21D1/lib/phi/memory/mem.phi","range":{"start":{"line":22,"character":2},"end":{"line":22,"character":6}}}}}
+{"answer":{"jsonrpc":"2.0","id":2,"result":{"uri":"*/lib/phi/memory/mem.phi","range":{"start":{"line":22,"character":2},"end":{"line":22,"character":6}}}}}
 ==== GoesToAStructsTypeFieldMethodAndAnEnumValue
 {"send":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":"file:///ROOT","capabilities":{}}}}
 {"answer":{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"textDocumentSync":{"openClose":true,"change":1,"save":true},"definitionProvider":true,"documentFormattingProvider":true,"completionProvider":{"triggerCharacters":["."]}},"serverInfo":{"name":"phi lsp"}}}}
