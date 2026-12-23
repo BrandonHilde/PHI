@@ -277,11 +277,17 @@ programs made at random that bind, `--broken 8000 --seed 5` for broken files, `-
   couldn't be built any more;
 - `phi fuzz` took a program that prints what it must and then ends badly as right; `phi serve --https` didn't work on a Mac.
 
-At each gate, time and memory are no more than the C#'s on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and
-260 MB to read and check PHI Media, on the M1 Mac; both to be measured again at the freeze).
+At each gate, time and memory are no more than the C#'s on the same work. Measured on the M1 Mac, 2026-12-23:
+
+| | C# | PHI |
+|---|---|---|
+| checking `phiasm` | 2.3 s, 114 MB | 0.17 s, 40 MB |
+| checking PHI Media with its six libraries | 4.4 s, 273 MB | 0.79 s, 221 MB |
+| building PHI Media for 64-bit Linux | 24.7 s, 532 MB (with `NASMENV=-O1`; NASM's memory not counted) | 3.5 s, 569 MB |
 
 **Then the release:** `phiasm` and the PHI `phi` in every `.zip`, used for all real work (PHI OS, the libraries, PHI Media)
-before it's called 1.5. The C# is tagged, stays in the repository, and is compared with until 1.6. **It's released when**
+before it's called 1.5. `docs/getting-started.md` still says to install NASM, as the C# `phi` needs it: that's changed with
+the release. The C# is tagged, stays in the repository, and is compared with until 1.6. **It's released when**
 the four promises pass on three real computers, one of each system, that have had nothing installed.
 
 **Left as it is, for 1.6:**
