@@ -1,0 +1,729 @@
+# phi lsp: the Language Server Protocol over standard input and output, for editors (Compiler/Phi.Cli/LanguageServer.cs):
+# errors as a file is written, going to a definition, and completing names. Messages are handled one at a time; a file is
+# compiled again once typing has stopped for a moment, or as soon as something asks about it.
+#
+# The C# compiles in its own process, whose memory is given back as it goes. Here a phi of its own does it for each version
+# of a file (helper.phi), and answers questions about it until there's a newer one: this one only holds the files' text.
+use command.building;
+use command.testing;
+use command.wire;
+use opened;
+use source;
+use words;
+use data.buffer;
+use data.json;
+use user.console;
+use user.environment;
+use user.programs;
+use user.strings;
+
+# a phi that has compiled one version of a document
+struct.Helper
+{
+	Command child;
+
+	# a question sent, and its answer; false when it has stopped
+	[Ask: Parcel question; Parcel answer; : bln]
+		new Buffer whole;
+		call Wire.Whole: question.bytes whole;
+		if not (child.Send: (whole.Text) whole.bytes.len) return false;
+		int begun: (OS.GetTicks);
+		str why: '';
+		while true
+			int got: (Wire.Take: child.output answer.bytes why);
+			if got > 0 break;
+			if got < 0 or not (child.Open) return false;
+			if not (child.Read: 1000) and (OS.GetTicks) - begun > Helpful.LONGEST return false;
+		;;
+		answer.at_ is 0;
+	[end: true]
+
+	# what it wrote last, when it has stopped by itself: the error that did it
+	[LastWords: : str]
+		child.limit is 1000;
+		call child.Finish;
+		str words: (Strings.Trim: (child.output.Text));
+	[end: words]
+
+	# it, ended; what it had to say of itself goes to this phi's errors
+	[End]
+		call child.Stop;
+		if child.errors.bytes.len > 0
+			call Console.WriteError: (child.errors.Text) child.errors.bytes.len;
+		;;
+	[end]
+}
+
+phi.Helpful:Library
+{
+	const int LONGEST: 120000;      # how long one may take over an answer
+	const int PAUSE: 150;           # how long typing must stop before a file is compiled again
+
+	[Started: : ref Helper]
+		ref Helper one: new Helper;
+		one.child.program is Testing.own;
+		one.child.arguments++ 'lsp' '--helper';
+		one.child.keep is true;
+		one.child.sends is true;
+		if call one.child.Start throws err
+			throw 'can\'t start ' Testing.own ': ' err.text;
+		;;
+	[end: one]
+}
+
+# a mistake a helper found: the file it's in, and what an editor is told
+struct.SaidFault
+{
+	Word key;
+	new str address;
+	new str json;
+}
+
+struct.OpenDocument
+{
+	new str address;
+	new str path;
+	Word key;
+	Buffer text;
+	bln stale;                      # the text has changed since it was last compiled
+	ref Helper now;                 # what compiled it last
+	ref Helper last;                # and the last program that had all this file's classes, for while one doesn't parse
+	int last_classes;
+	Buffer plan;                    # how it was checked, for the next time (the helpers' business),
+	bln plan_worked;                # and whether that ever worked
+	ByWord files;                   # those in its program
+	new SaidFault said[];
+}
+
+# a file's mistakes, as they're told together
+struct.FileFaults
+{
+	Word key;
+	new str address;
+	str items[];
+}
+
+struct.ToldFaults
+{
+	new str address;
+	new str text;
+}
+
+struct.LanguageServer
+{
+	new OpenDocument documents[];
+	new ToldFaults told[];          # what the editor was last told of each file
+	str folders[];                  # those being worked on
+	bln shutdown_asked;
+	Json message;
+	int parameters;                 # the message's
+	new str result;                 # the answer to it, as JSON
+	bln known;
+
+	# phi's exit code: 0 if the editor asked to shut down first, as the protocol says
+	[Run: : int]
+		if not (Environment.Program: Testing.own)
+			throw 'can\'t tell where this phi is, to start it for each file';
+		;;
+		new Buffer came;
+		new Buffer body;
+		str why: '';
+		while true
+			int got: (Wire.Take: came body why);
+			if got < 0
+				call Note: ('reading: ' why);
+				break;
+			;;
+			if got > 0
+				if not (message.Parse: (body.Text) body.bytes.len)
+					call Note: ('reading: ' message.error);
+					break;
+				;;
+				if not (message.Is: 0 JsonKind.OBJECT) break;
+				if (Strings.Same: (message.Text: (message.Find: 0 'method')) 'exit') break;
+				call Handle;
+				continue;
+			;;
+			if (AnyStale)
+				if not (Wire.Waits: Helpful.PAUSE)
+					call CompileStale;
+					continue;
+				;;
+			;;
+			if not (Wire.More: came) break;
+		;;
+		while each d in documents
+			call Drop: d;
+		;;
+		if shutdown_asked return 0;
+	[end: 1]
+
+	[Note: ptr<u8> what: '';]
+		str line: ('phi lsp: ' what '\n');
+		call Console.WriteError: line line.len;
+	[end]
+
+	# ---------------------------------------------------------------- messages
+
+	[Handle]
+		int method_: (message.Find: 0 'method');
+		# a reply from the editor: this server asks it nothing that needs one
+		if not (message.Is: method_ JsonKind.TEXT) return;
+		str name: (message.Text: method_);
+		int id: (message.Find: 0 'id');
+		if (message.Is: id JsonKind.NULL)
+			id is -1;
+		;;
+		parameters is (message.Find: 0 'params');
+		result is 'null';
+		known is true;
+		if call Answer: name throws err
+			# one request that goes wrong mustn't end the editing session
+			call Note: (name ': ' err.message);
+			if id >= 0
+				call ReplyError: id (-32603) err.text;
+			;;
+			return;
+		;;
+		if id < 0 return;
+		if not known
+			call ReplyError: id (-32601) ('phi lsp doesn\'t do ' name);
+			return;
+		;;
+		new JsonWriter json;
+		call Begin: json id;
+		call json.Name: 'result';
+		call json.Raw: result;
+		call json.Close;
+		call Wire.Say: json.text;
+	[end]
+
+	[Begin: JsonWriter json; int id: 0;]
+		call json.Open;
+		call json.Name: 'jsonrpc';
+		call json.Text: '2.0';
+		call json.Name: 'id';
+		if (message.Is: id JsonKind.TEXT)
+			call json.Text: (message.Text: id);
+		;;
+		elif (message.Is: id JsonKind.NUMBER)
+			call json.Raw: (message.Text: id);
+		;;
+		else
+			call json.Null;
+		;;
+	[end]
+
+	[ReplyError: int id: 0; int code: 0; ptr<u8> why: '';]
+		new JsonWriter json;
+		call Begin: json id;
+		call json.Name: 'error';
+		call json.Open;
+		call json.Name: 'code';
+		call json.Whole: code;
+		call json.Name: 'message';
+		call json.Text: why;
+		call json.Close;
+		call json.Close;
+		call Wire.Say: json.text;
+	[end]
+
+	[Answer: ptr<u8> name: '';]
+		if (Strings.Same: name 'initialize')
+			call Initialize;
+		;;
+		elif (Strings.Same: name 'shutdown')
+			shutdown_asked is true;
+		;;
+		elif (Strings.Same: name 'textDocument/didOpen')
+			call OpenOne;
+		;;
+		elif (Strings.Same: name 'textDocument/didChange')
+			call Change;
+		;;
+		elif (Strings.Same: name 'textDocument/didClose')
+			call CloseOne;
+		;;
+		elif (Strings.Same: name 'textDocument/didSave')
+			call Saved;
+		;;
+		elif (Strings.Same: name 'workspace/didChangeWatchedFiles')
+			while each d in documents
+				d.stale is true;
+			;;
+		;;
+		elif (Strings.Same: name 'textDocument/definition')
+			call Ask: 'definition';
+		;;
+		elif (Strings.Same: name 'textDocument/completion')
+			result is '{"isIncomplete":false,"items":[]}';
+			call Ask: 'completion';
+		;;
+		elif (Strings.Same: name 'textDocument/formatting')
+			call LayOut;
+		;;
+		else
+			known is false;
+		;;
+	[end]
+
+	# a value the message has to have
+	[Needed: ptr<u8> path: ''; JsonKind kind; : int]
+		int value: (message.At: parameters path);
+		if not (message.Is: value kind)
+			throw 'the message has no ' path;
+		;;
+	[end: value]
+
+	[Initialize]
+		int folder: (message.First: (message.Find: parameters 'workspaceFolders'));
+		while folder >= 0
+			int address: (message.Find: folder 'uri');
+			if (message.Is: address JsonKind.TEXT)
+				folders++ (Addresses.PathOf: (message.Text: address));
+			;;
+			folder is (message.Next: folder);
+		;;
+		int root: (message.Find: parameters 'rootUri');
+		if folders.len is 0 and (message.Is: root JsonKind.TEXT)
+			folders++ (Addresses.PathOf: (message.Text: root));
+		;;
+		# (1: the whole text with each change)
+		result is '{"capabilities":{"textDocumentSync":{"openClose":true,"change":1,"save":true},"definitionProvider":true,"documentFormattingProvider":true,"completionProvider":{"triggerCharacters":["."]}},"serverInfo":{"name":"phi lsp"}}';
+	[end]
+
+	# ---------------------------------------------------------------- open files
+
+	# the place in documents of the one a message is about, or -1
+	[Asked: : int]
+		str address: (message.Text: (Needed: 'textDocument.uri' JsonKind.TEXT));
+	[end: (PlaceOf: (Opened.KeyOf: (Addresses.PathOf: address)))]
+
+	[PlaceOf: Word key; : int]
+		while int i: 0; i < documents.len; i++;
+			if documents:i.key is key return i;
+		;;
+	[end: -1]
+
+	[OpenOne]
+		str address: (message.Text: (Needed: 'textDocument.uri' JsonKind.TEXT));
+		int text: (Needed: 'textDocument.text' JsonKind.TEXT);
+		str path: (Addresses.PathOf: address);
+		Word key: (Opened.KeyOf: path);
+		int place: (PlaceOf: key);
+		if place >= 0
+			call Remove: place;
+		;;
+		documents++;
+		place is documents.len - 1;
+		documents:place.address is address;
+		documents:place.path is path;
+		documents:place.key is key;
+		documents:place.stale is true;
+		call documents:place.text.AddBytes: (message.Text: text) (message.Length: text);
+	[end]
+
+	[Change]
+		int place: (Asked);
+		if place < 0 return;
+		# the whole text each time: the last change has it
+		int change: (message.First: (message.Find: parameters 'contentChanges'));
+		if change < 0 return;
+		while (message.Next: change) >= 0
+			change is (message.Next: change);
+		;;
+		int text: (message.Find: change 'text');
+		if not (message.Is: text JsonKind.TEXT)
+			throw 'a change with no text';
+		;;
+		call documents:place.text.Clear;
+		call documents:place.text.AddBytes: (message.Text: text) (message.Length: text);
+		documents:place.stale is true;
+	[end]
+
+	[CloseOne]
+		int place: (Asked);
+		if place < 0 return;
+		Word key: documents:place.key;
+		call Remove: place;
+		# what used it now reads it from the disk
+		call MarkUsersStale: key;
+		call TellAll;
+	[end]
+
+	[Remove: int place: 0;]
+		call Drop: documents:place;
+		while int i: place; i < documents.len - 1; i++;
+			documents:i takes documents:(i + 1);
+		;;
+		documents.len--;
+	[end]
+
+	# a document's helpers, ended
+	[Drop: OpenDocument d;]
+		ref Helper now: d.now;
+		ref Helper last: d.last;
+		if last exists
+			if now exists
+				if last is now
+					now is empty;
+				;;
+			;;
+			call last.End;
+			free last;
+		;;
+		if now exists
+			call now.End;
+			free now;
+		;;
+		d.now is empty;
+		d.last is empty;
+	[end]
+
+	# a way to check a file that never worked is worth looking for again
+	[Saved]
+		int place: (Asked);
+		if place < 0 return;
+		if not documents:place.plan_worked
+			call documents:place.plan.Clear;
+		;;
+		documents:place.stale is true;
+	[end]
+
+	[AnyStale: : bln]
+		while each d in documents
+			if d.stale return true;
+		;;
+	[end: false]
+
+	[MarkUsersStale: Word key;]
+		while each d in documents
+			if (d.files.Get: key) is not 0
+				d.stale is true;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- compiling
+
+	[CompileStale]
+		# a change is news to the files that use it, which can have new errors for it
+		int changed[];
+		while int i: 0; i < documents.len; i++;
+			if documents:i.stale
+				changed++ i;
+			;;
+		;;
+		while each i in changed
+			call MarkUsersStale: documents:i.key;
+		;;
+		while int i: 0; i < documents.len; i++;
+			if documents:i.stale
+				call Compile: i;
+			;;
+		;;
+		call TellAll;
+	[end]
+
+	[Compile: int place: 0;]
+		documents:place.stale is false;
+		if call Check: place true throws err
+			# half-written code the compiler can't take: what the parsing says of it, if it says anything; or else the last
+			# errors and names stay
+			call Note: ('compiling ' documents:place.path ': ' err.text);
+			if call Check: place false throws again
+				call Note: ('compiling ' documents:place.path ': ' again.text);
+			;;
+		;;
+	[end]
+
+	[Check: int place: 0; bln names: true;]
+		new Parcel question;
+		call question.PutText: 'check';
+		call question.PutTruth: names;
+		call question.PutText: documents:place.path;
+		call question.PutNumber: folders.len;
+		while each folder in folders
+			call question.PutText: folder;
+		;;
+		call PutAddresses: question;
+		while each d in documents
+			call question.PutText: (Words.Text: d.key);
+			call question.Put: (d.text.Text) d.text.bytes.len;
+		;;
+		if documents:place.plan.bytes.len > 0
+			call question.bytes.AddBytes: (documents:place.plan.Text) documents:place.plan.bytes.len;
+		;;
+		else
+			call question.PutTruth: false;
+		;;
+
+		ref Helper one: (Helpful.Started);
+		new Parcel answer;
+		if not (one.Ask: question answer)
+			str words: (one.LastWords);
+			call one.End;
+			free one;
+			throw 'it stopped the compiler: ' words;
+		;;
+		str what: (answer.Take);
+		if not (Strings.Same: what 'checked')
+			call one.End;
+			free one;
+			return;
+		;;
+		bln bound: (answer.TakeTruth);
+		bln good: (answer.TakeTruth);
+		int classes: (answer.TakeNumber);
+		documents:place.plan_worked is (answer.TakeTruth);
+		int size: 0;
+		ptr<u8> plan: (answer.TakeSized: addr size);
+		call documents:place.plan.Clear;
+		call documents:place.plan.AddBytes: plan size;
+		call documents:place.files.Clear;
+		int count: (answer.TakeNumber);
+		while int i: 0; i < count; i++;
+			call documents:place.files.Set: (Words.Of: (answer.Take)) 1;
+		;;
+		documents:place.said.len is 0;
+		count is (answer.TakeNumber);
+		while int i: 0; i < count; i++;
+			new SaidFault fault;
+			fault.key is (Words.Of: (answer.Take));
+			fault.address is (answer.Take);
+			fault.json is (answer.Take);
+			documents:place.said++ fault;
+		;;
+
+		ref Helper before: documents:place.now;
+		ref Helper last: documents:place.last;
+		documents:place.now is one;
+		if bound and (good or classes >= documents:place.last_classes)
+			documents:place.last is one;
+			documents:place.last_classes is classes;
+			if last exists
+				if before exists
+					if before is last
+						before is empty;
+					;;
+				;;
+				call last.End;
+				free last;
+			;;
+		;;
+		elif before exists and last exists
+			if before is last
+				before is empty;
+			;;
+		;;
+		if before exists
+			call before.End;
+			free before;
+		;;
+	[end]
+
+	# the open files' keys, with the addresses the editor gave them
+	[PutAddresses: Parcel question;]
+		call question.PutNumber: documents.len;
+		while each d in documents
+			call question.PutText: (Words.Text: d.key);
+			call question.PutText: d.address;
+		;;
+	[end]
+
+	# Says each file's errors, when they've changed. An open file's are from its own check; a closed file's are from the open
+	# programs it's a part of.
+	[TellAll]
+		new FileFaults files[];
+		while each d in documents
+			files++;
+			int own: files.len - 1;
+			files:own.key is d.key;
+			files:own.address is d.address;
+			while each fault in d.said
+				int place: own;
+				if fault.key is not d.key
+					if (PlaceOf: fault.key) >= 0 continue;
+					place is -1;
+					while int i: 0; i < files.len; i++;
+						if files:i.key is fault.key
+							place is i;
+						;;
+					;;
+					if place < 0
+						files++;
+						place is files.len - 1;
+						files:place.key is fault.key;
+						files:place.address is fault.address;
+					;;
+				;;
+				bln had: false;
+				while each item in files:place.items
+					if (Strings.Same: item fault.json)
+						had is true;
+					;;
+				;;
+				if not had
+					files:place.items++ fault.json;
+				;;
+			;;
+		;;
+
+		int left: 0;
+		while int i: 0; i < told.len; i++;
+			bln still: false;
+			while each f in files
+				if (Strings.Same: (Strings.Lower: f.address) (Strings.Lower: told:i.address))
+					still is true;
+				;;
+			;;
+			if not still
+				call Tell: told:i.address '[]';
+				continue;
+			;;
+			if left < i
+				told:left takes told:i;
+			;;
+			left++;
+		;;
+		told.len is left;
+
+		while each f in files
+			new JsonWriter json;
+			call json.OpenList;
+			while each item in f.items
+				call json.Raw: item;
+			;;
+			call json.CloseList;
+			int place: -1;
+			while int i: 0; i < told.len; i++;
+				if (Strings.Same: (Strings.Lower: f.address) (Strings.Lower: told:i.address))
+					place is i;
+				;;
+			;;
+			if place < 0
+				told++;
+				place is told.len - 1;
+				told:place.address is f.address;
+			;;
+			elif (Strings.Same: told:place.text (json.text.Text))
+				continue;
+			;;
+			told:place.text is (json.text.Text);
+			call Tell: f.address told:place.text;
+		;;
+	[end]
+
+	[Tell: ptr<u8> address: ''; ptr<u8> faults: '';]
+		new JsonWriter json;
+		call json.Open;
+		call json.Name: 'jsonrpc';
+		call json.Text: '2.0';
+		call json.Name: 'method';
+		call json.Text: 'textDocument/publishDiagnostics';
+		call json.Name: 'params';
+		call json.Open;
+		call json.Name: 'uri';
+		call json.Text: address;
+		call json.Name: 'diagnostics';
+		call json.Raw: faults;
+		call json.Close;
+		call json.Close;
+		call Wire.Say: json.text;
+	[end]
+
+	# ---------------------------------------------------------------- questions about a place
+
+	# what a helper says of a place in a document, compiled as it is now
+	[Ask: ptr<u8> what: '';]
+		int place: (Asked);
+		if place < 0 return;
+		if documents:place.stale or documents:place.now is empty
+			call MarkUsersStale: documents:place.key;
+			call Compile: place;
+			call TellAll;
+		;;
+		if documents:place.now is empty return;
+		int line: (message.Whole: (Needed: 'position.line' JsonKind.NUMBER)) as int;
+		int character: (message.Whole: (Needed: 'position.character' JsonKind.NUMBER)) as int;
+		ref Helper one: documents:place.now;
+		if (AskOne: one what place false line character) return;
+		one is documents:place.last;
+		if one exists
+			bln answered: (AskOne: one what place true line character);
+		;;
+	[end]
+
+	# false when the last program that had all of the file's classes is the one to ask
+	[AskOne: ref Helper one; ptr<u8> what: ''; int place: 0; bln earlier: false; int line: 0; int character: 0; : bln]
+		new Parcel question;
+		call question.PutText: what;
+		call question.PutTruth: earlier;
+		call question.PutTruth: documents:place.last exists;
+		call question.PutNumber: line;
+		call question.PutNumber: character;
+		call question.Put: (documents:place.text.Text) documents:place.text.bytes.len;
+		call PutAddresses: question;
+		new Parcel answer;
+		if not (one.Ask: question answer)
+			# (it's gone: the next question compiles the file again)
+			documents:place.stale is true;
+			throw 'the compiler stopped at ' what ': ' (one.LastWords);
+		;;
+		str said: (answer.Take);
+		if not (Strings.Same: said 'yes') return false;
+		result is (answer.Take);
+	[end: true]
+
+	# the whole file laid out as phi fmt lays it out; nothing if it doesn't parse, or is laid out already
+	[LayOut]
+		int place: (Asked);
+		if place < 0 return;
+		new Parcel question;
+		call question.PutText: 'lay';
+		call question.PutText: documents:place.path;
+		call question.Put: (documents:place.text.Text) documents:place.text.bytes.len;
+		ref Helper one: (Helpful.Started);
+		new Parcel answer;
+		if not (one.Ask: question answer)
+			str words: (one.LastWords);
+			call one.End;
+			free one;
+			throw 'laying it out stopped the compiler: ' words;
+		;;
+		call one.End;
+		free one;
+		result is '[]';
+		str said: (answer.Take);
+		if not (Strings.Same: said 'laid') return;
+		int size: 0;
+		ptr<u8> laid: (answer.TakeSized: addr size);
+		bln same: size is documents:place.text.bytes.len;
+		int lines: 0;
+		int column: 0;
+		while int i: 0; i < documents:place.text.bytes.len; i++;
+			u8 c: documents:place.text.bytes:i;
+			if same
+				if laid:i is not c
+					same is false;
+				;;
+			;;
+			column is column + (Reading.Units: c);
+			if c is '\n'
+				lines++;
+				column is 0;
+			;;
+		;;
+		if same return;
+		new JsonWriter json;
+		call json.OpenList;
+		call json.Open;
+		call json.Name: 'range';
+		call json.Raw: ('{"start":{"line":0,"character":0},"end":{"line":' lines ',"character":' column '}}');
+		call json.Name: 'newText';
+		call json.Text: laid;
+		call json.Close;
+		call json.CloseList;
+		result is (json.text.Text);
+	[end]
+}

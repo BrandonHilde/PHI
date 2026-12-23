@@ -30,11 +30,17 @@ namespace Phi.Compiler.Tests
             Directory.Delete(root, recursive: true);
         }
 
-        /// <summary>The server, and the editor's end of the conversation with it.</summary>
+        /// <summary>
+        /// The server, and the editor's end of the conversation with it. With PHI_COMPILER=phi it's
+        /// the phi written in PHI that PHI_SELF names, as in phi test, and not the C#'s.
+        /// </summary>
         sealed class Session : IDisposable
         {
-            readonly AnonymousPipeServerStream toServer = new(PipeDirection.Out);
-            readonly AnonymousPipeServerStream fromServer = new(PipeDirection.In);
+            readonly AnonymousPipeServerStream? toServer;
+            readonly AnonymousPipeServerStream? fromServer;
+            readonly Stream writing;
+            readonly Stream reading;
+            readonly System.Diagnostics.Process? other;
             readonly Thread server;
             readonly Thread reader;
             readonly BlockingCollection<JsonObject> replies = new();
@@ -45,10 +51,22 @@ namespace Phi.Compiler.Tests
 
             public Session(string folder)
             {
-                var input = new AnonymousPipeClientStream(PipeDirection.In, toServer.ClientSafePipeHandle);
-                var output = new AnonymousPipeClientStream(PipeDirection.Out, fromServer.ClientSafePipeHandle);
-                var language = new LanguageServer(input, output, TextWriter.Null);
-                server = new Thread(() => exitCode = language.Run()) { IsBackground = true };
+                if (Environment.GetEnvironmentVariable("PHI_COMPILER") == "phi" && Environment.GetEnvironmentVariable("PHI_SELF") is { Length: > 0 } self)
+                {
+                    other = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(self, "lsp") { RedirectStandardInput = true, RedirectStandardOutput = true })!;
+                    writing = other.StandardInput.BaseStream;
+                    reading = other.StandardOutput.BaseStream;
+                    server = new Thread(() => { other.WaitForExit(); exitCode = other.ExitCode; }) { IsBackground = true };
+                }
+                else
+                {
+                    writing = toServer = new AnonymousPipeServerStream(PipeDirection.Out);
+                    reading = fromServer = new AnonymousPipeServerStream(PipeDirection.In);
+                    var input = new AnonymousPipeClientStream(PipeDirection.In, toServer.ClientSafePipeHandle);
+                    var output = new AnonymousPipeClientStream(PipeDirection.Out, fromServer.ClientSafePipeHandle);
+                    var language = new LanguageServer(input, output, TextWriter.Null);
+                    server = new Thread(() => exitCode = language.Run()) { IsBackground = true };
+                }
                 server.Start();
                 reader = new Thread(ReadAll) { IsBackground = true };
                 reader.Start();
@@ -122,9 +140,9 @@ namespace Phi.Compiler.Tests
             void Send(JsonObject message)
             {
                 byte[] body = Encoding.UTF8.GetBytes(message.ToJsonString());
-                toServer.Write(Encoding.ASCII.GetBytes($"Content-Length: {body.Length}\r\n\r\n"));
-                toServer.Write(body);
-                toServer.Flush();
+                writing.Write(Encoding.ASCII.GetBytes($"Content-Length: {body.Length}\r\n\r\n"));
+                writing.Write(body);
+                writing.Flush();
             }
 
             void ReadAll()
@@ -136,7 +154,7 @@ namespace Phi.Compiler.Tests
                         var header = new StringBuilder();
                         while (!header.ToString().EndsWith("\r\n\r\n"))
                         {
-                            int b = fromServer.ReadByte();
+                            int b = reading.ReadByte();
                             if (b < 0) return;
                             header.Append((char)b);
                         }
@@ -144,7 +162,7 @@ namespace Phi.Compiler.Tests
                         var body = new byte[length];
                         for (int read = 0; read < length;)
                         {
-                            int n = fromServer.Read(body, read, length - read);
+                            int n = reading.Read(body, read, length - read);
                             if (n == 0) return;
                             read += n;
                         }
@@ -163,6 +181,14 @@ namespace Phi.Compiler.Tests
             // Closing the write ends first ends each reader instead.
             public void Dispose()
             {
+                if (toServer == null || fromServer == null)
+                {
+                    writing.Dispose();
+                    server.Join(Patience);
+                    reader.Join(Patience);
+                    other!.Dispose();
+                    return;
+                }
                 toServer.SafePipeHandle.Dispose();          // the server reads the end of its input and stops
                 server.Join(Patience);
                 toServer.Dispose();
@@ -385,6 +411,31 @@ namespace Phi.Compiler.Tests
             session.Open(helper, "phi.Helper:Library\n{\n\tmissing++ 1;\n}\n");
             session.WaitForDiagnostics(helper, d => d.Count > 0);
             session.WaitForDiagnostics(main, d => d.Count == 0);
+        }
+
+        /// <summary>With a letter past ASCII in it too, a folder named ü%41 was taken for one named üA.</summary>
+        [Fact]
+        public void AFolderWithAnEscapeInItsNameIsThatFolder()
+        {
+            string tools = Write("ü%41 b#c/tools.phi", "phi.Tools:Library\n{\n\t[Two]\n\t[end: 2]\n}\n");
+            string uri = "file://" + (OperatingSystem.IsWindows() ? "/" : "") + System.Uri.EscapeDataString(Path.Combine(root, "ü%41 b#c", "main.phi")).Replace("%2F", "/");
+            session.Open(uri, "use tools;\nphi.Main:Kernel\n{\n\tlog (Tools.Two);\n}\n");
+            JsonNode found = session.Request("textDocument/definition", Place(uri, 0, 5))!;
+            string there = System.Uri.UnescapeDataString(((string)found["uri"]!)[(OperatingSystem.IsWindows() ? 8 : 7)..]);
+            Assert.Equal(tools.Replace('\\', '/'), there, ignoreCase: true);
+        }
+
+        /// <summary>A closed file's error was said once for each open program with the file in it.</summary>
+        [Fact]
+        public void AClosedFilesErrorIsSaidOnceForAllItsPrograms()
+        {
+            Write("tools.phi", "phi.Tools:Library\n{\n\t[Two]\n\t\twrong is 1;\n\t[end: 2]\n}\n");
+            foreach (string name in new[] { "one.phi", "two.phi" })
+            {
+                session.Open(Uri(name), "use tools;\nphi.Main:Kernel\n{\n\tlog (Tools.Two);\n}\n");
+                session.Request("textDocument/completion", Place(Uri(name), 3, 1));
+            }
+            session.WaitForDiagnostics(Uri("tools.phi"), d => d.Count == 1);
         }
 
         [Fact]

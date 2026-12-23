@@ -626,7 +626,7 @@ phi.Objects:Library
 		;;
 		VReg whole: object;
 		if (s.Typed)
-			whole is (Plus: object -8);
+			whole is (Plus: object (-8));
 		;;
 		call HeapFree: whole;
 		if chain < 0
@@ -712,7 +712,7 @@ phi.Objects:Library
 			call CopyBytes: into_ copy (Number: s.size);
 			VReg whole: copy;
 			if (s.Typed)
-				whole is (Plus: copy -8);
+				whole is (Plus: copy (-8));
 			;;
 			call HeapFree: whole;
 			call Return;

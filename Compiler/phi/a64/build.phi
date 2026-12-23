@@ -359,7 +359,7 @@ phi.ArmBuild:Library
 			call seen.Set: made_ 1;
 			target.made_methods++ made_;
 		;;
-		target.uses_objects is (A64.is_needed.Get: (Words.Of: 'phi_object_line')) is not 0;
+		target.uses_objects is ((A64.is_needed.Get: (Words.Of: 'phi_object_line')) is not 0);
 		while int k: 0; k < A64.marks.len; k++;
 			LibraryLine line;
 			line.section is 0;

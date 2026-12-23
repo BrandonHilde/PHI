@@ -96,6 +96,8 @@ phi.Keywords:Library
 			is Word.EACH
 				return '\'item\' or \'every\'';
 			;;
+			else
+			;;
 		;;
 	[end: 0]
 }
@@ -393,6 +395,8 @@ struct.Parser
 		when tokens:next.kind
 			is TokenKind.EQUALS TokenKind.PLUS_PLUS TokenKind.MINUS_MINUS TokenKind.STAR_STAR TokenKind.SLASH_SLASH TokenKind.PERCENT_PERCENT TokenKind.CARET_CARET TokenKind.COLON TokenKind.DOT
 				return true;
+			;;
+			else
 			;;
 		;;
 	[end: false]
@@ -1679,6 +1683,8 @@ struct.Parser
 			is Word.ATLEAST
 				return BinaryOp.GREATER_EQUAL;
 			;;
+			else
+			;;
 		;;
 	[end: none]
 
@@ -1702,6 +1708,8 @@ struct.Parser
 			;;
 			is TokenKind.GREATER_EQUALS
 				return BinaryOp.GREATER_EQUAL;
+			;;
+			else
 			;;
 		;;
 	[end: BinaryOp.ADD]
@@ -1970,6 +1978,8 @@ struct.Parser
 			;;
 			is Word.ELSE Word.ELIF
 				call FailHere: ('\'' (Words.Text: word) '\' must directly follow the \';;\' that closes an if');
+			;;
+			else
 			;;
 		;;
 	[end: (ParseAssignment: true)]
@@ -2778,6 +2788,8 @@ struct.Parser
 			is TokenKind.SEMICOLON TokenKind.END TokenKind.CLOSE_BRACE TokenKind.DOUBLE_SEMICOLON
 				return true;
 			;;
+			else
+			;;
 		;;
 		if not tokens:pos.starts_line return false;
 	[end: (IndentOf: tokens:pos.start) <= indent]
@@ -2817,6 +2829,8 @@ struct.Parser
 				;;
 				is TokenKind.MINUS
 					if depth is 0 and i > from and i + 1 < count and tokens:i.start > tokens:(i - 1).stop and tokens:(i + 1).start is tokens:i.stop return true;
+				;;
+				else
 				;;
 			;;
 		;;
@@ -3316,6 +3330,8 @@ struct.Parser
 				value is made;
 				return;
 			;;
+			else
+			;;
 		;;
 		call ReadPostfix: value false;
 	[end]
@@ -3522,6 +3538,8 @@ struct.Parser
 				decimal.head.stop is stop;
 				value is decimal;
 				return;
+			;;
+			else
 			;;
 		;;
 		call Fail: start stop ('expected a value but found ' (Shown: t));

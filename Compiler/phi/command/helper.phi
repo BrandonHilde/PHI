@@ -1,0 +1,427 @@
+# The part of the language server that compiles: a phi of its own (phi lsp --helper), which checks one document of an
+# editor's, says what's wrong with it, and answers questions about it until the server ends it, when the text has changed.
+# What a check takes is given back with it, and half-written code that stops the compiler stops only this.
+use command.building;
+use command.checking;
+use command.formatting;
+use command.index;
+use command.own_linux;
+use command.own_macos;
+use command.own_windows;
+use command.wire;
+use compiler;
+use opened;
+use program;
+use source;
+use words;
+use syntax.lexer;
+use syntax.token;
+use crypto.sha256;
+use data.buffer;
+use data.json;
+use user.environment;
+use user.files;
+use user.paths;
+use user.strings;
+
+struct.Helping
+{
+	str folders[];                  # those being worked on
+	new str path;                   # the document
+	Word key;
+	ref SourceFile file;
+	ref Compiled result;
+	ProgramIndex index;
+	ByWord addresses;               # by a file's key, its place in given, and 1: the address the editor gave it
+	str given[];
+	Parcel question;
+	Parcel answer;
+
+	[Run]
+		new Buffer came;
+		str why: '';
+		while true
+			int got: (Wire.Take: came question.bytes why);
+			if got < 0
+				throw why;
+			;;
+			if got is 0
+				if not (Wire.More: came) return;
+				continue;
+			;;
+			question.at_ is 0;
+			call answer.Clear;
+			str what: (question.Take);
+			if (Strings.Same: what 'check')
+				call Check;
+			;;
+			elif (Strings.Same: what 'lay')
+				call LayOut;
+			;;
+			else
+				call Ask: (Strings.Same: what 'definition');
+			;;
+			call Wire.Say: answer.bytes;
+		;;
+	[end]
+
+	# the files that are open now, by the addresses the editor gave them
+	[Addresses]
+		call addresses.Clear;
+		given.len is 0;
+		int count: (question.TakeNumber);
+		while int i: 0; i < count; i++;
+			Word its: (Words.Of: (question.Take));
+			given++ (question.Take);
+			call addresses.Set: its given.len;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- checking
+
+	[Check]
+		new Checker checker;
+		checker.names_anyway is (question.TakeTruth);
+		path is (question.Take);
+		int count: (question.TakeNumber);
+		while int i: 0; i < count; i++;
+			folders++ (question.Take);
+		;;
+		call Addresses;
+		while int i: 0; i < given.len; i++;
+			Word its: (Words.Of: (question.Take));
+			int size: 0;
+			ptr<u8> text: (question.TakeSized: addr size);
+			call Opened.Put: its (Checking.Copied: text size) size;
+		;;
+		checker.has_plan is (question.TakeTruth);
+		if checker.has_plan
+			checker.plan_for_program is (question.TakeTruth);
+			checker.plan.host is (question.TakeNumber) as Host;
+			checker.plan.added is (question.Take);
+			checker.plan.root is (question.Take);
+			checker.plan.whole_host is (question.TakeTruth);
+			checker.plan.only_added is (question.TakeTruth);
+		;;
+
+		ref SourceFile now: new SourceFile;
+		if not (Opened.Load: path now)
+			throw 'can\'t read ' path;
+		;;
+		file is now;
+		key is (Opened.KeyOf: path);
+		call checker.Check: path;
+		result is checker.best;
+		call index.Of: result file false;
+
+		# (without names, only what the parsing says is wanted: working them out has just stopped another of these)
+		if not checker.names_anyway and not checker.unread
+			call answer.PutText: 'nothing';
+			return;
+		;;
+		call answer.PutText: 'checked';
+		call answer.PutTruth: result.bound;
+		call answer.PutTruth: not (result.said.HasErrors);
+		call answer.PutNumber: (index.ClassesKnown);
+		call answer.PutTruth: checker.plan_worked;
+		new Parcel plan;
+		call plan.PutTruth: checker.has_plan;
+		if checker.has_plan
+			call plan.PutTruth: checker.plan_for_program;
+			call plan.PutNumber: checker.plan.host as int;
+			call plan.PutText: checker.plan.added;
+			call plan.PutText: checker.plan.root;
+			call plan.PutTruth: checker.plan.whole_host;
+			call plan.PutTruth: checker.plan.only_added;
+		;;
+		call answer.Put: (plan.bytes.Text) plan.bytes.bytes.len;
+		call answer.PutNumber: result.loader.files.len;
+		while each f in result.loader.files
+			call answer.PutText: (Words.Text: f.key);
+		;;
+		call answer.PutNumber: result.said.items.len;
+		while each d in result.said.items
+			call Said: d;
+		;;
+	[end]
+
+	# a mistake: the key and address of the file it's in, then what an editor is told
+	[Said: ref Diagnostic d;]
+		ref SourceFile its: file;
+		Word where: key;
+		str address: '';
+		if d.file exists
+			where is (Opened.KeyOf: (Words.Text: d.file.path));
+			if where is not key
+				its is d.file;
+				address is (AddressOnDisk: its);
+			;;
+		;;
+		int start: d.start;
+		int stop: d.stop;
+		call MakeVisible: its addr start addr stop;
+		new JsonWriter json;
+		call json.Open;
+		call json.Name: 'range';
+		call Range: json its start stop;
+		call json.Name: 'severity';
+		if d.warning
+			call json.Whole: 2;
+		;;
+		else
+			call json.Whole: 1;
+		;;
+		call json.Name: 'source';
+		call json.Text: 'phi';
+		call json.Name: 'message';
+		call json.Text: d.message;
+		call json.Close;
+		call answer.PutText: (Words.Text: where);
+		call answer.PutText: address;
+		call answer.PutText: (json.text.Text);
+	[end]
+
+	# A place something can be underlined in. "expected ';'" is between two tokens, with no length: it's about the token that
+	# ends there, or else the one that starts there.
+	[MakeVisible: ref SourceFile its; ptr<int> start: 0; ptr<int> stop: 0;]
+		if stop:0 > start:0 return;
+		if not its.lexed
+			new Lexer lexer;
+			ref DiagnosticBag unsaid: new DiagnosticBag;
+			call lexer.Lex: its unsaid;
+		;;
+		int place: start:0;
+		bln found: false;
+		while each t in its.tokens
+			if t.kind is TokenKind.END break;
+			if t.stop <= t.start continue;
+			if t.stop is place
+				start:0 is t.start;
+				stop:0 is t.stop;
+				return;
+			;;
+			if t.start is place and not found
+				stop:0 is t.stop;
+				found is true;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- questions about a place
+
+	[Ask: bln definition: false;]
+		bln earlier: (question.TakeTruth);
+		bln has_last: (question.TakeTruth);
+		int line: (question.TakeNumber);
+		int character: (question.TakeNumber);
+		int size: 0;
+		ptr<u8> text: (question.TakeSized: addr size);
+		ref SourceFile now: file;
+		if not (IsText: file text size)
+			ref SourceFile newer: new SourceFile;
+			call newer.Read: path (Checking.Copied: text size) size;
+			now is newer;
+		;;
+		call Addresses;
+		call index.Of: result now earlier;
+		int place: (PlaceAt: now line character);
+
+		new JsonWriter json;
+		if definition and not earlier
+			ref SourceFile used: (index.UsedFileAt: place);
+			if used exists
+				call Location: json used 0 0;
+				call Yes: json;
+				return;
+			;;
+		;;
+		# Where the file doesn't parse (a class not closed yet is left out altogether, and a module with an error isn't bound,
+		# so it has no types), what was known about it last time is better than knowing less.
+		if not earlier and has_last and not (result.bound and (index.Knows: place))
+			call answer.PutText: 'last';
+			return;
+		;;
+		if definition
+			new NameInfo found;
+			if not (index.DefinitionAt: place found)
+				call json.Null;
+			;;
+			elif found.file is empty
+				call json.Null;
+			;;
+			else
+				call Location: json found.file found.start found.stop;
+			;;
+			call Yes: json;
+			return;
+		;;
+		new FoundNames names;
+		call index.CompletionsAt: place names;
+		call json.Open;
+		call json.Name: 'isIncomplete';
+		call json.Truth: false;
+		call json.Name: 'items';
+		call json.OpenList;
+		while int i: 0; i < names.list.len; i++;
+			call json.Open;
+			call json.Name: 'label';
+			call json.Text: (Words.Text: names.list:i.name);
+			call json.Name: 'kind';
+			call json.Whole: (Helpers.KindOf: names.list:i.kind);
+			if names.list:i.detail is not Word.NONE
+				call json.Name: 'detail';
+				call json.Text: (Words.Text: names.list:i.detail);
+			;;
+			call json.Close;
+		;;
+		call json.CloseList;
+		call json.Close;
+		call Yes: json;
+	[end]
+
+	[Yes: JsonWriter json;]
+		call answer.PutText: 'yes';
+		call answer.Put: (json.text.Text) json.text.bytes.len;
+	[end]
+
+	[IsText: ref SourceFile its; ptr<u8> text: ''; int size: 0; : bln]
+		if its.size is not size return false;
+		while int i: 0; i < size; i++;
+			if its.text:i is not text:i return false;
+		;;
+	[end: true]
+
+	# where a line and a column, from 0, are in the text, kept inside it (a column counts UTF-16's units)
+	[PlaceAt: ref SourceFile its; int line: 0; int character: 0; : int]
+		if line < 0 return 0;
+		if line >= its.line_starts.len return its.size;
+		int stop: its.size;
+		if line + 1 < its.line_starts.len
+			stop is its.line_starts:(line + 1);
+		;;
+		int place: its.line_starts:line;
+		int left: character;
+		while place < stop
+			int units: (Reading.Units: its.text:place);
+			if units > 0 and units > left break;
+			left is left - units;
+			place++;
+		;;
+	[end: place]
+
+	# ---------------------------------------------------------------- places in files
+
+	[Location: JsonWriter json; ref SourceFile its; int start: 0; int stop: 0;]
+		int place: (addresses.Get: (Opened.KeyOf: (Words.Text: its.path)));
+		str address: '';
+		if place > 0
+			address is given:(place - 1);
+		;;
+		else
+			address is (AddressOnDisk: its);
+		;;
+		call json.Open;
+		call json.Name: 'uri';
+		call json.Text: address;
+		call json.Name: 'range';
+		call Range: json its start stop;
+		call json.Close;
+	[end]
+
+	[Range: JsonWriter json; ref SourceFile its; int start: 0; int stop: 0;]
+		call json.Open;
+		call json.Name: 'start';
+		call Position: json its start;
+		call json.Name: 'end';
+		call Position: json its stop;
+		call json.Close;
+	[end]
+
+	[Position: JsonWriter json; ref SourceFile its; int place: 0;]
+		if place > its.size
+			place is its.size;
+		;;
+		call json.Open;
+		call json.Name: 'line';
+		call json.Whole: (its.Line: place) - 1;
+		call json.Name: 'character';
+		call json.Whole: (its.Column: place) - 1;
+		call json.Close;
+	[end]
+
+	# A file's address when it isn't open. The standard library is inside phi: a file of it has an address only as the copy in
+	# the folder being worked on, when that's the same text, or else one written out for reading (it's not the same text when
+	# lib/ has changed since phi was built).
+	[AddressOnDisk: ref SourceFile its; : str]
+		str name: (Words.Text: its.path);
+		if not (Strings.Starts: name 'lib/') return (Addresses.Of: name);
+		while each folder in folders
+			str copy: (Paths.Join: folder name);
+			if not (Files.IsFile: copy) continue;
+			ref SourceFile there: new SourceFile;
+			if not (there.Load: copy) continue;
+			if (IsText: its there.text there.size) return (Addresses.Of: copy);
+		;;
+		u8 digest[32];
+		call Sha256.Hash: its.text its.size as u32 addr digest;
+		new Buffer hash;
+		while int i: 0; i < 8; i++;
+			call hash.AddHex: digest:i 2;
+		;;
+		str within: '';
+		if not (Environment.Temp: within)
+			throw 'there\'s no folder for files that needn\'t last';
+		;;
+		str written: (Paths.Join: (Paths.Join: (Paths.Join: within 'phi-lib') (Strings.Upper: (hash.Text))) name);
+		if not (Files.IsFile: written)
+			str into_: (Paths.Folder: written);
+			if call Files.MakeFolders: into_ throws err
+				throw 'can\'t make the folder ' into_ ' for a library file: ' err.text;
+			;;
+			if call Files.WriteText: written its.text throws err
+				throw 'can\'t write ' written ': ' err.text;
+			;;
+			# (it's for reading: changing it wouldn't change anything)
+			call OwnSystem.Protect: written;
+		;;
+	[end: (Addresses.Of: written)]
+
+	# ---------------------------------------------------------------- laying out
+
+	[LayOut]
+		path is (question.Take);
+		int size: 0;
+		ptr<u8> text: (question.TakeSized: addr size);
+		ref SourceFile its: new SourceFile;
+		call its.Read: path (Checking.Copied: text size) size;
+		ref DiagnosticBag said: new DiagnosticBag;
+		new Buffer laid;
+		if not (Formatting.Format: its said laid)
+			call answer.PutText: 'no';
+			return;
+		;;
+		call answer.PutText: 'laid';
+		call answer.Put: (laid.Text) laid.bytes.len;
+	[end]
+}
+
+phi.Helpers:Library
+{
+	# the numbers the protocol has for kinds of completion
+	[KindOf: NameKind kind; : int]
+		if kind is NameKind.METHOD return 2;
+		if kind is NameKind.FUNCTION or kind is NameKind.OUTSIDE_FUNCTION or kind is NameKind.SYSTEM_CALL or kind is NameKind.ASSEMBLY_BLOCK return 3;
+		if kind is NameKind.FIELD return 5;
+		if kind is NameKind.VARIABLE or kind is NameKind.PARAMETER return 6;
+		if kind is NameKind.CLASS return 7;
+		if kind is NameKind.INTERFACE return 8;
+		if kind is NameKind.GROUP return 9;
+		if kind is NameKind.LENGTH return 10;
+		if kind is NameKind.ENUM return 13;
+		if kind is NameKind.KEYWORD return 14;
+		if kind is NameKind.ENUM_VALUE return 20;
+		if kind is NameKind.CONSTANT return 21;
+		if kind is NameKind.STRUCT return 22;
+		if kind is NameKind.TYPE return 25;
+	[end: 1]
+}

@@ -63,7 +63,7 @@ namespace Phi.Cli
                 {
                     while (ReadMessage() is JsonObject message) messages.Add(message);
                 }
-                catch (Exception e) when (e is IOException or ObjectDisposedException or JsonException)
+                catch (Exception e) when (e is IOException or ObjectDisposedException or JsonException or FormatException or OverflowException)
                 {
                     log.WriteLine("phi lsp: reading: " + e.Message);
                 }
@@ -258,7 +258,8 @@ namespace Phi.Cli
                         if (UriOfDiskFile(file) is not string uri) continue;
                         list = byFile[key] = (uri, file, new List<Diagnostic>());
                     }
-                    if (!list.Items.Contains(diagnostic)) list.Items.Add(diagnostic);
+                    // (once, though two open programs that have the file both say it)
+                    if (!list.Items.Any(d => d.Span == diagnostic.Span && d.Severity == diagnostic.Severity && d.Message == diagnostic.Message)) list.Items.Add(diagnostic);
                 }
             }
 
@@ -440,12 +441,12 @@ namespace Phi.Cli
         string? UriOfDiskFile(SourceFile file)
         {
             if (!file.Path.StartsWith("lib/"))
-                return System.IO.Path.IsPathFullyQualified(file.Path) ? new Uri(file.Path).AbsoluteUri : new Uri(System.IO.Path.GetFullPath(file.Path)).AbsoluteUri;
+                return AddressOf(System.IO.Path.GetFullPath(file.Path));
 
             foreach (string folder in workspaceFolders)
             {
                 string copy = System.IO.Path.Combine(folder, file.Path);
-                if (File.Exists(copy) && File.ReadAllText(copy) == file.Text) return new Uri(copy).AbsoluteUri;
+                if (File.Exists(copy) && File.ReadAllText(copy) == file.Text) return AddressOf(copy);
             }
 
             string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(file.Text)))[..16];
@@ -457,7 +458,26 @@ namespace Phi.Cli
                 // it's for reading: changing it wouldn't change anything
                 File.SetAttributes(written, FileAttributes.ReadOnly);
             }
-            return new Uri(written).AbsoluteUri;
+            return AddressOf(written);
+        }
+
+        /// <summary>
+        /// A whole path's address. (Not Uri's: in a path that has letters past ASCII it takes a %
+        /// for the start of an escape, so a folder named ü%41 had the address of one named üA.)
+        /// </summary>
+        internal static string AddressOf(string path)
+        {
+            var address = new StringBuilder("file://");
+            if (OperatingSystem.IsWindows())
+            {
+                path = path.Replace('\\', '/');
+                if (path.StartsWith("//")) path = path[2..];    // another computer's: file://server/folder
+                else address.Append('/');
+            }
+            foreach (byte b in Encoding.UTF8.GetBytes(path))
+                if (char.IsAsciiLetterOrDigit((char)b) || "-_.~/:@!$&'()*+,;=[]".Contains((char)b)) address.Append((char)b);
+                else address.Append('%').Append(b.ToString("X2"));
+            return address.ToString();
         }
 
         /// <summary>

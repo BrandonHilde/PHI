@@ -1,0 +1,20 @@
+# What the language server needs of Windows that the library has no call for.
+use user.utf8;
+use 'kernel32.dll' as Kernel32;
+
+phi.OwnSystem:Windows
+{
+	# where this program's standard input is, for HostPrograms.Ready
+	[Input: : ptr<u8>]
+	[end: (Kernel32.GetStdHandle: -10)]
+
+	# a file nobody can write to from now on
+	[Protect: ptr<u8> path: '';]
+		u16 wide[1024];
+		call Utf8.Widen: path addr wide 1024;
+		call Kernel32.SetFileAttributesW: addr wide 1;
+	[end]
+}
+
+Kernel32.GetStdHandle: int which: ptr<u8>;
+Kernel32.SetFileAttributesW: ptr<u16> path u32 attributes;

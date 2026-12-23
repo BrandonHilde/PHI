@@ -1,0 +1,89 @@
+# What says two paths are one file, and the text read in place of files on the disk: an editor's unsaved ones
+# (PhiCompiler's FileKey and `open`, Compiler/Phi.Compiler/PhiCompiler.cs). A build has none of those.
+use source;
+use standard;
+use words;
+use memory.mem;
+use data.buffer;
+use user.files;
+use user.paths;
+use user.strings;
+
+struct.OpenedText
+{
+	ptr<u8> text;               # with a zero after it
+	int size;
+}
+
+phi.Opened:Library
+{
+	OpenedText files[];
+	new ByWord places;          # each one's place in files, and 1, by its file's key
+
+	# A file's whole path, and for one of the standard library (from a folder lib/phi/ too, as when the repository's own are
+	# opened) its name there; one file, whatever case its name is written in.
+	[KeyOf: ptr<u8> path: ''; : Word]
+		if (Strings.Starts: path 'lib/phi/') return (Small: path);
+		str full: (Paths.Full: path);
+		int at_: -1;
+		while int i: 0; full:i is not 0; i++;
+			if (Strings.Starts: (addr full:i) '/lib/phi/')
+				at_ is i + 1;
+			;;
+		;;
+		if at_ > 0
+			if (Standard.Has: (addr full:(at_ + 4))) return (Small: (addr full:at_));
+		;;
+	[end: (Small: full)]
+
+	[Small: ptr<u8> path: 0; : Word]
+		str lower: '';
+		while int i: 0; path:i is not 0; i++;
+			u8 c: path:i;
+			if c >= 'A' and c <= 'Z'
+				c is (c + 32) as u8;
+			;;
+			lower++ c as chr;
+		;;
+	[end: (Words.Of: lower)]
+
+	# a file's text from now on
+	[Put: Word key: Word.NONE; ptr<u8> text: ''; int size: 0;]
+		OpenedText one;
+		one.text is text;
+		one.size is size;
+		files++ one;
+		call places.Set: key files.len;
+	[end]
+
+	# a file's place in files, or -1 when it's only on the disk (or nowhere)
+	[PlaceOf: ptr<u8> path: ''; : int]
+		if files.len is 0 return -1;
+	[end: (places.Get: (KeyOf: path)) - 1]
+
+	[Has: ptr<u8> path: ''; : bln]
+	[end: (PlaceOf: path) >= 0]
+
+	# whether there's a file to read
+	[IsThere: ptr<u8> path: ''; : bln]
+		if (Has: path) return true;
+	[end: (Files.IsFile: path)]
+
+	# a file's text as it is now; false if there's none
+	[Load: ptr<u8> path: ''; ref SourceFile file; : bln]
+		int place: (PlaceOf: path);
+		if place < 0 return (file.Load: path);
+		int size: files:place.size;
+		ptr<u8> bytes: new u8[size + 1];
+		call Mem.Copy: bytes files:place.text size as u32;
+		bytes:size is 0;
+		call file.Read: path bytes size;
+	[end: true]
+
+	# the same, after what target has
+	[Read: ptr<u8> path: ''; Buffer target; : bln]
+		int place: (PlaceOf: path);
+		if place < 0 return (Files.Read: path target);
+		call target.AddBytes: files:place.text files:place.size;
+	[end: true]
+}

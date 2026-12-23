@@ -368,7 +368,7 @@ struct.Layout
 				call Trim: addr from addr to;
 			;;
 			if lines:i.tabs > -2
-				call out_.AddBytes: file.text + from to - from;
+				call out_.AddBytes: (file.text + from) (to - from);
 			;;
 			if returns
 				call out_.AddByte: '\r';

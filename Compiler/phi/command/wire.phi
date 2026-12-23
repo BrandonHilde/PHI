@@ -1,0 +1,282 @@
+# What the language server and its helpers say to each other and to an editor: messages with a Content-Length before each,
+# this program's own input watched for a while at a time, and files' addresses (file:///Users/me/a.phi).
+use command.own_linux;
+use command.own_macos;
+use command.own_windows;
+use memory.mem;
+use data.buffer;
+use data.numbers;
+use host.process;
+use host.programs;
+use user.console;
+use user.paths;
+use user.strings;
+
+# Several texts in one message, for a phi that this one started: each one's length, a colon, its bytes and a zero.
+struct.Parcel
+{
+	Buffer bytes;
+	int at_;                        # what's been taken out
+
+	[Clear]
+		call bytes.Clear;
+		at_ is 0;
+	[end]
+
+	[Put: ptr<u8> text: ''; int size: 0;]
+		call bytes.AddNumber: size;
+		call bytes.AddByte: ':';
+		call bytes.AddBytes: text size;
+		call bytes.AddByte: 0;
+	[end]
+
+	[PutText: ptr<u8> text: '';]
+		call Put: text (Strings.Length: text);
+	[end]
+
+	[PutNumber: int n: 0;]
+		str text: ('' n);
+		call PutText: text;
+	[end]
+
+	[PutTruth: bln truth: false;]
+		int n: 0;
+		if truth
+			n is 1;
+		;;
+		call PutNumber: n;
+	[end]
+
+	# the next text in it (it's there until the parcel is changed)
+	[TakeSized: ptr<int> size: 0; : ptr<u8>]
+		int count: 0;
+		while at_ < bytes.bytes.len and bytes.bytes:at_ is not ':'
+			count is count * 10 + (bytes.bytes:at_ - '0');
+			at_++;
+		;;
+		if at_ + count + 1 >= bytes.bytes.len
+			throw 'a message with less in it than it says';
+		;;
+		size:0 is count;
+		int from: at_ + 1;
+		at_ is from + count + 1;
+	[end: addr bytes.bytes:from]
+
+	[Take: : ptr<u8>]
+		int size: 0;
+	[end: (TakeSized: addr size)]
+
+	[TakeNumber: : int]
+		ptr<u8> text: (Take);
+		int value: 0;
+		int i: 0;
+		if text:0 is '-'
+			i is 1;
+		;;
+		while text:i is not 0
+			value is value * 10 + (text:i - '0');
+			i++;
+		;;
+		if text:0 is '-' return 0 - value;
+	[end: value]
+
+	[TakeTruth: : bln]
+	[end: (TakeNumber) is not 0]
+}
+
+phi.Wire:Library
+{
+	# The next whole message of what's come, taken out of it: 1 when there's one, 0 when more has to come first, -1 when it's
+	# none (why says what's wrong with it).
+	[Take: Buffer came; Buffer body; str why; : int]
+		int size: came.bytes.len;
+		int length: -1;
+		int i: 0;
+		while true
+			int stop: i;
+			while stop < size and came.bytes:stop is not '\n'
+				stop++;
+			;;
+			if stop >= size return 0;
+			int last: stop;
+			while last > i and came.bytes:(last - 1) is '\r'
+				last--;
+			;;
+			int from: i;
+			i is stop + 1;
+			if last is from break;
+			int after: (LengthAt: came from last);
+			if after < 0 continue;
+			while after < last and (Strings.IsBlank: came.bytes:after)
+				after++;
+			;;
+			while last > after and (Strings.IsBlank: came.bytes:(last - 1))
+				last--;
+			;;
+			length is 0;
+			if after is last
+				length is -1;
+			;;
+			while after < last
+				u8 c: came.bytes:after;
+				if c < '0' or c > '9' or length > 100000000
+					why is 'a Content-Length that\'s no length';
+					return -1;
+				;;
+				length is length * 10 + (c - '0');
+				after++;
+			;;
+		;;
+		if length < 0
+			why is 'a message without a Content-Length';
+			return -1;
+		;;
+		if size - i < length return 0;
+		call body.Clear;
+		if length > 0
+			call body.AddBytes: addr came.bytes:i length;
+		;;
+		int left: size - i - length;
+		if left > 0
+			call Mem.Move: addr came.bytes:0 addr came.bytes:(i + length) left as u32;
+		;;
+		came.bytes.len is left;
+	[end: 1]
+
+	# where a header line's length starts, or -1 when it's another header
+	[LengthAt: Buffer came; int from: 0; int to: 0; : int]
+		str name: 'content-length:';
+		if to - from < name.len return -1;
+		while int k: 0; k < name.len; k++;
+			u8 c: came.bytes:(from + k);
+			if c >= 'A' and c <= 'Z'
+				c is (c + 32) as u8;
+			;;
+			if c is not name:k return -1;
+		;;
+	[end: from + name.len]
+
+	[Whole: Buffer body; Buffer target;]
+		call target.Clear;
+		call target.Add: 'Content-Length: ';
+		call target.AddNumber: body.bytes.len;
+		call target.Add: '\r\n\r\n';
+		call target.AddBytes: (body.Text) body.bytes.len;
+	[end]
+
+	# a message in this program's output
+	[Say: Buffer body;]
+		new Buffer whole;
+		call Whole: body whole;
+		call Console.Write: (whole.Text) whole.bytes.len;
+	[end]
+
+	# whether there's something in this program's input, or its end, waiting up to ms for it
+	[Waits: int ms: 0; : bln]
+		new HostProcess own;
+		own.output is (OwnSystem.Input);
+		own.errors is HostPipe.NONE as ptr<u8>;
+	[end: (HostPrograms.Ready: own ms) is not 0]
+
+	# more of its input, waiting for some; false at its end
+	[More: Buffer came; : bln]
+		u8 bytes[65536];
+		int got: (Console.Read: addr bytes 65536);
+		if got <= 0 return false;
+		call came.AddBytes: addr bytes got;
+	[end: true]
+}
+
+phi.Addresses:Library
+{
+	str HEX: '0123456789ABCDEF';
+
+	# A file's path from its address: what's after its host, with %20 a space. (Editors write a drive's colon as %3A.)
+	[PathOf: ptr<u8> address: ''; : str]
+		int i: 0;
+		while address:i is not 0 and address:i is not ':'
+			i++;
+		;;
+		if address:i is 0 or i is 0
+			throw 'not an address: ' address;
+		;;
+		i++;
+		str path: '';
+		if address:i is '/' and address:(i + 1) is '/'
+			i is i + 2;
+			if (Paths.IsBetween: '\\')
+				# (another computer's file, on Windows: file://server/folder)
+				if address:i is not '/'
+					path is '//';
+				;;
+				while address:i is not 0 and address:i is not '/'
+					path++ address:i as chr;
+					i++;
+				;;
+			;;
+			while address:i is not 0 and address:i is not '/'
+				i++;
+			;;
+		;;
+		int first: path.len;
+		while address:i is not 0 and address:i is not '?' and address:i is not '#'
+			u8 c: address:i;
+			i++;
+			if c is '%'
+				int high: (Digit: address:i);
+				if high >= 0
+					int low: (Digit: address:(i + 1));
+					if low >= 0
+						c is (high * 16 + low) as u8;
+						i is i + 2;
+					;;
+				;;
+			;;
+			path++ c as chr;
+		;;
+		if first is 0 and path.len > 2
+			if (Paths.HasDrive: (addr path:1)) return (Strings.Part: path 1);
+		;;
+	[end: path]
+
+	[Digit: u8 c: 0; : int]
+		if c >= '0' and c <= '9' return c - '0';
+		if c >= 'a' and c <= 'f' return c - 'a' + 10;
+		if c >= 'A' and c <= 'F' return c - 'A' + 10;
+	[end: -1]
+
+	# a file's address
+	[Of: ptr<u8> path: ''; : str]
+		str full: (Paths.Full: path);
+		str address: 'file://';
+		int i: 0;
+		if (Paths.HasDrive: full)
+			address++ '/';
+		;;
+		elif (Paths.IsBetween: full:0) and (Paths.IsBetween: full:1)
+			i is 2;
+		;;
+		while full:i is not 0
+			u8 c: full:i;
+			i++;
+			if (Paths.IsBetween: c)
+				address++ '/';
+			;;
+			elif (IsPlain: c)
+				address++ c as chr;
+			;;
+			else
+				address++ '%' HEX:(c >> 4) as chr HEX:(c & 15) as chr;
+			;;
+		;;
+	[end: address]
+
+	# what an address has as it is (RFC 3986's unreserved and reserved characters, but for ? and #)
+	[IsPlain: u8 c: 0; : bln]
+		if (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') return true;
+		str signs: '-_.~/:@!$&\'()*+,;=[]';
+		while int k: 0; k < signs.len; k++;
+			if c is signs:k return true;
+		;;
+	[end: false]
+}

@@ -2,6 +2,7 @@
 # Compiler/Phi.Compiler/PhiCompiler.cs).
 use words;
 use library;
+use opened;
 use source;
 use standard;
 use semantics.builtins;
@@ -280,7 +281,7 @@ struct.Loader
 			;;
 		;;
 		if for_library
-			kernel is system - 1 is LibrarySystems.KERNEL;
+			kernel is (system - 1 is LibrarySystems.KERNEL);
 			user is not kernel;
 		;;
 		# one that calls a Float method that isn't a built-in (Float.Log) gets lang.float
@@ -357,38 +358,9 @@ struct.Loader
 		call seen.Set: key files.len;
 	[end: true]
 
-	# What says two paths are one file: its whole path, and for a file of the standard library (from a
-	# folder lib/phi/ too, as when the repository's own are opened) its name there.
+	# what says two of them are one file
 	[Key: ref SourceFile file; : Word]
-		ptr<u8> path: (Words.Text: file.path);
-		if (Strings.Starts: path 'lib/phi/') return (Lower: path);
-		str full: (Paths.Full: path);
-		int at_: -1;
-		while int i: 0; full:i is not 0; i++;
-			if (Strings.Starts: (addr full:i) '/lib/phi/')
-				at_ is i + 1;
-			;;
-		;;
-		if at_ > 0
-			if (IsStandard: (addr full:at_)) return (Lower: (addr full:at_));
-		;;
-	[end: (Lower: full)]
-
-	# (one file, whatever case its name is written in)
-	[Lower: ptr<u8> path: 0; : Word]
-		str lower: '';
-		while int i: 0; path:i is not 0; i++;
-			u8 c: path:i;
-			if c >= 'A' and c <= 'Z'
-				c is (c + 32) as u8;
-			;;
-			lower++ c as chr;
-		;;
-	[end: (Words.Of: lower)]
-
-	# whether the standard library has a file of this name (lib/phi/user/files.phi)
-	[IsStandard: ptr<u8> name: 0; : bln]
-	[end: (Standard.Has: name + 4)]
+	[end: (Opened.KeyOf: (Words.Text: file.path))]
 
 	# a module of the standard library, that the language adds itself; false if it's there already
 	[LoadModule: ptr<u8> dotted: 0; ref ProgramNode program; : bln]
@@ -441,8 +413,14 @@ struct.Loader
 		;;
 
 		int size: 0;
-		ptr<u8> standard: (Standard.Text: ('phi/' relative) addr size);
 		ref SourceFile file: new SourceFile;
+		if (Opened.Has: ('lib/phi/' relative))
+			if (Opened.Load: ('lib/phi/' relative) file)
+				found is file;
+			;;
+			return;
+		;;
+		ptr<u8> standard: (Standard.Text: ('phi/' relative) addr size);
 		if standard is not 0
 			call file.Read: ('lib/phi/' relative) standard size;
 			found is file;
@@ -457,8 +435,8 @@ struct.Loader
 		;;
 		str path: (Paths.Join: (Words.Text: vendor_folder) part);
 		path++ '.phi';
-		if (Files.IsFile: path)
-			if (file.Load: path)
+		if (Opened.IsThere: path)
+			if (Opened.Load: path file)
 				found is file;
 			;;
 		;;
@@ -468,7 +446,7 @@ struct.Loader
 	[FoundBeside: ptr<u8> near: 0; ptr<u8> relative: 0; bln libraries: false; ref SourceFile found; : bln]
 		if (Strings.Starts: near 'lib/phi/') return false;
 		str path: (Paths.Join: (Paths.Folder: near) relative);
-		if not (Files.IsFile: path)
+		if not (Opened.IsThere: path)
 			if not libraries return false;
 			str library: (Paths.WithExtension: path '.philib');
 			if not (Files.IsFile: library) return false;
@@ -476,7 +454,7 @@ struct.Loader
 			return true;
 		;;
 		ref SourceFile file: new SourceFile;
-		if not (file.Load: path) return false;
+		if not (Opened.Load: path file) return false;
 		found is file;
 	[end: true]
 
@@ -492,7 +470,7 @@ struct.Loader
 		OpenedLibrary one;
 		one.path is key;
 		ref CompiledTarget target;
-		call Libraries.Load: path system - 1 target trouble;
+		call Libraries.Load: path (system - 1) target trouble;
 		if target exists
 			ref SourceFile file: new SourceFile;
 			call file.Hold: path target.files:(target.files.len - 1).text;

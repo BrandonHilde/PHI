@@ -1,0 +1,15 @@
+# What the language server needs of Linux that the library has no call for.
+use host.linux32;
+use host.linux64;
+
+phi.OwnSystem:Linux
+{
+	# where this program's standard input is, for HostPrograms.Ready
+	[Input: : ptr<u8>]
+	[end: 0]
+
+	# a file nobody can write to from now on
+	[Protect: ptr<u8> path: '';]
+		call sys.ChangeMode: path 0x124;
+	[end]
+}

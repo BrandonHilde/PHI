@@ -1,0 +1,975 @@
+# What an editor asks of one file of a compiled program (Compiler/Phi.Compiler/Language/ProgramIndex.cs): what the name
+# here means, and which names could go here. It reads the file's tokens around the place, not the binder's result for that
+# one spot, so that it goes on working in code that's half written, where a.b. and the like don't parse: the syntax says
+# what's declared and the binder (when it got that far) what type it is.
+use compiler;
+use opened;
+use source;
+use words;
+use semantics.builtins;
+use semantics.symbols;
+use semantics.types;
+use syntax.lexer;
+use syntax.nodes;
+use syntax.parser;
+use syntax.token;
+use syntax.tree;
+use data.buffer;
+use user.strings;
+
+enum.NameKind
+{
+	NONE
+	VARIABLE
+	PARAMETER
+	FIELD
+	CONSTANT
+	METHOD
+	CLASS
+	STRUCT
+	INTERFACE
+	ENUM
+	ENUM_VALUE
+	FUNCTION
+	LENGTH
+	ASSEMBLY_BLOCK
+	SYSTEM_CALL
+	OUTSIDE_FUNCTION
+	GROUP
+	KEYWORD
+	TYPE
+}
+
+# A name in a program: what it is, and where it's declared.
+struct.NameInfo
+{
+	NameKind kind;
+	Word name;
+	Word detail;                    # how an editor shows it, or NONE
+	ref SourceFile file;            # none: PHI's own
+	int start;
+	int stop;
+	ptr<PhiType> value;             # a value's type, or 0
+	ref StructDecl struct_;         # what it declares
+	ref EnumDecl enum_;
+}
+
+# Names that were asked for: all there are, or those of one name.
+struct.FoundNames
+{
+	NameInfo list[];
+	Word wanted;                    # only this one, unless it's NONE
+	bln once;                       # the first of each name: what's nearest hides what's further away, as it does in the code
+	ByWord seen;
+
+	[Wants: Word name; : bln]
+		if wanted is not Word.NONE and wanted is not name return false;
+	[end: not once or (seen.Get: name) is 0]
+
+	[Put: NameInfo one;]
+		if not (Wants: one.name) return;
+		call seen.Set: one.name 1;
+		list++ one;
+	[end]
+
+	# one that's only a kind, a name and what's said of it
+	[PutPlain: NameKind kind; Word name; ptr<u8> detail: '';]
+		if not (Wants: name) return;
+		NameInfo one;
+		one.kind is kind;
+		one.name is name;
+		one.detail is (Words.Of: detail);
+		call Put: one;
+	[end]
+}
+
+# a.b:i.c: each name, and how many :i come after it, before the next dot
+struct.NameChain
+{
+	Word names[];
+	int indexes[];
+}
+
+struct.ProgramIndex
+{
+	ref Compiled result;            # the program the file was compiled in
+	ref ProgramNode program;
+	ref SourceFile file;            # the file being asked about, as it is now
+	Word key;
+	bln earlier;                    # the declarations are from an earlier version of the text: what's before the place being edited is still where it was, so what's around a place is what starts last before it
+	ByWord own_paths;               # by a file's path: 1 if it's this one, 2 if it's another
+	Parser writer;                  # (for a type as it's written)
+
+	[Of: ref Compiled whole; ref SourceFile now; bln before: false;]
+		result is whole;
+		program is whole.program;
+		file is now;
+		key is (Opened.KeyOf: (Words.Text: now.path));
+		earlier is before;
+		call own_paths.Clear;
+		if not file.lexed
+			new Lexer lexer;
+			ref DiagnosticBag unsaid: new DiagnosticBag;
+			call lexer.Lex: file unsaid;
+		;;
+	[end]
+
+	[InThisFile: ref SourceFile other; : bln]
+		if other is empty return false;
+		int known: (own_paths.Get: other.path);
+		if known is 0
+			known is 2;
+			if (Opened.KeyOf: (Words.Text: other.path)) is key
+				known is 1;
+			;;
+			call own_paths.Set: other.path known;
+		;;
+	[end: known is 1]
+
+	# whether a method or class of this file is around the place: if not, the file didn't parse there
+	[Knows: int place: 0; : bln]
+		ref ClassDecl around: (EnclosingClass: place);
+	[end: around exists]
+
+	# how many classes of this file parsed: fewer than before means one isn't closed for now
+	[ClassesKnown: : int]
+		int count: 0;
+		while each c in program.classes
+			if (InThisFile: c.file)
+				count++;
+			;;
+		;;
+	[end: count]
+
+	# ---------------------------------------------------------------- going to a definition
+
+	# the file that the `use` here loads, if there's one here
+	[UsedFileAt: int place: 0; : ref SourceFile]
+		ref SourceFile none;
+		while each u in program.uses
+			if u.target is empty or u.from is empty continue;
+			if u.start <= place and place <= u.stop and (InThisFile: u.from) return u.target;
+		;;
+	[end: none]
+
+	# what the name at this place is; false if there's no name or it's unknown
+	[DefinitionAt: int place: 0; NameInfo found; : bln]
+		int name: (NameTokenAt: place);
+		if name < 0 return false;
+		new NameChain chain;
+		if name > 0
+			if file.tokens:(name - 1).kind is TokenKind.DOT
+				call BeforeDot: (name - 1) chain;
+			;;
+		;;
+		chain.names++ file.tokens:name.word;
+		chain.indexes++ 0;
+	[end: (Follow: chain place (IsCallAt: name) found)]
+
+	[NameTokenAt: int place: 0; : int]
+		while int i: 0; i < file.tokens.len; i++;
+			if file.tokens:i.start > place break;
+			if file.tokens:i.kind is TokenKind.IDENTIFIER and place <= file.tokens:i.stop return i;
+		;;
+	[end: -1]
+
+	# call Name, or (Name: 1): a method is meant, even with a variable of that name
+	[IsCallAt: int name: 0; : bln]
+		if name > 0
+			if file.tokens:(name - 1).word is Word.CALL return true;
+		;;
+		if name + 1 >= file.tokens.len return false;
+		if file.tokens:(name + 1).kind is not TokenKind.COLON return false;
+		int after: name + 2;
+		if after >= file.tokens.len
+			after is file.tokens.len - 1;
+		;;
+	[end: file.tokens:(name + 1).stop < file.tokens:after.start]
+
+	# what's before the dot at this token: tasks:i.id's tasks, indexed once
+	[BeforeDot: int dot: 0; NameChain chain;]
+		Word names[];
+		int indexes[];
+		int j: dot - 1;
+		while j >= 0
+			int count: 0;
+			while true
+				int before: (BeforeIndex: j);
+				if before < 0 break;
+				count++;
+				j is before;
+			;;
+			if file.tokens:j.kind is not TokenKind.IDENTIFIER break;
+			names++ file.tokens:j.word;
+			indexes++ count;
+			if j is 0 break;
+			if file.tokens:(j - 1).kind is not TokenKind.DOT break;
+			j is j - 2;
+		;;
+		while int i: names.len - 1; i >= 0; i--;
+			chain.names++ names:i;
+			chain.indexes++ indexes:i;
+		;;
+	[end]
+
+	# When the tokens ending at j are one index (:i, :0 or :(i + 1), with no space around the colon, which is what makes it
+	# an index), the token before that index; -1 otherwise.
+	[BeforeIndex: int j: 0; : int]
+		if j < 0 return -1;
+		int first: j;
+		if file.tokens:j.kind is TokenKind.CLOSE_PAREN
+			int depth: 0;
+			while first >= 0
+				if file.tokens:first.kind is TokenKind.CLOSE_PAREN
+					depth++;
+				;;
+				elif file.tokens:first.kind is TokenKind.OPEN_PAREN
+					depth--;
+					if depth is 0 break;
+				;;
+				first--;
+			;;
+			if first < 0 return -1;
+		;;
+		elif file.tokens:j.kind is not TokenKind.IDENTIFIER and file.tokens:j.kind is not TokenKind.NUMBER
+			return -1;
+		;;
+		int colon: first - 1;
+		if colon < 1 return -1;
+		if file.tokens:colon.kind is not TokenKind.COLON return -1;
+		if file.tokens:colon.stop is not file.tokens:first.start or file.tokens:(colon - 1).stop is not file.tokens:colon.start return -1;
+	[end: colon - 1]
+
+	# words that say what kind of thing the name after their dot is: struct.Point, asm.Copy
+	[GroupOf: Word name; : NameKind]
+		if name is Word.PHI return NameKind.CLASS;
+		if name is Word.STRUCT return NameKind.STRUCT;
+		if name is Word.INTERFACE return NameKind.INTERFACE;
+		if name is Word.ENUM return NameKind.ENUM;
+		if name is Word.ASM or name is Word.X64 or name is Word.ARM return NameKind.ASSEMBLY_BLOCK;
+		if name is Word.SYS return NameKind.SYSTEM_CALL;
+	[end: NameKind.NONE]
+
+	# the name a whole chain comes to; false when it comes to none
+	[Follow: NameChain chain; int place: 0; bln method_first: false; NameInfo found; : bln]
+		int count: chain.names.len;
+		if count is 0 return false;
+		if count > 1 and (GroupOf: chain.names:0) is not NameKind.NONE
+			NameInfo group;
+			group.kind is NameKind.GROUP;
+			group.name is chain.names:0;
+			found is group;
+		;;
+		elif not (First: chain.names:0 place (method_first and count is 1) found)
+			return false;
+		;;
+		while int i: 1; i < count; i++;
+			new FoundNames members;
+			members.wanted is chain.names:i;
+			call MembersOf: found chain.indexes:(i - 1) members;
+			if members.list.len is 0 return false;
+			int which: 0;
+			if method_first and i is count - 1
+				while int k: 0; k < members.list.len; k++;
+					if members.list:k.kind is NameKind.METHOD
+						which is k;
+						break;
+					;;
+				;;
+			;;
+			found is members.list:which;
+		;;
+	[end: true]
+
+	# A plain name at this place, in the order the binder looks: here, this class, then the rest of the program.
+	[First: Word name; int place: 0; bln method_first: false; NameInfo found; : bln]
+		ref ClassDecl its: (EnclosingClass: place);
+		ref MethodDecl method_: (EnclosingMethod: place);
+		new FoundNames names;
+		names.wanted is name;
+
+		if method_first and its exists
+			call MethodsOf: its names;
+			if (Take: names found) return true;
+		;;
+		if method_ exists
+			call Nearest: method_.parameters method_.body its.file place names;
+			if (Take: names found) return true;
+		;;
+		if its exists
+			if method_ is empty
+				ref VarDecl none[];
+				call Nearest: none its.body its.file place names;
+				if (Take: names found) return true;
+			;;
+			if its.for_struct exists
+				call FieldsOf: its.for_struct names;
+				if (Take: names found) return true;
+			;;
+			call MembersOfClass: its names;
+			if (Take: names found) return true;
+		;;
+
+		while each other in program.classes
+			if other is its or other.for_struct exists continue;
+			call VariablesOf: other names;
+			if (Take: names found) return true;
+		;;
+		while each other in program.classes
+			if other is its continue;
+			call MethodsOf: other names;
+			if (Take: names found) return true;
+		;;
+		call TopLevel: names;
+	[end: (Take: names found)]
+
+	# the first of those found
+	[Take: FoundNames names; NameInfo found; : bln]
+		if names.list.len is 0 return false;
+		found is names.list:0;
+	[end: true]
+
+	[EnclosingClass: int place: 0; : ref ClassDecl]
+		ref ClassDecl found;
+		ref MethodDecl method_: (EnclosingMethod: place);
+		if method_ exists
+			if method_.owner exists return method_.owner;
+		;;
+		while each c in program.classes
+			if c.start > place continue;
+			if not earlier and place > c.finish continue;
+			if (InThisFile: c.file)
+				found is c;
+			;;
+		;;
+	[end: found]
+
+	[EnclosingMethod: int place: 0; : ref MethodDecl]
+		ref MethodDecl found;
+		while each c in program.classes
+			if not (InThisFile: c.file) continue;
+			while each m in c.methods
+				if m.start > place continue;
+				if not earlier and place > m.finish continue;
+				if found exists
+					if m.start <= found.start continue;
+				;;
+				found is m;
+			;;
+		;;
+	[end: found]
+
+	# ---------------------------------------------------------------- what's declared
+
+	# The variables of a method, or a class's own code. A name declared twice is in separate blocks, and code that compiles
+	# can only mean the last one before it.
+	[Nearest: ref VarDecl parameters[]; Stmts body; ref SourceFile its; int place: 0; FoundNames names;]
+		new FoundNames all;
+		all.wanted is names.wanted;
+		while each p in parameters
+			call Variable: p its NameKind.VARIABLE all;
+		;;
+		new Nodes nodes;
+		call nodes.Body: body;
+		while (nodes.Next)
+			if nodes.statement is empty continue;
+			ref Stmt s: nodes.statement;
+			if s is VarDecl v
+				ref VarDecl own: v as ref;
+				call Variable: own its NameKind.VARIABLE all;
+			;;
+			elif s is ConstDecl c
+				ref ConstDecl own: c as ref;
+				call Constant: own its all;
+			;;
+		;;
+		if all.list.len is 0 return;
+		int nearest: 0;
+		while int i: 0; i < all.list.len; i++;
+			if all.list:i.start <= place
+				nearest is i;
+			;;
+		;;
+		call names.Put: all.list:nearest;
+	[end]
+
+	[Variable: ref VarDecl v; ref SourceFile its; NameKind kind; FoundNames names;]
+		if not (names.Wants: v.name) return;
+		NameInfo one;
+		one.kind is kind;
+		one.name is v.name;
+		one.file is its;
+		one.start is v.name_start;
+		one.stop is v.name_stop;
+		ref VariableSymbol symbol: v.symbol;
+		if symbol exists
+			one.value is (Known: symbol.type);
+		;;
+		if one.value is 0
+			one.value is (OfVariable: v);
+		;;
+		one.detail is (Shown: one.value v.type);
+		call names.Put: one;
+	[end]
+
+	[Constant: ref ConstDecl c; ref SourceFile its; FoundNames names;]
+		if not (names.Wants: c.name) return;
+		NameInfo one;
+		one.kind is NameKind.CONSTANT;
+		one.name is c.name;
+		one.detail is (writer.Written: c.type);
+		one.file is its;
+		one.start is c.name_start;
+		one.stop is c.name_stop;
+		call names.Put: one;
+	[end]
+
+	# a type the binder worked out, or 0 when it's none
+	[Known: ptr<PhiType> type: 0; : ptr<PhiType>]
+		if type is 0 return 0;
+		if (type.IsError) return 0;
+	[end: type]
+
+	[Shown: ptr<PhiType> type: 0; ref TypeRef written; : Word]
+		if type is not 0 return (Words.Of: (Types.Show: type));
+	[end: (writer.Written: written)]
+
+	# A variable's type from how it's declared. (Several values are an array's, but a struct's fields in one.)
+	[OfVariable: ref VarDecl v; : ptr<PhiType>]
+		ptr<PhiType> type: (OfWritten: v.type);
+		if type is 0 return 0;
+		bln array: v.filled or v.unsized;
+		if v.buffer_size exists and not v.size_after_colon
+			array is true;
+		;;
+		if v.values.list.len > 1 and not (type.IsStruct)
+			array is true;
+		;;
+		if array return (Types.ArrayOf: type 1);
+	[end: type]
+
+	# a type as far as can be told from how it's written, for code the binder didn't get to; 0 when it can't
+	[OfWritten: ref TypeRef type; : ptr<PhiType>]
+		if type is empty return 0;
+		if type.name is Word.PTR and type.pointee exists
+			ptr<PhiType> pointee: (OfWritten: type.pointee);
+			if pointee is 0 return 0;
+			return (Types.PointerTo: pointee);
+		;;
+		if type.name is Word.STR return Types.str_;
+		while each s in program.structs
+			if s.name is not type.name continue;
+			if s.symbol is empty return 0;
+			return (Types.Of: s.symbol);
+		;;
+	[end: 0]
+
+	[MethodsOf: ref ClassDecl c; FoundNames names;]
+		while each m in c.methods
+			call Method: m c.file c.name names;
+		;;
+	[end]
+
+	[Method: ref MethodDecl m; ref SourceFile its; Word owner; FoundNames names;]
+		ptr<u8> whole: (Words.Text: m.name);
+		int dot: (Strings.FindLast: whole '.');
+		Word name: m.name;
+		if dot >= 0
+			name is (Words.Of: whole + dot + 1);
+		;;
+		if not (names.Wants: name) return;
+		new Buffer text;
+		call text.AddByte: '[';
+		call text.Add: (Words.Text: owner);
+		call text.AddByte: '.';
+		call text.Add: whole;
+		bln some: false;
+		while each p in m.parameters
+			# (a struct's methods have self first, which the caller doesn't write)
+			if p.name is Word.SELF continue;
+			if some
+				call text.Add: '; ';
+			;;
+			else
+				call text.Add: ': ';
+			;;
+			some is true;
+			call writer.Write: p.type text;
+			call text.AddByte: ' ';
+			call text.Add: (Words.Text: p.name);
+		;;
+		call text.AddByte: ']';
+		ref MethodSymbol symbol: m.symbol;
+		if symbol exists
+			if symbol.result_bound and symbol.return_type is not 0
+				if not (symbol.return_type.IsVoid)
+					call text.Add: ': ';
+					call text.Add: (Types.Show: symbol.return_type);
+				;;
+			;;
+		;;
+		NameInfo one;
+		one.kind is NameKind.METHOD;
+		one.name is name;
+		one.detail is (Words.Of: (text.Text));
+		one.file is its;
+		one.start is m.stop - (Words.Size: m.name);
+		one.stop is m.stop;
+		call names.Put: one;
+	[end]
+
+	# a class's variables and constants at its top level (and its blocks'), and its methods
+	[MembersOfClass: ref ClassDecl c; FoundNames names;]
+		call VariablesOf: c names;
+		call MethodsOf: c names;
+	[end]
+
+	# (the first of each name)
+	[VariablesOf: ref ClassDecl c; FoundNames names;]
+		new FoundNames all;
+		all.wanted is names.wanted;
+		all.once is true;
+		new Nodes nodes;
+		call nodes.Body: c.body;
+		while (nodes.Next)
+			if nodes.statement is empty continue;
+			ref Stmt s: nodes.statement;
+			if s is VarDecl v
+				if (IsWritten: v.name)
+					ref VarDecl own: v as ref;
+					call Variable: own c.file NameKind.VARIABLE all;
+				;;
+			;;
+			elif s is ConstDecl k
+				ref ConstDecl own: k as ref;
+				call Constant: own c.file all;
+			;;
+		;;
+		while int i: 0; i < all.list.len; i++;
+			call names.Put: all.list:i;
+		;;
+	[end]
+
+	# not one the parser makes up for a loop's counter (each#123)
+	[IsWritten: Word name; : bln]
+	[end: not (Strings.Contains: (Words.Text: name) '#')]
+
+	[FieldsOf: ref StructDecl s; FoundNames names;]
+		while each f in s.fields
+			if not (names.Wants: f.name) continue;
+			ptr<PhiType> type: 0;
+			if s.symbol exists
+				while each known in s.symbol.fields
+					if known.name is f.name
+						type is (Known: known.type);
+						break;
+					;;
+				;;
+			;;
+			if type is 0
+				type is (OfWritten: f.type);
+				if type is not 0 and (f.count exists or f.filled or f.unsized)
+					type is (Types.ArrayOf: type 1);
+				;;
+			;;
+			NameInfo one;
+			one.kind is NameKind.FIELD;
+			one.name is f.name;
+			one.detail is (Shown: type f.type);
+			one.file is s.file;
+			one.start is f.stop - (Words.Size: f.name);
+			one.stop is f.stop;
+			one.value is type;
+			call names.Put: one;
+		;;
+	[end]
+
+	[MethodsOfStruct: ref StructDecl s; FoundNames names;]
+		while each m in s.methods
+			call Method: m s.file s.name names;
+		;;
+		while each c in program.classes
+			if c.for_struct is empty continue;
+			if c.for_struct is s
+				call MethodsOf: c names;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what's after a dot
+
+	# what's after the dot on this, which was indexed so many times before the dot
+	[MembersOf: NameInfo owner; int indexes: 0; FoundNames names;]
+		NameKind kind: owner.kind;
+		if kind is NameKind.GROUP
+			NameKind of_: (GroupOf: owner.name);
+			when of_
+				is NameKind.NONE
+					call BuiltinsIn: owner.name names;
+					call OutsideFunctionsOf: owner.name names;
+				;;
+				is NameKind.ASSEMBLY_BLOCK
+					while each b in program.raw_blocks
+						if b.language is owner.name
+							call Block: b names;
+						;;
+					;;
+				;;
+				is NameKind.SYSTEM_CALL
+					while each s in program.sys_calls
+						call SystemCall: s names;
+					;;
+				;;
+				is NameKind.STRUCT NameKind.INTERFACE
+					while each s in program.structs
+						call Struct: s names;
+					;;
+				;;
+				is NameKind.ENUM
+					while each e in program.enums
+						call Enum: e names;
+					;;
+				;;
+				else
+					while each c in program.classes
+						if c.for_struct is empty
+							call Class: c names;
+						;;
+					;;
+				;;
+			;;
+			return;
+		;;
+		if kind is NameKind.CLASS
+			while each c in program.classes
+				if c.name is owner.name and c.for_struct is empty
+					call MembersOfClass: c names;
+				;;
+			;;
+			call BuiltinsIn: owner.name names;
+			return;
+		;;
+		if kind is NameKind.STRUCT or kind is NameKind.INTERFACE
+			if owner.struct_ exists
+				call MethodsOfStruct: owner.struct_ names;
+			;;
+			return;
+		;;
+		if kind is NameKind.ENUM
+			if owner.enum_ is empty return;
+			while each m in owner.enum_.members
+				NameInfo one;
+				one.kind is NameKind.ENUM_VALUE;
+				one.name is m.name;
+				one.detail is owner.enum_.name;
+				one.file is owner.enum_.file;
+				one.start is m.start;
+				one.stop is m.stop;
+				call names.Put: one;
+			;;
+			return;
+		;;
+		if owner.value is not 0
+			call MembersOfValue: owner.value indexes names;
+		;;
+	[end]
+
+	[MembersOfValue: ptr<PhiType> type: 0; int indexes: 0; FoundNames names;]
+		while int i: 0; i < indexes; i++;
+			if (type.IsArray)
+				type is (Types.Element: type);
+			;;
+			elif (type.IsPointer)
+				if type.pointee is 0 return;
+				type is type.pointee;
+			;;
+			elif (type.IsString)
+				type is Types.chr_;
+			;;
+			else
+				return;
+			;;
+		;;
+		if (type.IsArray) or (type.IsString)
+			call Length: 'len' 'how many are in use' names;
+			call Length: 'max' 'the most it can hold' names;
+			return;
+		;;
+		while (type.IsPointer) and type.pointee is not 0
+			type is type.pointee;
+		;;
+		if not (type.HasFields) return;
+		ref StructSymbol symbol: type.struct_;
+		if symbol is empty return;
+		if symbol.decl is empty return;
+		call FieldsOf: symbol.decl names;
+		call MethodsOfStruct: symbol.decl names;
+	[end]
+
+	[Length: ptr<u8> name: ''; ptr<u8> detail: ''; FoundNames names;]
+		NameInfo one;
+		one.kind is NameKind.LENGTH;
+		one.name is (Words.Of: name);
+		one.detail is (Words.Of: detail);
+		one.value is Types.u32_;
+		call names.Put: one;
+	[end]
+
+	# PHI's own methods, events and constants of a class: OS.Sleep, OS.TimerEvent, Colors.White
+	[BuiltinsIn: Word group; FoundNames names;]
+		str start: ((Words.Text: group) '.');
+		while each b in Builtins.all
+			call Builtin: b b.name start names;
+			if b.also is not Word.NONE
+				call Builtin: b b.also start names;
+			;;
+		;;
+		if group is Word.OS
+			call names.PutPlain: NameKind.FUNCTION (Words.Of: 'TimerEvent') '[OS.TimerEvent] event';
+			call names.PutPlain: NameKind.FUNCTION (Words.Of: 'KeyboardEvent') '[OS.KeyboardEvent] event';
+		;;
+		if (Strings.Same: start 'Colors.')
+			while int i: 0; i < Builtins.colors.len; i++;
+				str number: ('' i);
+				call names.PutPlain: NameKind.CONSTANT (Words.Of: Builtins.colors:i) number;
+			;;
+		;;
+	[end]
+
+	[Builtin: Builtin b; Word called; ptr<u8> start: ''; FoundNames names;]
+		ptr<u8> whole: (Words.Text: called);
+		if not (Strings.Starts: whole start) return;
+		str detail: whole;
+		while int i: 0; i < b.parameters.len; i++;
+			if i is 0
+				detail++ ':';
+			;;
+			detail++ ' ' (Words.Text: b.parameters:i.name);
+		;;
+		call names.PutPlain: NameKind.FUNCTION (Words.Of: whole + (Strings.Length: start)) detail;
+	[end]
+
+	[OutsideFunctionsOf: Word library; FoundNames names;]
+		while each f in program.outside_functions
+			if f.library is not library or not (names.Wants: f.name) continue;
+			NameInfo one;
+			one.kind is NameKind.OUTSIDE_FUNCTION;
+			one.name is f.name;
+			one.detail is (Words.Of: ((Words.Text: f.library) '.' (Words.Text: f.name)));
+			one.file is f.file;
+			one.start is f.stop - (Words.Size: f.name);
+			one.stop is f.stop;
+			call names.Put: one;
+		;;
+	[end]
+
+	[Declared: NameKind kind; Word name; ptr<u8> detail: ''; ref SourceFile its; int stop: 0; NameInfo one;]
+		one.kind is kind;
+		one.name is name;
+		one.detail is (Words.Of: detail);
+		one.file is its;
+		one.start is stop - (Words.Size: name);
+		one.stop is stop;
+	[end]
+
+	[Class: ref ClassDecl c; FoundNames names;]
+		if not (names.Wants: c.name) return;
+		NameInfo one;
+		call Declared: NameKind.CLASS c.name 'class' c.file c.stop one;
+		call names.Put: one;
+	[end]
+
+	[Struct: ref StructDecl s; FoundNames names;]
+		if not (names.Wants: s.name) return;
+		NameInfo one;
+		if s.is_interface
+			call Declared: NameKind.INTERFACE s.name 'interface' s.file s.stop one;
+		;;
+		else
+			call Declared: NameKind.STRUCT s.name 'struct' s.file s.stop one;
+		;;
+		if s.symbol exists
+			one.value is (Types.Of: s.symbol);
+		;;
+		one.struct_ is s;
+		call names.Put: one;
+	[end]
+
+	[Enum: ref EnumDecl e; FoundNames names;]
+		if not (names.Wants: e.name) return;
+		NameInfo one;
+		call Declared: NameKind.ENUM e.name 'enum' e.file e.stop one;
+		one.enum_ is e;
+		call names.Put: one;
+	[end]
+
+	[Block: ref RawBlockDecl b; FoundNames names;]
+		if not (names.Wants: b.name) return;
+		NameInfo one;
+		int start: b.start + (Words.Size: b.language) + 1;
+		call Declared: NameKind.ASSEMBLY_BLOCK b.name ((Words.Text: b.language) ' block') b.file (start + (Words.Size: b.name)) one;
+		call names.Put: one;
+	[end]
+
+	[SystemCall: ref SysCallDecl s; FoundNames names;]
+		if not (names.Wants: s.name) return;
+		NameInfo one;
+		call Declared: NameKind.SYSTEM_CALL s.name ('system call ' s.number) s.file (s.start + 4 + (Words.Size: s.name)) one;
+		call names.Put: one;
+	[end]
+
+	# every name that's known anywhere in the program, without a class before it
+	[TopLevel: FoundNames names;]
+		while each s in program.structs
+			call Struct: s names;
+		;;
+		while each e in program.enums
+			call Enum: e names;
+		;;
+		new ByWord classes;
+		while each c in program.classes
+			call classes.Set: c.name 1;
+			if c.for_struct is empty
+				call Class: c names;
+			;;
+		;;
+		while each b in program.raw_blocks
+			call Block: b names;
+		;;
+		while each l in program.libraries
+			if not (names.Wants: l.name) continue;
+			NameInfo one;
+			call Declared: NameKind.GROUP l.name ('\'' (Words.Text: l.path) '\'') l.file l.stop one;
+			call names.Put: one;
+		;;
+		new ByWord groups;
+		while int i: 0; i <= Builtins.all.len; i++;
+			Word group: (Words.Of: 'Colors');
+			if i < Builtins.all.len
+				ptr<u8> whole: (Words.Text: Builtins.all:i.name);
+				group is (Words.OfBytes: whole (Strings.Find: whole '.'));
+			;;
+			if (groups.Get: group) is not 0 or (classes.Get: group) is not 0 continue;
+			call groups.Set: group 1;
+			call names.PutPlain: NameKind.GROUP group 'PHI\'s own';
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- completing a name
+
+	# The names that could go at this place: after a dot, what the thing before it has; else what's in sight.
+	[CompletionsAt: int place: 0; FoundNames names;]
+		names.once is true;
+		if (InTextOrComment: place) return;
+		int last: -1;
+		while int i: 0; i < file.tokens.len; i++;
+			if file.tokens:i.start >= place or file.tokens:i.kind is TokenKind.END break;
+			last is i;
+		;;
+		# the name being written so far isn't part of what's before it
+		int before: last;
+		if last >= 0
+			if file.tokens:last.kind is TokenKind.IDENTIFIER and place <= file.tokens:last.stop
+				before is last - 1;
+			;;
+		;;
+		if before >= 0
+			if file.tokens:before.kind is TokenKind.DOT and file.tokens:before.stop <= place
+				new NameChain chain;
+				call BeforeDot: before chain;
+				int count: chain.names.len;
+				if count is 0 return;
+				NameInfo owner;
+				if count is 1 and (GroupOf: chain.names:0) is not NameKind.NONE
+					owner.kind is NameKind.GROUP;
+					owner.name is chain.names:0;
+				;;
+				elif not (Follow: chain place false owner)
+					return;
+				;;
+				call MembersOf: owner chain.indexes:(count - 1) names;
+				return;
+			;;
+		;;
+		call InSight: place names;
+	[end]
+
+	[InSight: int place: 0; FoundNames names;]
+		ref MethodDecl method_: (EnclosingMethod: place);
+		ref ClassDecl its: (EnclosingClass: place);
+		if method_ exists
+			while each p in method_.parameters
+				call Variable: p its.file NameKind.PARAMETER names;
+			;;
+			new Nodes nodes;
+			call nodes.Body: method_.body;
+			while (nodes.Next)
+				if nodes.statement is empty continue;
+				ref Stmt s: nodes.statement;
+				if s is VarDecl v
+					if (IsWritten: v.name)
+						ref VarDecl own: v as ref;
+						call Variable: own its.file NameKind.VARIABLE names;
+					;;
+				;;
+				elif s is ConstDecl c
+					ref ConstDecl own: c as ref;
+					call Constant: own its.file names;
+				;;
+			;;
+		;;
+		if its exists
+			if its.for_struct exists
+				call FieldsOf: its.for_struct names;
+			;;
+			call MembersOfClass: its names;
+		;;
+		call TopLevel: names;
+		while int w: Word.STR as int; w <= Word.FOREIGN as int; w++;
+			NameKind kind: NameKind.KEYWORD;
+			if w <= Word.REF as int
+				kind is NameKind.TYPE;
+			;;
+			call names.PutPlain: kind w as Word '';
+		;;
+	[end]
+
+	[InTextOrComment: int place: 0; : bln]
+		int from: 0;
+		while each t in file.tokens
+			if t.start >= place break;
+			if (t.kind is TokenKind.TEXT or t.kind is TokenKind.RAW_BLOCK) and place < t.stop return true;
+			from is t.stop;
+		;;
+		# (inside a word)
+		if from >= place return false;
+
+		# the tokens skip comments, so one would be in the gap before this place
+		bln in_block: false;
+		int i: from;
+		while true
+			int stop: i;
+			while stop < place and file.text:stop is not '\n'
+				stop++;
+			;;
+			int first: i;
+			int last: stop;
+			while first < last and (Strings.IsBlank: file.text:first)
+				first++;
+			;;
+			while last > first and (Strings.IsBlank: file.text:(last - 1))
+				last--;
+			;;
+			if last is first + 1 and file.text:first is '#'
+				in_block is not in_block;
+			;;
+			elif stop >= place and not in_block
+				while int k: first; k < last; k++;
+					if file.text:k is '#' return true;
+				;;
+			;;
+			if stop >= place break;
+			i is stop + 1;
+		;;
+	[end: in_block]
+}

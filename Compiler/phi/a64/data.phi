@@ -310,7 +310,7 @@ phi.ArmData:Library
 			if one.text < 0
 				call A64.T: '\t.long phi_line_end';
 				call A64.T: minus;
-				call A64.N: files.len << 20;
+				call A64.N: (files.len as i64) << 20;
 				call A64.Stop;
 				continue;
 			;;

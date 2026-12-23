@@ -9,8 +9,10 @@ use program;
 use command.building;
 use command.checking;
 use command.formatting;
+use command.helper;
 use command.options;
 use command.say;
+use command.server;
 use command.testing;
 use command.tools;
 use command.usage;
@@ -89,7 +91,16 @@ phi.Phi:Program
 			call Test;
 			return;
 		;;
-		str others: 'compare' 'profile' 'load' 'lsp' 'fuzz' 'serve';
+		if (Strings.Same: command 'lsp')
+			if (options.Flag: '--helper')
+				new Helping helping;
+				call helping.Run;
+				return;
+			;;
+			new LanguageServer server;
+			exit (server.Run);
+		;;
+		str others: 'compare' 'profile' 'load' 'fuzz' 'serve';
 		while each other in others
 			if (Strings.Same: command other)
 				call Say.Fail: ('phi ' command ' isn\'t in this phi yet: it\'s the one written in PHI, which builds and runs macOS programs so far');

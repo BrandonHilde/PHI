@@ -34,6 +34,11 @@ struct.Compiled
 	# a file being checked as part of a program: a mistake in it is said where it is, even in the standard library
 	Word checked;
 
+	# For an editor: with errors in the parsing, still work out what the names that did parse are, so going to a definition
+	# and completing a name go on while the code is half written. bound is whether they were.
+	bln names_anyway;
+	bln bound;
+
 	[HasErrors: : bln]
 	[end: (said.HasErrors)]
 
@@ -43,6 +48,18 @@ struct.Compiled
 		ref DiagnosticBag bag: new DiagnosticBag;
 		said is bag;
 		program is (loader.Program: file bag);
+		if (bag.HasErrors) and names_anyway
+			# (half-written code can be what no finished program is, so a failure here only means fewer names are known: its
+			# errors would follow from the parsing's anyway)
+			if not program.templates_gave_up
+				ref DiagnosticBag unsaid: new DiagnosticBag;
+				if call Bind: unsaid throws err
+					bound is false;
+				;;
+			;;
+			call AtUses;
+			return false;
+		;;
 		if (bag.HasErrors)
 			# A build shows the other mistakes too, so one build finds them all: what the rest of the program gets wrong,
 			# where that can't be the syntax errors' doing. (Not after templates gave up: there's no end to what they made.)
@@ -140,6 +157,7 @@ struct.Compiled
 		call Binding.Structs: program bag loader.host;
 		if (Declaring.Program: program Binding.user_program Binding.protected_mode)
 			call Binding.Bodies: program;
+			bound is true;
 		;;
 	[end]
 
@@ -200,7 +218,7 @@ struct.Compiled
 		# (a library is all Library classes, with no Program or Kernel to say what it's built for: what it's being built for
 		# says)
 		if loader.for_library
-			kernels is loader.system - 1 is LibrarySystems.KERNEL;
+			kernels is (loader.system - 1 is LibrarySystems.KERNEL);
 			programs is not kernels;
 		;;
 		if programs

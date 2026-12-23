@@ -478,7 +478,7 @@ struct.Tests
 		call lines.Lines: said;
 		while each line in lines.parts
 			int from: (Strings.Find: line ': error: ');
-			if from >= 0 return (Strings.Part: line from + 9);
+			if from >= 0 return (Strings.Part: line (from + 9));
 		;;
 		if lines.parts.len > 0 return lines.parts:0;
 	[end: '']
@@ -553,7 +553,7 @@ struct.Tests
 				place.busy is false;
 				going--;
 				moved is true;
-				place.run.built is place.command.code is 0;
+				place.run.built is (place.command.code is 0);
 				if not place.run.built
 					place.run.why is (Testing.Mistakes: place.command);
 				;;

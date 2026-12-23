@@ -3,8 +3,11 @@
 # net.tlslink needs the Tcp its program has), so it's checked in the first of these that has no errors in it: a smallest
 # program around it, its system's runtime, or a program here that uses it. A file with a :Program or :Kernel class can be a
 # module too, so one that has errors by itself is tried in those as well. Only the errors in the file itself are reported.
+# An editor's checks of one file keep what worked, so a mistake in a module that's being written is one check and not a
+# search.
 use command.building;
 use compiler;
+use opened;
 use program;
 use source;
 use standard;
@@ -53,21 +56,32 @@ struct.Checker
 	bln best_has_root;
 	ref Compiled alone;         # the first check of it by itself, for the files it has then
 
+	# For an editor: what names are is worked out even with parse errors; and how the file was checked last time, whether
+	# that ever worked, and whether it was a program then.
+	bln names_anyway;
+	bln unread;                 # it has parse errors
+	bln has_plan;
+	CheckPlan plan;
+	bln plan_worked;
+	bln plan_for_program;
+
 	# the file's own errors and warnings are in best.said then
 	[Check: ptr<u8> name: '';]
 		path is name;
 		full is (Paths.Full: path);
 		ref SourceFile read: new SourceFile;
-		if not (read.Load: path)
+		if not (Opened.Load: path read)
 			throw 'can\'t read ' path;
 		;;
 		file is read;
-		new Loader names;
-		key is (names.Key: read);
+		key is (Opened.KeyOf: path);
 		ref DiagnosticBag said: new DiagnosticBag;
 		own is (Parsed: read said);
 		has_own_system is (SystemOf: own addr own_system);
 		Host first: Host.PHI_OS;
+		if has_plan
+			first is plan.host;
+		;;
 		if has_target
 			first is target;
 		;;
@@ -80,9 +94,11 @@ struct.Checker
 		# (what's added would read as part of a class that was never closed, so with parse errors the file goes by itself:
 		# only those errors are reported, and its uses are found from where its program would find them)
 		if (said.HasErrors)
+			unread is true;
 			ref Compiled one: new Compiled;
 			call Building.Prepare: one first;
 			one.checked is key;
+			one.names_anyway is names_anyway;
 			if top.len > 0
 				str kernel: (Paths.Join: top 'phi_check_module.phi');
 				one.loader.kernel_file is (Words.Of: kernel);
@@ -99,43 +115,63 @@ struct.Checker
 		# (lib/phi/host's are :Program classes, but they're parts of the runtime of every program)
 		bln of_runtime: (Strings.Starts: (Words.Text: key) 'lib/phi/host/');
 		is_program is (IsProgram: own) and not of_runtime;
+		if has_plan and plan_for_program is is_program
+			ref Compiled again: (Run: plan);
+			best is again;
+			best_host is plan.host;
+			if (HasKey: again) and (Errors: again) is 0
+				plan_worked is true;
+			;;
+			return;
+		;;
+		first is Host.PHI_OS;
+		if has_target
+			first is target;
+		;;
+		elif has_own_system
+			first is own_system;
+		;;
+		has_plan is false;
+		plan_for_program is is_program;
+		plan_worked is false;
 		call Plans: first of_runtime;
 	[end]
 
 	# ---------------------------------------------------------------- one try
 
 	# A check by one plan; true when it's the one: no errors in the file, in a program that really has the file in it.
-	[Try: CheckPlan plan; : bln]
+	[Try: CheckPlan tried; : bln]
 		# (a module that uses its own program isn't a bigger one the program is part of: checked in that, the module's errors
 		# were left out, and it had none)
-		if is_program and plan.root.len > 0 and alone exists
-			if (HasFile: alone plan.root) return false;
+		if is_program and tried.root.len > 0 and alone exists
+			if (alone.loader.seen.Get: (Opened.KeyOf: tried.root)) is not 0 return false;
 		;;
-		ref Compiled result: (Run: plan);
-		if is_program and plan.root.len is 0 and alone is empty
+		ref Compiled result: (Run: tried);
+		if is_program and tried.root.len is 0 and alone is empty
 			alone is result;
 		;;
 		bln there_: (HasKey: result);
 		int errors: (Errors: result);
 		if there_ and errors is 0
-			call Keep: result errors plan;
+			call Keep: result errors tried;
+			plan_worked is true;
 			return true;
 		;;
 		# (a program that has another file of this name says nothing about this one)
 		if best is empty
-			call Keep: result errors plan;
+			call Keep: result errors tried;
 		;;
 		elif there_ and errors < best_errors
-			call Keep: result errors plan;
+			call Keep: result errors tried;
 		;;
 		# what a program's mistakes say tells which systems are worth a try
-		if is_program and not has_target and plan.root.len is 0
+		if is_program and not has_target and tried.root.len is 0
 			new Systems others;
-			call others.Of: best plan.host;
+			call others.Of: best tried.host;
 			while each other in others.list
 				new CheckPlan elsewhere;
 				elsewhere.host is other;
-				elsewhere.added is plan.added;
+				elsewhere.added is tried.added;
 				ref Compiled there: (Run: elsewhere);
 				errors is (Errors: there);
 				if errors < best_errors
@@ -145,31 +181,38 @@ struct.Checker
 		;;
 	[end: false]
 
-	[Keep: ref Compiled result; int errors: 0; CheckPlan plan;]
+	[Keep: ref Compiled result; int errors: 0; CheckPlan kept;]
 		best is result;
 		best_errors is errors;
-		best_host is plan.host;
+		best_host is kept.host;
+		has_plan is true;
+		plan.host is kept.host;
+		plan.added is kept.added;
+		plan.root is kept.root;
+		plan.whole_host is kept.whole_host;
+		plan.only_added is kept.only_added;
 	[end]
 
-	[Run: CheckPlan plan; : ref Compiled]
+	[Run: CheckPlan tried; : ref Compiled]
 		ref Compiled one: new Compiled;
-		call Building.Prepare: one plan.host;
+		call Building.Prepare: one tried.host;
 		one.checked is key;
-		one.loader.whole_host is plan.whole_host;
+		one.names_anyway is names_anyway;
+		one.loader.whole_host is tried.whole_host;
 		new Buffer text;
 		str named: path;
-		if plan.root.len is 0
+		if tried.root.len is 0
 			call text.AddBytes: file.text file.size;
 		;;
 		else
-			named is plan.root;
-			if not plan.only_added
-				if not (Files.Read: plan.root text)
-					throw 'can\'t read ' plan.root;
+			named is tried.root;
+			if not tried.only_added
+				if not (Opened.Read: tried.root text)
+					throw 'can\'t read ' tried.root;
 				;;
 			;;
 		;;
-		call text.Add: plan.added;
+		call text.Add: tried.added;
 		ref SourceFile source: new SourceFile;
 		ptr<u8> bytes: (Checking.Copied: (text.Text) text.bytes.len);
 		call source.Read: named bytes text.bytes.len;
@@ -192,11 +235,6 @@ struct.Checker
 
 	[HasKey: ref Compiled result; : bln]
 	[end: (result.loader.seen.Get: key) is not 0]
-
-	[HasFile: ref Compiled result; ptr<u8> name: ''; : bln]
-		ref SourceFile named: new SourceFile;
-		named.path is (Words.Of: name);
-	[end: (result.loader.seen.Get: (result.loader.Key: named)) is not 0]
 
 	[Errors: ref Compiled result; : int]
 		int count: 0;
@@ -300,20 +338,20 @@ struct.Checker
 
 	# the file (or root, a program that has it) with something added
 	[By: Host host; ptr<u8> added: ''; ptr<u8> root: ''; : bln]
-		new CheckPlan plan;
-		plan.host is host;
-		plan.added is added;
-		plan.root is root;
-	[end: (Try: plan)]
+		new CheckPlan one;
+		one.host is host;
+		one.added is added;
+		one.root is root;
+	[end: (Try: one)]
 
 	# a program that isn't on the disk
 	[Only: Host host; ptr<u8> added: ''; ptr<u8> root: ''; : bln]
-		new CheckPlan plan;
-		plan.host is host;
-		plan.added is added;
-		plan.root is root;
-		plan.only_added is true;
-	[end: (Try: plan)]
+		new CheckPlan one;
+		one.host is host;
+		one.added is added;
+		one.root is root;
+		one.only_added is true;
+	[end: (Try: one)]
 
 	# this file's use from a folder above it
 	[UseFrom: ptr<u8> folder: ''; : str]
@@ -338,7 +376,7 @@ struct.Checker
 				Word user: (Words.Lower: (Words.Of: files.list:i));
 				if (seen.Get: user) is not 0 continue;
 				new Buffer text;
-				if not (Files.Read: files.list:i text) continue;        # (gone since the folder was listed)
+				if not (Opened.Read: files.list:i text) continue;       # (gone since the folder was listed)
 				if not (Checking.Uses: (text.Text) name false) continue;
 				call seen.Set: user 1;
 				used.list++ files.list:i;
@@ -351,7 +389,7 @@ struct.Checker
 
 	[InUser: ptr<u8> user: ''; : bln]
 		ref SourceFile theirs: new SourceFile;
-		if not (theirs.Load: user) return false;
+		if not (Opened.Load: user theirs) return false;
 		ref DiagnosticBag said: new DiagnosticBag;
 		ref ProgramNode node: (Parsed: theirs said);
 		if (said.HasErrors) return false;
@@ -493,9 +531,9 @@ struct.Checker
 		new FileNames missing;
 		while each u in node.uses
 			str relative: ((Strings.Replace: (Words.Text: u.path) '.' '/') '.phi');
-			if (Files.IsFile: (Paths.Join: here relative)) continue;
+			if (Opened.IsThere: (Paths.Join: here relative)) continue;
 			if kernels.len > 0
-				if (Files.IsFile: (Paths.Join: kernels relative)) continue;
+				if (Opened.IsThere: (Paths.Join: kernels relative)) continue;
 			;;
 			if (Standard.Has: ('phi/' relative)) or (Building.HasVendor: (Words.Text: u.path)) continue;
 			missing.list++ relative;
@@ -506,7 +544,7 @@ struct.Checker
 			upper is (Paths.Folder: upper);
 			bln all: true;
 			while each relative in missing.list
-				if not (Files.IsFile: (Paths.Join: upper relative))
+				if not (Opened.IsThere: (Paths.Join: upper relative))
 					all is false;
 					break;
 				;;
@@ -592,7 +630,7 @@ phi.Checking:Library
 				k++;
 			;;
 			while true
-				if (Strings.Starts: text + k name)
+				if (Strings.Starts: (text + k) name)
 					int after: k + length;
 					if starts
 						if text:after is '.' return true;
