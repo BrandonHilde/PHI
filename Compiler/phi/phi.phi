@@ -9,6 +9,7 @@ use program;
 use command.building;
 use command.checking;
 use command.formatting;
+use fuzz.fuzzing;
 use command.helper;
 use command.options;
 use command.say;
@@ -100,7 +101,11 @@ phi.Phi:Program
 			new LanguageServer server;
 			exit (server.Run);
 		;;
-		str others: 'compare' 'profile' 'load' 'fuzz' 'serve';
+		if (Strings.Same: command 'fuzz')
+			call Fuzz;
+			return;
+		;;
+		str others: 'compare' 'profile' 'load' 'serve';
 		while each other in others
 			if (Strings.Same: command other)
 				call Say.Fail: ('phi ' command ' isn\'t in this phi yet: it\'s the one written in PHI, which builds and runs macOS programs so far');
@@ -229,6 +234,71 @@ phi.Phi:Program
 		if code is not 0
 			exit code;
 		;;
+	[end]
+
+	# phi fuzz
+	[Fuzz]
+		new Fuzzing fuzzing;
+		str what: '';
+		if options.rest.len > 0
+			what is options.rest:0;
+		;;
+		str all: 'code' 'numbers' 'objects' 'parsers';
+		int which: -1;
+		while int i: 0; i < all.len; i++;
+			if (Strings.Same: what all:i)
+				which is i;
+			;;
+		;;
+		if which < 0
+			call Usage.Refuse: 'fuzz takes what to fuzz: code, numbers, objects or parsers';
+		;;
+		call options.Drop: 0;
+		fuzzing.what is which as FuzzWhat;
+		fuzzing.count is 100;
+		str given: '';
+		if (options.Value: '--count' given)
+			i64 count: (options.Whole: given);
+			if count < 0 or count > 1000000000
+				call Usage.Refuse: '--count takes how many programs to make';
+			;;
+			fuzzing.count is count as int;
+		;;
+		fuzzing.seed is (OS.GetTicks) as int;
+		if (options.Value: '--seed' given)
+			str digits: given;
+			bln below_: (Strings.Starts: given '-');
+			if below_
+				digits is (Strings.Part: given 1);
+			;;
+			i64 seed: (options.Whole: digits);
+			if seed < 0 or seed > 2147483647
+				call Usage.Refuse: '--seed takes a whole number';
+			;;
+			if below_
+				seed is 0 - seed;
+			;;
+			fuzzing.seed is seed as int;
+		;;
+		Host host: Host.MACOS;
+		bln chosen: (options.Target: addr host);
+		if host is not Host.MACOS
+			call Say.Fail: 'this phi, the one written in PHI, runs macOS programs so far (phi fuzz --target macos)';
+		;;
+		fuzzing.keep is 'fuzz-failures';
+		str folder: '';
+		if (options.Value: '-o' folder)
+			fuzzing.keep is folder;
+		;;
+		fuzzing.keeps_all is (options.Flag: '--keep');
+		if which is 2
+			fuzzing.trace is (options.Flag: '--trace');
+		;;
+		fuzzing.one_way is (options.Flag: '--one-way');
+		if options.rest.len > 0
+			call Usage.Refuse: ('fuzz ' what ' doesn\'t take \'' options.rest:0 '\'');
+		;;
+		exit (fuzzing.Run);
 	[end]
 
 	# seconds, with or without a fraction, as ms; -1 when it isn't that

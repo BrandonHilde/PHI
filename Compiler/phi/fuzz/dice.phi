@@ -1,0 +1,265 @@
+# What the fuzzers (phi fuzz) share: random numbers from a seed, the operators programs are made of, and a program
+# with what it must print.
+#
+# The numbers are those .NET's Random gives for a seed (Knuth's subtractive generator), and each fuzzer asks for them
+# in the order the C#'s does (Compiler/Phi.Cli/CodeFuzzer.cs and the others). So a seed is the same program in both, and
+# they can be compared a byte at a time.
+use data.buffer;
+
+struct.Dice
+{
+	int seeds[56];
+	int here;
+	int there;
+
+	[Start: int seed: 0;]
+		int most: 2147483647;
+		int less: most;
+		if seed is not 0 - 2147483647 - 1
+			less is seed;
+			if less < 0
+				less is 0 - less;
+			;;
+		;;
+		int j: 161803398 - less;
+		int k: 1;
+		int place: 0;
+		seeds:0 is 0;
+		seeds:55 is j;
+		while int i: 1; i < 55; i++;
+			place is place + 21;
+			if place >= 55
+				place is place - 55;
+			;;
+			seeds:place is k;
+			k is j - k;
+			if k < 0
+				k is k + most;
+			;;
+			j is seeds:place;
+		;;
+		while int round: 1; round < 5; round++;
+			while int m: 1; m < 56; m++;
+				int n: m + 30;
+				if n >= 55
+					n is n - 55;
+				;;
+				seeds:m is seeds:m - seeds:(1 + n);
+				if seeds:m < 0
+					seeds:m is seeds:m + most;
+				;;
+			;;
+		;;
+		here is 0;
+		there is 21;
+	[end]
+
+	# from 0 to 2147483646
+	[Any: : int]
+		here++;
+		if here >= 56
+			here is 1;
+		;;
+		there++;
+		if there >= 56
+			there is 1;
+		;;
+		int value: seeds:here - seeds:there;
+		if value is 2147483647
+			value--;
+		;;
+		if value < 0
+			value is value + 2147483647;
+		;;
+		seeds:here is value;
+	[end: value]
+
+	# below n
+	[Next: int n: 1; : int]
+	[end: ((Any) * (1.0 / 2147483647.0) * n) as int]
+
+	# from low, below high
+	[Between: int low: 0; int high: 1; : int]
+	[end: (Next: high - low) + low]
+
+	# true so many times in a hundred
+	[Percent: int times: 50; : bln]
+	[end: (Next: 100) < times]
+
+	# one of a list
+	[Of: int list[]; : int]
+	[end: list:(Next: list.len)]
+
+	[Bits: : u64]
+		u64 low: (Next: 4194304) as u64;
+		u64 middle: (Next: 4194304) as u64;
+		u64 high: (Next: 1048576) as u64;
+	[end: low | (middle << 22) | (high << 44)]
+
+	# from 0, below 2^63 - 1
+	[AnyWide: : i64]
+		while true
+			u64 value: (Bits) >> 1;
+			if value is not 0x7FFFFFFFFFFFFFFF return value as i64;
+		;;
+	[end: 0]
+
+	# from low, below high, which is more than low + 1
+	[Wide: i64 low: 0; i64 high: 2; : i64]
+		u64 range: (high - low) as u64;
+		int bits: 0;
+		while bits < 63 and ((1 as u64) << bits) < range
+			bits++;
+		;;
+		while true
+			u64 value: (Bits) >> (64 - bits);
+			if value < range return (value as i64) + low;
+		;;
+	[end: 0]
+}
+
+enum.FuzzOp
+{
+	PLUS
+	MINUS
+	TIMES
+	BOTH
+	EITHER
+	ODD
+	LEFT
+	RIGHT
+	OVER
+	REST
+	SAME
+	NOT_SAME
+	LESS
+	LESS_SAME
+	MORE
+	MORE_SAME
+	SET
+	GROW
+	SHRINK
+	MULTIPLY
+	AND
+	OR
+	NEGATE
+	FLIP
+}
+
+phi.FuzzOps:Library
+{
+	# as PHI writes it
+	[Text: FuzzOp op; : ptr<u8>]
+		when op
+			is FuzzOp.PLUS
+				return '+';
+			;;
+			is FuzzOp.MINUS FuzzOp.NEGATE
+				return '-';
+			;;
+			is FuzzOp.TIMES
+				return '*';
+			;;
+			is FuzzOp.BOTH
+				return '&';
+			;;
+			is FuzzOp.EITHER
+				return '|';
+			;;
+			is FuzzOp.ODD
+				return '^';
+			;;
+			is FuzzOp.LEFT
+				return '<<';
+			;;
+			is FuzzOp.RIGHT
+				return '>>';
+			;;
+			is FuzzOp.OVER
+				return '/';
+			;;
+			is FuzzOp.REST
+				return '%';
+			;;
+			is FuzzOp.SAME
+				return 'is';
+			;;
+			is FuzzOp.NOT_SAME
+				return 'is not';
+			;;
+			is FuzzOp.LESS
+				return '<';
+			;;
+			is FuzzOp.LESS_SAME
+				return '<=';
+			;;
+			is FuzzOp.MORE
+				return '>';
+			;;
+			is FuzzOp.MORE_SAME
+				return '>=';
+			;;
+			is FuzzOp.SET
+				return ' is';
+			;;
+			is FuzzOp.GROW
+				return '++';
+			;;
+			is FuzzOp.SHRINK
+				return '--';
+			;;
+			is FuzzOp.MULTIPLY
+				return '**';
+			;;
+			is FuzzOp.AND
+				return 'and';
+			;;
+			is FuzzOp.OR
+				return 'or';
+			;;
+			is FuzzOp.FLIP
+				return '~';
+			;;
+		;;
+	[end: '']
+
+	# whether a comparison holds, of two whose order is known: -1 when the left is less, 1 when it's more
+	[Holds: FuzzOp op; int order: 0; : bln]
+		when op
+			is FuzzOp.SAME
+				return order is 0;
+			;;
+			is FuzzOp.NOT_SAME
+				return order is not 0;
+			;;
+			is FuzzOp.LESS
+				return order < 0;
+			;;
+			is FuzzOp.LESS_SAME
+				return order <= 0;
+			;;
+			is FuzzOp.MORE
+				return order > 0;
+			;;
+			else
+				return order >= 0;
+			;;
+		;;
+	[end: false]
+}
+
+# A program and what it prints.
+struct.FuzzCase
+{
+	Buffer source;
+	Buffer expected;
+	bln checked_heap;               # it's run on the checking heap as well (samples/own_heap)
+	bln only_checked;               # only there (phi fuzz parsers', which are about what's read past a block)
+
+	[Clear]
+		call source.Clear;
+		call expected.Clear;
+		checked_heap is false;
+		only_checked is false;
+	[end]
+}

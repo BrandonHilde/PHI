@@ -1,0 +1,238 @@
+# made by phi fuzz parsers (seed @SEED@): each input below is a real one with a few things
+# changed, read by PHI's own code on the checking heap (memory/, beside this file), in a block of
+# its own that it ends. It prints which input it's on: one that stops it, or never ends, is the
+# one before the line that's missing.
+use net.sockets;
+use net.web;
+use net.tls13;
+use net.dnsmessage;
+use crypto.x509;
+use user.threads;
+
+phi.FuzzParsers:Program
+{
+	u8 root[843];
+	u8 middle[632];
+	u8 leaf[428];
+	u8 key[121];
+	u8 real_hello[189];
+	u8 real_extensions[15];
+	u8 real_certificate[1078];
+	u8 real_verify[79];
+	Certificate real_root;
+	Certificate real_leaf;
+	Certificate chain[2];                 # what's read, then the real intermediate
+	TlsIdentity identity;
+	TlsSession session;
+	ptr<u8> loaded: 0;
+
+	# the web server: the reply it gives every request
+	u8 reply[40000];
+	u32 reply_length: 0;
+	u8 request[4096];
+	int listener: -1;
+	bln answering: false;
+	bln stopping: false;
+	str url: [100];
+
+	call Bytes.FromHex: '@ROOT@' addr root 843;
+	call Bytes.FromHex: '@MIDDLE@' addr middle 632;
+	call Bytes.FromHex: '@LEAF@' addr leaf 428;
+	call Bytes.FromHex: '@KEY@' addr key 121;
+	call Bytes.FromHex: '@CH@' addr real_hello 189;
+	call Bytes.FromHex: '@EE@' addr real_extensions 15;
+	call Bytes.FromHex: '@CERT@' addr real_certificate 1078;
+	call Bytes.FromHex: '@CV@' addr real_verify 79;
+	X509.now is 1793923200;               # 2026-11-05: the certificates are from 2026-11-02
+	call X509.Trust: addr root 843;
+	bln ready: (X509.Parse: addr real_root addr root 843) and (X509.Parse: addr real_leaf addr leaf 428);
+	ready is ready and (X509.Parse: addr chain:1 addr middle 632);
+	ready is ready and (Tls13.Identity: addr identity addr leaf 428 addr key 121) and (Tls13.AddIssuer: addr identity addr middle 632);
+	if not ready
+		log 'the real inputs were not read: ' X509.error '\n';
+	;;
+
+	u32 port: 45000 + ((OS.CurrentTask) % 9000) as u32;
+	while listener < 0
+		listener is (Tcp.Listen: port);
+		if listener < 0
+			port++;
+		;;
+	;;
+	url is ('http://127.0.0.1:' port '/fuzz');
+	Web.keep is false;
+	Web.timeout is 3000;
+	Dns.server is (Net.ParseIp: '127.0.0.1');   # (a name a reply sends it to is asked of nobody)
+	Dns.server_port is 9;
+	Dns.wait is 50;
+	int thread: (Threads.Start: addr Serve 0);
+
+@CASES@
+	atomic stopping is true;
+	call Threads.Wait: thread;
+	call Tcp.StopListening: listener;
+	log 'end\n';
+
+	# hex's n bytes, at the end of a block of their own: reading past them stops the program
+	[Load: ptr<u8> hex: 0; u32 n: 0;]
+		u32 room: (n + 7) & ~7;
+		loaded is new u8[room];
+		ptr<u8> data: loaded + (room - n);
+		call Bytes.FromHex: hex data n;
+	[end: data]
+
+	[Unload]
+		free loaded;
+		loaded is 0;
+	[end]
+
+	[Dns: ptr<u8> hex: 0; u32 n: 0;]
+		ptr<u8> data: (Load: hex n);
+		u32 lasts: 0;
+		call DnsMessage.Answer: data n 0x1234 addr lasts;
+		call Unload;
+	[end]
+
+	# read as a certificate, then everything that looks at one: its host, its dates, its
+	# signature, its key signing the real ones, and a chain to the root
+	[Cert: ptr<u8> hex: 0; u32 n: 0;]
+		ptr<u8> data: (Load: hex n);
+		if (X509.Parse: addr chain:0 data n)
+			call X509.MatchesHost: addr chain:0 'phi.test';
+			call X509.MatchesHost: addr chain:0 '10.0.2.2';
+			call X509.Time: chain:0.not_before chain:0.not_before_length;
+			call X509.Time: chain:0.not_after chain:0.not_after_length;
+			call X509.CheckSignature: addr chain:0 addr real_root;
+			call X509.CheckSignature: addr chain:0 addr chain:1;
+			call X509.CheckSignature: addr chain:0 addr chain:0;
+			call X509.CheckSignature: addr chain:1 addr chain:0;
+			call X509.CheckSignature: addr real_leaf addr chain:0;
+			call X509.Forget;
+			call X509.Chain: addr chain:0 2 'phi.test';
+			call X509.Chain: addr chain:0 1 'phi.test';
+		;;
+		call Unload;
+	[end]
+
+	# a handshake message, or records, to a client or a server where it would come
+	[Tls: u32 kind: 0; ptr<u8> hex: 0; u32 n: 0;]
+		ptr<u8> data: (Load: hex n);
+		if kind is 0 or kind is 6 or kind is 8
+			call Tls13.Server: addr session addr identity 'h2 http/1.1';
+		;;
+		else
+			call Tls13.Client: addr session 'phi.test' 'h2 http/1.1';
+		;;
+		if kind is 0
+			call Tls13.HandleMessage: addr session data n;
+		;;
+		elif kind is 1
+			session.messages_length is n;
+			call Tls13.HandleMessage: addr session data n;
+		;;
+		elif kind is 7 or kind is 8
+			u32 fits: n;
+			if fits > session.room
+				fits is session.room;
+			;;
+			call Bytes.Copy: (Tls13.Room: addr session) data fits;
+			call Tls13.Received: addr session fits;
+		;;
+		elif kind is 6
+			# the real ClientHello, then this as its Finished
+			call Tls13.HandleMessage: addr session addr real_hello 189;
+			if not session.failed
+				call Tls13.HandleMessage: addr session data n;
+			;;
+		;;
+		else
+			# a client past the ServerHello: the real messages before this one, then it
+			session.stage is Tls13.CLIENT_HANDSHAKING;
+			if kind >= 3
+				call Tls13.HandleMessage: addr session addr real_extensions 15;
+			;;
+			if kind >= 4 and not session.failed
+				call Tls13.HandleMessage: addr session addr real_certificate 1078;
+			;;
+			if kind is 5
+				session.verified is true;
+			;;
+			if not session.failed
+				call Tls13.HandleMessage: addr session data n;
+			;;
+			# a changed Certificate, then the real CertificateVerify, which looks at the key it read
+			if kind is 3 and not session.failed
+				call Tls13.HandleMessage: addr session addr real_verify 79;
+			;;
+		;;
+		call Tls13.Free: addr session;
+		call Unload;
+	[end]
+
+	# a reply from the server on the thread, read through net.web into a block the size Read is given
+	[Http: ptr<u8> hex: 0; u32 n: 0;]
+		while answering
+			call OS.Sleep: 1;
+		;;
+		reply_length is (Bytes.FromHex: hex addr reply 40000) as u32;
+		int r: (Web.Get: url);
+		if r >= 0
+			int status: (Web.Status: r);
+			u64 size: (Web.Size: r);
+			ptr<u8> kind: new u8[64];
+			int k: (Web.Header: r 'Content-Type' kind 64);
+			free kind;
+			ptr<u8> target: new u8[4096];
+			int rounds: 0;
+			int got: (Web.Read: r target 4096);
+			while got > 0 and rounds < 100000
+				got is (Web.Read: r target 4096);
+				rounds++;
+			;;
+			free target;
+			call Web.Close: r;
+		;;
+	[end]
+
+	[Serve: int unused: 0;]
+		while not stopping
+			int c: (Tcp.Accept: listener);
+			if c >= 0
+				atomic answering is true;
+				call Answer: c;
+				atomic answering is false;
+			;;
+			else
+				call OS.Sleep: 1;
+			;;
+		;;
+	[end]
+
+	# the request, up to its blank line, then the reply, and the connection closed
+	[Answer: int c: 0;]
+		int have: 0;
+		int start: (OS.GetTicks);
+		bln whole: false;
+		while not whole and have < 4000 and (OS.GetTicks) - start < 2000
+			int ready: (Tcp.Waiting: c);
+			if ready < 0 break;
+			if ready is 0
+				call OS.Sleep: 1;
+			;;
+			else
+				int got: (Tcp.Read: c addr request:have (4000 - have) as u32);
+				if got < 0 break;
+				have++ got;
+				while int i: 3; i < have; i++;
+					if request:i is 10 and request:(i - 1) is 13 and request:(i - 2) is 10 and request:(i - 3) is 13
+						whole is true;
+					;;
+				;;
+			;;
+		;;
+		if whole and (Tcp.Write: c addr reply reply_length) < 0
+			have is 0;                        # (the client has gone: there's no one to tell)
+		;;
+		call Tcp.Close: c 0;
+	[end]
+}

@@ -125,12 +125,13 @@ namespace Phi.Cli
             HostRunner.Result run = HostRunner.Run(build.ExecutablePath!, host, TimeSpan.FromSeconds(20));
             if (run.TimedOut) return "it didn't end in 20 s";
             string actual = run.Output.Replace("\r\n", "\n");
-            if (actual == expected) return null;
+            if (actual == expected) return run.ExitCode == 0 ? null : $"it printed what it must, and ended with {run.ExitCode}";
 
             string[] want = expected.Split('\n'), got = actual.Split('\n');
             int line = 0;
             while (line < want.Length && line < got.Length && want[line] == got[line]) line++;
-            return $"line {line + 1} of its output: expected '{(line < want.Length ? want[line] : "(the end)")}', got '{(line < got.Length ? got[line] : "(the end)")}'";
+            return $"line {line + 1} of its output: expected '{(line < want.Length ? want[line] : "(the end)")}', got '{(line < got.Length ? got[line] : "(the end)")}'" +
+                   (run.ExitCode == 0 ? "" : $"; it ended with {run.ExitCode}");
         }
 
         /// <summary>

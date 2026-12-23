@@ -1,0 +1,1912 @@
+# phi fuzz code: random PHI programs, each written together with what it must print (Compiler/Phi.Cli/CodeFuzzer.cs).
+# A program is worked out here as it was written (32-bit math that wraps, as PHI's is), then built and run
+# (fuzzing.phi): a difference is a bug in the code generator, or in this file's idea of the language.
+#
+# The programs are made of what the optimiser works on: ints and u32s in class variables, parameters and variables of
+# methods, arrays of ints, u32s and bytes (by index and through pointers), math with constants and with each other,
+# comparisons, ifs, whens, loops in loops, and calls: by name, through a method value, through a table of them, and of
+# methods that give back a pointer. Names are used again as PHI lets them be. They never do what PHI stops for: indexes
+# are in range, nothing divides by zero, and a number only changes type through `as`.
+#
+# A program here is a list of nodes, each naming others by their number in it (0 is none).
+use fuzz.dice;
+use data.buffer;
+use user.strings;
+
+enum.CodeKind
+{
+	INT
+	U32
+	U8                              # an array's only: its elements are read and written as ints
+}
+
+enum.CodeWhat
+{
+	NOTHING
+	CONSTANT                        # number
+	READ                            # which: a variable
+	ELEMENT                         # which: a place an array is reached by; left: the index; masked into range or as it is
+	BINARY                          # left op right
+	CAST                            # left's bits, as the other kind
+	CALL                            # which: a method; items: arguments; others: places of arrays for its pointers
+	PEEK                            # which: an array; left: the index. Read through a pointer a method value gave back
+	BOX_READ                        # which: a box; part; left: the slot
+	CONDITION                       # left op right, then joiner and next
+	BLOCK                           # items: statements
+	ASSIGN                          # which: a variable; op; left
+	DECLARE                         # which: a variable; left
+	STORE                           # which: a place of an array; left: the index; right: the value
+	POKE                            # which: an array; left: the index; right: the value
+	BOX_WRITE                       # which: a box; part; left: the slot; right: the value
+	CHOICE                          # an if. left: the condition; right: its block; next: the else's
+	TABLE                           # a when. left: the subject; items: the branches; next: the else's block
+	BRANCH                          # one of its branches. items: the values; right: the block
+	LEAVE                           # if left break;
+	LOOP                            # which: the counter; left: the limit; right: the block
+	SAY                             # a log. tag, then items
+	DO                              # a call as a statement
+}
+
+enum.BoxPart
+{
+	GET
+	SUM
+	LOAD
+	SETS
+	PUT
+	GROW
+	STORE
+}
+
+struct.CodeNode
+{
+	CodeWhat what;
+	CodeKind kind;
+	FuzzOp op;
+	FuzzOp joiner;
+	BoxPart part;
+	u32 number;
+	int which;
+	int left;
+	int right;
+	int next;
+	int through;                    # a call's method value, counted from 1; 0: it's called by name
+	int pick;                       # which of a table's it is
+	bln masked;
+	int items[];
+	int others[];
+	new str tag;
+}
+
+struct.CodeVariable
+{
+	new str name;
+	CodeKind kind;
+	bln global;
+	int slot;
+	u32 start;
+	bln own;                        # a class variable only the class's own code uses (no method names it)
+	bln inside;                     # declared by a statement in a block, and seen from there to the block's end
+	bln counter;                    # a loop's
+	bln field;                      # a struct's, by its whole name
+}
+
+struct.CodeArray
+{
+	ptr<u8> name;
+	ptr<u8> title;
+	CodeKind kind;
+	int length;                     # a power of two, so an index is masked into range
+	int start;                      # where its elements are in the machine's
+}
+
+# an array by its own name, or through a pointer parameter (whose slot says which array it was given)
+struct.CodePlace
+{
+	new str name;
+	int array_;                     # -1: through the pointer in slot
+	int slot;
+	CodeKind kind;
+	int length;
+}
+
+struct.CodeMethod
+{
+	new str name;
+	bln function;                   # gives a number back, and is called inside expressions
+	bln changes;                    # a function that changes class variables too
+	int parameters[];
+	int pointers[];                 # places
+	int locals[];
+	int body;
+	int result;
+	int slots;
+}
+
+# a class variable that holds one method, or a table of methods that take and give the same
+struct.CodeValue
+{
+	new str name;
+	int methods[];
+}
+
+struct.CodeLoop
+{
+	int counter;
+	int rounds;                     # a constant limit's, or 0
+}
+
+struct.CodeDeclared
+{
+	int variable;
+	int block;
+}
+
+phi.CodeTables:Library
+{
+	int interesting: 0 1 2 3 4 5 7 8 9 10 15 16 31 32 60 100 127 128 255 256 641 1000 4095 4096 65535 65536 1000000 0x7FFFFFFE 0x7FFFFFFF -2147483648 -2147483647 -256 -2 -1;
+	FuzzOp math: FuzzOp.PLUS FuzzOp.PLUS FuzzOp.MINUS FuzzOp.MINUS FuzzOp.TIMES FuzzOp.TIMES FuzzOp.BOTH FuzzOp.EITHER FuzzOp.ODD FuzzOp.LEFT FuzzOp.RIGHT FuzzOp.OVER FuzzOp.OVER FuzzOp.REST FuzzOp.REST;
+	FuzzOp compares: FuzzOp.SAME FuzzOp.NOT_SAME FuzzOp.LESS FuzzOp.LESS_SAME FuzzOp.MORE FuzzOp.MORE_SAME;
+	FuzzOp sets: FuzzOp.SET FuzzOp.SET FuzzOp.SET FuzzOp.GROW FuzzOp.SHRINK;
+	str block_names: 'ta' 'tb' 'tc';            # in methods
+	str class_names: 'ca' 'cb' 'cc';            # in the class's own code (a method's own can't have a class variable's name)
+
+	const int MOST_STEPS: 400000;
+	const int MOST_OUTPUT: 200000;
+	const int KEPT: 0;                          # in a box's ten numbers: what it keeps, its slots, how often it was set
+	const int SLOTS: 1;
+	const int TIMES_SET: 9;
+	const int BOX: 10;
+
+	[Name: CodeKind kind; : ptr<u8>]
+		if kind is CodeKind.INT return 'int';
+		if kind is CodeKind.U32 return 'u32';
+	[end: 'u8']
+
+	# what an array's elements are read as
+	[Element: CodeKind kind; : CodeKind]
+		if kind is CodeKind.U32 return kind;
+	[end: CodeKind.INT]
+}
+
+struct.CodeMaker
+{
+	Dice dice;
+	new CodeNode nodes[];
+	new CodeVariable variables[];
+	int globals[];                  # the class's variables, in order: each one's slot is its place here
+	CodeArray arrays[];
+	new CodePlace places[];         # the first are the arrays by their names
+	new CodeMethod methods[];
+	new CodeValue values[];
+	int main;
+	int counters;
+	int tags;
+	int method_;                    # the one being written; -1 in the class's own code
+	CodeLoop loops[];               # the loops around
+
+	# Names used again. A block is a method's (or the class's) own statements, a branch of an if or a when, or a loop:
+	# the last of blocks is the one being written. A variable declared in a block is seen from there to the block's
+	# end, in it and the blocks inside it; its name can be declared again wherever no earlier one of that name is seen.
+	# A loop can declare a counter an earlier loop (not one around it) declared, and shares it.
+	int blocks[];
+	int block_count;
+	CodeDeclared declared[];        # in the method (or class code) being written
+	int counters_here[];
+
+	# working it out
+	u32 held[];                     # the class's variables
+	u32 cells[];                    # the arrays' elements
+	u32 boxes[20];
+	u32 stack[];                    # the variables of the methods running
+	int top;
+	int steps;
+
+	# The program for a seed and what it prints; false if working it out took too many steps.
+	[Make: int seed: 0; FuzzCase made; : bln]
+		call dice.Start: seed;
+		call Program;
+		while each g in globals
+			held++ variables:g.start;
+		;;
+		while int c: 0; c < 56; c++;
+			cells++ 0;
+		;;
+		if call RunBlock: main 0 made.expected throws err return false;
+		call Print: made.source;
+	[end: true]
+
+	# ================================================================ working a program out
+
+	[Step]
+		steps++;
+		if steps > CodeTables.MOST_STEPS
+			throw 'too long';
+		;;
+	[end]
+
+	[Get: int variable: 0; int frame: 0; : u32]
+		ref CodeVariable v: variables:variable as ref;
+		if v.global return held:(v.slot);
+	[end: stack:(frame + v.slot)]
+
+	[Set: int variable: 0; int frame: 0; u32 value: 0;]
+		ref CodeVariable v: variables:variable as ref;
+		if v.global
+			held:(v.slot) is value;
+		;;
+		else
+			stack:(frame + v.slot) is value;
+		;;
+	[end]
+
+	# where the array a place stands for starts in cells
+	[Start: int place: 0; int frame: 0; : int]
+		int array_: places:place.array_;
+		if array_ < 0
+			array_ is stack:(frame + places:place.slot) as int;
+		;;
+	[end: arrays:array_.start]
+
+	[Value: int node: 0; int frame: 0; : u32]
+		ref CodeNode n: nodes:node as ref;
+		when n.what
+			is CodeWhat.CONSTANT
+				return n.number;
+			;;
+			is CodeWhat.READ
+				return (Get: n.which frame);
+			;;
+			is CodeWhat.CAST
+				return (Value: n.left frame);
+			;;
+			is CodeWhat.ELEMENT
+				u32 index: (Value: n.left frame);
+				if n.masked
+					index is index & (places:(n.which).length - 1) as u32;
+				;;
+				return cells:((Start: n.which frame) + index as int);
+			;;
+			is CodeWhat.BINARY
+				call Step;
+				u32 a: (Value: n.left frame);
+				u32 b: (Value: n.right frame);
+				return (Work: n.op (n.kind is CodeKind.INT) a b);
+			;;
+			is CodeWhat.CALL
+				int called: (Called: node frame);
+				int inner: (Enter: node called frame);
+				call Run: methods:called.body inner;
+				u32 result: (Value: methods:called.result inner);
+				top is inner;
+				return result;
+			;;
+			is CodeWhat.PEEK
+				call Step;
+				u32 spot: (Value: n.left frame) & (arrays:(n.which).length - 1) as u32;
+				return cells:(arrays:(n.which).start + spot as int);
+			;;
+			is CodeWhat.BOX_READ
+				call Step;
+				int box: n.which * CodeTables.BOX;
+				if n.part is BoxPart.GET return boxes:(box + CodeTables.KEPT);
+				if n.part is BoxPart.SETS return boxes:(box + CodeTables.TIMES_SET);
+				if n.part is BoxPart.LOAD return boxes:(box + CodeTables.SLOTS + ((Value: n.left frame) & 7) as int);
+				u32 total: 0;
+				while int i: 0; i < 8; i++;
+					total is total + boxes:(box + CodeTables.SLOTS + i);
+				;;
+				return total + boxes:(box + CodeTables.KEPT);
+			;;
+			else
+				throw 'a statement has no value';
+			;;
+		;;
+	[end: 0]
+
+	[Work: FuzzOp op; bln signed: false; u32 a: 0; u32 b: 0; : u32]
+		when op
+			is FuzzOp.PLUS
+				return a + b;
+			;;
+			is FuzzOp.MINUS
+				return a - b;
+			;;
+			is FuzzOp.TIMES
+				return a * b;
+			;;
+			is FuzzOp.BOTH
+				return a & b;
+			;;
+			is FuzzOp.EITHER
+				return a | b;
+			;;
+			is FuzzOp.ODD
+				return a ^ b;
+			;;
+			is FuzzOp.LEFT
+				return a << (b as int);
+			;;
+			is FuzzOp.RIGHT
+				if signed return ((a as int) >> (b as int)) as u32;
+				return a >> (b as int);
+			;;
+			is FuzzOp.OVER
+				if signed return ((a as int) / (b as int)) as u32;
+				return a / b;
+			;;
+			else
+				if signed return ((a as int) % (b as int)) as u32;
+				return a % b;
+			;;
+		;;
+	[end: 0]
+
+	# the method a call calls: the one it names, or the one its table has at pick
+	[Called: int node: 0; int frame: 0; : int]
+		ref CodeNode n: nodes:node as ref;
+		if n.through is 0 or n.pick is 0 return n.which;
+		ref CodeValue table: values:(n.through - 1) as ref;
+		u32 picked: (Value: n.pick frame) & (table.methods.len - 1) as u32;
+	[end: table.methods:(picked as int)]
+
+	# the variables of a method that's called, with what it's given and what each starts as: where they are in stack
+	[Enter: int node: 0; int called: 0; int frame: 0; : int]
+		call Step;
+		ref CodeNode n: nodes:node as ref;
+		ref CodeMethod m: methods:called as ref;
+		int inner: top;
+		top is top + m.slots;
+		while stack.len < top
+			stack++ 0;
+		;;
+		while int s: inner; s < top; s++;
+			stack:s is 0;
+		;;
+		while int i: 0; i < n.items.len; i++;
+			u32 given: (Value: n.items:i frame);
+			stack:(inner + variables:(m.parameters:i).slot) is given;
+		;;
+		while int k: 0; k < n.others.len; k++;
+			int from: places:(n.others:k).array_;
+			if from < 0
+				from is stack:(frame + places:(n.others:k).slot) as int;
+			;;
+			stack:(inner + places:(m.pointers:k).slot) is from as u32;
+		;;
+		while each v in m.locals
+			stack:(inner + variables:v.slot) is variables:v.start;
+		;;
+	[end: inner]
+
+	[Holds: int node: 0; int frame: 0; : bln]
+		call Step;
+		ref CodeNode n: nodes:node as ref;
+		u32 a: (Value: n.left frame);
+		u32 b: (Value: n.right frame);
+		int order: 0;
+		if nodes:(n.left).kind is CodeKind.INT
+			if (a as int) < (b as int)
+				order is -1;
+			;;
+			elif (a as int) > (b as int)
+				order is 1;
+			;;
+		;;
+		elif a < b
+			order is -1;
+		;;
+		elif a > b
+			order is 1;
+		;;
+		bln holds: (FuzzOps.Holds: n.op order);
+		if n.next is 0 return holds;
+		# (PHI's and and or stop at the first side that decides it)
+		if n.joiner is FuzzOp.AND
+			if not holds return false;
+		;;
+		elif holds
+			return true;
+		;;
+	[end: (Holds: n.next frame)]
+
+	Buffer said;                    # what it has printed
+
+	[RunBlock: int node: 0; int frame: 0; Buffer output;]
+		call said.Clear;
+		call Run: node frame;
+		call output.AddAll: said.bytes;
+	[end]
+
+	# A statement, done; false when it was a break, which ends the loop it's in.
+	[Run: int node: 0; int frame: 0; : bln]
+		ref CodeNode n: nodes:node as ref;
+		when n.what
+			is CodeWhat.BLOCK
+				while int i: 0; i < n.items.len; i++;
+					if not (Run: n.items:i frame) return false;
+				;;
+			;;
+			is CodeWhat.ASSIGN
+				call Step;
+				# (x++ v is x is x + v: x is read before v is worked out, the left side first)
+				u32 old: (Get: n.which frame);
+				u32 value: (Value: n.left frame);
+				if n.op is FuzzOp.GROW
+					value is old + value;
+				;;
+				elif n.op is FuzzOp.SHRINK
+					value is old - value;
+				;;
+				call Set: n.which frame value;
+			;;
+			is CodeWhat.DECLARE
+				call Step;
+				u32 first: (Value: n.left frame);
+				call Set: n.which frame first;
+			;;
+			is CodeWhat.STORE
+				call Step;
+				# (a store works out its value first, then where it goes)
+				u32 stored: (Value: n.right frame);
+				u32 index: (Value: n.left frame);
+				if n.masked
+					index is index & (places:(n.which).length - 1) as u32;
+				;;
+				if places:(n.which).kind is CodeKind.U8
+					stored is stored & 255;
+				;;
+				cells:((Start: n.which frame) + index as int) is stored;
+			;;
+			is CodeWhat.POKE
+				call Step;
+				u32 spot: (Value: n.left frame) & (arrays:(n.which).length - 1) as u32;
+				u32 poked: (Value: n.right frame);
+				if arrays:(n.which).kind is CodeKind.U8
+					poked is poked & 255;
+				;;
+				cells:(arrays:(n.which).start + spot as int) is poked;
+			;;
+			is CodeWhat.BOX_WRITE
+				call Step;
+				int box: n.which * CodeTables.BOX;
+				u32 slot: 0;
+				if n.left is not 0
+					slot is (Value: n.left frame);
+				;;
+				u32 given: (Value: n.right frame);
+				if n.part is BoxPart.PUT
+					boxes:(box + CodeTables.KEPT) is given;
+					boxes:(box + CodeTables.TIMES_SET) is boxes:(box + CodeTables.TIMES_SET) + 1;
+				;;
+				elif n.part is BoxPart.GROW
+					boxes:(box + CodeTables.KEPT) is boxes:(box + CodeTables.KEPT) + given;
+				;;
+				else
+					boxes:(box + CodeTables.SLOTS + (slot & 7) as int) is given;
+				;;
+			;;
+			is CodeWhat.CHOICE
+				if (Holds: n.left frame) return (Run: n.right frame);
+				if n.next is not 0 return (Run: n.next frame);
+			;;
+			is CodeWhat.TABLE
+				call Step;
+				int subject: (Value: n.left frame) as int;
+				while int b: 0; b < n.items.len; b++;
+					ref CodeNode branch: nodes:(n.items:b) as ref;
+					while each one in branch.items
+						if one is subject return (Run: branch.right frame);
+					;;
+				;;
+				if n.next is not 0 return (Run: n.next frame);
+			;;
+			is CodeWhat.LEAVE
+				return not (Holds: n.left frame);
+			;;
+			is CodeWhat.LOOP
+				call Set: n.which frame 0;
+				while (Get: n.which frame) as int < (Value: n.left frame) as int
+					call Step;
+					if not (Run: n.right frame) break;
+					call Set: n.which frame ((Get: n.which frame) + 1);
+				;;
+			;;
+			is CodeWhat.SAY
+				call Step;
+				call said.Add: n.tag;
+				while each item in n.items
+					u32 shown: (Value: item frame);
+					call said.AddByte: ' ';
+					if nodes:item.kind is CodeKind.INT
+						call said.AddNumber: shown as int;
+					;;
+					else
+						call said.AddUnsigned: shown;
+					;;
+				;;
+				call said.AddByte: '\n';
+				if said.bytes.len > CodeTables.MOST_OUTPUT
+					throw 'too long';
+				;;
+			;;
+			is CodeWhat.DO
+				int called: (Called: node frame);
+				int inner: (Enter: node called frame);
+				call Run: methods:called.body inner;
+				top is inner;
+			;;
+			else
+				throw 'a value isn\'t a statement';
+			;;
+		;;
+	[end: true]
+
+	# ================================================================ making a program
+
+	[Node: CodeWhat what; CodeKind kind; int left: 0; : int]
+		nodes++;
+		ref CodeNode n: nodes:(nodes.len - 1) as ref;
+		n.what is what;
+		n.kind is kind;
+		n.left is left;
+	[end: nodes.len - 1]
+
+	[Number: CodeKind kind; u32 number: 0; : int]
+		int made: (Node: CodeWhat.CONSTANT kind);
+		nodes:made.number is number;
+	[end: made]
+
+	[Reads: int variable: 0; : int]
+		int made: (Node: CodeWhat.READ variables:variable.kind);
+		nodes:made.which is variable;
+	[end: made]
+
+	[Two: FuzzOp op; CodeKind kind; int left: 0; int right: 0; : int]
+		int made: (Node: CodeWhat.BINARY kind left);
+		nodes:made.op is op;
+		nodes:made.right is right;
+	[end: made]
+
+	[Variable: ptr<u8> name: ''; CodeKind kind; bln global: false; u32 start: 0; : int]
+		variables++;
+		ref CodeVariable v: variables:(variables.len - 1) as ref;
+		v.name is name;
+		v.kind is kind;
+		v.global is global;
+		v.start is start;
+		v.field is (Strings.Contains: name '.');
+		if global
+			v.slot is globals.len;
+			globals++ variables.len - 1;
+		;;
+	[end: variables.len - 1]
+
+	[AddArray: ptr<u8> name: ''; ptr<u8> title: ''; CodeKind kind; int length: 0; int start: 0;]
+		CodeArray a;
+		a.name is name;
+		a.title is title;
+		a.kind is kind;
+		a.length is length;
+		a.start is start;
+		arrays++ a;
+		places++;
+		ref CodePlace p: places:(places.len - 1) as ref;
+		p.name is name;
+		p.array_ is arrays.len - 1;
+		p.kind is kind;
+		p.length is length;
+	[end]
+
+	[Program]
+		nodes++;                    # (0: none)
+		method_ is -1;
+		while int g: 0; g < 5; g++;
+			call Variable: ('gv' g) CodeKind.INT true (SomeNumber: CodeKind.INT);
+		;;
+		while int h: 0; h < 3; h++;
+			call Variable: ('hv' h) CodeKind.U32 true (SomeNumber: CodeKind.U32);
+		;;
+		# ones no method names: a loop in the class's own code may keep these in registers
+		while int o: 0; o < 4; o++;
+			int own: (Variable: ('own' o) CodeKind.INT true (SomeNumber: CodeKind.INT));
+			variables:own.own is true;
+		;;
+		while int m: 0; m < 2; m++;
+			int mine: (Variable: ('mine' m) CodeKind.U32 true (SomeNumber: CodeKind.U32));
+			variables:mine.own is true;
+		;;
+		# the fields of two Pairs, which are variables like any other but for their names
+		call Variable: 'duo.first' CodeKind.INT true;
+		call Variable: 'duo.second' CodeKind.U32 true;
+		call Variable: 'turned.first' CodeKind.U32 true;
+		call Variable: 'turned.second' CodeKind.INT true;
+		call AddArray: 'ints' 'Ints' CodeKind.INT 16 0;
+		call AddArray: 'words' 'Words' CodeKind.U32 8 16;
+		call AddArray: 'bytes' 'Bytes' CodeKind.U8 32 24;
+
+		# the methods, last first: one calls only those made before it, so none reaches itself (each is held in a
+		# method value as well, and the first of each kind gets a twin that takes the same, the two in a table a number
+		# picks from)
+		int functions: (dice.Between: 2 5);
+		int procedures: (dice.Between: 1 4);
+		while int f: 0; f < functions; f++;
+			call MakeMethod: ('Fn' f) true (-1);
+		;;
+		call Twin: 'Tw0' 0;
+		int first: methods.len;
+		while int d: 0; d < procedures; d++;
+			call MakeMethod: ('Do' d) false (-1);
+		;;
+		call Twin: 'Tv0' first;
+
+		method_ is -1;
+		call StartCode;
+		main is (Block: (dice.Between: 8 16) 0);
+		blocks.len is 0;            # (what's logged at the end names no variable of a block)
+
+		# at the end, everything there is: each class variable, and each array added up
+		int all: (Node: CodeWhat.SAY CodeKind.INT);
+		nodes:all.tag is 'end';
+		while int v: 0; v < globals.len; v++;
+			if variables:(globals:v).counter or variables:(globals:v).inside continue;
+			int read: (Reads: globals:v);
+			nodes:all.items++ read;
+		;;
+		nodes:main.items++ all;
+		while int b: 0; b < 2; b++;
+			int box: (Node: CodeWhat.SAY CodeKind.INT);
+			nodes:box.tag is (BoxName: b);
+			int kept: (BoxRead: b BoxPart.GET 0);
+			int sum: (BoxRead: b BoxPart.SUM 0);
+			int sets: (BoxRead: b BoxPart.SETS 0);
+			nodes:sets.kind is CodeKind.INT;
+			nodes:box.items++ kept sum sets;
+			nodes:main.items++ box;
+		;;
+		while int a: 0; a < arrays.len; a++;
+			CodeKind element: (CodeTables.Element: arrays:a.kind);
+			int sum_: -1;
+			while each w in globals
+				if variables:w.kind is element and variables:w.own and sum_ < 0
+					sum_ is w;
+				;;
+			;;
+			int counter: (NewCounter);
+			int item: (Node: CodeWhat.ELEMENT element (Reads: counter));
+			nodes:item.which is a;
+			int times: (Two: FuzzOp.TIMES element (Reads: sum_) (Number: element 31));
+			int limit: (Number: CodeKind.INT arrays:a.length as u32);
+			int assign: (Node: CodeWhat.ASSIGN element (Two: FuzzOp.PLUS element times item));
+			nodes:assign.which is sum_;
+			nodes:assign.op is FuzzOp.SET;
+			int block: (Node: CodeWhat.BLOCK CodeKind.INT);
+			nodes:block.items++ assign;
+			int loop: (Node: CodeWhat.LOOP CodeKind.INT limit);
+			nodes:loop.which is counter;
+			nodes:loop.right is block;
+			int say: (Node: CodeWhat.SAY CodeKind.INT);
+			nodes:say.tag is arrays:a.name;
+			int summed: (Reads: sum_);
+			nodes:say.items++ summed;
+			nodes:main.items++ loop say;
+		;;
+	[end]
+
+	[BoxName: int box: 0; : ptr<u8>]
+		if box is 0 return 'numbers';
+	[end: 'counts']
+
+	[BoxKind: int box: 0; : CodeKind]
+		if box is 0 return CodeKind.INT;
+	[end: CodeKind.U32]
+
+	[BoxRead: int box: 0; BoxPart part; int slot: 0; : int]
+		int made: (Node: CodeWhat.BOX_READ (BoxKind: box) slot);
+		nodes:made.which is box;
+		nodes:made.part is part;
+	[end: made]
+
+	# Whether it can be held in a method value: one with nothing to take and nothing to give has no type to write.
+	[HasType: int m: 0; : bln]
+	[end: methods:m.function or methods:m.parameters.len + methods:m.pointers.len > 0]
+
+	# A second method that takes and gives what the first does, and a table of the two.
+	[Twin: ptr<u8> name: ''; int first: 0;]
+		if not (HasType: first) return;
+		int twin: (MakeMethod: name methods:first.function first);
+		values++;
+		ref CodeValue table: values:(values.len - 1) as ref;
+		table.name is ('tbl_' methods:first.name);
+		table.methods++ first twin;
+	[end]
+
+	[StartCode]
+		blocks.len is 0;
+		declared.len is 0;
+		counters_here.len is 0;
+		call OpenBlock;
+	[end]
+
+	[OpenBlock]
+		block_count++;
+		blocks++ block_count;
+	[end]
+
+	[Inner: int count: 0; int depth: 0; : int]
+		call OpenBlock;
+		int made: (Block: count depth);
+		blocks.len is blocks.len - 1;
+	[end: made]
+
+	[IsSeen: int k: 0; : bln]
+		while each b in blocks
+			if declared:k.block is b return true;
+		;;
+	[end: false]
+
+	# How a call of this method is made: by name, through the value that holds it, or through a table it's in.
+	[HowCalled: int node: 0; int callee: 0;]
+		if not (dice.Percent: 45) return;
+		# (a method that takes nothing is called from a variable, (mv_Fn0), and not from a table: (tbl_Fn0:1) is the
+		# method itself, which PHI says when it's built)
+		bln nothing: methods:callee.parameters.len + methods:callee.pointers.len is 0;
+		int holding[];
+		while int v: 0; v < values.len; v++;
+			bln has_it: false;
+			while each m in values:v.methods
+				if m is callee
+					has_it is true;
+				;;
+			;;
+			if has_it and (values:v.methods.len is 1 or not nothing)
+				holding++ v;
+			;;
+		;;
+		if holding.len is 0 return;
+		int through: (dice.Of: holding);
+		nodes:node.through is through + 1;
+		if values:through.methods.len is 1 return;
+		# (picked by a loop's counter, which nothing in a call changes, or by a number written there)
+		int pick: 0;
+		if loops.len > 0 and (dice.Percent: 70)
+			pick is (Reads: loops:(dice.Next: loops.len).counter);
+		;;
+		else
+			pick is (Number: CodeKind.INT (dice.Between: 0 8) as u32);
+		;;
+		nodes:node.pick is pick;
+	[end]
+
+	[IsLooping: int counter: 0; : bln]
+		while int i: 0; i < loops.len; i++;
+			if loops:i.counter is counter return true;
+		;;
+	[end: false]
+
+	[NewCounter: : int]
+		# an earlier loop's counter, declared again: the two loops share it (not a loop around this one's)
+		if blocks.len > 0
+			if (dice.Percent: 45)
+				int unused[];
+				while each c in counters_here
+					if not (IsLooping: c)
+						unused++ c;
+					;;
+				;;
+				if unused.len > 0 return (dice.Of: unused);
+			;;
+		;;
+		int made: (Variable: ('idx' counters) CodeKind.INT (method_ < 0) 0);
+		counters++;
+		variables:made.counter is true;
+		if blocks.len > 0
+			counters_here++ made;
+		;;
+		if method_ >= 0
+			call Local: made;
+			methods:method_.locals++ made;
+		;;
+	[end: made]
+
+	# a slot of the method's own
+	[Local: int variable: 0;]
+		variables:variable.slot is methods:method_.slots;
+		methods:method_.slots++;
+	[end]
+
+	[MostlyInt: : CodeKind]
+		if (dice.Percent: 70) return CodeKind.INT;
+	[end: CodeKind.U32]
+
+	# A method that takes what like does, or anything (-1). While it's made it's the last of methods, and nothing calls it.
+	[MakeMethod: ptr<u8> name: ''; bln function: false; int like: -1; : int]
+		methods++;
+		method_ is methods.len - 1;
+		int number: method_;
+		ref CodeMethod m: methods:number as ref;
+		m.name is name;
+		m.function is function;
+		if function
+			m.changes is (dice.Percent: 50);
+		;;
+		int count: 0;
+		if like >= 0
+			count is methods:like.parameters.len;
+		;;
+		else
+			count is (dice.Between: 0 4);
+		;;
+		while int i: 0; i < count; i++;
+			CodeKind kind: CodeKind.INT;
+			if like >= 0
+				kind is variables:(methods:like.parameters:i).kind;
+			;;
+			else
+				kind is (MostlyInt);
+			;;
+			int parameter: (Variable: ('par' i) kind false 0);
+			call Local: parameter;
+			m.parameters++ parameter;
+		;;
+		if like >= 0
+			count is methods:like.pointers.len;
+		;;
+		else
+			count is (dice.Between: 0 3);
+		;;
+		while int k: 0; k < count; k++;
+			CodeKind points: CodeKind.INT;
+			if like >= 0
+				points is places:(methods:like.pointers:k).kind;
+			;;
+			else
+				points is arrays:(dice.Next: arrays.len).kind;
+			;;
+			places++;
+			ref CodePlace p: places:(places.len - 1) as ref;
+			p.name is ('ptr' k);
+			p.array_ is -1;
+			p.kind is points;
+			while int a: 0; a < arrays.len; a++;
+				if arrays:a.kind is points
+					p.length is arrays:a.length;
+				;;
+			;;
+			p.slot is m.slots;
+			m.slots++;
+			m.pointers++ places.len - 1;
+		;;
+		count is (dice.Between: 1 5);
+		while int l: 0; l < count; l++;
+			CodeKind of_: (MostlyInt);
+			int local: (Variable: ('loc' l) of_ false 0);
+			call Local: local;
+			variables:local.start is (SomeNumber: of_);
+			m.locals++ local;
+		;;
+		call StartCode;
+		int body: (Block: (dice.Between: 3 9) 0);
+		m.body is body;
+		# (its result is worked out at the method's own level: of the variables declared in blocks it sees the ones
+		# declared there, whatever a block inside declared before)
+		if function
+			int result: (Expression: CodeKind.INT 2);
+			m.result is result;
+		;;
+		blocks.len is 0;
+		method_ is -1;
+		if (HasType: number)
+			values++;
+			ref CodeValue value: values:(values.len - 1) as ref;
+			value.name is ('mv_' m.name);
+			value.methods++ number;
+		;;
+	[end: number]
+
+	[SomeNumber: CodeKind kind; : u32]
+		u32 any: 0;
+		if (dice.Percent: 55)
+			any is (dice.Between: 0 20) as u32;
+		;;
+		elif (dice.Percent: 50)
+			any is CodeTables.interesting:(dice.Next: CodeTables.interesting.len) as u32;
+		;;
+		else
+			any is (dice.Wide: 0 0x100000000) as u32;
+		;;
+		# (an int's smallest number has no literal: 0 - 2147483648 doesn't fit on the way)
+		if kind is CodeKind.INT and any is 0x80000000 return 0x80000001;
+	[end: any]
+
+	# ---------------------------------------------------------------- what can be read and written here
+
+	int found[];                    # what Readable, Writable, PlacesHere and the others found last
+
+	# the class's variables of a kind, for this code to read (or, with sets, to change)
+	[FindGlobals: CodeKind kind; bln sets: false;]
+		found.len is 0;
+		bln owns: false;
+		while each g in globals
+			ref CodeVariable v: variables:g as ref;
+			if v.kind is not kind or v.inside continue;
+			if v.own and method_ >= 0 continue;
+			if v.counter
+				if sets or not (IsLooping: g) continue;
+			;;
+			found++ g;
+			if v.own
+				owns is true;
+			;;
+		;;
+		if method_ >= 0 return;
+		# (in the class's own code, its own variables as often as all the others)
+		if not (dice.Percent: 50) or not owns return;
+		int kept: 0;
+		while int i: 0; i < found.len; i++;
+			if variables:(found:i).own
+				found:kept is found:i;
+				kept++;
+			;;
+		;;
+		found.len is kept;
+	[end]
+
+	# the method's own, added to them
+	[FindOwn: CodeKind kind; bln sets: false;]
+		if method_ < 0 return;
+		while each p in methods:method_.parameters
+			if variables:p.kind is kind
+				found++ p;
+			;;
+		;;
+		while each l in methods:method_.locals
+			if variables:l.kind is not kind continue;
+			if variables:l.counter
+				if sets or not (IsLooping: l) continue;
+			;;
+			found++ l;
+		;;
+	[end]
+
+	[Readable: CodeKind kind;]
+		call FindGlobals: kind false;
+		call FindOwn: kind false;
+		# (the ones declared in the blocks around, as often as all the others when there are any)
+		int seen[];
+		while int d: 0; d < declared.len; d++;
+			if (IsSeen: d) and variables:(declared:d.variable).kind is kind
+				seen++ declared:d.variable;
+			;;
+		;;
+		if seen.len > 0
+			if (dice.Percent: 35)
+				found.len is 0;
+			;;
+		;;
+		while each s in seen
+			found++ s;
+		;;
+	[end]
+
+	# Most functions change only their own variables; nothing changes a loop's counter.
+	[Writable: CodeKind kind;]
+		bln wide: method_ < 0;
+		if not wide
+			wide is not methods:method_.function or methods:method_.changes;
+		;;
+		if wide
+			call FindGlobals: kind true;
+		;;
+		else
+			found.len is 0;
+		;;
+		call FindOwn: kind true;
+		while int d: 0; d < declared.len; d++;
+			if (IsSeen: d) and variables:(declared:d.variable).kind is kind
+				found++ declared:d.variable;
+			;;
+		;;
+	[end]
+
+	# the places of arrays that can be named here
+	[PlacesHere]
+		found.len is 0;
+		while int i: 0; i < arrays.len; i++;
+			found++ i;
+		;;
+		if method_ < 0 return;
+		while each p in methods:method_.pointers
+			found++ p;
+		;;
+	[end]
+
+	[Callable: bln function: false;]
+		found.len is 0;
+		while int m: 0; m < methods.len; m++;
+			if m is not method_ and methods:m.function is function
+				found++ m;
+			;;
+		;;
+	[end]
+
+	# the loops around whose counters stay inside an array of this length
+	[LoopsInside: int length: 0;]
+		found.len is 0;
+		while int i: 0; i < loops.len; i++;
+			if loops:i.rounds > 0 and loops:i.rounds <= length
+				found++ loops:i.counter;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- expressions
+
+	[Leaf: CodeKind kind; : int]
+		int readable[];
+		call Readable: kind;
+		readable is found;
+		int here[];
+		call PlacesHere;
+		while each p in found
+			if (CodeTables.Element: places:p.kind) is kind
+				here++ p;
+			;;
+		;;
+		if here.len > 0
+			if (dice.Percent: 25) return (ElementOf: (dice.Of: here) 1);
+		;;
+		if (dice.Percent: 8)
+			int peeked[];
+			while int a: 0; a < arrays.len; a++;
+				if (CodeTables.Element: arrays:a.kind) is kind
+					peeked++ a;
+				;;
+			;;
+			if peeked.len > 0
+				int which: (dice.Of: peeked);
+				int peek: (Node: CodeWhat.PEEK kind (Expression: CodeKind.INT 0));
+				nodes:peek.which is which;
+				return peek;
+			;;
+		;;
+		if (dice.Percent: 12)
+			int box: 0;
+			if kind is CodeKind.U32
+				box is 1;
+			;;
+			BoxPart part: (dice.Next: 3) as BoxPart;
+			int slot: 0;
+			if part is BoxPart.LOAD
+				slot is (Expression: CodeKind.INT 0);
+			;;
+			return (BoxRead: box part slot);
+		;;
+		if readable.len > 0 return (Reads: (dice.Of: readable));
+		if here.len > 0 return (ElementOf: (dice.Of: here) 1);
+		# nothing of this kind to read: the other kind's bits
+	[end: (Cast: kind (Leaf: (Other: kind)))]
+
+	[Other: CodeKind kind; : CodeKind]
+		if kind is CodeKind.INT return CodeKind.U32;
+	[end: CodeKind.INT]
+
+	[Cast: CodeKind kind; int operand: 0; : int]
+	[end: (Node: CodeWhat.CAST kind operand)]
+
+	[ElementOf: int place: 0; int depth: 0; : int]
+		CodeKind element: (CodeTables.Element: places:place.kind);
+		# a loop's counter that stays inside the array is the index as it is
+		call LoopsInside: places:place.length;
+		int index: 0;
+		bln masked: true;
+		if found.len > 0
+			if (dice.Percent: 50)
+				index is (Reads: (dice.Of: found));
+				masked is false;
+			;;
+		;;
+		if masked
+			int less: depth - 1;
+			if less < 0
+				less is 0;
+			;;
+			index is (Expression: CodeKind.INT less);
+		;;
+		int made: (Node: CodeWhat.ELEMENT element index);
+		nodes:made.which is place;
+		nodes:made.masked is masked;
+	[end: made]
+
+	[Expression: CodeKind kind; int depth: 0; : int]
+		if depth <= 0 return (Leaf: kind);
+		if (dice.Percent: 15) return (Leaf: kind);
+		int roll: (dice.Next: 100);
+		if roll < 8 return (Cast: kind (Expression: (Other: kind) (depth - 1)));
+		if roll < 18 and kind is CodeKind.INT
+			call Callable: true;
+			if found.len > 0
+				int called: (Node: CodeWhat.CALL CodeKind.INT);
+				call Calling: called (dice.Of: found) (depth - 1);
+				return called;
+			;;
+		;;
+
+		int left: (Expression: kind (depth - 1));
+		FuzzOp op: CodeTables.math:(dice.Next: CodeTables.math.len);
+		int right: 0;
+		if op is FuzzOp.LEFT or op is FuzzOp.RIGHT
+			right is (Number: CodeKind.INT (dice.Between: 0 32) as u32);
+		;;
+		elif op is FuzzOp.OVER or op is FuzzOp.REST
+			if (dice.Percent: 75)
+				# a constant: any but zero, and but -1 (the smallest int over it has no answer)
+				u32 by: 0;
+				if (dice.Percent: 50)
+					by is (dice.Between: 1 70) as u32;
+				;;
+				else
+					by is (SomeNumber: kind);
+				;;
+				if by is 0 or (kind is CodeKind.INT and by is 0xFFFFFFFF)
+					by is 7;
+				;;
+				right is (Number: kind by);
+			;;
+			else
+				# 1 to 256, from anything
+				int low: (Expression: kind (depth - 1));
+				low is (Two: FuzzOp.BOTH kind low (Number: kind 255));
+				right is (Two: FuzzOp.PLUS kind low (Number: kind 1));
+			;;
+		;;
+		elif (dice.Percent: 40)
+			right is (Number: kind (SomeNumber: kind));
+		;;
+		else
+			right is (Expression: kind (depth - 1));
+		;;
+	[end: (Two: op kind left right)]
+
+	# how a call is made, and what it gives: an argument for each parameter, and an array of the kind and length each
+	# pointer was made for
+	[Calling: int node: 0; int callee: 0; int depth: 0;]
+		nodes:node.which is callee;
+		call HowCalled: node callee;
+		if depth > 1
+			depth is 1;
+		;;
+		ref CodeMethod m: methods:callee as ref;
+		while each p in m.parameters
+			int argument: (Expression: variables:p.kind depth);
+			nodes:node.items++ argument;
+		;;
+		while each q in m.pointers
+			call PlacesHere;
+			int fits[];
+			while each here in found
+				if places:here.kind is places:q.kind and places:here.length is places:q.length
+					fits++ here;
+				;;
+			;;
+			nodes:node.others++ (dice.Of: fits);
+		;;
+	[end]
+
+	[Condition: bln more: true; : int]
+		CodeKind kind: (MostlyInt);
+		FuzzOp op: CodeTables.compares:(dice.Next: 6);
+		int left: (Expression: kind 1);
+		int right: 0;
+		if (dice.Percent: 50)
+			right is (Number: kind (SomeNumber: kind));
+		;;
+		else
+			right is (Expression: kind 1);
+		;;
+		int made: (Node: CodeWhat.CONDITION kind left);
+		nodes:made.op is op;
+		nodes:made.right is right;
+		if more
+			if (dice.Percent: 25)
+				nodes:made.joiner is FuzzOp.OR;
+				if (dice.Percent: 50)
+					nodes:made.joiner is FuzzOp.AND;
+				;;
+				int next: (Condition: false);
+				nodes:made.next is next;
+			;;
+		;;
+	[end: made]
+
+	# ---------------------------------------------------------------- statements
+
+	[Block: int count: 0; int depth: 0; : int]
+		int made: (Node: CodeWhat.BLOCK CodeKind.INT);
+		while int i: 0; i < count; i++;
+			int one: (Statement: depth);
+			nodes:made.items++ one;
+		;;
+	[end: made]
+
+	# a variable declared here, by a name no variable seen from here has; 0 when each of them is taken
+	[Declares: : int]
+		int names[];
+		while int n: 0; n < 3; n++;
+			bln taken: false;
+			while int d: 0; d < declared.len; d++;
+				if (IsSeen: d) and (Strings.Same: variables:(declared:d.variable).name (BlockName: n))
+					taken is true;
+				;;
+			;;
+			if not taken
+				names++ n;
+			;;
+		;;
+		if names.len is 0 return 0;
+		CodeKind kind: (MostlyInt);
+		int first: (Expression: kind 2);        # (worked out before the name is there to read)
+		int variable: (Variable: (BlockName: (dice.Of: names)) kind (method_ < 0) 0);
+		variables:variable.inside is true;
+		if method_ >= 0
+			call Local: variable;
+		;;
+		CodeDeclared one;
+		one.variable is variable;
+		one.block is blocks:(blocks.len - 1);
+		declared++ one;
+		int made: (Node: CodeWhat.DECLARE kind first);
+		nodes:made.which is variable;
+	[end: made]
+
+	[BlockName: int n: 0; : str]
+		if method_ < 0 return CodeTables.class_names:n;
+	[end: CodeTables.block_names:n]
+
+	[Statement: int depth: 0; : int]
+		bln function: false;
+		if method_ >= 0
+			function is methods:method_.function;
+		;;
+		if blocks.len > 0
+			if (dice.Percent: 12)
+				int declares: (Declares);
+				if declares is not 0 return declares;
+			;;
+		;;
+
+		int roll: (dice.Next: 100);
+		if roll < 14 and depth < 3 return (Loop: depth);
+		if roll < 19 and depth < 3 return (Table: depth);
+		if roll < 26 and depth < 3
+			int choice: (Node: CodeWhat.CHOICE CodeKind.INT (Condition: true));
+			int then: (Inner: (dice.Between: 1 4) (depth + 1));
+			nodes:choice.right is then;
+			if (dice.Percent: 40)
+				int otherwise: (Inner: (dice.Between: 1 3) (depth + 1));
+				nodes:choice.next is otherwise;
+			;;
+			return choice;
+		;;
+		if roll < 40 and not function return (Stores);
+		if roll < 46 and not function
+			int box: (dice.Next: 2);
+			BoxPart part: BoxPart.STORE;
+			int which: (dice.Next: 4);
+			if which is 0
+				part is BoxPart.PUT;
+			;;
+			elif which is 1
+				part is BoxPart.GROW;
+			;;
+			int slot: 0;
+			if part is BoxPart.STORE
+				slot is (Expression: CodeKind.INT 1);
+			;;
+			int value: (Expression: (BoxKind: box) 2);
+			int write: (Node: CodeWhat.BOX_WRITE CodeKind.INT slot);
+			nodes:write.which is box;
+			nodes:write.part is part;
+			nodes:write.right is value;
+			return write;
+		;;
+		if roll < 54 and not function
+			int say: (Node: CodeWhat.SAY CodeKind.INT);
+			nodes:say.tag is ('L' tags);
+			tags++;
+			int count: (dice.Between: 1 4);
+			while int i: 0; i < count; i++;
+				int one: (Expression: (MostlyInt) 2);
+				nodes:say.items++ one;
+			;;
+			return say;
+		;;
+		if roll < 61 and not function and loops.len < 2
+			call Callable: false;
+			if found.len > 0
+				int called: (Node: CodeWhat.DO CodeKind.INT);
+				call Calling: called (dice.Of: found) 2;
+				return called;
+			;;
+		;;
+
+		CodeKind kind: (MostlyInt);
+		call Writable: kind;
+		if found.len is 0
+			kind is (Other: kind);
+			call Writable: kind;
+		;;
+		if found.len is 0
+			# (a function with nothing of its own to change: a test that does nothing)
+			int nothing: (Node: CodeWhat.CHOICE CodeKind.INT (Condition: true));
+			int empty_: (Node: CodeWhat.BLOCK CodeKind.INT);
+			nodes:nothing.right is empty_;
+			return nothing;
+		;;
+		int target: (dice.Of: found);
+		FuzzOp op: CodeTables.sets:(dice.Next: 5);
+		int assign: (Node: CodeWhat.ASSIGN kind (Expression: kind 3));
+		nodes:assign.which is target;
+		nodes:assign.op is op;
+	[end: assign]
+
+	[Loop: int depth: 0; : int]
+		CodeLoop around;
+		around.counter is (NewCounter);
+		around.rounds is 0;
+		int limit: 0;
+		if (dice.Percent: 70)
+			around.rounds is (dice.Between: 1 9);
+			limit is (Number: CodeKind.INT around.rounds as u32);
+		;;
+		else
+			int low: (Expression: CodeKind.INT 1);
+			low is (Two: FuzzOp.BOTH CodeKind.INT low (Number: CodeKind.INT 7));
+			limit is (Two: FuzzOp.PLUS CodeKind.INT low (Number: CodeKind.INT 1));
+		;;
+		loops++ around;
+		int body: (Inner: (dice.Between: 1 5) (depth + 1));
+		if (dice.Percent: 20)
+			int place: (dice.Next: nodes:body.items.len + 1);
+			int leave: (Node: CodeWhat.LEAVE CodeKind.INT (Condition: true));
+			nodes:body.items++ leave;
+			while int i: nodes:body.items.len - 1; i > place; i--;
+				nodes:body.items:i is nodes:body.items:(i - 1);
+			;;
+			nodes:body.items:place is leave;
+		;;
+		loops.len is loops.len - 1;
+		int made: (Node: CodeWhat.LOOP CodeKind.INT limit);
+		nodes:made.which is around.counter;
+		nodes:made.right is body;
+	[end: made]
+
+	[Table: int depth: 0; : int]
+		# a number from 0 to 15, or from -6 to 9: values close together (a table) or far apart (compared one at a time),
+		# some branches with several
+		int subject: (Expression: CodeKind.INT 1);
+		subject is (Two: FuzzOp.BOTH CodeKind.INT subject (Number: CodeKind.INT 15));
+		int shift: 0;
+		if (dice.Percent: 30)
+			shift is 6;
+			subject is (Two: FuzzOp.MINUS CodeKind.INT subject (Number: CodeKind.INT 6));
+		;;
+		# (all sixteen in an order of their own, and the first few of them)
+		int count: (dice.Between: 2 13);
+		int keys[16];
+		while int k: 0; k < 16; k++;
+			keys:k is (dice.Any);
+		;;
+		int pool[];
+		while pool.len < count
+			int least: -1;
+			while int m: 0; m < 16; m++;
+				if keys:m < 0 continue;
+				if least < 0
+					least is m;
+				;;
+				elif keys:m < keys:least
+					least is m;
+				;;
+			;;
+			pool++ least - shift;
+			keys:least is -1;
+		;;
+		if (dice.Percent: 20)
+			pool++ (dice.Between: 100 100000);  # one far away: no table then
+		;;
+		int made: (Node: CodeWhat.TABLE CodeKind.INT subject);
+		int used: 0;
+		while used < pool.len
+			int take: 1;
+			if not (dice.Percent: 70)
+				take is (dice.Between: 2 4);
+			;;
+			if take > pool.len - used
+				take is pool.len - used;
+			;;
+			int branch: (Node: CodeWhat.BRANCH CodeKind.INT);
+			while int i: 0; i < take; i++;
+				nodes:branch.items++ pool:(used + i);
+			;;
+			int block: (Inner: (dice.Between: 1 3) (depth + 1));
+			nodes:branch.right is block;
+			nodes:made.items++ branch;
+			used is used + take;
+		;;
+		if (dice.Percent: 60)
+			int otherwise: (Inner: (dice.Between: 1 3) (depth + 1));
+			nodes:made.next is otherwise;
+		;;
+	[end: made]
+
+	[Stores: : int]
+		if (dice.Percent: 15)
+			int poked: (dice.Next: arrays.len);
+			int spot: (Expression: CodeKind.INT 1);
+			int given: (Expression: (CodeTables.Element: arrays:poked.kind) 2);
+			int poke: (Node: CodeWhat.POKE CodeKind.INT spot);
+			nodes:poke.which is poked;
+			nodes:poke.right is given;
+			return poke;
+		;;
+		call PlacesHere;
+		int place: (dice.Of: found);
+		CodeKind element: (CodeTables.Element: places:place.kind);
+		call LoopsInside: places:place.length;
+		int index: 0;
+		bln masked: true;
+		if found.len > 0
+			if (dice.Percent: 50)
+				masked is false;
+				index is (Reads: (dice.Of: found));
+			;;
+		;;
+		if masked
+			index is (Expression: CodeKind.INT 1);
+		;;
+		int value: (Expression: element 2);
+		int made: (Node: CodeWhat.STORE CodeKind.INT index);
+		nodes:made.which is place;
+		nodes:made.masked is masked;
+		nodes:made.right is value;
+	[end: made]
+
+	# ================================================================ writing a program
+
+	Buffer out_;
+
+	[Print: Buffer source;]
+		call out_.Clear;
+		call out_.Add: '# Made by phi fuzz code: what it prints is worked out as it\'s written.\n';
+		call Structs;
+		call out_.Add: 'phi.Fuzz:Program\n{\n';
+		call out_.Add: '\tBox<int> numbers;\n\tBox<u32> counts;\n';
+		call out_.Add: '\tPair<int u32> duo;\n\tPair<u32 int> turned;\n';
+		while each g in globals
+			ref CodeVariable v: variables:g as ref;
+			if v.counter or v.field or v.inside continue;
+			call Start_: g 1;
+		;;
+		while int a: 0; a < arrays.len; a++;
+			call out_.Add: ('\t' (CodeTables.Name: arrays:a.kind) ' ' arrays:a.name '[' arrays:a.length '];\n');
+		;;
+		# methods as values: each held in a variable, tables of them, and one for each array that gives back a pointer to
+		# an element (a pointer's 64 bits through a method value)
+		while int k: 0; k < values.len; k++;
+			call out_.AddByte: '\t';
+			call MethodType: values:k.methods:0;
+			call out_.Add: (' ' values:k.name ':');
+			while each held_ in values:k.methods
+				call out_.Add: (' addr ' methods:held_.name);
+			;;
+			call out_.Add: ';\n';
+		;;
+		while int b: 0; b < arrays.len; b++;
+			call out_.Add: ('\tmethod<int: ptr<' (CodeTables.Name: arrays:b.kind) '>> at_' arrays:b.name ': addr At' arrays:b.title ';\n');
+		;;
+		call out_.AddByte: '\n';
+		call Write: main 1;
+		while int c: 0; c < arrays.len; c++;
+			ptr<u8> name: arrays:c.name;
+			ptr<u8> title: arrays:c.title;
+			ptr<u8> type_: (CodeTables.Name: arrays:c.kind);
+			ptr<u8> element: (CodeTables.Name: (CodeTables.Element: arrays:c.kind));
+			call out_.Add: ('\n\t[At' title ': int place: 0; : ptr<' type_ '>]\n\t[end: addr ' name ':(place & ' arrays:c.length - 1 ')]\n');
+			call out_.Add: ('\n\t[Peek' title ': int place: 0; : ' element ']\n\t\tptr<' type_ '> spot: (at_' name ': place);\n\t[end: spot:0]\n');
+			call out_.Add: ('\n\t[Poke' title ': int place: 0; ' element ' value: 0;]\n\t\tptr<' type_ '> spot: (at_' name ': place);\n');
+			if arrays:c.kind is CodeKind.U8
+				call out_.Add: '\t\tspot:0 is (value & 255);\n\t[end]\n';
+			;;
+			else
+				call out_.Add: '\t\tspot:0 is value;\n\t[end]\n';
+			;;
+		;;
+		while int m: 0; m < methods.len; m++;
+			call Method: m;
+		;;
+		call out_.Add: '}\n';
+		call source.AddAll: out_.bytes;
+	[end]
+
+	# a variable's own line: its kind, its name and what it starts as
+	[Start_: int variable: 0; int depth: 0;]
+		ref CodeVariable v: variables:variable as ref;
+		call out_.AddRepeated: '\t' depth;
+		call out_.Add: ((CodeTables.Name: v.kind) ' ' v.name ': ');
+		call Literal: v.kind v.start true;
+		call out_.Add: ';\n';
+	[end]
+
+	# The method as a value's type: method<int u32 ptr<u8>: int>.
+	[MethodType: int m: 0;]
+		call out_.Add: 'method<';
+		bln some: false;
+		while each p in methods:m.parameters
+			if some
+				call out_.AddByte: ' ';
+			;;
+			some is true;
+			call out_.Add: (CodeTables.Name: variables:p.kind);
+		;;
+		while each q in methods:m.pointers
+			if some
+				call out_.AddByte: ' ';
+			;;
+			some is true;
+			call out_.Add: ('ptr<' (CodeTables.Name: places:q.kind) '>');
+		;;
+		if methods:m.function
+			call out_.Add: ': int';
+		;;
+		call out_.AddByte: '>';
+	[end]
+
+	[Method: int number: 0;]
+		ref CodeMethod m: methods:number as ref;
+		call out_.Add: ('\n\t[' m.name);
+		if m.parameters.len + m.pointers.len > 0
+			call out_.AddByte: ':';
+		;;
+		while each p in m.parameters
+			call out_.Add: (' ' (CodeTables.Name: variables:p.kind) ' ' variables:p.name ': 0;');
+		;;
+		while each q in m.pointers
+			call out_.Add: (' ptr<' (CodeTables.Name: places:q.kind) '> ' places:q.name ': 0;');
+		;;
+		call out_.Add: ']\n';
+		while each l in m.locals
+			if not variables:l.counter
+				call Start_: l 2;
+			;;
+		;;
+		call Write: m.body 2;
+		if m.result is 0
+			call out_.Add: '\t[end]\n';
+			return;
+		;;
+		call out_.Add: '\t[end: ';
+		call Show: m.result;
+		call out_.Add: ']\n';
+	[end]
+
+	# A constant as PHI reads it: a negative int is written (0 - n), since -n after a space is a value of its own.
+	[Literal: CodeKind kind; u32 value: 0; bln bare: false;]
+		if kind is not CodeKind.INT or value <= 0x7FFFFFFF
+			call out_.AddUnsigned: value;
+			return;
+		;;
+		if not bare
+			call out_.AddByte: '(';
+		;;
+		# (the least int is 0 - 2147483647 - 1: 2147483648 is a u32, and 0 - it isn't one)
+		if value is 0x80000000
+			call out_.Add: '0 - 2147483647 - 1';
+		;;
+		else
+			call out_.Add: '0 - ';
+			call out_.AddUnsigned: 0 - ((value as int) as i64);
+		;;
+		if not bare
+			call out_.AddByte: ')';
+		;;
+	[end]
+
+	# an expression
+	[Show: int node: 0;]
+		ref CodeNode n: nodes:node as ref;
+		when n.what
+			is CodeWhat.CONSTANT
+				call Literal: n.kind n.number false;
+			;;
+			is CodeWhat.READ
+				call out_.Add: variables:(n.which).name;
+			;;
+			is CodeWhat.ELEMENT
+				call Indexed: node;
+			;;
+			is CodeWhat.BINARY
+				call out_.AddByte: '(';
+				call Show: n.left;
+				call out_.Add: (' ' (FuzzOps.Text: n.op) ' ');
+				call Show: n.right;
+				call out_.AddByte: ')';
+			;;
+			is CodeWhat.CAST
+				call out_.AddByte: '(';
+				call Show: n.left;
+				call out_.Add: (' as ' (CodeTables.Name: n.kind) ')');
+			;;
+			is CodeWhat.CALL
+				call out_.AddByte: '(';
+				call Named: node;
+				call out_.AddByte: ')';
+			;;
+			is CodeWhat.PEEK
+				call out_.Add: ('(Peek' arrays:(n.which).title ': ');
+				call Argument: n.left;
+				call out_.AddByte: ')';
+			;;
+			is CodeWhat.BOX_READ
+				if n.part is BoxPart.SETS
+					call out_.Add: ((BoxName: n.which) '.sets');
+					return;
+				;;
+				call out_.Add: ('(' (BoxName: n.which));
+				if n.part is BoxPart.GET
+					call out_.Add: '.Get';
+				;;
+				elif n.part is BoxPart.SUM
+					call out_.Add: '.Sum';
+				;;
+				else
+					call out_.Add: '.Load: ';
+					call Argument: n.left;
+				;;
+				call out_.AddByte: ')';
+			;;
+			else
+				throw 'a statement isn\'t an expression';
+			;;
+		;;
+	[end]
+
+	# array:(index & mask), or array:name for a loop's counter that stays inside it
+	[Indexed: int node: 0;]
+		ref CodeNode n: nodes:node as ref;
+		call out_.Add: (places:(n.which).name ':');
+		if not n.masked
+			call Show: n.left;
+			return;
+		;;
+		call out_.AddByte: '(';
+		call Show: n.left;
+		call out_.Add: (' & ' places:(n.which).length - 1 ')');
+	[end]
+
+	[Argument: int node: 0;]
+		if nodes:node.what is not CodeWhat.ELEMENT
+			call Show: node;
+			return;
+		;;
+		call out_.AddByte: '(';
+		call Show: node;
+		call out_.AddByte: ')';
+	[end]
+
+	# what a call calls, and what it gives it
+	[Named: int node: 0;]
+		ref CodeNode n: nodes:node as ref;
+		if n.through is 0
+			call out_.Add: methods:(n.which).name;
+		;;
+		else
+			call out_.Add: values:(n.through - 1).name;
+			if n.pick is not 0
+				call out_.Add: ':(';
+				call Show: n.pick;
+				call out_.Add: (' & ' values:(n.through - 1).methods.len - 1 ')');
+			;;
+		;;
+		if n.items.len + n.others.len > 0
+			call out_.AddByte: ':';
+		;;
+		while each argument in n.items
+			call out_.AddByte: ' ';
+			call Argument: argument;
+		;;
+		while each place in n.others
+			call out_.Add: (' ' places:place.name);
+		;;
+	[end]
+
+	[ShowCondition: int node: 0;]
+		ref CodeNode n: nodes:node as ref;
+		call Show: n.left;
+		call out_.Add: (' ' (FuzzOps.Text: n.op) ' ');
+		call Show: n.right;
+		if n.next is not 0
+			call out_.Add: (' ' (FuzzOps.Text: n.joiner) ' ');
+			call ShowCondition: n.next;
+		;;
+	[end]
+
+	[Tabs: int depth: 0; ptr<u8> text: '';]
+		call out_.AddRepeated: '\t' depth;
+		call out_.Add: text;
+	[end]
+
+	# a statement
+	[Write: int node: 0; int depth: 0;]
+		ref CodeNode n: nodes:node as ref;
+		when n.what
+			is CodeWhat.BLOCK
+				while each one in n.items
+					call Write: one depth;
+				;;
+			;;
+			is CodeWhat.ASSIGN
+				call Tabs: depth variables:(n.which).name;
+				call out_.Add: ((FuzzOps.Text: n.op) ' ');
+				call Show: n.left;
+				call out_.Add: ';\n';
+			;;
+			is CodeWhat.DECLARE
+				call Tabs: depth (CodeTables.Name: variables:(n.which).kind);
+				call out_.Add: (' ' variables:(n.which).name ': ');
+				call Show: n.left;
+				call out_.Add: ';\n';
+			;;
+			is CodeWhat.STORE
+				call Tabs: depth '';
+				call Indexed: node;
+				call out_.Add: ' is ';
+				if places:(n.which).kind is CodeKind.U8
+					call out_.AddByte: '(';
+					call Show: n.right;
+					call out_.Add: ' & 255)';
+				;;
+				else
+					call Show: n.right;
+				;;
+				call out_.Add: ';\n';
+			;;
+			is CodeWhat.POKE
+				call Tabs: depth ('call Poke' arrays:(n.which).title ': ');
+				call Argument: n.left;
+				call out_.AddByte: ' ';
+				call Argument: n.right;
+				call out_.Add: ';\n';
+			;;
+			is CodeWhat.BOX_WRITE
+				call Tabs: depth ('call ' (BoxName: n.which));
+				if n.part is BoxPart.PUT
+					call out_.Add: '.Set: ';
+				;;
+				elif n.part is BoxPart.GROW
+					call out_.Add: '.Add: ';
+				;;
+				else
+					call out_.Add: '.Store: ';
+					call Argument: n.left;
+					call out_.AddByte: ' ';
+				;;
+				call Argument: n.right;
+				call out_.Add: ';\n';
+			;;
+			is CodeWhat.CHOICE
+				call Tabs: depth 'if ';
+				call ShowCondition: n.left;
+				call out_.AddByte: '\n';
+				call Write: n.right (depth + 1);
+				call Tabs: depth ';;\n';
+				if n.next is not 0
+					call Tabs: depth 'else\n';
+					call Write: n.next (depth + 1);
+					call Tabs: depth ';;\n';
+				;;
+			;;
+			is CodeWhat.TABLE
+				call Tabs: depth 'when ';
+				call Show: n.left;
+				call out_.AddByte: '\n';
+				while each b in n.items
+					call Tabs: (depth + 1) 'is';
+					while each value in nodes:b.items
+						call out_.Add: (' ' value);
+					;;
+					call out_.AddByte: '\n';
+					call Write: nodes:b.right (depth + 2);
+					call Tabs: (depth + 1) ';;\n';
+				;;
+				if n.next is not 0
+					call Tabs: (depth + 1) 'else\n';
+					call Write: n.next (depth + 2);
+					call Tabs: (depth + 1) ';;\n';
+				;;
+				call Tabs: depth ';;\n';
+			;;
+			is CodeWhat.LEAVE
+				call Tabs: depth 'if ';
+				call ShowCondition: n.left;
+				call out_.Add: ' break;\n';
+			;;
+			is CodeWhat.LOOP
+				ptr<u8> counter: variables:(n.which).name;
+				call Tabs: depth ('while int ' counter ': 0; ' counter ' < ');
+				call Show: n.left;
+				call out_.Add: ('; ' counter '++;\n');
+				call Write: n.right (depth + 1);
+				call Tabs: depth ';;\n';
+			;;
+			is CodeWhat.SAY
+				call Tabs: depth ('log \'' n.tag '\'');
+				while each item in n.items
+					call out_.Add: ' \' \' ';
+					CodeWhat what: nodes:item.what;
+					if what is CodeWhat.CONSTANT or what is CodeWhat.ELEMENT or what is CodeWhat.PEEK
+						call out_.AddByte: '(';
+						call Show: item;
+						call out_.AddByte: ')';
+					;;
+					else
+						call Show: item;
+					;;
+				;;
+				call out_.Add: ' \'\\n\';\n';
+			;;
+			is CodeWhat.DO
+				call Tabs: depth 'call ';
+				call Named: node;
+				call out_.Add: ';\n';
+			;;
+			else
+				throw 'an expression isn\'t a statement';
+			;;
+		;;
+	[end]
+
+	# The structs every program has: one that takes a type, with fields, an array and methods that work on them through
+	# self, and one that takes two and is only fields.
+	[Structs]
+		call out_.Add: 'struct.Box<Item>\n';
+		call out_.Add: '{\n';
+		call out_.Add: '\tItem kept;\n';
+		call out_.Add: '\tItem slots[8];\n';
+		call out_.Add: '\tint sets;\n';
+		call out_.Add: '\n';
+		call out_.Add: '\t[Set: Item value;]\n';
+		call out_.Add: '\t\tkept is value;\n';
+		call out_.Add: '\t\tsets++;\n';
+		call out_.Add: '\t[end]\n';
+		call out_.Add: '\n';
+		call out_.Add: '\t[Add: Item value;]\n';
+		call out_.Add: '\t\tkept++ value;\n';
+		call out_.Add: '\t[end]\n';
+		call out_.Add: '\n';
+		call out_.Add: '\t[Get]\n';
+		call out_.Add: '\t[end: kept]\n';
+		call out_.Add: '\n';
+		call out_.Add: '\t[Store: int place; Item value;]\n';
+		call out_.Add: '\t\tslots:(place & 7) is value;\n';
+		call out_.Add: '\t[end]\n';
+		call out_.Add: '\n';
+		call out_.Add: '\t[Load: int place;]\n';
+		call out_.Add: '\t[end: slots:(place & 7)]\n';
+		call out_.Add: '\n';
+		call out_.Add: '\t[Sum]\n';
+		call out_.Add: '\t\tItem total: 0;\n';
+		call out_.Add: '\t\twhile int i: 0; i < 8; i++;\n';
+		call out_.Add: '\t\t\ttotal++ slots:i;\n';
+		call out_.Add: '\t\t;;\n';
+		call out_.Add: '\t[end: total + kept]\n';
+		call out_.Add: '}\n';
+		call out_.Add: '\n';
+		call out_.Add: 'struct.Pair<First Second>\n';
+		call out_.Add: '{\n';
+		call out_.Add: '\tFirst first;\n';
+		call out_.Add: '\tSecond second;\n';
+		call out_.Add: '}\n';
+		call out_.Add: '\n';
+	[end]
+}

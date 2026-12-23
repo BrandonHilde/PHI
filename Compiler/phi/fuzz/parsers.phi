@@ -1,0 +1,773 @@
+# phi fuzz parsers: PHI's own code that reads what others send, given what others could send
+# (Compiler/Phi.Cli/ParserFuzzer.cs). Each program (parsers.template) holds inputs made from real ones (parsers.seeds: a
+# TLS 1.3 handshake's messages and records and its certificates; DNS answers and HTTP replies made here) with a few things
+# changed: a length made 0, one less or one more than what follows, or as large as it can be; a byte or a bit changed; the
+# input cut short, a piece taken out, a piece repeated. Lengths are found as each format has them, so most changes are
+# where a parser has to check.
+#
+# Each input is copied into a block of its own that it ends, on the checking heap (samples/own_heap), whose next page can't
+# be touched: a parser that reads one byte past what it was given stops the program at that line. Nothing is known of what
+# a parser should make of an input it hasn't seen, so the program prints only which input it is on.
+use fuzz.dice;
+use standard;
+use data.buffer;
+use user.strings;
+
+# a length or a count in an input: where it is, and in how many bytes
+struct.ParserField
+{
+	int place;
+	int width;
+}
+
+phi.ParserTables:Library
+{
+	const int DNS: 24;
+	const int CERTIFICATES: 12;
+	const int TLS: 24;
+	const int HTTP: 12;
+
+	str kinds: 'a ClientHello, to a server' 'a ServerHello, to a client' 'EncryptedExtensions, to a client' 'a Certificate, to a client' 'a CertificateVerify, to a client' 'the server Finished, to a client' 'the client Finished, to a server' 'records, to a client' 'records, to a server';
+	str inputs: 'client_hello' 'server_hello' 'encrypted_extensions' 'certificate' 'certificate_verify' 'server_finished' 'client_finished' 'server_flight' 'client_hello_record';
+	str certificates: 'root' 'middle' 'leaf';
+
+	str numbers: '0' '1' '-1' '-0' '+5' '4294967295' '4294967296' '2147483648' '9223372036854775807' '9223372036854775808' '18446744073709551615' '18446744073709551616' '99999999999999999999999' '999999999999999999' '1000000000000000000' '' ' ' '1 2' '1x' '0x10' '00000000000000000000001';
+	str huge: '9223372036854775807' '9223372036854775808' '18446744073709551615' '18446744073709551616' '99999999999999999999999' '4294967296' '4294967295' '2147483648' '999999999999999999';
+	str chunk_sizes: '0' '1' 'ffffffffffffffff' '10000000000000000' 'fffffffffffffffff' '7fffffffffffffff' '8000000000000000' '' '-1' 'g' '1;x=y' '5 ' ' 5' 'FFFFFFFF' '100000000' '0000000000000000005';
+	str statuses: 'HTTP/1.1' 'HTTP/1.1 ' 'HTTP/1.0 200' 'HTTP/9 200 OK' '200 OK' '' 'HTTP/1.1 2000000000000 OK' 'HTTP/1.1 -200 OK';
+	int edges: 0 1 0x7F 0x80 0xFF 0xC0 0x3F;
+
+	# what the template has in place of each input, and the input
+	str marks: '@ROOT@' '@MIDDLE@' '@LEAF@' '@KEY@' '@CH@' '@EE@' '@CERT@' '@CV@';
+	str marked: 'root' 'middle' 'leaf' 'key' 'client_hello' 'encrypted_extensions' 'certificate' 'certificate_verify';
+
+	# one of parsers.seeds' inputs, in hex
+	[Hex: ptr<u8> name: ''; Buffer to;]
+		int size: 0;
+		ptr<u8> all: (Standard.Inside: 'fuzz/parsers.seeds' addr size);
+		if all is 0
+			throw 'this phi has no inputs for phi fuzz parsers inside it';
+		;;
+		int from: (Strings.Find: all ('\n\n' name '\n'));
+		if from < 0
+			throw 'parsers.seeds has no ' name;
+		;;
+		from is from + 3 + (Strings.Length: name);
+		while all:from is not 0 and not (all:from is '\n' and all:(from - 1) is '\n')
+			if all:from is not '\n'
+				call to.AddByte: all:from;
+			;;
+			from++;
+		;;
+	[end]
+
+	[Digit: u8 c: 0; : int]
+		if c <= '9' return c - '0';
+	[end: c - 'a' + 10]
+
+	[Bytes: ptr<u8> name: ''; Buffer to;]
+		new Buffer hex;
+		call ParserTables.Hex: name hex;
+		while int i: 0; i + 1 < hex.bytes.len; i is i + 2;
+			call to.AddByte: ((Digit: hex.bytes:i) * 16 + (Digit: hex.bytes:(i + 1))) as u8;
+		;;
+	[end]
+}
+
+struct.ParserMaker
+{
+	Dice dice;
+	Buffer cases;
+	Buffer expected;
+	Buffer input;                   # the one being made, and the lengths and counts in it
+	ParserField fields[];
+
+	[Make: int seed: 0; FuzzCase made;]
+		call dice.Start: seed;
+		while int d: 0; d < ParserTables.DNS; d++;
+			call Dns: d;
+		;;
+		while int c: 0; c < ParserTables.CERTIFICATES; c++;
+			call Certificate_: c;
+		;;
+		while int t: 0; t < ParserTables.TLS; t++;
+			call Tls: t;
+		;;
+		while int h: 0; h < ParserTables.HTTP; h++;
+			call Http: h;
+		;;
+		call expected.Add: 'end\n';
+
+		int size: 0;
+		ptr<u8> template: (Standard.Inside: 'fuzz/parsers.template' addr size);
+		if template is 0
+			throw 'this phi has no program for phi fuzz parsers inside it';
+		;;
+		int from: 0;
+		while int i: 0; i < size; i++;
+			if template:i is not '@' continue;
+			ptr<u8> here: template + i;
+			int long: 0;
+			if (Strings.Starts: here '@SEED@') or (Strings.Starts: here '@CASES@')
+				long is 6;
+				if here:1 is 'C'
+					long is 7;
+				;;
+				call made.source.AddBytes: (template + from) (i - from);
+				if long is 6
+					call made.source.AddNumber: seed;
+				;;
+				else
+					call made.source.AddAll: cases.bytes;
+				;;
+			;;
+			while int m: 0; m < ParserTables.marks.len; m++;
+				if not (Strings.Starts: here ParserTables.marks:m) continue;
+				long is (Strings.Length: ParserTables.marks:m);
+				call made.source.AddBytes: (template + from) (i - from);
+				call ParserTables.Hex: ParserTables.marked:m made.source;
+			;;
+			if long is 0 continue;
+			from is i + long;
+			i is from - 1;
+		;;
+		call made.source.AddBytes: (template + from) (size - from);
+		call made.expected.AddAll: expected.bytes;
+		made.checked_heap is true;
+		made.only_checked is true;
+	[end]
+
+	# input, as a case: its line in what's printed, and the call that reads it
+	[Emit: str label; str called;]
+		call cases.Add: ('\tlog \'' label '\\n\';\n\tcall ' called ' \'');
+		while int i: 0; i < input.bytes.len; i++;
+			call cases.AddHex: input.bytes:i 2;
+		;;
+		call cases.Add: ('\' ' input.bytes.len ';\n');
+		call expected.Add: label;
+		call expected.AddByte: '\n';
+	[end]
+
+	[Field: int place: 0; int width: 0;]
+		ParserField one;
+		one.place is place;
+		one.width is width;
+		fields++ one;
+	[end]
+
+	[Clear]
+		call input.Clear;
+		fields.len is 0;
+	[end]
+
+	# ================================================================ DNS
+
+	[Two: int value: 0;]
+		call input.AddByte: ((value >> 8) & 255) as u8;
+		call input.AddByte: (value & 255) as u8;
+	[end]
+
+	[Count: int value: 0;]
+		call Field: input.bytes.len 2;
+		call Two: value;
+	[end]
+
+	[Name: ptr<u8> name: '';]
+		new Pieces parts;
+		call parts.Split: name '.';
+		while each part in parts.parts
+			call Field: input.bytes.len 1;
+			call input.AddByte: part.len as u8;
+			call input.Add: part;
+		;;
+		call Field: input.bytes.len 1;
+		call input.AddByte: 0;
+	[end]
+
+	# An answer to question 0x1234 for an A record: some CNAMEs, then addresses, names compressed or not.
+	[Dns: int n: 0;]
+		call Clear;
+		int questions: 1;
+		if (dice.Next: 4) is 0
+			questions is 2;
+		;;
+		int cnames: (dice.Next: 3);
+		int all: cnames + (dice.Between: 1 4);
+		call Two: 0x1234;
+		call Two: 0x8180;
+		call Count: questions;
+		call Count: all;
+		call Count: 0;
+		call Count: 0;
+		while int q: 0; q < questions; q++;
+			if q is 0
+				call Name: 'www.phi.test';
+			;;
+			else
+				call Name: 'other.phi.test';
+			;;
+			call Two: 1;
+			call Two: 1;
+		;;
+		while int a: 0; a < all; a++;
+			if (dice.Next: 2) is 0
+				call Count: 0xC00C;
+			;;
+			else
+				call Name: 'www.phi.test';
+			;;
+			if a < cnames
+				call Two: 5;
+			;;
+			else
+				call Two: 1;
+			;;
+			call Two: 1;
+			call Two: 0;
+			call Two: 60 + (dice.Next: 3600);
+			if a < cnames
+				int at_: input.bytes.len;
+				call Count: 0;
+				call Name: ('host' a '.phi.test');
+				int size: input.bytes.len - at_ - 2;
+				input.bytes:at_ is (size >> 8) as u8;
+				input.bytes:(at_ + 1) is (size & 255) as u8;
+			;;
+			else
+				call Count: 4;
+				call input.AddByte: 10;
+				call input.AddByte: 0;
+				call input.AddByte: 2;
+				call input.AddByte: (a + 1) as u8;
+			;;
+		;;
+		call Mutate: (Changes);
+		str label: ('dns ' n);
+		str called: 'Dns:';
+		call Emit: label called;
+	[end]
+
+	# ================================================================ certificates
+
+	[Certificate_: int n: 0;]
+		call Clear;
+		str which: ParserTables.certificates:(n % 3);
+		call ParserTables.Bytes: which input;
+		call DerFields: 0 input.bytes.len 0;
+		call Mutate: (Changes);
+		str label: ('certificate ' n ' (' which ')');
+		str called: 'Cert:';
+		call Emit: label called;
+	[end]
+
+	# Each DER length from start to stop, and inside what's made of other elements (and BIT and OCTET STRINGs that hold some).
+	[DerFields: int start: 0; int stop: 0; int depth: 0;]
+		int pos: start;
+		while pos + 2 <= stop and depth < 12
+			int tag: input.bytes:pos;
+			int length: input.bytes:(pos + 1);
+			int header: 2;
+			call Field: (pos + 1) 1;                  # (past 127, how many bytes of length)
+			if length >= 0x80
+				int k: length & 0x7F;
+				if k < 1 or k > 3 or pos + 2 + k > stop
+					fields.len is fields.len - 1;
+					return;
+				;;
+				length is 0;
+				while int i: 0; i < k; i++;
+					length is (length << 8) | input.bytes:(pos + 2 + i);
+				;;
+				header is 2 + k;
+				call Field: (pos + 2) k;              # and the length
+			;;
+			int inside: pos + header;
+			if inside + length > stop return;
+			if tag & 0x20 is not 0
+				call DerFields: inside (inside + length) (depth + 1);
+			;;
+			elif tag is 3 and length > 1 and inside + 1 < stop
+				if input.bytes:(inside + 1) is 0x30
+					call DerFields: (inside + 1) (inside + length) (depth + 1);
+				;;
+			;;
+			elif tag is 4 and length > 0
+				if input.bytes:inside is 0x30
+					call DerFields: inside (inside + length) (depth + 1);
+				;;
+			;;
+			pos is inside + length;
+		;;
+	[end]
+
+	# ================================================================ TLS 1.3
+
+	[Tls: int n: 0;]
+		call Clear;
+		int kind: n % 9;
+		call ParserTables.Bytes: ParserTables.inputs:kind input;
+		int size: input.bytes.len;
+		when kind
+			is 0
+				call HelloFields: 4 size true;
+			;;
+			is 1
+				call HelloFields: 4 size false;
+			;;
+			is 2
+				call Field: 4 2;
+				call ExtensionFields: 6 size;
+			;;
+			is 3
+				call CertificateFields;
+			;;
+			is 4
+				call Field: 6 2;
+				call DerFields: 8 size 0;
+			;;
+			is 7
+				call RecordFields: false;
+			;;
+			is 8
+				call RecordFields: true;
+			;;
+			else
+			;;
+		;;
+		if kind <= 6
+			call Field: 1 3;                        # the message's own length
+		;;
+		call Mutate: (Changes);
+		# Tls13.HandleMessage is given whole messages, of 4 bytes or more (AddMessages sees to it)
+		while kind <= 6 and input.bytes.len < 4
+			call input.AddByte: 0;
+		;;
+		if input.bytes.len > 32768
+			input.bytes.len is 32768;
+		;;
+		str label: ('tls ' n ': ' ParserTables.kinds:kind);
+		str called: ('Tls: ' kind);
+		call Emit: label called;
+	[end]
+
+	# a number of the input's, or 0 past its end
+	[Read: int place: 0; int width: 0; : int]
+		if place + width > input.bytes.len return 0;
+		int value: 0;
+		while int i: 0; i < width; i++;
+			value is (value << 8) | input.bytes:(place + i);
+		;;
+	[end: value]
+
+	# A ClientHello's or ServerHello's lengths, from body (after the message's header).
+	[HelloFields: int body: 0; int stop: 0; bln client: false;]
+		int pos: body + 34;                         # version and random
+		if pos >= stop return;
+		call Field: pos 1;                          # session id
+		pos is pos + 1 + (Read: pos 1);
+		if client
+			if pos + 2 > stop return;
+			call Field: pos 2;                      # suites
+			pos is pos + 2 + (Read: pos 2);
+			if pos + 1 > stop return;
+			call Field: pos 1;                      # compression
+			pos is pos + 1 + (Read: pos 1);
+		;;
+		else
+			pos is pos + 3;                         # the suite, and compression
+		;;
+		if pos + 2 > stop return;
+		call Field: pos 2;
+		int last: pos + 2 + (Read: pos 2);
+		if last > stop
+			last is stop;
+		;;
+		call ExtensionFields: (pos + 2) last;
+	[end]
+
+	# Extensions' lengths, and the lists inside those PHI reads (SNI, groups, signatures, ALPN, versions, key shares).
+	[ExtensionFields: int from: 0; int stop: 0;]
+		int pos: from;
+		while pos + 4 <= stop
+			int type_: (Read: pos 2);
+			int size: (Read: (pos + 2) 2);
+			call Field: pos 2;
+			call Field: (pos + 2) 2;
+			int inside: pos + 4;
+			int over_: inside + size;
+			if over_ > stop return;
+			if type_ is 0 and size >= 5             # SNI
+				call Field: inside 2;
+				call Field: (inside + 3) 2;
+			;;
+			elif (type_ is 10 or type_ is 13 or type_ is 16) and size >= 2
+				call Field: inside 2;
+				if type_ is 16
+					int p: inside + 2;
+					while p < over_
+						call Field: p 1;
+						p is p + 1 + (Read: p 1);
+					;;
+				;;
+			;;
+			elif type_ is 43 and size >= 1 and size is not 2    # versions a client offers
+				call Field: inside 1;
+			;;
+			elif type_ is 51 and size >= 2          # key shares
+				int s: inside;
+				if size is not 36
+					call Field: s 2;                # a client's list
+					s is s + 2;
+				;;
+				while s + 4 <= over_
+					call Field: (s + 2) 2;
+					s is s + 4 + (Read: (s + 2) 2);
+				;;
+			;;
+			pos is over_;
+		;;
+	[end]
+
+	[CertificateFields]
+		call Field: 4 1;                            # request context
+		int pos: 5 + (Read: 4 1);
+		call Field: pos 3;
+		int stop: pos + 3 + (Read: pos 3);
+		if stop > input.bytes.len
+			stop is input.bytes.len;
+		;;
+		pos is pos + 3;
+		while pos + 3 <= stop
+			int length: (Read: pos 3);
+			call Field: pos 3;
+			if pos + 3 + length + 2 > stop return;
+			call DerFields: (pos + 3) (pos + 3 + length) 0;
+			pos is pos + 3 + length;
+			call Field: pos 2;
+			pos is pos + 2 + (Read: pos 2);
+		;;
+	[end]
+
+	[RecordFields: bln hello: false;]
+		int pos: 0;
+		int size: input.bytes.len;
+		while pos + 5 <= size
+			call Field: pos 1;                      # its type
+			call Field: (pos + 3) 2;
+			int length: (Read: (pos + 3) 2);
+			if (Read: pos 1) is 22 and pos + 9 <= size
+				call Field: (pos + 6) 3;
+				if hello
+					int stop: pos + 5 + length;
+					if stop > size
+						stop is size;
+					;;
+					call HelloFields: (pos + 9) stop ((Read: (pos + 5) 1) is 1);
+				;;
+			;;
+			pos is pos + 5 + length;
+		;;
+	[end]
+
+	# ================================================================ HTTP
+
+	str lines[];
+	new str rest;
+
+	[Insert: int place: 0; str line;]
+		lines++ line;
+		while int i: lines.len - 1; i > place; i--;
+			lines:i is lines:(i - 1);
+		;;
+		lines:place is line;
+	[end]
+
+	[OneOf: str all[]; : str]
+	[end: all:(dice.Next: all.len)]
+
+	[Http: int n: 0;]
+		call Clear;
+		# (a quarter of them longer than the 4096 bytes Read is given at a time)
+		int long: 0;
+		if (dice.Next: 4) is 0
+			long is (dice.Between: 4000 30000);
+		;;
+		else
+			long is (dice.Between: 0 3000);
+		;;
+		new Buffer body;
+		call body.Add: 'hello, world: ';
+		call body.AddRepeated: 'x' long;
+		lines.len is 0;
+		lines++ 'HTTP/1.1 200 OK' 'Content-Type: text/plain';
+		int how: (dice.Next: 4);
+		if how is 0
+			lines++ ('Content-Length: ' body.bytes.len);
+			rest is (body.Text);
+		;;
+		elif how is 1
+			lines++ 'Transfer-Encoding: chunked';
+			new Buffer chunks;
+			int at_: 0;
+			while at_ < body.bytes.len
+				int size: (dice.Between: 1 700);
+				if size > body.bytes.len - at_
+					size is body.bytes.len - at_;
+				;;
+				call chunks.AddHex: size 1;
+				call chunks.Add: '\r\n';
+				call chunks.AddBytes: ((body.Text) + at_) size;
+				call chunks.Add: '\r\n';
+				at_ is at_ + size;
+			;;
+			if (dice.Next: 2) is 0
+				call chunks.Add: '0\r\n\r\n';
+			;;
+			else
+				call chunks.Add: '0\r\nX-Trailer: 1\r\n\r\n';
+			;;
+			rest is (chunks.Text);
+		;;
+		elif how is 2
+			lines++ 'Connection: close';
+			rest is (body.Text);
+		;;
+		else
+			lines:0 is 'HTTP/1.1 301 Moved Permanently';
+			if (dice.Next: 2) is 0
+				lines:0 is 'HTTP/1.1 302 Found';
+			;;
+			if (dice.Next: 2) is 0
+				lines++ 'Location: /again';
+			;;
+			else
+				lines++ 'Location: again?x=1';
+			;;
+			lines++ 'Content-Length: 0';
+			rest is '';
+		;;
+		while int changes: (Changes); changes > 0; changes--;
+			call ChangeReply;
+		;;
+		while int l: 0; l < lines.len; l++;
+			if l > 0
+				call input.Add: '\r\n';
+			;;
+			call input.Add: lines:l;
+		;;
+		call input.Add: '\r\n\r\n';
+		call input.Add: rest;
+		if (dice.Next: 3) is 0
+			call Mutate: 1;
+		;;
+		if input.bytes.len > 40000
+			input.bytes.len is 40000;
+		;;
+		str label: ('http ' n);
+		str called: 'Http:';
+		call Emit: label called;
+	[end]
+
+	[ChangeReply]
+		int pick: (dice.Next: 9);
+		if pick >= 7
+			pick is pick - 7;
+		;;
+		when pick
+			is 0
+				# a number in a header: most often the length
+				int i: -1;
+				while int k: 0; k < lines.len and i < 0; k++;
+					if (Strings.Starts: lines:k 'Content-Length')
+						i is k;
+					;;
+				;;
+				if i < 0
+					i is (dice.Next: lines.len);
+				;;
+				elif (dice.Next: 4) is 0
+					i is (dice.Next: lines.len);
+				;;
+				int colon: (Strings.Find: lines:i ': ');
+				if colon > 0 and (Strings.Starts: lines:i 'Content-Length')
+					if (dice.Next: 3) is not 0
+						# past what a number holds half the time, and near the real length the rest
+						if (dice.Next: 2) is 0
+							lines:i is ('Content-Length: ' (OneOf: ParserTables.huge));
+							return;
+						;;
+						int near: 0;
+						int which: (dice.Next: 5);
+						if which is 0
+							near is rest.len + 1;
+						;;
+						elif which is 1
+							near is rest.len - 1;
+						;;
+						elif which is 2
+							near is rest.len * 2;
+						;;
+						elif which is 4
+							near is rest.len + 100000;
+						;;
+						lines:i is ('Content-Length: ' near);
+						return;
+					;;
+				;;
+				str number: (OneOf: ParserTables.numbers);
+				if colon > 0
+					lines:i is ((Strings.Part: lines:i 0 (colon + 2)) number);
+				;;
+				else
+					lines:i is ('HTTP/1.1 ' number ' X');
+				;;
+			;;
+			is 1
+				# a chunk's size
+				int stop: (Strings.Find: rest '\r\n');
+				if stop < 0
+					lines++ 'Transfer-Encoding: chunked';
+					return;
+				;;
+				call dice.Next: 2;
+				rest is ((OneOf: ParserTables.chunk_sizes) (Strings.Part: rest stop));
+			;;
+			is 2
+				# a header twice, or a long one
+				if (dice.Next: 2) is 0
+					int place: 1 + (dice.Next: lines.len - 1);
+					str again: lines:(dice.Between: 1 lines.len);
+					call Insert: place again;
+				;;
+				else
+					new Buffer long;
+					call long.Add: 'X-Long: ';
+					call long.AddRepeated: 'a' (dice.Between: 1000 20000);
+					str line: (long.Text);
+					call Insert: 1 line;
+				;;
+			;;
+			is 3
+				# a line without its \r, or without its colon
+				int which_: (dice.Next: lines.len);
+				if (dice.Next: 2) is 0
+					lines:which_ is (lines:which_ '\n' lines:which_);
+				;;
+				else
+					lines:which_ is (Strings.Replace: lines:which_ ': ' ' ');
+				;;
+			;;
+			is 4
+				# many headers
+				while int h: (dice.Between: 20 300); h > 0; h--;
+					str header: ('X-' h ': ' h);
+					call Insert: 1 header;
+				;;
+			;;
+			is 5
+				lines:0 is (OneOf: ParserTables.statuses);
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# ================================================================ changes
+
+	# How many changes to make: one, half the time, as more often leaves nothing a parser gets far into.
+	[Changes: : int]
+		int roll: (dice.Next: 10);
+		if roll < 5 return 1;
+		if roll < 8 return 2;
+	[end: 3]
+
+	# input with so many changes, most of them to its fields (lengths and counts)
+	[Mutate: int count: 0;]
+		while int c: 0; c < count; c++;
+			int choice: (dice.Next: 10);
+			int size: input.bytes.len;
+			if fields.len > 0 and choice < 5
+				call ChangeField: fields:(dice.Next: fields.len);
+				continue;
+			;;
+			if size is 0
+				call input.AddByte: (dice.Next: 256) as u8;
+				continue;
+			;;
+			int at_: (dice.Next: size);
+			when choice
+				is 5
+					input.bytes:at_ is input.bytes:at_ ^ (1 << (dice.Next: 8)) as u8;
+				;;
+				is 6
+					input.bytes:at_ is (dice.Of: ParserTables.edges) as u8;
+				;;
+				is 7
+					# cut short: often near the end, where a last length points past it
+					int keep: at_;
+					if (dice.Next: 2) is not 0
+						keep is size - (dice.Between: 1 8);
+						if keep < 0
+							keep is 0;
+						;;
+					;;
+					input.bytes.len is keep;
+				;;
+				is 8
+					# a piece taken out
+					int gone: (dice.Between: 1 40);
+					if gone > size - at_
+						gone is size - at_;
+					;;
+					while int g: at_; g + gone < size; g++;
+						input.bytes:g is input.bytes:(g + gone);
+					;;
+					input.bytes.len is size - gone;
+				;;
+				else
+					# a piece repeated, or bytes added
+					int length: (dice.Between: 1 64);
+					if length > size - at_
+						length is size - at_;
+					;;
+					u8 piece[];
+					bln repeats: (dice.Next: 2) is 0;
+					while int p: 0; p < length; p++;
+						if repeats
+							piece++ input.bytes:(at_ + p);
+						;;
+						else
+							piece++ (dice.Next: 256) as u8;
+						;;
+					;;
+					int to: (dice.Next: size + 1);
+					call input.AddAll: piece;
+					while int m: size - 1; m >= to; m--;
+						input.bytes:(m + length) is input.bytes:m;
+					;;
+					while int s: 0; s < length; s++;
+						input.bytes:(to + s) is piece:s;
+					;;
+				;;
+			;;
+		;;
+		if input.bytes.len is 0
+			call input.AddByte: 0;
+		;;
+	[end]
+
+	[ChangeField: ParserField f;]
+		int size: input.bytes.len;
+		if f.place + f.width > size return;
+		int now: (Read: f.place f.width);
+		int most: (1 << (8 * f.width)) - 1;
+		int after: size - f.place - f.width;
+		int more: (dice.Between: 1 300);
+		int values: 0 1 most most - 1 most / 2 most / 2 + 1 now + 1 now - 1 now + 2 now * 2 after after + 1 after - 1 now + more 0x80 0x7F 0x81 0x84 0xFF;
+		int value: (dice.Of: values) & most;
+		while int i: f.width - 1; i >= 0; i--;
+			input.bytes:(f.place + i) is (value & 255) as u8;
+			value is value >> 8;
+		;;
+	[end]
+}

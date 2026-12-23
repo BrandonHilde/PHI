@@ -1,0 +1,1417 @@
+# phi fuzz numbers: random PHI programs of 64-bit and floating point numbers, each written together with what it must
+# print (Compiler/Phi.Cli/NumberFuzzer.cs), as phi fuzz code's are of ints and u32s.
+#
+# They're made of what a code generator does differently for these numbers: i64s, u64s and f64s in class variables, in a
+# struct's fields, in arrays, and in the parameters and variables of methods; math among them and with ints and u32s
+# (which become 64 bits or floating point by their own sign); shifts, constants of every size, casts between all of them;
+# comparisons as conditions; loops; and calls in the middle of expressions.
+#
+# What a program prints is worked out here in this phi's own i64, u64 and f64. A float is printed as its 64 bits, so
+# every bit is compared. A program that would do what PHI stops for or leaves open is never written, or is dropped when
+# working it out finds it: a float that isn't a number, or one so small that where it's rounded could matter.
+#
+# A program here is a list of nodes, each naming others by their number in it (0 is none). A value is 64 bits, whatever
+# its kind: an int or a u32 is in the low 32 of them.
+use fuzz.dice;
+use data.buffer;
+use user.strings;
+
+enum.NumberKind
+{
+	INT
+	U32
+	I64
+	U64
+	F64
+	NOTHING                         # what a method that's called for what it does gives back
+}
+
+enum.NumberWhat
+{
+	NOTHING
+	CONSTANT                        # number, and for a float text
+	READ                            # which: a variable
+	ELEMENT                         # which: an array; left: the index
+	BINARY                          # left op right
+	UNARY                           # op left
+	CAST                            # (left as kind)
+	CALL                            # which: a method; items: arguments
+	CONDITION                       # left op right, then joiner and next
+	BLOCK                           # items: statements
+	ASSIGN                          # left: a READ or an ELEMENT, which is what's set; op; right: the value
+	CHOICE                          # an if. left: the condition; right: its block; next: the else's
+	LOOP                            # which: the counter; number: times; right: the block
+	SAY                             # a log. items; texts: those written as log writes a float
+	DO                              # a call as a statement
+}
+
+struct.NumberNode
+{
+	NumberWhat what;
+	NumberKind kind;
+	FuzzOp op;
+	FuzzOp joiner;
+	u64 number;
+	int text;                       # a float's, in NumberTables: its place there and 1, below 0 for one that's negative
+	int which;
+	int left;
+	int right;
+	int next;
+	int items[];
+	int texts[];
+}
+
+struct.NumberVariable
+{
+	new str name;
+	NumberKind kind;
+	bln global;
+	int slot;
+	u64 start;
+	int text;
+	bln counter;
+	bln field;
+}
+
+struct.NumberArray
+{
+	NumberKind kind;
+	int length;                     # a power of two, so an index is masked into range
+	int start;                      # where its elements are in the machine's
+}
+
+struct.NumberMethod
+{
+	new str name;
+	NumberKind gives;
+	int parameters[];
+	int locals[];
+	int body;
+	int result;
+	int slots;
+}
+
+phi.NumberTables:Library
+{
+	const int MOST_STEPS: 200000;
+
+	u64 wide_edges: 0 1 2 3 7 10 255 65535 65536 0x7FFFFFFF 0x80000000 0xFFFFFFFF 0x100000000 0x100000001 5000000000 0x7FFFFFFFFFFFFFFF 0x123456789ABCDEF 1000000007;
+	u64 dividers: 1 2 3 7 10 1000 65536 1000000007 0x100000000 5000000000;
+
+	const int FLOATS: 15;
+	const int FLOAT_EDGES: 20;
+
+	# The floats, and then those at an f64's edges and where its text changes shape: the largest and the smallest with all
+	# its bits, ones whose products pass both, 10^12 and 0.0001 (where an exponent starts), and ones six places round up to
+	# the next power of ten. Each with the text it's written as.
+	f64 floats: 0.5 1.5 2.0 0.25 3.0 10.0 0.1 7.0 1.0 0.75 100.0 0.125 2.5 1000.0 0.3 1.7976931348623157e308 2.2250738585072014e-308 1e300 1e-300 1e200 1e-200 1e155 1e-155 4e15 1e22 1e12 999999999999.0 999999999999.9999 1e-4 9.9999e-5 9.9999996e-5 9.99999999e20 0.99999999 123456.7890125 0.0000015;
+	str float_texts: '0.5' '1.5' '2.0' '0.25' '3.0' '10.0' '0.1' '7.0' '1.0' '0.75' '100.0' '0.125' '2.5' '1000.0' '0.3' '1.7976931348623157e308' '2.2250738585072014e-308' '1e300' '1e-300' '1e200' '1e-200' '1e155' '1e-155' '4000000000000000.0' '1e22' '1000000000000.0' '999999999999.0' '999999999999.9999' '0.0001' '9.9999e-05' '9.9999996e-05' '9.99999999e20' '0.99999999' '123456.7890125' '1.5e-06';
+
+	NumberKind gives: NumberKind.I64 NumberKind.I64 NumberKind.U64 NumberKind.F64 NumberKind.F64 NumberKind.INT;
+	NumberKind owns: NumberKind.INT NumberKind.U32 NumberKind.I64 NumberKind.I64 NumberKind.U64 NumberKind.F64 NumberKind.F64;
+	NumberKind shown: NumberKind.I64 NumberKind.I64 NumberKind.U64 NumberKind.F64 NumberKind.F64 NumberKind.INT NumberKind.U32;
+	NumberKind to_float: NumberKind.INT NumberKind.U32 NumberKind.I64 NumberKind.I64 NumberKind.U64;
+	NumberKind globals: NumberKind.INT NumberKind.INT NumberKind.U32 NumberKind.I64 NumberKind.I64 NumberKind.I64 NumberKind.U64 NumberKind.U64 NumberKind.F64 NumberKind.F64 NumberKind.F64;
+
+	FuzzOp compares: FuzzOp.SAME FuzzOp.NOT_SAME FuzzOp.LESS FuzzOp.LESS_SAME FuzzOp.MORE FuzzOp.MORE_SAME;
+	FuzzOp sets: FuzzOp.GROW FuzzOp.SHRINK FuzzOp.MULTIPLY;
+	FuzzOp wide: FuzzOp.PLUS FuzzOp.MINUS FuzzOp.TIMES FuzzOp.BOTH FuzzOp.EITHER FuzzOp.ODD FuzzOp.PLUS FuzzOp.MINUS FuzzOp.TIMES;
+	FuzzOp real: FuzzOp.PLUS FuzzOp.MINUS FuzzOp.TIMES FuzzOp.OVER FuzzOp.PLUS FuzzOp.MINUS FuzzOp.TIMES;
+
+	[Name: NumberKind kind; : ptr<u8>]
+		if kind is NumberKind.INT return 'int';
+		if kind is NumberKind.U32 return 'u32';
+		if kind is NumberKind.I64 return 'i64';
+		if kind is NumberKind.U64 return 'u64';
+	[end: 'f64']
+
+	[IsWide: NumberKind kind; : bln]
+	[end: kind is NumberKind.I64 or kind is NumberKind.U64]
+
+	[IsNarrow: NumberKind kind; : bln]
+	[end: kind is NumberKind.INT or kind is NumberKind.U32]
+
+	# a number's bits made 64, by its own sign: an int keeps its sign, a u32 stays positive
+	[To64: NumberKind kind; u64 bits: 0; : u64]
+		if kind is NumberKind.INT return (((bits as u32) as int) as i64) as u64;
+		if kind is NumberKind.U32 return (bits as u32) as u64;
+	[end: bits]
+
+	[Real: u64 bits: 0; : f64]
+		u64 kept: bits;
+		ptr<f64> value: (addr kept) as ptr<f64>;
+	[end: value:0]
+
+	[Bits: f64 value: 0.0; : u64]
+		f64 kept: value;
+		ptr<u64> bits: (addr kept) as ptr<u64>;
+	[end: bits:0]
+
+	[ToReal: NumberKind kind; u64 bits: 0; : f64]
+		if kind is NumberKind.INT return ((bits as u32) as int) as f64;
+		if kind is NumberKind.U32 return (bits as u32) as f64;
+		if kind is NumberKind.I64 return (bits as i64) as f64;
+		if kind is NumberKind.U64 return bits as f64;
+	[end: (Real: bits)]
+
+	# A float every system agrees on to the last bit: any number of an f64's, however large or small, and infinity. Not
+	# "not a number" (whose bits are one thing on x86 and another on ARM), and not a number too small for an f64's full 53
+	# bits: the x87 rounds one of those twice, which can be a bit off.
+	[Tame: f64 value: 0.0; : u64]
+		u64 bits: (Bits: value);
+		u64 power: (bits >> 52) & 0x7FF;
+		u64 rest: bits & 0xFFFFFFFFFFFFF;
+		if rest is not 0 and (power is 0 or power is 0x7FF)
+			throw 'a float past what\'s compared';
+		;;
+	[end: bits]
+
+	# An f64 as log writes it and as a str takes it (lib's float.asm and float.s, step for step): up to 6 digits after the
+	# point without zeros at the end, an exponent from 10^12 up and under 0.0001, inf and -inf.
+	[Text: f64 value: 0.0; Buffer to;]
+		u64 bits: (Bits: value);
+		if bits >> 63 is not 0
+			call to.AddByte: '-';
+		;;
+		f64 d: (Real: bits & 0x7FFFFFFFFFFFFFFF);
+		if bits & 0x7FFFFFFFFFFFFFFF is 0x7FF0000000000000
+			call to.Add: 'inf';
+			return;
+		;;
+		int exponent: 0;
+		if d >= 1e12 or (d > 0.0 and d < 1e-4)
+			while d >= 10.0
+				d is d / 10.0;
+				exponent++;
+			;;
+			while d < 1.0
+				d is d * 10.0;
+				exponent--;
+			;;
+		;;
+		# (to the nearest, and halfway to the even one)
+		f64 many: d * 1000000.0;
+		u64 millionths: many as u64;
+		f64 over_: many - (millionths as f64);
+		if over_ > 0.5 or (over_ is 0.5 and millionths & 1 is 1)
+			millionths++;
+		;;
+		if exponent is not 0 and millionths >= 10000000
+			millionths is 1000000;
+			exponent++;
+		;;
+		call to.AddUnsigned: millionths / 1000000;
+		u64 after: millionths % 1000000;
+		if after is not 0
+			call to.AddByte: '.';
+			u64 place: 100000;
+			while after is not 0
+				call to.AddByte: ('0' + ((after / place) as int)) as u8;
+				after is after % place;
+				place is place / 10;
+			;;
+		;;
+		if exponent is not 0
+			call to.AddByte: 'e';
+			call to.AddNumber: exponent;
+		;;
+	[end]
+}
+
+struct.NumberMaker
+{
+	Dice dice;
+	new NumberNode nodes[];
+	new NumberVariable variables[];
+	int globals[];
+	NumberArray arrays[];
+	new NumberMethod methods[];
+	int main;
+	int counters;
+	int method_;                    # the one being written; -1 in the class's own code
+	bln pure;                       # a method that gives a number back changes only its own variables
+	int around[];                   # the counters of the loops around
+	int text;                       # the last float ConstantBits gave: where its text is
+
+	u64 held[];
+	u64 cells[];
+	u64 stack[];
+	int top;
+	int steps;
+	Buffer said;
+
+	# The program for a seed and what it prints; false if working it out went too long or too far.
+	[Make: int seed: 0; FuzzCase made; : bln]
+		call dice.Start: seed;
+		call Program;
+		while each g in globals
+			held++ variables:g.start;
+		;;
+		if call Run: main 0 throws err return false;
+		call made.expected.AddAll: said.bytes;
+		call Print: made.source;
+	[end: true]
+
+	# ================================================================ working a program out
+
+	[Step]
+		steps++;
+		if steps > NumberTables.MOST_STEPS
+			throw 'too long';
+		;;
+	[end]
+
+	# what a READ or an ELEMENT has
+	[Get: int node: 0; int frame: 0; : u64]
+		ref NumberNode n: nodes:node as ref;
+		if n.what is NumberWhat.READ
+			ref NumberVariable v: variables:(n.which) as ref;
+			if v.global return held:(v.slot);
+			return stack:(frame + v.slot);
+		;;
+	[end: cells:(Cell: node frame)]
+
+	[Cell: int node: 0; int frame: 0; : int]
+		int array_: nodes:node.which;
+		u64 index: (Value: nodes:node.left frame) & (arrays:array_.length - 1) as u64;
+	[end: arrays:array_.start + index as int]
+
+	[Set: int node: 0; int frame: 0; u64 value: 0;]
+		ref NumberNode n: nodes:node as ref;
+		if n.what is NumberWhat.ELEMENT
+			cells:(Cell: node frame) is value;
+			return;
+		;;
+		call Keep: n.which frame value;
+	[end]
+
+	[Keep: int variable: 0; int frame: 0; u64 value: 0;]
+		ref NumberVariable v: variables:variable as ref;
+		if v.global
+			held:(v.slot) is value;
+		;;
+		else
+			stack:(frame + v.slot) is value;
+		;;
+	[end]
+
+	[Value: int node: 0; int frame: 0; : u64]
+		ref NumberNode n: nodes:node as ref;
+		when n.what
+			is NumberWhat.CONSTANT
+				return n.number;
+			;;
+			is NumberWhat.READ NumberWhat.ELEMENT
+				return (Get: node frame);
+			;;
+			is NumberWhat.BINARY
+				call Step;
+				u64 a: (Value: n.left frame);
+				u64 b: (Value: n.right frame);
+				return (Work: n.kind n.op nodes:(n.left).kind a nodes:(n.right).kind b);
+			;;
+			is NumberWhat.UNARY
+				u64 one: (Value: n.left frame);
+				if n.kind is NumberKind.F64 return one ^ 0x8000000000000000;
+				if n.op is FuzzOp.NEGATE return (0 as u64) - one;
+				return ~one;
+			;;
+			is NumberWhat.CAST
+				u64 from: (Value: n.left frame);
+				if n.kind is NumberKind.F64 return (NumberTables.Tame: (NumberTables.ToReal: nodes:(n.left).kind from));
+				if (NumberTables.IsWide: n.kind) return (NumberTables.To64: nodes:(n.left).kind from);
+				return (from as u32) as u64;
+			;;
+			is NumberWhat.CALL
+				int inner: (Enter: node frame);
+				call Run: methods:(n.which).body inner;
+				u64 result: (Value: methods:(n.which).result inner);
+				top is inner;
+				return result;
+			;;
+			else
+				throw 'a statement has no value';
+			;;
+		;;
+	[end: 0]
+
+	# An operation in the kind it gives: each side is made that kind first, by its own sign.
+	[Work: NumberKind kind; FuzzOp op; NumberKind left; u64 a: 0; NumberKind right; u64 b: 0; : u64]
+		if kind is NumberKind.F64
+			f64 x: (NumberTables.ToReal: left a);
+			f64 y: (NumberTables.ToReal: right b);
+			if op is FuzzOp.PLUS return (NumberTables.Tame: x + y);
+			if op is FuzzOp.MINUS return (NumberTables.Tame: x - y);
+			if op is FuzzOp.TIMES return (NumberTables.Tame: x * y);
+			return (NumberTables.Tame: x / y);
+		;;
+		if (NumberTables.IsNarrow: kind)
+			u32 p: a as u32;
+			u32 q: b as u32;
+			if op is FuzzOp.PLUS return p + q;
+			if op is FuzzOp.MINUS return p - q;
+			if op is FuzzOp.TIMES return p * q;
+			if op is FuzzOp.BOTH return p & q;
+			if op is FuzzOp.EITHER return p | q;
+			return p ^ q;
+		;;
+		a is (NumberTables.To64: left a);
+		bln signed: (kind is NumberKind.I64);
+		# (a shift's count is a number of places, not a side made 64 bits)
+		if op is FuzzOp.LEFT return a << ((b & 63) as int);
+		if op is FuzzOp.RIGHT
+			if signed return ((a as i64) >> ((b & 63) as int)) as u64;
+			return a >> ((b & 63) as int);
+		;;
+		b is (NumberTables.To64: right b);
+		when op
+			is FuzzOp.PLUS
+				return a + b;
+			;;
+			is FuzzOp.MINUS
+				return a - b;
+			;;
+			is FuzzOp.TIMES
+				return a * b;
+			;;
+			is FuzzOp.BOTH
+				return a & b;
+			;;
+			is FuzzOp.EITHER
+				return a | b;
+			;;
+			is FuzzOp.ODD
+				return a ^ b;
+			;;
+			is FuzzOp.OVER
+				if signed return ((a as i64) / (b as i64)) as u64;
+				return a / b;
+			;;
+			else
+				if signed return ((a as i64) % (b as i64)) as u64;
+				return a % b;
+			;;
+		;;
+	[end: 0]
+
+	[Enter: int node: 0; int frame: 0; : int]
+		call Step;
+		ref NumberNode n: nodes:node as ref;
+		ref NumberMethod m: methods:(n.which) as ref;
+		int inner: top;
+		top is top + m.slots;
+		while stack.len < top
+			stack++ 0;
+		;;
+		while int s: inner; s < top; s++;
+			stack:s is 0;
+		;;
+		while int i: 0; i < n.items.len; i++;
+			u64 given: (Value: n.items:i frame);
+			stack:(inner + variables:(m.parameters:i).slot) is given;
+		;;
+		while each v in m.locals
+			stack:(inner + variables:v.slot) is variables:v.start;
+		;;
+	[end: inner]
+
+	[Holds: int node: 0; int frame: 0; : bln]
+		call Step;
+		ref NumberNode n: nodes:node as ref;
+		u64 a: (Value: n.left frame);
+		u64 b: (Value: n.right frame);
+		NumberKind left: nodes:(n.left).kind;
+		NumberKind right: nodes:(n.right).kind;
+		int order: 0;               # -1, 0, 1: the left is less, the same, more
+		if left is NumberKind.F64
+			f64 x: (NumberTables.Real: a);
+			f64 y: (NumberTables.Real: b);
+			if x < y
+				order is -1;
+			;;
+			elif x > y
+				order is 1;
+			;;
+		;;
+		elif left is NumberKind.U64 or right is NumberKind.U64 or left is NumberKind.U32
+			# (as unsigned numbers when either is a u64; a u32 against an i64 is positive in both)
+			bln signed: (right is NumberKind.I64);
+			a is (NumberTables.To64: left a);
+			b is (NumberTables.To64: right b);
+			if signed
+				order is (Order: a as i64 b as i64);
+			;;
+			elif a < b
+				order is -1;
+			;;
+			elif a > b
+				order is 1;
+			;;
+		;;
+		else
+			order is (Order: (NumberTables.To64: left a) as i64 (NumberTables.To64: right b) as i64);
+		;;
+		bln holds: (FuzzOps.Holds: n.op order);
+		if n.next is 0 return holds;
+		if n.joiner is FuzzOp.AND
+			if not holds return false;
+		;;
+		elif holds
+			return true;
+		;;
+	[end: (Holds: n.next frame)]
+
+	[Order: i64 a: 0; i64 b: 0; : int]
+		if a < b return -1;
+		if a > b return 1;
+	[end: 0]
+
+	# Whether a value of from comes out as the same number in to (what PHI checks as it runs).
+	[SignKept: NumberKind from; NumberKind to; u64 bits: 0; : bln]
+		i64 whole: (NumberTables.To64: from bits) as i64;
+		bln negative: (from is NumberKind.INT or from is NumberKind.I64) and whole < 0;
+		if (to is NumberKind.U32 or to is NumberKind.U64) and negative return false;
+		if to is NumberKind.INT and from is NumberKind.U32 and whole > 2147483647 return false;
+		if to is NumberKind.I64 and from is NumberKind.U64 and whole < 0 return false;
+	[end: true]
+
+	[Run: int node: 0; int frame: 0;]
+		ref NumberNode n: nodes:node as ref;
+		when n.what
+			is NumberWhat.BLOCK
+				while int i: 0; i < n.items.len; i++;
+					call Run: n.items:i frame;
+				;;
+			;;
+			is NumberWhat.ASSIGN
+				call Step;
+				NumberKind target: nodes:(n.left).kind;
+				NumberKind given: nodes:(n.right).kind;
+				if n.op is FuzzOp.SET
+					# (the value first, then where it goes: a change of sign PHI would stop for, a program here never makes)
+					u64 bits: (Value: n.right frame);
+					if given is not target
+						if not (SignKept: given target bits)
+							throw 'a change of sign';
+						;;
+						if (NumberTables.IsWide: target)
+							bits is (NumberTables.To64: given bits);
+						;;
+					;;
+					call Set: n.left frame bits;
+					return;
+				;;
+				# x++ v is x is x + v
+				call Step;
+				u64 a: (Get: n.left frame);
+				u64 b: (Value: n.right frame);
+				FuzzOp op: FuzzOp.PLUS;
+				if n.op is FuzzOp.SHRINK
+					op is FuzzOp.MINUS;
+				;;
+				elif n.op is FuzzOp.MULTIPLY
+					op is FuzzOp.TIMES;
+				;;
+				u64 result: (Work: target op target a given b);
+				call Set: n.left frame result;
+			;;
+			is NumberWhat.CHOICE
+				if (Holds: n.left frame)
+					call Run: n.right frame;
+				;;
+				elif n.next is not 0
+					call Run: n.next frame;
+				;;
+			;;
+			is NumberWhat.LOOP
+				# (nothing but the loop changes its counter)
+				while u64 k: 0; k < n.number; k++;
+					call Keep: n.which frame k;
+					call Step;
+					call Run: n.right frame;
+				;;
+				call Keep: n.which frame n.number;
+			;;
+			is NumberWhat.SAY
+				call Step;
+				while int s: 0; s < n.items.len; s++;
+					u64 v: (Value: n.items:s frame);
+					if s > 0
+						call said.AddByte: ' ';
+					;;
+					NumberKind kind: nodes:(n.items:s).kind;
+					if kind is NumberKind.F64 and n.texts:s is not 0
+						call NumberTables.Text: (NumberTables.Real: v) said;
+					;;
+					elif kind is NumberKind.INT or kind is NumberKind.I64
+						call said.AddNumber: (NumberTables.To64: kind v) as i64;
+					;;
+					else
+						call said.AddUnsigned: v;
+					;;
+				;;
+				call said.AddByte: '\n';
+			;;
+			is NumberWhat.DO
+				int inner: (Enter: node frame);
+				call Run: methods:(n.which).body inner;
+				top is inner;
+			;;
+			else
+				throw 'a value isn\'t a statement';
+			;;
+		;;
+	[end]
+
+	# ================================================================ making a program
+
+	[Node: NumberWhat what; NumberKind kind; int left: 0; int right: 0; : int]
+		nodes++;
+		ref NumberNode n: nodes:(nodes.len - 1) as ref;
+		n.what is what;
+		n.kind is kind;
+		n.left is left;
+		n.right is right;
+	[end: nodes.len - 1]
+
+	[Two: NumberKind kind; FuzzOp op; int left: 0; int right: 0; : int]
+		int made: (Node: NumberWhat.BINARY kind left right);
+		nodes:made.op is op;
+	[end: made]
+
+	# the two sides of an operation, in this order or the other
+	[Either: NumberKind kind; FuzzOp op; int one: 0; int other: 0; : int]
+		if (dice.Percent: 50) return (Two: kind op one other);
+	[end: (Two: kind op other one)]
+
+	[Number: NumberKind kind; u64 number: 0; : int]
+		int made: (Node: NumberWhat.CONSTANT kind);
+		nodes:made.number is number;
+	[end: made]
+
+	[Reads: int variable: 0; : int]
+		int made: (Node: NumberWhat.READ variables:variable.kind);
+		nodes:made.which is variable;
+	[end: made]
+
+	[Element: int array_: 0; int index: 0; : int]
+		int made: (Node: NumberWhat.ELEMENT arrays:array_.kind index);
+		nodes:made.which is array_;
+	[end: made]
+
+	[Variable: ptr<u8> name: ''; NumberKind kind; bln global: false; : int]
+		variables++;
+		ref NumberVariable v: variables:(variables.len - 1) as ref;
+		v.name is name;
+		v.kind is kind;
+		v.global is global;
+		v.field is (Strings.Contains: name '.');
+		if global
+			v.slot is globals.len;
+			globals++ variables.len - 1;
+		;;
+		else
+			v.slot is methods:method_.slots;
+			methods:method_.slots++;
+		;;
+	[end: variables.len - 1]
+
+	# what it starts as
+	[Starts: int variable: 0;]
+		u64 bits: (ConstantBits: variables:variable.kind true);
+		variables:variable.start is bits;
+		variables:variable.text is text;
+	[end]
+
+	[Program]
+		nodes++;                    # (0: none)
+		method_ is -1;
+		# class variables, a few of each kind
+		while int g: 0; g < NumberTables.globals.len; g++;
+			call Starts: (Variable: ('g' g) NumberTables.globals:g true);
+		;;
+		# the fields of rec, which are variables by their whole names
+		call Variable: 'rec.big' NumberKind.I64 true;
+		call Variable: 'rec.huge' NumberKind.U64 true;
+		call Variable: 'rec.real' NumberKind.F64 true;
+		call Variable: 'rec.small' NumberKind.INT true;
+		while int a: 0; a < 3; a++;
+			NumberArray one;
+			one.kind is NumberKind.I64;
+			if a is 1
+				one.kind is NumberKind.U64;
+			;;
+			elif a is 2
+				one.kind is NumberKind.F64;
+			;;
+			one.length is 4 + 4 * (dice.Next: 2);
+			one.start is cells.len;
+			arrays++ one;
+			while int c: 0; c < one.length; c++;
+				cells++ 0;
+			;;
+		;;
+
+		# methods that give a number back, each calling only those before it; then some that do things
+		while int f: 0; f < 4; f++;
+			call MakeMethod: NumberTables.gives:(dice.Next: 6);
+		;;
+		while int d: 0; d < 2; d++;
+			call MakeMethod: NumberKind.NOTHING;
+		;;
+
+		method_ is -1;
+		pure is false;
+		around.len is 0;
+		main is (Block: 2 (8 + (dice.Next: 6)));
+		while int m: 0; m < methods.len; m++;
+			if methods:m.gives is not NumberKind.NOTHING continue;
+			int called: (Node: NumberWhat.DO NumberKind.NOTHING);
+			nodes:called.which is m;
+			while each p in methods:m.parameters
+				int argument: (Value_: variables:p.kind 2);
+				nodes:called.items++ argument;
+			;;
+			nodes:main.items++ called;
+		;;
+		int more: (Block: 2 (3 + (dice.Next: 4)));
+		nodes:main.items++ more;
+		# each f64 as log writes one, then everything at the end (a whole number on each line)
+		int all: globals.len;
+		while int r: 0; r < all; r++;
+			if variables:(globals:r).kind is NumberKind.F64 and not variables:(globals:r).counter
+				call SayOne: (Reads: globals:r) 1;
+			;;
+		;;
+		while int v: 0; v < all; v++;
+			if not variables:(globals:v).counter
+				call SayOne: (Reads: globals:v) 0;
+			;;
+		;;
+		while int b: 0; b < arrays.len; b++;
+			while int e: 0; e < arrays:b.length; e++;
+				call SayOne: (Element: b (Number: NumberKind.INT e as u64)) 0;
+			;;
+		;;
+	[end]
+
+	[SayOne: int node: 0; int text: 0;]
+		int say: (Node: NumberWhat.SAY NumberKind.NOTHING);
+		nodes:say.items++ node;
+		nodes:say.texts++ text;
+		nodes:main.items++ say;
+	[end]
+
+	# (while it's made it's the last of methods, and nothing calls it)
+	[MakeMethod: NumberKind gives;]
+		int number: methods.len;
+		methods++;
+		method_ is number;
+		ref NumberMethod m: methods:number as ref;
+		m.gives is gives;
+		m.name is ('F' number);
+		if gives is NumberKind.NOTHING
+			m.name is ('Do' number);
+		;;
+		int count: 1 + (dice.Next: 3);
+		while int i: 0; i < count; i++;
+			NumberKind kind: NumberTables.owns:(dice.Next: 7);
+			int parameter: (Variable: ('p' m.slots) kind false);
+			m.parameters++ parameter;
+		;;
+		count is 2 + (dice.Next: 4);
+		while int k: 0; k < count; k++;
+			NumberKind of_: NumberTables.owns:(dice.Next: 7);
+			int local: (Variable: ('v' m.slots) of_ false);
+			call Starts: local;
+			m.locals++ local;
+		;;
+		pure is (gives is not NumberKind.NOTHING);
+		around.len is 0;
+		int body: (Block: 2 (3 + (dice.Next: 5)));
+		m.body is body;
+		if pure
+			int result: (Value_: gives 2);
+			m.result is result;
+		;;
+		method_ is -1;
+	[end]
+
+	# ---------------------------------------------------------------- statements
+
+	[Block: int depth: 0; int count: 0; : int]
+		int made: (Node: NumberWhat.BLOCK NumberKind.NOTHING);
+		while int i: 0; i < count; i++;
+			int one: (Statement: depth);
+			nodes:made.items++ one;
+		;;
+	[end: made]
+
+	[Statement: int depth: 0; : int]
+		int roll: (dice.Next: 100);
+		if depth > 0 and roll < 14
+			int choice: (Node: NumberWhat.CHOICE NumberKind.NOTHING (Condition));
+			int then: (Block: (depth - 1) (1 + (dice.Next: 3)));
+			nodes:choice.right is then;
+			if (dice.Percent: 50)
+				int otherwise: (Block: (depth - 1) (1 + (dice.Next: 2)));
+				nodes:choice.next is otherwise;
+			;;
+			return choice;
+		;;
+		if depth > 0 and roll < 26
+			int counter: (Variable: ('idx' counters) NumberKind.INT (method_ < 0));
+			counters++;
+			variables:counter.counter is true;
+			if method_ >= 0
+				methods:method_.locals++ counter;
+			;;
+			int loop: (Node: NumberWhat.LOOP NumberKind.NOTHING);
+			nodes:loop.which is counter;
+			nodes:loop.number is (2 + (dice.Next: 5)) as u64;
+			around++ counter;
+			int body: (Block: (depth - 1) (1 + (dice.Next: 3)));
+			nodes:loop.right is body;
+			around.len is around.len - 1;
+			return loop;
+		;;
+		if not pure and roll < 38
+			int say: (Node: NumberWhat.SAY NumberKind.NOTHING);
+			while int n: 1 + (dice.Next: 3); n > 0; n--;
+				int one: (Value_: NumberTables.shown:(dice.Next: 7) 2);
+				nodes:say.items++ one;
+				int text: 0;
+				if nodes:one.kind is NumberKind.F64
+					if (dice.Percent: 40)
+						text is 1;
+					;;
+				;;
+				nodes:say.texts++ text;
+			;;
+			return say;
+		;;
+		int target: (Place);
+		NumberKind kind: nodes:target.kind;
+		FuzzOp op: FuzzOp.SET;
+		if not (dice.Percent: 70)
+			op is NumberTables.sets:(dice.Next: 3);
+		;;
+		int value: (Value_: kind 3);
+		# (now and then a whole number of another kind, going in without `as`)
+		if op is FuzzOp.SET and kind is not NumberKind.F64
+			if (dice.Percent: 10)
+				NumberKind from: (dice.Next: 4) as NumberKind;
+				# one that holds all its values, or one of its width or wider where only the sign can change it
+				if from is not kind and not ((NumberTables.IsWide: from) and (NumberTables.IsNarrow: kind))
+					value is (Typed: from 2);
+				;;
+			;;
+		;;
+		int made: (Node: NumberWhat.ASSIGN kind target value);
+		nodes:made.op is op;
+	[end: made]
+
+	# somewhere to store: one of the method's own variables, or (when it may) a class variable, a field or an element
+	[Place: : int]
+		int own[];
+		if method_ >= 0
+			while each l in methods:method_.locals
+				if not variables:l.counter
+					own++ l;
+				;;
+			;;
+			while each p in methods:method_.parameters
+				own++ p;
+			;;
+		;;
+		if pure return (Reads: (dice.Of: own));
+		if own.len > 0
+			if (dice.Percent: 45) return (Reads: (dice.Of: own));
+		;;
+		if (dice.Percent: 30)
+			int array_: (dice.Next: arrays.len);
+			return (Element: array_ (Value_: (dice.Next: 2) as NumberKind 1));
+		;;
+		int all[];
+		while each g in globals
+			if not variables:g.counter
+				all++ g;
+			;;
+		;;
+	[end: (Reads: (dice.Of: all))]
+
+	[Condition: : int]
+		FuzzOp op: NumberTables.compares:(dice.Next: 6);
+		NumberKind kind: NumberTables.shown:(dice.Next: 7);
+		int left: (Typed: kind 2);
+		int right: 0;
+		if kind is NumberKind.F64
+			if (dice.Percent: 30)
+				right is (Constant: NumberKind.F64);
+			;;
+			else
+				right is (Value_: NumberKind.F64 2);
+			;;
+		;;
+		elif (NumberTables.IsWide: kind)
+			# against its own kind, a smaller number, or a constant of any size
+			int roll: (dice.Next: 100);
+			if roll < 40
+				right is (Value_: kind 2);
+			;;
+			elif roll < 65
+				right is (Typed: (Smaller: kind) 1);
+			;;
+			else
+				right is (Constant: kind);
+			;;
+		;;
+		elif (dice.Percent: 50)
+			right is (Value_: kind 1);
+		;;
+		else
+			right is (Constant: kind);
+		;;
+		int made: (Node: NumberWhat.CONDITION kind left right);
+		nodes:made.op is op;
+		if (dice.Percent: 25)
+			FuzzOp joiner: FuzzOp.AND;
+			if (dice.Next: 2) is 1
+				joiner is FuzzOp.OR;
+			;;
+			int next: (Condition);
+			nodes:made.joiner is joiner;
+			nodes:made.next is next;
+			nodes:next.next is 0;
+		;;
+	[end: made]
+
+	# a kind that goes with a 64-bit one (a u64 with an int is refused, as no type holds both: a u32 then)
+	[Smaller: NumberKind kind; : NumberKind]
+		if kind is NumberKind.U64 return NumberKind.U32;
+	[end: (dice.Next: 2) as NumberKind]
+
+	# ---------------------------------------------------------------- values
+
+	# a value of a kind: an expression, or a constant
+	[Value_: NumberKind kind; int depth: 0; : int]
+		if (dice.Percent: 12) return (Constant: kind);
+	[end: (Typed: kind depth)]
+
+	# a value PHI gives this kind by itself: never a constant alone
+	[Typed: NumberKind kind; int depth: 0; : int]
+		if depth <= 0 return (Leaf: kind);
+		if (dice.Percent: 22) return (Leaf: kind);
+		if kind is NumberKind.F64 return (Floating: depth);
+		if (NumberTables.IsWide: kind) return (Wide: kind depth);
+	[end: (Narrow: kind depth)]
+
+	[Leaf: NumberKind kind; : int]
+		# (a loop's counter, for an int)
+		if kind is NumberKind.INT and around.len > 0
+			if (dice.Percent: 40) return (Reads: (dice.Of: around));
+		;;
+		int array_: (kind as int) - (NumberKind.I64 as int);
+		if array_ >= 0
+			if (dice.Percent: 25)
+				if around.len > 0
+					if (dice.Percent: 50) return (Element: array_ (Reads: (dice.Of: around)));
+				;;
+				return (Element: array_ (Leaf: (dice.Next: 2) as NumberKind));
+			;;
+		;;
+		int readable[];
+		if method_ >= 0
+			while each p in methods:method_.parameters
+				if variables:p.kind is kind
+					readable++ p;
+				;;
+			;;
+			while each l in methods:method_.locals
+				if variables:l.kind is kind and not variables:l.counter
+					readable++ l;
+				;;
+			;;
+		;;
+		while each g in globals
+			if variables:g.kind is kind and not variables:g.counter
+				readable++ g;
+			;;
+		;;
+	[end: (Reads: (dice.Of: readable))]
+
+	[Unary: NumberKind kind; FuzzOp op; int operand: 0; : int]
+		int made: (Node: NumberWhat.UNARY kind operand);
+		nodes:made.op is op;
+	[end: made]
+
+	[Cast: NumberKind kind; int operand: 0; : int]
+	[end: (Node: NumberWhat.CAST kind operand)]
+
+	[Wide: NumberKind kind; int depth: 0; : int]
+		int roll: (dice.Next: 100);
+		if roll < 45
+			# one side is this kind; the other is too, or a smaller number, or a constant
+			FuzzOp op: NumberTables.wide:(dice.Next: 9);
+			int typed: (Typed: kind (depth - 1));
+			int other: (dice.Next: 100);
+			int second: 0;
+			if other < 45
+				second is (Typed: kind (depth - 1));
+			;;
+			elif other < 70
+				second is (Typed: (Smaller: kind) (depth - 1));
+			;;
+			else
+				second is (Constant: kind);
+			;;
+			return (Either: kind op typed second);
+		;;
+		if roll < 62
+			# a shift: by a constant, or by a number held under 64
+			int count: 0;
+			if (dice.Percent: 60)
+				count is (Number: NumberKind.INT (dice.Next: 64) as u64);
+			;;
+			else
+				count is (Typed: NumberKind.INT 1);
+				count is (Two: NumberKind.INT FuzzOp.BOTH count (Number: NumberKind.INT 63));
+			;;
+			FuzzOp shift: FuzzOp.LEFT;
+			if (dice.Next: 2) is 1
+				shift is FuzzOp.RIGHT;
+			;;
+			int shifted: (Typed: kind (depth - 1));
+			return (Two: kind shift shifted count);
+		;;
+		if roll < 72
+			# divided by a constant that isn't nothing (and is positive: the least i64 over -1 has no answer)
+			u64 by: NumberTables.dividers:(dice.Next: 10);
+			FuzzOp divide: FuzzOp.OVER;
+			if (dice.Next: 2) is 1
+				divide is FuzzOp.REST;
+			;;
+			int divided: (Typed: kind (depth - 1));
+			return (Two: kind divide divided (Number: kind by));
+		;;
+		if roll < 80
+			# (-x of a u64 is refused: below 0 isn't a u64's)
+			FuzzOp sign: FuzzOp.FLIP;
+			if kind is not NumberKind.U64
+				if (dice.Next: 2) is 0
+					sign is FuzzOp.NEGATE;
+				;;
+			;;
+			return (Unary: kind sign (Typed: kind (depth - 1)));
+		;;
+		if roll < 92
+			# from the other 64-bit kind, or a smaller number made 64 bits
+			NumberKind from: NumberKind.INT;
+			int which: (dice.Next: 3);
+			if which is 0
+				from is NumberKind.I64;
+				if kind is NumberKind.I64
+					from is NumberKind.U64;
+				;;
+			;;
+			elif which is 2
+				from is NumberKind.U32;
+			;;
+			return (Cast: kind (Typed: from (depth - 1)));
+		;;
+	[end: (Called: kind depth)]
+
+	[Narrow: NumberKind kind; int depth: 0; : int]
+		int roll: (dice.Next: 100);
+		if roll < 50
+			int typed: (Typed: kind (depth - 1));
+			int second: 0;
+			if (dice.Percent: 60)
+				second is (Typed: kind (depth - 1));
+			;;
+			else
+				second is (Constant: kind);
+			;;
+			FuzzOp op: NumberTables.wide:(dice.Next: 6);
+			return (Either: kind op typed second);
+		;;
+		if roll < 85
+			# the low 32 bits of a 64-bit number, or the same bits as the other kind
+			int which: (dice.Next: 3);
+			NumberKind from: NumberKind.I64;
+			if which is 1
+				from is NumberKind.U64;
+			;;
+			elif which is 2
+				from is NumberKind.INT;
+				if kind is NumberKind.INT
+					from is NumberKind.U32;
+				;;
+			;;
+			return (Cast: kind (Typed: from (depth - 1)));
+		;;
+	[end: (Called: kind depth)]
+
+	[Floating: int depth: 0; : int]
+		int roll: (dice.Next: 100);
+		if roll < 62
+			# one side is an f64; the other is too, or a whole number, or a constant
+			FuzzOp op: NumberTables.real:(dice.Next: 7);
+			int typed: (Typed: NumberKind.F64 (depth - 1));
+			int other: (dice.Next: 100);
+			int second: 0;
+			if other < 55
+				second is (Typed: NumberKind.F64 (depth - 1));
+			;;
+			elif other < 70
+				second is (Typed: (dice.Next: 2) as NumberKind (depth - 1));
+			;;
+			else
+				second is (Constant: NumberKind.F64);
+			;;
+			# (mostly divided by a constant: by a variable it's often by nothing, and the program is dropped)
+			if op is FuzzOp.OVER
+				if (dice.Percent: 75) return (Two: NumberKind.F64 op typed (Constant: NumberKind.F64));
+			;;
+			return (Either: NumberKind.F64 op typed second);
+		;;
+		if roll < 70 return (Unary: NumberKind.F64 FuzzOp.NEGATE (Typed: NumberKind.F64 (depth - 1)));
+		if roll < 86 return (Cast: NumberKind.F64 (Typed: NumberTables.to_float:(dice.Next: 5) (depth - 1)));
+	[end: (Called: NumberKind.F64 depth)]
+
+	# a call of a method that gives this kind, or when there's none a leaf (only the methods written before this one, so
+	# none calls itself)
+	[Called: NumberKind kind; int depth: 0; : int]
+		int callable[];
+		while int m: 0; m < methods.len; m++;
+			if m is not method_ and methods:m.gives is kind
+				callable++ m;
+			;;
+		;;
+		if callable.len is 0 return (Leaf: kind);
+		int made: (Node: NumberWhat.CALL kind);
+		int callee: (dice.Of: callable);
+		nodes:made.which is callee;
+		int less: depth - 1;
+		if less > 1
+			less is 1;
+		;;
+		while each p in methods:callee.parameters
+			int argument: (Value_: variables:p.kind less);
+			nodes:made.items++ argument;
+		;;
+	[end: made]
+
+	# ---------------------------------------------------------------- constants
+
+	[ConstantBits: NumberKind kind; bln start: false; : u64]
+		text is 0;
+		when kind
+			is NumberKind.F64
+				int which: 0;
+				if (dice.Percent: 15)
+					which is NumberTables.FLOATS + (dice.Next: NumberTables.FLOAT_EDGES);
+				;;
+				else
+					which is (dice.Next: NumberTables.FLOATS);
+				;;
+				text is which + 1;
+				u64 bits: (NumberTables.Bits: NumberTables.floats:which);
+				if start return bits;
+				if not (dice.Percent: 30) return bits;
+				text is 0 - text;
+				return bits | 0x8000000000000000;
+			;;
+			is NumberKind.INT
+				int often: 30;
+				if start
+					often is 20;
+				;;
+				if (dice.Percent: often) return ((0 - 1 - (dice.Next: 1000)) as u32) as u64;
+				if (dice.Percent: 50) return (dice.Next: 100) as u64;
+				return (dice.Next: 0x7FFFFFFF) as u64;
+			;;
+			is NumberKind.U32
+				if (dice.Percent: 50) return (dice.Next: 1000) as u64;
+				return (dice.Wide: 0 0x100000000) as u64;
+			;;
+			is NumberKind.U64
+				if (dice.Percent: 60) return NumberTables.wide_edges:(dice.Next: 18);
+				if (dice.Percent: 50) return (dice.AnyWide) as u64;
+				return 0xFFFFFFFF00000000 | (dice.Next: 1000) as u64;
+			;;
+			else
+				if (dice.Percent: 55) return NumberTables.wide_edges:(dice.Next: 18);
+				if (dice.Percent: 50) return (dice.AnyWide) as u64;
+				return (0 - (dice.Wide: 1 0x7FFFFFFFFFFFFFFF)) as u64;
+			;;
+		;;
+	[end: 0]
+
+	# (for an int, a constant an int holds: PHI reads a bigger one as a u32, which would compare as one)
+	[Constant: NumberKind kind; : int]
+		if kind is NumberKind.INT
+			int most: 0x7FFFFFFF;
+			if (dice.Percent: 50)
+				most is 100;
+			;;
+			return (Number: kind (dice.Next: most) as u64);
+		;;
+		int made: (Number: kind (ConstantBits: kind false));
+		nodes:made.text is text;
+	[end: made]
+
+	# ================================================================ writing a program
+
+	Buffer out_;
+
+	[Print: Buffer source;]
+		call out_.Clear;
+		call out_.Add: '# Made by phi fuzz numbers: what it prints is worked out as it\'s written.\n';
+		call out_.Add: 'struct.Rec\n{\n\ti64 big;\n\tu64 huge;\n\tf64 real;\n\tint small;\n}\n\n';
+		call out_.Add: 'phi.Fuzz:Program\n{\n';
+		call out_.Add: '\tRec rec;\n';
+		while each g in globals
+			if variables:g.field or variables:g.counter continue;
+			call Start_: g 1;
+		;;
+		while int a: 0; a < arrays.len; a++;
+			call out_.Add: ('\t' (NumberTables.Name: arrays:a.kind) ' a' a '[' arrays:a.length '];\n');
+		;;
+		call out_.AddByte: '\n';
+		call Write: main 1;
+		# an f64's 64 bits, as a number that's printed whole
+		call out_.Add: '\n\t[Bits: f64 value: 0.0; : u64]\n\t\tf64 kept: value;\n\t\tptr<u64> bits: (addr kept) as ptr<u64>;\n\t[end: bits:0]\n';
+		while int m: 0; m < methods.len; m++;
+			call Method: m;
+		;;
+		call out_.Add: '}\n';
+		call source.AddAll: out_.bytes;
+	[end]
+
+	[Start_: int variable: 0; int depth: 0;]
+		ref NumberVariable v: variables:variable as ref;
+		call out_.AddRepeated: '\t' depth;
+		call out_.Add: ((NumberTables.Name: v.kind) ' ' v.name ': ');
+		call Literal: v.kind v.start v.text true;
+		call out_.Add: ';\n';
+	[end]
+
+	[Method: int number: 0;]
+		ref NumberMethod m: methods:number as ref;
+		call out_.Add: ('\n\t[' m.name ':');
+		while each p in m.parameters
+			call out_.Add: (' ' (NumberTables.Name: variables:p.kind) ' ' variables:p.name ': 0');
+			if variables:p.kind is NumberKind.F64
+				call out_.Add: '.0';
+			;;
+			call out_.AddByte: ';';
+		;;
+		if m.gives is not NumberKind.NOTHING
+			call out_.Add: (' : ' (NumberTables.Name: m.gives));
+		;;
+		call out_.Add: ']\n';
+		while each l in m.locals
+			if not variables:l.counter
+				call Start_: l 2;
+			;;
+		;;
+		call Write: m.body 2;
+		if m.result is 0
+			call out_.Add: '\t[end]\n';
+			return;
+		;;
+		call out_.Add: '\t[end: ';
+		call Show: m.result;
+		call out_.Add: ']\n';
+	[end]
+
+	# A constant as PHI reads it. A negative one is written (0 - n), since -n after a space is a value of its own; a u64
+	# past an i64's most is in hex; an f64 always has its point.
+	[Literal: NumberKind kind; u64 bits: 0; int text: 0; bln bare: false;]
+		i64 whole: (NumberTables.To64: kind bits) as i64;
+		if kind is NumberKind.F64
+			if text > 0
+				call out_.Add: NumberTables.float_texts:(text - 1);
+				return;
+			;;
+			if not bare
+				call out_.AddByte: '(';
+			;;
+			call out_.Add: ('0.0 - ' NumberTables.float_texts:(0 - text - 1));
+			if not bare
+				call out_.AddByte: ')';
+			;;
+			return;
+		;;
+		if kind is NumberKind.U64 and whole < 0
+			call out_.Add: '0x';
+			new Buffer digits;
+			call digits.AddHex: bits;
+			call out_.Add: (Strings.Upper: (digits.Text));
+			return;
+		;;
+		if whole >= 0
+			call out_.AddNumber: whole;
+			return;
+		;;
+		if not bare
+			call out_.AddByte: '(';
+		;;
+		call out_.Add: '0 - ';
+		call out_.AddUnsigned: (0 as u64) - (whole as u64);
+		if not bare
+			call out_.AddByte: ')';
+		;;
+	[end]
+
+	[Show: int node: 0;]
+		ref NumberNode n: nodes:node as ref;
+		when n.what
+			is NumberWhat.CONSTANT
+				call Literal: n.kind n.number n.text false;
+			;;
+			is NumberWhat.READ
+				call out_.Add: variables:(n.which).name;
+			;;
+			is NumberWhat.ELEMENT
+				call out_.Add: ('a' n.which ':(');
+				call Show: n.left;
+				call out_.Add: (' & ' arrays:(n.which).length - 1 ')');
+			;;
+			is NumberWhat.BINARY
+				call out_.AddByte: '(';
+				call Show: n.left;
+				call out_.Add: (' ' (FuzzOps.Text: n.op) ' ');
+				call Show: n.right;
+				call out_.AddByte: ')';
+			;;
+			is NumberWhat.UNARY
+				call out_.Add: ('(' (FuzzOps.Text: n.op));
+				call Show: n.left;
+				call out_.AddByte: ')';
+			;;
+			is NumberWhat.CAST
+				call out_.AddByte: '(';
+				call Show: n.left;
+				call out_.Add: (' as ' (NumberTables.Name: n.kind) ')');
+			;;
+			is NumberWhat.CALL
+				call out_.AddByte: '(';
+				call Named: node;
+				call out_.AddByte: ')';
+			;;
+			else
+				throw 'a statement isn\'t an expression';
+			;;
+		;;
+	[end]
+
+	# an element or a field, which a list of values takes in parentheses
+	[Dotted: int node: 0; : bln]
+		if nodes:node.what is NumberWhat.ELEMENT return true;
+		if nodes:node.what is not NumberWhat.READ return false;
+	[end: variables:(nodes:node.which).field]
+
+	[Argument: int node: 0;]
+		if not (Dotted: node)
+			call Show: node;
+			return;
+		;;
+		call out_.AddByte: '(';
+		call Show: node;
+		call out_.AddByte: ')';
+	[end]
+
+	[Named: int node: 0;]
+		ref NumberNode n: nodes:node as ref;
+		call out_.Add: (methods:(n.which).name ':');
+		while each argument in n.items
+			call out_.AddByte: ' ';
+			call Argument: argument;
+		;;
+	[end]
+
+	[ShowCondition: int node: 0;]
+		ref NumberNode n: nodes:node as ref;
+		call Show: n.left;
+		call out_.Add: (' ' (FuzzOps.Text: n.op) ' ');
+		call Show: n.right;
+		if n.next is not 0
+			call out_.Add: (' ' (FuzzOps.Text: n.joiner) ' ');
+			call ShowCondition: n.next;
+		;;
+	[end]
+
+	[Tabs: int depth: 0; ptr<u8> text: '';]
+		call out_.AddRepeated: '\t' depth;
+		call out_.Add: text;
+	[end]
+
+	[Write: int node: 0; int depth: 0;]
+		ref NumberNode n: nodes:node as ref;
+		when n.what
+			is NumberWhat.BLOCK
+				while each one in n.items
+					call Write: one depth;
+				;;
+			;;
+			is NumberWhat.ASSIGN
+				call Tabs: depth '';
+				call Show: n.left;
+				call out_.Add: ((FuzzOps.Text: n.op) ' ');
+				call Show: n.right;
+				call out_.Add: ';\n';
+			;;
+			is NumberWhat.CHOICE
+				call Tabs: depth 'if ';
+				call ShowCondition: n.left;
+				call out_.AddByte: '\n';
+				call Write: n.right (depth + 1);
+				call Tabs: depth ';;\n';
+				if n.next is not 0
+					call Tabs: depth 'else\n';
+					call Write: n.next (depth + 1);
+					call Tabs: depth ';;\n';
+				;;
+			;;
+			is NumberWhat.LOOP
+				ptr<u8> counter: variables:(n.which).name;
+				call Tabs: depth ('while int ' counter ': 0; ' counter ' < ' n.number '; ' counter '++;\n');
+				call Write: n.right (depth + 1);
+				call Tabs: depth ';;\n';
+			;;
+			is NumberWhat.SAY
+				call Tabs: depth 'log ';
+				while int i: 0; i < n.items.len; i++;
+					int item: n.items:i;
+					if i > 0
+						call out_.Add: ' \' \' ';
+					;;
+					if nodes:item.kind is NumberKind.F64 and n.texts:i is 0
+						call out_.Add: '(Bits: ';
+						call Argument: item;
+						call out_.AddByte: ')';
+					;;
+					elif nodes:item.what is NumberWhat.READ
+						call Show: item;
+					;;
+					else
+						call out_.AddByte: '(';
+						call Show: item;
+						call out_.AddByte: ')';
+					;;
+				;;
+				call out_.Add: ' \'\\n\';\n';
+			;;
+			is NumberWhat.DO
+				call Tabs: depth 'call ';
+				call Named: node;
+				call out_.Add: ';\n';
+			;;
+			else
+				throw 'an expression isn\'t a statement';
+			;;
+		;;
+	[end]
+}

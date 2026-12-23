@@ -1,0 +1,388 @@
+# phi fuzz: builds the programs a fuzzer writes, runs them and compares what they print with what they must
+# (Compiler/Phi.Cli/CodeFuzzer.cs). Each is built as PHI builds it, again as the plainest code, and for some of the
+# fuzzers with the checking heap (samples/own_heap) beside it, which is then its heap. One that comes out wrong is kept.
+#
+# The C# builds them in its own process, one after another. Here phi starts itself for each, a few at a time, so one that
+# stops the compiler is that program's failure. For now they're macOS programs.
+use command.running;
+use command.testing;
+use command.together;
+use fuzz.code;
+use fuzz.dice;
+use fuzz.numbers;
+use fuzz.objects;
+use fuzz.parsers;
+use standard;
+use data.buffer;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+enum.FuzzWhat
+{
+	CODE
+	NUMBERS
+	OBJECTS
+	PARSERS
+}
+
+enum.FuzzWay
+{
+	USUAL
+	PLAIN
+	CHECKED
+}
+
+# a program, and what was wrong with it each way
+struct.FuzzProgram
+{
+	int seed;
+	new str folder;
+	new str name;                   # fuzz_7.phi
+	FuzzCase made;
+	str problems[];                 # one for each way; '' for none
+	FuzzWay ways[];
+	int next;                       # the way it's to be built next
+	int left;                       # how many aren't done
+}
+
+# one of those being built or run
+struct.FuzzWork
+{
+	bln busy;
+	bln running;
+	ref FuzzProgram program;
+	int way;                        # which of its ways
+	Command command;
+	int begun;
+}
+
+phi.FuzzRuns:Library
+{
+	const int LIMIT: 20000;         # how long a program has
+}
+
+struct.Fuzzing
+{
+	FuzzWhat what;
+	int count;
+	int seed;
+	new str keep;                   # the folder for those that come out wrong
+	bln keeps_all;
+	bln one_way;                    # each is built once, and not again as the plainest code
+	bln trace;                      # phi fuzz objects': every variable is printed after every statement
+
+	new str folder;
+	ref FuzzProgram programs[];     # those begun and not yet told of, in order
+	int tried;
+	int begun_;
+	int told;
+	int wrong;
+	int skipped;
+	bln unchecked;                  # some weren't only for the checking heap
+
+	# phi's exit code
+	[Run: : int]
+		if not (Environment.Program: Testing.own)
+			throw 'can\'t tell where this phi is, to start it for each program';
+		;;
+		str temp: '';
+		if not (Environment.Temp: temp)
+			throw 'there\'s no folder for temporary files';
+		;;
+		folder is (Paths.Join: temp ('phi-fuzz-' (OS.CurrentTask) '-' (OS.GetTicks)));
+		call MakeFolder: folder;
+		log 'seed ' seed '\n';
+
+		ref FuzzWork places[];
+		while int i: 0; i < Together.AT_ONCE; i++;
+			ref FuzzWork one: new FuzzWork;
+			places++ one;
+		;;
+		while told < count
+			bln moved: false;
+			while each place in places
+				if not place.busy
+					ref FuzzProgram next: (Next);
+					if next is empty continue;
+					place.program is next;
+					place.way is next.next;
+					next.next++;
+					call Build: place;
+					moved is true;
+					continue;
+				;;
+				if (Move: place)
+					moved is true;
+				;;
+			;;
+			while programs.len > 0
+				if programs:0.left > 0 break;
+				call Tell: programs:0;
+				ref FuzzProgram done: programs:0;
+				while int p: 1; p < programs.len; p++;
+					programs:(p - 1) is programs:p;
+				;;
+				programs.len is programs.len - 1;
+				free done;
+			;;
+			if not moved
+				call OS.Sleep: 1;
+			;;
+		;;
+		while each place in places
+			free place;
+		;;
+		bln gone: (Files.DeleteAll: folder);
+		str two: '';
+		if not one_way and unchecked
+			two is ', each built two ways';
+		;;
+		str out_: '';
+		if skipped > 0
+			out_ is (' (' skipped ' left out: too long to run, or a float past what\'s compared)');
+		;;
+		log told ' programs on macos' two ': ' wrong ' wrong' out_ '\n';
+		if wrong > 0 return 1;
+	[end: 0]
+
+	[MakeFolder: ptr<u8> path: '';]
+		if call Files.MakeFolders: path throws err
+			throw 'can\'t make the folder ' path ': ' err.text;
+		;;
+	[end]
+
+	[Write: ptr<u8> path: ''; Buffer text;]
+		if call Files.Write: path text throws err
+			throw 'can\'t write ' path ': ' err.text;
+		;;
+	[end]
+
+	# a program with a way it hasn't been built yet: the last one begun, or a new one; nothing when there are enough
+	[Next: : ref FuzzProgram]
+		ref FuzzProgram none;
+		if programs.len > 0
+			ref FuzzProgram last: programs:(programs.len - 1);
+			if last.next < last.ways.len return last;
+		;;
+		if begun_ >= count return none;
+		ref FuzzProgram fresh: new FuzzProgram;
+		while true
+			fresh.seed is seed + tried;
+			tried++;
+			call fresh.made.Clear;
+			if (Make: fresh.seed fresh.made) break;
+			skipped++;              # (it ran too long to be worth building)
+		;;
+		begun_++;
+		u32 number: fresh.seed as u32;
+		fresh.name is ('fuzz_' number '.phi');
+		fresh.folder is (Paths.Join: folder ('' number));
+		if not fresh.made.only_checked
+			unchecked is true;
+			fresh.ways++ FuzzWay.USUAL;
+			if not one_way
+				fresh.ways++ FuzzWay.PLAIN;
+			;;
+		;;
+		call MakeFolder: fresh.folder;
+		call Write: (Paths.Join: fresh.folder fresh.name) fresh.made.source;
+		if fresh.made.checked_heap
+			fresh.ways++ FuzzWay.CHECKED;
+			str beside: (Paths.Join: fresh.folder 'checked');
+			call MakeFolder: (Paths.Join: beside 'memory');
+			call Write: (Paths.Join: beside fresh.name) fresh.made.source;
+			call CheckingHeap: (Paths.Join: beside 'memory');
+		;;
+		fresh.left is fresh.ways.len;
+		while int w: 0; w < fresh.ways.len; w++;
+			fresh.problems++ '';
+		;;
+		programs++ fresh;
+	[end: fresh]
+
+	# the program for a seed and what it prints; false if working it out went too long or too far
+	[Make: int number: 0; FuzzCase made; : bln]
+		when what
+			is FuzzWhat.CODE
+				new CodeMaker code;
+				return (code.Make: number made);
+			;;
+			is FuzzWhat.NUMBERS
+				new NumberMaker numbers;
+				return (numbers.Make: number made);
+			;;
+			is FuzzWhat.OBJECTS
+				new ObjectMaker objects;
+				objects.trace is trace;
+				call objects.Make: number made;
+			;;
+			is FuzzWhat.PARSERS
+				new ParserMaker parsers;
+				call parsers.Make: number made;
+			;;
+		;;
+	[end: true]
+
+	# samples/own_heap's memory folder, which phi has inside it: beside a program, it's the program's heap
+	[CheckingHeap: ptr<u8> to: '';]
+		while each f in Standard.files
+			if not (Strings.Starts: f.name 'own_heap/') continue;
+			new Buffer text;
+			call text.AddBytes: f.text f.size;
+			call Write: (Paths.Join: to (f.name + 9)) text;
+		;;
+	[end]
+
+	# where a program is built, one way
+	[Folder: ref FuzzWork place; : str]
+		if place.program.ways:(place.way) is FuzzWay.CHECKED return (Paths.Join: place.program.folder 'checked');
+	[end: place.program.folder]
+
+	[Output: ref FuzzWork place; : str]
+	[end: (Paths.Join: place.program.folder ('built' place.way))]
+
+	[Build: ref FuzzWork place;]
+		place.busy is true;
+		place.running is false;
+		place.begun is (OS.GetTicks);
+		place.command.arguments.len is 0;
+		place.command.settings.len is 0;
+		place.command.together is false;
+		place.command.arguments++ 'build' (Paths.Join: (Folder: place) place.program.name) '--target' 'macos' '-o' (Output: place);
+		if place.program.ways:(place.way) is FuzzWay.PLAIN
+			place.command.settings++ 'PHI_IR=0' 'PHI_OPT_OFF=all';
+		;;
+		call Testing.Ask: place.command;
+		if call place.command.Start throws err
+			str why: ('can\'t start phi: ' err.text);
+			call Done: place why;
+		;;
+	[end]
+
+	# what one of them has written, read; when it has ended, what comes next. false when nothing has happened.
+	[Move: ref FuzzWork place; : bln]
+		bln moved: (place.command.Read: 0);
+		if not (place.command.Wait: 0)
+			if place.running and (OS.GetTicks) - place.begun > FuzzRuns.LIMIT
+				call place.command.Stop;
+				call place.command.Finish;
+				str late: 'it didn\'t end in 20 s';
+				call Done: place late;
+				return true;
+			;;
+			return moved;
+		;;
+		while (place.command.Read: 0)
+		;;
+		call place.command.Finish;
+		str problem: '';
+		if place.running
+			problem is (Compare: place);
+			call Done: place problem;
+			return true;
+		;;
+		if place.command.code is not 0
+			new Pieces lines;
+			str said: (Testing.Mistakes: place.command);
+			call lines.Lines: said;
+			problem is 'it didn\'t build:';
+			while int i: 0; i < lines.parts.len and i < 6; i++;
+				problem++ '\n' lines.parts:i;
+			;;
+			call Done: place problem;
+			return true;
+		;;
+		place.running is true;
+		place.begun is (OS.GetTicks);
+		place.command.program is (Paths.Join: (Output: place) (Paths.Stem: place.program.name));
+		place.command.arguments.len is 0;
+		place.command.settings.len is 0;
+		place.command.together is true;
+		if call place.command.Start throws err
+			problem is ('can\'t start it: ' err.text);
+			call Done: place problem;
+		;;
+	[end: true]
+
+	[Done: ref FuzzWork place; str problem;]
+		place.busy is false;
+		place.program.problems:(place.way) is problem;
+		place.program.left--;
+	[end]
+
+	# what a program printed, against what it must: '' when they're the same
+	[Compare: ref FuzzWork place; : str]
+		new Buffer actual;
+		while int i: 0; i < place.command.output.bytes.len; i++;
+			u8 c: place.command.output.bytes:i;
+			if c is '\r' and i + 1 < place.command.output.bytes.len
+				if place.command.output.bytes:(i + 1) is '\n' continue;
+			;;
+			call actual.AddByte: c;
+		;;
+		if (Printed.Same: actual place.program.made.expected)
+			if place.command.code is 0 return '';
+			return ('it printed what it must, and ended with ' place.command.code);
+		;;
+		new Pieces wanted;
+		call wanted.Split: (place.program.made.expected.Text) '\n';
+		new Pieces got;
+		call got.Split: (actual.Text) '\n';
+		int line: 0;
+		while line < wanted.parts.len and line < got.parts.len
+			if not (Strings.Same: wanted.parts:line got.parts:line) break;
+			line++;
+		;;
+		str expected: '(the end)';
+		if line < wanted.parts.len
+			expected is wanted.parts:line;
+		;;
+		str had: '(the end)';
+		if line < got.parts.len
+			had is got.parts:line;
+		;;
+		str ending: '';
+		if place.command.code is not 0
+			ending is ('; it ended with ' place.command.code);
+		;;
+	[end: ('line ' line + 1 ' of its output: expected \'' expected '\', got \'' had '\'' ending)]
+
+	# a program that's done, all its ways: kept if something was wrong with it, and its folder cleared away
+	[Tell: ref FuzzProgram p;]
+		bln bad: false;
+		while each problem in p.problems
+			if problem.len > 0
+				bad is true;
+			;;
+		;;
+		if bad or keeps_all
+			call MakeFolder: keep;
+			str kept: (Paths.Join: keep p.name);
+			call Write: kept p.made.source;
+			call Write: (Paths.WithExtension: kept '.expected') p.made.expected;
+			if bad
+				wrong++;
+				log 'FAIL seed ' p.seed ' (kept as ' kept ')\n';
+			;;
+			while int i: 0; i < p.problems.len; i++;
+				if p.problems:i.len is 0 continue;
+				str how: '';
+				if p.ways:i is FuzzWay.PLAIN
+					how is ', as plain code (PHI_IR=0 PHI_OPT_OFF=all)';
+				;;
+				elif p.ways:i is FuzzWay.CHECKED
+					how is ', on the checking heap';
+				;;
+				log '     macos' how ': ' (Strings.Replace: p.problems:i '\n' '\n     ') '\n';
+			;;
+		;;
+		told++;
+		if told % 25 is 0
+			log told ' programs, ' wrong ' wrong\n';
+		;;
+		bln gone: (Files.DeleteAll: p.folder);
+	[end]
+}

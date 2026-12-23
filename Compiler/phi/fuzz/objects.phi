@@ -1,0 +1,2581 @@
+# phi fuzz objects: random PHI programs of what PHI allocates and frees itself, each written together with what it must
+# print (Compiler/Phi.Cli/ObjectFuzzer.cs, which says more of what's in them and why).
+#
+# They're made of what owns memory: objects, text that grows, arrays that grow (of numbers, texts, structs in place and
+# objects), structs that hold all of those, a struct that holds itself (a chain, and a tree), structs that take types and
+# structs made of those. What's done to them is what moves ownership: copies (is), handing over (takes), emptying,
+# comparing, appending, shortening, declaring in a method, in a block and in a loop, lending to a method, and getting one
+# back. Where two names in one statement can be the same thing, or one inside the other, they sometimes are. Refs refer to
+# objects among all that.
+#
+# A program is written a statement at a time, and each statement is done here as it's written, on values that are copied
+# whole and owned once. So what a program holds is known at every line. It does its work three times over: the third must
+# leave as many blocks in use as the second, or something was never freed. It's run on the standard heap and on the
+# checking heap (samples/own_heap).
+#
+# Values, types, variables and places are numbers here: where each is in its list. (0 is no value.)
+use fuzz.dice;
+use data.buffer;
+use user.strings;
+
+enum.ObjectKind
+{
+	INT
+	TEXT
+	STRUCT
+	OBJECT
+	LIST
+	REF
+}
+
+# What a variable, a field or an element is: a number, a text that grows, a struct kept in place, an object (which can be
+# empty), a ref, or an array of one of those (one that grows unless fixed says how many it always has; most is the most a
+# `[atmost N]` one holds). There's one of each, so two are the same type when they're the same number.
+struct.ObjectType
+{
+	ObjectKind kind;
+	int struct_;                    # -1: none
+	int element;
+	int fixed;
+	int most;
+}
+
+struct.ObjectStruct
+{
+	new str name;                   # as it's written: Leaf, Line<Leaf>, Map<int Leaf>
+	new str short;                  # in a method's name: Leaf, LineOfLeaf, MapOfIntLeaf
+	str fields[];
+	int types[];
+	bln generic;                    # made from a struct that takes types: not written out
+	bln line;                       # a Line<Item>:
+	int item_field;                 # its item as a field, and as an array's element
+	int item_element;
+	bln map;                        # a Map<Key Value>:
+	int key;                        # a key, and an element of its values
+	int value;
+	bln managed;                    # PHI manages it: it owns text, arrays that grow or objects
+	bln comparable;                 # (a Map's tables depend on what was done to it, not only on what it holds)
+	int stamp;                      # the fields a loop writes its counter into: a number, and a text (-1: none)
+	int stamp_text;
+	int self_;                      # a field that's an object of this struct: a chain (-1: none)
+	int as_struct;                  # its two types
+	int as_object;
+}
+
+# a type a struct that takes types is given: how it's written, and what a field and an array element of it are
+struct.ObjectItem
+{
+	new str name;
+	new str short;
+	int as_field;
+	int as_element;
+}
+
+# Where a value is kept. Each is one place in the program's memory: a statement changes what's in it, and a copy is a new
+# one all the way down.
+struct.ObjectValue
+{
+	ObjectKind kind;
+	int number;
+	new str text;
+	int struct_;
+	int items[];                    # a struct's fields, or an array's elements
+	int keys[];                     # a Map's, in the order its arrays have them
+	int values[];
+	int held;                       # an object's struct, or the one a ref was set to (whether it's still there: IsAlive)
+}
+
+struct.ObjectVariable
+{
+	new str name;
+	int type_;
+	int storage;
+	bln global;
+	bln parameter;
+	int frozen;                     # a class variable a method was lent part of: the method doesn't name it
+	bln keeper;                     # a ref an object was made for: it's never set to anything else, so the object can be freed through it when its block ends
+}
+
+enum.ObjectStep
+{
+	ROOT
+	FIELD
+	ELEMENT
+	KEY
+	VALUE
+}
+
+# Something a statement can name: a variable, or a field or an element reached from one.
+struct.ObjectSpot
+{
+	int type_;
+	int storage;
+	int held;                       # the struct an object had, when what's in it was named
+	int root;
+	int upper;                      # the place it's in; -1 for a variable
+	ObjectStep step;
+	int number;                     # which field or element of that
+	int depth;
+	bln read_only;                  # a Map's key: read, never changed
+	bln direct;                     # reached through objects' fields only
+}
+
+struct.ObjectBlock
+{
+	int variables[];
+}
+
+struct.ObjectFrame
+{
+	Buffer body;
+	int indent;
+	new ObjectBlock blocks[];
+	int locals;
+	int ended[];                    # the variables of its blocks that have ended: their objects are the method's until it ends
+	bln plain;                      # a method of objects and numbers only, which PHI_IR=1's intermediate form takes
+}
+
+enum.ObjectWant
+{
+	HOLDS                           # a struct that's there to be read, of a
+	STRUCTS                         # one of any
+	NUMBER
+	NUMBER_TO_SET
+	TEXT
+	SHORT_TEXT
+	TEXT_TO_SET
+	LIST
+	LIST_LIKE                       # an array of the type of the place a, not itself
+	LIST_IN_PLACE
+	LIST_OF_OBJECTS
+	LIST_WITH_SOME
+	STRUCT_TO_SET
+	COPY_FOR                        # what the place a can be a copy of
+	OBJECT_TO_EMPTY
+	OBJECT_TO_SET
+	OBJECT_FOR                      # what the place a can take
+	COMPARABLE
+	FITS                            # what the place a can be compared with
+	FITS_AND_SAME
+	REFERRED                        # what a ref to a (-1: any) can be made to
+	REFERRED_THERE
+	GROWS                           # what a loop can add made objects to
+	CHAIN
+	RESULT_OF                       # where a method's result, an a, can go
+	ITEM_FOR                        # an a that's no part of the place b
+	LINE
+	MAP
+	KEY_FOR                         # a text for a key, no part of the place a
+	ARGUMENT                        # what another argument isn't, nor is in, nor has in it
+}
+
+phi.ObjectTables:Library
+{
+	str words: 'ab' 'phi' 'golden' 'spiral' 'q r' 'no' '0.618' 'ratio' 'five places' '' 'a text long enough to need a block of its own on the heap';
+
+	const int MOST_PLACES: 500;
+	const int MOST_ITEMS: 60;
+	const int LOCALS: 14;
+}
+
+struct.ObjectMaker
+{
+	Dice dice;
+	bln trace;                      # every variable is printed after every statement
+	ObjectType types[];
+	new ObjectStruct structs[];
+	new ObjectValue values[];
+	new ObjectVariable variables[];
+	int globals[];
+	new ObjectFrame frames[];
+	int by_hand[];                  # the objects made for a ref that haven't been freed: nothing owns one, and it's there until `free`
+	Buffer methods;
+	Buffer output;
+	int names;
+	int loops;
+	int made_methods;
+	int budget;
+	int long_chain;
+	int tag;
+
+	ObjectSpot places[];           # found so far in this statement and those around it
+	int listed[];                   # those that can be named now, when fresh
+	bln fresh;
+	int arguments[];                # a call's, for ARGUMENT
+
+	[Make: int seed: 0; FuzzCase made;]
+		call dice.Start: seed;
+		call Types;
+		call Program: made;
+	[end]
+
+	# ================================================================ the types
+
+	[Type: ObjectKind kind; int struct_: -1; int element: -1; int fixed: 0; int most: 0; : int]
+		while int i: 0; i < types.len; i++;
+			if types:i.kind is kind and types:i.struct_ is struct_ and types:i.element is element and types:i.fixed is fixed and types:i.most is most return i;
+		;;
+		ObjectType one;
+		one.kind is kind;
+		one.struct_ is struct_;
+		one.element is element;
+		one.fixed is fixed;
+		one.most is most;
+		types++ one;
+	[end: types.len - 1]
+
+	[ListOf: int element: 0; int fixed: 0; int most: 0; : int]
+	[end: (Type: ObjectKind.LIST (-1) element fixed most)]
+
+	[AddStruct: ptr<u8> name: ''; ptr<u8> short: ''; : int]
+		int number: structs.len;
+		structs++;
+		ref ObjectStruct d: structs:number as ref;
+		d.name is name;
+		d.short is short;
+		d.stamp is -1;
+		d.stamp_text is -1;
+		d.self_ is -1;
+		int as_struct: (Type: ObjectKind.STRUCT number);
+		int as_object: (Type: ObjectKind.OBJECT number);
+		d.as_struct is as_struct;
+		d.as_object is as_object;
+	[end: number]
+
+	[AddField: int struct_: 0; ptr<u8> name: ''; int type_: 0;]
+		ref ObjectStruct d: structs:struct_ as ref;
+		d.fields++ name;
+		d.types++ type_;
+		ObjectKind kind: types:type_.kind;
+		if kind is ObjectKind.TEXT or kind is ObjectKind.OBJECT or kind is ObjectKind.LIST
+			d.managed is true;
+		;;
+		elif kind is ObjectKind.STRUCT
+			if structs:(types:type_.struct_).managed
+				d.managed is true;
+			;;
+		;;
+	[end]
+
+	# a struct as what a Line or a Map is given
+	[AsItem: int struct_: 0; ObjectItem item;]
+		ref ObjectStruct d: structs:struct_ as ref;
+		item.name is d.name;
+		item.short is d.short;
+		item.as_field is d.as_struct;
+		item.as_element is d.as_struct;
+		if d.managed
+			item.as_element is d.as_object;
+		;;
+	[end]
+
+	[Line: ObjectItem item; : int]
+		int number: (AddStruct: ('Line<' item.name '>') ('LineOf' item.short));
+		structs:number.generic is true;
+		structs:number.managed is true;
+		structs:number.line is true;
+		structs:number.item_field is item.as_field;
+		structs:number.item_element is item.as_element;
+		call AddField: number 'items' (ListOf: item.as_element);
+		call AddField: number 'kept' item.as_field;
+		call AddField: number 'first' (Type: ObjectKind.INT);
+	[end: number]
+
+	[LineOf: int struct_: 0; : int]
+		new ObjectItem item;
+		call AsItem: struct_ item;
+	[end: (Line: item)]
+
+	[Map: ObjectItem key; ObjectItem value; : int]
+		int number: (AddStruct: ('Map<' key.name ' ' value.name '>') ('MapOf' key.short value.short));
+		structs:number.generic is true;
+		structs:number.managed is true;
+		structs:number.map is true;
+		structs:number.key is key.as_field;
+		structs:number.value is value.as_element;
+	[end: number]
+
+	[MapOf: ObjectItem key; int struct_: 0; : int]
+		new ObjectItem value;
+		call AsItem: struct_ value;
+	[end: (Map: key value)]
+
+	[Types]
+		values++;                   # (0: none)
+		if (dice.Next: 12) is 0
+			long_chain is 250;
+		;;
+		int number: (Type: ObjectKind.INT);
+		int text: (Type: ObjectKind.TEXT);
+
+		tag is (AddStruct: 'Tag' 'Tag');
+		call AddField: tag 'a' number;
+		call AddField: tag 'b' number;
+		structs:tag.stamp is 0;
+
+		int leaf: (AddStruct: 'Leaf' 'Leaf');
+		call AddField: leaf 'id' number;
+		call AddField: leaf 'name' text;
+		call AddField: leaf 'parts' (ListOf: number);
+		structs:leaf.stamp is 0;
+		structs:leaf.stamp_text is 1;
+
+		int tree: (AddStruct: 'Tree' 'Tree');
+		call AddField: tree 'value' number;
+		call AddField: tree 'label' text;
+		call AddField: tree 'left' structs:tree.as_object;
+		call AddField: tree 'kids' (ListOf: structs:tree.as_object);
+		structs:tree.stamp is 0;
+		structs:tree.stamp_text is 1;
+		structs:tree.self_ is 2;
+
+		int twig: (AddStruct: 'Twig' 'Twig');
+		call AddField: twig 'id' number;
+		call AddField: twig 'note' text;
+		call AddField: twig 'tag' structs:tag.as_struct;
+		call AddField: twig 'inner' structs:leaf.as_struct;
+		call AddField: twig 'one' structs:leaf.as_object;
+		call AddField: twig 'many' (ListOf: structs:leaf.as_object);
+		call AddField: twig 'pair' (ListOf: structs:leaf.as_object 2);
+		call AddField: twig 'names' (ListOf: text);
+		call AddField: twig 'tags' (ListOf: structs:tag.as_struct);
+		call AddField: twig 'mark' structs:tag.as_object;
+		structs:twig.stamp is 0;
+		structs:twig.stamp_text is 1;
+
+		new ObjectItem numbers;
+		numbers.name is 'int';
+		numbers.short is 'Int';
+		numbers.as_field is number;
+		numbers.as_element is number;
+		new ObjectItem texts;
+		texts.name is 'str';
+		texts.short is 'Str';
+		texts.as_field is text;
+		texts.as_element is text;
+		call Line: numbers;
+		int line_tag: (LineOf: tag);
+		int line_leaf: (LineOf: leaf);
+		int line_tree: (LineOf: tree);
+		call LineOf: line_leaf;
+		int map_leaf: (MapOf: numbers leaf);
+		int map_twig: (MapOf: texts twig);
+		call MapOf: numbers tree;
+		call Map: texts numbers;
+		call MapOf: numbers tag;
+		call MapOf: numbers line_leaf;
+
+		int shelf: (AddStruct: 'Shelf' 'Shelf');
+		call AddField: shelf 'id' number;
+		call AddField: shelf 'line' structs:line_leaf.as_object;
+		call AddField: shelf 'index' structs:map_leaf.as_struct;
+		call AddField: shelf 'named' structs:map_twig.as_object;
+		call AddField: shelf 'tags' structs:line_tag.as_struct;
+		call AddField: shelf 'rows' (ListOf: structs:line_tree.as_object);
+		structs:shelf.stamp is 0;
+
+		while int d: 0; d < structs.len; d++;
+			structs:d.comparable is not (HoldsMap: d 0);
+		;;
+	[end]
+
+	# (a struct holds itself through other structs a few deep at most: past that it has been seen)
+	[HoldsMap: int struct_: 0; int depth: 0; : bln]
+		if structs:struct_.map return true;
+		if depth > 8 return false;
+		while each t in structs:struct_.types
+			int inner: types:t.struct_;
+			if inner < 0 and types:t.element >= 0
+				inner is types:(types:t.element).struct_;
+			;;
+			if inner >= 0 and inner is not struct_
+				if (HoldsMap: inner (depth + 1)) return true;
+			;;
+		;;
+	[end: false]
+
+	# ================================================================ values
+
+	[NewValue: ObjectKind kind; : int]
+		values++;
+		values:(values.len - 1).kind is kind;
+	[end: values.len - 1]
+
+	[Whole: int number: 0; : int]
+		int made: (NewValue: ObjectKind.INT);
+		values:made.number is number;
+	[end: made]
+
+	[Written: ptr<u8> text: ''; : int]
+		int made: (NewValue: ObjectKind.TEXT);
+		values:made.text is text;
+	[end: made]
+
+	[Object: int held: 0; : int]
+		int made: (NewValue: ObjectKind.OBJECT);
+		values:made.held is held;
+	[end: made]
+
+	# what a variable of a type starts as; an object that's a field (or a fixed array's, in a struct) starts empty
+	[Zero: int type_: 0; bln variable: false; : int]
+		ObjectKind kind: types:type_.kind;
+		if kind is ObjectKind.STRUCT return (ZeroStruct: types:type_.struct_);
+		if kind is ObjectKind.OBJECT and variable return (Object: (ZeroStruct: types:type_.struct_));
+		int made: (NewValue: kind);
+		if kind is ObjectKind.LIST
+			while int i: 0; i < types:type_.fixed; i++;
+				int item: (Zero: types:type_.element variable);
+				values:made.items++ item;
+			;;
+		;;
+	[end: made]
+
+	[ZeroStruct: int struct_: 0; : int]
+		int made: (NewValue: ObjectKind.STRUCT);
+		values:made.struct_ is struct_;
+		while int i: 0; i < structs:struct_.types.len; i++;
+			int field: (Zero: structs:struct_.types:i false);
+			values:made.items++ field;
+		;;
+	[end: made]
+
+	[Copy: int value: 0; : int]
+		if value is 0 return 0;
+		int made: (NewValue: values:value.kind);
+		ref ObjectValue from: values:value as ref;
+		ref ObjectValue to: values:made as ref;
+		to.number is from.number;
+		to.text is from.text;
+		to.struct_ is from.struct_;
+		if from.kind is ObjectKind.OBJECT
+			int held: (Copy: from.held);
+			to.held is held;
+		;;
+		else
+			to.held is from.held;       # (a ref's: the very one)
+		;;
+		while int i: 0; i < from.items.len; i++;
+			int item: (Copy: from.items:i);
+			to.items++ item;
+		;;
+		while int e: 0; e < from.keys.len; e++;
+			int key: (Copy: from.keys:e);
+			to.keys++ key;
+			int kept: (Copy: from.values:e);
+			to.values++ kept;
+		;;
+	[end: made]
+
+	[SameValue: int a: 0; int b: 0; : bln]
+		ref ObjectValue one: values:a as ref;
+		ref ObjectValue other: values:b as ref;
+		when one.kind
+			is ObjectKind.INT
+				return other.kind is ObjectKind.INT and one.number is other.number;
+			;;
+			is ObjectKind.TEXT
+				if other.kind is not ObjectKind.TEXT return false;
+				return (Strings.Same: one.text other.text);
+			;;
+			is ObjectKind.REF
+				return other.kind is ObjectKind.REF and one.held is other.held;
+			;;
+			is ObjectKind.OBJECT
+				if other.kind is ObjectKind.STRUCT
+					if one.held is 0 return false;
+					return (SameValue: one.held b);
+				;;
+				if other.kind is not ObjectKind.OBJECT return false;
+				if one.held is 0 or other.held is 0 return one.held is other.held;
+				return (SameValue: one.held other.held);
+			;;
+			is ObjectKind.STRUCT
+				if other.kind is ObjectKind.OBJECT
+					if other.held is 0 return false;
+					return (SameValue: a other.held);
+				;;
+				if other.kind is not ObjectKind.STRUCT or other.struct_ is not one.struct_ return false;
+			;;
+			is ObjectKind.LIST
+				if other.kind is not ObjectKind.LIST return false;
+				if other.items.len is not one.items.len return false;
+			;;
+		;;
+		while int i: 0; i < one.items.len; i++;
+			if not (SameValue: one.items:i other.items:i) return false;
+		;;
+	[end: true]
+
+	# a struct's value as what an array of a type holds: an object of its own, or the struct in place
+	[AsElement: int element: 0; int value: 0; : int]
+		if types:element.kind is ObjectKind.OBJECT return (Object: value);
+	[end: value]
+
+	# one struct's fields and entries, from another that's not used again
+	[Fill: int to: 0; int from: 0;]
+		values:to.items is values:from.items;
+		values:to.keys is values:from.keys;
+		values:to.values is values:from.values;
+	[end]
+
+	# Puts a copy where something already is, as `is` does: an object that's there keeps its memory.
+	[Assign: int to: 0; int copy: 0;]
+		ref ObjectValue there: values:to as ref;
+		ref ObjectValue given: values:copy as ref;
+		int struct_: copy;
+		if given.kind is ObjectKind.OBJECT
+			struct_ is given.held;
+		;;
+		when there.kind
+			is ObjectKind.INT
+				there.number is given.number;
+			;;
+			is ObjectKind.TEXT
+				there.text is given.text;
+			;;
+			is ObjectKind.LIST
+				# an array copied into: each element that's there stays the object it was, with the other's values (a ref to
+				# it refers to it still); what it owns is made again, as in any copy; elements past the other's end go, and
+				# ones past this one's are new
+				int now[];
+				while int i: 0; i < given.items.len; i++;
+					int item: given.items:i;
+					if i < there.items.len
+						int old: there.items:i;
+						if values:old.kind is ObjectKind.OBJECT and values:item.kind is ObjectKind.OBJECT
+							if values:old.held is not 0 and values:item.held is not 0
+								call Fill: values:old.held values:item.held;
+								item is old;
+							;;
+						;;
+					;;
+					now++ item;
+				;;
+				there.items is now;
+			;;
+			is ObjectKind.STRUCT
+				call Fill: to struct_;
+			;;
+			is ObjectKind.OBJECT
+				if struct_ is 0 or there.held is 0
+					there.held is struct_;
+				;;
+				else
+					call Fill: there.held struct_;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# ================================================================ small things
+
+	[Now: : ref ObjectFrame]
+		ref ObjectFrame last: frames:(frames.len - 1) as ref;
+	[end: last]
+
+	[Emit: ptr<u8> line: '';]
+		ref ObjectFrame now: (Now);
+		call now.body.AddRepeated: '\t' now.indent;
+		call now.body.Add: line;
+		call now.body.AddByte: '\n';
+	[end]
+
+	[Touch]
+		fresh is false;
+	[end]
+
+	[SomeText: bln empty_too: true; : str]
+		str word: ObjectTables.words:(dice.Next: ObjectTables.words.len);
+		if word.len is 0 and not empty_too return 'phi';
+	[end: word]
+
+	[SomeInt: : int]
+		if (dice.Next: 6) is 0 return (dice.Between: 1000 99999);
+	[end: (dice.Between: 0 60)]
+
+	[SomeStruct: : int]
+		int d: (dice.Next: structs.len);
+		if not structs:d.managed
+			if (dice.Percent: 60) return (dice.Next: structs.len);
+		;;
+	[end: d]
+
+	# ================================================================ printing what's held
+
+	[PrintValue: int type_: 0; int value: 0;]
+		ref ObjectValue v: values:value as ref;
+		when types:type_.kind
+			is ObjectKind.INT
+				call output.AddByte: ' ';
+				call output.AddNumber: v.number;
+			;;
+			is ObjectKind.TEXT
+				call output.Add: ' "';
+				call output.Add: v.text;
+				call output.AddByte: '"';
+			;;
+			is ObjectKind.STRUCT
+				call PrintStruct: value;
+			;;
+			is ObjectKind.OBJECT ObjectKind.REF
+				# (what a ref refers to, if that's still there: an object freed since is as none)
+				bln there: v.held is not 0;
+				if there and v.kind is ObjectKind.REF
+					there is (IsAlive: v.held);
+				;;
+				if there
+					call PrintStruct: v.held;
+				;;
+				else
+					call output.Add: ' -';
+				;;
+			;;
+			is ObjectKind.LIST
+				call output.Add: ' [';
+				while int i: 0; i < v.items.len; i++;
+					call PrintValue: types:type_.element v.items:i;
+				;;
+				call output.Add: ' ]';
+			;;
+		;;
+	[end]
+
+	[PrintStruct: int value: 0;]
+		ref ObjectValue s: values:value as ref;
+		ref ObjectStruct d: structs:(s.struct_) as ref;
+		call output.AddByte: ' ';
+		call output.Add: d.short;
+		call output.AddByte: '(';
+		if d.map
+			while int e: 0; e < s.keys.len; e++;
+				call PrintValue: d.key s.keys:e;
+				call output.Add: ' =>';
+				call PrintValue: d.value s.values:e;
+			;;
+		;;
+		else
+			while int i: 0; i < d.types.len; i++;
+				call PrintValue: d.types:i s.items:i;
+			;;
+		;;
+		call output.AddByte: ')';
+	[end]
+
+	[OutLine: Buffer to; int indent: 0; ptr<u8> text: '';]
+		call to.AddRepeated: '\t' indent;
+		call to.Add: text;
+		call to.AddByte: '\n';
+	[end]
+
+	# the statements that print what an expression holds, as PrintValue does
+	[ShowPlace: Buffer to; int indent: 0; str expression; int type_: 0;]
+		when types:type_.kind
+			is ObjectKind.INT
+				call OutLine: to indent ('log \' \' ' expression ';');
+			;;
+			is ObjectKind.TEXT
+				call OutLine: to indent ('log \' "\' ' expression ' \'"\';');
+			;;
+			is ObjectKind.STRUCT
+				call OutLine: to indent ('call Show' structs:(types:type_.struct_).short ': ' expression ';');
+			;;
+			is ObjectKind.OBJECT ObjectKind.REF
+				call OutLine: to indent ('if ' expression ' is empty');
+				call OutLine: to indent '\tlog \' -\';';
+				call OutLine: to indent ';;';
+				call OutLine: to indent 'else';
+				call OutLine: to indent ('\tcall Show' structs:(types:type_.struct_).short ': ' expression ';');
+				call OutLine: to indent ';;';
+			;;
+			is ObjectKind.LIST
+				str i: ('k' loops);
+				loops++;
+				call OutLine: to indent 'log \' [\';';
+				call OutLine: to indent ('while int ' i ': 0; ' i ' < ' expression '.len; ' i '++;');
+				str inner: (expression ':' i);
+				call ShowPlace: to (indent + 1) inner types:type_.element;
+				call OutLine: to indent ';;';
+				call OutLine: to indent 'log \' ]\';';
+			;;
+		;;
+	[end]
+
+	[ShowMethod: int struct_: 0; Buffer to;]
+		ref ObjectStruct d: structs:struct_ as ref;
+		call to.Add: ('\t[Show' d.short ': ' d.name ' v;]\n');
+		call to.Add: ('\t\tlog \' ' d.short '(\';\n');
+		if d.map
+			str i: ('k' loops);
+			loops++;
+			call to.Add: ('\t\twhile int ' i ': 0; ' i ' < v.keys.len; ' i '++;\n');
+			str key: ('v.keys:' i);
+			call ShowPlace: to 3 key d.key;
+			call to.Add: '\t\t\tlog \' =>\';\n';
+			str value: ('v.values:' i);
+			call ShowPlace: to 3 value d.value;
+			call to.Add: '\t\t;;\n';
+		;;
+		else
+			while int f: 0; f < d.fields.len; f++;
+				str field: ('v.' d.fields:f);
+				call ShowPlace: to 2 field d.types:f;
+			;;
+		;;
+		call to.Add: '\t\tlog \')\';\n\t[end]\n\n';
+	[end]
+
+	# a line of output: a name, and all that it holds
+	[Dump: str expression; int type_: 0; int value: 0;]
+		call Emit: ('log \'' expression ':\';');
+		ref ObjectFrame now: (Now);
+		call ShowPlace: now.body now.indent expression type_;
+		call Emit: 'log \'\\n\';';
+		call output.Add: expression;
+		call output.AddByte: ':';
+		call PrintValue: type_ value;
+		call output.AddByte: '\n';
+	[end]
+
+	[DumpVariable: int variable: 0;]
+		str name: variables:variable.name;
+		call Dump: name variables:variable.type_ variables:variable.storage;
+	[end]
+
+	# ================================================================ what can be named
+
+	int first_place;                # where those being found now start
+
+	[All]
+		if fresh return;
+		fresh is true;
+		listed.len is 0;
+		first_place is places.len;
+		ref ObjectFrame now: (Now);
+		while int b: 0; b < now.blocks.len; b++;
+			while int v: 0; v < now.blocks:b.variables.len; v++;
+				call WalkFrom: now.blocks:b.variables:v;
+			;;
+		;;
+		if not now.plain
+			while each g in globals
+				if variables:g.frozen is 0
+					call WalkFrom: g;
+				;;
+			;;
+		;;
+		while int i: first_place; i < places.len; i++;
+			if not now.plain or (IsPlain: i)
+				listed++ i;
+			;;
+		;;
+	[end]
+
+	# What a plain method names: a number or an object, reached from its own variables and parameters through objects' fields
+	# only (no element, no struct kept in place on the way, no map's key or value).
+	[IsPlain: int place: 0; : bln]
+		ObjectKind kind: types:(places:place.type_).kind;
+	[end: places:place.direct and (kind is ObjectKind.INT or kind is ObjectKind.OBJECT)]
+
+	[WalkFrom: int variable: 0;]
+		ObjectSpot p;
+		p.type_ is variables:variable.type_;
+		p.storage is variables:variable.storage;
+		p.held is 0;
+		p.root is variable;
+		p.upper is -1;
+		p.step is ObjectStep.ROOT;
+		p.number is 0;
+		p.depth is 0;
+		p.read_only is false;
+		p.direct is true;
+		call Walk: p;
+	[end]
+
+	[Walk: ObjectSpot given;]
+		if places.len - first_place >= ObjectTables.MOST_PLACES return;
+		int here: places.len;
+		places++ given;
+		int depth: given.depth;
+		if depth >= 6 return;
+		int storage: given.storage;
+		ObjectKind kind: types:(given.type_).kind;
+		if kind is ObjectKind.STRUCT
+			call WalkFields: here storage;
+		;;
+		elif kind is ObjectKind.OBJECT
+			int held: values:storage.held;
+			if held is not 0
+				places:here.held is held;
+				call WalkFields: here held;
+			;;
+		;;
+		elif kind is ObjectKind.LIST
+			int element: types:(given.type_).element;
+			int some[];
+			int count: values:storage.items.len;
+			int between: (Sample: count);
+			while int i: 0; i < 4 and i < count; i++;
+				int which: (Sampled: i count between);
+				call WalkInto: here ObjectStep.ELEMENT which element values:storage.items:which false;
+			;;
+		;;
+	[end]
+
+	# Which of an array's elements are worth naming: all of a short one, and both ends and one between of a long one.
+	[Sample: int count: 0; : int]
+		if count <= 4 return 0;
+	[end: (dice.Between: 2 (count - 1))]
+
+	[Sampled: int i: 0; int count: 0; int between: 0; : int]
+		if count <= 4 or i < 2 return i;
+		if i is 2 return between;
+	[end: count - 1]
+
+	[WalkFields: int upper: 0; int value: 0;]
+		ref ObjectStruct d: structs:(values:value.struct_) as ref;
+		if d.map
+			int count: values:value.keys.len;
+			int between: (Sample: count);
+			while int e: 0; e < 4 and e < count; e++;
+				int which: (Sampled: e count between);
+				call WalkInto: upper ObjectStep.KEY which d.key values:value.keys:which true;
+				call WalkInto: upper ObjectStep.VALUE which d.value values:value.values:which false;
+			;;
+			return;
+		;;
+		while int i: 0; i < d.types.len; i++;
+			call WalkInto: upper ObjectStep.FIELD i d.types:i values:value.items:i false;
+		;;
+	[end]
+
+	[WalkInto: int upper: 0; ObjectStep step; int number: 0; int type_: 0; int storage: 0; bln read_only: false;]
+		ObjectSpot p;
+		p.type_ is type_;
+		p.storage is storage;
+		p.held is 0;
+		p.root is places:upper.root;
+		p.upper is upper;
+		p.step is step;
+		p.number is number;
+		p.depth is places:upper.depth + 1;
+		p.read_only is read_only;
+		p.direct is places:upper.direct and step is ObjectStep.FIELD and values:storage.kind is not ObjectKind.STRUCT;
+		call Walk: p;
+	[end]
+
+	# a place as a program names it
+	[Named: int place: 0; : str]
+		int upper: places:place.upper;
+		int number: places:place.number;
+		if upper < 0 return variables:(places:place.root).name;
+		str before: (Named: upper);
+		when places:place.step
+			is ObjectStep.FIELD
+				int within: places:upper.storage;
+				if places:upper.held is not 0
+					within is places:upper.held;
+				;;
+				return (before '.' structs:(values:within.struct_).fields:number);
+			;;
+			is ObjectStep.KEY
+				return (before '.keys:' number);
+			;;
+			is ObjectStep.VALUE
+				return (before '.values:' number);
+			;;
+			else
+				return (before ':' number);
+			;;
+		;;
+	[end: before]
+
+	[KindOf: int place: 0; : ObjectKind]
+	[end: types:(places:place.type_).kind]
+
+	[StructOf: int place: 0; : int]
+	[end: types:(places:place.type_).struct_]
+
+	[IsStructLike: int place: 0; : bln]
+		ObjectKind kind: (KindOf: place);
+	[end: kind is ObjectKind.STRUCT or kind is ObjectKind.OBJECT]
+
+	[IsEmpty: int place: 0; : bln]
+		int storage: places:place.storage;
+	[end: values:storage.kind is ObjectKind.OBJECT and values:storage.held is 0]
+
+	# the struct at a place: one in place, or an object's
+	[StructAt: int place: 0; : int]
+		int storage: places:place.storage;
+		if values:storage.kind is ObjectKind.STRUCT return storage;
+	[end: values:storage.held]
+
+	# whether a value is on the way from a place's variable to the place, or is what's there
+	[Passes: int place: 0; int value: 0; : bln]
+		if places:place.storage is value return true;
+		int upper: places:place.upper;
+		while upper >= 0
+			if places:upper.storage is value or places:upper.held is value return true;
+			upper is places:upper.upper;
+		;;
+	[end: false]
+
+	[Inside: int place: 0; int other: 0; : bln]
+		if places:place.storage is places:other.storage return false;
+	[end: (Passes: place places:other.storage)]
+
+	[Overlaps: int place: 0; int other: 0; : bln]
+	[end: (Passes: place places:other.storage) or (Passes: other places:place.storage)]
+
+	[Items: int place: 0; : int]
+	[end: values:(places:place.storage).items.len]
+
+	[ElementKind: int place: 0; : ObjectKind]
+	[end: types:(types:(places:place.type_).element).kind]
+
+	[IsStamped: int struct_: 0; : bln]
+		if struct_ < 0 return false;
+	[end: structs:struct_.stamp >= 0]
+
+	[Wanted: ObjectWant want; int x: 0; int a: 0; int b: 0; : bln]
+		ObjectKind kind: (KindOf: x);
+		bln sets: not places:x.read_only;
+		int struct_: (StructOf: x);
+		when want
+			is ObjectWant.HOLDS
+				return (IsStructLike: x) and struct_ is a and not (IsEmpty: x);
+			;;
+			is ObjectWant.STRUCTS
+				return (IsStructLike: x) and not (IsEmpty: x);
+			;;
+			is ObjectWant.NUMBER
+				return kind is ObjectKind.INT;
+			;;
+			is ObjectWant.NUMBER_TO_SET
+				return kind is ObjectKind.INT and sets;
+			;;
+			is ObjectWant.TEXT
+				return kind is ObjectKind.TEXT;
+			;;
+			is ObjectWant.SHORT_TEXT
+				if kind is not ObjectKind.TEXT return false;
+				return values:(places:x.storage).text.len < 300;
+			;;
+			is ObjectWant.TEXT_TO_SET
+				return kind is ObjectKind.TEXT and sets;
+			;;
+			is ObjectWant.LIST
+				return kind is ObjectKind.LIST;
+			;;
+			is ObjectWant.LIST_LIKE
+				return kind is ObjectKind.LIST and places:x.type_ is places:a.type_ and places:x.storage is not places:a.storage;
+			;;
+			is ObjectWant.LIST_IN_PLACE
+				if kind is not ObjectKind.LIST or not sets return false;
+				return (ElementKind: x) is not ObjectKind.OBJECT;
+			;;
+			is ObjectWant.LIST_OF_OBJECTS
+				if kind is not ObjectKind.LIST or not sets return false;
+				return (ElementKind: x) is ObjectKind.OBJECT;
+			;;
+			is ObjectWant.LIST_WITH_SOME
+				if kind is not ObjectKind.LIST or not sets return false;
+				return (Items: x) > 0;
+			;;
+			is ObjectWant.STRUCT_TO_SET
+				return (IsStructLike: x) and sets;
+			;;
+			is ObjectWant.COPY_FOR
+				if not (IsStructLike: x) or struct_ is not (StructOf: a) or places:x.storage is places:a.storage return false;
+				return (KindOf: a) is ObjectKind.OBJECT or not (IsEmpty: x);
+			;;
+			is ObjectWant.OBJECT_TO_EMPTY
+				return kind is ObjectKind.OBJECT and sets and not (IsEmpty: x);
+			;;
+			is ObjectWant.OBJECT_TO_SET
+				return kind is ObjectKind.OBJECT and sets;
+			;;
+			is ObjectWant.OBJECT_FOR
+				if kind is not ObjectKind.OBJECT or struct_ is not (StructOf: a) or not sets return false;
+				return places:x.storage is not places:a.storage and not (Inside: a x);
+			;;
+			is ObjectWant.COMPARABLE
+				if (IsStructLike: x) return structs:struct_.comparable;
+				if kind is not ObjectKind.LIST return false;
+				int of_: types:(types:(places:x.type_).element).struct_;
+				if of_ < 0 return true;
+				return structs:of_.comparable;
+			;;
+			is ObjectWant.FITS
+				return (Fits: x a);
+			;;
+			is ObjectWant.FITS_AND_SAME
+				if not (Fits: x a) return false;
+				return (SameValue: places:x.storage places:a.storage);
+			;;
+			is ObjectWant.REFERRED ObjectWant.REFERRED_THERE
+				# an object a ref can be made to: a whole one, named here, that isn't a struct this method was lent
+				if kind is not ObjectKind.OBJECT return false;
+				if places:x.depth is 0 and variables:(places:x.root).parameter return false;
+				if a >= 0 and struct_ is not a return false;
+				return want is ObjectWant.REFERRED or not (IsEmpty: x);
+			;;
+			is ObjectWant.GROWS
+				if not sets or (IsEmpty: x) return false;
+				if kind is ObjectKind.LIST
+					if types:(places:x.type_).fixed is not 0 return false;
+					return (IsStamped: types:(types:(places:x.type_).element).struct_);
+				;;
+				if not (IsStructLike: x) return false;
+				if structs:struct_.line return (IsStamped: types:(structs:struct_.item_field).struct_);
+				if not structs:struct_.map return false;
+				if types:(structs:struct_.key).kind is not ObjectKind.INT return false;
+				return (IsStamped: types:(structs:struct_.value).struct_);
+			;;
+			is ObjectWant.CHAIN
+				if kind is not ObjectKind.OBJECT or not sets return false;
+				return structs:struct_.self_ >= 0;
+			;;
+			is ObjectWant.RESULT_OF
+				if not sets or struct_ is not a return false;
+				return kind is ObjectKind.OBJECT or (kind is ObjectKind.STRUCT and not structs:a.managed);
+			;;
+			is ObjectWant.ITEM_FOR
+				if not (IsStructLike: x) or struct_ is not a or (IsEmpty: x) return false;
+				return not (Overlaps: x b);
+			;;
+			is ObjectWant.LINE
+				if not (IsStructLike: x) return false;
+				return structs:struct_.line and not (IsEmpty: x);
+			;;
+			is ObjectWant.MAP
+				if not (IsStructLike: x) return false;
+				return structs:struct_.map and not (IsEmpty: x);
+			;;
+			is ObjectWant.KEY_FOR
+				if kind is not ObjectKind.TEXT return false;
+				if (Overlaps: x a) return false;
+				int long: values:(places:x.storage).text.len;
+				return long > 1 and long < 40;
+			;;
+			is ObjectWant.ARGUMENT
+				if not (IsStructLike: x) or (IsEmpty: x) return false;
+				while each o in arguments
+					if (Overlaps: o x) return false;
+				;;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	[Fits: int x: 0; int p: 0; : bln]
+		if places:x.storage is places:p.storage return false;
+		if (KindOf: p) is ObjectKind.LIST return places:x.type_ is places:p.type_;
+		if not (IsStructLike: x) or (StructOf: x) is not (StructOf: p) return false;
+		if (KindOf: x) is ObjectKind.OBJECT and (KindOf: p) is ObjectKind.OBJECT return true;
+	[end: not (IsEmpty: x) and not (IsEmpty: p)]
+
+	# one of the places that are wanted, or -1 when there's none
+	[Find: ObjectWant want; int a: -1; int b: -1; : int]
+		call All;
+		int some[];
+		while each x in listed
+			if (Wanted: want x a b)
+				some++ x;
+			;;
+		;;
+		if some.len is 0 return -1;
+	[end: (dice.Of: some)]
+
+	# ================================================================ a number, a text, an item or a key for a statement
+
+	new str number_text;
+	int number_value;
+
+	[IntSource]
+		if (dice.Percent: 35)
+			int from: (Find: ObjectWant.NUMBER);
+			if from >= 0
+				number_text is (Named: from);
+				number_value is values:(places:from.storage).number;
+				return;
+			;;
+		;;
+		if (dice.Percent: 15)
+			int list: (Find: ObjectWant.LIST);
+			if list >= 0
+				number_text is ((Named: list) '.len');
+				number_value is (Items: list);
+				return;
+			;;
+		;;
+		number_value is (SomeInt);
+		number_text is ('' number_value);
+	[end]
+
+	new str text_text;
+	new str text_value;
+
+	[TextSource: bln short: false;]
+		if (dice.Percent: 40)
+			ObjectWant want: ObjectWant.TEXT;
+			if short
+				want is ObjectWant.SHORT_TEXT;
+			;;
+			int from: (Find: want);
+			if from >= 0
+				text_text is (Named: from);
+				text_value is values:(places:from.storage).text;
+				return;
+			;;
+		;;
+		text_value is (SomeText: true);
+		text_text is ('\'' text_value '\'');
+	[end]
+
+	# (one that's given a variable or an element isn't a single character, which PHI would take as a number)
+	[LongTextSource]
+		call TextSource: false;
+		if text_value.len is 1
+			text_text is '\'phi\'';
+			text_value is 'phi';
+		;;
+	[end]
+
+	new str item_text;
+	int item_copy;
+
+	# Something to give a Line or a Map's method as an item: a number, or a struct that's no part of the Line or Map itself.
+	[ItemSource: int element: 0; int apart: 0; : bln]
+		if types:element.kind is ObjectKind.INT
+			call IntSource;
+			item_text is number_text;
+			item_copy is (Whole: number_value);
+			return true;
+		;;
+		int from: (Find: ObjectWant.ITEM_FOR types:element.struct_ apart);
+		if from < 0 return false;
+		item_text is (Named: from);
+		int copy: (Copy: (StructAt: from));
+		item_copy is (AsElement: element copy);
+	[end: true]
+
+	new str key_text;
+	int key_value;
+
+	[KeySource: int map: 0; int apart: 0;]
+		int key: structs:(values:map.struct_).key;
+		bln whole: types:key.kind is ObjectKind.INT;
+		if values:map.keys.len > 0
+			if (dice.Percent: 55)
+				# one that's there
+				int there: (dice.Of: values:map.keys);
+				key_value is (Copy: there);
+				if whole
+					key_text is ('' values:there.number);
+				;;
+				else
+					key_text is ('\'' values:there.text '\'');
+				;;
+				return;
+			;;
+		;;
+		if whole
+			int n: (dice.Between: 0 24);
+			key_text is ('' n);
+			key_value is (Whole: n);
+			return;
+		;;
+		if (dice.Percent: 30)
+			int from: (Find: ObjectWant.KEY_FOR apart);
+			if from >= 0
+				key_text is (Named: from);
+				key_value is (Copy: places:from.storage);
+				return;
+			;;
+		;;
+		str word: ('k' (dice.Between: 0 24));
+		key_text is ('\'' word '\'');
+		key_value is (Written: word);
+	[end]
+
+	# ================================================================ variables
+
+	[NewVariable: ptr<u8> name: ''; int type_: 0; int storage: 0; : int]
+		variables++;
+		ref ObjectVariable v: variables:(variables.len - 1) as ref;
+		v.name is name;
+		v.type_ is type_;
+		v.storage is storage;
+	[end: variables.len - 1]
+
+	# one declared by a statement here; its name is in variable_name
+	new str variable_name;
+
+	[Declare: int type_: 0; int storage: 0; : int]
+		variable_name is ('v' names);
+		names++;
+		int made: (NewVariable: variable_name type_ storage);
+		ref ObjectFrame now: (Now);
+		now.blocks:(now.blocks.len - 1).variables++ made;
+		now.locals++;
+		call Touch;
+	[end: made]
+
+	[Declaration: int type_: 0; ptr<u8> name: ''; : str]
+		int struct_: types:type_.struct_;
+		when types:type_.kind
+			is ObjectKind.INT
+				return ('int ' name);
+			;;
+			is ObjectKind.TEXT
+				return ('str ' name);
+			;;
+			is ObjectKind.STRUCT
+				return (structs:struct_.name ' ' name);
+			;;
+			is ObjectKind.OBJECT
+				return ('new ' structs:struct_.name ' ' name);
+			;;
+			is ObjectKind.REF
+				return ('ref ' structs:struct_.name ' ' name);
+			;;
+			is ObjectKind.LIST
+				str element: (Declaration: types:type_.element name);
+				if types:type_.fixed > 0 return (element '[' types:type_.fixed ']');
+				if types:type_.most > 0 return (element '[atmost ' types:type_.most ']');
+				return (element '[]');
+			;;
+		;;
+	[end: '']
+
+	# ================================================================ statements: each false when there's nothing to do it to
+
+	[IsCrowded: : bln]
+		ref ObjectFrame now: (Now);
+	[end: now.locals >= ObjectTables.LOCALS]
+
+	[DeclareInt]
+		int n: (SomeInt);
+		call Declare: (Type: ObjectKind.INT) (Whole: n);
+		call Emit: ('int ' variable_name ': ' n ';');
+	[end]
+
+	# new Leaf v3;  or  new Leaf v3: empty;
+	[DeclareObject: int struct_: 0; bln empty_: false;]
+		int held: 0;
+		if not empty_
+			held is (ZeroStruct: struct_);
+		;;
+		call Declare: structs:struct_.as_object (Object: held);
+		str line: ('new ' structs:struct_.name ' ' variable_name);
+		if empty_
+			line++ ': empty';
+		;;
+		call Emit: (line ';');
+	[end]
+
+	# a plain method's own object: zeroed, empty, or a Tag with its two numbers
+	[DeclarePlain: : bln]
+		if (IsCrowded) return false;
+		int which: (dice.Next: 4);
+		if which is 0
+			call DeclareInt;
+			return true;
+		;;
+		if which is 1
+			call IntSource;
+			str a: number_text;
+			int first: number_value;
+			call IntSource;
+			int made: (ZeroStruct: tag);
+			values:(values:made.items:0).number is first;
+			values:(values:made.items:1).number is number_value;
+			call Declare: structs:tag.as_object (Object: made);
+			call Emit: ('new Tag ' variable_name ': ' a ' ' number_text ';');
+			return true;
+		;;
+		int d: (SomeStruct);
+		call DeclareObject: d (dice.Percent: 30);
+	[end: true]
+
+	[DeclareAny: : bln]
+		if (IsCrowded) return false;
+		int which: (dice.Next: 12);
+		if which is 0
+			call DeclareInt;
+			return true;
+		;;
+		if which is 1
+			call LongTextSource;
+			call Declare: (Type: ObjectKind.TEXT) (Written: text_value);
+			call Emit: ('str ' variable_name ': ' text_text ';');
+			return true;
+		;;
+		if which is 5
+			call Declare: structs:tag.as_struct (ZeroStruct: tag);
+			call Emit: ('Tag ' variable_name ';');
+			return true;
+		;;
+		if which < 5
+			int type_: 0;
+			if which is 2
+				if (dice.Percent: 50)
+					type_ is (ListOf: (Type: ObjectKind.INT));
+				;;
+				elif (dice.Percent: 50)
+					type_ is (ListOf: (Type: ObjectKind.TEXT));
+				;;
+				else
+					type_ is (ListOf: structs:tag.as_struct);
+				;;
+			;;
+			else
+				int of_: (SomeStruct);
+				int fixed: 0;
+				int most: 0;
+				int shape: (dice.Next: 4);
+				if shape is 0
+					fixed is (dice.Between: 2 4);
+				;;
+				elif shape is 1
+					most is (dice.Between: 3 9);
+				;;
+				type_ is (ListOf: structs:of_.as_object fixed most);
+			;;
+			call Declare: type_ (Zero: type_ true);
+			call Emit: ((Declaration: type_ variable_name) ';');
+			return true;
+		;;
+		int d: (SomeStruct);
+		int from: -1;
+		if (dice.Percent: 45)
+			from is (Find: ObjectWant.HOLDS d);
+		;;
+		if from >= 0
+			str source: (Named: from);
+			int copy: (Copy: (StructAt: from));
+			call Declare: structs:d.as_object (Object: copy);
+			call Emit: ('new ' structs:d.name ' ' variable_name ': ' source ';');
+			return true;
+		;;
+		call DeclareObject: d (dice.Percent: 15);
+	[end: true]
+
+	[SetInt: : bln]
+		int p: (Find: ObjectWant.NUMBER_TO_SET);
+		if p < 0 return false;
+		int v: places:p.storage;
+		str name: (Named: p);
+		if (dice.Percent: 35)
+			if values:v.number < 100000
+				int n: (dice.Between: 1 20);
+				call Emit: (name '++ ' n ';');
+				values:v.number is values:v.number + n;
+				return true;
+			;;
+		;;
+		call IntSource;
+		call Emit: (name ' is ' number_text ';');
+		values:v.number is number_value;
+	[end: true]
+
+	[SetText: : bln]
+		int p: (Find: ObjectWant.TEXT_TO_SET);
+		if p < 0 return false;
+		ref ObjectValue v: values:(places:p.storage) as ref;
+		str name: (Named: p);
+		str old: v.text;
+		bln room_: old.len < 300;
+		int which: (dice.Next: 5);
+		if which is 0
+			call TextSource: false;         # (itself too: s is s; leaves it as it is)
+			call Emit: (name ' is ' text_text ';');
+			v.text is text_value;
+			return true;
+		;;
+		if which is 1
+			if not room_ return false;
+			call TextSource: true;          # (itself too: s++ s; doubles it)
+			if (Strings.Same: text_text '\'\'') return false;
+			call Emit: (name '++ ' text_text ';');
+			v.text is (old text_value);
+			return true;
+		;;
+		if which is 2
+			str word: (SomeText: false);
+			call IntSource;
+			if room_
+				if (dice.Percent: 30)
+					# the str among its own values, after the first: read as it was
+					call Emit: (name ' is \'' word '\' ' name ' ' number_text ' ' name ';');
+					v.text is (word old number_value old);
+					return true;
+				;;
+			;;
+			call Emit: (name ' is (\'' word '\' ' number_text ');');
+			v.text is (word number_value);
+			return true;
+		;;
+		if which is 3
+			if not room_ return false;
+			str more: (SomeText: false);
+			call IntSource;
+			call Emit: (name '++ \'' more '\' ' number_text ';');
+			v.text is (old more number_value);
+			return true;
+		;;
+		str any: (SomeText: true);
+		call Emit: (name ' is \'' any '\';');
+		v.text is any;
+	[end: true]
+
+	[IsFull: int place: 0; int more: 1; : bln]
+		int most: types:(places:place.type_).most;
+		int count: (Items: place) + more;
+	[end: (most > 0 and count > most) or count > ObjectTables.MOST_ITEMS]
+
+	# Shortens an array, or copies another whole one into it: the same for every kind of element.
+	[ShortenOrCopy: int p: 0; : bln]
+		int list: places:p.storage;
+		int count: (Items: p);
+		str name: (Named: p);
+		if types:(places:p.type_).fixed is 0 and count > 0
+			if (dice.Percent: 60)
+				if (dice.Percent: 50)
+					call Emit: (name '.len--;');
+					values:list.items.len is count - 1;
+				;;
+				else
+					int keep: (dice.Next: count);
+					call Emit: (name '.len is ' keep ';');
+					values:list.items.len is keep;
+				;;
+				return true;
+			;;
+		;;
+		# (an array that holds this one in one of its elements too, one this one holds, and now and then itself: the copy is
+		# of what the source was)
+		int from: p;
+		if not (dice.Percent: 5)
+			from is (Find: ObjectWant.LIST_LIKE p);
+		;;
+		if from < 0 return false;
+		int copy: (Copy: places:from.storage);
+		call Emit: (name ' is ' (Named: from) ';');
+		call Assign: list copy;
+	[end: true]
+
+	# An array of numbers, texts or structs in place: more on its end (its own elements among them), fewer, or another's.
+	[ChangeListInPlace: : bln]
+		int p: (Find: ObjectWant.LIST_IN_PLACE);
+		if p < 0 return false;
+		if (dice.Percent: 30) return (ShortenOrCopy: p);
+		int list: places:p.storage;
+		int element: types:(places:p.type_).element;
+
+		# (x++ a b c; adds them one at a time, so each is read as the array is by then)
+		int count: (dice.Between: 1 4);
+		if (IsFull: p count) return false;
+		str line: ((Named: p) '++');
+		bln some: false;
+		while int i: 0; i < count; i++;
+			call Touch;
+			int item: 0;
+			if types:element.kind is ObjectKind.INT
+				call IntSource;
+				line++ ' ' number_text;
+				item is (Whole: number_value);
+			;;
+			elif types:element.kind is ObjectKind.TEXT
+				call LongTextSource;
+				line++ ' ' text_text;
+				item is (Written: text_value);
+			;;
+			else
+				int from: (Find: ObjectWant.HOLDS types:element.struct_);
+				if from < 0 continue;
+				line++ ' ' (Named: from);
+				item is (Copy: (StructAt: from));
+			;;
+			values:list.items++ item;
+			some is true;
+		;;
+		if not some return false;
+		call Emit: (line ';');
+	[end: true]
+
+	# An array of objects: a new one on its end, copies of others (its own among them), fewer, or another array's.
+	[ChangeListOfObjects: : bln]
+		int p: (Find: ObjectWant.LIST_OF_OBJECTS);
+		if p < 0 return false;
+		int list: places:p.storage;
+		int d: types:(types:(places:p.type_).element).struct_;
+		if types:(places:p.type_).fixed > 0 return (ShortenOrCopy: p);
+		if (dice.Percent: 30) return (ShortenOrCopy: p);
+
+		if (dice.Percent: 30)
+			if (IsFull: p 1) return false;
+			call Emit: ((Named: p) '++;');
+			int fresh_: (Object: (ZeroStruct: d));
+			values:list.items++ fresh_;
+			return true;
+		;;
+		int count: (dice.Between: 1 3);
+		if (IsFull: p count) return false;
+		str line: ((Named: p) '++');
+		bln some: false;
+		while int i: 0; i < count; i++;
+			call Touch;
+			int from: (Find: ObjectWant.HOLDS d);
+			if from < 0 break;
+			line++ ' ' (Named: from);
+			int item: (Object: (Copy: (StructAt: from)));
+			values:list.items++ item;
+			some is true;
+		;;
+		if not some return false;
+		call Emit: (line ';');
+	[end: true]
+
+	# p is q: a copy, of all that q owns. Now and then q is p, or one is inside the other.
+	[CopyOne: : bln]
+		int p: (Find: ObjectWant.STRUCT_TO_SET);
+		if p < 0 return false;
+		int q: -1;
+		bln itself: (dice.Percent: 4);
+		if itself and not (IsEmpty: p)
+			q is p;
+		;;
+		else
+			q is (Find: ObjectWant.COPY_FOR p);
+		;;
+		if q < 0 return false;
+		int copy: (Copy: places:q.storage);
+		call Emit: ((Named: p) ' is ' (Named: q) ';');
+		call Assign: places:p.storage copy;
+	[end: true]
+
+	[EmptyOne: : bln]
+		int p: (Find: ObjectWant.OBJECT_TO_EMPTY);
+		if p < 0 return false;
+		call Emit: ((Named: p) ' is empty;');
+		values:(places:p.storage).held is 0;
+	[end: true]
+
+	# p takes q: q's object is p's now. What takes can't be inside what's taken, which would then own itself.
+	[TakeOne: : bln]
+		int p: (Find: ObjectWant.OBJECT_TO_SET);
+		if p < 0 return false;
+		int q: p;
+		if not (dice.Percent: 3)
+			q is (Find: ObjectWant.OBJECT_FOR p);
+		;;
+		if q < 0 return false;
+		call Emit: ((Named: p) ' takes ' (Named: q) ';');
+		int held: values:(places:q.storage).held;
+		values:(places:q.storage).held is 0;
+		values:(places:p.storage).held is held;
+	[end: true]
+
+	[CompareOne: : bln]
+		int p: (Find: ObjectWant.COMPARABLE);
+		if p < 0 return false;
+		int q: -1;
+		if (dice.Percent: 50)
+			q is (Find: ObjectWant.FITS_AND_SAME p);
+		;;
+		if q < 0
+			q is (Find: ObjectWant.FITS p);
+		;;
+		if q < 0 return false;
+		bln same: (SameValue: places:p.storage places:q.storage);
+		call Emit: ('if ' (Named: p) ' is ' (Named: q));
+		call Emit: '\tlog \'same\\n\';';
+		call Emit: ';;';
+		call Emit: 'else';
+		call Emit: '\tlog \'differs\\n\';';
+		call Emit: ';;';
+		if same
+			call output.Add: 'same\n';
+		;;
+		else
+			call output.Add: 'differs\n';
+		;;
+	[end: true]
+
+	# An if whose condition is known: what's inside is done, or it's the else that is. Its variables end with it.
+	[InBlock: : bln]
+		ref ObjectFrame now: (Now);
+		if now.indent >= 4 return false;
+		int number: (Find: ObjectWant.NUMBER);
+		bln taken: (dice.Percent: 60);
+		if number < 0
+			if taken
+				call Emit: 'if true';
+			;;
+			else
+				call Emit: 'if false';
+			;;
+		;;
+		else
+			int n: values:(places:number.storage).number;
+			if not taken
+				n++;
+			;;
+			call Emit: ('if ' (Named: number) ' is ' n);
+		;;
+		if not taken
+			call Emit: '\tlog \'never\\n\';';
+			call Emit: ';;';
+			call Emit: 'else';
+		;;
+		now.indent++;
+		now.blocks++;
+		int block: now.blocks.len - 1;
+		call Touch;
+		call Work: (dice.Between: 2 6);
+		call FreeKeepers: block;
+		now.locals is now.locals - now.blocks:block.variables.len;
+		while int v: 0; v < now.blocks:block.variables.len; v++;
+			now.ended++ now.blocks:block.variables:v;       # (their objects are freed when the method ends, not here)
+		;;
+		now.blocks.len is block;
+		now.indent--;
+		call Emit: ';;';
+		call Touch;
+	[end: true]
+
+	# ---------------------------------------------------------------- refs
+
+	# Whether an object is still there: something holds it, down from the class's variables or the variables of a method that's
+	# running. PHI frees an object when what held it lets go (emptied, taken over, copied over, shortened away, its method
+	# ended), and not before.
+	[IsAlive: int wanted: 0; : bln]
+		while each g in globals
+			if (Has: variables:g.storage wanted) return true;
+		;;
+		while int f: 0; f < frames.len; f++;
+			ref ObjectFrame frame: frames:f as ref;
+			while int b: 0; b < frame.blocks.len; b++;
+				while int v: 0; v < frame.blocks:b.variables.len; v++;
+					if (Has: variables:(frame.blocks:b.variables:v).storage wanted) return true;
+				;;
+			;;
+			while each e in frame.ended
+				if (Has: variables:e.storage wanted) return true;
+			;;
+		;;
+		while each h in by_hand
+			if (Has: h wanted) return true;
+		;;
+	[end: false]
+
+	[Has: int value: 0; int wanted: 0; : bln]
+		if value is 0 return false;
+		ref ObjectValue v: values:value as ref;
+		if v.kind is ObjectKind.STRUCT and value is wanted return true;
+		if v.kind is ObjectKind.OBJECT return (Has: v.held wanted);
+		while int i: 0; i < v.items.len; i++;
+			if (Has: v.items:i wanted) return true;
+		;;
+		while int e: 0; e < v.keys.len; e++;
+			if (Has: v.keys:e wanted) or (Has: v.values:e wanted) return true;
+		;;
+	[end: false]
+
+	[IsByHand: int value: 0; : bln]
+		while each h in by_hand
+			if h is value return true;
+		;;
+	[end: false]
+
+	[FreeByHand: int value: 0;]
+		int kept: 0;
+		while int i: 0; i < by_hand.len; i++;
+			if by_hand:i is not value
+				by_hand:kept is by_hand:i;
+				kept++;
+			;;
+		;;
+		by_hand.len is kept;
+	[end]
+
+	# The objects made for the refs of a block that's ending, freed through them: nothing else would free one, and the
+	# program's last line says nothing was left behind.
+	[FreeKeepers: int block: 0;]
+		ref ObjectFrame now: (Now);
+		while int i: 0; i < now.blocks:block.variables.len; i++;
+			ref ObjectVariable v: variables:(now.blocks:block.variables:i) as ref;
+			if not v.keeper continue;
+			int made: values:(v.storage).held;
+			if made is 0 or not (IsByHand: made) continue;
+			call Emit: ('free ' v.name ';');
+			call FreeByHand: made;
+			values:(v.storage).held is 0;
+		;;
+	[end]
+
+	# one of these refs, to a struct and not the value but, each as likely as another; -1 when there's none
+	[RefLike: int refs[]; int struct_: 0; int but: 0; : int]
+		int best: -1;
+		int least: 0;
+		while each r in refs
+			if (StructOf: r) is not struct_ or places:r.storage is but continue;
+			int key: (dice.Any);
+			if best < 0 or key < least
+				best is r;
+				least is key;
+			;;
+		;;
+	[end: best]
+
+	[NewRef: int to: 0; : int]
+		int made: (NewValue: ObjectKind.REF);
+		values:made.held is to;
+	[end: made]
+
+	# what a ref to a struct (-1: any) can be made to: one that's there, more often than an empty one; -1 when there's none
+	[Referred: int struct_: 0; : int]
+		if (dice.Percent: 85)
+			int there: (Find: ObjectWant.REFERRED_THERE struct_);
+			if there >= 0 return there;
+		;;
+	[end: (Find: ObjectWant.REFERRED struct_)]
+
+	# A ref declared, set, emptied, written through or shown; an object made for one, and freed through one.
+	[UseRef: : bln]
+		int refs[];
+		call All;
+		while each p in listed
+			if (KindOf: p) is ObjectKind.REF and places:p.depth is 0 and not variables:(places:p.root).parameter
+				refs++ p;
+			;;
+		;;
+		int roll: 0;
+		if refs.len is 0
+			roll is (dice.Next: 4);
+			if roll is 3
+				roll is 18;
+			;;
+		;;
+		else
+			roll is (dice.Next: 22);
+		;;
+		if roll is 18 return (MakeForRef);
+		if roll > 18
+			# free r;  through any ref to an object made for one that's still there (every ref to it knows), or through one
+			# that refers to nothing (which does nothing)
+			int f: (dice.Of: refs);
+			int through: places:f.storage;
+			int to_: values:through.held;
+			if to_ is 0
+				if not (dice.Percent: 25) return false;
+				call Emit: ('free ' (Named: f) ';');
+				return true;
+			;;
+			if not (IsByHand: to_) return false;
+			call Emit: ('free ' (Named: f) ';');
+			call FreeByHand: to_;
+			values:through.held is 0;
+			call Touch;
+			return true;
+		;;
+		if roll < 3
+			# ref Leaf r: g2.one as ref;  ref Leaf r: other;  ref Leaf r;
+			if (IsCrowded) return false;
+			int to: (Referred: -1);
+			int d: 0;
+			if to >= 0
+				d is (StructOf: to);
+			;;
+			else
+				d is (SomeStruct);
+			;;
+			int like: -1;
+			if roll is 1
+				like is (RefLike: refs d 0);
+			;;
+			int held: 0;
+			str value: '';
+			if like >= 0
+				held is values:(places:like.storage).held;
+				value is (': ' (Named: like));
+			;;
+			elif to >= 0 and roll is not 2
+				held is values:(places:to.storage).held;
+				value is (': ' (Named: to) ' as ref');
+			;;
+			call Declare: (Type: ObjectKind.REF d) (NewRef: held);
+			call Emit: ('ref ' structs:d.name ' ' variable_name value ';');
+			return true;
+		;;
+
+		int r: (dice.Of: refs);
+		ref ObjectValue ref_: values:(places:r.storage) as ref;
+		int of_: (StructOf: r);
+		str name: (Named: r);
+		# (the ref an object was made for goes on referring to it)
+		if roll < 10 and variables:(places:r.root).keeper return false;
+		if roll < 7
+			# r is g2.one as ref;
+			int given: (Referred: of_);
+			if given < 0 return false;
+			call Emit: (name ' is ' (Named: given) ' as ref;');
+			ref_.held is values:(places:given.storage).held;
+			return true;
+		;;
+		if roll < 9
+			# r is other;  one ref's into another
+			int other: (RefLike: refs of_ places:r.storage);
+			if other < 0 return false;
+			call Emit: (name ' is ' (Named: other) ';');
+			ref_.held is values:(places:other.storage).held;
+			return true;
+		;;
+		if roll < 10
+			call Emit: (name ' is empty;');
+			ref_.held is 0;
+			return true;
+		;;
+		bln there_: ref_.held is not 0;
+		if there_
+			there_ is (IsAlive: ref_.held);
+		;;
+		if roll < 12
+			# written through, when what it refers to is there
+			int stamp: structs:of_.stamp;
+			if not there_ or stamp < 0 return false;
+			int n: (SomeInt);
+			call Emit: ('if ' name ' exists');
+			call Emit: ('\t' name '.' structs:of_.fields:stamp ' is ' n ';');
+			call Emit: ';;';
+			values:(values:(ref_.held).items:stamp).number is n;
+			call Touch;
+			return true;
+		;;
+		# shown: whether it's there, and all it holds if it is
+		call Emit: ('log \'' name '? \' (' name ' exists) (' name ' is empty) \'\\n\';');
+		call output.Add: name;
+		if there_
+			call output.Add: '? 10\n';
+		;;
+		else
+			call output.Add: '? 01\n';
+		;;
+		call Dump: name places:r.type_ places:r.storage;
+	[end: true]
+
+	# ref Leaf r: new Leaf;  (or declared, then r is new Leaf;): an object of nobody's
+	[MakeForRef: : bln]
+		if (IsCrowded) return false;
+		int d: (SomeStruct);
+		if structs:d.map return false;
+		int made: (ZeroStruct: d);
+		int keeper: (Declare: (Type: ObjectKind.REF d) (NewRef: made));
+		variables:keeper.keeper is true;
+		by_hand++ made;
+		str type_: structs:d.name;
+		if (dice.Percent: 50)
+			call Emit: ('ref ' type_ ' ' variable_name ': new ' type_ ';');
+		;;
+		else
+			call Emit: ('ref ' type_ ' ' variable_name ';');
+			call Emit: (variable_name ' is new ' type_ ';');
+		;;
+	[end: true]
+
+	# ---------------------------------------------------------------- loops
+
+	# A loop that makes an object each time round, in a variable of its own, and adds a copy of it to something.
+	[LoopAppend: : bln]
+		int p: (Find: ObjectWant.GROWS);
+		if p < 0 return false;
+		int count: 0;
+		if (dice.Percent: 12)
+			count is (dice.Between: 20 46);
+		;;
+		else
+			count is (dice.Between: 2 9);
+		;;
+		int start: (dice.Between: 0 5);
+		str i: ('k' loops);
+		loops++;
+		str t: ('t' names);
+		names++;
+		str name: (Named: p);
+
+		int into_: places:p.storage;        # the array it's added to, or the Map
+		int element: 0;
+		bln map: false;
+		str append: '';
+		if (KindOf: p) is ObjectKind.LIST
+			if (IsFull: p count) return false;
+			element is types:(places:p.type_).element;
+			append is (name '++ ' t ';');
+		;;
+		elif structs:(StructOf: p).line
+			element is structs:(StructOf: p).item_element;
+			into_ is values:(StructAt: p).items:0;
+			if values:into_.items.len + count > ObjectTables.MOST_ITEMS return false;
+			append is ('call ' name '.Add: ' t ';');
+		;;
+		else
+			map is true;
+			element is structs:(StructOf: p).value;
+			into_ is (StructAt: p);
+			if values:into_.keys.len + count > ObjectTables.MOST_ITEMS return false;
+			append is ('call ' name '.Set: ' i ' ' t ';');
+		;;
+		int d: types:element.struct_;
+		int stamp: structs:d.stamp;
+		int stamp_text: structs:d.stamp_text;
+
+		call Emit: ('while int ' i ': ' start '; ' i ' < ' start + count '; ' i '++;');
+		call Emit: ('\tnew ' structs:d.name ' ' t ';');
+		call Emit: ('\t' t '.' structs:d.fields:stamp ' is ' i ';');
+		if stamp_text >= 0
+			call Emit: ('\t' t '.' structs:d.fields:stamp_text '++ \'w\' ' i ';');
+		;;
+		call Emit: ('\t' append);
+		call Emit: ';;';
+		while int n: start; n < start + count; n++;
+			int made: (ZeroStruct: d);
+			values:(values:made.items:stamp).number is n;
+			if stamp_text >= 0
+				values:(values:made.items:stamp_text).text is ('w' n);
+			;;
+			if map
+				call MapSet: into_ (Whole: n) made;
+			;;
+			else
+				int item: (AsElement: element made);
+				values:into_.items++ item;
+			;;
+		;;
+	[end: true]
+
+	# A chain built by handing over: each new one takes what there was, and is taken in its turn.
+	[LoopChain: : bln]
+		int p: (Find: ObjectWant.CHAIN);
+		if p < 0 return false;
+		int d: (StructOf: p);
+		int count: 0;
+		if long_chain > 0
+			if (dice.Percent: 30)
+				count is long_chain;
+			;;
+		;;
+		if count is 0
+			count is (dice.Between: 2 12);
+		;;
+		if budget < count / 4 return false;
+		budget is budget - count / 4;
+		str i: ('k' loops);
+		loops++;
+		str t: ('t' names);
+		names++;
+		str name: (Named: p);
+		int stamp: structs:d.stamp;
+		int self_: structs:d.self_;
+		call Emit: ('while int ' i ': 0; ' i ' < ' count '; ' i '++;');
+		call Emit: ('\tnew ' structs:d.name ' ' t ';');
+		call Emit: ('\t' t '.' structs:d.fields:stamp ' is ' i ';');
+		call Emit: ('\t' t '.' structs:d.fields:self_ ' takes ' name ';');
+		call Emit: ('\t' name ' takes ' t ';');
+		call Emit: ';;';
+		int head: places:p.storage;
+		while int n: 0; n < count; n++;
+			int made: (ZeroStruct: d);
+			values:(values:made.items:stamp).number is n;
+			values:(values:made.items:self_).held is values:head.held;
+			values:head.held is made;
+		;;
+	[end: true]
+
+	# Loops over an array that's there: every element changed, all of them moved down one, or the last ones dropped.
+	[LoopOver: : bln]
+		int p: (Find: ObjectWant.LIST_WITH_SOME);
+		if p < 0 return false;
+		int list: places:p.storage;
+		int count: (Items: p);
+		int element: types:(places:p.type_).element;
+		int fixed: types:(places:p.type_).fixed;
+		str i: ('k' loops);
+		loops++;
+		str name: (Named: p);
+		int kind: (dice.Next: 3);
+		int d: types:element.struct_;
+		if kind is 0 and (IsStamped: d)
+			int stamp: structs:d.stamp;
+			str change: (name ':' i '.' structs:d.fields:stamp '++ ' i ';');
+			call Emit: ('while int ' i ': 0; ' i ' < ' name '.len; ' i '++;');
+			if types:element.kind is ObjectKind.OBJECT
+				call Emit: ('\tif ' name ':' i ' is not empty');
+				call Emit: ('\t\t' change);
+				call Emit: '\t;;';
+			;;
+			else
+				call Emit: ('\t' change);
+			;;
+			call Emit: ';;';
+			while int n: 0; n < count; n++;
+				int s: values:list.items:n;
+				if values:s.kind is ObjectKind.OBJECT
+					s is values:s.held;
+				;;
+				if s is not 0
+					int number: values:s.items:stamp;
+					values:number.number is values:number.number + n;
+				;;
+			;;
+			return true;
+		;;
+		if kind is 1 and fixed is 0
+			# the one at the front goes, and the rest move along
+			call Emit: ('while int ' i ': 1; ' i ' < ' name '.len; ' i '++;');
+			call Emit: ('\t' name ':(' i ' - 1) is ' name ':' i ';');
+			call Emit: ';;';
+			call Emit: (name '.len--;');
+			while int m: 1; m < count; m++;
+				call Assign: values:list.items:(m - 1) (Copy: values:list.items:m);
+			;;
+			values:list.items.len is count - 1;
+			return true;
+		;;
+		if fixed > 0 return false;
+		int keep: (dice.Next: count);
+		call Emit: ('while ' name '.len > ' keep);
+		call Emit: ('\t' name '.len--;');
+		call Emit: ';;';
+		values:list.items.len is keep;
+	[end: true]
+
+	# ---------------------------------------------------------------- a method's result
+
+	# Where a call's result goes: an object takes it over, a new variable starts with it, or a struct or number gets its value.
+	[TakeResult: str called; int type_: 0; int result: 0;]
+		call Touch;
+		if types:type_.kind is ObjectKind.INT
+			int number: -1;
+			if (dice.Percent: 70)
+				number is (Find: ObjectWant.NUMBER_TO_SET);
+			;;
+			if number >= 0
+				call Emit: ((Named: number) ' is (' called ');');
+				values:(places:number.storage).number is values:result.number;
+			;;
+			else
+				call Declare: type_ result;
+				call Emit: ('int ' variable_name ': (' called ');');
+			;;
+			return;
+		;;
+		int d: types:type_.struct_;
+		int to: -1;
+		bln into_: (dice.Percent: 75);
+		if not into_
+			ref ObjectFrame now: (Now);
+			into_ is now.locals >= 16;
+		;;
+		if into_
+			to is (Find: ObjectWant.RESULT_OF d);
+		;;
+		if to < 0
+			call Declare: structs:d.as_object (Object: result);
+			call Emit: ('new ' structs:d.name ' ' variable_name ': (' called ');');
+		;;
+		elif (KindOf: to) is ObjectKind.OBJECT
+			if (dice.Percent: 50)
+				call Emit: ('call ' (Named: to) ' is ' called ';');
+			;;
+			else
+				call Emit: ((Named: to) ' is (' called ');');
+			;;
+			values:(places:to.storage).held is result;
+		;;
+		else
+			call Emit: ((Named: to) ' is (' called ');');
+			values:(places:to.storage).items is values:result.items;
+		;;
+		call Touch;
+	[end]
+
+	# ---------------------------------------------------------------- Line<Item>
+
+	[UseLine: : bln]
+		int p: (Find: ObjectWant.LINE);
+		if p < 0 return false;
+		int of_: (StructOf: p);
+		ref ObjectStruct d: structs:of_ as ref;
+		int line: (StructAt: p);
+		int items: values:line.items:0;
+		int first: values:line.items:2;
+		int count: values:items.items.len;
+		str name: (Named: p);
+		int which: (dice.Next: 6);
+		if which < 2
+			if count >= ObjectTables.MOST_ITEMS return false;
+			if not (ItemSource: d.item_element p) return false;
+			call Emit: ('call ' name '.Add: ' item_text ';');
+			values:items.items++ item_copy;
+			return true;
+		;;
+		if which is 2
+			# the next one out: a copy of it is the method's result
+			int next: values:first.number;
+			if next < 0 or next >= count return false;
+			int taken: values:items.items:next;
+			if values:taken.kind is ObjectKind.OBJECT
+				taken is values:taken.held;
+			;;
+			if taken is 0 return false;
+			int result: (Copy: taken);
+			values:first.number is next + 1;
+			str take: (name '.Take');
+			call TakeResult: take d.item_field result;
+			return true;
+		;;
+		if which is 3
+			if count is 0 return false;
+			int spot: (dice.Next: count);
+			if not (ItemSource: d.item_element p) return false;
+			call Emit: ('call ' name '.Put: ' spot ' ' item_text ';');
+			call Assign: values:items.items:spot item_copy;
+			return true;
+		;;
+		if which is 4
+			if not (ItemSource: d.item_element p) return false;
+			call Emit: ('call ' name '.Keep: ' item_text ';');
+			call Assign: values:line.items:1 item_copy;
+			return true;
+		;;
+		if (dice.Percent: 50)
+			call Emit: ('log \'count \' (' name '.Count) \'\\n\';');
+			call output.Add: ('count ' count - values:first.number '\n');
+		;;
+		else
+			str kept: (name '.Kept');
+			call TakeResult: kept d.item_field (Copy: values:line.items:1);
+		;;
+	[end: true]
+
+	# ---------------------------------------------------------------- Map<Key Value>
+
+	# where a Map has a key; -1 when it hasn't
+	[MapFind: int map: 0; int key: 0; : int]
+		while int i: 0; i < values:map.keys.len; i++;
+			if (SameValue: values:map.keys:i key) return i;
+		;;
+	[end: -1]
+
+	# (value: a struct for a Map of objects, which its entry then holds)
+	[MapSet: int map: 0; int key: 0; int value: 0;]
+		int there: (MapFind: map key);
+		if there >= 0
+			call Assign: values:map.values:there value;
+			return;
+		;;
+		int kept: value;
+		if values:value.kind is ObjectKind.STRUCT
+			kept is (AsElement: structs:(values:map.struct_).value value);
+		;;
+		values:map.keys++ key;
+		values:map.values++ kept;
+	[end]
+
+	# a value a Map or a Line was given or gave, as a struct when it's an object
+	[Opened_: int value: 0; : int]
+		if values:value.kind is ObjectKind.OBJECT return values:value.held;
+	[end: value]
+
+	[UseMap: : bln]
+		int p: (Find: ObjectWant.MAP);
+		if p < 0 return false;
+		int map: (StructAt: p);
+		int element: structs:(StructOf: p).value;
+		int as_value: element;
+		if types:element.kind is ObjectKind.OBJECT
+			as_value is structs:(types:element.struct_).as_struct;
+		;;
+		call KeySource: map p;
+		str key: key_text;
+		int wanted: key_value;
+		int there: (MapFind: map wanted);
+		int count: values:map.keys.len;
+		str name: (Named: p);
+		int which: (dice.Next: 8);
+		if which < 3
+			if there < 0 and count >= ObjectTables.MOST_ITEMS return false;
+			if not (ItemSource: element p) return false;
+			call Emit: ('call ' name '.Set: ' key ' ' item_text ';');
+			call MapSet: map wanted (Opened_: item_copy);
+			return true;
+		;;
+		if which < 5
+			# the key's value, or the one given when it isn't there: a copy either way
+			if there >= 0
+				if (Opened_: values:map.values:there) is 0 return false;
+			;;
+			if not (ItemSource: element p) return false;
+			int found: item_copy;
+			if there >= 0
+				found is (Copy: values:map.values:there);
+			;;
+			str get: (name '.Get: ' key ' ' item_text);
+			call TakeResult: get as_value (Opened_: found);
+			return true;
+		;;
+		if which is 5
+			call Emit: ('call ' name '.Remove: ' key ';');
+			if there >= 0
+				# the last one moves into the gap
+				int last: count - 1;
+				if there is not last
+					call Assign: values:map.keys:there (Copy: values:map.keys:last);
+					call Assign: values:map.values:there (Copy: values:map.values:last);
+				;;
+				values:map.keys.len is last;
+				values:map.values.len is last;
+			;;
+			return true;
+		;;
+		if which is 6
+			if (dice.Percent: 80) return false;
+			call Emit: ('call ' name '.Clear;');
+			values:map.keys.len is 0;
+			values:map.values.len is 0;
+			return true;
+		;;
+		call Emit: ('log \'count \' (' name '.Count) \' at \' (' name '.Find: ' key ') \'\\n\';');
+		call output.Add: ('count ' count ' at ' there '\n');
+	[end: true]
+
+	# ---------------------------------------------------------------- methods
+
+	# A method written for one call: it's lent structs and objects as parameters, has variables of its own that end with it,
+	# and may hand one of them back, or a copy of something else. A class variable that part of was lent isn't named inside
+	# it, since changing it there could free what the parameter still is.
+	[CallNew: : bln]
+		if frames.len >= 3 or made_methods >= 9 or budget < 6 return false;
+		int id: made_methods;
+		made_methods++;
+
+		int given[];
+		arguments.len is 0;
+		int wanted: (dice.Between: 0 4);
+		while int w: 0; w < wanted; w++;
+			int a: (Find: ObjectWant.ARGUMENT);
+			if a >= 0
+				given++ a;
+				arguments++ a;
+			;;
+		;;
+		int number: (dice.Between: 0 50);
+		call Freeze: given 1;
+
+		frames++;
+		ref ObjectFrame frame: frames:(frames.len - 1) as ref;
+		frame.indent is 2;
+		frame.plain is (dice.Percent: 40);
+		frame.blocks++;
+		str header: ('\t[M' id ':');
+		str called: ('M' id ':');
+		while int g: 0; g < given.len; g++;
+			int struct_: (StructOf: given:g);
+			str parameter: ('m' id 'p' g);
+			int made: (NewVariable: parameter structs:struct_.as_struct (StructAt: given:g));
+			variables:made.parameter is true;
+			frame.blocks:0.variables++ made;
+			header++ ' ' structs:struct_.name ' ' parameter ';';
+			called++ ' ' (Named: given:g);
+		;;
+		called++ ' ' number;
+		int count: (NewVariable: ('n' id) (Type: ObjectKind.INT) (Whole: number));
+		frame.blocks:0.variables++ count;
+		header++ ' int n' id ': 0;]\n';
+
+		call Touch;
+		bln gives: false;
+		if not frame.plain
+			gives is (dice.Percent: 50);
+		;;
+		int steps: (dice.Between: 3 9);
+		int leaves: -1;
+		if not gives
+			leaves is (dice.Next: steps);
+		;;
+		while int i: 0; i < steps; i++;
+			if i is leaves
+				call Emit: ('if n' id ' is ' values:(variables:count.storage).number + 1 ' return;');
+			;;
+			call Work: 1;
+		;;
+		call FreeKeepers: 0;
+		if not frame.plain
+			while int v: 0; v < frame.blocks:0.variables.len; v++;
+				int own: frame.blocks:0.variables:v;
+				if variables:own.parameter or own is count continue;
+				if (dice.Percent: 60)
+					call DumpVariable: own;
+				;;
+			;;
+		;;
+
+		# what it gives back: a variable of its own, handed over, or a copy of anything else
+		int result: 0;
+		int of_: 0;
+		str ending: '[end]';
+		if gives
+			call Touch;
+			int owned[];
+			while int o: 0; o < frame.blocks:0.variables.len; o++;
+				int mine: frame.blocks:0.variables:o;
+				if variables:mine.parameter or types:(variables:mine.type_).kind is not ObjectKind.OBJECT continue;
+				if values:(variables:mine.storage).held is not 0
+					owned++ mine;
+				;;
+			;;
+			str source: '';
+			if owned.len > 0
+				if (dice.Percent: 60)
+					int handed: (dice.Of: owned);
+					source is variables:handed.name;
+					of_ is types:(variables:handed.type_).struct_;
+					result is values:(variables:handed.storage).held;
+				;;
+			;;
+			if result is 0
+				int from: (Find: ObjectWant.STRUCTS);
+				if from >= 0
+					source is (Named: from);
+					of_ is (StructOf: from);
+					result is (Copy: (StructAt: from));
+				;;
+			;;
+			if result is not 0
+				if (dice.Percent: 30)
+					call Emit: ('if n' id ' is ' values:(variables:count.storage).number ' return ' source ';');
+				;;
+				ending is ('[end: ' source ']');
+			;;
+		;;
+		call methods.Add: header;
+		call methods.AddAll: frame.body.bytes;
+		call methods.Add: ('\t' ending '\n\n');
+		frames.len is frames.len - 1;
+		call Freeze: given (-1);
+		call Touch;
+
+		if result is 0
+			call Emit: ('call ' called ';');
+		;;
+		else
+			call TakeResult: called structs:of_.as_struct result;
+		;;
+	[end: true]
+
+	[Freeze: int given[]; int by: 0;]
+		while each a in given
+			int root: places:a.root;
+			if variables:root.global
+				variables:root.frozen is variables:root.frozen + by;
+			;;
+		;;
+	[end]
+
+	# ================================================================ the program
+
+	# so many statements, or until the budget is spent
+	[Work: int count: 0;]
+		ref ObjectFrame now: (Now);
+		while int done: 0; done < count and budget > 0; done++;
+			budget--;
+			int mark: places.len;
+			while int tries: 0; tries < 30; tries++;
+				places.len is mark;
+				call Touch;
+				if now.plain
+					if (PlainStatement) break;
+				;;
+				elif (Statement)
+					break;
+				;;
+			;;
+			call Touch;
+			if now.plain continue;
+			if (dice.Percent: 30)
+				call All;
+				int roots[];
+				while each p in listed
+					if places:p.depth is 0
+						roots++ p;
+					;;
+				;;
+				if roots.len > 0
+					call DumpVariable: places:(dice.Of: roots).root;
+				;;
+			;;
+			if not trace continue;
+			# (the same statements as without it: nothing here is random)
+			while int b: 0; b < now.blocks.len; b++;
+				while int v: 0; v < now.blocks:b.variables.len; v++;
+					call DumpVariable: now.blocks:b.variables:v;
+				;;
+			;;
+			while each g in globals
+				if variables:g.frozen is 0
+					call DumpVariable: g;
+				;;
+			;;
+		;;
+	[end]
+
+	[PlainStatement: : bln]
+		int pick: (dice.Next: 10);
+		if pick < 3 return (DeclarePlain);
+		if pick < 5 return (SetInt);
+		if pick < 9 return (TakeOne);
+	[end: (EmptyOne)]
+
+	[Statement: : bln]
+		int roll: (dice.Next: 136);
+		if roll >= 124 return (UseRef);
+		if roll < 12 return (DeclareAny);
+		if roll < 18 return (SetInt);
+		if roll < 28 return (SetText);
+		if roll < 36 return (ChangeListInPlace);
+		if roll < 47 return (ChangeListOfObjects);
+		if roll < 62 return (CopyOne);
+		if roll < 71 return (TakeOne);
+		if roll < 74 return (EmptyOne);
+		if roll < 80 return (CompareOne);
+		if roll < 85 return (CallNew);
+		if roll < 89 return (InBlock);
+		if roll < 93 return (LoopAppend);
+		if roll < 96 return (LoopChain);
+		if roll < 100 return (LoopOver);
+		if roll < 112 return (UseLine);
+	[end: (UseMap)]
+
+	[Program: FuzzCase made;]
+		budget is (dice.Between: 40 110);
+
+		# the class's own variables: empty at the start of each round, so every round is the same
+		new Buffer declared;
+		frames++;
+		ref ObjectFrame work: (Now);
+		work.indent is 2;
+		work.blocks++;
+		int count: (dice.Between: 4 9);
+		while int i: 0; i < count; i++;
+			int d: (SomeStruct);
+			int which: (dice.Next: 10);
+			int type_: structs:d.as_object;
+			str name: ('g' i);
+			str starts: '';
+			str empties: ' is empty;';
+			if which < 4
+				type_ is (Type: ObjectKind.INT);
+				if which is 1 or which is 3
+					type_ is (Type: ObjectKind.TEXT);
+				;;
+			;;
+			if which is 0
+				starts is ': 0';
+				empties is ' is 0;';
+			;;
+			elif which is 1
+				starts is ': \'\'';
+				empties is ' is \'\';';
+			;;
+			elif which < 6
+				type_ is (ListOf: type_);
+				empties is '.len is 0;';
+			;;
+			int g: (NewVariable: name type_ (Zero: type_ (types:type_.kind is not ObjectKind.OBJECT)));
+			variables:g.global is true;
+			globals++ g;
+			call declared.Add: ('\t' (Declaration: type_ name) starts ';\n');
+			call Emit: (name empties);
+		;;
+
+		call Work: 0x7FFFFFFF;
+		call Touch;
+		call FreeKeepers: 0;
+		while int v: 0; v < work.blocks:0.variables.len; v++;
+			call DumpVariable: work.blocks:0.variables:v;
+		;;
+		while each one in globals
+			call DumpVariable: one;
+		;;
+
+		call made.source.Add: 'use data.map;\n\n';
+		while int s: 0; s < structs.len; s++;
+			ref ObjectStruct written: structs:s as ref;
+			if written.generic continue;
+			call made.source.Add: ('struct.' written.name '\n{\n');
+			while int f: 0; f < written.fields.len; f++;
+				call made.source.AddByte: '\t';
+				if types:(written.types:f).kind is ObjectKind.TEXT
+					call made.source.Add: 'new ';
+				;;
+				call made.source.Add: ((Declaration: written.types:f written.fields:f) ';\n');
+			;;
+			call made.source.Add: '}\n\n';
+		;;
+		call LineStruct: made.source;
+		call made.source.Add: 'phi.Objects:Program\n{\n';
+		call made.source.AddAll: declared.bytes;
+		call made.source.Add: '\n\tcall Work;\n\tcall Work;\n\tu32 before: Heap.used_blocks;\n\tcall Work;\n';
+		call made.source.Add: '\tlog \'left behind: \' Heap.used_blocks - before \'\\n\';\n\texit 0;\n\n';
+		while int m: 0; m < structs.len; m++;
+			call ShowMethod: m made.source;
+		;;
+		call made.source.Add: '\t[Work]\n';
+		call made.source.AddAll: work.body.bytes;
+		call made.source.Add: '\t[end]\n\n';
+		call made.source.AddAll: methods.bytes;
+		made.source.bytes.len is made.source.bytes.len - 1;
+		call made.source.Add: '}\n';
+
+		while int round: 0; round < 3; round++;
+			call made.expected.AddAll: output.bytes;
+		;;
+		call made.expected.Add: 'left behind: 0\n';
+		made.checked_heap is true;
+	[end]
+
+	[LineStruct: Buffer to;]
+		call to.Add: 'struct.Line<Item>\n';
+		call to.Add: '{\n';
+		call to.Add: '\tItem items[];\n';
+		call to.Add: '\tItem kept;\n';
+		call to.Add: '\tint first;\n';
+		call to.Add: '\n';
+		call to.Add: '\t[Add: Item item;]\n';
+		call to.Add: '\t\titems++ item;\n';
+		call to.Add: '\t[end]\n';
+		call to.Add: '\n';
+		call to.Add: '\t[Count]\n';
+		call to.Add: '\t[end: items.len - first]\n';
+		call to.Add: '\n';
+		call to.Add: '\t[Take]\n';
+		call to.Add: '\t\tfirst++;\n';
+		call to.Add: '\t[end: items:(first - 1)]\n';
+		call to.Add: '\n';
+		call to.Add: '\t[Put: int spot; Item item;]\n';
+		call to.Add: '\t\titems:spot is item;\n';
+		call to.Add: '\t[end]\n';
+		call to.Add: '\n';
+		call to.Add: '\t[Keep: Item item;]\n';
+		call to.Add: '\t\tkept is item;\n';
+		call to.Add: '\t[end]\n';
+		call to.Add: '\n';
+		call to.Add: '\t[Kept]\n';
+		call to.Add: '\t[end: kept]\n';
+		call to.Add: '}\n';
+		call to.Add: '\n';
+	[end]
+}

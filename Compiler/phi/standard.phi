@@ -48,6 +48,13 @@ phi.Standard:Library
 		size:0 is files:(place - 1).size;
 	[end: files:(place - 1).text]
 
+	# one of phi's own files that aren't lib's (what phi fuzz uses), which are only inside it
+	[Inside: ptr<u8> name: ''; ptr<int> size: 0; : ptr<u8>]
+		int place: (places.Get: (Words.Of: name));
+		if place is 0 return 0;
+		size:0 is files:(place - 1).size;
+	[end: files:(place - 1).text]
+
 	# the names of the files right in one of its folders (arm64_macos), in order, a line each
 	[In: ptr<u8> within: ''; Buffer names;]
 		if folder is not Word.NONE

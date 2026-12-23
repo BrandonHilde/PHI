@@ -1,5 +1,6 @@
 # Writes inside.phi: what phi has inside it, as text in a module. That's the standard library and the runtime's
-# assembly (every .phi, .asm and .s in the folder lib), and which phi it is.
+# assembly (every .phi, .asm and .s in the folder lib), what phi fuzz uses (the checking heap, samples/own_heap, and
+# the parsers' program and inputs), and which phi it is.
 #
 #   phi run Compiler/phi/embed.phi --target macos            (in the repository's folder, or -- FOLDER)
 #
@@ -40,38 +41,26 @@ phi.Embed:Program
 		call Quoted: commit commit.len;
 		call out_.Add: ']\n';
 
-		int files: 0;
-		int bytes: 0;
 		while int i: 0; i < all.names.len; i++;
 			ptr<u8> name: all.names:i;
 			if not (Strings.Ends: name '.phi') and not (Strings.Ends: name '.asm') and not (Strings.Ends: name '.s') continue;
-			int size: 0;
-			ptr<u8> text: (Files.Load: (Paths.Join: lib name) addr size);
-			if text is 0
-				call Fail: ('can\'t read ' name);
-			;;
-			if files % METHOD is 0
-				if files > 0
-					call out_.Add: '\t[end]\n';
-				;;
-				call out_.Add: '\n\t[Fill';
-				call out_.AddNumber: files / METHOD;
-				call out_.Add: ']\n';
-			;;
-			call out_.Add: '\t\tcall Standard.Add: ';
-			call Quoted: name (Paths.Length: name);
-			call out_.AddByte: ' ';
-			call Quoted: text size;
-			call out_.AddByte: ' ';
-			call out_.AddNumber: size;
-			call out_.Add: ';\n';
-			files++;
-			bytes is bytes + size;
-			free text;
+			call Add: name (Paths.Join: lib name);
 		;;
 		if files is 0
 			call Fail: ('there\'s nothing in ' lib);
 		;;
+		str heap: (Paths.Join: folder 'samples/own_heap/memory');
+		new Listing checking;
+		if call checking.Read: heap throws err2
+			call Fail: ('can\'t read ' heap ': ' err2.message);
+		;;
+		while int h: 0; h < checking.names.len; h++;
+			if (Strings.Ends: checking.names:h '.phi')
+				call Add: ('own_heap/' checking.names:h) (Paths.Join: heap checking.names:h);
+			;;
+		;;
+		call Add: 'fuzz/parsers.seeds' (Paths.Join: folder 'Compiler/phi/fuzz/parsers.seeds');
+		call Add: 'fuzz/parsers.template' (Paths.Join: folder 'Compiler/phi/fuzz/parsers.template');
 		call out_.Add: '\t[end]\n\n\t# all of them, given to Standard\n\t[Fill]\n';
 		while int k: 0; k * METHOD < files; k++;
 			call out_.Add: '\t\tcall Fill';
@@ -84,6 +73,36 @@ phi.Embed:Program
 			call Fail: ('can\'t write ' target ': ' err.message);
 		;;
 		log 'wrote ' target ': phi ' version ' (' commit '), ' files ' files of ' bytes ' bytes\n';
+	[end]
+
+	int files: 0;
+	int bytes: 0;
+
+	# a file, by the name it has inside phi
+	[Add: ptr<u8> name: ''; ptr<u8> path: '';]
+		int size: 0;
+		ptr<u8> text: (Files.Load: path addr size);
+		if text is 0
+			call Fail: ('can\'t read ' path);
+		;;
+		if files % METHOD is 0
+			if files > 0
+				call out_.Add: '\t[end]\n';
+			;;
+			call out_.Add: '\n\t[Fill';
+			call out_.AddNumber: files / METHOD;
+			call out_.Add: ']\n';
+		;;
+		call out_.Add: '\t\tcall Standard.Add: ';
+		call Quoted: name (Paths.Length: name);
+		call out_.AddByte: ' ';
+		call Quoted: text size;
+		call out_.AddByte: ' ';
+		call out_.AddNumber: size;
+		call out_.Add: ';\n';
+		files++;
+		bytes is bytes + size;
+		free text;
 	[end]
 
 	[Fail: ptr<u8> why: '';]
