@@ -1,0 +1,388 @@
+# What a name stands for where it's written: a variable, a constant, a struct's field reached by name
+# (task.id, a.b.c), or an array's or a text's length (`lookup` in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.builtins;
+
+# The fields on the way to one that's in an object: at each, the address there is read (a hop).
+struct.Hops
+{
+	bln any;
+	int list[];
+}
+
+struct.NameParts
+{
+	Word list[];
+	int before[];               # where each part's dot is in the whole name (its size, for the last)
+}
+
+phi.Lookup:Library
+{
+	# A name declared again in separate blocks is in sight only in its own: the names in sight now, each
+	# block's after those of the block it's in. Those before base are another method's, which is
+	# being bound while this one was asked for.
+	Word block_words[];
+	ref VariableSymbol block_symbols[];
+	int block_starts[];
+	int base: 0;
+	ref MethodSymbol block_method;
+	ref ClassDecl block_class;
+
+	[Start]
+		ref MethodSymbol no_method;
+		ref ClassDecl no_class;
+		block_words.len is 0;
+		block_symbols.len is 0;
+		block_starts.len is 0;
+		base is 0;
+		block_method is no_method;
+		block_class is no_class;
+	[end]
+
+	[OpenBlock]
+		block_starts++ block_words.len;
+	[end]
+
+	[CloseBlock]
+		int from: block_starts:(block_starts.len - 1);
+		block_starts.len is block_starts.len - 1;
+		block_words.len is from;
+		block_symbols.len is from;
+	[end]
+
+	[Show: Word name: Word.NONE; ref VariableSymbol v;]
+		block_words++ name;
+		block_symbols++ v;
+	[end]
+
+	# A block-scoped variable comes into sight where it's declared, until its block ends.
+	[ShowInBlock: ref VarDecl decl;]
+		if decl.symbol is empty return;
+		if not decl.symbol.in_block return;
+		if block_starts.len is 0 return;
+		if block_starts:(block_starts.len - 1) < base return;
+		call Show: decl.name decl.symbol;
+	[end]
+
+	# a name in the block, the method, self's fields or the class: everything but other classes
+	[Here: Word name: Word.NONE; ref Scope scope; ref Symbol found; : bln]
+		bln in_blocks: false;
+		if scope.method_ exists
+			in_blocks is (scope.method_ is block_method);
+		;;
+		else
+			in_blocks is (scope.class_ is block_class);
+		;;
+		if in_blocks
+			int i: block_words.len - 1;
+			while i >= base
+				if block_words:i is name
+					found is block_symbols:i;
+					return true;
+				;;
+				i--;
+			;;
+		;;
+
+		if scope.method_ exists
+			ref MethodDecl decl: scope.method_.decl;
+			if decl.scope exists
+				if (decl.scope.names.Get: name found) return true;
+			;;
+
+			# in a struct's method, its fields by name
+			ref StructDecl of: scope.class_.for_struct;
+			if of exists and scope.method_.parameters.len > 0
+				if of.symbol exists
+					ref FieldSymbol field;
+					if (of.symbol.Find: name field)
+						ref SelfFieldSymbol own: new SelfFieldSymbol;
+						own.name is name;
+						own.self_ is scope.method_.parameters:0;
+						own.offset is field.offset;
+						own.type is field.type;
+						found is own;
+						return true;
+					;;
+				;;
+			;;
+		;;
+	[end: (scope.class_.scope.names.Get: name found)]
+
+	# a name from another class in the same unit, if only one class has it: that class's place in
+	# Binder.scopes, or -1
+	[OtherClassWith: Word name: Word.NONE; ref Scope scope; : int]
+		int only: -1;
+		while int i: 0; i < Binder.scopes.len; i++;
+			ref Scope other: Binder.scopes:i;
+			if other.unit is not scope.unit or other.class_ is scope.class_ continue;
+			if not (other.names.Has: name) continue;
+			if only >= 0 return -1;
+			only is i;
+		;;
+	[end: only]
+
+	[Simple: Word name: Word.NONE; ref Scope scope; ref Symbol found; : bln]
+		if (Here: name scope found) return true;
+
+		int other: (OtherClassWith: name scope);
+		if other >= 0 return (Binder.scopes:other.names.Get: name found);
+
+		int dot: (FirstDot: name);
+		if dot <= 0 return false;
+		ptr<u8> text: (Words.Text: name);
+		Word before: (Words.OfBytes: text dot);
+		Word after: (Words.Of: text + dot + 1);
+
+		int color: (Builtins.ColorOf: name);
+		if color >= 0
+			call Constant: name color Types.int_ found;
+			return true;
+		;;
+
+		# EnumName.VALUE
+		int place: (Binder.enum_places.Get: before);
+		if place > 0
+			ref EnumSymbol owner: Binder.enums:(place - 1);
+			while each m in owner.members
+				if m.name is after
+					call Constant: name m.value (Types.EnumOf: owner) found;
+					return true;
+				;;
+			;;
+		;;
+
+		# ClassName.name
+		while each s in Binder.scopes
+			if s.class_.name is before and s.unit is scope.unit return (s.names.Get: after found);
+		;;
+	[end: false]
+
+	[Constant: Word name: Word.NONE; i64 value: 0; ptr<PhiType> type: 0; ref Symbol found;]
+		ref ConstantSymbol made_: new ConstantSymbol;
+		made_.name is name;
+		made_.value is value;
+		made_.type is type;
+		found is made_;
+	[end]
+
+	[FirstDot: Word name: Word.NONE; : int]
+		ptr<u8> text: (Words.Text: name);
+		while int i: 0; i < (Words.Size: name); i++;
+			if text:i is '.' return i;
+		;;
+	[end: -1]
+
+	[Split: Word name: Word.NONE; NameParts parts;]
+		ptr<u8> text: (Words.Text: name);
+		int size: (Words.Size: name);
+		int from: 0;
+		while int i: 0; i <= size; i++;
+			if i < size
+				if text:i is not '.' continue;
+			;;
+			parts.list++ (Words.OfBytes: text + from i - from);
+			parts.before++ i;
+			from is i + 1;
+		;;
+	[end]
+
+	# Names, plus x.len and struct fields reached by name (task.id, a.b.c).
+	[Find: Word name: Word.NONE; ref Scope scope; ref Symbol found; : bln]
+		if (Simple: name scope found) return true;
+		if (FirstDot: name) < 0 return false;
+
+		new NameParts parts;
+		call Split: name parts;
+		int split: parts.list.len - 1;
+		while split >= 1
+			Word first: (Words.OfBytes: (Words.Text: name) parts.before:(split - 1));
+			ref Symbol head;
+			if (Simple: first scope head)
+				when head
+					is SelfFieldSymbol own
+						# self holds the struct's address: one hop to the field, then on from there
+						new Hops from_self;
+						from_self.any is true;
+						from_self.list++ own.offset;
+						return (Follow: own.self_ own.name own.type from_self parts split found);
+					;;
+					is VariableSymbol root
+						new Hops none;
+						ref VariableSymbol its: root as ref;
+						return (Follow: its root.name root.type none parts split found);
+					;;
+					else
+					;;
+				;;
+			;;
+			split--;
+		;;
+	[end: false]
+
+	# the struct whose fields a value of this type has: its own, or for a pointer to one, that one's
+	[FieldsOf: ptr<PhiType> t: 0; ref StructSymbol fields; : bln]
+		if (t.HasFields)
+			fields is t.struct_;
+			return true;
+		;;
+		if (t.IsPointer)
+			if (t.pointee.IsStruct)
+				fields is t.pointee.struct_;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# where the array or text is that a name reached, for what's read when it runs
+	[PlaceOf: ref VariableSymbol root; Word name: Word.NONE; ptr<PhiType> type: 0; int offset: 0; Hops hops; ref Symbol place;]
+		if hops.any
+			ref PathSymbol path: new PathSymbol;
+			path.name is name;
+			path.root is root;
+			path.base_offset is offset;
+			while each h in hops.list
+				path.hops++ h;
+			;;
+			path.type is type;
+			place is path;
+			return;
+		;;
+		ref FieldPathSymbol field: new FieldPathSymbol;
+		field.name is name;
+		field.root is root;
+		field.offset is offset;
+		field.type is type;
+		place is field;
+	[end]
+
+	[NameOf: ref VariableSymbol root; Word name: Word.NONE; ptr<PhiType> type: 0; int offset: 0; Hops hops; ref Expr named;]
+		ref NameExpr made_: new NameExpr;
+		ref Symbol place;
+		call PlaceOf: root name type offset hops place;
+		made_.name is name;
+		made_.symbol is place;
+		made_.head.type is type;
+		named is made_;
+	[end]
+
+	# Follows fields by name from a variable, from a part of the name on. Inside a struct a field is at a
+	# fixed offset; reaching into an object means reading the address it's at first (a hop).
+	[Follow: ref VariableSymbol root; Word name: Word.NONE; ptr<PhiType> start: 0; Hops hops; NameParts parts; int from: 0; ref Symbol found; : bln]
+		ptr<PhiType> type: start;
+		int offset: 0;
+		while int i: from; i < parts.list.len; i++;
+			Word m: parts.list:i;
+			ref StructSymbol fields;
+			ref FieldSymbol field;
+			bln has_field: false;
+			if (FieldsOf: type fields)
+				has_field is (fields.Find: m field);
+			;;
+
+			# (a struct's own field named len or max comes first)
+			if not has_field and i is parts.list.len - 1 and (m is Word.LEN or m is Word.MAX)
+				return (Length: root name type offset hops m is Word.MAX found);
+			;;
+
+			# an object, or a pointer to a struct (p.x is p:0.x), holds the address its fields are at
+			if (type.IsObject) or (type.IsPointer)
+				hops.any is true;
+				hops.list++ 0;
+			;;
+			if not has_field return false;
+			if hops.any
+				int last: hops.list.len - 1;
+				hops.list:last is hops.list:last + field.offset;
+			;;
+			else
+				offset is offset + field.offset;
+			;;
+			type is field.type;
+		;;
+		call PlaceOf: root name type offset hops found;
+	[end: true]
+
+	# x.len, or x.max: the most it can hold, elements for an array and characters for a str
+	[Length: ref VariableSymbol root; Word name: Word.NONE; ptr<PhiType> type: 0; int offset: 0; Hops hops; bln max: false; ref Symbol found; : bln]
+		bln itself: offset is 0 and not hops.any;
+		ref LengthSymbol made_: new LengthSymbol;
+		made_.name is Word.LEN;
+		if max
+			made_.name is Word.MAX;
+		;;
+		found is made_;
+
+		if type.open
+			made_.max is max;
+			if itself and root.type.open
+				made_.open_ is root;
+				return true;
+			;;
+			# a field without a size: its count (or room) is where the field is
+			ref Expr view;
+			call NameOf: root name type offset hops view;
+			made_.view is view;
+			return true;
+		;;
+
+		if not max
+			ref Expr place;
+			# counted as it's filled: read the count where the array is
+			if type.filled
+				call NameOf: root name type offset hops place;
+				made_.filled is place;
+				return true;
+			;;
+			if (type.IsInlineText) or (type.IsHeapText)
+				call NameOf: root name type offset hops place;
+				made_.text is place;
+				return true;
+			;;
+			if (type.IsArray) or (type.IsVec)
+				made_.has_count is true;
+				made_.count is type.length;
+				if (type.IsVec)
+					made_.count is (type.Lanes);
+				;;
+				return true;
+			;;
+			if (type.IsString) and itself
+				made_.text_of is root;
+				return true;
+			;;
+		;;
+		else
+			made_.has_count is true;
+			if (type.IsArray)
+				made_.count is type.length;
+				return true;
+			;;
+			if (type.IsInlineText)
+				made_.count is type.room - 1;
+				return true;
+			;;
+			if (type.IsHeapText)
+				made_.count is Binder.STR_MAX;
+				return true;
+			;;
+			if (type.IsString) and itself and root.text_ref
+				made_.has_count is false;
+				made_.text_ref is root;
+				made_.max is true;
+				return true;
+			;;
+			if (type.IsString) and itself and root.capacity > 0
+				made_.count is root.capacity - 1;
+				made_.text_of is root;
+				return true;
+			;;
+		;;
+		ref Symbol none;
+		found is none;
+	[end: false]
+}

@@ -1,0 +1,640 @@
+# Operators on values: which type the answer has, and which sums can't be what was meant (BindBinary,
+# BindSizeof and the unary operators in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use data.wide;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.folding;
+use semantics.state;
+use semantics.structs;
+use semantics.lookup;
+use semantics.wording;
+use semantics.convert;
+use semantics.ranges;
+use semantics.expressions;
+
+phi.Arithmetic:Library
+{
+	# ---------------------------------------------------------------- one value
+
+	[Unary: UnaryExpr u; ref Scope scope;]
+		call Expressions.Bind: u.operand scope;
+		ptr<PhiType> type: (Binder.TypeOf: u.operand);
+		if (type.IsWide)
+			u.head.type is type;
+			if u.op is UnaryOp.NOT
+				u.head.type is Types.bln_;
+			;;
+			# -x of a u64: no type holds every answer (as C# says too), unless x is known to be 0
+			if u.op is UnaryOp.NEGATE and type.kind is TypeKind.U64
+				Range range;
+				call Ranges.Of: u.operand range;
+				if not (range.high.IsNegative) and not (range.high.IsZero)
+					str its: (Wording.Written: u.operand);
+					call Wrong: u.head.start u.head.stop ('-' its ' is below 0, which a u64 never is, and an i64 doesn\'t hold every u64: write -(' its ' as i64) if it\'s never past 9223372036854775807');
+				;;
+			;;
+			return;
+		;;
+		if (type.IsVec)
+			# -v and ~v work on every lane (~ on its bits, as & | ^ do, for masks too)
+			u.head.type is type;
+			if u.op is UnaryOp.NOT
+				call Wrong: u.head.start u.head.stop ('not is for a bln, and this is ' (Binder.An: type) '; (v.Equal: 0) gives a mask of the lanes that are 0, and ~ turns every bit over');
+				u.head.type is Types.error;
+			;;
+			return;
+		;;
+		if (type.IsFloat)
+			u.head.type is type;
+			if u.op is UnaryOp.BIT_NOT
+				call Wrong: u.head.start u.head.stop ('~ works on whole numbers, and this is ' (Binder.An: type));
+			;;
+			elif u.op is UnaryOp.NOT
+				u.head.type is Types.bln_;
+			;;
+			return;
+		;;
+		# -x of a u32 is an i64, which holds every answer (as in C#), unless x is known to fit an int
+		# (16-bit code has no i64s: there it's an int, as before)
+		if u.op is UnaryOp.NEGATE and type.kind is TypeKind.U32 and type.length is 0 and not type.open and not (Binder.Is16: scope)
+			Range range;
+			Wide most;
+			call Ranges.Of: u.operand range;
+			call most.Set: 2147483647;
+			if (range.high.Compare: most) > 0
+				call Ranges.Recast: u.operand Types.i64_;
+				u.head.type is Types.i64_;
+				return;
+			;;
+		;;
+		when u.op
+			is UnaryOp.NEGATE
+				call Converting.Convert: u.operand Types.int_ '\'-\'';
+				u.head.type is Types.int_;
+			;;
+			is UnaryOp.BIT_NOT
+				call Converting.Convert: u.operand Types.int_ '\'~\'';
+				u.head.type is Types.int_;
+				ptr<PhiType> made_: (Binder.TypeOf: u.operand);
+				if (made_.IsUnsigned32)
+					u.head.type is Types.u32_;
+				;;
+			;;
+			is UnaryOp.NOT
+				call Converting.Convert: u.operand Types.int_ '\'not\'';
+				u.head.type is Types.bln_;
+			;;
+		;;
+	[end]
+
+	[Cast: CastExpr c; ref Scope scope;]
+		call Expressions.Bind: c.operand scope;
+		ptr<PhiType> from: (Binder.TypeOf: c.operand);
+		c.head.type is Types.error;
+		if c.target_type.name is Word.REF
+			# (where a ref takes it, BindRefAssign has read it already)
+			if (from.IsError) return;
+			# (a ref given with `as ref` to a method that takes one)
+			if (Converting.IsRefCell: from)
+				call Wrong: c.head.start c.head.stop ('\'' (Wording.Describe: c.operand) '\' is a ref already: leave \'as ref\' out, and it\'s given as it is');
+				return;
+			;;
+			call Wrong: c.head.start c.head.stop '\'as ref\' makes a reference for a ref to hold, so it goes where one is set (parent is root as ref;  ref Node walk: list as ref;) or given to a method by a call that\'s a statement (call Adopt: child as ref;). Anywhere else, set a ref variable first and use that';
+			return;
+		;;
+		ptr<PhiType> to: (Structs.Resolve: c.target_type scope false);
+		if (from.IsError) or (to.IsError) return;
+		if (from.IsVec) or (to.IsVec)
+			call Expressions.Unwritten: 'a vec as another type';
+			return;
+		;;
+		# numbers, pointers and method addresses become each other; nothing else does (an i64 or u64 to 32
+		# bits keeps the low half)
+		if not (CanCast: from) or not (CanCast: to) or (to.IsMethod) and (from.IsFloat)
+			call Wrong: c.head.start c.head.stop ('a ' (Types.Show: from) ' can\'t be used as a ' (Types.Show: to) '; only numbers, pointers and methods can');
+			return;
+		;;
+		c.head.type is to;
+	[end]
+
+	[CanCast: ptr<PhiType> t: 0; : bln]
+	[end: (t.IsNumeric) or (t.IsMethod) or (t.IsWide) or (t.IsFloat)]
+
+	# ---------------------------------------------------------------- sizeof
+
+	[Sizeof: SizeofExpr s; ref Scope scope;]
+		s.head.type is Types.int_;
+		ptr<PhiType> t: Types.error;
+		ref VariableSymbol variable;
+		if s.type_name exists
+			t is (Structs.Resolve: s.type_name scope true);
+			if s.lanes
+				s.value is 0;
+				if (t.IsVec)
+					s.value is (t.Lanes);
+				;;
+				return;
+			;;
+		;;
+		else
+			t is (SizedType: s scope variable);
+		;;
+		if (t.IsError) return;
+
+		if t.kind is TypeKind.STR and t.room > 0
+			s.value is (t.ByteSize);        # text kept in place, or an array of it
+			return;
+		;;
+		if (t.IsHeapText)
+			call Wrong: s.head.start s.head.stop 'this is text that grows (a new str field), so its room isn\'t known when the program is built; use .max';
+			return;
+		;;
+		if (t.HasFields)
+			while each f in t.struct_.fields
+				if not (f.type.IsHeapText) continue;
+				ptr<u8> its: (Words.Text: t.struct_.name);
+				ptr<u8> grows: (Words.Text: f.name);
+				call Wrong: s.head.start s.head.stop (its '\'s ' grows ' is text that grows, so ' its '\'s bytes hold where it is, not the text, and can\'t be written or sent as they are; give it a size (str ' grows ': [200];) for that');
+				return;
+			;;
+		;;
+		if t.kind is TypeKind.STR
+			call SizeofText: s t variable;
+			return;
+		;;
+		if t.kind is TypeKind.VOID
+			call Wrong: s.head.start s.head.stop 'this has no size';
+			return;
+		;;
+		if (t.IsObject)
+			s.value is t.struct_.size;      # the object, not its address
+			return;
+		;;
+		s.value is (t.ByteSize);
+	[end]
+
+	# the type of what sizeof was given: a struct or an enum by its name, or a value
+	[SizedType: SizeofExpr s; ref Scope scope; ref VariableSymbol variable; : ptr<PhiType>]
+		if s.operand is NameExpr n
+			ref Symbol symbol;
+			if not (Lookup.Find: n.name scope symbol)
+				ref StructSymbol of;
+				if (Binder.StructNamed: n.name of) return (Types.Of: of);
+				int place: (Binder.alias_places.Get: n.name);
+				if place > 0 return (Types.Of: Binder.structs:(place - 1));
+				place is (Binder.enum_places.Get: n.name);
+				if place > 0 return (Types.EnumOf: Binder.enums:(place - 1));
+			;;
+		;;
+		call Expressions.Bind: s.operand scope;
+		if s.operand is NameExpr n
+			if n.symbol exists
+				if n.symbol is VariableSymbol v
+					variable is v as ref;
+				;;
+			;;
+		;;
+	[end: (Binder.TypeOf: s.operand)]
+
+	# (a str's room is decided where it's declared)
+	[SizeofText: SizeofExpr s; ptr<PhiType> t: 0; ref VariableSymbol variable;]
+		if variable exists
+			ptr<u8> name: (Words.Text: variable.name);
+			if variable.text_ref
+				call Wrong: s.head.start s.head.stop ('\'' name '\' is the caller\'s str, so its room isn\'t known when the program is built; use ' name '.max');
+				return;
+			;;
+			if variable.grows
+				call Wrong: s.head.start s.head.stop ('\'' name '\' has no size, so it grows as it\'s written and its room isn\'t known when the program is built; give it one (str ' name ': [40];) to pass it as a buffer, or build it with ' name ' is ... and ' name '++ ...');
+				return;
+			;;
+			if not (t.IsArray)
+				s.value is variable.capacity;
+				return;
+			;;
+		;;
+		call Wrong: s.head.start s.head.stop 'the size of a str depends on its declaration; use sizeof on a str variable';
+	[end]
+
+	# ---------------------------------------------------------------- two values
+
+	[EitherWrong: BinaryExpr b; : bln]
+		ptr<PhiType> left: (Binder.TypeOf: b.left);
+		ptr<PhiType> right: (Binder.TypeOf: b.right);
+		if not (left.IsError) and not (right.IsError) return false;
+		b.head.type is Types.error;
+	[end: true]
+
+	[AnswerIs: BinaryExpr b; ptr<PhiType> type: 0;]
+		b.head.type is type;
+		if (Ranges.IsTest: b.op)
+			b.head.type is Types.bln_;
+		;;
+	[end]
+
+	[Binary: BinaryExpr b; ref Scope scope;]
+		call Expressions.Bind: b.left scope;
+		call Expressions.Bind: b.right scope;
+		if (EitherWrong: b) return;
+		ptr<PhiType> left: (Binder.TypeOf: b.left);
+		ptr<PhiType> right: (Binder.TypeOf: b.right);
+		if (left.IsVec) or (right.IsVec)
+			call Expressions.Unwritten: 'a sum of vecs';
+			return;
+		;;
+
+		# a ref asked whether it exists, or compared with empty: the object it refers to, if it's still
+		# there ((r.Live), a pointer that's 0 when it isn't)
+		if (Converting.IsRefCell: left) and (b.exists_test or (Converting.IsEmpty: b.right))
+			call Expressions.ThroughRef: b.left scope;
+			if (Converting.IsEmpty: b.right)
+				call Converting.AsNumber: b.right 0;
+			;;
+		;;
+		elif (Converting.IsRefCell: right) and (Converting.IsEmpty: b.left)
+			call Expressions.ThroughRef: b.right scope;
+			call Converting.AsNumber: b.left 0;
+		;;
+		if (EitherWrong: b) return;
+		left is (Binder.TypeOf: b.left);
+		right is (Binder.TypeOf: b.right);
+
+		if b.exists_test
+			if not (Exists: b left scope) return;
+			right is (Binder.TypeOf: b.right);
+		;;
+		bln comparison: (Ranges.IsComparison: b.op);
+		bln logical: (Ranges.IsLogical: b.op);
+
+		# two whole arrays: their lengths and every element
+		if comparison and ((left.IsArray) or (right.IsArray))
+			b.head.type is Types.bln_;
+			if b.op is not BinaryOp.EQUAL and b.op is not BinaryOp.NOT_EQUAL
+				call Wrong: b.head.start b.head.stop 'arrays can only be compared with is / == and is not / !=';
+			;;
+			elif (ArrayPair: b)
+				b.array_compare is true;
+			;;
+			return;
+		;;
+
+		# two objects (or structs) are compared by their values; empty is no object at all
+		if (left.HasFields) or (right.HasFields) or (Converting.IsEmpty: b.left) or (Converting.IsEmpty: b.right)
+			call ObjectCompare: b scope;
+			return;
+		;;
+
+		# two strings are compared as text (< and the rest put them in order a byte at a time, as C's strcmp
+		# does); a one-character string next to a number (like greeting:0 is 'h') is its character code instead
+		if comparison and (left.IsString) and (right.IsString)
+			b.head.type is Types.bln_;
+			return;
+		;;
+
+		# an enum's values are only compared with values of the same enum
+		if comparison and ((left.IsEnum) or (right.IsEnum)) and left is not right
+			ptr<PhiType> kind: left;
+			ptr<PhiType> other: right;
+			if not (left.IsEnum)
+				kind is right;
+				other is left;
+			;;
+			ptr<u8> its: (Types.Show: kind);
+			call Wrong: b.head.start b.head.stop ((Binder.An: kind) ' is compared with ' its '\'s own values (like ' its '.' (Words.Text: kind.enum_.members:0.name) '), and this is ' (Binder.An: other) '; write `as ' its '` if that\'s meant');
+		;;
+
+		# floating point: the other side becomes one too, and the wider of two kinds wins
+		if ((left.IsFloat) or (right.IsFloat)) and not logical
+			if b.op >= BinaryOp.BIT_AND and b.op <= BinaryOp.SHIFT_RIGHT
+				str its: (Wording.Describe: b.right);
+				if (left.IsFloat)
+					its is (Wording.Describe: b.left);
+				;;
+				call Wrong: b.head.start b.head.stop ('this works on whole numbers; for a floating point number, write (' its ' as int)');
+				b.head.type is Types.error;
+				return;
+			;;
+			ptr<PhiType> real: (FloatType: left right);
+			call Converting.Convert: b.left real 'the left side';
+			call Converting.Convert: b.right real 'the right side';
+			call AnswerIs: b real;
+			return;
+		;;
+
+		bln shift: b.op is BinaryOp.SHIFT_LEFT or b.op is BinaryOp.SHIFT_RIGHT;
+
+		# 64-bit: the other side is made 64 bits too (a shift's count stays a number)
+		if ((left.IsWide) or (right.IsWide)) and not logical
+			ptr<PhiType> wide: (ArithmeticType: left right);
+			if shift
+				if (right.IsWide)
+					call WrongIn: b.right ('a shift\'s count is a number of bits; write (' (Wording.Describe: b.right) ' as int)');
+				;;
+				call ShiftCountFits: b 64;
+				call Converting.Convert: b.left left 'the left side';
+				b.head.type is (Binder.TypeOf: b.left);
+				return;
+			;;
+			ptr<PhiType> both: (MixedSigns: b 64 scope);
+			if both is not 0
+				wide is both;
+			;;
+			call Converting.Convert: b.left wide 'the left side';
+			call Converting.Convert: b.right wide 'the right side';
+			call AnswerIs: b wide;
+			call ConstantFits: b wide;
+			return;
+		;;
+
+		if comparison
+			call TextByte: b.left right;
+			call TextByte: b.right left;
+		;;
+
+		# (math on a pointer keeps all of it: only where the answer goes can cut it)
+		if not (left.IsPointer) and not (Converting.PointerMath: b.left)
+			call Converting.Convert: b.left Types.int_ 'the left side';
+		;;
+		if not (right.IsPointer) and not (Converting.PointerMath: b.right)
+			call Converting.Convert: b.right Types.int_ 'the right side';
+		;;
+		if not logical and not shift
+			ptr<PhiType> wider: (MixedSigns: b 32 scope);
+			if wider is not 0
+				# an int and a u32 that the compiler can't see share a type: both as i64s, which hold either
+				call Ranges.Recast: b.left wider;
+				call Ranges.Recast: b.right wider;
+				call AnswerIs: b wider;
+				b.mixed_sum is not comparison;
+				call ConstantFits: b wider;
+				return;
+			;;
+		;;
+		call AnswerIs: b (ArithmeticType: (Binder.TypeOf: b.left) (Binder.TypeOf: b.right));
+		if not (Ranges.IsTest: b.op)
+			call ConstantFits: b b.head.type;
+		;;
+		if shift
+			call ShiftCountFits: b 32;
+		;;
+	[end]
+
+	# x exists: what "there is one" means for what x is; false after an error
+	[Exists: BinaryExpr b; ptr<PhiType> t: 0; ref Scope scope; : bln]
+		if (t.IsObject)
+			ref EmptyExpr nothing: new EmptyExpr;
+			ptr<ExprHead> head: (b.right.Head);
+			nothing.head.start is head.start;
+			nothing.head.stop is head.stop;
+			b.op is BinaryOp.NOT_EQUAL;
+			b.right is nothing;
+			call Expressions.Bind: b.right scope;
+			return true;
+		;;
+		if (t.IsPointer) or (t.IsMethod)
+			b.op is BinaryOp.NOT_EQUAL;             # (not 0)
+			return true;
+		;;
+		if ((t.IsWide) or (t.IsNumeric) and not (t.IsEnum)) and (t.IsSigned) return true;
+		ptr<u8> its: (Binder.An: t);
+		if (t.IsNumeric) and not (t.IsEnum) and not (t.IsChar) and t.kind is not TypeKind.BOOL
+			call Wrong: b.head.start b.head.stop ('exists asks if a number isn\'t less than zero, and ' its ' never is, so this is always true; compare it with what stands for none (like `is not 0`)');
+		;;
+		else
+			call Wrong: b.head.start b.head.stop ('exists is for a number that\'s less than zero when there\'s none (an int: an index, a count), an object (not empty) or a pointer (not 0), and this is ' its);
+		;;
+		b.head.type is Types.bln_;
+	[end: false]
+
+	# 'é' is two bytes of text, so one byte of a str is never it
+	[TextByte: ref Expr literal; ptr<PhiType> other: 0;]
+		if literal is StringExpr s
+			int size: (Words.Size: s.value);
+			if size < 2 or not (other.IsNumeric) return;
+			if (other.ElementSize) is not 1 return;
+			int code: (Folding.Character: s.value);
+			if code < 0 return;
+			ptr<u8> shown: (Words.Text: s.value);
+			call WrongIn: literal ('\'' shown '\' is ' size ' bytes of text (it\'s past ASCII), and this compares it with ' (Binder.An: other) ', one byte, which is never it; compare a whole character\'s number (Utf8.At gives it, and \'' shown '\' is ' code '), or look for the text with has');
+		;;
+	[end]
+
+	# Two arrays that can be compared: the same kind of element. False after saying why not.
+	[ArrayPair: BinaryExpr b; : bln]
+		ptr<PhiType> left: (Binder.TypeOf: b.left);
+		ptr<PhiType> right: (Binder.TypeOf: b.right);
+		if not (left.IsArray)
+			call WrongIn: b.left ('an array is compared with another whole array, and this is ' (Binder.An: left));
+			return false;
+		;;
+		if not (right.IsArray)
+			call WrongIn: b.right ('an array is compared with another whole array, and this is ' (Binder.An: right));
+			return false;
+		;;
+		ptr<PhiType> one: (Types.Element: left);
+		ptr<PhiType> two: (Types.Element: right);
+		if one is two return true;
+		call Wrong: b.head.start b.head.stop ('\'' (Wording.Describe: b.left) '\' holds ' (Binder.An: one) ' and \'' (Wording.Describe: b.right) '\' ' (Binder.An: two) '; they have to hold the same kind');
+	[end: false]
+
+	[IsObjectValue: ref Expr e; : bln]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+	[end: (type.HasFields) and (Converting.IsPlace: e)]
+
+	# a is b on objects: equal when their values are (following new fields); x is empty: no object
+	[ObjectCompare: BinaryExpr b; ref Scope scope;]
+		ptr<PhiType> left: (Binder.TypeOf: b.left);
+		ptr<PhiType> right: (Binder.TypeOf: b.right);
+		b.head.type is Types.bln_;
+		if b.op is not BinaryOp.EQUAL and b.op is not BinaryOp.NOT_EQUAL
+			if (Ranges.IsComparison: b.op)
+				call Wrong: b.head.start b.head.stop 'objects can only be compared with is / == and is not / !=';
+				return;
+			;;
+			# (count + 1 with count a struct isn't a comparison at all)
+			ptr<PhiType> its: right;
+			str name: (Wording.Describe: b.right);
+			if (left.HasFields)
+				its is left;
+				name is (Wording.Describe: b.left);
+			;;
+			ptr<u8> more: '';
+			if (Converting.IsRefCell: its)
+				more is ': a field of what it refers to is written after a dot';
+			;;
+			call Wrong: b.head.start b.head.stop ('this works on numbers, and \'' name '\' is ' (Binder.An: its) more);
+			return;
+		;;
+
+		if (Converting.IsEmpty: b.left)
+			call EmptyCompare: b b.right;
+			return;
+		;;
+		if (Converting.IsEmpty: b.right)
+			call EmptyCompare: b b.left;
+			return;
+		;;
+		bln fits: (IsObjectValue: b.left) and (IsObjectValue: b.right);
+		if fits
+			fits is (Converting.RefFits: left.struct_ right.struct_) or (Converting.RefFits: right.struct_ left.struct_);
+		;;
+		if not fits
+			call Wrong: b.head.start b.head.stop ('a ' (Types.Show: left) ' can\'t be compared with a ' (Types.Show: right));
+			return;
+		;;
+		if (Binder.Is16: scope)
+			call Wrong: b.head.start b.head.stop 'comparing whole structs needs 32-bit code (a Kernel or a Program); compare their fields';
+			return;
+		;;
+		b.object_compare is left.struct_;
+	[end]
+
+	[EmptyCompare: BinaryExpr b; ref Expr other;]
+		ptr<PhiType> type: (Binder.TypeOf: other);
+		if (Converting.IsEmpty: other) or not (type.IsObject)
+			call WrongIn: other ('only an object can be empty, and this is a ' (Types.Show: type));
+			return;
+		;;
+		b.object_compare is type.struct_;
+	[end]
+
+	# ---------------------------------------------------------------- which type
+
+	[FloatWidth: ptr<PhiType> t: 0; : int]
+		if t.kind is TypeKind.F64 return 3;
+		if t.kind is TypeKind.F32 return 2;
+		if t.kind is TypeKind.F16 return 1;
+	[end: 0]
+
+	# math with a floating point number: the wider kind of the two (a whole number takes the other's)
+	[FloatType: ptr<PhiType> a: 0; ptr<PhiType> b: 0; : ptr<PhiType>]
+		if (FloatWidth: a) >= (FloatWidth: b) return a;
+	[end: b]
+
+	[ArithmeticType: ptr<PhiType> a: 0; ptr<PhiType> b: 0; : ptr<PhiType>]
+		if (a.IsWide) or (b.IsWide)
+			if a.kind is TypeKind.U64 or b.kind is TypeKind.U64 return Types.u64_;
+			return Types.i64_;
+		;;
+		if (a.IsUnsigned32) or (b.IsUnsigned32) return Types.u32_;
+	[end: Types.int_]
+
+	[IsUnsignedOf: ptr<PhiType> t: 0; int width: 0; : bln]
+		if width is 64 return (t.kind is TypeKind.U64);
+	[end: t.kind is TypeKind.U32]
+
+	[IsSignedOf: ptr<PhiType> t: 0; int width: 0; : bln]
+		if t.kind is TypeKind.I64 return (width is 64);
+	[end: t.kind is TypeKind.I32 or t.kind is TypeKind.I16 or t.kind is TypeKind.I8]
+
+	# A signed number and an unsigned one of the same width, worked out together (C#'s rule, with what the
+	# compiler can see): as the unsigned type when the signed one can't be negative, as the signed type when
+	# the unsigned one is below its top, else as a type that holds both: an int and a u32 as i64s (given
+	# back), an i64 and a u64 an error, as no type holds both. 0 when there's nothing to choose (or the
+	# unsigned one is made signed here).
+	[MixedSigns: BinaryExpr b; int width: 0; ref Scope scope; : ptr<PhiType>]
+		# (16-bit code has no 64-bit numbers: its sums stay as they were)
+		if (Binder.Is16: scope) return 0;
+		# (&, | and ^ work on bits, which come out the same in either type: unsigned)
+		if b.op is BinaryOp.BIT_AND or b.op is BinaryOp.BIT_OR or b.op is BinaryOp.BIT_XOR return 0;
+		ptr<PhiType> left: (Binder.TypeOf: b.left);
+		ptr<PhiType> right: (Binder.TypeOf: b.right);
+		if not (Ranges.WholeNumber: left) or not (Ranges.WholeNumber: right) return 0;
+		bln left_unsigned: (IsUnsignedOf: left width) and (IsSignedOf: right width);
+		bln right_unsigned: (IsUnsignedOf: right width) and (IsSignedOf: left width);
+		if not left_unsigned and not right_unsigned return 0;
+		if (Converting.PointerMath: b.left) or (Converting.PointerMath: b.right) return 0;
+
+		Range signed_range;
+		Range unsigned_range;
+		if left_unsigned
+			call Ranges.Of: b.right signed_range;
+			call Ranges.Of: b.left unsigned_range;
+		;;
+		else
+			call Ranges.Of: b.left signed_range;
+			call Ranges.Of: b.right unsigned_range;
+		;;
+		if (signed_range.NeverNegative) return 0;           # never negative: as the unsigned type
+		ptr<PhiType> signed_type: Types.int_;
+		if width is 64
+			signed_type is Types.i64_;
+		;;
+		Range holds;
+		call Ranges.WholeRange: signed_type holds;
+		if (unsigned_range.high.Compare: holds.high) <= 0
+			# never past the signed type's top: as the signed type, with nothing to check
+			if left_unsigned
+				call Ranges.Recast: b.left signed_type;
+			;;
+			else
+				call Ranges.Recast: b.right signed_type;
+			;;
+			if width is 64 return Types.i64_;
+			return 0;
+		;;
+		if width is 64 and not b.said_mixed
+			b.said_mixed is true;
+			str signed: (Wording.Describe: b.left);
+			str unsigned: (Wording.Describe: b.right);
+			if left_unsigned
+				signed is (Wording.Describe: b.right);
+				unsigned is (Wording.Describe: b.left);
+			;;
+			call Wrong: b.head.start b.head.stop ('this works out ' (Binder.An: left) ' and ' (Binder.An: right) ' together, and no type holds every value of both (an i64 can be below 0, a u64 past an i64\'s top): write `as u64` on ' signed ' if it\'s never below 0, or `as i64` on ' unsigned ' if it\'s never past 9223372036854775807');
+		;;
+	[end: Types.i64_]
+
+	# Numbers written in place, worked out when building: a sum, difference or product that its type can't
+	# hold is an error, as in C#, never another number (0 - 2147483649 in a u32).
+	[ConstantFits: BinaryExpr b; ptr<PhiType> type: 0;]
+		if b.op is not BinaryOp.ADD and b.op is not BinaryOp.SUBTRACT and b.op is not BinaryOp.MULTIPLY return;
+		if not (Ranges.WholeNumber: type) return;
+		Wide exact;
+		Wide other;
+		if not (Ranges.Known: b.left exact) return;
+		if not (Ranges.Known: b.right other) return;
+		ptr<u8> sign: '*';
+		if b.op is BinaryOp.ADD
+			sign is '+';
+			call exact.Add: other;
+		;;
+		elif b.op is BinaryOp.SUBTRACT
+			sign is '-';
+			call exact.Subtract: other;
+		;;
+		else
+			call exact.Multiply: other;
+		;;
+		Range holds;
+		call Ranges.WholeRange: type holds;
+		if (holds.Has: exact) or b.said_mixed return;
+		b.said_mixed is true;
+		str left: (Wording.Written: b.left);
+		str right: (Wording.Written: b.right);
+		str message: (left ' ' sign ' ' right ' is ' (Ranges.Show: exact) ', which ' (Binder.An: type) ' can\'t hold, and that\'s what this is worked out in');
+		if not (type.IsWide)
+			message++ ': write (' left ' as i64) ' sign ' ' right ' to work it out in an i64, or `as ' (Types.Show: type) '` around it for its low ' (Ranges.WholeBits: type) ' bits';
+		;;
+		call Wrong: b.head.start b.head.stop message;
+	[end]
+
+	# A shift by a written count as wide as what's shifted, or wider (1 << 42 in an int), or below 0: the
+	# machine takes the count's low bits, so it isn't what was written.
+	[ShiftCountFits: BinaryExpr b; int bits: 0;]
+		i64 count: 0;
+		if not (Folding.Evaluate: b.right addr count) return;
+		if count >= 0 and count < bits return;
+		ptr<PhiType> type: b.head.type;
+		if bits is 64
+			type is (Binder.TypeOf: b.left);
+		;;
+		str hint: '';
+		if bits is 32 and count < 64
+			hint is ('; to shift in 64 bits, make the value one first: (' (Wording.WrittenAs: b.left 'u64') ') << ' count);
+		;;
+		call WrongIn: b.right ('a shift by ' count ' of ' (Binder.An: type) ', ' bits ' bits: a count must be 0 to ' (bits - 1) hint);
+	[end]
+}

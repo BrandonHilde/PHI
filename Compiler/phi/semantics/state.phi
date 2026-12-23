@@ -257,6 +257,10 @@ phi.Naming:Library
 
 phi.Binder:Library
 {
+	# The most bytes a str without a size can grow to (32-bit kernels and programs): what fits in its
+	# room's 30 bits, with the zero. So it grows for as long as there's memory.
+	const int STR_MAX: 0x3FFFFFFE;
+
 	ref SourceFile main_file;
 	ref DiagnosticBag said;
 	Host host;
@@ -267,6 +271,7 @@ phi.Binder:Library
 
 	bln has_units[4];           # by UnitKind
 	ref BoundUnit units[4];
+	UnitKind main_unit;         # the one structs' methods are in
 	ref Scope scopes[];         # each class's that has a unit, in order
 
 	new MethodTable methods;
@@ -280,6 +285,8 @@ phi.Binder:Library
 	ref EnumSymbol enums[];
 	new ByWord enum_places;
 	new ByWord templates;           # the structs that take types, by their place in the program's list and 1
+
+	ref MethodSymbol wrong_methods[];   # those of structs made from templates that have something wrong (MethodSymbol.wrong)
 
 	int unsafe_depth;
 
@@ -296,6 +303,7 @@ phi.Binder:Library
 			has_units:i is false;
 		;;
 		scopes.len is 0;
+		wrong_methods.len is 0;
 		call methods.Clear;
 		call to_come.Clear;
 		structs.len is 0;
@@ -341,6 +349,11 @@ phi.Binder:Library
 		if place is 0 return false;
 		found is structs:(place - 1);
 	[end: true]
+
+	# code that's elsewhere: a compiled library's, or one the final build compiles (none yet: the port reads
+	# no compiled libraries until step e)
+	[IsOutside: ref SourceFile of; : bln]
+	[end: false]
 
 	# 16-bit code: the boot sector's, or the OS classes'
 	[Is16: ref Scope scope; : bln]

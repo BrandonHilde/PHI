@@ -1106,6 +1106,8 @@ struct.BinaryExpr has Expr
 	bln exists_test;                 # written `x exists`
 	ref StructSymbol object_compare; # set by the binder when two objects (or an object and empty) are compared,
 	bln array_compare;               # and when two whole arrays are, element by element
+	bln mixed_sum;                   # a sum of an int and a u32 worked out as i64s, for saying so where it doesn't fit
+	bln said_mixed;                  # what's wrong with its numbers has been said
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]

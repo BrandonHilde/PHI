@@ -10,6 +10,10 @@ use semantics.symbols;
 use semantics.state;
 use semantics.structs;
 use semantics.systems;
+use semantics.lookup;
+use semantics.ranges;
+use semantics.convert;
+use semantics.declare;
 
 phi.Binding:Library
 {
@@ -27,6 +31,10 @@ phi.Binding:Library
 		call Binder.Start: program bag host;
 		call Structs.Start;
 		call Systems.Start: program;
+		call Lookup.Start;
+		call Ranges.Start;
+		call Converting.Start;
+		call Declaring.Start;
 
 		# Kernel classes make a 32-bit kernel, Program classes a user program (and a system's own classes,
 		# :Linux or :Windows, are a program's); otherwise it's a 16-bit program. What's for another system

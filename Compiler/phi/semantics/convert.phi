@@ -1,0 +1,577 @@
+# A value going where a type is wanted (Convert, and what it asks, in
+# Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use program;
+use syntax.tree;
+use syntax.parser;
+use semantics.types;
+use semantics.symbols;
+use semantics.folding;
+use semantics.state;
+use semantics.structs;
+use semantics.lookup;
+use semantics.wording;
+use semantics.expressions;
+
+phi.Converting:Library
+{
+	Word spot;                      # a ref's two fields: where its object is, and which of those that were there
+	Word count;
+
+	[Start]
+		spot is (Words.Of: 'spot');
+		count is (Words.Of: 'count');
+	[end]
+
+	# ---------------------------------------------------------------- refs
+
+	# a ref: lang/ref.phi's Ref<Item>, in place or lent to a method
+	[IsRefCell: ptr<PhiType> t: 0; : bln]
+		if not (t.HasFields) return false;
+		if not (Types.IsRefName: t.struct_.name) return false;
+		ref FieldSymbol field;
+		if not (t.struct_.Find: spot field) return false;
+		if not (field.type.IsPointer) return false;
+	[end: (t.struct_.Find: count field)]
+
+	# the struct a ref refers to: Node, for a ref Node; false for what's no ref
+	[RefersTo: ptr<PhiType> t: 0; ref StructSymbol to; : bln]
+		if not (IsRefCell: t) return false;
+		ref FieldSymbol field;
+		if not (t.struct_.Find: spot field) return false;
+		if field.type.pointee.kind is not TypeKind.STRUCT return false;
+		to is field.type.pointee.struct_;
+	[end: true]
+
+	# A ref that goes where a ref to wanted does: one to the same struct, or, where wanted is an interface,
+	# one to a struct that has it (ref Node n: number;  with number a ref Number, and struct.Number has
+	# Node). Both are the same two fields, so it goes as it is.
+	[RefFits: ref StructSymbol given; ref StructSymbol wanted; : bln]
+		if given is wanted return true;
+		if given is empty or wanted is empty return false;
+		if not (Types.IsRefName: given.name) or not (Types.IsRefName: wanted.name) return false;
+		ref StructSymbol from;
+		ref StructSymbol to;
+		if not (RefersTo: (Types.Of: given) from) return false;
+		if not (RefersTo: (Types.Of: wanted) to) return false;
+	[end: (Structs.IsOrHas: from to)]
+
+	# ---------------------------------------------------------------- what a value is
+
+	# a call whose result is a new object, which the caller takes over
+	[IsObjectCall: ref Expr e; : bln]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if not (type.IsObject) return false;
+	[end: (IsCall: e)]
+
+	[IsCall: ref Expr e; : bln]
+		when e
+			is CallExpr c
+				return true;
+			;;
+			is NameExpr n
+				return (n.call_ exists);
+			;;
+			is MemberExpr m
+				return (m.call_ exists);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# Whether it's a place that holds an object PHI owns: a new variable, or a new field (every object
+	# field is one). Those can be allocated, handed over and freed.
+	[IsOwnedPlace: ref Expr e; : bln]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if not (type.IsObject) return false;
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				when n.symbol
+					is VariableSymbol v
+						return (v.ownership is Ownership.OWNED);
+					;;
+					is FieldPathSymbol f
+						return true;
+					;;
+					is SelfFieldSymbol s
+						return true;
+					;;
+					is PathSymbol p
+						return true;
+					;;
+					else
+					;;
+				;;
+			;;
+			is MemberExpr m
+				return (m.call_ is empty);
+			;;
+			is IndexExpr i
+				ptr<PhiType> of: (Binder.TypeOf: i.target);
+				return (of.IsObjectArray);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a variable, field or element by the kind of expression it is
+	[IsPlace: ref Expr e; : bln]
+		when e
+			is NameExpr n
+				return true;
+			;;
+			is IndexExpr i
+				return true;
+			;;
+			is MemberExpr m
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[IsEmpty: ref Expr e; : bln]
+		if e is EmptyExpr x
+			return true;
+		;;
+	[end: false]
+
+	[IsZero: ref Expr e; : bln]
+		i64 value: 1;
+		if not (Folding.Evaluate: e addr value) return false;
+	[end: value is 0]
+
+	# The number of a text that's one character, or -1 for anything else.
+	[CharacterOf: ref Expr e; : int]
+		if e is StringExpr s
+			return (Folding.Character: s.value);
+		;;
+	[end: -1]
+
+	# that number in the text's place
+	[AsNumber: ref Expr e; int character: 0;]
+		ptr<ExprHead> head: (e.Head);
+		ref NumberExpr made_: new NumberExpr;
+		made_.value is character;
+		made_.head.start is head.start;
+		made_.head.stop is head.stop;
+		made_.head.type is Types.int_;
+		e is made_;
+	[end]
+
+	[Address: ref Expr e; ptr<PhiType> type: 0; bln borrows: false;]
+		ptr<ExprHead> head: (e.Head);
+		ref AddrExpr made_: new AddrExpr;
+		made_.operand is e;
+		made_.borrows is borrows;
+		made_.head.start is head.start;
+		made_.head.stop is head.stop;
+		made_.head.type is type;
+		e is made_;
+	[end]
+
+	# Why a value can't go where an interface goes, or '' when it can: a struct that has it, as a call's
+	# new object or one a new variable, field or element owns (an object keeps its type table just before
+	# it, which a struct stored in place doesn't have).
+	[InterfaceError: ref Expr value; ref StructSymbol iface; : str]
+		ptr<PhiType> type: (Binder.TypeOf: value);
+		if (type.IsError) return '';
+		ptr<u8> its: (Words.Text: iface.name);
+		bln right: false;
+		if (type.HasFields)
+			if type.struct_ is iface and (type.IsObject) return '';
+			right is not type.struct_.is_interface and (Structs.HasInterface: type.struct_ iface);
+		;;
+		if not right
+			str why: ('a ' its ' holds an object of a struct that has ' its ', and this is ' (Binder.An: type));
+			if (type.HasFields)
+				if not type.struct_.is_interface and iface.members.len > 0
+					why++ ' (struct.' (Words.Text: type.struct_.name) ' has ' its ' { ... } would give it one)';
+				;;
+			;;
+			return why;
+		;;
+		if (IsObjectCall: value) or (IsOwnedPlace: value) return '';
+		ptr<u8> name: (Words.Text: type.struct_.name);
+		ptr<u8> how: 'borrowed';
+		if (type.IsStruct)
+			how is 'stored in place';
+		;;
+	[end: ('a ' its ' takes a ' name ' that\'s an object: this one is ' how ', so declare it with new (new ' name ' ' (Wording.Describe: value) ';)')]
+
+	# ---------------------------------------------------------------- pointers
+
+	# p + n or p - n: a pointer moved, which keeps all of it. (p - q is how far apart they are: a number.)
+	[PointerMath: ref Expr e; : bln]
+		if e is BinaryExpr b
+			if b.op is not BinaryOp.ADD and b.op is not BinaryOp.SUBTRACT return false;
+			ptr<PhiType> left: (Binder.TypeOf: b.left);
+			ptr<PhiType> right: (Binder.TypeOf: b.right);
+			bln from_left: (left.IsPointer) or (PointerMath: b.left);
+			bln from_right: (right.IsPointer) or (PointerMath: b.right);
+			return (from_left is not from_right);
+		;;
+	[end: false]
+
+	# The pointer type of p + n, n + p or p - n (through more of them, as in p + i - 1): the address moves
+	# and it still points at the same kind of thing. 0 for what's no pointer.
+	[MovedPointer: ref Expr e; : ptr<PhiType>]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsPointer) return type;
+		if e is BinaryExpr b
+			if b.op is not BinaryOp.ADD and b.op is not BinaryOp.SUBTRACT return 0;
+			ptr<PhiType> left: (MovedPointer: b.left);
+			ptr<PhiType> right: (MovedPointer: b.right);
+			if left is not 0 and right is 0 return left;
+			if right is not 0 and left is 0 and b.op is BinaryOp.ADD return right;
+		;;
+	[end: 0]            # (p - q is a distance, not a pointer)
+
+	# In a list of things to print or write into a str, text + n is still text (the rest of it from n on),
+	# as it is in [end: text + n]; elsewhere p + n is a number.
+	[KeepTextPointer: ref Expr e;]
+		if e is BinaryExpr b
+			ptr<PhiType> type: (Binder.TypeOf: e);
+			if (type.IsPointer) return;
+			ptr<PhiType> moved: (MovedPointer: e);
+			if moved is 0 return;
+			if (moved.IsTextPointer)
+				b.head.type is moved;
+			;;
+		;;
+	[end]
+
+	# In 64-bit code a pointer is 64 bits and an int 32, so a pointer put in a number loses its top half,
+	# and a number put in a pointer never had one, with nothing said. `as` says it's meant; a constant (0,
+	# say, or an address) goes in a pointer whole. A pointer losing its top half is an error: it works
+	# until the program's memory is above 4 GB.
+	[PointerWidth: ref Expr e; ptr<PhiType> from: 0; ptr<PhiType> to: 0; ptr<u8> what: 0;]
+		if not (Hosts.Is64: Binder.host) or not (from.IsNumeric) or not (to.IsNumeric) return;
+		bln from_pointer: (from.IsPointer) or (PointerMath: e);
+		bln to_pointer: (to.IsPointer);
+		if from_pointer is to_pointer return;
+		ptr<u8> its: (Types.Show: to);
+		if from_pointer
+			call WrongIn: e (what ' is ' (Binder.An: to) ', which keeps only 32 bits of this pointer in 64-bit code; write `as ' its '` if that\'s meant');
+			return;
+		;;
+		i64 value: 0;
+		if (Folding.Evaluate: e addr value) return;
+		call Warn: e (what ' is a ' its ', 64 bits in 64-bit code, and this is ' (Binder.An: from) ', so its top half is lost; write `as ' its '` if that\'s meant');
+	[end]
+
+	# ---------------------------------------------------------------- rows
+
+	# A row where an array is wanted (table:r indexed, gone through, measured or handed to a method that
+	# takes an array): its cells, which is the array it stands for.
+	[Cells: ref Expr e;]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsError) or (type.IsArray) return;
+		ref StructSymbol row;
+		ref FieldSymbol cells;
+		if not (Lookup.FieldsOf: type row) return;
+		if not row.decl.is_row return;
+		if not (row.Find: Structs.row_cells cells) return;
+		# (e is bound already: binding it again would say what's wrong in it twice)
+		ptr<ExprHead> head: (e.Head);
+		ref MemberExpr made_: new MemberExpr;
+		made_.target is e;
+		made_.member is Structs.row_cells;
+		made_.member_start is head.start;
+		made_.member_stop is head.stop;
+		made_.head.start is head.start;
+		made_.head.stop is head.stop;
+		made_.head.type is cells.type;
+		made_.field is cells;
+		e is made_;
+	[end]
+
+	# ---------------------------------------------------------------- converting
+
+	# A left shift done in 32 bits, its answer made 64 (u64 big: 1 << n): bits shifted past the 32nd are
+	# gone before it's widened, and a 1 shifted into the top bit makes it negative. Fine when the shift is
+	# all written and fits (1 << 4).
+	[WarnShift: ref Expr e; ptr<PhiType> target: 0;]
+		if e is BinaryExpr b
+			if b.op is not BinaryOp.SHIFT_LEFT return;
+			ptr<PhiType> type: (Binder.TypeOf: e);
+			if (type.IsWide) or not (type.IsNumeric) return;
+			i64 by: 0;
+			if (Folding.Evaluate: b.right addr by)
+				if by < 0 or by > 31 return;            # (that's an error of its own)
+				i64 folded: 0;
+				if (Folding.Evaluate: e addr folded)
+					if folded >= 0 and folded <= 2147483647 and by < 31 return;
+				;;
+			;;
+			str fixed: (Wording.WrittenAs: b.left (Types.Show: target));
+			call Warn: e ('this shift is done in 32 bits and its answer then made ' (Binder.An: target) ', so what goes past bit 31 is lost; to shift in 64 bits, make the value 64 bits first: (' fixed ') << ' (Wording.Written: b.right));
+		;;
+	[end]
+
+	# A number written there that the type can't hold (u8 small: 300;) is a mistake, not a wrap: what fits
+	# its bits either way goes in (-1 and 0xFF are both a u8's), and `as` says a cut is meant. False when
+	# that's been said.
+	[Fits: ref Expr e; ptr<PhiType> target: 0; : bln]
+		if e is CastExpr c
+			return true;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (target.IsArray) or (type.IsString) return true;
+		int bits: 0;
+		when target.kind
+			is TypeKind.U8 TypeKind.I8 TypeKind.CHR
+				bits is 8;
+			;;
+			is TypeKind.U16 TypeKind.I16
+				bits is 16;
+			;;
+			else
+				return true;
+			;;
+		;;
+		i64 written: 0;
+		if not (Folding.Evaluate: e addr written) return true;
+		i64 half: (1 as i64) << (bits - 1);
+		i64 whole: (1 as i64) << bits;
+		if written >= -half and written < whole return true;
+		i64 least: 0;
+		i64 most: whole - 1;
+		if (target.IsSigned)
+			least is -half;
+			most is half - 1;
+		;;
+		call WrongIn: e (written ' doesn\'t fit ' (Binder.An: target) ', which holds ' least ' to ' most '; for its low ' bits ' bits, write `as ' (Types.Show: target) '`');
+	[end: false]
+
+	# Makes e go where a target is wanted: itself, or what stands for it there (a struct's address where a
+	# parameter borrows it, a character's number). What can't is an error, which says what it's for.
+	[Convert: ref Expr e; ptr<PhiType> target: 0; ptr<u8> what: 0;]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsError) or (target.IsError) return;
+		if (target.IsVec) or (type.IsVec)
+			call Expressions.Unwritten: 'a vec where a type is wanted';
+		;;
+		if (target.IsWide)
+			call WarnShift: e target;
+		;;
+		if not (Fits: e target) return;
+
+		# a struct parameter borrows: an object, a struct in place, or a pointer to one
+		if (target.IsObject)
+			call ToObject: e type target what;
+			return;
+		;;
+		ptr<u8> wanted: (Types.Show: target);
+		ptr<u8> its: (Types.Show: type);
+		ptr<u8> an: (Binder.An: type);
+
+		# a ref where a pointer goes: the address would be the ref's own; a method's ptr<Node> takes a ref
+		# Node's object (RefArgument)
+		ref StructSymbol refers;
+		if (target.IsPointer) and (RefersTo: type refers)
+			ptr<u8> of: (Words.Text: refers.name);
+			call WrongIn: e (what ' is a ' wanted ', and a ref ' of ' isn\'t one: a pointer can\'t tell when its object has gone. Keep it as a ref ' of ', or give it to a method that takes a ptr<' of '>');
+			return;
+		;;
+
+		if (type.IsObject)
+			# an object where a pointer goes is its address: walk is head.next;
+			if (target.IsPointer)
+				bln same: target.pointee is Types.u8_;
+				if target.pointee.struct_ exists
+					same is same or target.pointee.struct_ is type.struct_;
+				;;
+				if not same
+					call Warn: e (what ' is a ' wanted ', but this is a ' its '; write `addr ... as ' wanted '` if that\'s meant');
+				;;
+				return;
+			;;
+			call WrongIn: e (what ' needs a ' wanted ', but this is a ' its '; for its address, write addr ' (Wording.Describe: e));
+			return;
+		;;
+
+		if (target.IsMethod)
+			if (type.IsMethod)
+				# (one signature is one type)
+				if type is not target
+					call WrongIn: e (what ' needs a ' wanted ', but this is a ' its);
+				;;
+				return;
+			;;
+			if (IsZero: e) return;                      # no method yet
+			call WrongIn: e (what ' needs a ' wanted ', like addr Name');
+			return;
+		;;
+
+		# the address of a method is a number, for the built-ins that take handlers
+		if (target.IsNumeric) and (type.IsMethod) return;
+
+		# one kind of pointer silently becoming another is usually a mistake; ptr<u8> (bytes) goes either
+		# way, and `as` says it's meant
+		if (target.IsPointer) and (type.IsPointer)
+			if target.pointee is not type.pointee and target.pointee is not Types.u8_ and type.pointee is not Types.u8_
+				call Warn: e (what ' is a ' wanted ', but this is a ' its '; write `as ' wanted '` if that\'s meant');
+			;;
+		;;
+
+		if target.open
+			call ToArray: e target what;
+			return;
+		;;
+
+		# floating point: from any number; to a whole number only with `as`
+		if (target.IsFloat) or (target.IsWide)
+			if (type.IsWide) return;
+			if (type.IsNumeric)
+				if (target.IsWide) or not (type.IsPointer) return;
+			;;
+			if (type.IsFloat)
+				if (target.IsFloat) return;
+				call WrongIn: e (what ' is ' (Binder.An: target) ', and this is ' an '; write `as ' wanted '` to keep its whole part');
+				return;
+			;;
+			int character: (CharacterOf: e);
+			if character >= 0
+				call AsNumber: e character;
+				return;
+			;;
+			call WrongIn: e (what ' needs a number, but this is ' an);
+			return;
+		;;
+		if (type.IsFloat) and (target.IsNumeric)
+			call WrongIn: e (what ' is ' (Binder.An: target) ', and this is ' an '; write `as ' wanted '` to keep its whole part');
+			return;
+		;;
+		# 64 bits to 32 bits only with `as`, so nothing is cut quietly
+		if (type.IsWide) and (target.IsNumeric)
+			call WrongIn: e (what ' is ' (Binder.An: target) ', and this is ' an ', which may not fit; write `as ' wanted '` to keep its low 32 bits');
+			return;
+		;;
+
+		if (target.IsEnum) and type is not target
+			call WrongIn: e (what ' is ' (Binder.An: target) ', which takes ' wanted '\'s values (like ' wanted '.' (Words.Text: target.enum_.members:0.name) '), but this is ' an '; write `as ' wanted '` if that\'s meant');
+			return;
+		;;
+		if (target.IsNumeric)
+			call ToNumber: e type target what;
+			return;
+		;;
+		if (target.IsString)
+			call KeepTextPointer: e;                    # text + n is the rest of the text, as it is in s++ text + n
+			if (type.IsString) or (type.IsNumeric) return;      # numbers are written out as text
+			call WrongIn: e (what ' needs a str, but this is a ' its);
+			return;
+		;;
+		call WrongIn: e (what ' can\'t hold a ' its);
+	[end]
+
+	[ToObject: ref Expr e; ptr<PhiType> type: 0; ptr<PhiType> target: 0; ptr<u8> what: 0;]
+		ref StructSymbol wanted: target.struct_;
+		if (type.IsObject)
+			if (RefFits: type.struct_ wanted) return;
+		;;
+		if wanted.is_interface and not (IsEmpty: e) and not (type.IsPointer) and not (IsZero: e)
+			# a Shape parameter borrows a Shape, or any struct's object that has Shape
+			str why: (InterfaceError: e wanted);
+			if why.len > 0
+				call WrongIn: e (what ': ' why);
+			;;
+			return;
+		;;
+		if (type.IsStruct) and (IsPlace: e)
+			if (RefFits: type.struct_ wanted)
+				call Address: e (Types.PointerTo: type) true;
+				return;
+			;;
+		;;
+		if (type.IsPointer)
+			if type.pointee is Types.u8_ return;
+			if type.pointee.struct_ exists
+				if type.pointee.struct_ is wanted return;
+			;;
+		;;
+		if (IsEmpty: e) or (IsZero: e) return;          # no object
+		call WrongIn: e (what ' needs a ' (Types.Show: target) ', but this is a ' (Types.Show: type));
+	[end]
+
+	# an array parameter: any array holding the same kind of element
+	[ToArray: ref Expr e; ptr<PhiType> target: 0; ptr<u8> what: 0;]
+		if e is PointerViewExpr view
+			view.passed is true;                        # (if it's the wrong kind, that's said here)
+		;;
+		# (a row of an array with more than one size, table:r, is handed over as its cells)
+		call Cells: e;
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		ptr<PhiType> wanted: (Types.Element: target);
+		if (type.IsArray)
+			ptr<PhiType> element: (Types.Element: type);
+			if element is wanted return;
+			if (target.IsTextTable) and (element.IsInlineText)
+				str its: (Wording.Describe: e);
+				call WrongIn: e ('\'' its '\' keeps each text in place, with a size, and ' what ' takes texts that grow; declare it as str ' its '[' type.length ']; (or [atmost ' type.length ']) to pass it');
+				return;
+			;;
+		;;
+		call WrongIn: e (what ' is an array of ' (Types.Show: wanted) 's, and this is ' (Binder.An: type));
+	[end]
+
+	[ToNumber: ref Expr e; ptr<PhiType> type: 0; ptr<PhiType> target: 0; ptr<u8> what: 0;]
+		if (type.IsNumeric)
+			# (a character is never an address: this would be found only when it's used)
+			if (target.IsPointer) and (type.IsChar)
+				call WrongIn: e (what ' is ' (Binder.An: target) ', an address, and this is a chr, a character; write `as ' (Types.Show: target) '` if that\'s meant');
+			;;
+			call PointerWidth: e type target what;
+			return;
+		;;
+		if (target.IsPointer)
+			if (type.IsString) return;                  # a str's value is its address
+			if (type.IsArray) and (IsPlace: e)
+				if type.kind is not TypeKind.STR
+					# an array (or array field) passed where a pointer goes is its address
+					call Address: e (Types.PointerTo: (Types.Element: type)) false;
+					return;
+				;;
+				if e is NameExpr n
+					# a str array is a table of pointers, one per element: where a pointer goes, the table's address
+					ptr<PhiType> table: (Types.PointerTo: (Types.PointerTo: Types.u8_));
+					str name: (Wording.Describe: e);
+					ptr<u8> wanted: (Types.Show: target);
+					# where text goes, the table's bytes would be taken for text
+					if (target.IsTextPointer)
+						call WrongIn: e (what ' is text (a ' wanted '), but \'' name '\' is a str array (several values make an array); pass one element (' name ':0), or to join values into one str, build it: s is a b;');
+						return;
+					;;
+					if target is not table
+						call Warn: e (what ' is a ' wanted ', but a str array is a ' (Types.Show: table) '; write `addr ' name ' as ' wanted '` if that\'s meant');
+					;;
+					call Address: e table false;
+					return;
+				;;
+			;;
+		;;
+		int character: (CharacterOf: e);
+		if character >= 0
+			if e is StringExpr s
+				# (kept as its low byte, it would be another character, with nothing to say so)
+				int size: (Words.Size: s.value);
+				if size > 1 and (target.ElementSize) is 1
+					call WrongIn: e ('\'' (Words.Text: s.value) '\' is ' size ' bytes of text (it\'s past ASCII), and ' what ' is ' (Binder.An: target) ', one byte; an int holds its number, ' character ', and a str its text');
+				;;
+			;;
+			call AsNumber: e character;
+			return;
+		;;
+		call WrongIn: e (what ' needs a number, but this is ' (Binder.An: type));
+	[end]
+
+	[Warn: ref Expr e; ptr<u8> message: 0;]
+		ptr<ExprHead> head: (e.Head);
+		call Binder.said.Warning: Binder.file head.start head.stop message;
+	[end]
+}

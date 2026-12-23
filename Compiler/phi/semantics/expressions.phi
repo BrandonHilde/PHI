@@ -1,12 +1,130 @@
 # What expressions are (BindExpr in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
 use syntax.tree;
 use semantics.types;
 use semantics.symbols;
 use semantics.state;
+use semantics.lookup;
+use semantics.arithmetic;
 
 phi.Expressions:Library
 {
-	[Bind: ref Expr e; ref Scope scope;]
-		throw 'binding expressions isn\'t written yet';
+	const i64 MOST_U32: 4294967295;
+	const i64 MOST_INT: 2147483647;
+	const i64 LEAST_INT: -2147483648;
+
+	[Unwritten: ptr<u8> what: 0;]
+		throw 'binding ' what ' isn\'t written yet';
 	[end]
+
+	[Bind: ref Expr e; ref Scope scope;]
+		ptr<ExprHead> head: (e.Head);
+		when e
+			is NumberExpr n
+				# literals too big for int (like 0x80000000) are u32, so math on them is unsigned; past 32
+				# bits they're i64
+				head.type is Types.int_;
+				if n.unsigned64
+					head.type is Types.u64_;
+				;;
+				elif n.value > MOST_U32 or n.value < LEAST_INT
+					head.type is Types.i64_;
+				;;
+				elif n.value > MOST_INT
+					head.type is Types.u32_;
+				;;
+			;;
+			is BoolExpr b
+				head.type is Types.bln_;
+			;;
+			is EmptyExpr x
+				# only meaningful next to an object: x is empty, x.next is not empty
+				head.type is Types.u32_;
+			;;
+			is StringExpr s
+				head.type is Types.str_;
+			;;
+			is DecimalExpr d
+				head.type is Types.f64_;
+				if (Binder.Is16: scope)
+					call WrongIn: e 'numbers with a point need 32-bit code (a Kernel or a Program)';
+					head.type is Types.error;
+				;;
+			;;
+			is NameExpr n
+				call Name: n scope;
+			;;
+			is UnaryExpr u
+				call Arithmetic.Unary: u scope;
+			;;
+			is BinaryExpr b
+				call Arithmetic.Binary: b scope;
+			;;
+			is CastExpr c
+				call Arithmetic.Cast: c scope;
+			;;
+			is SizeofExpr s
+				call Arithmetic.Sizeof: s scope;
+			;;
+			is CheckedNumberExpr c
+				# (made by the binder, so already bound)
+			;;
+			is CallExpr c
+				call Unwritten: 'a call';
+			;;
+			is IndexExpr i
+				call Unwritten: 'an index';
+			;;
+			is MemberExpr m
+				call Unwritten: 'a member';
+			;;
+			else
+				call Unwritten: 'this kind of expression';
+			;;
+		;;
+	[end]
+
+	# r.tag, r a ref: a field of the object it refers to, (r.Live).tag
+	[ThroughRef: ref Expr e; ref Scope scope;]
+		call Unwritten: 'a ref\'s object';
+	[end]
+
+	[Name: NameExpr n; ref Scope scope;]
+		ref Symbol symbol;
+		if not (Lookup.Find: n.name scope symbol)
+			call Unwritten: 'a name that is none';
+			return;
+		;;
+		if n.in_parens call Unwritten: 'a name in parentheses';
+		n.symbol is symbol;
+		n.head.type is (TypeOfSymbol: symbol);
+	[end]
+
+	[TypeOfSymbol: ref Symbol symbol; : ptr<PhiType>]
+		when symbol
+			is VariableSymbol v
+				return v.type;
+			;;
+			is ConstantSymbol k
+				return k.type;
+			;;
+			is FloatConstantSymbol f
+				return f.type;
+			;;
+			is LengthSymbol l
+				return Types.int_;          # (an array parameter's too)
+			;;
+			is FieldPathSymbol p
+				return p.type;
+			;;
+			is SelfFieldSymbol s
+				return s.type;
+			;;
+			is PathSymbol p
+				return p.type;
+			;;
+			else
+			;;
+		;;
+	[end: Types.error]
 }

@@ -16,7 +16,7 @@
 With no folder, it's the repository's own .phi files. It builds both sides first, in build/port. What
 differs is listed, and `diff` of the two texts is one command away (it's shown). See SelfHostPlan.md.
 """
-import argparse, os, random, re, shutil, subprocess, sys, time
+import argparse, collections, os, random, re, shutil, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORK = os.path.join(ROOT, "build", "port")
@@ -270,9 +270,13 @@ def main():
             continue
         theirs, slow = run(CSHARP, files, extra, "csharp")
         ours, quick = run(PORT, files, extra, "port")
-        differ = [f for f in files if theirs.get(f) != ours.get(f)]
+        # (what the port says it can't do yet is neither the same nor different: counted by itself)
+        ahead = collections.Counter(m.group(1) for f in files for m in [re.search(r"(binding_.*_isn't_written_yet)", ours.get(f) or "")] if m)
+        differ = [f for f in files if theirs.get(f) != ours.get(f) and "isn't_written_yet" not in (ours.get(f) or "")]
         wrong += len(differ)
-        print(f"{system or 'syntax'}: {len(files)} files, {len(files) - len(differ)} the same (C# {slow:.1f} s, port {quick:.1f} s)")
+        print(f"{system or 'syntax'}: {len(files)} files, {len(files) - len(differ) - sum(ahead.values())} the same{f', {sum(ahead.values())} not yet' if ahead else ''}, {len(differ)} differ (C# {slow:.1f} s, port {quick:.1f} s)")
+        for why, n in ahead.most_common(12):
+            print(f"  not yet: {n} {why.replace('_', ' ')}")
         # (what uses a compiled library is known to differ until the port reads .philib files: listed last)
         differ.sort(key=lambda f: (b"library" in open(f, "rb").read() or "library" in f, os.path.getsize(f)))
         for f in differ[:10]:

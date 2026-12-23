@@ -121,6 +121,7 @@ enum.Word
 	WINDOWS
 	MAC_OS
 	PHI_OS
+	MAX
 }
 
 struct.WordEntry
@@ -144,7 +145,8 @@ phi.Words:Library
 		'takes' 'empty' 'below' 'above' 'atmost' 'atleast' 'at' 'phi' 'asm' 'x64' 'arm' 'struct'
 		'enum' 'interface' 'use' 'const' 'volatile' 'atomic' 'locked' 'into' 'throw' 'throws' 'sys' 'foreign'
 		'void' 'room' 'writes' 'len' 'self' 'Ref' 'Error' 'ref#none'
-		'Kernel' 'Program' 'Library' 'Float' 'Bootloader' 'OS' 'Linux' 'Linux32' 'Linux64' 'Windows' 'MacOS' 'PhiOS';
+		'Kernel' 'Program' 'Library' 'Float' 'Bootloader' 'OS' 'Linux' 'Linux32' 'Linux64' 'Windows' 'MacOS' 'PhiOS'
+		'max';
 
 	WordEntry entries[];        # by a Word's number
 	int places[];               # which Word is there, or 0 while it's free; a power of 2 of them

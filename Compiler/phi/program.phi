@@ -362,7 +362,7 @@ struct.Loader
 
 		str standard: (Paths.Join: (Words.Text: library_folder) relative);
 		ref SourceFile file: new SourceFile;
-		if (file.Load: standard)
+		if not (HasCapital: relative) and (file.Load: standard)
 			file.path is (Words.Of: ('lib/phi/' relative));
 			found is file;
 			return;
@@ -382,6 +382,14 @@ struct.Loader
 			;;
 		;;
 	[end]
+
+	# (The library's names are matched exactly, and all of them are in small letters. Until it's inside phi
+	# (step d) it's read from a folder, and macOS and Windows would find user/Threads.phi there too.)
+	[HasCapital: ptr<u8> name: 0; : bln]
+		while int i: 0; name:i is not 0; i++;
+			if name:i >= 'A' and name:i <= 'Z' return true;
+		;;
+	[end: false]
 
 	[FoundBeside: ptr<u8> near: 0; ptr<u8> relative: 0; ref SourceFile found; : bln]
 		if (Strings.Starts: near 'lib/phi/') return false;

@@ -290,6 +290,7 @@ struct.MethodSymbol has Callee
 	bln is_hook;
 	bln is_interrupt_handler;
 	bln is_outside;                 # its code is elsewhere: in a compiled library, or one the final build compiles
+	ref Diagnostic wrong[];         # for one of a struct made from a template: what's wrong in it, said only if anything uses it
 
 	[CalleeName: : Word]
 	[end: name]

@@ -1,0 +1,151 @@
+# An expression as an error says it: as it's written when that's short, else what it is (Written, Describe
+# and their like in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use source;
+use user.strings;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.structs;
+
+phi.Wording:Library
+{
+	const int MOST: 30;             # the longest text that's quoted, in characters
+
+	[SourceText: ref Expr e; : str]
+		ptr<ExprHead> head: (e.Head);
+	[end: (Part: head.start head.stop)]
+
+	[Part: int start: 0; int stop: 0; : str]
+		str part: '';
+		ptr<u8> text: Binder.file.text;
+		while int i: start; i < stop; i++;
+			part++ text:i as chr;
+		;;
+	[end: part]
+
+	[IsSpace: int c: 0; : bln]
+	[end: c is ' ' or c is '\t']
+
+	[Written: ref Expr e; : str]
+		ptr<ExprHead> head: (e.Head);
+		int start: head.start;
+		int stop: head.stop;
+		int size: Binder.file.size;
+		if stop <= start or stop > size return (Describe: e);
+		ptr<u8> text: Binder.file.text;
+
+		# (an expression's place ends where its last part does, before the brackets that close round that
+		# part, `3 * (2 << (f & 7))`, and starts after those that open round its first: they're taken in, as
+		# far as they're the brackets it leaves open)
+		int depth: 0;
+		int lowest: 0;
+		while int i: start; i < stop; i++;
+			if text:i is '('
+				depth++;
+			;;
+			elif text:i is ')'
+				depth--;
+				if depth < lowest
+					lowest is depth;
+				;;
+			;;
+		;;
+		# (lowest below 0: brackets closed that opened before it, `a) + (a` of `(a) + (a)`)
+		int before: -lowest;
+		int after: depth + before;
+		while before > 0
+			int k: start - 1;
+			while k >= 0
+				if not (IsSpace: text:k) break;
+				k--;
+			;;
+			if k < 0 break;
+			if text:k is not '(' break;
+			start is k;
+			before--;
+		;;
+		while after > 0
+			int k: stop;
+			while k < size
+				if not (IsSpace: text:k) break;
+				k++;
+			;;
+			if k >= size break;
+			if text:k is not ')' break;
+			stop is k + 1;
+			after--;
+		;;
+		if before is not 0 or after is not 0 return (Describe: e);
+
+		str whole: (Part: start stop);
+		str trimmed: (Strings.Trim: whole);
+		int characters: 0;
+		while int i: 0; i < trimmed.len; i++;
+			if trimmed:i is '\n' return (Describe: e);
+			# (as the C# counts them: two for one past what 16 bits hold)
+			if (trimmed:i & 0xC0) is not 0x80
+				characters++;
+			;;
+			if trimmed:i >= 0xF0
+				characters++;
+			;;
+		;;
+		if characters is 0 or characters > MOST return (Describe: e);
+	[end: trimmed]
+
+	# `e as T` as a fix to write: e in brackets when it's more than one part (a sum, a shift ...), as `as`
+	# takes only the part beside it (`3 * 2 as u32` is 3 * (2 as u32)).
+	[WrittenAs: ref Expr e; ptr<u8> type: 0; : str]
+	[end: ((WrittenPart: e) ' as ' type)]
+
+	# e as one part of a sum it's put in: in brackets when it's more than one itself.
+	[WrittenPart: ref Expr e; : str]
+		str text: (Written: e);
+		if (OnePart: text) return text;
+	[end: ('(' text ')')]
+
+	# Whether text is one part: nothing outside brackets but a name, a number or an index (`n`, `xc:best`,
+	# `(a + b)`), not `a + b` or `(a) + (a)`, whose parts are apart.
+	[OnePart: ptr<u8> text: 0; : bln]
+		int depth: 0;
+		bln quoted: false;
+		while int i: 0; text:i is not 0; i++;
+			if text:i is '\''
+				quoted is not quoted;
+				continue;
+			;;
+			if quoted continue;
+			if text:i is '('
+				depth++;
+			;;
+			elif text:i is ')'
+				depth--;
+			;;
+			elif depth is 0 and (IsSpace: text:i)
+				return false;
+			;;
+		;;
+	[end: true]
+
+	# what a place is, by its names
+	[Describe: ref Expr e; : str]
+		when e
+			is NameExpr n
+				return ((Words.Text: n.name) '');
+			;;
+			is IndexExpr i
+				return (Describe: i.target);
+			;;
+			is MemberExpr m
+				str target: (Describe: m.target);
+				if m.member is Structs.row_cells return ('a row of ' target);
+				if m.of_ref return target;              # (r.Live, which nobody wrote: it's r)
+				return (target '.' (Words.Text: m.member));
+			;;
+			else
+			;;
+		;;
+	[end: 'value']
+}

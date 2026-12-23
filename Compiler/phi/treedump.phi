@@ -105,9 +105,17 @@ phi.TreeDump:Program
 		while each file in paths.parts
 			if file.len is 0 continue;
 			if call Tree: file tree throws err
+				# (said in the hash's place, with no space in it)
 				call tree.out_.Clear;
-				call tree.out_.Add: 'crash ';
-				call tree.out_.Add: err.message;
+				call hashes.Add: 'crash:';
+				while int i: 0; err.message:i is not 0; i++;
+					if err.message:i is ' '
+						call hashes.AddByte: '_';
+					;;
+					else
+						call hashes.AddByte: err.message:i;
+					;;
+				;;
 			;;
 			u64 hash: 14695981039346656037;
 			while int i: 0; i < tree.out_.bytes.len; i++;
@@ -236,6 +244,11 @@ phi.TreeDump:Program
 		tree.file is file;
 		if stage.len > 0 and not (bag.HasErrors)
 			call Binding.Structs: program bag host;
+			if (Strings.Same: stage 'names')
+				if (Declaring.Program: program Binding.user_program Binding.protected_mode)
+					call BoundDump.Names: tree;
+				;;
+			;;
 			call BoundDump.Structs: tree;
 		;;
 		call tree.Program: program;

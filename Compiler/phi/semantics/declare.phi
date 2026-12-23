@@ -1,0 +1,1439 @@
+# Declaring what a program has before any of it is bound: which unit each class is in, the classes' and
+# methods' names, and what type and storage each variable has (BindProgram's middle, and `variables and
+# methods`, in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use source;
+use program;
+use syntax.tree;
+use syntax.nodes;
+use syntax.parser;
+use semantics.types;
+use semantics.symbols;
+use semantics.builtins;
+use semantics.folding;
+use semantics.state;
+use semantics.structs;
+use semantics.systems;
+use semantics.lookup;
+use semantics.expressions;
+use semantics.convert;
+
+# A declaration in a method's body, and the block it's in.
+struct.BlockDeclaration
+{
+	ref Stmt statement;
+	int block;
+}
+
+# The declarations of a body, those in its blocks too, and each block's own block (the first is the
+# body's, which has none: -1).
+struct.BlockDeclarations
+{
+	BlockDeclaration list[];
+	int parents[];
+
+	[Open: int parent: 0; : int]
+		parents++ parent;
+	[end: parents.len - 1]
+
+	[Within: int block: 0; int other: 0; : bln]
+		int at_: block;
+		while at_ >= 0
+			if at_ is other return true;
+			at_ is parents:at_;
+		;;
+	[end: false]
+
+	[Add: ref Stmt one; int block: 0;]
+		BlockDeclaration made_;
+		made_.statement is one;
+		made_.block is block;
+		list++ made_;
+	[end]
+
+	[AddVariable: ref VarDecl v; int block: 0;]
+		ref Stmt one: v;
+		call Add: one block;
+	[end]
+
+	# (if call ... throws err has a variable of its own for the call's answer)
+	[AddAnswer: ref Expr condition; int block: 0;]
+		if condition is ThrowsExpr t
+			if t.answer exists
+				call AddVariable: t.answer block;
+			;;
+		;;
+	[end]
+
+	# a loop's counter is in the loop
+	[Collect: Stmts body; int block: 0;]
+		while each s in body.list
+			when s
+				is VarDecl v
+					call Add: s block;
+				;;
+				is ConstDecl c
+					call Add: s block;
+				;;
+				is IfStmt i
+					call AddAnswer: i.condition block;
+					call Collect: i.then (Open: block);
+					if i.has_else
+						call Collect: i.otherwise (Open: block);
+					;;
+				;;
+				is WhenStmt w
+					while each branch in w.branches
+						call Collect: branch.body (Open: block);
+					;;
+					if w.has_else
+						call Collect: w.otherwise (Open: block);
+					;;
+				;;
+				is UnsafeStmt u
+					call Collect: u.body block;
+				;;
+				is LockedStmt l
+					call Collect: l.body block;
+				;;
+				is WhileStmt w
+					int loop: (Open: block);
+					if w.init exists
+						w.init.is_loop_counter is true;
+						call AddVariable: w.init loop;
+					;;
+					call Collect: w.body loop;
+				;;
+				is WhileEachStmt e
+					# (one that finds an element for an if keeps it in sight for the if's statements)
+					int inside: block;
+					if not e.finds
+						inside is (Open: block);
+					;;
+					call AddVariable: e.index inside;
+					call AddVariable: e.element inside;
+					call Collect: e.body inside;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end]
+}
+
+# A variable by the name it was declared with, and its block.
+struct.DeclaredName
+{
+	Word name;
+	ref VariableSymbol symbol;
+	int block;
+	int next;                   # the next of the same name, and 1
+}
+
+# A later loop that shares a counter with the first loop to declare it: the counter's in sight in it too.
+struct.SharedCounter
+{
+	ref VariableSymbol counter;
+	int block;
+}
+
+# What DeclareLocals has declared so far.
+struct.LocalNames
+{
+	BlockDeclarations blocks;
+	DeclaredName declared[];
+	Word words[];               # each name once, in order,
+	int first[];                # its first in declared,
+	int last[];                 # its last,
+	int counts[];               # and how many it has
+	SharedCounter shared[];
+
+	[Find: Word name: Word.NONE; : int]
+		while int i: 0; i < words.len; i++;
+			if words:i is name return i;
+		;;
+	[end: -1]
+
+	[Add: Word name: Word.NONE; ref VariableSymbol symbol; int block: 0;]
+		DeclaredName one;
+		one.name is name;
+		one.symbol is symbol;
+		one.block is block;
+		int place: declared.len;
+		declared++ one;
+		int at_: (Find: name);
+		if at_ < 0
+			words++ name;
+			first++ place;
+			last++ place;
+			counts++ 1;
+			return;
+		;;
+		declared:(last:at_).next is place + 1;
+		last:at_ is place;
+		counts:at_ is counts:at_ + 1;
+	[end]
+
+	[InsideALoopOf: ref VariableSymbol counter; int block: 0; : bln]
+		while each s in shared
+			if s.counter is counter
+				if (blocks.Within: block s.block) return true;
+			;;
+		;;
+	[end: false]
+
+	[InSight: DeclaredName one; int block: 0; : bln]
+		if (blocks.Within: block one.block) return true;
+	[end: (InsideALoopOf: one.symbol block)]
+}
+
+phi.Declaring:Library
+{
+	const int INT_TEXT: 12;         # a str filled from a number needs room for '-2147483648'
+	const int UNKNOWN_TEXT: 64;     # and one copied from a str whose size isn't known yet
+
+	ref Scope method_scopes[];      # in the order they were declared
+	Word timer_event;
+	Word keyboard_event;
+
+	[Start]
+		method_scopes.len is 0;
+		timer_event is (Words.Of: 'OS.TimerEvent');
+		keyboard_event is (Words.Of: 'OS.KeyboardEvent');
+	[end]
+
+	# ---------------------------------------------------------------- units
+
+	[MainError: ptr<u8> message: 0;]
+		call Binder.said.Error: Binder.main_file 0 0 message;
+	[end]
+
+	[AddUnit: UnitKind kind;]
+		int at_: kind as int;
+		ref BoundUnit unit: new BoundUnit;
+		unit.kind is kind;
+		Binder.units:at_ is unit;
+		Binder.has_units:at_ is true;
+	[end]
+
+	[AddClass: ref ClassDecl c; UnitKind kind;]
+		int at_: kind as int;
+		Binder.units:at_.classes++ c;
+		ref Scope scope: new Scope;
+		scope.class_ is c;
+		scope.unit is kind;
+		c.scope is scope;
+		Binder.scopes++ scope;
+	[end]
+
+	# Puts each class in its unit; false when there's no program to go on with.
+	[Units: ref ProgramNode program; bln user_program: false; bln protected_mode: false; : bln]
+		if Binder.host is not Host.PHI_OS and not user_program
+			call MainError: ('only a program runs on ' (Hosts.Name: Binder.host) ': its classes inherit Program (phi.Hello:Program { log \'hi\'; }); kernels and 16-bit programs run on PHI OS');
+			return false;
+		;;
+		UnitKind main: UnitKind.PROGRAM;
+		if user_program
+			call AddUnit: UnitKind.PROGRAM;
+		;;
+		elif protected_mode
+			main is UnitKind.KERNEL;
+			call AddUnit: UnitKind.KERNEL;
+		;;
+		else
+			int boots: 0;
+			while each c in program.classes
+				if c.base is not Word.BOOTLOADER continue;
+				boots++;
+				if boots > 1
+					Binder.file is c.file;
+					call Wrong: c.base_start c.base_stop 'only one class can inherit Bootloader; it becomes the 512-byte boot sector';
+				;;
+			;;
+			if boots is 0
+				call MainError: 'a program needs a class that inherits Bootloader (a 16-bit program), or classes that inherit Kernel (a 32-bit kernel), e.g. phi.Hello:Kernel { log \'hi\'; }';
+				return false;
+			;;
+			call AddUnit: UnitKind.BOOT;
+
+			# a struct's methods belong to the program's main code: the OS classes of a 16-bit program that
+			# has them (Library classes go there too), otherwise its only unit
+			main is UnitKind.BOOT;
+			while each c in program.classes
+				if c.base is Word.OS or c.base is Word.LIBRARY
+					main is UnitKind.OS;
+				;;
+			;;
+		;;
+		Binder.main_unit is main;
+
+		while each c in program.classes
+			if c.for_struct exists continue;        # placed below, once every unit exists
+			Binder.file is c.file;
+			call PlaceClass: c user_program protected_mode;
+		;;
+		while each c in program.classes
+			if c.for_struct is empty continue;
+			if not Binder.has_units:(main as int) continue;     # no code at all to use them from
+			call AddClass: c main;
+		;;
+	[end: true]
+
+	[PlaceClass: ref ClassDecl c; bln user_program: false; bln protected_mode: false;]
+		ptr<u8> name: (Words.Text: c.name);
+		ptr<u8> base: (Words.Text: c.base);
+		bln of_system: (Hosts.IsSystem: c.base);
+		if user_program and c.base is not Word.PROGRAM and c.base is not Word.LIBRARY and not of_system
+			call Wrong: c.base_start c.base_stop ('class ' name ' (' base ') can\'t be part of a user program; a program\'s classes inherit Program (or Library)');
+			return;
+		;;
+		if protected_mode and (c.base is Word.BOOTLOADER or c.base is Word.OS)
+			call Wrong: c.base_start c.base_stop ('class ' name ' is 16-bit code (' base '), but this program is a 32-bit kernel; use :Kernel for every class (PHI supplies the boot sector and loader)');
+			return;
+		;;
+		UnitKind kind: UnitKind.PROGRAM;
+		if c.base is Word.BOOTLOADER
+			kind is UnitKind.BOOT;
+		;;
+		elif c.base is Word.OS
+			kind is UnitKind.OS;
+		;;
+		elif c.base is Word.KERNEL
+			kind is UnitKind.KERNEL;
+		;;
+		elif c.base is Word.LIBRARY
+			if protected_mode
+				kind is UnitKind.KERNEL;
+			;;
+			elif not user_program
+				kind is UnitKind.OS;
+			;;
+		;;
+		elif c.base is not Word.PROGRAM and not of_system
+			str why: 'has no base class';
+			if c.base is not Word.NONE
+				why is ('inherits \'' base '\', which PHI doesn\'t know');
+			;;
+			call Wrong: c.base_start c.base_stop ('class ' name ' ' why '; use :Bootloader for the boot sector, :OS for 16-bit code loaded after it, :Kernel for a 32-bit kernel, or :Library for code shared by both');
+			return;
+		;;
+		if kind is UnitKind.OS and not Binder.has_units:(kind as int)
+			call AddUnit: kind;
+		;;
+		call AddClass: c kind;
+	[end]
+
+	# ---------------------------------------------------------------- every class's names
+
+	# Everything a program declares, once its structs are known; false when there's nothing to go on with.
+	[Program: ref ProgramNode program; bln user_program: false; bln protected_mode: false; : bln]
+		if not (Units: program user_program protected_mode) return false;
+		call Systems.DeclareBlocks: program;
+		call Systems.DeclareSysCalls: program;
+		call Systems.DeclareLibraries: program;
+		call Systems.DeclareFunctions: program;
+
+		while int i: 0; i < Binder.scopes.len; i++;
+			ref Scope scope: Binder.scopes:i;
+			while each m in scope.class_.methods
+				if (Naming.HasDot: m.name) continue;
+				Word full: (Naming.Joined: scope.class_.name m.name);
+				if (Binder.to_come.Find: scope.unit full) >= 0 continue;
+				MethodEntry one;
+				one.unit is scope.unit;
+				one.full is full;
+				one.decl is m;
+				one.scope is scope;
+				call Binder.to_come.Add: one;
+			;;
+		;;
+		while int i: 0; i < Binder.scopes.len; i++;
+			ref Scope scope: Binder.scopes:i;
+			call Body: scope;
+			while int k: 0; k < scope.class_.methods.len; k++;
+				ref MethodDecl m: scope.class_.methods:k;
+				if m.symbol exists continue;            # (it was needed already)
+				call MethodOf: scope m;
+			;;
+		;;
+		call Binder.to_come.Clear;
+		call Labels;
+	[end: true]
+
+	# Class variables are VALUE_Class_name, which nothing else in the program can change, so code compiled
+	# apart (a library) can use them by that name; asm blocks use {name}. Method variables are qualified too.
+	[Labels]
+		while each scope in Binder.scopes
+			Word its: (Naming.Label: scope.class_.name);
+			while int i: 0; i < scope.names.words.len; i++;
+				ref Symbol symbol: scope.names.symbols:i;
+				if symbol is VariableSymbol v
+					# by the name it's under: one declared again in a separate block is name#1, ...
+					v.label is (LabelOf: its scope.names.words:i);
+				;;
+			;;
+		;;
+		while each scope in method_scopes
+			call MethodLabels: scope;
+		;;
+	[end]
+
+	# (the code generator gives each a place in the method's stack frame)
+	[MethodLabels: ref Scope scope;]
+		ref MethodSymbol m: scope.method_;
+		while int i: 0; i < scope.names.words.len; i++;
+			ref Symbol symbol: scope.names.symbols:i;
+			if symbol is VariableSymbol v
+				v.label is (LabelOf: m.label scope.names.words:i);
+				v.is_local is true;
+				if not v.is_parameter
+					ref VariableSymbol own: v as ref;
+					m.locals++ own;
+				;;
+			;;
+		;;
+	[end]
+
+	[LabelOf: Word owner: Word.NONE; Word key: Word.NONE; : Word]
+		str label: ('VALUE_' (Words.Text: owner) '_');
+		ptr<u8> text: (Words.Text: key);
+		while int i: 0; i < (Words.Size: key); i++;
+			if text:i is '#'
+				label++ '_';
+			;;
+			else
+				label++ text:i as chr;
+			;;
+		;;
+	[end: (Words.Of: label)]
+
+	# A method by its whole name. While the classes are being declared, one that's still to come is
+	# declared here, when it's asked for: the x of while each x in r.list (r a ref) and in
+	# (Shelf.Pick: b).marks has the type of what's gone through, which takes the ref's Live and Shelf's
+	# Pick to work out, whichever class comes first.
+	[MethodNamed: UnitKind unit; Word full: Word.NONE; ref MethodSymbol found; : bln]
+		int at_: (Binder.methods.Find: unit full);
+		if at_ < 0
+			int wanted: (Binder.to_come.Find: unit full);
+			if wanted < 0 return false;
+			ref SourceFile was: Binder.file;
+			ref Scope scope: Binder.to_come.entries:wanted.scope;
+			ref MethodDecl decl: Binder.to_come.entries:wanted.decl;
+			call Body: scope;
+			if decl.symbol is empty
+				call MethodOf: scope decl;
+			;;
+			Binder.file is was;
+			at_ is (Binder.methods.Find: unit full);
+			if at_ < 0 return false;
+		;;
+		found is Binder.methods.entries:at_.method_;
+	[end: true]
+
+	# a class's own variables, once
+	[Body: ref Scope scope;]
+		ref ClassDecl c: scope.class_;
+		if c.body_declared return;
+		c.body_declared is true;
+		Binder.file is c.file;
+		# as in a method: a name declared again in a separate block is a variable of its own
+		call Locals: scope c.body;
+		call NeverReached: c;
+	[end]
+
+	[MethodOf: ref Scope scope; ref MethodDecl m;]
+		int at_: (Binder.to_come.Find: scope.unit (Naming.Joined: scope.class_.name m.name));
+		if at_ >= 0
+			Binder.to_come.entries:at_.gone is true;
+		;;
+		int said: Binder.said.items.len;
+		Binder.file is (FileOf: m);
+		call Method: scope m;
+		Binder.file is scope.class_.file;
+		call HoldErrors: scope.class_ m said;
+	[end]
+
+	[FileOf: ref MethodDecl m; : ref SourceFile]
+		if m.own_file exists return m.own_file;
+	[end: m.owner.file]
+
+	# A class's new object is made when its line is reached, unlike its numbers, its text and its arrays
+	# that start with nothing in them, which are there from the start. So one declared below where the
+	# class's own code always ends (an exit, or a while true that nothing breaks out of) is never made, and
+	# the methods that use it would find it empty.
+	[NeverReached: ref ClassDecl c;]
+		int ends: -1;
+		str by: '';
+		while each s in c.body.list
+			if ends < 0
+				when s
+					is ExitStmt e
+						ends is e.head.start;
+						by is 'exit';
+					;;
+					is WhileStmt w
+						if (IsForever: w)
+							ends is w.head.start;
+							by is 'while true';
+						;;
+					;;
+					else
+					;;
+				;;
+				continue;
+			;;
+			if s is VarDecl d
+				# (an array of objects with a size is made there too; one that starts with none isn't)
+				if not d.is_new or d.unsized or d.filled or d.at_address exists continue;
+				ref StructSymbol made_;
+				if not (Binder.StructNamed: d.type.name made_) continue;
+				if made_.is_interface continue;
+				call Wrong: d.head.start d.head.stop ((Words.Text: d.name) ' would never be made: a new object is made when its line is reached, and ' (Words.Text: c.name)
+					'\'s own code always ends at the ' by ' on line ' (c.file.Line: ends) '. Move this line above that');
+			;;
+		;;
+	[end]
+
+	[IsForever: WhileStmt w; : bln]
+		bln always: false;
+		if w.condition is BoolExpr b
+			always is b.value;
+		;;
+		if not always return false;
+		new Nodes all;
+		call all.Body: w.body;
+		while (all.Next)
+			if all.statement exists
+				if all.statement is BreakStmt b
+					return false;
+				;;
+			;;
+		;;
+	[end: true]
+
+	# For a method of a struct made from a template: takes what's been said to be wrong in it since there
+	# were `said` errors back out, to wait and see whether anything uses the method.
+	[HoldErrors: ref ClassDecl c; ref MethodDecl m; int said: 0;]
+		if m.symbol is empty return;
+		# (what's wrong with the types a call on an object gave: the called struct's method's to say)
+		if m.held_errors.len > 0
+			call Holding: m.symbol;
+			while each h in m.held_errors
+				ref Diagnostic one: new Diagnostic;
+				one.file is h.file;
+				one.start is h.start;
+				one.stop is h.stop;
+				one.message is h.message;
+				m.symbol.wrong++ one;
+			;;
+			m.held_errors.len is 0;
+		;;
+		ref SourceFile template: c.file.real;
+		if template is empty and m.own_file exists and c.for_struct exists
+			template is m.own_file.real;
+		;;
+		if template is empty return;
+		if Binder.said.items.len is said return;
+
+		int last: 0;
+		new Nodes all;
+		while each p in m.parameters
+			ref Stmt one: p;
+			call all.Statement: one;
+		;;
+		call all.Body: m.body;
+		if m.result exists
+			call all.Expression: m.result;
+		;;
+		while (all.Next)
+			int stop: 0;
+			if all.statement exists
+				stop is (all.statement.Head).stop;
+			;;
+			else
+				stop is (all.expression.Head).stop;
+			;;
+			if stop > last
+				last is stop;
+			;;
+		;;
+		if last is 0
+			last is m.stop;
+		;;
+
+		int kept: said;
+		while int i: said; i < Binder.said.items.len; i++;
+			ref Diagnostic d: Binder.said.items:i;
+			if not d.warning and d.file is template and d.start >= m.start and d.start <= last
+				call Holding: m.symbol;
+				m.symbol.wrong++ d;
+			;;
+			else
+				Binder.said.items:kept is d;
+				kept++;
+			;;
+		;;
+		Binder.said.items.len is kept;
+	[end]
+
+	[Holding: ref MethodSymbol m;]
+		if m.wrong.len is 0
+			Binder.wrong_methods++ m;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- variables
+
+	# The variables of a method's body, or a class's own. A name can be declared again where the earlier
+	# declaration is out of sight (its block has ended); each declaration is then a variable of its own.
+	[Locals: ref Scope scope; Stmts body;]
+		new LocalNames names;
+		int whole: (names.blocks.Open: -1);
+		call names.blocks.Collect: body whole;
+
+		# (a method can be declared while another is: see MethodNamed)
+		int outer_base: Lookup.base;
+		ref MethodSymbol outer_method: Lookup.block_method;
+		ref ClassDecl outer_class: Lookup.block_class;
+		int outer_words: Lookup.block_words.len;
+		Lookup.base is outer_words;
+		Lookup.block_method is scope.method_;
+		if scope.method_ exists
+			ref ClassDecl none;
+			Lookup.block_class is none;
+		;;
+		else
+			Lookup.block_class is scope.class_;
+		;;
+
+		while int i: 0; i < names.blocks.list.len; i++;
+			Lookup.block_words.len is outer_words;
+			Lookup.block_symbols.len is outer_words;
+			ref Stmt one: names.blocks.list:i.statement;
+			call Local: scope names one names.blocks.list:i.block;
+		;;
+
+		Lookup.block_words.len is outer_words;
+		Lookup.block_symbols.len is outer_words;
+		Lookup.base is outer_base;
+		Lookup.block_method is outer_method;
+		Lookup.block_class is outer_class;
+
+		# what's in sight at the method's end: the one declared at its own level, for each name that's
+		# declared again (one declared once is in the method's scope by name)
+		if scope.method_ is empty return;
+		while each d in names.declared
+			if d.block is whole and d.symbol.in_block
+				ref Symbol symbol: d.symbol;
+				call scope.method_.decl.end_names.Set: d.name symbol;
+			;;
+		;;
+	[end]
+
+	[Local: ref Scope scope; LocalNames names; ref Stmt one; int block: 0;]
+		if one is ConstDecl c
+			call Constant: scope c;
+			return;
+		;;
+		if one is VarDecl v
+			ref VarDecl decl: v as ref;
+
+			# while each x in list, where list is declared again in another branch: the one in sight where
+			# the loop is (what's gone through is worked out here, for x's type)
+			if decl.each_of exists
+				while each d in names.declared
+					if d.symbol.in_block
+						if (names.InSight: d block)
+							call Lookup.Show: d.name d.symbol;
+						;;
+					;;
+				;;
+			;;
+
+			int at_: (names.Find: decl.name);
+			if at_ < 0
+				call Name: scope decl false;
+				if decl.symbol exists
+					call names.Add: decl.name decl.symbol block;
+				;;
+				return;
+			;;
+			call Again: scope names decl block at_;
+		;;
+	[end]
+
+	# A name that's been declared before in the same body.
+	[Again: ref Scope scope; LocalNames names; ref VarDecl decl; int block: 0; int at_: 0;]
+		# Two loops can each declare the same counter: while int i: 0; ... One after the other, that is: a
+		# loop inside the other's would reset the outer loop's counter, so that's the error below like any
+		# other name declared again in sight of the first. (Inside any loop that has the counter, not only
+		# the first to declare it.)
+		if decl.is_loop_counter
+			int place: names.first:at_ + 1;
+			while place > 0
+				DeclaredName earlier: names.declared:(place - 1);
+				ref VarDecl its: earlier.symbol.decl;
+				if its.is_loop_counter and its.buffer_size is empty and not (names.blocks.Within: block earlier.block)
+					if (Strings.Same: (Systems.TypeText: its.type) (Systems.TypeText: decl.type))
+						if not (names.InsideALoopOf: earlier.symbol block)
+							decl.symbol is earlier.symbol;
+							earlier.symbol.needs_init_code is true;
+							SharedCounter also;
+							also.counter is earlier.symbol;
+							also.block is block;
+							names.shared++ also;
+							return;
+						;;
+						break;
+					;;
+				;;
+				place is earlier.next;
+			;;
+		;;
+
+		int next: names.first:at_ + 1;
+		while next > 0
+			DeclaredName one: names.declared:(next - 1);
+			if (names.InSight: one block)
+				call Wrong: decl.name_start decl.name_stop ('\'' (Words.Text: decl.name) '\' is already declared in ' (ScopeName: scope) '; a name can be declared again only in a separate block (another branch or loop)');
+				return;
+			;;
+			next is one.next;
+		;;
+
+		# the earlier declarations' blocks have ended: this one is a variable of its own
+		ref VariableSymbol first: names.declared:(names.first:at_).symbol;
+		if not first.in_block
+			first.in_block is true;
+			call scope.names.Rename: (scope.names.Find: decl.name) (Numbered: decl.name 0);
+		;;
+		ref VariableSymbol symbol;
+		call Variable: scope decl false symbol;
+		symbol.in_block is true;
+		ref Symbol as_symbol: symbol;
+		call scope.names.Set: (Numbered: decl.name names.counts:at_) as_symbol;
+		call names.Add: decl.name symbol block;
+		call Storage: symbol scope;
+	[end]
+
+	[Numbered: Word name: Word.NONE; int number: 0; : Word]
+		str whole: ((Words.Text: name) '#' number);
+	[end: (Words.Of: whole)]
+
+	[Variable: ref Scope scope; ref VarDecl decl; bln is_parameter: false; ref VariableSymbol symbol;]
+		symbol is new VariableSymbol;
+		symbol.name is decl.name;
+		symbol.decl is decl;
+		symbol.unit is scope.unit;
+		symbol.is_parameter is is_parameter;
+		symbol.type is Types.error;
+		symbol.is_outside is (Binder.IsOutside: scope.class_.file);
+		if decl.is_volatile or decl.at_address exists
+			Binder.volatiles is true;
+		;;
+		decl.symbol is symbol;
+		Binder.units:(scope.unit as int).variables++ symbol;
+	[end]
+
+	# (a name declared again in a separate block doesn't come here: see Again)
+	[Name: ref Scope scope; ref VarDecl decl; bln is_parameter: false;]
+		if (Words.IsReserved: decl.name)
+			str words: (KeywordNameMessage: decl.name 'variable');
+			call Wrong: decl.name_start decl.name_stop words;
+			return;
+		;;
+		if (scope.names.Has: decl.name)
+			call Wrong: decl.name_start decl.name_stop ('\'' (Words.Text: decl.name) '\' is already declared in ' (ScopeName: scope));
+			return;
+		;;
+		ref VariableSymbol symbol;
+		call Variable: scope decl is_parameter symbol;
+		ref Symbol as_symbol: symbol;
+		call scope.names.Set: decl.name as_symbol;
+		call Storage: symbol scope;
+		if is_parameter
+			scope.method_.parameters++ symbol;
+		;;
+	[end]
+
+	[ScopeName: ref Scope scope; : str]
+		if scope.method_ exists return ('method ' (Words.Text: scope.method_.name));
+	[end: ('class ' (Words.Text: scope.class_.name))]
+
+	# ---------------------------------------------------------------- constants
+
+	[Constant: ref Scope scope; ConstDecl c;]
+		ptr<u8> name: (Words.Text: c.name);
+		if (Words.IsReserved: c.name)
+			str words: (KeywordNameMessage: c.name 'constant');
+			call Wrong: c.name_start c.name_stop words;
+			return;
+		;;
+		if (scope.names.Has: c.name)
+			call Wrong: c.name_start c.name_stop ('\'' name '\' is already declared in ' (ScopeName: scope));
+			return;
+		;;
+
+		ptr<PhiType> type: (Structs.Resolve: c.type scope false);
+		call Expressions.Bind: c.value scope;
+		if (type.IsError) return;
+		ptr<PhiType> given: (Binder.TypeOf: c.value);
+		if (given.IsError) return;
+
+		# const f64 HALF: 0.5; : where it's used is the number, as if written there
+		if (type.IsFloat)
+			f64 number: 0.0;
+			if not (FloatValue: c.value addr number)
+				call WrongIn: c.value ('the value of constant \'' name '\' must be known when the program is built: numbers, other constants, and + - * / among them');
+				return;
+			;;
+			if not (IsFinite: number)
+				call WrongIn: c.value ('the value of constant \'' name '\' isn\'t a number: is it divided by zero?');
+				return;
+			;;
+			# (kept as exactly what its type holds, so it's the same number wherever it's used)
+			if type.kind is TypeKind.F32
+				f32 single: number as f32;
+				number is single;
+			;;
+			elif type.kind is TypeKind.F16
+				f16 half: number as f16;
+				number is half;
+			;;
+			c.has_known_float is true;
+			c.known_float is number;
+			ref FloatConstantSymbol float: new FloatConstantSymbol;
+			float.name is c.name;
+			float.value is number;
+			float.type is type;
+			ref Symbol as_float: float;
+			call scope.names.Set: c.name as_float;
+			return;
+		;;
+
+		# (an i64 or u64 too: the folder works them out whole, as 64 bits)
+		if (type.IsArray) or not (type.IsNumeric) and not (type.IsWide)
+			call Wrong: c.type.start c.type.stop 'constants must be numbers';
+			return;
+		;;
+
+		str what: ('constant \'' name '\'');
+		ref Expr value: c.value;
+		call Converting.Convert: value type what;
+		i64 known: 0;
+		if not (Folding.Evaluate: value addr known)
+			call WrongIn: c.value ('the value of constant \'' name '\' must be known when the program is built');
+			return;
+		;;
+		c.has_known_value is true;
+		c.known_value is known;
+		ref Symbol whole;
+		call Lookup.Constant: c.name known type whole;
+		call scope.names.Set: c.name whole;
+	[end]
+
+	[IsFinite: f64 number: 0.0; : bln]
+		f64 kept: number;
+		ptr<u64> bits: (addr kept) as ptr<u64>;
+	[end: ((bits:0 >> 52) & 0x7FF) is not 0x7FF]
+
+	# A number with a point that's known when the program is built: for a float constant's value.
+	[FloatValue: ref Expr e; ptr<f64> value: 0; : bln]
+		when e
+			is DecimalExpr d
+				ptr<f64> its: (addr d.bits) as ptr<f64>;
+				value:0 is its:0;
+				return true;
+			;;
+			is NameExpr n
+				if n.symbol exists
+					if n.symbol is FloatConstantSymbol k
+						value:0 is k.value;
+						return true;
+					;;
+				;;
+			;;
+			is UnaryExpr u
+				if u.op is UnaryOp.NEGATE
+					if not (FloatValue: u.operand value) return false;
+					value:0 is -value:0;
+					return true;
+				;;
+			;;
+			is BinaryExpr b
+				if b.op is BinaryOp.ADD or b.op is BinaryOp.SUBTRACT or b.op is BinaryOp.MULTIPLY or b.op is BinaryOp.DIVIDE
+					f64 left: 0.0;
+					f64 right: 0.0;
+					if not (FloatValue: b.left addr left) return false;
+					if not (FloatValue: b.right addr right) return false;
+					when b.op
+						is BinaryOp.ADD
+							value:0 is left + right;
+						;;
+						is BinaryOp.SUBTRACT
+							value:0 is left - right;
+						;;
+						is BinaryOp.MULTIPLY
+							value:0 is left * right;
+						;;
+						else
+							value:0 is left / right;
+						;;
+					;;
+					return true;
+				;;
+			;;
+			else
+			;;
+		;;
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsFloat) return false;
+		i64 whole: 0;
+		if not (Folding.Evaluate: e addr whole) return false;
+		value:0 is whole as f64;
+	[end: true]
+
+	# ---------------------------------------------------------------- methods
+
+	[Method: ref Scope class_scope; ref MethodDecl m;]
+		Word name: m.name;
+		bln dotted: (Naming.HasDot: name);
+		bln hook: name is timer_event or name is keyboard_event;
+		if dotted and not hook
+			call Wrong: m.start m.stop ('\'' (Words.Text: name) '\' isn\'t an event PHI knows; method names can\'t contain \'.\' unless they are one of: OS.TimerEvent, OS.KeyboardEvent');
+			return;
+		;;
+		if not dotted and (Words.IsReserved: name)
+			str words: (KeywordNameMessage: name 'method');
+			call Wrong: m.start m.stop words;
+			return;
+		;;
+
+		UnitKind unit: class_scope.unit;
+		if m.is_interrupt_handler
+			if unit is UnitKind.PROGRAM
+				call Wrong: m.start m.stop 'user programs can\'t handle interrupts';
+			;;
+			if dotted
+				call Wrong: m.start m.stop 'an event can\'t also be an isr';
+			;;
+			if m.parameters.len > 0
+				call Wrong: m.parameters:0.head.start m.parameters:0.head.stop 'interrupt handlers can\'t take parameters';
+			;;
+			if m.result exists
+				call WrongIn: m.result 'interrupt handlers can\'t return a value';
+			;;
+		;;
+		if hook and m.parameters.len > 0
+			call Wrong: m.parameters:0.head.start m.parameters:0.head.stop 'events can\'t take parameters; the library calls them without any';
+		;;
+
+		ref MethodSymbol symbol: new MethodSymbol;
+		symbol.decl is m;
+		symbol.unit is unit;
+		symbol.is_hook is hook;
+		symbol.is_interrupt_handler is m.is_interrupt_handler;
+		symbol.is_outside is (Binder.IsOutside: class_scope.class_.file);
+		symbol.return_type is Types.void_;
+		if hook
+			symbol.name is name;
+			symbol.label is (Words.Of: 'OS_TimerEvent');
+			if name is keyboard_event
+				symbol.label is (Words.Of: 'OS_KeyboardEvent');
+			;;
+		;;
+		else
+			symbol.name is (Naming.Joined: class_scope.class_.name name);
+			str label: ('M_' (Words.Text: (Naming.Label: class_scope.class_.name)) '_' (Words.Text: (Naming.Label: name)));
+			symbol.label is (Words.Of: label);
+		;;
+
+		if m.is_compiled
+			# nothing to work out what it returns from: the library's interface says
+			symbol.result_bound is true;
+			symbol.result_capacity is m.declared_room;
+		;;
+		if m.declared_result exists
+			ref Scope none;
+			ptr<PhiType> result: (Structs.Resolve: m.declared_result none true);
+			symbol.return_type is result;
+			if (result.IsString)
+				symbol.return_type is Types.str_;
+			;;
+			elif (result.IsStruct)
+				symbol.return_type is (Types.ObjectOf: result.struct_);
+			;;
+			# (a call's result is at least 32 bits, so a smaller number would need cutting at each return)
+			if not m.is_compiled and (result.kind is TypeKind.U8 or result.kind is TypeKind.I8 or result.kind is TypeKind.U16 or result.kind is TypeKind.I16)
+				ptr<u8> its: (Binder.An: result);
+				call Wrong: m.declared_result.start m.declared_result.stop ('a method returns a whole number as an int or a u32, not ' its '; say int or u32, and store it in ' its ' if it\'s wanted');
+			;;
+		;;
+
+		if (Binder.methods.Find: unit symbol.name) >= 0
+			call Wrong: m.start m.stop ('method ' (Words.Text: symbol.name) ' is already defined');
+			return;
+		;;
+		MethodEntry entry;
+		entry.unit is unit;
+		entry.full is symbol.name;
+		entry.method_ is symbol;
+		call Binder.methods.Add: entry;
+		m.symbol is symbol;
+		Binder.units:(unit as int).methods++ symbol;
+
+		ref Scope scope: new Scope;
+		scope.class_ is class_scope.class_;
+		scope.unit is unit;
+		scope.method_ is symbol;
+		m.scope is scope;
+		method_scopes++ scope;
+		while int i: 0; i < m.parameters.len; i++;
+			call Name: scope m.parameters:i true;
+		;;
+		call Locals: scope m.body;
+	[end]
+
+	# ---------------------------------------------------------------- storage
+
+	# 32-bit code or more, which has a heap
+	[HasHeap: ref Scope scope; : bln]
+	[end: scope.unit is UnitKind.KERNEL or scope.unit is UnitKind.PROGRAM]
+
+	# how a declaration's name goes on after new: the [] or [...] it was written with
+	[Brackets: ref VarDecl d; : ptr<u8>]
+		if d.unsized return '[]';
+		if d.buffer_size exists return '[...]';
+	[end: '']
+
+	# decides a variable's type, element count and str capacity from its declaration
+	[Storage: ref VariableSymbol v; ref Scope scope;]
+		ref VarDecl d: v.decl;
+		if d.each_of exists
+			call EachElement: v scope;
+			return;
+		;;
+
+		ptr<u8> name: (Words.Text: d.name);
+		ptr<PhiType> type: Types.int_;
+		if d.type.name is Word.VAR
+			if d.values.list.len is 0
+				call Wrong: d.type.start d.type.stop 'var needs a value to work out its type';
+				return;
+			;;
+			type is Types.str_;
+			while each e in d.values.list
+				when e
+					is StringExpr s
+					;;
+					else
+						type is Types.int_;
+					;;
+				;;
+			;;
+		;;
+		else
+			type is (Structs.Resolve: d.type scope true);
+		;;
+		if (type.IsError) return;
+
+		# int table[3][2]: three rows, each a struct of its own with two cells
+		if d.more_sizes.list.len > 0
+			if d.is_new or v.is_parameter or d.values.list.len > 0
+				str why: ('an array of more than one size starts as zeros; set its cells one at a time, like ' name ':0:0 is 5;');
+				if v.is_parameter
+					why is ('a parameter takes one row of an array like this (int ' name '[]), or a pointer to it');
+				;;
+				elif d.is_new
+					why is 'an array of more than one size holds numbers or plain structs in place, so it\'s declared without new';
+				;;
+				call WrongIn: d.more_sizes.list:0 why;
+				return;
+			;;
+			type is (Structs.RowsOf: type d.type d.more_sizes scope);
+			if type is 0 return;
+		;;
+
+		if d.is_new
+			call Object: v type scope;
+			return;
+		;;
+		ptr<u8> its: (Types.Show: type);
+
+		if (type.IsStruct) and v.is_parameter and not d.unsized
+			# a struct parameter borrows the caller's struct for the call: no copy
+			if d.values.list.len > 0
+				call WrongIn: d.values.list:0 ('a ' its ' parameter can\'t have a default; leave out the \':\' and value');
+			;;
+			v.type is (Types.ObjectOf: type.struct_);
+			v.ownership is Ownership.BORROWED;
+			return;
+		;;
+
+		if (type.IsStruct)
+			if type.struct_.is_interface
+				call Wrong: d.type.start d.type.stop ('a ' its ' holds an object of whichever struct it is, so declare it with new, like new ' its ' ' name (Brackets: d) ';');
+				return;
+			;;
+			if (type.struct_.OwnsObjects)
+				call Wrong: d.type.start d.type.stop (its ' owns objects (new fields, or arrays without a size), so PHI has to manage it: declare it with new, like new ' its ' ' name (Brackets: d) ';');
+				return;
+			;;
+		;;
+
+		if d.unsized and not v.is_parameter
+			# an array that grows as it's added to, with no most
+			if not (HasHeap: scope)
+				call Wrong: d.name_start d.name_stop 'an array without a size grows on the heap, which needs 32-bit code (a Kernel or a Program); give it a size';
+				return;
+			;;
+			# (a str one is laid out like what a str rows[] parameter sees: each element's text address, then
+			# each one's room, so it can be passed to one)
+			v.type is (Types.OpenOf: type);
+			v.growing_array is true;
+			return;
+		;;
+
+		# str into; and chr into[]; as parameters: the caller's own text, to read or fill in
+		if v.is_parameter and d.values.list.len is 0 and d.buffer_size is empty and ((type.IsString) and not d.unsized or (type.IsChar) and d.unsized)
+			if not (HasHeap: scope)
+				call Wrong: d.name_start d.name_stop ('a str parameter that\'s the caller\'s own text needs 32-bit code (a Kernel or a Program); give it a default to get a copy (str ' name ': \'\';)');
+			;;
+			# (it needs the heap, which is checked once every class's methods are declared, since the heap's
+			# class may come after this one)
+			v.type is Types.str_;
+			v.text_ref is true;
+			v.capacity is Binder.STR_MAX + 1;
+			return;
+		;;
+
+		if d.unsized
+			if (type.IsString) and not (HasHeap: scope)
+				call Wrong: d.name_start d.name_stop 'a str array parameter needs 32-bit code (a Kernel or a Program)';
+				return;
+			;;
+			v.type is (Types.OpenOf: type);
+			return;
+		;;
+
+		if d.buffer_size exists
+			call SizedStorage: v type scope;
+			return;
+		;;
+
+		# Sound own: other;  is the struct zeroed and then given the other's values (see BindVarDecl)
+		if (type.IsStruct) and d.values.list.len > 1
+			call WrongIn: d.values.list:0 ('a ' its ' starts as all zeros, or as another ' its '\'s values (' its ' ' name ': other;); set its fields one at a time, like ' name '.field is 5;');
+			return;
+		;;
+
+		if (type.IsString)
+			call TextStorage: v scope;
+			return;
+		;;
+
+		# (a vec's values are its lanes)
+		v.type is type;
+		if d.values.list.len > 1 and not (type.IsVec)
+			v.type is (Types.ArrayOf: type d.values.list.len);
+		;;
+	[end]
+
+	# type name[N]; and str name: [N];
+	[SizedStorage: ref VariableSymbol v; ptr<PhiType> type: 0; ref Scope scope;]
+		ref VarDecl d: v.decl;
+		ptr<ExprHead> at_: (d.buffer_size.Head);
+		int size: (Structs.ConstantCount: d.buffer_size scope);
+		if size < 0 return;
+		if not (Structs.FitsMemory: type size at_.start at_.stop) return;
+
+		if (type.IsString) and not d.size_after_colon and not v.is_parameter
+			if d.text_size exists
+				# str lines[8]: [40]; eight texts of up to 40, each kept in place
+				int characters: (Structs.ConstantCount: d.text_size scope);
+				if characters < 0 return;
+				ptr<PhiType> text: (Types.TextOf: characters);
+				if not (Structs.FitsMemory: text size at_.start at_.stop) return;
+				v.type is (Types.ArrayOf: text size d.filled);
+				return;
+			;;
+			# str names[8]; or str names[atmost 64]; texts that each grow, starting empty
+			if not (HasHeap: scope)
+				call Wrong: d.name_start d.name_stop ('texts that grow need 32-bit code (a Kernel or a Program); give each a size: str ' (Words.Text: d.name) '[' size ']: [20];');
+				return;
+			;;
+			v.type is (Types.ArrayOf: Types.str_ size d.filled);
+			v.capacity is 1;
+			v.growing_elements is true;
+			return;
+		;;
+
+		# str name: [24];, str name: [atmost 24]; and chr name[24]; are all text of up to 24
+		if (type.IsString) or (type.IsChar) and not v.is_parameter
+			v.type is Types.str_;
+			v.capacity is size + 1;
+			return;
+		;;
+		if d.filled and v.is_parameter
+			call WrongIn: d.buffer_size 'a parameter can\'t be an array filled as it goes; pass a pointer to its elements and its .len';
+			return;
+		;;
+		v.type is (Types.ArrayOf: type size d.filled);
+	[end]
+
+	# str name: value;
+	[TextStorage: ref VariableSymbol v; ref Scope scope;]
+		ref VarDecl d: v.decl;
+		int count: d.values.list.len;
+		if count is 0
+			ptr<u8> name: (Words.Text: d.name);
+			call Wrong: d.name_start d.name_stop ('str \'' name '\' needs a value or a size, like str ' name ': [40];');
+			return;
+		;;
+		if count > 1
+			# every element gets the same room to start with, so any element can be replaced by index; with a
+			# heap, each grows from there
+			v.type is (Types.ArrayOf: Types.str_ count);
+			while each e in d.values.list
+				int room: INT_TEXT;
+				when e
+					is StringExpr s
+						room is (Words.Size: s.value) + 1;
+					;;
+					is TextExpr t
+						room is UNKNOWN_TEXT;
+					;;
+					else
+					;;
+				;;
+				if room > v.capacity
+					v.capacity is room;
+				;;
+			;;
+			v.growing_elements is (HasHeap: scope) and not v.is_parameter;
+			return;
+		;;
+
+		v.type is Types.str_;
+		if (HasHeap: scope)
+			# no size: it grows as it's written, up to the most a str can be
+			v.grows is true;
+			v.capacity is Binder.STR_MAX + 1;
+			return;
+		;;
+		v.capacity is INT_TEXT;             # a number, written out as text
+		ref Expr value: d.values.list:0;
+		when value
+			is StringExpr s
+				v.capacity is (Words.Size: s.value) + 1;
+			;;
+			is NameExpr n
+				ref Symbol source;
+				if (Lookup.Find: n.name scope source)
+					if source is VariableSymbol other
+						if (other.type.IsString)
+							v.capacity is UNKNOWN_TEXT;
+							if other.capacity > 0
+								v.capacity is other.capacity;
+							;;
+						;;
+						elif (other.type.IsPointer) and other.type.pointee is Types.u8_
+							v.capacity is UNKNOWN_TEXT;     # the text a ptr<u8> points at
+						;;
+					;;
+				;;
+			;;
+			is IndexExpr i
+				v.capacity is UNKNOWN_TEXT;         # could be an element of a str array
+			;;
+			is TextExpr t
+				v.capacity is UNKNOWN_TEXT;         # ('Hello ' name): text built from several values
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# the type of x in while each x in list: an element's, or for a struct, the struct itself
+	[EachElementType: ptr<PhiType> element: 0; : ptr<PhiType>]
+		if (element.IsObject) or (element.IsStruct) return (Types.ObjectOf: element.struct_);
+	[end: element]
+
+	# The x of while each x in list: a copy of an element (a str one grows, where there's a heap), or for
+	# an array of objects the element itself, borrowed.
+	[EachElement: ref VariableSymbol v; ref Scope scope;]
+		ref VarDecl d: v.decl;
+		ref Expr list: d.each_of;
+		call Expressions.Bind: list scope;
+		ptr<PhiType> type: (Binder.TypeOf: list);
+		if (type.IsError) return;
+		# (while each x in table:r goes through the row's cells)
+		call Converting.Cells: list;
+		d.each_of is list;
+		type is (Binder.TypeOf: list);
+
+		# text, a character at a time: as text itself (as str, or nothing said), as the character's number
+		# (as int), or a byte at a time (as u8, as chr)
+		bln text: (type.IsString);
+		if (type.IsPointer)
+			text is (type.pointee is Types.u8_);
+		;;
+		if text and not d.each_finds
+			call EachCharacter: v list;
+			return;
+		;;
+		ptr<u8> its: (Binder.An: type);
+		if d.each_as exists
+			call Wrong: d.each_as.start d.each_as.stop ('`as` after while each is for text (while each c in name as int); this is ' its ', whose elements come as they are');
+			return;
+		;;
+		# a vec's lanes, one at a time
+		if (type.IsVec) and not d.each_finds
+			v.type is type.lane;
+			return;
+		;;
+		if not (type.IsArray)
+			str wrong: ('while each goes through an array, and this is ' its);
+			if d.each_finds
+				wrong is ('`has ... when` looks through an array for an element, and this is ' its);
+			;;
+			call WrongIn: list wrong;
+			return;
+		;;
+		ptr<PhiType> element: (Types.Element: type);
+		v.type is (EachElementType: element);
+		if (v.type.IsObject)
+			# the element itself (an object, or a struct stored in the array), borrowed
+			v.ownership is Ownership.BORROWED;
+			return;
+		;;
+		if (element.IsString)
+			if (HasHeap: scope)
+				v.grows is true;
+				v.capacity is Binder.STR_MAX + 1;
+				return;
+			;;
+			v.capacity is UNKNOWN_TEXT;
+			if list is NameExpr n
+				if n.symbol exists
+					if n.symbol is VariableSymbol source
+						if source.capacity > 0
+							v.capacity is source.capacity;
+						;;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	[EachCharacter: ref VariableSymbol v; ref Expr list;]
+		ref VarDecl d: v.decl;
+		Word given: Word.STR;
+		if d.each_as exists
+			given is d.each_as.name;
+		;;
+		bln stored: false;
+		when list
+			is NameExpr n
+				stored is true;
+			;;
+			is MemberExpr m
+				stored is true;
+			;;
+			is IndexExpr i
+				stored is true;
+			;;
+			else
+			;;
+		;;
+		if not stored
+			call WrongIn: list 'while each goes through text that\'s in a variable, a field or an element; store this first';
+			return;
+		;;
+		when given
+			is Word.STR
+				v.type is Types.str_;
+				v.capacity is 5;            # a character is 1 to 4 bytes
+			;;
+			is Word.INT
+				v.type is Types.int_;
+			;;
+			is Word.U8 Word.BYT
+				v.type is Types.u8_;
+				given is Word.U8;           # (byt is u8 by another name)
+			;;
+			is Word.CHR
+				v.type is Types.chr_;
+			;;
+			else
+				call Wrong: d.each_as.start d.each_as.stop ('text is gone through as str (each character, the default), as int (each character\'s number), or as u8, byt or chr (each byte), not as ' (Words.Text: given));
+				return;
+			;;
+		;;
+		d.each_of_text is given;
+	[end]
+
+	# new T name ...: an object, which PHI allocates and frees, or one that's already at an address
+	[Object: ref VariableSymbol v; ptr<PhiType> type: 0; ref Scope scope;]
+		ref VarDecl d: v.decl;
+		ptr<u8> name: (Words.Text: d.name);
+		ptr<u8> its: (Types.Show: type);
+
+		# if thing is Player p: p borrows the object thing holds (checked with the test)
+		if d.narrows exists
+			if not (type.IsStruct) return;
+			if type.struct_.is_interface return;
+			v.ownership is Ownership.BORROWED;
+			v.type is (Types.ObjectOf: type.struct_);
+			return;
+		;;
+		if not (type.IsStruct)
+			call Wrong: d.type.start d.type.stop ('new is for structs; a ' its ' is stored where it\'s declared, so leave out new: ' its ' ' name ';');
+			return;
+		;;
+		ptr<PhiType> object: (Types.ObjectOf: type.struct_);
+		if d.unsized
+			# new T name[]: an array of objects that grows, or a parameter that borrows the caller's array of them
+			if not v.is_parameter
+				if not (HasHeap: scope) return;
+				v.ownership is Ownership.OWNED;
+				v.growing_array is true;
+				v.type is (Types.OpenOf: object);
+				return;
+			;;
+			v.ownership is Ownership.BORROWED;
+			v.type is (Types.OpenOf: object);
+			return;
+		;;
+		if d.buffer_size exists
+			# new T name[N]: N objects; new T name[atmost N]: none until they're added
+			if v.is_parameter
+				call WrongIn: d.buffer_size ('an array parameter takes an array of any length; leave out the size: new ' its ' ' name '[]');
+				return;
+			;;
+			int count: (Structs.ConstantCount: d.buffer_size scope);
+			if count < 0 return;
+			v.ownership is Ownership.OWNED;
+			v.type is (Types.ArrayOf: object count d.filled);
+			return;
+		;;
+		v.ownership is Ownership.OWNED;
+		if d.at_address exists
+			v.ownership is Ownership.NONE;
+			if scope.unit is UnitKind.PROGRAM
+				call WrongIn: d.at_address 'a user program can\'t place an object at an address; only the kernel reaches memory directly';
+				return;
+			;;
+			if type.struct_.is_interface
+				call WrongIn: d.at_address ('a ' its ' holds an object PHI allocated, not memory at an address');
+				return;
+			;;
+			if (type.struct_.OwnsObjects)
+				call WrongIn: d.at_address (its ' owns objects (new fields, or arrays without a size), which PHI can\'t manage in memory it didn\'t allocate');
+				return;
+			;;
+			v.ownership is Ownership.AT_;
+		;;
+		v.type is object;
+	[end]
+}

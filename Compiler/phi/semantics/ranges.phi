@@ -1,0 +1,513 @@
+# The least and greatest value a whole number can have, and what that says about where it can go: into a
+# narrower type or one of another sign without a check, with one made as the program runs, or not at all
+# (ConvertChecked, ValueRange and their like in Compiler/Phi.Compiler/Semantics/Binder.cs).
+use words;
+use data.wide;
+use syntax.tree;
+use semantics.types;
+use semantics.symbols;
+use semantics.folding;
+use semantics.state;
+use semantics.convert;
+
+struct.Range
+{
+	Wide low;
+	Wide high;
+
+	[Set: i64 least: 0; i64 most: 0;]
+		call low.Set: least;
+		call high.Set: most;
+	[end]
+
+	# any whole number of 64 bits, of either sign
+	[SetAny]
+		call low.Set: (1 as i64) << 63;
+		call high.SetUnsigned: 0xFFFFFFFFFFFFFFFF;
+	[end]
+
+	[SetBoth: Wide one;]
+		low is one;
+		high is one;
+	[end]
+
+	# whether every value in it is in another
+	[Within: Range other; : bln]
+		if (low.Compare: other.low) < 0 return false;
+	[end: (high.Compare: other.high) <= 0]
+
+	[Has: Wide one; : bln]
+		if (one.Compare: low) < 0 return false;
+	[end: (one.Compare: high) <= 0]
+
+	[NeverNegative: : bln]
+	[end: not (low.IsNegative)]
+}
+
+# A counted loop's counter, with the values it has in the loop's body.
+struct.CounterRange
+{
+	ref VariableSymbol counter;
+	Range range;
+}
+
+# A loop's counter that stays below a str's length, with the str.
+struct.BelowLength
+{
+	ref VariableSymbol counter;
+	ref VariableSymbol of;
+}
+
+phi.Ranges:Library
+{
+	CounterRange counters[];        # of the loops around the code being bound
+	BelowLength below_lengths[];
+
+	[Start]
+		counters.len is 0;
+		below_lengths.len is 0;
+	[end]
+
+	# a whole-number type: i8 to u64, and chr (a u8's values); not a pointer, an array, a bln or an enum
+	[WholeNumber: ptr<PhiType> t: 0; : bln]
+		if t.length > 0 or t.open return false;
+		when t.kind
+			is TypeKind.I8 TypeKind.U8 TypeKind.I16 TypeKind.U16 TypeKind.I32 TypeKind.U32 TypeKind.I64 TypeKind.U64 TypeKind.CHR
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[WholeBits: ptr<PhiType> t: 0; : int]
+		when t.kind
+			is TypeKind.I8 TypeKind.U8 TypeKind.CHR
+				return 8;
+			;;
+			is TypeKind.I16 TypeKind.U16
+				return 16;
+			;;
+			is TypeKind.I64 TypeKind.U64
+				return 64;
+			;;
+			else
+			;;
+		;;
+	[end: 32]
+
+	# the least and greatest value a whole-number type holds
+	[WholeRange: ptr<PhiType> t: 0; Range range;]
+		int bits: (WholeBits: t);
+		bln signed: t.kind is TypeKind.I8 or t.kind is TypeKind.I16 or t.kind is TypeKind.I32 or t.kind is TypeKind.I64;
+		Wide one;
+		call one.Set: 1;
+		call range.Set: 0 1;
+		if signed
+			call range.high.ShiftLeft: bits - 1;
+			range.low is range.high;
+			call range.low.Negate;
+		;;
+		else
+			call range.high.ShiftLeft: bits;
+		;;
+		call range.high.Subtract: one;
+	[end]
+
+	# a number known when building, as the value it is (a u64's past 2^63 is kept in an i64's bits)
+	[Known: ref Expr e; Wide value; : bln]
+		i64 v: 0;
+		if not (Folding.Evaluate: e addr v) return false;
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if type.kind is TypeKind.U64
+			call value.SetUnsigned: v as u64;
+		;;
+		else
+			call value.Set: v;
+		;;
+	[end: true]
+
+	# The least and greatest value an expression can have, from its type, the numbers written in it and
+	# what its operators leave: `x & 255` is 0 to 255, a u32's `>> 24` is 0 to 255, a remainder by 10 is
+	# below 10. Where it can't tell (or the arithmetic could wrap), its type's.
+	[Of: ref Expr e; Range range;]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		Range whole;
+		if type is Types.bln_
+			call whole.Set: 0 1;
+		;;
+		elif (WholeNumber: type)
+			call WholeRange: type whole;
+		;;
+		else
+			call range.SetAny;
+			return;
+		;;
+		Wide known;
+		if (Known: e known)
+			call range.SetBoth: known;
+			return;
+		;;
+
+		range is whole;
+		when e
+			is NameExpr n
+				if n.symbol is empty return;
+				when n.symbol
+					is VariableSymbol v
+						if n.call_ exists return;
+						ref VariableSymbol its: v as ref;
+						int i: counters.len - 1;
+						while i >= 0
+							if counters:i.counter is its
+								range is counters:i.range;
+								break;
+							;;
+							i--;
+						;;
+					;;
+					is LengthSymbol l
+						call range.Set: 0 2147483647;
+					;;
+					else
+					;;
+				;;
+			;;
+			is MemberExpr m
+				if m.has_count or m.filled_length or m.text_length
+					call range.Set: 0 2147483647;
+				;;
+			;;
+			is BinaryExpr b
+				if (IsTest: b.op)
+					call range.Set: 0 1;
+				;;
+				else
+					call Operated: b range;
+				;;
+			;;
+			else
+			;;
+		;;
+		if not (range.Within: whole)
+			range is whole;
+		;;
+	[end]
+
+	[IsComparison: BinaryOp op; : bln]
+	[end: op >= BinaryOp.EQUAL and op <= BinaryOp.GREATER_EQUAL]
+
+	[IsLogical: BinaryOp op; : bln]
+	[end: op is BinaryOp.AND or op is BinaryOp.OR]
+
+	[IsTest: BinaryOp op; : bln]
+	[end: op >= BinaryOp.EQUAL]
+
+	# every bit up to the top one of a number that's 0 or more
+	[FillBits: Wide n;]
+		Wide mask;
+		Wide one;
+		call one.Set: 1;
+		call mask.Set: 0;
+		while (mask.Compare: n) < 0
+			call mask.ShiftLeft: 1;
+			call mask.Add: one;
+		;;
+		n is mask;
+	[end]
+
+	# whether a number is under 2 to the 62 either way, so that two of them multiplied are under 2 to the 124
+	[CanMultiply: Wide n; : bln]
+		Wide size;
+		size is n;
+		if (size.IsNegative)
+			call size.Negate;
+		;;
+		Wide most;
+		call most.Set: (1 as i64) << 62;
+	[end: (size.Compare: most) < 0]
+
+	[Operated: BinaryExpr b; Range range;]
+		Range left;
+		Range right;
+		call Of: b.left left;
+		call Of: b.right right;
+		Wide by;
+		int count: -1;                  # the right side, when it's written there and small enough to shift by
+		bln known: (Known: b.right by);
+		if known and by.high is 0 and by.low < 64
+			count is by.low as int;
+		;;
+		bln positive: known and not (by.IsNegative) and not (by.IsZero);
+		bln left_positive: (left.NeverNegative);
+		bln right_positive: (right.NeverNegative);
+		call range.SetAny;
+
+		when b.op
+			is BinaryOp.BIT_AND
+				if not left_positive and not right_positive return;
+				call range.low.Set: 0;
+				range.high is left.high;
+				if not left_positive or right_positive and (right.high.Compare: left.high) < 0
+					range.high is right.high;
+				;;
+			;;
+			is BinaryOp.BIT_OR BinaryOp.BIT_XOR
+				if not left_positive or not right_positive return;
+				call range.low.Set: 0;
+				range.high is left.high;
+				if (right.high.Compare: left.high) > 0
+					range.high is right.high;
+				;;
+				call FillBits: range.high;
+			;;
+			is BinaryOp.SHIFT_RIGHT
+				if count < 0 return;
+				range is left;
+				call range.low.ShiftRight: count;
+				call range.high.ShiftRight: count;
+			;;
+			is BinaryOp.SHIFT_LEFT
+				# (under 2 to the 126: no wrap here; the type's own is caught after)
+				if count < 0 or count > 62 or not left_positive return;
+				if left.high.high is not 0 return;
+				range is left;
+				call range.low.ShiftLeft: count;
+				call range.high.ShiftLeft: count;
+			;;
+			is BinaryOp.MODULO
+				if not positive return;
+				Wide one;
+				call one.Set: 1;
+				call by.Subtract: one;
+				if left_positive
+					call range.low.Set: 0;
+					range.high is left.high;
+					if (by.Compare: left.high) < 0
+						range.high is by;
+					;;
+					return;
+				;;
+				range.high is by;
+				range.low is by;
+				call range.low.Negate;
+			;;
+			is BinaryOp.DIVIDE
+				if not positive return;
+				Wide rest;
+				range is left;
+				call range.low.Divide: by rest;
+				call range.high.Divide: by rest;
+			;;
+			is BinaryOp.ADD
+				range is left;
+				call range.low.Add: right.low;
+				call range.high.Add: right.high;
+			;;
+			is BinaryOp.SUBTRACT
+				range is left;
+				call range.low.Subtract: right.high;
+				call range.high.Subtract: right.low;
+			;;
+			is BinaryOp.MULTIPLY
+				if not (CanMultiply: left.low) or not (CanMultiply: left.high) or not (CanMultiply: right.low) or not (CanMultiply: right.high) return;
+				Wide corner;
+				corner is left.low;
+				call corner.Multiply: right.low;
+				call range.SetBoth: corner;
+				corner is left.low;
+				call corner.Multiply: right.high;
+				call Reach: range corner;
+				corner is left.high;
+				call corner.Multiply: right.low;
+				call Reach: range corner;
+				corner is left.high;
+				call corner.Multiply: right.high;
+				call Reach: range corner;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# makes a range hold one more value
+	[Reach: Range range; Wide one;]
+		if (one.Compare: range.low) < 0
+			range.low is one;
+		;;
+		if (one.Compare: range.high) > 0
+			range.high is one;
+		;;
+	[end]
+
+	[Show: Wide n; : str]
+		str shown: '';
+		call n.Write: shown;
+	[end: shown]
+
+	# ---------------------------------------------------------------- where a number can go
+
+	[Small: ref Expr e; : bln]
+		i64 v: 0;
+		if not (Folding.Evaluate: e addr v) return false;
+	[end: v >= 0 and v <= 2147483647]
+
+	# a signed number that's known not to be negative: a constant, how long something is, or what a mask leaves
+	[NeverNegative: ref Expr e; : bln]
+		i64 known: 0;
+		if (Folding.Evaluate: e addr known) return (known >= 0);
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				if n.symbol is LengthSymbol l
+					return true;
+				;;
+			;;
+			is MemberExpr m
+				return (m.has_count or m.filled_length or m.text_length);
+			;;
+			is BinaryExpr b
+				if b.op is BinaryOp.BIT_AND return ((Small: b.left) or (Small: b.right));
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a u32 that's known to be under 2 billion: a constant, or what a mask, a shift, a division or a remainder leaves
+	[FitsAnInt: ref Expr e; : bln]
+		if (Small: e) return true;
+		if e is BinaryExpr b
+			i64 v: 0;
+			when b.op
+				is BinaryOp.BIT_AND
+					return ((Small: b.left) or (Small: b.right));
+				;;
+				is BinaryOp.MODULO
+					return (Small: b.right);
+				;;
+				is BinaryOp.DIVIDE
+					if not (Folding.Evaluate: b.right addr v) return false;
+					return (v >= 2);
+				;;
+				is BinaryOp.SHIFT_RIGHT
+					if not (Folding.Evaluate: b.right addr v) return false;
+					return (v >= 1);
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+
+	# a whole number as another type, explicitly, its value kept (the caller knows it fits)
+	[Recast: ref Expr e; ptr<PhiType> target: 0;]
+		if (Binder.TypeOf: e) is target return;
+		ptr<ExprHead> head: (e.Head);
+		ref TypeRef written: new TypeRef;
+		written.name is (Words.Of: (Types.Show: target));
+		written.start is head.start;
+		written.stop is head.stop;
+		ref CastExpr made_: new CastExpr;
+		made_.operand is e;
+		made_.target_type is written;
+		made_.head.start is head.start;
+		made_.head.stop is head.stop;
+		made_.head.type is target;
+		e is made_;
+	[end]
+
+	# a value known to fit where it goes: a 64-bit one made narrower keeps its value, so it's what `as` gives
+	[Fitted: ref Expr e; ptr<PhiType> target: 0; ptr<u8> what: 0;]
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsWide) and not (target.IsWide)
+			call Recast: e target;
+			return;
+		;;
+		call Converting.Convert: e target what;
+	[end]
+
+	# A value going into a variable, a field, an element, a parameter or a result: a whole number never
+	# comes out as another number. It goes in without a word when every value it can have fits (a wider
+	# type, a number written in place that fits, or what the compiler can see fits: a mask, a shift, a
+	# remainder). Into a narrower type, anything else is an error when building (`as` keeps the low bits on
+	# purpose). A change of sign alone (u32 and int, u64 and i64, i8 into u8) is checked as the program
+	# runs, except in `unsafe`, as indexes are.
+	[ConvertChecked: ref Expr e; ptr<PhiType> target: 0; ptr<u8> what: 0;]
+		ptr<PhiType> from: (Binder.TypeOf: e);
+		if from is target or not (WholeNumber: from) or not (WholeNumber: target)
+			call Converting.Convert: e target what;
+			return;
+		;;
+		if (Converting.PointerMath: e)
+			call Converting.Convert: e target what;
+			return;
+		;;
+
+		bln to_int: target is Types.int_ and from is Types.u32_;
+		bln to_u32: target is Types.u32_ and (from is Types.int_ or from is Types.i16_ or from is Types.i8_);
+		Range holds;
+		call WholeRange: target holds;
+		int bits: (WholeBits: target);
+		ptr<u8> wanted: (Types.Show: target);
+
+		Wide known;
+		if (Known: e known)
+			if (holds.Has: known)
+				call Fitted: e target what;
+				return;
+			;;
+			str value: (Show: known);
+			if to_int
+				call WrongIn: e (what ' is an int, and ' value ' is too big for one; write `as int` for the same bits, or take a u32');
+			;;
+			elif to_u32
+				call WrongIn: e (what ' is a u32, and ' value ' can\'t be one; write `as u32` for the same bits, or take ' (Binder.An: from));
+			;;
+			else
+				call WrongIn: e (value ' doesn\'t fit ' (Binder.An: target) ', which holds ' (Show: holds.low) ' to ' (Show: holds.high) '; for its low ' bits ' bits, write `as ' wanted '`');
+			;;
+			return;
+		;;
+
+		Range can;
+		call Of: e can;
+		bln fits: (can.Within: holds);
+		if not fits and to_int
+			fits is (FitsAnInt: e);
+		;;
+		if not fits and to_u32
+			fits is (NeverNegative: e);
+		;;
+		if fits
+			call Fitted: e target what;
+			return;
+		;;
+
+		if bits < (WholeBits: from)
+			ptr<u8> its: (Binder.An: from);
+			str together: '';
+			if e is BinaryExpr b
+				if b.mixed_sum
+					together is ' (an int and a u32 together, which an i64 holds, as either may be what the other can\'t)';
+				;;
+			;;
+			call WrongIn: e (what ' is ' (Binder.An: target) ', and this is ' its together ', which may not fit; keep it in ' its ', or write `as ' wanted '` for its low ' bits ' bits');
+			return;
+		;;
+
+		# only the sign can make it another number: checked as it runs, unless the code is unsafe
+		ptr<ExprHead> head: (e.Head);
+		int start: head.start;
+		int stop: head.stop;
+		call Converting.Convert: e target what;
+		if Binder.unsafe_depth > 0 return;
+		ref CheckedNumberExpr checked: new CheckedNumberExpr;
+		checked.operand is e;
+		checked.what is (Words.Of: what);
+		checked.head.start is start;
+		checked.head.stop is stop;
+		checked.head.type is target;
+		e is checked;
+	[end]
+}

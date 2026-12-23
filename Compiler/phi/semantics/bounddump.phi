@@ -6,6 +6,8 @@ use syntax.dump;
 use semantics.types;
 use semantics.symbols;
 use semantics.state;
+use semantics.systems;
+use semantics.declare;
 
 phi.BoundDump:Library
 {
@@ -17,6 +19,151 @@ phi.BoundDump:Library
 	[Number: Dump target; int n: 0;]
 		call target.out_.AddByte: ' ';
 		call target.out_.AddNumber: n;
+	[end]
+
+	[Bit: Dump target; bln on_: false; ptr<u8> name: 0;]
+		if on_ call Add: target name;
+	[end]
+
+	[Line: Dump target;]
+		call target.out_.AddByte: '\n';
+	[end]
+
+	[Names: Dump target;]
+		while each s in Binder.scopes
+			call target.out_.Add: 'class';
+			call Add: target (Words.Text: s.class_.name);
+			call Number: target s.unit as int;
+			call Line: target;
+			call NamesOf: target s;
+		;;
+		while each s in Declaring.method_scopes
+			ref MethodSymbol m: s.method_;
+			call target.out_.Add: 'method';
+			call Add: target (Words.Text: m.name);
+			call Add: target (Words.Text: m.label);
+			call Add: target (Types.Show: m.return_type);
+			call Bit: target m.is_hook 'hook';
+			call Bit: target m.is_interrupt_handler 'isr';
+			call Add: target 'takes';
+			while each p in m.parameters
+				call Add: target (Words.Text: p.name);
+			;;
+			call Line: target;
+			call NamesOf: target s;
+			while each v in m.locals
+				call Add: target 'local';
+				call Add: target (Words.Text: v.label);
+				call Line: target;
+			;;
+			call AtEnd: target m.decl.end_names;
+		;;
+		# (the first of each name: another that's the same is no other)
+		while int i: 0; i < Binder.syntax_.sys_calls.len; i++;
+			ref SysCallDecl sys_: Binder.syntax_.sys_calls:i;
+			if (Systems.sys_calls.Get: sys_.name) is not i + 1 continue;
+			call target.out_.Add: 'sys';
+			call Add: target (Words.Text: sys_.name);
+			str number: sys_.number;
+			call Add: target number;
+			while each t in sys_.parameter_types
+				call Add: target (Types.Show: t);
+			;;
+			call Add: target ':';
+			call Add: target (Types.Show: sys_.result_type);
+			call Line: target;
+		;;
+		while int i: 0; i < Binder.syntax_.outside_functions.len; i++;
+			ref OutsideFunctionDecl f: Binder.syntax_.outside_functions:i;
+			Word full: (Naming.Joined: f.library f.name);
+			if (Systems.functions.Get: full) is not i + 1 continue;
+			call target.out_.Add: 'outside';
+			call Add: target (Words.Text: full);
+			call Add: target (Words.Text: f.library_path);
+			while each t in f.parameter_types
+				call Add: target (Types.Show: t);
+			;;
+			call Add: target ':';
+			call Add: target (Types.Show: f.result_type);
+			call Line: target;
+		;;
+	[end]
+
+	[IsBefore: ptr<u8> a: 0; ptr<u8> b: 0; : bln]
+		int i: 0;
+		while a:i is not 0 and a:i is b:i
+			i++;
+		;;
+	[end: a:i < b:i]
+
+	# (by name, as the C#'s are in no order that matters)
+	[AtEnd: Dump target; Names names;]
+		bln done[];
+		while each w in names.words
+			done++ false;
+		;;
+		while int n: 0; n < names.words.len; n++;
+			int least: -1;
+			while int i: 0; i < names.words.len; i++;
+				if done:i continue;
+				if least < 0
+					least is i;
+				;;
+				elif (IsBefore: (Words.Text: names.words:i) (Words.Text: names.words:least))
+					least is i;
+				;;
+			;;
+			done:least is true;
+			call Add: target 'at end';
+			call Add: target (Words.Text: names.words:least);
+			ref Symbol symbol: names.symbols:least;
+			if symbol is VariableSymbol v
+				call Add: target (Words.Text: v.label);
+			;;
+			call Line: target;
+		;;
+	[end]
+
+	[NamesOf: Dump target; ref Scope scope;]
+		while int i: 0; i < scope.names.words.len; i++;
+			call Add: target (Words.Text: scope.names.words:i);
+			ref Symbol symbol: scope.names.symbols:i;
+			when symbol
+				is VariableSymbol v
+					call Add: target (Types.Show: v.type);
+					call Add: target (Words.Text: v.label);
+					call Number: target v.capacity;
+					call Number: target v.ownership as int;
+					call Bit: target v.is_parameter 'parameter';
+					call Bit: target v.is_local 'local';
+					call Bit: target v.grows 'grows';
+					call Bit: target v.text_ref 'text';
+					call Bit: target v.growing_elements 'elements';
+					call Bit: target v.growing_array 'array';
+					call Bit: target v.needs_init_code 'init';
+					if v.decl.each_of_text is not Word.NONE
+						call Add: target 'each';
+						call Add: target (Words.Text: v.decl.each_of_text);
+					;;
+				;;
+				is ConstantSymbol c
+					call Add: target 'const';
+					call Add: target (Types.Show: c.type);
+					str value: c.value;
+					call Add: target value;
+				;;
+				is FloatConstantSymbol f
+					call Add: target 'const';
+					call Add: target (Types.Show: f.type);
+					ptr<i64> bits: (addr f.value) as ptr<i64>;
+					str number: bits:0;
+					call Add: target number;
+				;;
+				else
+				;;
+			;;
+			call Line: target;
+		;;
 	[end]
 
 	[Structs: Dump target;]

@@ -452,6 +452,18 @@ phi.Builtins:Library
 		;;
 	[end]
 
+	str colors: 'Black' 'Blue' 'Green' 'Cyan' 'Red' 'Magenta' 'Brown' 'LightGray' 'Gray' 'LightBlue' 'LightGreen'
+		'LightCyan' 'LightRed' 'LightMagenta' 'Yellow' 'White';
+
+	# the number of one of the names Colors.Black to Colors.White, or -1
+	[ColorOf: Word name: Word.NONE; : int]
+		ptr<u8> text: (Words.Text: name);
+		if not (Strings.Starts: text 'Colors.') return -1;
+		while int i: 0; i < colors.len; i++;
+			if (Strings.Same: text + 7 colors:i) return i;
+		;;
+	[end: -1]
+
 	# a name's place in all, or -1
 	[Find: Word name: Word.NONE; : int]
 	[end: (places.Get: name) - 1]
