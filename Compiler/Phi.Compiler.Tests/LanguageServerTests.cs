@@ -841,6 +841,16 @@ namespace Phi.Compiler.Tests
         }
 
         [Fact]
+        public void AProgramItsOwnModuleUsesIsCheckedByItself()
+        {
+            // (checked as a part of the module, the module's mistake wasn't said: "no errors")
+            string main = Write("main.phi", "use part;\nphi.Main:Program\n{\n\tlog 1;\n}\n");
+            Write("part.phi", "use main;\nstruct.Part\n{\n\tint many[0];\n}\n");
+            CompileResult result = new SourceChecker().Check(main, File.ReadAllText(main));
+            Assert.Contains(result.Diagnostics, d => d.Message.StartsWith("a size must be between 1"));
+        }
+
+        [Fact]
         public void AModuleInASubfolderFindsItsUsesFromTheFolderAboveIt()
         {
             // (no program uses them yet, and there's no repository to look for one in)

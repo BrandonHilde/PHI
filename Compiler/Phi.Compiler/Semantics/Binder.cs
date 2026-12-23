@@ -1487,7 +1487,7 @@ namespace Phi.Compiler.Semantics
             }
 
             // (a field with more than one size, int grid[3][2], makes a struct of its own: RowsOf)
-            foreach (StructSymbol s in structs.Values.ToList()) Layout(s, new HashSet<StructSymbol>());
+            foreach (StructSymbol s in structs.Values.ToList()) Layout(s);
             foreach (StructSymbol s in structs.Values.ToList()) FindOwnedSlots(s);
         }
 
@@ -1791,7 +1791,8 @@ namespace Phi.Compiler.Semantics
                     Error(decl.Span, $"{inner.Name} owns objects (new fields, or arrays without a size), so an array of them has to be objects too: new {inner.Name} {f.Name}[...];");
                     continue;
                 }
-                foreach (OwnedSlot inside in inner.OwnedSlots)
+                // (what's there now: one that holds itself, an error of its layout, adds to its own)
+                foreach (OwnedSlot inside in inner.OwnedSlots.ToList())
                     s.OwnedSlots.Add(inside with { Offset = f.Offset + inside.Offset });
             }
         }
@@ -1827,17 +1828,20 @@ namespace Phi.Compiler.Semantics
         /// (OwnedSlots comes after). One whose layout isn't finished is on the way to the
         /// field that asks, which is an array that grows: it owns that.
         /// </summary>
-        bool WillOwnObjects(StructSymbol s, HashSet<StructSymbol> inProgress)
+        bool WillOwnObjects(StructSymbol s)
         {
-            if (s.OwnedSlotsFound && s.OwnsObjects || inProgress.Contains(s)) return true;
-            if (!s.LayoutDone) Layout(s, inProgress);
-            foreach (FieldSymbol f in s.Fields)
-            {
-                if (f.Type.IsObject || f.Type.IsHeapText || f.Type.Open || f.Type.IsObjectArray) return true;
-                if (f.Type.Kind == TypeKind.Struct && f.Type.Struct != s && WillOwnObjects(f.Type.Struct!, inProgress)) return true;
-            }
-            return false;
+            if (s.OwnedSlotsFound && s.OwnsObjects || layingOut.Contains(s)) return true;
+            if (!s.LayoutDone) Layout(s);
+            // (two structs that hold each other, an error of their layout, are asked about once)
+            if (!askedOwning.Add(s)) return false;
+            bool owns = s.Fields.Any(f => f.Type.IsObject || f.Type.IsHeapText || f.Type.Open || f.Type.IsObjectArray
+                                          || f.Type.Kind == TypeKind.Struct && WillOwnObjects(f.Type.Struct!));
+            askedOwning.Remove(s);
+            return owns;
         }
+
+        /// <summary>The structs WillOwnObjects is being asked about.</summary>
+        readonly HashSet<StructSymbol> askedOwning = new();
 
         /// <summary>
         /// The type of one element of an array with more than one size: for int table[3][2] a
@@ -1848,7 +1852,14 @@ namespace Phi.Compiler.Semantics
         /// </summary>
         PhiType? RowsOf(PhiType element, TypeRef written, List<Expr> sizes, Scope? scope)
         {
-            if (element.IsString || element.IsObject || element.IsArray || element.IsStruct && WillOwnObjects(element.Struct!, new HashSet<StructSymbol>()))
+            if (element.IsStruct)
+            {
+                // (one that holds itself this way is an error of its layout, as with one size)
+                int said = diagnostics.Count;
+                Layout(element.Struct!);
+                if (diagnostics.Count > said) return null;
+            }
+            if (element.IsString || element.IsObject || element.IsArray || element.IsStruct && WillOwnObjects(element.Struct!))
             {
                 Error(written.Span, $"an array of more than one size holds numbers, pointers or plain structs, kept in place, and this is {A(element)}");
                 return null;
@@ -1873,7 +1884,7 @@ namespace Phi.Compiler.Semantics
                     row = new StructSymbol { Name = name, Decl = decl };
                     decl.Symbol = row;
                     structs[name] = row;
-                    Layout(row, new HashSet<StructSymbol>());
+                    Layout(row);
                     FindOwnedSlots(row);
                     file = inFile;
                 }
@@ -2272,13 +2283,23 @@ namespace Phi.Compiler.Semantics
             return new MemberExpr { Target = e, Member = RowCells, MemberSpan = e.Span, Span = e.Span, Field = cells, Type = cells.Type };
         }
 
-        /// <summary>Works out field offsets; fields follow each other with no padding.</summary>
-        void Layout(StructSymbol s, HashSet<StructSymbol> inProgress)
+        /// <summary>The structs being laid out: one, and those in its fields.</summary>
+        readonly HashSet<StructSymbol> layingOut = new();
+
+        /// <summary>Works out field offsets, each on a multiple of its type's alignment.</summary>
+        void Layout(StructSymbol s)
         {
             if (s.LayoutDone) return;
+            // (a field's struct can be another file's: what's said after it is about this one's)
+            SourceFile was = file;
             file = s.Decl.File;
+            LayOutFields(s);
+            file = was;
+        }
 
-            if (!inProgress.Add(s))
+        void LayOutFields(StructSymbol s)
+        {
+            if (!layingOut.Add(s))
             {
                 Error(s.Decl.Span, $"struct {s.Name} contains itself; use a new {s.Name} field (an object it owns) or a ptr<{s.Name}> field instead");
                 s.LayoutDone = true;
@@ -2372,7 +2393,7 @@ namespace Phi.Compiler.Semantics
                     // a size keeps them)
                     if (type.IsError) continue;
                     PhiType element;
-                    bool owns = type.IsStruct && (type.Struct!.IsInterface || WillOwnObjects(type.Struct, inProgress));
+                    bool owns = type.IsStruct && (type.Struct!.IsInterface || WillOwnObjects(type.Struct));
                     file = s.Decl.File;
                     if (f.IsNew && !type.IsStruct)
                     {
@@ -2403,7 +2424,7 @@ namespace Phi.Compiler.Semantics
                         continue;
                     }
                     else element = type.Kind == TypeKind.Str ? PhiType.Str : type;   // str names[]: each element grows too
-                    if (element.IsStruct && !inProgress.Contains(element.Struct!)) Layout(element.Struct!, inProgress);
+                    if (element.IsStruct && !layingOut.Contains(element.Struct!)) Layout(element.Struct!);
                     PhiType growing = element.OpenOf();
                     Place(f.Name, growing);
                     continue;
@@ -2444,7 +2465,7 @@ namespace Phi.Compiler.Semantics
                     Error(f.Type.Span, $"a {type} holds an object of whichever struct it is, so the field is new: new {type} {f.Name};");
                     continue;
                 }
-                if (type.IsStruct) Layout(type.Struct!, inProgress);
+                if (type.IsStruct) Layout(type.Struct!);
 
                 if (f.Count != null)
                 {
@@ -2465,7 +2486,7 @@ namespace Phi.Compiler.Semantics
             offset = (offset + s.Alignment - 1) / s.Alignment * s.Alignment;
             s.Size = offset;
             s.LayoutDone = true;
-            inProgress.Remove(s);
+            layingOut.Remove(s);
         }
 
         /// <summary>What a foreign struct's field of this type starts on a multiple of; null if it can't be in one.</summary>

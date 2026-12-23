@@ -17,6 +17,35 @@ namespace Phi.Compiler.Tests
         }
 
         [Theory]
+        [InlineData("struct.A { int n; A grid[2][2]; }")]
+        [InlineData("struct.A { int n; B grid[2][2]; }\nstruct.B { A one; }")]
+        [InlineData("struct.A { B one; }\nstruct.B { A two; }\nstruct.C { ptr<A> p; A many[2]; }")]
+        [InlineData("struct.A { int many[]; A one; }")]
+        public void AStructThatHoldsItselfIsAnError(string structs)
+        {
+            // (each of these ended phi: with a stack overflow, or a .NET exception)
+            CompileResult result = PhiCompiler.Compile(new SourceFile("rows.phi", structs + "\nphi.T:Program { log 1; }"), host: Host.MacOS, generate: false);
+            Diagnostic error = Assert.Single(result.Diagnostics);
+            Assert.StartsWith("struct A contains itself", error.Message);
+        }
+
+        [Fact]
+        public void AnErrorAfterAnotherFilesStructIsSaidInTheFieldsFile()
+        {
+            string folder = Directory.CreateTempSubdirectory("phi-layout-").FullName;
+            try
+            {
+                // (each uses the other, so Outer is laid out before the struct in its field)
+                string one = Path.Combine(folder, "one.phi"), two = Path.Combine(folder, "two.phi");
+                File.WriteAllText(one, "use two;\nphi.T:Program { log 1; }\nstruct.Plain { int a; }\n");
+                File.WriteAllText(two, "use one;\nstruct.Outer\n{\n\tPlain many[0];\n}\n");
+                Diagnostic error = Assert.Single(PhiCompiler.Compile(SourceFile.Load(one), host: Host.MacOS, generate: false).Diagnostics);
+                Assert.Equal("two.phi:4", $"{Path.GetFileName(error.File!.Path)}:{error.File.GetLocation(error.Span.Start).Line}");
+            }
+            finally { Directory.Delete(folder, recursive: true); }
+        }
+
+        [Theory]
         [InlineData("/")]
         [InlineData("%")]
         public void TheLeastIntDividedByMinusOneIsLeftForWhenItRuns(string op)

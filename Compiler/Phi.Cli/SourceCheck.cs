@@ -99,9 +99,14 @@ namespace Phi.Cli
             planWorked = false;
             plan = null;
             CompileResult? best = null;
+            IReadOnlySet<string>? itsFiles = null;      // what the program has in it, by itself
             foreach (Plan candidate in Plans(path, own, isProgram, partOfRuntime, ownSystem, withThis))
             {
+                // (a module that uses its own program isn't a bigger one the program is part of:
+                // checked in that, the module's errors were left out, and it had none)
+                if (isProgram && candidate.Root != null && itsFiles != null && itsFiles.Contains(PhiCompiler.FileKey(candidate.Root))) continue;
                 CompileResult result = Run(candidate);
+                if (isProgram && candidate.Root == null) itsFiles ??= result.Files;
                 if (IsGood(result, key))
                 {
                     plan = candidate;
