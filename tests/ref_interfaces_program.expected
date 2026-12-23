@@ -1,0 +1,23 @@
+square 4
+square 4
+square 0
+label hello
+label hello
+5 16 16
+1 1 0
+label hello
+square 4
+square 7
+square 8
+80 1
+a label about square 4
+square 6
+label early
+0
+00
+nothing
+label 
+16 1 0
+9
+about to
+a ref to an interface was used, and what it refers to is a struct a class keeps in place, not an object (declare it with new)

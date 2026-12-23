@@ -82,7 +82,6 @@ namespace Phi.Compiler.CodeGen.Ir
             entry = current;
             layout.Add(current);
             Need(m.ReturnType.Kind == TypeKind.Void || Supported(m.ReturnType) || GivesText(m), $"it gives {m.ReturnType}");
-            Need(!m.ReturnType.IsObject || m.ReturnType.Struct != null && !m.ReturnType.Struct.IsInterface, "it gives an interface's object");
         }
 
         /// <summary>The method as the intermediate form, or null and why it isn't.</summary>
@@ -95,6 +94,7 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 halves = arm;
                 builder = new IrBuilder(m, holdable, catches, growResults, program) { remembersLength = remembersLength, arm = arm, oneGo = arm || oneGo };
+                Need(arm || m.ReturnType is not { IsObject: true, Struct.IsInterface: true }, "it gives an interface's object");
                 builder.BuildBody();
                 return builder.fn;
             }
@@ -1259,6 +1259,41 @@ namespace Phi.Compiler.CodeGen.Ir
                     return;
                 }
 
+                case WhenStmt which when arm && which.Branches.Any(br => br.TypeName != null):
+                {
+                    // (for ARM: which struct an interface value holds: its type table, the 8 bytes before
+                    // it, read once and compared with each struct's)
+                    Mark(which);
+                    VReg obj = InReg(Value(which.Subject), Addr);
+                    Block after = fn.NewBlock(), otherwise = which.Else != null ? fn.NewBlock() : after, some = fn.NewBlock();
+                    var bodies = which.Branches.Select(br => (Block: fn.NewBlock(), br.Body)).ToList();
+                    if (current.End != null) Enter(fn.NewBlock());
+                    current.End = new BranchT { Cond = Cond.Eq, A = obj, B = Opnd.Const(0), Then = otherwise, Else = some };
+                    Enter(some);
+                    VReg table = fn.NewAddress();
+                    Emit(new LoadIdxI { Dst = table, Base = obj, Index = Opnd.Const(-8), Scale = 1, Kind = MemKind.Q64 });
+                    for (int k = 0; k < bodies.Count; k++)
+                    {
+                        Block next = k == bodies.Count - 1 ? otherwise : fn.NewBlock();
+                        current.End = new BranchT { Cond = Cond.Eq, A = table, B = TypeTableOf(which.Branches[k].Struct!), Then = bodies[k].Block, Else = next };
+                        if (next != otherwise) Enter(next);
+                    }
+                    foreach (var (block, body) in bodies)
+                    {
+                        Enter(block);
+                        Statements(body);
+                        if (current.End == null) current.End = new JumpT { Target = after };
+                    }
+                    if (which.Else != null)
+                    {
+                        Enter(otherwise);
+                        Statements(which.Else);
+                        if (current.End == null) current.End = new JumpT { Target = after };
+                    }
+                    Enter(after);
+                    return;
+                }
+
                 case WhenStmt choice:
                 {
                     PhiType st = Real(choice.Subject);
@@ -1835,6 +1870,15 @@ namespace Phi.Compiler.CodeGen.Ir
 
         // ---------------------------------------------------------------- conditions
 
+        /// <summary>Where a struct's type table is, which an object of it has the address of before it.</summary>
+        VReg TypeTableOf(StructSymbol s)
+        {
+            VReg table = fn.NewAddress();
+            Emit(new AddrI { Dst = table, Label = $"phi_type_{Templates.Label(s.Name)}" });
+            if (!fn.TypeTables.Contains(s)) fn.TypeTables.Add(s);
+            return table;
+        }
+
         /// <summary>Jumps to yes when e holds (a number not 0), and to no when it doesn't.</summary>
         void Condition(Expr e, Block yes, Block no)
         {
@@ -1845,11 +1889,9 @@ namespace Phi.Compiler.CodeGen.Ir
                 Block some = fn.NewBlock();
                 current.End = new BranchT { Cond = Cond.Eq, A = obj, B = Opnd.Const(0), Then = no, Else = some };
                 Enter(some);
-                VReg table = fn.NewAddress(), its = fn.NewAddress();
+                VReg table = fn.NewAddress();
                 Emit(new LoadIdxI { Dst = table, Base = obj, Index = Opnd.Const(-8), Scale = 1, Kind = MemKind.Q64 });
-                Emit(new AddrI { Dst = its, Label = $"phi_type_{Templates.Label(tested.Name)}" });
-                if (!fn.TypeTables.Contains(tested)) fn.TypeTables.Add(tested);
-                current.End = new BranchT { Cond = Cond.Eq, A = table, B = its, Then = yes, Else = no };
+                current.End = new BranchT { Cond = Cond.Eq, A = table, B = TypeTableOf(tested), Then = yes, Else = no };
                 return;
             }
             switch (e)
@@ -2297,6 +2339,13 @@ namespace Phi.Compiler.CodeGen.Ir
                 {
                     // the heap's Alloc, given the bytes: what it gives is the address (0 if there's no room)
                     Need(n.Allocator != null, "a new with no allocator");
+                    if (n.Typed is StructSymbol typed)
+                    {
+                        // (a struct that has an interface: its routine puts what it is before it)
+                        VReg made = fn.NewAddress();
+                        Emit(new ObjCallI { Kind = "make", Struct = typed, Arg = InReg(Convert(Value(n.Bytes), PhiType.U32, PhiType.U64), Addr), Dst = made });
+                        return made;
+                    }
                     return Call(n.Allocator!, new List<Expr> { n.Bytes }, wantResult: true)!;
                 }
                 case CheckedNumberExpr check:

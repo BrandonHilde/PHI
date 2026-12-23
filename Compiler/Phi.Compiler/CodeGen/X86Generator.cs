@@ -505,7 +505,7 @@ namespace Phi.Compiler.CodeGen
                         if (w.Step != null) Statement(w.Step);
                         foreach (Stmt t in w.Body) Statement(t);
                         return;
-                    case WhenStmt w when Number(w.Subject.Type) || Object(w.Subject.Type) || Text(w.Subject.Type):
+                    case WhenStmt w when Number(w.Subject.Type) || Object(w.Subject.Type) || Text(w.Subject.Type) || w.Branches.Any(b => b.TypeName != null):
                         Expression(w.Subject);
                         foreach (WhenBranch branch in w.Branches)
                         {
@@ -6471,6 +6471,12 @@ namespace Phi.Compiler.CodeGen
                     }
                     break;
 
+                case NewExpr { Typed: StructSymbol typed } n:
+                    // (a struct that has an interface: what it is goes before it)
+                    EmitExpr(n.Bytes);
+                    Emit($"call {ObjectRoutine("make", typed)}");
+                    break;
+
                 case NewExpr n:
                     EmitHeapCall(n.Allocator!, n.Bytes); // the address comes back in eax
                     break;
@@ -9929,6 +9935,7 @@ namespace Phi.Compiler.CodeGen
                     case "assign": EmitAssignRoutine(next.Struct); break;
                     case "set": EmitSetRoutine(next.Struct); break;
                     case "renew": EmitRenewRoutine(next.Struct); break;
+                    case "make": EmitMakeRoutine(next.Struct); break;
                     case "equal": EmitEqualRoutine(next.Struct); break;
                 }
             }
@@ -10765,6 +10772,29 @@ namespace Phi.Compiler.CodeGen
             Label(".done");
             Emit("mov esp, ebp");
             Emit("pop ebp");
+            Emit("ret");
+        }
+
+        /// <summary>
+        /// new Number;  into a pointer or a ref, where the struct has an interface: eax = the bytes
+        /// its fields take (one's, or an array's), and comes back as where they are, zeroed, after
+        /// the word that says what it is; 0 when there's no room.
+        /// </summary>
+        void EmitMakeRoutine(StructSymbol s)
+        {
+            int header = ObjectHeader(s);
+            Emit($"add eax, {header}");
+            Emit("jc .none                ; (more than there is of anything)");
+            Emit("push eax");
+            Emit($"call {HeapMethodLabel("Heap.Alloc")}");
+            Emit($"add esp, {Slot}");
+            Emit($"test {R("eax")}, {R("eax")}");
+            Emit("jz .none");
+            Emit($"mov dword [eax + {header - 4}], {TypeTable(s)}");
+            Emit($"add {R("eax")}, {header}");
+            Emit("ret");
+            Label(".none");
+            Emit("xor eax, eax");
             Emit("ret");
         }
 

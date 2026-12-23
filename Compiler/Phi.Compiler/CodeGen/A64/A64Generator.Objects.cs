@@ -119,6 +119,7 @@ namespace Phi.Compiler.CodeGen.A64
                         "assign" => AssignRoutine(next.Struct),
                         "set" => SetRoutine(next.Struct),
                         "renew" => RenewRoutine(next.Struct),
+                        "make" => MakeRoutine(next.Struct),
                         _ => EqualRoutine(next.Struct),
                     };
                 EmitRoutine(label, $"{next.Kind} for {next.Struct.Name} objects", fn);
@@ -491,6 +492,21 @@ namespace Phi.Compiler.CodeGen.A64
             });
             r.Call(ObjectRoutine("assign", s), CallResult.None, have, source);
             r.Return();
+            return r.Fn;
+        }
+
+        /// <summary>new Number;  into a pointer or a ref, where the struct has an interface: given the bytes, what's made (X86Generator's EmitMakeRoutine).</summary>
+        IrFunction MakeRoutine(StructSymbol s)
+        {
+            var r = new Routine($"make {s.Name}", 1);
+            VReg bytes = r.Add(r.Param(0), Opnd.Const(ObjectHeader(s)));
+            r.Unless(bytes, Cond.GtU, Opnd.Const(uint.MaxValue), () => r.Return(Opnd.Const(0), pointer: true));
+            VReg a = r.Call(Heap("Heap.Alloc"), CallResult.Rax, bytes)!;
+            r.Unless(a, Cond.Eq, Opnd.Const(0), () => r.Return(Opnd.Const(0), pointer: true));
+            VReg table = r.Address();
+            r.Instr(new AddrI { Dst = table, Label = TypeTable(s) });
+            r.Store(a, 0, table);
+            r.Return(r.Add(a, Opnd.Const(ObjectHeader(s))), pointer: true);
             return r.Fn;
         }
 

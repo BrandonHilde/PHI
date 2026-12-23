@@ -19,6 +19,9 @@
 # false, and using it is the error using an empty object is (ErrorKind.EMPTY, at the line
 # that used it). A count of 0 is for what's always there, a class's variable kept in place.
 #
+# A `ref Shape` of an interface refers to an object of any struct that has it, and a `ref Circle`
+# goes where a `ref Shape` does: the two are the same two fields.
+#
 # An object can be made for a ref, with nothing owning it: `ref Node n: new Node;`. It's there
 # until it's freed through a ref to it (`free n;`), and every ref to it knows from then on. The
 # heap marks such a block (Heap.Hand: its count's top bit), so `free` through a ref to an object
@@ -87,6 +90,15 @@ struct.Ref<Referred>
 			;;
 		;;
 	[end: found]
+
+	# the same, for a ref to an interface (`ref Shape any;`), whose object has to say which struct
+	# it is: one PHI or `new` made does, in the word before it, and a struct a class keeps in place
+	# doesn't (a ref to one becomes a ref to an interface it has when `any is circle_ref;` runs)
+	[Held: : ptr<Referred>]
+		if count is 0 and spot is not 0
+			throw 'a ref to an interface was used, and what it refers to is a struct a class keeps in place, not an object (declare it with new)';
+		;;
+	[end: (Live)]
 
 	# the same without asking the heap, for code in `unsafe` that knows the object is there
 	[Trusted: : ptr<Referred>]

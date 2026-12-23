@@ -1,0 +1,152 @@
+# A ref to an interface (ref Shape s;) refers to an object of any struct that has it: each way one
+# is set, given, handed back, kept, tested (is, when) and freed. And an interface's own object
+# tested by a when and given back by a method, which macOS programs couldn't do before 1.5.
+interface.Shape
+{
+	[Area: : int]
+}
+struct.Square has Shape
+{
+	int side;
+	[Area]
+	[end: side * side]
+}
+struct.Label has Shape
+{
+	new str words;
+	ref Shape about;
+	[Area]
+	[end: words.len]
+}
+struct.Holder
+{
+	ref Shape first;
+	ref Shape many[];
+}
+
+phi.Wide:Program
+{
+	Square fixed;
+	new Square kept: 4;
+	new Shape owned: kept;
+	new Holder holder;
+	call Main;
+
+	[Say: ref Shape s; : int]
+		when s
+			is Square q
+				log 'square ' q.side;
+			;;
+			is Label l
+				log 'label ' l.words;
+			;;
+			else
+				log 'nothing';
+			;;
+		;;
+		log '\n';
+	[end: 1]
+
+	[Lent: Shape s; : int]
+	[end: (s.Area)]
+
+	[Make: int side: 0; : ref Shape]
+		ref Square made: new Square;
+		made.side is side;
+	[end: made]
+
+	[Early: bln square: false; : ref Shape]
+		if square
+			ref Square a: new Square;
+			a.side is 6;
+			return a;
+		;;
+		ref Label b: new Label;
+		b.words is 'early';
+	[end: b]
+
+	[Bigger: Shape a; Shape b; : Shape]
+		if (a.Area) > (b.Area) return a;
+	[end: b]
+
+	[Which: Shape s; : int]
+		when s
+			is Square
+				return 1;
+			;;
+			is Label l
+				return l.words.len;
+			;;
+		;;
+	[end: 0]
+
+	[Set: ref Shape s;]
+		s is new Label;
+	[end]
+
+	[Broken]
+		ref Square q: fixed as ref;
+		ref Shape s: q;
+		log 'about to\n';
+		call Say: s;
+	[end]
+
+	[Main]
+		ref Shape a: kept as ref;
+		call Say: a;
+		ref Shape b: owned as ref;
+		call Say: b;
+		ref Shape c: new Square;
+		call Say: c;
+		ref Label l: new Label;
+		l.words is 'hello';
+		l.about is a;
+		c is l;
+		call Say: c;
+		call Say: l;
+		log (Lent: l) ' ' (Lent: a) ' ' (a.Area) '\n';
+		log (c is l) ' ' (l is c) ' ' (a is c) '\n';
+		holder.first is l;
+		holder.many++ l;
+		holder.many++ a;
+		ref Shape seven: (Make: 7);
+		holder.many++ seven;
+		while each s in holder.many
+			call Say: s;
+		;;
+		ref Shape d: (Make: 8);
+		call Say: d;
+		if d is Square q
+			q.side is 80;
+			ref Square again: q as ref;
+			log again.side ' ' (again is d) '\n';
+		;;
+		if c is Square no
+			log 'wrong\n';
+		;;
+		elif c is Label yes
+			log 'a label about ';
+			call Say: yes.about;
+		;;
+		ref Shape six: (Early: true);
+		call Say: six;
+		ref Shape e: (Early: false);
+		call Say: e;
+		free e;
+		log (e exists) '\n';
+		free c;
+		log (l exists) (holder.first exists) '\n';
+		call Say: l;
+		call Set: d;
+		call Say: d;
+		new Shape big: (Bigger: kept owned);
+		log (big.Area) ' ' (Which: big) ' ' (Which: l) '\n';
+		ptr<Square> plain: new Square;
+		plain.side is 3;
+		log (plain.Area) '\n';
+		free plain;
+		if call Broken throws err
+			log err.text '\n';
+		;;
+	[end]
+}

@@ -1,0 +1,9 @@
+38:16: error: 's' is a ref Shape, which refers to an object that says which struct it is, and 'kept' is kept in place: make it an object (new Square kept;)
+39:16: error: 't' is a ref Shape, which refers to a Shape, and this is a Plain
+40:16: error: 'u' is a ref Shape, and this makes a Plain: new Shape makes what it refers to
+41:16: error: 'o' is a ref Other, so it can only be given another ref Other, not a ref Square
+42:20: error: 'back' is a ref Square, so it can only be given another ref Square, not a ref Shape
+43:11: error: Plain doesn't have Shape, so a Shape never holds one
+46:8: error: is Square asks which struct an interface value holds, and this is a ref Square
+35:13: error: 'q' is a ref Square, and No.Set sets its 's', a ref Shape, which could be another struct's: give it a ref Shape (ref Shape any: q;)
+36:16: error: 'q' is a ref Square, and No.Passes sets its 's', a ref Shape, which could be another struct's: give it a ref Shape (ref Shape any: q;)

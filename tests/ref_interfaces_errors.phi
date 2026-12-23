@@ -1,0 +1,52 @@
+# What a ref to an interface refuses, and a ref to a struct lent where one is set.
+interface.Shape
+{
+	[Area: : int]
+}
+interface.Other
+{
+	[Name: : int]
+}
+struct.Square has Shape
+{
+	int side;
+	[Area]
+	[end: side]
+}
+struct.Plain
+{
+	int x;
+}
+phi.No:Program
+{
+	Square kept;
+	new Plain plain;
+	call Main;
+	[Set: ref Shape s;]
+		s is new Square;
+	[end]
+	[Passes: ref Shape s;]
+		call Set: s;
+	[end]
+	[Reads: ref Shape s; : int]
+	[end: (s.Area)]
+	[Main]
+		ref Square q: new Square;
+		call Set: q;
+		call Passes: q;
+		log (Reads: q);
+		ref Shape s: kept as ref;
+		ref Shape t: plain as ref;
+		ref Shape u: new Plain;
+		ref Other o: q;
+		ref Square back: s;
+		if s is Plain p
+			log p.x;
+		;;
+		when back
+			is Square x
+				log x.side;
+			;;
+		;;
+	[end]
+}

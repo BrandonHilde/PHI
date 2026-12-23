@@ -492,7 +492,7 @@ namespace Phi.Compiler.Syntax
         /// Made for if thing is Player p (and a when's is Player p): p is the object the
         /// interface value holds, borrowed, as a Player. This is that value.
         /// </summary>
-        public Expr? Narrows { get; init; }
+        public Expr? Narrows { get; set; }
 
         /// <summary>Set by the binder for new T name: v1 v2;  one assignment per field.</summary>
         public List<Stmt> FieldValues { get; } = new();
@@ -584,7 +584,10 @@ namespace Phi.Compiler.Syntax
         public Expr Pointer { get; set; } = null!;
         public MethodSymbol? Releaser { get; set; }
 
-        /// <summary>A ptr to a struct that owns objects: they're freed with it.</summary>
+        /// <summary>
+        /// A ptr to a struct that owns objects (they're freed with it), or to one that has an
+        /// interface or an interface itself (its block starts before it).
+        /// </summary>
         public StructSymbol? Owner { get; set; }
     }
 
@@ -783,7 +786,7 @@ namespace Phi.Compiler.Syntax
     /// </summary>
     public sealed class WhenStmt : Stmt
     {
-        public Expr Subject { get; init; } = null!;
+        public Expr Subject { get; set; } = null!;
         public List<WhenBranch> Branches { get; } = new();
         public List<Stmt>? Else { get; set; }
     }
@@ -891,7 +894,7 @@ namespace Phi.Compiler.Syntax
     /// </summary>
     public sealed class IsTypeExpr : Expr
     {
-        public Expr Value { get; init; } = null!;
+        public Expr Value { get; set; } = null!;
         public string TypeName { get; init; } = "";
         public Span TypeSpan { get; init; }
         public string Name { get; init; } = "";
@@ -1204,6 +1207,12 @@ namespace Phi.Compiler.Syntax
         /// <summary>Set by the binder: the number of bytes to ask for, and the method that allocates.</summary>
         public Expr Bytes { get; set; } = null!;
         public MethodSymbol? Allocator { get; set; }
+
+        /// <summary>
+        /// A struct that has an interface: what's made says which struct it is, in the word before
+        /// it, as an object PHI makes does, so an interface's ref can hold it and free finds its block.
+        /// </summary>
+        public StructSymbol? Typed { get; set; }
     }
 
     /// <summary>in port, inw port, ind port</summary>

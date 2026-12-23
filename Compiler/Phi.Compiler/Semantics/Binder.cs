@@ -531,6 +531,7 @@ namespace Phi.Compiler.Semantics
             if (units.TryGetValue(structUnit, out BoundUnit? main)) IncludeCompiledLibraries(program, main);
             CheckTextArguments();
             CheckThreadWrites();
+            CheckWidenedRefs();
             CheckPointerViews(program);
             CheckLentTwice();
 
@@ -1552,7 +1553,8 @@ namespace Phi.Compiler.Semantics
         StructSymbol? TypeTested(Expr value, string typeName, Span typeSpan)
         {
             if (value.Type.IsError) return null;
-            if (!(value.Type.IsObject && value.Type.Struct!.IsInterface))
+            StructSymbol? held = value.Type.IsObject ? value.Type.Struct : value.Type is { IsPointer: true, Pointee: { IsStruct: true } at } ? at.Struct : null;
+            if (held is not { IsInterface: true })
             {
                 Error(value.Span, $"is {typeName} asks which struct an interface value holds, and this is {A(value.Type)}");
                 return null;
@@ -1562,7 +1564,7 @@ namespace Phi.Compiler.Semantics
                 Error(value.Span, $"ask which struct a variable, field or element holds");
                 return null;
             }
-            StructSymbol iface = value.Type.Struct!;
+            StructSymbol iface = held;
             if (!structs.TryGetValue(typeName, out StructSymbol? s) || s.IsInterface)
             {
                 Error(typeSpan, s == null ? $"unknown struct '{typeName}'" : $"{typeName} is an interface; is names a struct that has {iface.Name}");
@@ -1570,7 +1572,7 @@ namespace Phi.Compiler.Semantics
             }
             if (!s.Interfaces.Contains(iface))
             {
-                Error(typeSpan, $"{typeName} doesn't have {iface.Name}, so {A(value.Type)} never holds one");
+                Error(typeSpan, $"{typeName} doesn't have {iface.Name}, so {A(PhiType.ObjectOf(iface))} never holds one");
                 return null;
             }
             return s;
@@ -1857,15 +1859,33 @@ namespace Phi.Compiler.Semantics
         static StructSymbol? RefersTo(PhiType t) => IsRefCell(t) ? t.Struct!.Find("spot")!.Type.Pointee!.Struct : null;
 
         /// <summary>
+        /// A ref that goes where a ref to wanted does: one to the same struct, or, where wanted is
+        /// an interface, one to a struct that has it (ref Node n: number;  with number a ref
+        /// Number, and struct.Number has Node). Both are the same two fields, so it goes as it is.
+        /// </summary>
+        static bool RefFits(StructSymbol? given, StructSymbol? wanted)
+        {
+            if (given == wanted) return true;
+            if (given == null || wanted == null || !Parser.IsRefName(given.Name) || !Parser.IsRefName(wanted.Name)) return false;
+            return Has(RefersTo(PhiType.Of(given)), RefersTo(PhiType.Of(wanted)));
+        }
+
+        /// <summary>of is iface, or a struct that has it.</summary>
+        static bool Has(StructSymbol? of, StructSymbol? iface) =>
+            of != null && iface != null && (of == iface || iface.IsInterface && of.Interfaces.Contains(iface));
+
+        /// <summary>
         /// Where the object a ref refers to is, as a pointer to it: (r.Live), which is 0 when the
         /// object has been freed since (or none was set), so using it is the error an empty
-        /// object's use is; in unsafe, (r.Trusted), which doesn't ask the heap.
+        /// object's use is; in unsafe, (r.Trusted), which doesn't ask the heap. A ref to an
+        /// interface is asked for (r.Held): what it refers to has to say which struct it is, which
+        /// a struct a class keeps in place doesn't.
         /// </summary>
-        Expr ThroughRef(Expr cell, Scope scope)
+        Expr ThroughRef(Expr cell, Scope scope, bool asInterface = false)
         {
             var live = new MemberExpr
             {
-                Target = cell, Member = unsafeDepth > 0 ? "Trusted" : "Live", MemberSpan = cell.Span, Span = cell.Span, InParens = true, OfRef = true,
+                Target = cell, Member = unsafeDepth > 0 ? "Trusted" : asInterface || RefersTo(cell.Type)!.IsInterface ? "Held" : "Live", MemberSpan = cell.Span, Span = cell.Span, InParens = true, OfRef = true,
             };
             BindExpr(live, scope);
             return live;
@@ -1902,10 +1922,14 @@ namespace Phi.Compiler.Semantics
                 if (fresh.Type.IsError) return assign;
                 if (fresh.Count != null)
                     Error(fresh.Span, $"'{Describe(cell)}' is a {cell.Type}, which refers to one {wanted.Name}, and this makes an array of them: a ptr<{wanted.Name}> holds an array from new");
-                else if (fresh.Type is not { IsPointer: true, Pointee: { IsStruct: true } made1 } || made1.Struct != wanted)
+                else if (fresh.Type is not { IsPointer: true, Pointee: { IsStruct: true } made1 } || !Has(made1.Struct, wanted))
                     Error(fresh.Span, $"'{Describe(cell)}' is a {cell.Type}, and this makes {A(fresh.Type.Pointee ?? fresh.Type)}: new {wanted.Name} makes what it refers to");
                 else
-                    return RefCall(cell, "Made", fresh, assign.Span, scope, classLevel: false);
+                    return RefCall(cell, "Made", made1.Struct == wanted ? fresh : new CastExpr
+                    {
+                        Operand = fresh, Span = fresh.Span,
+                        TargetType = new TypeRef { Name = "ptr", Pointee = new TypeRef { Name = wanted.Name, Span = fresh.Span }, Span = fresh.Span },
+                    }, assign.Span, scope, classLevel: false);
                 return assign;
             }
             if (assign.Value is not CastExpr { TargetType.Name: "ref" } made)
@@ -1921,9 +1945,9 @@ namespace Phi.Compiler.Semantics
                 // (a method called with nothing, (Make), is known to be a call only now: the assignment says what's wrong with its new object)
                 if (HasCall(assign.Value)) return null;
                 if (!assign.Value.Type.IsError && !IsRefCell(assign.Value.Type) && !assign.Value.Type.IsArray
-                    && (assign.Value.Type.IsObject || assign.Value.Type.IsStruct) && assign.Value.Type.Struct == wanted)
+                    && (assign.Value.Type.IsObject || assign.Value.Type.IsStruct) && Has(assign.Value.Type.Struct, wanted))
                 {
-                    Error(assign.Value.Span, $"'{Describe(cell)}' is a {cell.Type}: write '{SourceText(assign.Value)} as ref' for it to refer to that {wanted.Name} (is alone copies an object, and a ref holds none)");
+                    Error(assign.Value.Span, $"'{Describe(cell)}' is a {cell.Type}: write '{SourceText(assign.Value)} as ref' for it to refer to that {assign.Value.Type.Struct!.Name} (is alone copies an object, and a ref holds none)");
                     return assign;
                 }
                 return null;
@@ -1937,7 +1961,7 @@ namespace Phi.Compiler.Semantics
                 Error(made.Span, $"'{Describe(of)}' is a ref already: leave 'as ref' out, and one ref is copied into the other");
                 return assign;
             }
-            if (FieldsOf(of.Type) != wanted || of.Type.IsArray)
+            if (!Has(FieldsOf(of.Type), wanted) || of.Type.IsArray)
             {
                 Error(of.Span, $"'{Describe(cell)}' is a {cell.Type}, which refers to a {wanted.Name}, and this is {A(of.Type)}");
                 return assign;
@@ -1957,7 +1981,14 @@ namespace Phi.Compiler.Semantics
                 Error(of.Span, why!);
                 return assign;
             }
-            var address = new AddrExpr { Operand = of, Span = of.Span };
+            if (how == "ToFixed" && wanted.IsInterface)
+            {
+                Error(of.Span, $"'{Describe(cell)}' is a {cell.Type}, which refers to an object that says which struct it is, and '{Describe(of)}' is kept in place: make it an object (new {of.Type} {Describe(of).Split('.')[^1]};)");
+                return assign;
+            }
+            Expr address = new AddrExpr { Operand = of, Span = of.Span };
+            if (FieldsOf(of.Type) != wanted)
+                address = new CastExpr { Operand = address, TargetType = new TypeRef { Name = "ptr", Pointee = new TypeRef { Name = wanted.Name, Span = of.Span }, Span = of.Span }, Span = of.Span };
             return RefCall(cell, how, address, assign.Span, scope, classLevel: false);
         }
 
@@ -2037,6 +2068,98 @@ namespace Phi.Compiler.Semantics
         }
 
         /// <summary>
+        /// if n is Number k  or  when n  where n is a ref to an interface: a pointer of the
+        /// binder's own to the object n refers to, asked of the heap once however many structs
+        /// it's tried against, which the test and the names it gives then use. The statement that
+        /// goes first, or null for a test of anything else.
+        /// </summary>
+        Stmt? RefTested(Stmt stmt, Scope scope)
+        {
+            Expr? subject = stmt switch
+            {
+                IfStmt { Condition: IsTypeExpr test } => test.Value,
+                WhenStmt w when w.Branches.Any(b => b.TypeName != null) => w.Subject,
+                _ => null,
+            };
+            if (subject is not (NameExpr or IndexExpr or MemberExpr) || HasCall(subject)) return null;
+            BindExpr(subject, scope);
+            if (HasCall(subject) || !IsRefCell(subject.Type) || RefersTo(subject.Type) is not { IsInterface: true } iface)
+            {
+                boundSubjects.Add(subject);         // (bound once: twice would say what's wrong in it twice)
+                return null;
+            }
+            Span at = subject.Span;
+            string name = $"ref#held#{structCalls++}";
+            var held = new VarDecl
+            {
+                Type = new TypeRef { Name = "ptr", Pointee = new TypeRef { Name = iface.Name, Span = at }, Span = at }, Name = name, NameSpan = at, Span = at,
+            };
+            held.Values.Add(new MemberExpr { Target = subject, Member = unsafeDepth > 0 ? "Trusted" : "Held", MemberSpan = at, Span = at, InParens = true, OfRef = true });
+            DeclareHidden(held, scope);
+            Expr asks = new NameExpr { Name = name, Span = at };      // (one, bound with the test: the names it gives start from it too)
+            void Narrow(List<Stmt> body)
+            {
+                if (body.Count > 0 && body[0] is VarDecl { Narrows: Expr narrows } d && ReferenceEquals(narrows, subject)) d.Narrows = asks;
+            }
+            if (stmt is IfStmt { Condition: IsTypeExpr asked } i)
+            {
+                asked.Value = asks;
+                Narrow(i.Then);
+            }
+            else if (stmt is WhenStmt choice)
+            {
+                choice.Subject = asks;
+                foreach (WhenBranch branch in choice.Branches) Narrow(branch.Body);
+            }
+            return held;
+        }
+
+        /// <summary>What <see cref="RefTested"/> bound and left as it was.</summary>
+        readonly HashSet<Expr> boundSubjects = new();
+
+        // a method that's lent a ref can set it (found is of.parent;), and one that takes a ref to an
+        // interface can put any struct's object in it: a ref to one struct is lent to it only when it doesn't
+
+        /// <summary>The ref parameters a method sets, and each one handed on to another method's.</summary>
+        readonly HashSet<VariableSymbol> refsSet = new();
+        readonly List<(VariableSymbol From, VariableSymbol To)> refsHandedOn = new();
+
+        /// <summary>Each ref to a struct given to a method that takes a ref to an interface the struct has.</summary>
+        readonly List<(SourceFile File, Expr Given, PhiType Type, MethodSymbol Method, int Parameter)> refsWidened = new();
+
+        void NoteRefSet(Expr? target)
+        {
+            if (target is NameExpr { Symbol: VariableSymbol { IsParameter: true } p } && IsRefCell(p.Type)) refsSet.Add(p);
+        }
+
+        void NoteRefGiven(Expr given, MethodSymbol method, int k)
+        {
+            PhiType wanted = method.Parameters[k].Type;
+            if (!IsRefCell(given.Type) || !IsRefCell(wanted)) return;
+            if (given is NameExpr { Symbol: VariableSymbol { IsParameter: true } p }) refsHandedOn.Add((p, method.Parameters[k]));
+            if (given.Type.Struct != wanted.Struct && RefFits(given.Type.Struct, wanted.Struct)) refsWidened.Add((file, given, given.Type, method, k));
+        }
+
+        /// <summary>Once every method is bound: a ref lent as an interface's to a method that sets it.</summary>
+        void CheckWidenedRefs()
+        {
+            for (bool more = true; more;)
+            {
+                more = false;
+                foreach (var (from, to) in refsHandedOn)
+                    if (refsSet.Contains(to) && refsSet.Add(from)) more = true;
+            }
+            foreach (var (at, given, type, method, k) in refsWidened)
+            {
+                if (!method.IsOutside && !refsSet.Contains(method.Parameters[k])) continue;
+                file = at;
+                string wanted = Parser.RefWritten(method.Parameters[k].Type.Struct!.Name);
+                Error(given.Span, $"'{Describe(given)}' is a {Parser.RefWritten(type.Struct!.Name)}, and {method.Name} {(method.IsOutside ? "may set" : "sets")} its '{method.Parameters[k].Name}', a {wanted}, "
+                    + $"which could be another struct's: give it a {wanted} ({wanted} any: {Describe(given)};)");
+            }
+        }
+
+        /// <summary>
         /// free r;  where r is a ref: what's asked of the ref ((r.Free): it frees its object if
         /// that's one made for a ref, `ref Node r: new Node;`, and still there), and an error at
         /// this line for each way it can't be: freed already, an owner's to free, or a class's
@@ -2083,6 +2206,12 @@ namespace Phi.Compiler.Semantics
         {
             if (argument.Type.IsError || !IsRefCell(argument.Type) || IsRefCell(parameter)) return argument;
             StructSymbol refersTo = RefersTo(argument.Type)!;
+            // (lent as an interface it has: what's lent has to say which struct it is)
+            if (parameter.IsObject && parameter.Struct is { IsInterface: true } iface && iface != refersTo && Has(refersTo, iface))
+            {
+                Expr held = ThroughRef(argument, scope, asInterface: true);
+                return held.Type.IsError ? held : new CastExpr { Operand = held, TargetType = new TypeRef { Name = "ptr", Span = held.Span }, Span = held.Span, Type = PhiType.PointerTo(PhiType.Of(iface)) };
+            }
             bool takesIt = (parameter.IsObject || parameter.IsStruct) && parameter.Struct == refersTo
                            || parameter.IsPointer && (parameter.Pointee!.Struct == refersTo || parameter.Pointee == PhiType.U8);
             return takesIt ? ThroughRef(argument, scope) : argument;
@@ -3817,6 +3946,9 @@ namespace Phi.Compiler.Semantics
                 // call Adopt: child as ref root as ref;  a ref made for each, just before the call
                 if (body[i] is CallStmt withRefs && RefArgumentsFirst(withRefs, scope) is List<Stmt> refsFirst)
                     body.InsertRange(i, refsFirst);     // (each bound in its turn, then the call)
+                // if n is Number k, when n: n a ref to an interface: where its object is, asked once, just before
+                if (RefTested(body[i], scope) is Stmt found)
+                    body.Insert(i, found);              // (bound now, and the test on the next round)
                 body[i] = BindStatement(body[i], scope, classLevel);
                 if (body[i] is VarDecl { Then: Stmt then } decl)
                 {
@@ -4001,7 +4133,8 @@ namespace Phi.Compiler.Semantics
                         Error(f.Pointer.Span, $"PHI frees {Describe(f.Pointer)} itself when it goes away; to empty a new field now, write {Describe(f.Pointer)} is empty;");
                     else if (!f.Pointer.Type.IsError && !f.Pointer.Type.IsNumeric)
                         Error(f.Pointer.Span, $"free needs a pointer from new, not a {f.Pointer.Type}");
-                    else if (f.Pointer.Type is { IsPointer: true, Pointee: { IsStruct: true } pointee } && pointee.Struct!.OwnsObjects)
+                    else if (f.Pointer.Type is { IsPointer: true, Pointee: { IsStruct: true } pointee }
+                             && (pointee.Struct!.IsInterface || pointee.Struct.Typed || pointee.Struct.OwnsObjects))
                         f.Owner = pointee.Struct; // its objects go with it
                     f.Releaser = HeapMethod("Heap.Free", f.Span, scope, "free");
                     return f;
@@ -4408,7 +4541,7 @@ namespace Phi.Compiler.Semantics
                 }
                 kind = IsObjectCall(value) ? ObjectAssignKind.Move : ObjectAssignKind.Copy;
             }
-            else if (!(value.Type.IsObject || value.Type.IsStruct) || value.Type.Struct != type)
+            else if (!(value.Type.IsObject || value.Type.IsStruct) || !RefFits(value.Type.Struct, type))
             {
                 // (a ref given what a call made: a new object that nothing would own)
                 if (Parser.IsRefName(type.Name) && value.Type.IsObject && RefersTo(target.Type) == value.Type.Struct && HasCall(value))
@@ -4482,6 +4615,7 @@ namespace Phi.Compiler.Semantics
         Stmt BindAssign(AssignStmt assign, Scope scope)
         {
             BindExpr(assign.Target, scope);
+            if (assign.Value is not EmptyExpr) NoteRefSet(assign.Target);
             // parent is root as ref;  parent is empty;
             if (IsRefCell(assign.Target.Type) && assign.Op == AssignOp.Set && !assign.Bare && BindRefAssign(assign, scope) is Stmt forRef) return forRef;
             if (!IsRefCell(assign.Target.Type) && !assign.Target.Type.IsError && assign.Value is CastExpr { TargetType.Name: "ref" } notHeld)
@@ -4727,7 +4861,7 @@ namespace Phi.Compiler.Semantics
         /// <summary>when shape  /  is Circle c ... ;;  /  is Rect r ... ;;  the struct an interface value holds.</summary>
         void BindTypeWhen(WhenStmt w, Scope scope)
         {
-            BindExpr(w.Subject, scope);
+            if (!boundSubjects.Remove(w.Subject)) BindExpr(w.Subject, scope);
             var seen = new HashSet<StructSymbol>();
             foreach (WhenBranch branch in w.Branches)
             {
@@ -4881,7 +5015,7 @@ namespace Phi.Compiler.Semantics
                 {
                     BindExpr(value, scope);
                     if (value.Type.IsError) continue;
-                    if (!(value.Type.IsStruct || value.Type.IsObject) || value.Type.IsArray || value.Type.Struct != element.Struct || value is not (NameExpr or IndexExpr or MemberExpr))
+                    if (!(value.Type.IsStruct || value.Type.IsObject) || value.Type.IsArray || !RefFits(value.Type.Struct, element.Struct) || value is not (NameExpr or IndexExpr or MemberExpr))
                         Error(value.Span, $"'{name}' holds {element.Struct!.Name}s, so it takes a copy of another {element.Struct.Name} (a variable, field or element), not {A(value.Type)}");
                     else append.Values.Add(value);
                 }
@@ -5503,7 +5637,7 @@ namespace Phi.Compiler.Semantics
 
             if (result.IsObject || value.Type.IsObject || value.Type.IsStruct)
             {
-                if (value.Type.Struct != result.Struct || !(value.Type.IsObject || value.Type.IsStruct))
+                if (!RefFits(value.Type.Struct, result.Struct) || !(value.Type.IsObject || value.Type.IsStruct))
                     Error(value.Span, $"{name} returns {A(result)} ({from}), but this is {A(value.Type)}");
                 return value;
             }
@@ -5538,6 +5672,7 @@ namespace Phi.Compiler.Semantics
         void BindCall(CallStmt call, Scope scope)
         {
             if (call.ResultTarget != null) BindExpr(call.ResultTarget, scope);
+            NoteRefSet(call.ResultTarget);
             object? callee = BindCallee(call.Callee, call.CalleeSpan, call.Arguments, call.Span, scope, call.CalleeTarget);
             call.Resolved = callee;
             if (callee is OutsideFunctionDecl { StructResult: PhiType gives } f)
@@ -5919,6 +6054,8 @@ namespace Phi.Compiler.Semantics
                     for (int i = 0; i < Math.Min(count, Math.Min(method.Parameters.Count, arguments.Count)); i++)
                     {
                         arguments[i] = RefArgument(arguments[i], method.Parameters[i].Type, scope);
+                        NoteRefGiven(arguments[i], method, i);
+                        if (method.Name is "Heap.Count" or "Heap.Hand") arguments[i] = BlockOf(arguments[i]);
                         WarnStrLengthAsSize(arguments[i], method.Parameters[i].Name);
                         // (OS.AppendFile: on another system its own module does it, and how that
                         // module takes its numbers isn't something a program should have to answer to)
@@ -7069,7 +7206,7 @@ namespace Phi.Compiler.Semantics
 
                 case IsTypeExpr test:
                 {
-                    BindExpr(test.Value, scope);
+                    if (!boundSubjects.Remove(test.Value)) BindExpr(test.Value, scope);
                     test.Type = PhiType.Bool;
                     test.Struct = TypeTested(test.Value, test.TypeName, test.TypeSpan);
                     if (!test.Declares)
@@ -7381,7 +7518,25 @@ namespace Phi.Compiler.Semantics
                 call.Arguments.Add(size);
                 n.Bytes = call;
             }
+            if (element.IsStruct && element.Struct is { Typed: true, IsInterface: false }) n.Typed = element.Struct;
             n.Type = PhiType.PointerTo(element);
+        }
+
+        /// <summary>
+        /// Where the heap's block of an object starts, given where the object is: the same place,
+        /// or for a struct that has an interface (and an interface's own), the word before it,
+        /// which says what the object is. What the heap is asked about an object is asked of its block.
+        /// </summary>
+        static Expr BlockOf(Expr at)
+        {
+            if (at.Type is not { IsPointer: true, Pointee: { IsStruct: true, Struct: StructSymbol s } } || !(s.Typed || s.IsInterface)) return at;
+            PhiType bytes = PhiType.PointerTo(PhiType.U8);
+            return new BinaryExpr
+            {
+                Op = BinaryOp.Subtract, Span = at.Span, Type = bytes,
+                Left = new CastExpr { Operand = at, TargetType = new TypeRef { Name = "ptr", Span = at.Span }, Span = at.Span, Type = bytes },
+                Right = new NumberExpr { Value = PhiType.AddressSize, Span = at.Span, Type = PhiType.Int },
+            };
         }
 
         MethodSymbol? HeapMethod(string name, Span span, Scope scope, string what)
@@ -7749,7 +7904,7 @@ namespace Phi.Compiler.Semantics
             }
 
             static bool IsObjectValue(Expr e) => (e.Type.IsObject || e.Type.IsStruct) && e is NameExpr or IndexExpr or MemberExpr;
-            if (!IsObjectValue(b.Left) || !IsObjectValue(b.Right) || b.Left.Type.Struct != b.Right.Type.Struct)
+            if (!IsObjectValue(b.Left) || !IsObjectValue(b.Right) || !RefFits(b.Left.Type.Struct, b.Right.Type.Struct) && !RefFits(b.Right.Type.Struct, b.Left.Type.Struct))
             {
                 Error(b.Span, $"a {b.Left.Type} can't be compared with a {b.Right.Type}");
                 return;
@@ -8114,14 +8269,14 @@ namespace Phi.Compiler.Semantics
             // a struct parameter borrows: an object, a struct in place, or a pointer to one
             if (target.IsObject)
             {
-                if (e.Type.IsObject && e.Type.Struct == target.Struct) return e;
+                if (e.Type.IsObject && RefFits(e.Type.Struct, target.Struct)) return e;
                 if (target.Struct!.IsInterface && !(e is EmptyExpr || e.Type.IsPointer || ConstantFolder.Evaluate(e) == 0))
                 {
                     // a Shape parameter borrows a Shape, or any struct's object that has Shape
                     if (InterfaceValueError(e, target.Struct) is string why) Error(e.Span, $"{what}: {why}");
                     return e;
                 }
-                if (e.Type.IsStruct && e.Type.Struct == target.Struct && e is NameExpr or IndexExpr or MemberExpr)
+                if (e.Type.IsStruct && RefFits(e.Type.Struct, target.Struct) && e is NameExpr or IndexExpr or MemberExpr)
                     return new AddrExpr { Operand = e, Span = e.Span, Type = PhiType.PointerTo(e.Type) };
                 if (e.Type.IsPointer && (e.Type.Pointee!.Struct == target.Struct || e.Type.Pointee == PhiType.U8)) return e;
                 if (e is EmptyExpr || ConstantFolder.Evaluate(e) == 0) return e; // no object

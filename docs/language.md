@@ -2235,6 +2235,36 @@ child.parent is empty;          # lets go of it
   address while it's there, and 0 once it's gone. As with an object given where a pointer is
   wanted, nothing stops that method keeping the pointer, so it's for methods that use it during
   the call. `addr r` is an error: it would be where the ref is kept, not its object.
+- **A ref to an interface refers to an object of any struct that has it** (since 1.5), so a tree
+  whose nodes are of many kinds links them with one: `ref Shape s: circle as ref;`, `ref Shape s:
+  new Circle;`, or a `ref Circle` put where a `ref Shape` goes. Its methods are called as an
+  interface's are (`(s.Area)`), and `if s is Circle c` and `when s` say which struct it is, with
+  `c` as the object itself (`ref Circle kept: c as ref;` refers to it as a Circle). The heap is
+  asked once for a `when`, however many branches it has.
+
+  ```phi
+  struct.Sum has Node
+  {
+      ref Node left;
+      ref Node right;
+      ...
+  }
+
+  [Value: ref Node n; : int]
+      when n
+          is Number k
+              return k.value;
+          ;;
+          is Sum s
+              return (Value: s.left) + (Value: s.right);
+          ;;
+      ;;
+  [end: 0]
+  ```
+
+  Not the other way (a `ref Shape` in a `ref Circle`: ask which it is first), and not a struct a
+  class keeps in place, which has nothing that says what it is. A method that sets a `ref Shape`
+  it's given is given a `ref Shape`: it could put a Square in it.
 - **Anywhere a struct goes:** a field, a variable, an array (`ref Node kids[4];`), a struct
   that takes types (`ref Thing first;` in a `Shelf<Thing>`), a compiled library's methods.
   A struct copied copies its refs (they refer to what they did), and `while each kid in
