@@ -75,7 +75,12 @@ namespace Phi.Compiler
         /// said about it can be told from what's said about the template's other uses: each is
         /// reported at the real file, with which use it was, and once if every use has it.
         /// </summary>
-        readonly Dictionary<SourceFile, (SourceFile Real, string Note)> copies = new();
+        readonly Dictionary<SourceFile, (SourceFile Real, string Note)> copies;
+
+        public DiagnosticBag() => copies = new();
+
+        /// <summary>One that knows the copies another does: what's found about a program once its errors are known.</summary>
+        public DiagnosticBag(DiagnosticBag before) => copies = before.copies;
 
         public void CopyOf(SourceFile copy, SourceFile real, string note) => copies[copy] = (real, note);
 

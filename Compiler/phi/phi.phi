@@ -214,6 +214,10 @@ phi.Phi:Program
 			call Usage.Refuse: 'a library doesn\'t run by itself: build it (phi build NAME.phi --library), and use it from a program';
 		;;
 		if library or host is not Host.MACOS
+			if not (Files.IsFile: file)
+				call Say.Error: ('File not found: ' file);
+				exit 1;
+			;;
 			call Say.Fail: 'this phi, the one written in PHI, builds macOS programs so far (--target macos)';
 		;;
 

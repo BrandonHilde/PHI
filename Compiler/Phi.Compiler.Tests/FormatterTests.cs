@@ -62,6 +62,17 @@ namespace Phi.Compiler.Tests
         }
 
         [Fact]
+        public void AFileWithBothEndsOfLine()
+        {
+            // (each line's place was counted as if every line ended as the first did: an asm
+            // block's lines were moved, and a class's weren't)
+            string notes = string.Concat(Enumerable.Range(0, 20).Select(i => $"# a note, number {i}\n"));
+            string asm = "asm.Q\n{\n      nop\n  nop\n      nop\n}\n";
+            string laid = Format(notes + "\r\n" + asm + "phi.Test:Program\n{\nlog 1;\n}\n");
+            Assert.Equal((notes + "\n" + asm + InClass("log 1;")).Replace("\n", "\r\n"), laid);
+        }
+
+        [Fact]
         public void AnIfOnOneLineOpensNothing()
         {
             string laid = InClass("int a: 1;", "if a is 1 exit 0;", "log a;", "while int i: 0; i < 3; i++;", "\tif i is 2 break;", "\tlog i;", ";;");

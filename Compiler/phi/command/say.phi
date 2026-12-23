@@ -1,5 +1,6 @@
 # What the command writes: what it did to its output, and what's wrong to its errors.
 use user.console;
+use user.files;
 use user.strings;
 use source;
 use data.buffer;
@@ -22,6 +23,17 @@ phi.Say:Library
 	[Fail: ptr<u8> why: '';]
 		call Error: why;
 		exit 2;
+	[end]
+
+	# a folder, and any it's in, made if it isn't there
+	[MakeFolder: ptr<u8> path: '';]
+		if call Files.MakeFolders: path throws err
+			str why: 'it, or the folder it goes in, can\'t be written to';
+			if (Files.IsFile: path)
+				why is 'a file has that name';
+			;;
+			call Fail: ('can\'t make the folder ' path ': ' why);
+		;;
 	[end]
 
 	# what's said of a program: its warnings, or its errors

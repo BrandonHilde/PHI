@@ -47,8 +47,9 @@ namespace Phi.Cli
 
         static IEnumerable<string> PhiFilesIn(string folder)
         {
-            foreach (string file in Directory.GetFiles(folder, "*.phi")) yield return file;
-            foreach (string sub in Directory.GetDirectories(folder))
+            // (by name: a folder's own order is another on every disk)
+            foreach (string file in Directory.GetFiles(folder, "*.phi").Order(StringComparer.Ordinal)) yield return file;
+            foreach (string sub in Directory.GetDirectories(folder).Order(StringComparer.Ordinal))
             {
                 string name = Path.GetFileName(sub);
                 if (name is "build" or "bin" or "obj" or "node_modules" || name.StartsWith('.')) continue;

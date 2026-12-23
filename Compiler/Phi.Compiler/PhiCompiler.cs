@@ -99,7 +99,7 @@ namespace Phi.Compiler
                 bool useFailed = syntax.Uses.Any(u => !uses.ContainsKey(u)) || all.Any(d => d.Message.StartsWith("can't find "));
                 if (!useFailed && !syntax.TemplatesGaveUp)
                 {
-                    var later = new DiagnosticBag();
+                    var later = new DiagnosticBag(diagnostics);
                     try
                     {
                         Binder.Bind(syntax, later, host);

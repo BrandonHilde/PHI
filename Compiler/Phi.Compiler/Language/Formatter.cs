@@ -63,15 +63,16 @@ namespace Phi.Compiler.Language
         static string Layout(string text, IReadOnlyList<Token> tokens)
         {
             string newline = text.Contains("\r\n") ? "\r\n" : "\n";
-            string[] lines = text.Replace("\r\n", "\n").Split('\n');
-            int shift = text.Contains("\r\n") ? 1 : 0;      // (each line before this one is a character longer in text)
+            string[] lines = text.Split('\n');
 
             // which tokens start on each line, and which lines start inside one
             var onLine = new List<Token>[lines.Length];
             var inside = new bool[lines.Length];
             for (int i = 0; i < lines.Length; i++) onLine[i] = new();
             var starts = new int[lines.Length];
-            for (int i = 1; i < lines.Length; i++) starts[i] = starts[i - 1] + lines[i - 1].Length + 1 + shift;
+            for (int i = 1; i < lines.Length; i++) starts[i] = starts[i - 1] + lines[i - 1].Length + 1;
+            // (each line's own end: a file can have both kinds)
+            for (int i = 0; i + 1 < lines.Length; i++) if (lines[i].EndsWith('\r')) lines[i] = lines[i][..^1];
             int line = 0;
             foreach (Token t in tokens)
             {
