@@ -19,6 +19,7 @@ struct.RegisterSet
 {
 	int caller[];                   # those a call may change
 	int callee[];                   # those every method keeps
+	int saves[];                    # the same, in the order a method saves them, when it isn't theirs
 	int floats[];                   # the f64s' and vecs': none is kept across a call
 
 	# More registers a call may change, which the emitter loads a call's own values into (ARM's x4 and x5): only for a
@@ -512,7 +513,14 @@ phi.Registers:Library
 		# its caller: a throw comes back past methods that would have put them back, so they hold whatever was in them down
 		# there; and so does one that calls an assembly block, which may change any of them
 		bln all_kept: caught.len > 0 or raw_calls.len > 0;
-		while each r in set_.callee
+		int kept[];
+		if set_.saves.len > 0
+			kept++ set_.saves;
+		;;
+		else
+			kept++ set_.callee;
+		;;
+		while each r in kept
 			bln has_it: all_kept;
 			while each v in order
 				if of:v is r

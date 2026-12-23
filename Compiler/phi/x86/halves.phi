@@ -1,0 +1,373 @@
+# i64s in 32-bit code, from the intermediate form (Compiler/Phi.Compiler/CodeGen/X86Generator.Ir.cs, Wide32).
+#
+# An i64 or u64 is two halves in the frame (the allocator gives it no register there): the low at its slot, the high 4
+# bytes on. Each instruction on one works them as the generator does (x86/wide.phi), in edx:eax (and ebx:ecx for the
+# library's routines).
+use words;
+use ir.ir;
+use user.strings;
+use x86.emit;
+use x86.emit_more;
+use x86.write;
+
+phi.X86Halves:Library
+{
+	[E: ptr<u8> text: '';]
+		call X86Emit.E: text;
+	[end]
+
+	[Low: VReg v; : str]
+	[end: ('dword [rbp - ' (X86Emit.Slot: v) ']')]
+
+	[High: VReg v; : str]
+	[end: ('dword [rbp - ' ((X86Emit.Slot: v) - 4) ']')]
+
+	[LowOf: Opnd o; : str]
+		if (Ir.IsImm: o) return (X86Emit.Number: (Ir.Imm: o) 32);
+	[end: (Low: (Ir.Reg: o))]
+
+	[HighOf: Opnd o; : str]
+		if (Ir.IsImm: o) return (X86Emit.Number: ((Ir.Imm: o) >> 32) 32);
+	[end: (High: (Ir.Reg: o))]
+
+	# an operand's two halves into two registers
+	[Load: Opnd o; ptr<u8> low: ''; ptr<u8> high: '';]
+		if not (Ir.IsImm: o)
+			if (X86Emit.Bits: (Ir.Reg: o)) is not 64
+				throw 'a 32-bit value where an i64 goes';
+			;;
+		;;
+		call E: ('mov ' low ', ' (LowOf: o));
+		call E: ('mov ' high ', ' (HighOf: o));
+	[end]
+
+	[Store: VReg v; ptr<u8> low: ''; ptr<u8> high: '';]
+		call E: ('mov ' (Low: v) ', ' low);
+		call E: ('mov ' (High: v) ', ' high);
+	[end]
+
+	# a place's operand 4 bytes on: [x] made [x + 4]
+	[Plus4: str place: ''; : str]
+	[end: ((Strings.Part: place 0 (place.len - 1)) ' + 4]')]
+
+	[Is64: VReg v; : bln]
+	[end: (X86Emit.Bits: v) is 64]
+
+	# an instruction with an i64 in it: true when it's done here
+	[Instruction: ref Instr i; : bln]
+		when i
+			is ConstI c
+				if not (X86Emit.Int64: c.dst) return false;
+				call E: ('mov ' (Low: c.dst) ', ' (X86Emit.Number: c.value 32));
+				call E: ('mov ' (High: c.dst) ', ' (X86Emit.Number: (c.value >> 32) 32));
+				return true;
+			;;
+			is CopyI c
+				if not (X86Emit.Int64: c.dst) return false;
+				call Load: c.src 'eax' 'edx';
+				call Store: c.dst 'eax' 'edx';
+				return true;
+			;;
+			is LoadI l
+				if l.kind is not MemKind.Q64 return false;
+				str place: (X86Emit.Place: l.place);
+				call E: ('mov eax, dword ' place);
+				call E: ('mov edx, dword ' (Plus4: place));
+				call Store: l.dst 'eax' 'edx';
+				return true;
+			;;
+			is StoreI s
+				if s.kind is not MemKind.Q64 return false;
+				str place: (X86Emit.Place: s.place);
+				call Load: s.src 'eax' 'edx';
+				call E: ('mov dword ' place ', eax');
+				call E: ('mov dword ' (Plus4: place) ', edx');
+				return true;
+			;;
+			is LoadIdxI li
+				if li.kind is not MemKind.Q64 return false;
+				str place: (X86Emit.Address: li.base li.index li.scale);
+				call E: ('lea eax, ' place);
+				call E: 'mov ecx, [eax]';
+				call E: 'mov edx, [eax + 4]';
+				call Store: li.dst 'ecx' 'edx';
+				return true;
+			;;
+			is StoreIdxI si
+				if si.kind is not MemKind.Q64 return false;
+				str place: (X86Emit.Address: si.base si.index si.scale);
+				call E: ('lea eax, ' place);
+				call Load: si.src 'ecx' 'edx';
+				call E: 'mov [eax], ecx';
+				call E: 'mov [eax + 4], edx';
+				return true;
+			;;
+			is BinI b
+				if not (Is64: b.dst) return false;
+				call Binary: b;
+				return true;
+			;;
+			is UnI u
+				if not (Is64: u.dst) return false;
+				call Load: (Ir.Of: u.a) 'eax' 'edx';
+				if u.op is UnOp.NEG
+					call E: 'neg eax';
+					call E: 'adc edx, 0';
+					call E: 'neg edx';
+				;;
+				else
+					call E: 'not eax';
+					call E: 'not edx';
+				;;
+				call Store: u.dst 'eax' 'edx';
+				return true;
+			;;
+			is ExtendI x
+				if not (Is64: x.dst) return false;
+				call E: ('mov eax, ' (X86Emit.At_: x.src 32));
+				if x.signed call E: 'cdq';
+				if not x.signed call E: 'xor edx, edx';
+				call Store: x.dst 'eax' 'edx';
+				return true;
+			;;
+			is NarrowI n
+				if not (Is64: n.src) return false;
+				# (its low half, then as narrow as it's made)
+				int t: (X86Emit.Target: n.dst);
+				call E: ('mov eax, ' (Low: n.src));
+				ptr<u8> to: (X86Emit.Sub: t 32);
+				if n.kind is MemKind.U8 call E: ('movzx ' to ', al');
+				if n.kind is MemKind.S8 call E: ('movsx ' to ', al');
+				if n.kind is MemKind.U16 call E: ('movzx ' to ', ax');
+				if n.kind is MemKind.S16 call E: ('movsx ' to ', ax');
+				if n.kind > MemKind.S16 and t is not X86Emit.RAX call E: ('mov ' to ', eax');
+				call X86Emit.Store: n.dst t;
+				return true;
+			;;
+			is SetCcI s
+				if s.is_float return false;
+				bln halves: (X86Emit.Int64: s.a);
+				if not halves and not (Ir.IsImm: s.b)
+					halves is (X86Emit.Int64: (Ir.Reg: s.b));
+				;;
+				if not halves return false;
+				Word yes: (X86.NewLabel: 'wideyes');
+				Word done: (X86.NewLabel: 'widedone');
+				call Compare: (Ir.Of: s.a) s.b s.cond yes Word.NONE;
+				call E: 'xor eax, eax';
+				call X86Emit.To: 'jmp' done;
+				call X86.Here: yes;
+				call E: 'mov eax, 1';
+				call X86.Here: done;
+				call X86Emit.Store: s.dst X86Emit.RAX;
+				return true;
+			;;
+			is ToFloatI tf
+				if not (Is64: tf.src) return false;
+				# (the FPU's fild: all 64 bits, then the f64 it's nearest)
+				int t: (X86Emit.FTarget: tf.dst VReg.NONE);
+				call E: ('fild qword [rbp - ' (X86Emit.Slot: tf.src) ']');
+				call E: 'sub rsp, 8';
+				call E: 'fstp qword [rsp]';
+				call E: ('movsd ' (X86Emit.Sub: t) ', qword [rsp]');
+				call E: 'add rsp, 8';
+				call X86Emit.FStore: tf.dst t;
+				return true;
+			;;
+			is ToWholeI tw
+				# toward zero, all 64 bits (cvttsd2si's: fistp with the FPU rounding toward zero)
+				call E: 'sub rsp, 16';
+				call E: ('movsd xmm14, ' (X86Emit.F: tw.src));
+				call E: 'movsd qword [rsp], xmm14';
+				call E: 'fld qword [rsp]';
+				call E: 'fnstcw [rsp + 8]';
+				call E: 'mov ax, [rsp + 8]';
+				call E: 'or ax, 0x0C00';
+				call E: 'mov [rsp + 10], ax';
+				call E: 'fldcw [rsp + 10]';
+				call E: ('fistp qword [rbp - ' (X86Emit.Slot: tw.dst) ']');
+				call E: 'fldcw [rsp + 8]';
+				call E: 'add rsp, 16';
+				return true;
+			;;
+			is PrintI p
+				if p.kind is not PrintKind.INT64 and p.kind is not PrintKind.UINT64 return false;
+				ptr<u8> convert: (Convert: p.kind);
+				ptr<u8> print_: 'phi_print';
+				if p.serial
+					print_ is 'phi_print_serial';
+				;;
+				call X86.Need: convert;
+				call X86.Need: print_;
+				call Written: convert p.value;
+				call E: ('lea rsi, ' (X86More.S: 0));
+				call E: ('call ' print_);
+				return true;
+			;;
+			is NumberTextI nt
+				if nt.kind is not PrintKind.INT64 and nt.kind is not PrintKind.UINT64 return false;
+				ptr<u8> convert: (Convert: nt.kind);
+				call X86.Need: convert;
+				call Written: convert nt.value;
+				int t: (X86Emit.Target: nt.dst);
+				call E: ('lea ' (X86Emit.Sub: t) ', ' (X86More.S: 0));
+				call X86Emit.Store: nt.dst t;
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[Convert: PrintKind kind; : ptr<u8>]
+		if kind is PrintKind.UINT64 return 'phi_uint64_to_str';
+	[end: 'phi_int64_to_str']
+
+	# an i64 written out as text in the method's scratch bytes
+	[Written: ptr<u8> convert: ''; Opnd value;]
+		call Load: value 'eax' 'edx';
+		call E: ('lea rdi, ' (X86More.S: 0));
+		call E: 'mov ecx, 24';
+		call E: ('call ' convert);
+	[end]
+
+	# an i64's add, take away, bit operations (half by half), shift, or the library's multiply, divide and remainder
+	[Binary: BinI b;]
+		if b.op >= BinOp.SHL and b.op <= BinOp.SAR
+			call Shift: b;
+			return;
+		;;
+		if b.op is BinOp.MUL or b.op >= BinOp.DIV_S
+			ptr<u8> routine: 'phi_umod64';
+			if b.op is BinOp.MUL
+				routine is 'phi_mul64';
+			;;
+			elif b.op is BinOp.DIV_S
+				routine is 'phi_div64';
+			;;
+			elif b.op is BinOp.DIV_U
+				routine is 'phi_udiv64';
+			;;
+			elif b.op is BinOp.REM_S
+				routine is 'phi_mod64';
+			;;
+			call X86.Need: routine;
+			call Load: b.b 'ecx' 'ebx';
+			call Load: b.a 'eax' 'edx';
+			call E: ('call ' routine);
+			call Store: b.dst 'eax' 'edx';
+			return;
+		;;
+		call Load: b.a 'eax' 'edx';
+		ptr<u8> low: (X86Emit.OpName: b.op);
+		ptr<u8> high: low;
+		if b.op is BinOp.ADD
+			high is 'adc ';
+		;;
+		elif b.op is BinOp.SUB
+			high is 'sbb ';
+		;;
+		call E: (low 'eax, ' (LowOf: b.b));
+		call E: (high 'edx, ' (HighOf: b.b));
+		call Store: b.dst 'eax' 'edx';
+	[end]
+
+	[Shift: BinI b;]
+		# the count in cl (32 or more: a half moved over first), as the generator's
+		if (Ir.IsImm: b.b)
+			call E: ('mov ecx, ' ((Ir.Imm: b.b) & 63));
+		;;
+		else
+			call E: ('mov ecx, ' (X86Emit.At_: (Ir.Reg: b.b) 32));
+		;;
+		call Load: b.a 'eax' 'edx';
+		Word small: (X86.NewLabel: 'shift');
+		call E: 'test cl, 32';
+		call X86Emit.To: 'jz' small;
+		if b.op is BinOp.SHL
+			call E: 'mov edx, eax';
+			call E: 'xor eax, eax';
+			call X86.Here: small;
+			call E: 'shld edx, eax, cl';
+			call E: 'shl eax, cl';
+		;;
+		elif b.op is BinOp.SHR
+			call E: 'mov eax, edx';
+			call E: 'xor edx, edx';
+			call X86.Here: small;
+			call E: 'shrd eax, edx, cl';
+			call E: 'shr edx, cl';
+		;;
+		else
+			call E: 'mov eax, edx';
+			call E: 'sar edx, 31';
+			call X86.Here: small;
+			call E: 'shrd eax, edx, cl';
+			call E: 'sar edx, cl';
+		;;
+		call Store: b.dst 'eax' 'edx';
+	[end]
+
+	# Two i64s compared: the high halves (with the sign, or without), then on the same high half the low ones, without; to
+	# yes when it holds, else on (or to no).
+	[Compare: Opnd a; Opnd b; Cond c; Word yes: Word.NONE; Word no_: Word.NONE;]
+		Word other: (X86.NewLabel: 'wideno');
+		call Load: a 'eax' 'edx';
+		call E: ('cmp edx, ' (HighOf: b));
+		ptr<u8> high: '';
+		ptr<u8> not_: '';
+		ptr<u8> low: '';
+		when c
+			is Cond.EQ
+				not_ is 'jne';
+				low is 'je';
+			;;
+			is Cond.NE
+				high is 'jne';
+				low is 'jne';
+			;;
+			is Cond.LT_S Cond.LE_S
+				high is 'jl';
+				not_ is 'jg';
+			;;
+			is Cond.GT_S Cond.GE_S
+				high is 'jg';
+				not_ is 'jl';
+			;;
+			is Cond.LT_U Cond.LE_U
+				high is 'jb';
+				not_ is 'ja';
+			;;
+			else
+				high is 'ja';
+				not_ is 'jb';
+			;;
+		;;
+		when c
+			is Cond.LT_S Cond.LT_U
+				low is 'jb';
+			;;
+			is Cond.LE_S Cond.LE_U
+				low is 'jbe';
+			;;
+			is Cond.GT_S Cond.GT_U
+				low is 'ja';
+			;;
+			is Cond.GE_S Cond.GE_U
+				low is 'jae';
+			;;
+			else
+			;;
+		;;
+		Word away: no_;
+		if away is Word.NONE
+			away is other;
+		;;
+		if high:0 is not 0 call X86Emit.To: high yes;
+		if not_:0 is not 0 call X86Emit.To: not_ away;
+		call E: ('cmp eax, ' (LowOf: b));
+		call X86Emit.To: low yes;
+		if no_ is not Word.NONE call X86Emit.To: 'jmp' no_;
+		call X86.Here: other;
+	[end]
+}

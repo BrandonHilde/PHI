@@ -1,0 +1,954 @@
+# The rest of the x86 emitter's instructions, from the intermediate form: text, objects, arrays that grow, errors caught
+# and thrown, what the operating system does, and what's written out (Compiler/Phi.Compiler/CodeGen/X86Generator.Ir.cs and
+# X86Generator.IrText.cs).
+use words;
+use a64.write;
+use ir.form;
+use ir.ir;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use user.strings;
+use x86.arrays;
+use x86.build;
+use x86.calls;
+use x86.data;
+use x86.emit;
+use x86.halves;
+use x86.objects;
+use x86.places;
+use x86.texts;
+use x86.write;
+
+phi.X86More:Library
+{
+	str BYTES_OF: 'rax' 'eax' 'ax' 'al';
+	int COUNT_OF: 8 4 2 1;
+	str KIND_OF: 'qword' 'dword' 'word' 'byte';
+	str SYSTEM_32: 'ebx' 'ecx' 'edx' 'esi' 'edi' 'ebp';
+	str SYSTEM_64: 'rdi' 'rsi' 'rdx' 'r10' 'r8' 'r9';
+	str KEPT_32: 'ebp' 'edi' 'esi' 'ebx';
+
+	[E: ptr<u8> text: '';]
+		call X86Emit.E: text;
+	[end]
+
+	# one of the method's scratch bytes (IrFunction.NeedScratch)
+	[S: int offset: 0; : str]
+	[end: ('[' (Words.Text: X86Emit.fn.scratch) ' + ' offset ']')]
+
+	# a text written in the program, as the address of it
+	[Literal: ptr<u8> text: ''; : str]
+	[end: ('[rel ' (Words.Text: (X86.String: (Words.Of: text))) ']')]
+
+	# a field of this thread's block into a register, and a register (or 0) into it
+	[ReadBlock: ptr<u8> register_: 'eax'; ptr<u8> field: '';]
+		call X86.Block: ('mov ' (X86.R: register_) ', ' X86.q ' [') field ']';
+	[end]
+
+	[WriteBlock: ptr<u8> field: ''; ptr<u8> register_: 'eax';]
+		call X86.Block: ('mov ' X86.q ' [') field ('], ' (X86.R: register_));
+	[end]
+
+	# gives the text just pushed back to the heap
+	[FreePushed]
+		call E: ('call ' (X86.HeapMethod: 'Heap.Free'));
+		call E: ('add rsp, ' X86Emit.word);
+	[end]
+
+	# after a copy into a place with a size: cut short is an error (the generator's TextFits)
+	[Fits: ref HeldStores held;]
+		Word ok: (X86.NewLabel: 'textfits');
+		call X86Emit.To: 'jnc' ok;
+		call X86Emit.WriteBack: held;
+		call X86Emit.MarkNow;
+		call X86Places.TextError;
+		call X86.Here: ok;
+	[end]
+
+	[Instruction: ref Instr i;]
+		when i
+			is ObjCallI oc
+				# (the object copied from in rdx, by way of the stack: it may be in rax's way)
+				if oc.second is not VReg.NONE call E: ('push ' (X86Emit.At_: oc.second 64));
+				if oc.arg is not VReg.NONE call X86Emit.Get: X86Emit.RAX oc.arg 64;
+				if oc.arg is VReg.NONE call E: ('lea rax, [' (Words.Text: oc.home) ']');
+				if oc.second is not VReg.NONE call E: 'pop rdx';
+				call E: ('call ' (X86Objects.Routine: (Words.Text: oc.kind) oc.struct_));
+				if oc.dst is not VReg.NONE call X86Emit.Store: oc.dst X86Emit.RAX;
+			;;
+			is ObjectLineI ol
+				X86Objects.used is true;
+				call E: ('mov dword [phi_object_line], ' (X86.LineOf: ol.at_));
+			;;
+			is GrowStoreI gs
+				call GrowStore: gs;
+			;;
+			is FixedStoreI fs
+				call FixedStore: fs;
+			;;
+			is NumberTextI nt
+				call NumberText_: nt;
+			;;
+			is FreeTextI ft
+				str from: '';
+				if ft.value is not VReg.NONE
+					from is (X86Emit.At_: ft.value 64);
+				;;
+				else
+					from is ('qword ' (X86Emit.Place: ft.place));
+				;;
+				call E: ('push ' from);
+				call FreePushed;
+			;;
+			is ArrayGrowI grow
+				# (the generator's: rax the array's place, edx the count, ecx the size)
+				call X86.Need: 'phi_out_of_memory';
+				call E: ('mov edx, ' (X86Emit.At_: grow.count 32));
+				call X86Emit.Get: X86Emit.RAX grow.view 64;
+				call E: ('mov ecx, ' grow.size);
+				call X86Emit.MarkNow;
+				call X86Arrays.Grow: grow.texts;
+			;;
+			is ArrayRoutineI ar
+				if ar.made is not VReg.NONE call E: ('push ' (X86Emit.At_: ar.made 64));
+				call X86Emit.Get: X86Emit.RAX ar.view 64;
+				if ar.made is not VReg.NONE call E: 'pop rdx';
+				call X86Emit.MarkNow;
+				call X86Arrays.Call: (Words.Text: ar.kind) ar.element;
+			;;
+			is ResultTextI rt
+				call ResultText: rt;
+			;;
+			is CatchI c
+				call Catch_: c;
+			;;
+			is UncatchI u
+				call E: ('mov rax, qword [' (Words.Text: u.record) ']');
+				call X86Emit.MarkNow;
+				call WriteBlock: 'CATCH';
+			;;
+			is CaughtI caught
+				# the thread's error, copied into err (nothing else is in a register here)
+				call E: ('lea rdi, [' (Words.Text: caught.place) ']');
+				call X86Emit.MarkNow;
+				call X86.LoadBlock: 'esi';
+				call E: ('add rsi, ' (X86.BlockField: 'ERROR'));
+				call E: ('mov ecx, ' Form.ERROR_BYTES);
+				call E: 'rep movsb';
+			;;
+			is UnwindI uw
+				call OnUnwind: uw.on;
+			;;
+			is ThrowI th
+				# the generator's throw: the text in rdx, the line, the file, the kind; phi_throw copies the text first
+				call X86.Need: 'phi_throw';
+				call X86Emit.WriteBack: th.held;
+				call X86Emit.Get: X86Emit.RDX th.text 64;
+				call E: ('mov eax, ' (X86.LineOf: th.at_));
+				call E: ('lea rsi, [rel ' (Words.Text: (X86.String: (X86.FileName))) ']');
+				call E: ('mov ebx, ' th.kind);
+				call E: 'jmp phi_throw';
+			;;
+			is StopI st
+				call X86Emit.WriteBack: st.held;
+				call X86Emit.MarkNow;
+				call X86Calls.Stop: (Words.Text: st.text) st.at_ st.kind;
+			;;
+			is SignCheckI check
+				call SignCheck: check;
+			;;
+			is ExitI ex
+				call X86.Need: 'phi_exit';
+				call X86Emit.WriteBack: ex.held;
+				call X86Emit.Load: X86Emit.RAX ex.code 32;
+				call E: 'mov ebx, eax';
+				call E: 'jmp phi_exit';
+			;;
+			is InterfaceMethodI im
+				call X86Emit.Get: X86Emit.RAX im.receiver 64;
+				call E: 'mov eax, [rax - 4]      ; its type table';
+				call E: ('mov eax, [rax + ' (X86Objects.InterfaceSlot: im.interface_) ' + ' (4 * im.index) ']');
+				call X86Emit.Store: im.dst X86Emit.RAX;
+			;;
+			is HasTextI ht
+				ptr<u8> routine: 'phi_str_has';
+				ptr<u8> back: 'pop rdi';
+				if ht.character
+					routine is 'phi_str_has_char';
+					back is 'pop rax';
+				;;
+				call X86.Need: routine;
+				# (through the stack: each may be where the other goes)
+				call E: ('push ' (X86Emit.Operand: ht.value 64));
+				call X86Emit.Get: X86Emit.RSI ht.text 64;
+				call E: back;
+				call E: ('call ' routine);
+				call X86Emit.Store: ht.dst X86Emit.RAX;
+			;;
+			is CompareBytesI cmb
+				call E: ('push ' (X86Emit.At_: cmb.count 64));
+				call E: ('push ' (X86Emit.At_: cmb.b 64));
+				call X86Emit.Get: X86Emit.RSI cmb.a 64;
+				call E: 'pop rdi';
+				call E: 'pop rcx';
+				call E: 'cld';
+				call E: 'xor eax, eax            ; the same so far (ZF set), even for none';
+				call E: 'repe cmpsb';
+				call E: 'sete al';
+				call X86Emit.Store: cmb.dst X86Emit.RAX;
+			;;
+			is CopyBytesI cb
+				# (by way of the stack: each may be where another goes)
+				call E: ('push ' (X86Emit.At_: cb.count 64));
+				call E: ('push ' (X86Emit.At_: cb.src 64));
+				call X86Emit.Get: X86Emit.RDI cb.dst 64;
+				call E: 'pop rsi';
+				call E: 'pop rcx';
+				call E: 'cld';
+				call E: 'rep movsb';
+			;;
+			is ZeroI z
+				call E: 'push rdi';
+				call E: ('lea rdi, [' (Words.Text: z.place) ']');
+				call E: 'xor eax, eax';
+				call E: ('mov ecx, ' z.size);
+				call E: 'rep stosb';
+				call E: 'pop rdi';
+			;;
+			is TextReserveI tr
+				call Reserve_: tr;
+			;;
+			is TextBytesI tb
+				# a text written in the program, as it is: 8, 4, 2 and 1 bytes at a time
+				call X86Emit.Get: X86Emit.R11 tb.at_ 64;
+				call X86Emit.Get: X86Emit.RCX tb.src 64;
+				int off: 0;
+				while int k: 0; k < 4; k++;
+					while tb.count - off >= COUNT_OF:k
+						call E: ('mov ' BYTES_OF:k ', ' KIND_OF:k ' [rcx + ' off ']');
+						call E: ('mov ' KIND_OF:k ' [r11 + ' off '], ' BYTES_OF:k);
+						off is off + COUNT_OF:k;
+					;;
+				;;
+			;;
+			is TextIntI ti
+				# a whole number written out at a place (room enough: TextReserveI made it); the routine leaves rdi at the zero
+				# after it
+				ptr<u8> routine: 'phi_int_to_str';
+				if ti.unsigned
+					routine is 'phi_uint_to_str';
+				;;
+				call X86.Need: routine;
+				call X86Emit.Load: X86Emit.RAX ti.value 32;
+				call E: 'push rax';
+				call X86Emit.Get: X86Emit.RDI ti.at_ 64;
+				call E: 'pop rax';
+				call E: 'mov ecx, 12';
+				call E: ('call ' routine);
+				call X86Emit.Store: ti.dst X86Emit.RDI;
+			;;
+			is TextEndI te
+				# its zero, and how long it is (plus 1) where the method keeps that
+				call X86Emit.Get: X86Emit.R11 te.at_ 64;
+				call E: 'mov byte [r11], 0';
+				if te.slot is VReg.NONE return;
+				call X86Emit.Get: X86Emit.RAX te.slot 64;
+				call E: 'mov rax, [rax]';
+				call E: 'sub r11, rax';
+				call E: 'add r11d, 1';
+				call E: ('mov dword ' (X86Emit.Place: te.length) ', r11d');
+			;;
+			is LockI lk
+				call Lock_: lk;
+			;;
+			is UnlockI ul
+				if X86.catches
+					call X86Emit.Get: X86Emit.RCX ul.saved 64;
+					call X86Emit.MarkNow;
+					call WriteBlock: 'CATCH' 'ecx';
+				;;
+				call E: ('lea rcx, [rel ' (Words.Text: ul.label) ']');
+				call E: 'mov dword [rcx], 0';
+			;;
+			is AtomicI at_
+				call Atomic_: at_;
+			;;
+			is RawCallI raw_
+				# (every value lives in the frame across it: the allocator saw to that)
+				call X86Emit.To: 'call' raw_.label;
+				if raw_.dst is not VReg.NONE call X86Emit.Store: raw_.dst X86Emit.RAX;
+			;;
+			is SysCallI sc
+				call System_: sc;
+			;;
+			else
+				throw 'the intermediate form has an instruction the emitter doesn\'t know: ' (i.Name);
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- floats
+
+	[IsZeroBits: f64 value: 0.0; : bln]
+		ptr<u64> bits: (addr value) as ptr<u64>;
+	[end: bits:0 is 0]
+
+	[FloatLabel: f64 value: 0.0; : str]
+	[end: (X86Data.Float: value)]
+
+	[Negate: FNegI n;]
+		int t: (X86Emit.FTarget: n.dst VReg.NONE);
+		call X86Emit.FLoad: t n.a;
+		if X86Emit.x32
+			# (its sign bit alone)
+			f64 sign: 0.0;
+			ptr<u64> bits: (addr sign) as ptr<u64>;
+			bits:0 is (1 as u64) << 63;
+			call E: ('movsd xmm14, qword [rel ' (X86Data.Float: sign) ']');
+		;;
+		else
+			call E: 'mov rax, 0x8000000000000000';
+			call E: 'movq xmm14, rax';
+		;;
+		call E: ('xorpd ' (X86Emit.Sub: t) ', xmm14');
+		call X86Emit.FStore: n.dst t;
+	[end]
+
+	[ToFloat: ToFloatI f;]
+		int t: (X86Emit.FTarget: f.dst VReg.NONE);
+		ptr<u8> name: (X86Emit.Sub: t);
+		call E: ('xorps ' name ', ' name);
+		if f.signed
+			call E: ('cvtsi2sd ' name ', ' (X86Emit.At_: f.src));
+		;;
+		else
+			# a u64 with its top bit set is halved (keeping the bit that rounds), made an f64, and doubled
+			Word big: (X86.NewLabel: 'u64big');
+			Word done: (X86.NewLabel: 'u64done');
+			call E: ('mov rax, ' (X86Emit.At_: f.src 64));
+			call E: 'test rax, rax';
+			call X86Emit.To: 'js' big;
+			call E: ('cvtsi2sd ' name ', rax');
+			call X86Emit.To: 'jmp' done;
+			call X86.Here: big;
+			call E: 'mov rcx, rax';
+			call E: 'shr rcx, 1';
+			call E: 'and eax, 1';
+			call E: 'or rcx, rax';
+			call E: ('cvtsi2sd ' name ', rcx');
+			call E: ('addsd ' name ', ' name);
+			call X86.Here: done;
+		;;
+		call X86Emit.FStore: f.dst t;
+	[end]
+
+	[Fpu: X87I x;]
+		if x.b is VReg.NONE and x.rounding >= 0 and not X86Emit.x32 and X86Build.v2
+			# (x86-64-v2 has SSE4.1's roundsd: the same whole number, its rounding the x87's control word's (0 nearest even, 1
+			# down, 2 up, 3 toward zero), with 8 to leave the inexact exception unraised, as frndint's is masked)
+			int t: (X86Emit.FTarget: x.dst VReg.NONE);
+			call E: ('roundsd ' (X86Emit.Sub: t) ', ' (X86Emit.F: x.a) ', ' (x.rounding | 8));
+			call X86Emit.FStore: x.dst t;
+			return;
+		;;
+		if x.b is VReg.NONE and (Strings.Same: (Words.Text: x.instruction) 'fsqrt')
+			# (SSE2's sqrtsd rounds once, to an f64, as ARM's fsqrt does: the FPU's rounds to its own precision first, 64 bits
+			# where Linux starts it, and about one root in 2000 then came out a last bit different)
+			int t: (X86Emit.FTarget: x.dst VReg.NONE);
+			call E: ('sqrtsd ' (X86Emit.Sub: t) ', ' (X86Emit.F: x.a));
+			call X86Emit.FStore: x.dst t;
+			return;
+		;;
+		# through the stack to the FPU and back, as the generator works it out
+		call E: 'sub rsp, 16';
+		call E: ('movsd xmm14, ' (X86Emit.F: x.a));
+		call E: 'movsd qword [rsp], xmm14';
+		if x.b is not VReg.NONE
+			call E: ('movsd xmm14, ' (X86Emit.F: x.b));
+			call E: 'movsd qword [rsp + 8], xmm14';
+			call E: 'fld qword [rsp + 8]';
+			call E: 'fld qword [rsp]          ; st0 = the left, st1 = the right';
+			Word again: (X86.NewLabel: 'fprem');
+			call X86.Here: again;
+			call E: 'fprem';
+			call E: 'fnstsw ax';
+			call E: 'test ah, 4';
+			call E: ('jnz ' (Words.Text: again) '              ; c2: not finished');
+			call E: 'fstp st1';
+		;;
+		else
+			call E: 'fld qword [rsp]';
+			if x.rounding < 0
+				call E: (Words.Text: x.instruction);
+			;;
+			else
+				call E: 'fnstcw [rsp + 8]';
+				call E: 'mov ax, [rsp + 8]';
+				call E: 'and ax, 0xF3FF';
+				call E: ('or ax, ' (x.rounding << 10) '         ; how frndint rounds');
+				call E: 'mov [rsp + 10], ax';
+				call E: 'fldcw [rsp + 10]';
+				call E: 'frndint';
+				call E: 'fldcw [rsp + 8]';
+			;;
+		;;
+		call E: 'fstp qword [rsp]';
+		call E: 'movsd xmm14, qword [rsp]';
+		call E: 'add rsp, 16';
+		call X86Emit.FStore: x.dst X86Emit.XMM14;
+	[end]
+
+	# ---------------------------------------------------------------- text
+
+	# the address of zero-terminated bytes, measured, compared and copied by the library's routines, as the generator does it
+	[Text_: TextI t;]
+		when t.op
+			is TextOp.LITERAL
+				int r: (X86Emit.Target: t.dst);
+				call E: ('lea ' (X86Emit.Sub: r) ', ' (Literal: (Words.Text: t.literal)));
+				call X86Emit.Store: t.dst r;
+			;;
+			is TextOp.OR_EMPTY
+				# (no text yet is the text with nothing in it)
+				int r: (X86Emit.Target: t.dst);
+				ptr<u8> name: (X86Emit.Sub: r);
+				Word some: (X86.NewLabel: 'hastext');
+				call X86Emit.Get: r t.a 64;
+				call E: ('test ' name ', ' name);
+				call X86Emit.To: 'jnz' some;
+				call E: ('lea ' name ', ' (Literal: ''));
+				call X86.Here: some;
+				call X86Emit.Store: t.dst r;
+			;;
+			is TextOp.COPY
+				call X86.Need: 'phi_strcpy';
+				call X86Emit.Get: X86Emit.RSI t.a 64;
+				call E: ('lea rdi, ' (X86Emit.Place: t.place));
+				call E: ('mov ecx, ' t.room);
+				call E: 'call phi_strcpy';
+				# (cut short: the error the generator's TextFits gives)
+				call Fits: t.held;
+			;;
+			is TextOp.LENGTH
+				call X86.Need: 'phi_strlen';
+				call X86Emit.Get: X86Emit.RSI t.a 64;
+				call E: 'call phi_strlen';
+				call X86Emit.Store: t.dst X86Emit.RAX;
+			;;
+			else
+				ptr<u8> routine: 'phi_strorder';
+				if t.op is TextOp.EQUAL
+					routine is 'phi_strcmp';
+				;;
+				call X86.Need: routine;
+				# (rsi and rdi may hold the other's text: through the stack)
+				call E: ('push ' (X86Emit.At_: t.b 64));
+				call X86Emit.Get: X86Emit.RSI t.a 64;
+				call E: 'pop rdi';
+				call E: ('call ' routine);
+				call X86Emit.Store: t.dst X86Emit.RAX;
+			;;
+		;;
+	[end]
+
+	# a number written out in the scratch bytes: 64 bits, a float, or a character
+	[Written: PrintKind kind; Opnd value;]
+		when kind
+			is PrintKind.CHAR
+				call X86Emit.Load: X86Emit.RAX value 32;
+				call E: ('mov byte ' (S: 0) ', al');
+				call E: ('mov byte ' (S: 1) ', 0');
+			;;
+			is PrintKind.INT64 PrintKind.UINT64
+				ptr<u8> convert: (X86Halves.Convert: kind);
+				call X86.Need: convert;
+				call X86Emit.Load: X86Emit.RAX value 64;
+				call E: 'mov rdx, rax';
+				call E: 'shr rdx, 32';
+				call E: ('lea rdi, ' (S: 0));
+				call E: 'mov ecx, 24';
+				call E: ('call ' convert);
+			;;
+			else
+				call X86.Need: 'phi_float_to_str';
+				call X86Emit.ToFpu: (Ir.Reg: value);
+				call E: ('lea rdi, ' (S: 0));
+				call E: 'mov ecx, 48';
+				call E: 'call phi_float_to_str';
+			;;
+		;;
+	[end]
+
+	[NumberText_: NumberTextI n;]
+		call Written: n.kind n.value;
+		int r: (X86Emit.Target: n.dst);
+		call E: ('lea ' (X86Emit.Sub: r) ', ' (S: 0));
+		call X86Emit.Store: n.dst r;
+	[end]
+
+	# one value of a log
+	[Print: PrintI p;]
+		ptr<u8> print_: 'phi_print';
+		if p.serial
+			print_ is 'phi_print_serial';
+		;;
+		when p.kind
+			is PrintKind.TEXT
+				if p.has_literal
+					call E: ('lea rsi, ' (Literal: (Words.Text: p.literal)));
+				;;
+				elif p.label is not Word.NONE
+					call E: ('lea rsi, [rel ' (Words.Text: p.label) ']');
+				;;
+				else
+					call X86Emit.Load: X86Emit.RSI p.value 64;
+				;;
+			;;
+			is PrintKind.INT PrintKind.UINT
+				str number: 'phi_print_int';
+				if p.kind is PrintKind.UINT
+					number is 'phi_print_uint';
+				;;
+				if p.serial
+					number++ '_serial';
+				;;
+				call X86.Need: number;
+				call X86Emit.Load: X86Emit.RAX p.value 32;
+				call E: ('call ' number);
+				return;
+			;;
+			else
+				call Written: p.kind p.value;
+				call E: ('lea rsi, ' (S: 0));
+			;;
+		;;
+		call X86.Need: print_;
+		call E: ('call ' print_);
+	[end]
+
+	# the generator's own store into a str that grows: the value, then the slot, on the stack
+	[GrowStore: GrowStoreI g;]
+		int bits: 32;
+		if g.source_is_string
+			bits is 64;
+		;;
+		call X86Emit.Load: X86Emit.RAX g.value bits;
+		call E: 'push rax';
+		call X86Emit.Get: X86Emit.RAX g.slot 64;
+		call E: 'push rax';
+		call X86Emit.MarkNow;
+		X86Places.text_may_cut is g.may_cut;
+		int offset: X86.room_at;
+		if g.has_room_offset
+			offset is g.room_offset;
+		;;
+		str rooms: '';
+		if g.rooms is not Word.NONE
+			rooms is ('dword [' (Named: g.rooms) ']');
+		;;
+		str length: (Named: g.length);
+		int known: -1;
+		if g.has_known
+			known is g.known;
+		;;
+		call X86Texts.StoreAt: offset g.source_is_string g.append g.unsigned rooms length known;
+		X86Places.text_may_cut is false;
+	[end]
+
+	# a place in the frame, as this code names it: rbp - 8, or ebp - 8 in 32-bit code
+	[Named: Word place: Word.NONE; : str]
+		if place is Word.NONE return '';
+		if X86Emit.x32 return (X86Emit.Made32: (Words.Text: place));
+	[end: ('' (Words.Text: place))]
+
+	# the generator's store into a str with a size
+	[FixedStore: FixedStoreI f;]
+		int bits: 32;
+		if f.source_is_string
+			bits is 64;
+		;;
+		call X86Emit.Load: X86Emit.RAX f.value bits;
+		call X86Emit.Get: X86Emit.RDI f.dst 64;
+		call E: ('mov ecx, ' f.room);
+		if f.append
+			call X86.Need: 'phi_str_end';
+			call E: 'call phi_str_end';
+		;;
+		if f.source_is_string
+			call X86.Need: 'phi_strcpy';
+			call E: 'mov rsi, rax';
+			call E: 'call phi_strcpy';
+		;;
+		else
+			ptr<u8> convert: 'phi_int_to_str';
+			if f.unsigned
+				convert is 'phi_uint_to_str';
+			;;
+			call X86.Need: convert;
+			call E: ('call ' convert);
+		;;
+		if not f.may_cut call Fits: f.held;
+	[end]
+
+	# as the generator's method end: into the caller's slot (it grows) or buffer
+	[ResultText: ResultTextI r;]
+		call X86Emit.MarkNow;
+		Word place: (X86.NewLabel: 'result');
+		int result_at: 2 * X86Emit.word;            # above rbp: past the return address and the caller's rbp
+		if r.grow
+			call X86Emit.Get: X86Emit.RAX r.value 64;
+			call E: 'push rax';
+			call E: ('push qword [rbp + ' result_at ']');
+			call X86Texts.StoreAt: X86.room_at true;
+			call E: ('mov rax, [rbp + ' result_at ']');
+			call E: 'mov rax, [rax]';
+			call E: 'test rax, rax';
+			call X86Emit.To: 'jnz' place;
+			call E: ('lea rax, ' (Literal: ''));
+		;;
+		else
+			call X86.Need: 'phi_strcpy';
+			call X86Emit.Get: X86Emit.RSI r.value 64;
+			call E: ('mov rdi, [rbp + ' result_at ']');
+			call E: ('mov ecx, ' r.room);
+			call E: 'call phi_strcpy';
+			call Fits: r.held;
+			call E: ('mov rax, [rbp + ' result_at ']');
+		;;
+		call X86.Here: place;
+		call X86Emit.Store: r.dst X86Emit.RAX;
+	[end]
+
+	# Text built in one go: room for the most its values take, after what's there when added to (as long as the method last
+	# knew it to be, when that's still where it ends), by phi_str_room; its old text freed; rax = where the values go. No
+	# room: the text's error.
+	[Reserve_: TextReserveI t;]
+		call X86.Need: 'phi_strlen';
+		if t.more is not VReg.NONE call X86Emit.Get: X86Emit.R11 t.more 32;
+		call X86Emit.Get: X86Emit.RDI t.slot 64;
+		if t.append
+			Word some: (X86.NewLabel: 'text');
+			Word measure: (X86.NewLabel: 'measure');
+			Word known: (X86.NewLabel: 'known');
+			call E: 'push rdi';
+			call E: 'mov rsi, [rdi]          ; what\'s there now';
+			call E: 'test rsi, rsi';
+			call X86Emit.To: 'jnz' some;
+			call E: ('lea rsi, ' (Literal: ''));
+			call X86.Here: some;
+			call E: ('mov eax, dword ' (X86Emit.Place: t.length));
+			call E: 'dec eax';
+			call X86Emit.To: 'js' measure;
+			call E: 'cmp byte [rsi + rax], 0';
+			call X86Emit.To: 'je' known;
+			call X86.Here: measure;
+			call E: 'call phi_strlen';
+			call X86.Here: known;
+			call E: 'pop rdi';
+		;;
+		else
+			call E: 'xor eax, eax';
+		;;
+		call E: ('lea ecx, [rax + ' (t.most + 1) ']   ; the room wanted, its zero too');
+		if t.more is not VReg.NONE call E: 'add ecx, r11d';
+		call E: 'push rax                ; where the values start';
+		call E: 'push rcx';
+		call E: ('lea rbx, [rdi + ' t.room_offset ']');
+		X86Texts.uses_room is true;
+		call X86.E: 'call phi_str_room';
+		Word none_: (X86.NewLabel: 'noroom');
+		Word done: (X86.NewLabel: 'room');
+		Word stayed: (X86.NewLabel: 'stayed');
+		call E: 'cmp ecx, [rsp]';
+		call X86Emit.To: 'jb' none_;
+		call E: 'push rdi';
+		call E: 'test rdx, rdx';
+		call X86Emit.To: 'jz' stayed;
+		call E: 'push rdx';
+		call E: ('call ' (X86.HeapMethod: 'Heap.Free') '   ; its old text, copied over');
+		call E: 'add rsp, 8';
+		call X86.Here: stayed;
+		call E: 'pop rdi';
+		call E: 'add rsp, 8';
+		call E: 'pop rax';
+		call E: 'add rax, rdi';
+		call X86Emit.To: 'jmp' done;
+		call X86.Here: none_;
+		call E: 'add rsp, 16';
+		call X86Emit.WriteBack: t.held;
+		call X86Emit.MarkNow;
+		call X86Places.TextError;
+		call X86.Here: done;
+		call X86Emit.Store: t.dst X86Emit.RAX;
+	[end]
+
+	# ---------------------------------------------------------------- errors
+
+	# as the generator's number check: the top bit set stops with its error
+	[SignCheck: SignCheckI c;]
+		Word ok: (X86.NewLabel: 'numberok');
+		int wide: (X86Emit.Bits: c.value);          # (an i64's or a u64's: all 64 bits)
+		ptr<u8> jump: 'jge';
+		if X86Emit.x32 and (X86Emit.Int64: c.value)
+			call E: ('cmp ' (X86Halves.High: c.value) ', 0');           # (in 32-bit code, its top half's sign)
+		;;
+		elif (X86Emit.InRegister: c.value)
+			call E: ('test ' (X86Emit.At_: c.value wide) ', ' (X86Emit.At_: c.value wide));
+			jump is 'jns';
+		;;
+		else
+			call E: ('cmp ' (X86Emit.At_: c.value wide) ', 0');
+		;;
+		call X86Emit.To: jump ok;
+		call X86Emit.WriteBack: c.held;
+		call X86Calls.Stop: (Words.Text: c.text) c.at_ X86Calls.CONVERT;
+		call X86.Here: ok;
+	[end]
+
+	# the generator's catch record: the catch around it, rsp, rbp, the methods' records, where a throw goes, how deep in the
+	# log's lock
+	[Catch_: CatchI c;]
+		int w: X86Emit.word;
+		str record: (Words.Text: c.record);
+		call X86Emit.MarkNow;
+		call X86.Need: 'phi_throw';
+		call X86.Need: 'phi_log_held';
+		call ReadBlock: 'eax' 'CATCH';
+		call E: ('mov qword [' record '], rax');
+		call E: ('mov qword [' record ' + ' w '], rsp');
+		call E: ('mov qword [' record ' + ' (2 * w) '], rbp');
+		call ReadBlock: 'eax' 'UNWIND';
+		call E: ('mov qword [' record ' + ' (3 * w) '], rax');
+		call E: ('lea rax, [rel ' (Words.Text: X86Emit.labels:(c.caught.place)) ']');
+		call E: ('mov qword [' record ' + ' (4 * w) '], rax');
+		call E: 'call phi_log_held';
+		call E: ('mov qword [' record ' + ' (5 * w) '], rax');
+		call E: ('lea rax, [' record ']');
+		call WriteBlock: 'CATCH';
+	[end]
+
+	# Onto the list a throw looks at, or off it: the record before, what frees this method's objects, and this frame (the
+	# generator's own record).
+	[OnUnwind: bln on: false;]
+		int at_: X86Emit.fn.unwind_record;
+		int w: X86Emit.word;
+		if not on
+			call E: ('mov rcx, qword [rbp - ' at_ ']');
+			call X86Emit.MarkNow;
+			call WriteBlock: 'UNWIND' 'ecx';
+			return;
+		;;
+		call X86Emit.MarkNow;
+		call ReadBlock: 'eax' 'UNWIND';
+		call E: ('mov qword [rbp - ' at_ '], rax');
+		call E: ('lea rax, [rel ' (Words.Text: X86Emit.method_label) '_unwind]');
+		call E: ('mov qword [rbp - ' (at_ - w) '], rax');
+		call E: ('mov qword [rbp - ' (at_ - 2 * w) '], rbp');
+		call E: ('lea rax, [rbp - ' at_ ']');
+		call WriteBlock: 'UNWIND';
+	[end]
+
+	# what a throw on its way past calls with rbp at this method's frame: its objects freed, as the end of the method frees
+	# them
+	[Unwind]
+		ref IrFunction fn: X86Emit.fn;
+		str w: ('' X86Emit.word);
+		call X86.Line: '';
+		call X86.Label: ((Words.Text: X86Emit.method_label) '_unwind');
+		while int k: 0; k < fn.owned.len; k++;
+			call E: ('mov rax, qword [' (Words.Text: fn.owned:k.home) ']');
+			call E: ('call ' (X86Objects.Routine: 'free' fn.owned:k.of));
+		;;
+		while each slot in fn.owned_texts
+			call E: ('push qword [' (Words.Text: slot) ']');
+			call FreePushed;
+		;;
+		while each one in fn.owned_table_texts
+			# an element that moved to the heap (one still in its own buffer stays)
+			Word own: (X86.NewLabel: 'unwindown');
+			call E: ('test dword [' (Words.Text: one.room) '], 2147483648');
+			call X86Emit.To: 'jnz' own;
+			call E: ('push qword [' (Words.Text: one.slot) ']');
+			call FreePushed;
+			call X86.Here: own;
+		;;
+		while int k: 0; k < fn.owned_views.len; k++;
+			# each element's object (up to its room) or heap text (up to how many), then the room
+			str view: (Words.Text: fn.owned_views:k.home);
+			ref StructSymbol objects: fn.owned_views:k.objects;
+			Word next: (X86.NewLabel: 'unwindview');
+			Word done: (X86.NewLabel: 'unwoundview');
+			Word kept: (X86.NewLabel: 'unwindkept');
+			int most: X86.view_count;
+			if objects exists
+				most is X86.view_max;
+			;;
+			call E: 'push qword 0';
+			call X86.Here: next;
+			call E: 'mov eax, [rsp]';
+			call E: ('cmp eax, [' view ' + ' most ']');
+			call X86Emit.To: 'jae' done;
+			call E: ('mov rcx, [' view ']');
+			if objects exists
+				call E: ('lea rdx, [rcx + rax * ' w ']');
+				call E: 'mov rax, [rdx]';
+				call E: 'mov qword [rdx], 0';
+				call E: ('call ' (X86Objects.Routine: 'free' objects));
+			;;
+			else
+				call E: ('mov edx, [' view ' + ' X86.view_max ']');
+				call E: ('lea rdx, [rcx + rdx * ' w ']');
+				call E: ('test dword [rdx + rax * ' w '], 2147483648');
+				call X86Emit.To: 'jnz' kept;
+				call E: ('push qword [rcx + rax * ' w ']');
+				call FreePushed;
+				call X86.Here: kept;
+			;;
+			call E: 'inc dword [rsp]';
+			call X86Emit.To: 'jmp' next;
+			call X86.Here: done;
+			call E: ('add rsp, ' w);
+			call E: ('push qword [' view ']');
+			call FreePushed;
+		;;
+		call E: 'ret';
+	[end]
+
+	# ---------------------------------------------------------------- other cores, and the system
+
+	# the generator's locked, for a program: a plain store while it has one thread
+	[Lock_: LockI l;]
+		call X86.Need: 'phi_threads_many';
+		Word spin: (X86.NewLabel: 'lock');
+		Word wait_: (X86.NewLabel: 'lockwait');
+		Word held: (X86.NewLabel: 'locked');
+		call E: ('lea rax, [rel ' (Words.Text: l.label) ']');
+		call E: 'cmp dword [rel phi_threads_many], 0';
+		call X86Emit.To: 'jne' spin;
+		call E: 'cmp dword [rax], 0';
+		call X86Emit.To: 'jne' spin;
+		call E: 'mov dword [rax], 1';
+		call X86Emit.To: 'jmp' held;
+		call X86.Here: spin;
+		call E: 'mov ecx, 1';
+		call E: 'xchg [rax], ecx';
+		call E: 'test ecx, ecx';
+		call X86Emit.To: 'jz' held;
+		call X86.Here: wait_;
+		call E: 'pause';
+		call E: 'cmp dword [rax], 0';
+		call X86Emit.To: 'jne' wait_;
+		call X86Emit.To: 'jmp' spin;
+		call X86.Here: held;
+		if not X86.catches return;
+		# what the lock guards may be half changed when something goes wrong in here, so nothing is caught until it's given
+		# back: it stops the program
+		call ReadBlock: 'ecx' 'CATCH';
+		call X86Emit.Store: l.saved X86Emit.RCX;
+		call X86.Block: ('mov ' X86.q ' [') 'CATCH' '], 0';
+	[end]
+
+	[Atomic_: AtomicI a;]
+		int bits: 8 * a.bytes;
+		int wide: 32;
+		if a.bytes is 8
+			wide is 64;
+		;;
+		int address: (X86Emit.Reg: a.address);
+		if address < 0
+			address is X86Emit.R11;
+			call E: ('mov r11, ' (X86Emit.At_: a.address 64));
+		;;
+		str place: ((X86Emit.Size: bits) ' [' (X86Emit.Sub: address) '], ');
+		if a.op is AtomicOp.COMPARE_SWAP
+			call X86Emit.Load: X86Emit.RCX a.value wide;
+			call X86Emit.Load: X86Emit.RAX a.expected wide;
+			call E: ('lock cmpxchg ' place (X86Emit.Sub: X86Emit.RCX bits));
+			call E: 'sete al';
+			call E: 'movzx eax, al';
+			call X86Emit.Store: a.dst X86Emit.RAX;
+			return;
+		;;
+		call X86Emit.Load: X86Emit.RAX a.value wide;
+		ptr<u8> op: 'xchg ';
+		if a.op is AtomicOp.ADD
+			op is 'lock add ';
+		;;
+		elif a.op is AtomicOp.SUBTRACT
+			op is 'lock sub ';
+		;;
+		call E: (op place (X86Emit.Sub: X86Emit.RAX bits));
+	[end]
+
+	# each argument by way of the stack (a value may be in a register another is to go in), then the call
+	[System_: SysCallI s;]
+		call X86Emit.MarkNow;
+		call X86.Comment: ('sys.' (Words.Text: s.name) ', system call ' s.number);
+		if X86Emit.x32
+			call System32: s;
+			return;
+		;;
+		while each a in s.args
+			bln small: false;
+			if (Ir.IsImm: a)
+				small is (X86Emit.FitsImm32: (Ir.Imm: a));
+			;;
+			if small
+				call E: ('push ' (Ir.Imm: a));
+			;;
+			else
+				call X86Emit.Load: X86Emit.RAX a 64;
+				call E: 'push rax';
+			;;
+		;;
+		int k: s.args.len;
+		while k > 0
+			k--;
+			call E: ('pop ' SYSTEM_64:k);
+		;;
+		call E: ('mov eax, ' s.number);
+		call E: 'syscall';
+		if s.dst is not VReg.NONE call X86Emit.Store: s.dst X86Emit.RAX;
+	[end]
+
+	# 32-bit Linux's: int 0x80, the arguments in ebx, ecx, edx, esi, edi and ebp, the four kept around it (an i64 gives its
+	# low half)
+	[System32: SysCallI s;]
+		while each r in KEPT_32
+			call X86.E: ('push ' r);
+		;;
+		while each a in s.args
+			if (Ir.IsImm: a)
+				int value: (Ir.Imm: a) as int;
+				call E: ('push ' value);
+			;;
+			elif (X86Emit.Int64: (Ir.Reg: a))
+				call E: ('push ' (X86Halves.Low: (Ir.Reg: a)));
+			;;
+			else
+				call X86Emit.Load: X86Emit.RAX a 32;
+				call E: 'push rax';
+			;;
+		;;
+		int k: s.args.len;
+		while k > 0
+			k--;
+			call X86.E: ('pop ' SYSTEM_32:k);
+		;;
+		call E: ('mov eax, ' s.number);
+		call X86.E: 'int 0x80';
+		k is KEPT_32.len;
+		while k > 0
+			k--;
+			call X86.E: ('pop ' KEPT_32:k);
+		;;
+		if s.dst is VReg.NONE return;
+		if (X86Emit.Int64: s.dst)
+			call E: 'cdq';
+			call X86Halves.Store: s.dst 'eax' 'edx';
+			return;
+		;;
+		call X86Emit.Store: s.dst X86Emit.RAX;
+	[end]
+}

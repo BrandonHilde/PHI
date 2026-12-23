@@ -85,6 +85,9 @@ phi.IrInline:Library
 			ref Block b: fn.blocks:k;
 			call b.Successors: ways;
 			while each to in ways.list
+				# (what comes after a call put in isn't one of its method's blocks)
+				if to.place >= fn.blocks.len continue;
+				if fn.blocks:(to.place) is not to continue;
 				while int d: to.place; d <= k; d++;
 					fn.blocks:d.in_loop is true;
 				;;

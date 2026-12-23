@@ -293,6 +293,7 @@ phi.TreeDump:Program
 
 	# each unit's assembly, for a system that isn't ARM's
 	[X86Of: ref ProgramNode program; ref DiagnosticBag bag; bln debugs: false; Dump tree;]
+		X86Build.v2 is (Environment.Find: 'DUMP_V2') is not 0;
 		new Buffer one;
 		while int k: 0; k < Binder.units.len; k++;
 			if not Binder.has_units:k continue;

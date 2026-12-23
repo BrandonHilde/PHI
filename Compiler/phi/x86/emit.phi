@@ -1,0 +1,1609 @@
+# One method's x64 code from its intermediate form, its values in the registers the allocator gave them
+# (Compiler/Phi.Compiler/CodeGen/X86Generator.Ir.cs, IrEmitter). It keeps the generator's contract: arguments pushed
+# first to last, 8 bytes each, read from rbp + 16 up; the frame on rbp; the result in eax, or in edx:eax for 64 bits; r12
+# to r15 as the caller left them. So a method of either kind calls the other.
+#
+# What's written has 64-bit names; in 32-bit code each line is made 32-bit as it's written (To32), for the instructions
+# X86Ir.Fits32 lets through. rax, rcx, rdx, r11 and xmm12 to xmm15 are this code's own.
+use words;
+use source;
+use a64.emit;
+use a64.division;
+use a64.shape;
+use data.buffer;
+use ir.ir;
+use ir.options;
+use ir.registers;
+use user.strings;
+use x86.arrays;
+use x86.emit_more;
+use x86.halves;
+use x86.objects;
+use x86.vecs;
+use x86.write;
+
+# where each value of a when's goes, from the smallest
+struct.JumpTable
+{
+	Word label;
+	Word targets[];
+}
+
+phi.X86Emit:Library
+{
+	const int RAX: 0;               # a register's number is the CPU's own
+	const int RCX: 1;
+	const int RDX: 2;
+	const int RBX: 3;
+	const int RSI: 6;
+	const int RDI: 7;
+	const int R11: 11;
+	const int FLOATS: 32;           # xmm0 (Registers.FLOATS)
+	const int XMM12: 44;
+	const int XMM13: 45;
+	const int XMM14: 46;
+	const int XMM15: 47;
+
+	str WHOLE: 'rax' 'rcx' 'rdx' 'rbx' 'rsp' 'rbp' 'rsi' 'rdi' 'r8' 'r9' 'r10' 'r11' 'r12' 'r13' 'r14' 'r15';
+	str HALF: 'eax' 'ecx' 'edx' 'ebx' 'esp' 'ebp' 'esi' 'edi' 'r8d' 'r9d' 'r10d' 'r11d' 'r12d' 'r13d' 'r14d' 'r15d';
+	str QUARTER: 'ax' 'cx' 'dx' 'bx' 'sp' 'bp' 'si' 'di' 'r8w' 'r9w' 'r10w' 'r11w' 'r12w' 'r13w' 'r14w' 'r15w';
+	str LOWEST: 'al' 'cl' 'dl' 'bl' 'spl' 'bpl' 'sil' 'dil' 'r8b' 'r9b' 'r10b' 'r11b' 'r12b' 'r13b' 'r14b' 'r15b';
+	str WRITES_32: 'mov' 'movzx' 'movsx' 'and' 'or' 'xor' 'add' 'sub' 'imul' 'lea';     # what writes the register it names first
+	str XMM: 'xmm0' 'xmm1' 'xmm2' 'xmm3' 'xmm4' 'xmm5' 'xmm6' 'xmm7' 'xmm8' 'xmm9' 'xmm10' 'xmm11' 'xmm12' 'xmm13' 'xmm14' 'xmm15';
+
+	ref IrFunction fn;
+	Word method_label;              # a throw going past calls this with _unwind after it, to free the method's own objects
+	bln x32;
+	int word: 8;                    # an address's bytes (what a push of one takes)
+	int frame;
+	Word labels[];                  # by a block's place
+	ref JumpTable tables[];
+	ref SourceFile method_file;     # (a method put in where it's called has its lines in its own: LineMark.file)
+	bln unsaved;                    # the block that returns at once: the kept registers were never saved, and aren't put back
+
+	# A line's mark (its label, for errors and phi profile) waits for the line's first instruction: a line whose code was
+	# taken out (a value nothing read) leaves no mark at the same place as the next line's, which the lookup would take
+	# for the next. (-1: none waits.)
+	int pending;
+
+	int last_start;                 # the last instruction written, and where the code ended after it: a label or anything
+	int last_end;                   # else written since moves the end on
+
+	# ---------------------------------------------------------------- lines
+
+	[E: ptr<u8> text: '';]
+		if pending >= 0 call MarkNow;
+		last_start is X86.code.bytes.len;
+		call X86.code.Add: '    ';
+		if x32
+			call To32: text X86.code;
+		;;
+		else
+			call X86.code.Add: text;
+		;;
+		call X86.code.AddByte: '\n';
+		last_end is X86.code.bytes.len;
+	[end]
+
+	# a jump or a call
+	[To: ptr<u8> op: ''; Word label: Word.NONE;]
+		call E: (op ' ' (Words.Text: label));
+	[end]
+
+	# a line's mark that's waiting, written now: before code the generator writes itself
+	[MarkNow]
+		if pending < 0 return;
+		call X86.Source: pending;
+		pending is -1;
+	[end]
+
+	# Whether the instruction just before here wrote a register's 32-bit half, which clears the top half: widening it into
+	# itself is then nothing. (A mov of a register into itself is one the CPU can't skip, and in a loop each time round
+	# waits on it.)
+	[JustWrote32: int register_: 0; : bln]
+		if last_end is not X86.code.bytes.len or not (IrOptions.On: 'tidy') return false;
+		ptr<u8> line: (X86.code.Text);
+		line is line + last_start + 4;
+		int size: 0;
+		while line:size >= 'a' and line:size <= 'z'
+			size++;
+		;;
+		if line:size is not ' ' return false;
+		bln alone: (Is: line size 'neg') or (Is: line size 'not');
+		bln writes: alone;
+		while each op in WRITES_32
+			if (Is: line size op)
+				writes is true;
+			;;
+		;;
+		if not writes return false;
+		ptr<u8> name: line + size + 1;
+		int long: 0;
+		while (X86.InName: name:long)
+			long++;
+		;;
+		if alone and name:long is not '\n' return false;
+		if not alone and (name:long is not ',' or name:(long + 1) is not ' ') return false;
+	[end: (Is: name long (Sub: register_ 32))]
+
+	# is the text of that many bytes this one?
+	[Is: ptr<u8> text: 0; int size: 0; ptr<u8> wanted: 0; : bln]
+		while int k: 0; k < size; k++;
+			if text:k is not wanted:k return false;
+		;;
+	[end: wanted:size is 0]
+
+	# ---------------------------------------------------------------- 64-bit code as 32-bit code
+
+	# An instruction written for 64-bit code, made 32-bit: each 64-bit register its 32-bit one (r11, this code's own, edx), a
+	# qword a dword, [rel x] [x], xmm12 to xmm15 xmm4 to xmm7. Anything left that 32-bit code hasn't is a mistake here, and
+	# stops the build.
+	[To32: ptr<u8> text: 0; Buffer to;]
+		# (an f64's qword is its 8 bytes in 32-bit code too: kept where the line works on floats)
+		bln floats: (Strings.Contains: text 'xmm');
+		int i: 0;
+		if not floats and text:0 is 'f'
+			while text:i >= 'a' and text:i <= 'z'
+				i++;
+			;;
+			floats is i > 1 and not (X86.InName: text:i);
+			i is 0;
+		;;
+		while text:i is not 0
+			if text:i is '['
+				if (Strings.Starts: (text + i) '[rel ')
+					i is i + 4;
+					call to.AddByte: '[';
+					i++;
+					continue;
+				;;
+			;;
+			if not (X86.InName: text:i)
+				call to.AddByte: text:i;
+				i++;
+				continue;
+			;;
+			int long: 0;
+			while (X86.InName: text:(i + long))
+				long++;
+			;;
+			call Name32: (text + i) long floats to;
+			i is i + long;
+		;;
+	[end]
+
+	# the same, as a text
+	[Made32: ptr<u8> text: 0; : str]
+		new Buffer made_;
+		call To32: text made_;
+		str all: (made_.Text);
+	[end: all]
+
+	[Name32: ptr<u8> name: 0; int long: 0; bln floats: false; Buffer to;]
+		u8 a: name:0;
+		u8 b: name:1;
+		if long is 3 and a is 'r'
+			u8 c: name:2;
+			if (c is 'x' and b >= 'a' and b <= 'd') or (c is 'i' and (b is 's' or b is 'd')) or (c is 'p' and (b is 's' or b is 'b'))
+				call to.AddByte: 'e';
+				call to.AddBytes: (name + 1) 2;
+				return;
+			;;
+		;;
+		if (Is: name long 'r11') or (Is: name long 'r11d')
+			call to.Add: 'edx';
+			return;
+		;;
+		if (Is: name long 'qword')
+			if not floats
+				call to.Add: 'dword';
+				return;
+			;;
+		;;
+		elif long is 5 and (Strings.Starts: name 'xmm1') and name:4 >= '2' and name:4 <= '5'
+			call to.Add: 'xmm';
+			call to.AddByte: (name:4 + 2) as u8;
+			return;
+		;;
+		if (Only64: name long)
+			str line: '';
+			while int k: 0; k < long; k++;
+				line++ name:k as chr;
+			;;
+			throw '32-bit code with what only 64-bit code has: ' line;
+		;;
+		call to.AddBytes: name long;
+	[end]
+
+	[Only64: ptr<u8> name: 0; int long: 0; : bln]
+		u8 a: name:0;
+		u8 b: name:1;
+		if a is 'r' and b >= '0' and b <= '9'
+			int k: 1;
+			if b is '1' and long > 2 and name:2 >= '0' and name:2 <= '5'
+				k is 2;
+			;;
+			elif b is not '8' and b is not '9'
+				return false;
+			;;
+			k++;
+			if k is long return true;
+			return k + 1 is long and (name:k is 'd' or name:k is 'w' or name:k is 'b');
+		;;
+		if a is 'x' and (Strings.Starts: name 'xmm')
+			if long is 4 return name:3 is '8' or name:3 is '9';
+			return long is 5 and name:3 is '1' and name:4 >= '0' and name:4 <= '5';
+		;;
+	[end: (Is: name long 'sil') or (Is: name long 'dil') or (Is: name long 'cqo') or (Is: name long 'cdqe') or (Is: name long 'movsxd') or (Is: name long 'movq')]
+
+	# ---------------------------------------------------------------- the method
+
+	# where a kept register is saved, below rbp
+	[SavedAt: int place: 0; : int]
+	[end: 8 * (Registers.slot_count + 1 + place)]
+
+	[SaveKept]
+		while int k: 0; k < Registers.used.list.len; k++;
+			call E: ('mov [rbp - ' (SavedAt: k) '], ' (Sub: Registers.used.list:k 64));
+		;;
+	[end]
+
+	[Method: ref IrFunction of; Word label: Word.NONE; bln in32: false;]
+		fn is of;
+		method_label is label;
+		x32 is in32;
+		word is 8;
+		if x32
+			word is 4;
+		;;
+		method_file is X86.file;
+		pending is -1;
+		last_end is -1;
+		unsaved is false;
+		tables.len is 0;
+		labels.len is 0;
+		call fn.Number;
+		while each b in fn.blocks
+			labels++ (X86.NewLabel: 'ir');
+		;;
+		# the slots of values with no register, then where r12 to r15 are kept
+		frame is 8 * (Registers.slot_count + Registers.used.list.len);
+		if frame % 16 is not 0
+			frame is frame + 8;
+		;;
+		call E: 'push rbp';
+		call E: 'mov rbp, rsp';
+		call Frame;
+
+		# a method that may return at once, with neither its first block nor the one that returns touching a kept register:
+		# they're saved where the rest begins, and the block that returns has none to put back (as ARM's emitter)
+		ref Block back;
+		ref Block rest;
+		bln early: false;
+		if not x32 and Registers.used.list.len > 0
+			if (IrOptions.On: 'entry')
+				early is (Shape.EarlyReturn: fn back rest);
+			;;
+		;;
+		if early
+			early is not (Emit.Kept: fn.blocks:0) and not (Emit.Kept: back);
+		;;
+		if not early call SaveKept;
+		while int k: 0; k < fn.blocks.len; k++;
+			ref Block b: fn.blocks:k;
+			call X86.Here: labels:k;
+			if early
+				if b is rest call SaveKept;
+				unsaved is (b is back);
+			;;
+			while int j: 0; j < b.instrs.len; j++;
+				call Instruction: b.instrs:j;
+			;;
+			call Finish: b.finish (k + 1);
+		;;
+		while int k: 0; k < tables.len; k++;
+			ref JumpTable table: tables:k;
+			call X86.Line: 'align 8';
+			call X86.Here: table.label;
+			while each to in table.targets
+				if x32
+					call X86.Line: ('    dd ' (Words.Text: to));
+				;;
+				else
+					call X86.Line: ('    dq ' (Words.Text: to));
+				;;
+			;;
+		;;
+		if fn.unwind_record is not 0 call X86More.Unwind;
+		X86.file is method_file;
+	[end]
+
+	[Frame]
+		if frame <= X86.PAGE
+			if frame > 0 call E: ('sub rsp, ' frame);
+			return;
+		;;
+		# a frame of more than a page goes down a page at a time, touching each (the generator's FrameSetup): the page under
+		# the stack is always the one that's reached, however big the frame, so going past it is the stack running out
+		Word probe: (X86.NewLabel: 'frame');
+		call X86.Here: probe;
+		call E: ('sub rsp, ' X86.PAGE);
+		call E: 'mov [rsp], rbp';
+		call E: 'sub [rsp], rsp';
+		call E: ('cmp qword [rsp], ' (frame - X86.PAGE));
+		call To: 'jbe' probe;
+		call E: ('lea rsp, [rbp - ' frame ']');
+	[end]
+
+	# ---------------------------------------------------------------- where values are
+
+	# a register's name at a width: 8, 16, 32 or 64 bits (a float's has one)
+	[Sub: int register_: 0; int bits: 64; : ptr<u8>]
+		ptr<u8> name: 0;
+		if register_ >= FLOATS
+			name is XMM:(register_ - FLOATS);
+		;;
+		elif bits is 64
+			name is WHOLE:register_;
+		;;
+		elif bits is 32
+			name is HALF:register_;
+		;;
+		elif bits is 16
+			name is QUARTER:register_;
+		;;
+		else
+			name is LOWEST:register_;
+		;;
+	[end: name]
+
+	[Size: int bits: 0; : ptr<u8>]
+		if bits is 64 return 'qword';
+		if bits is 32 return 'dword';
+		if bits is 16 return 'word';
+	[end: 'byte']
+
+	[Bits: VReg v; : int]
+		if fn.values:(v as int).wide return 64;
+	[end: 32]
+
+	[IsFloat: VReg v; : bln]
+	[end: fn.values:(v as int).is_float]
+
+	[IsVec: VReg v; : bln]
+	[end: fn.values:(v as int).is_vec]
+
+	[Int64: VReg v; : bln]
+	[end: (fn.values:(v as int).Int64)]
+
+	# a value's register, or below 0: it's in the frame
+	[Reg: VReg v; : int]
+	[end: Registers.of:(v as int)]
+
+	[InRegister: VReg v; : bln]
+	[end: Registers.of:(v as int) >= 0]
+
+	# where a value without one is, below rbp
+	[Slot: VReg v; : int]
+	[end: Registers.slots:(v as int)]
+
+	# the register a value is worked out in: its own, or rax
+	[Target: VReg v; : int]
+		int r: Registers.of:(v as int);
+		if r < 0 return RAX;
+	[end: r]
+
+	# where a value is, as an operand at a width (0: its own): its register, or its slot in the frame
+	[At_: VReg v; int bits: 0; : str]
+		int wide: bits;
+		if wide is 0
+			wide is (Bits: v);
+		;;
+		# (an i64 in 32-bit code is two halves: X86Halves.Low and High, never one operand)
+		if x32
+			if (Int64: v)
+				throw '32-bit code with an i64 as one operand';
+			;;
+		;;
+		int r: Registers.of:(v as int);
+		if r >= 0 return ('' (Sub: r wide));
+	[end: ((Size: wide) ' [rbp - ' (Slot: v) ']')]
+
+	# an operand at a width: a number, or where its value is
+	[Operand: Opnd o; int bits: 0; : str]
+		if (Ir.IsImm: o) return (Number: (Ir.Imm: o) bits);
+	[end: (At_: (Ir.Reg: o) bits)]
+
+	[Number: i64 value: 0; int bits: 64; : str]
+		if bits is 64 return ('' value);
+		u32 low: value as u32;
+	[end: ('' low)]
+
+	[FitsImm32: i64 value: 0; : bln]
+	[end: value >= -0x80000000 and value <= 0x7FFFFFFF]
+
+	# (in 32-bit code esi and edi have no low byte: sil and dil are 64-bit code's)
+	[NoLowByte: int register_: 0; : bln]
+	[end: x32 and (register_ is RSI or register_ is RDI)]
+
+	# puts an operand into a register of this code's own at a width
+	[Load: int register_: 0; Opnd o; int bits: 64;]
+		if not (Ir.IsImm: o)
+			call Get: register_ (Ir.Reg: o) bits;
+			return;
+		;;
+		i64 value: (Ir.Imm: o);
+		if value is 0
+			call E: ('xor ' (Sub: register_ 32) ', ' (Sub: register_ 32));
+			return;
+		;;
+		call E: ('mov ' (Sub: register_ bits) ', ' (Number: value bits));
+	[end]
+
+	# and a value
+	[Get: int register_: 0; VReg v; int bits: 64;]
+		if (Reg: v) is register_ return;
+		call E: ('mov ' (Sub: register_ bits) ', ' (At_: v bits));
+	[end]
+
+	# a value = a register
+	[Store: VReg v; int register_: 0;]
+		if (Reg: v) is register_ return;
+		call E: ('mov ' (At_: v) ', ' (Sub: register_ (Bits: v)));
+	[end]
+
+	# a value = an operand, at its width, by way of rax when both are in memory
+	[Move: VReg v; Opnd o;]
+		int bits: (Bits: v);
+		if (Ir.IsImm: o)
+			i64 value: (Ir.Imm: o);
+			if (InRegister: v) and value is 0
+				call E: ('xor ' (At_: v 32) ', ' (At_: v 32));
+			;;
+			elif (InRegister: v) or bits is 32 or (FitsImm32: value)
+				call E: ('mov ' (At_: v) ', ' (Number: value bits));
+			;;
+			else
+				call E: ('mov rax, ' value);
+				call E: ('mov ' (At_: v) ', rax');
+			;;
+			return;
+		;;
+		VReg src: (Ir.Reg: o);
+		if src is v return;
+		if (InRegister: src) and (Reg: src) is (Reg: v) return;
+		if (InRegister: v) or (InRegister: src)
+			call E: ('mov ' (At_: v) ', ' (At_: src bits));
+			return;
+		;;
+		call E: ('mov ' (Sub: RAX bits) ', ' (At_: src bits));
+		call E: ('mov ' (At_: v) ', ' (Sub: RAX bits));
+	[end]
+
+	# A place an instruction names: a parameter's in the frame, or a class's variable's label.
+	[Place: Word place: Word.NONE; : str]
+		ptr<u8> text: (Words.Text: place);
+		if (Strings.Starts: text 'rbp') return ('[' text ']');
+	[end: ('[rel ' text ']')]
+
+	# The address of base + index * scale, as an operand: the base in its register (or r11 when it's in the frame), the
+	# index in its own (or rcx) or written in as a number.
+	[Address: VReg base; Opnd index; int scale: 1; : str]
+		int b: (Reg: base);
+		if b < 0
+			b is R11;
+			call E: ('mov r11, ' (At_: base 64));
+		;;
+		if (Ir.IsImm: index)
+			i64 offset: (Ir.Imm: index) * scale;
+			if offset is 0 return ('[' (Sub: b 64) ']');
+			if offset > 0 return ('[' (Sub: b 64) ' + ' offset ']');
+			return ('[' (Sub: b 64) ' - ' (-offset) ']');
+		;;
+		VReg its: (Ir.Reg: index);
+		if scale is 16
+			# (an address scales by 8 at most: a vec's index is shifted first)
+			call E: ('mov rcx, ' (At_: its 64));
+			call E: 'shl rcx, 4';
+			return ('[' (Sub: b 64) ' + rcx]');
+		;;
+		int i: (Reg: its);
+		if i < 0
+			i is RCX;
+			call E: ('mov rcx, ' (At_: its 64));
+		;;
+		if scale is 1 return ('[' (Sub: b 64) ' + ' (Sub: i 64) ']');
+	[end: ('[' (Sub: b 64) ' + ' (Sub: i 64) '*' scale ']')]
+
+	# before an error leaves the method: the class variables a loop holds, back where they're kept
+	[WriteBack: ref HeldStores held;]
+		if held is empty return;
+		while int k: 0; k < held.stores.len; k++;
+			ref Instr one: held.stores:k;
+			call Instruction: one;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- f64s
+
+	# where an f64 is: its xmm register, or its 8 bytes in the frame
+	[F: VReg v; : str]
+		int r: (Reg: v);
+		if r >= 0 return ('' (Sub: r));
+	[end: ('qword [rbp - ' (Slot: v) ']')]
+
+	# the xmm register an f64's instruction works in: the destination's own, unless a value to avoid is in it
+	[FTarget: VReg dst; VReg avoid; : int]
+		int r: (Reg: dst);
+		if r < 0 return XMM15;
+		if avoid is not VReg.NONE
+			if (Reg: avoid) is r return XMM15;
+		;;
+	[end: r]
+
+	# (between registers, movaps: movsd keeps the rest of the destination, so it waits for whatever last wrote it, which ties
+	# unrelated work together)
+	[FLoad: int xmm: 0; VReg v;]
+		if (Reg: v) is xmm return;
+		ptr<u8> op: 'movsd ';
+		if (InRegister: v)
+			op is 'movaps ';
+		;;
+		call E: (op (Sub: xmm) ', ' (F: v));
+	[end]
+
+	[FStore: VReg v; int xmm: 0;]
+		if (Reg: v) is xmm return;
+		ptr<u8> op: 'movsd ';
+		if (InRegister: v)
+			op is 'movaps ';
+		;;
+		call E: (op (F: v) ', ' (Sub: xmm));
+	[end]
+
+	[FMove: VReg dst; VReg src;]
+		if dst is src return;
+		int to: (Reg: dst);
+		int from: (Reg: src);
+		if to >= 0 and to is from return;
+		if to >= 0 and from >= 0
+			call E: ('movaps ' (Sub: to) ', ' (Sub: from));
+		;;
+		elif to >= 0 or from >= 0
+			call E: ('movsd ' (F: dst) ', ' (F: src));
+		;;
+		else
+			call E: ('movsd xmm15, ' (F: src));
+			call E: ('movsd ' (F: dst) ', xmm15');
+		;;
+	[end]
+
+	# Sets the flags for an f64 comparison (ucomisd: all three set when one side isn't a number), giving the jump taken when
+	# it holds: < and <= compare the other way round, so each of <, <=, > and >= is one jump that not-a-number fails. == and
+	# != also ask the parity flag (0 here).
+	[FCompare: Cond c; VReg a; VReg b; : ptr<u8>]
+		VReg left: a;
+		VReg right: b;
+		if c is Cond.LT_S or c is Cond.LE_S
+			left is b;
+			right is a;
+		;;
+		int l: (Reg: left);
+		if l < 0
+			l is XMM15;
+			call E: ('movsd xmm15, ' (F: left));
+		;;
+		call E: ('ucomisd ' (Sub: l) ', ' (F: right));
+		if c is Cond.GT_S or c is Cond.LT_S return 'a';
+		if c is Cond.GE_S or c is Cond.LE_S return 'ae';
+	[end: 0]
+
+	# ---------------------------------------------------------------- instructions
+
+	[Instruction: ref Instr i;]
+		if x32
+			if (X86Halves.Instruction: i) return;
+		;;
+		when i
+			is LineMark mark
+				pending is mark.node;
+				# (a line of a method put in here is in that method's file: its comment, and an error's line and file among what's
+				# written from here, name it)
+				X86.file is method_file;
+				if mark.file exists
+					X86.file is mark.file;
+				;;
+			;;
+			is LoadI l
+				call Read: l.dst l.kind (Place: l.place);
+			;;
+			is StoreI s
+				call Write: s.kind s.src (Place: s.place);
+			;;
+			is LoadIdxI li
+				str from: (Address: li.base li.index li.scale);
+				call Read: li.dst li.kind from;
+			;;
+			is StoreIdxI si
+				call WriteAt: si;
+			;;
+			is BinI b
+				call Binary: b;
+			;;
+			is CopyI c
+				if (IsVec: c.dst)
+					call X86Vecs.Move: c.dst (Ir.Reg: c.src);
+				;;
+				elif (IsFloat: c.dst)
+					call FMove: c.dst (Ir.Reg: c.src);
+				;;
+				else
+					call Move: c.dst c.src;
+				;;
+			;;
+			is ConstI k
+				call Constant: k;
+			;;
+			is CheckI ic
+				call Check: ic;
+			;;
+			is CallI call_
+				call Call_: call_;
+			;;
+			is ExtendI x
+				call Extend: x;
+			;;
+			is NarrowI n
+				call Narrow: n;
+			;;
+			is SetCcI sc
+				call SetCc: sc;
+			;;
+			is UnI u
+				int t: (Target: u.dst);
+				int bits: (Bits: u.dst);
+				call Get: t u.a bits;
+				ptr<u8> op: 'not ';
+				if u.op is UnOp.NEG
+					op is 'neg ';
+				;;
+				call E: (op (Sub: t bits));
+				call Store: u.dst t;
+			;;
+			is LeaI lea
+				# (lea works out an address: 32 bits of it is the 32-bit number, wrapped as a multiply would)
+				int bits: (Bits: lea.dst);
+				int t: (Target: lea.dst);
+				int a: (Reg: lea.a);
+				if a < 0
+					a is RCX;
+					call E: ('mov ' (Sub: RCX bits) ', ' (At_: lea.a bits));
+				;;
+				str more: '';
+				if lea.add > 0
+					more is (' + ' lea.add);
+				;;
+				elif lea.add < 0
+					more is (' - ' (-lea.add));
+				;;
+				call E: ('lea ' (Sub: t bits) ', [' (Sub: a bits) ' + ' (Sub: a bits) '*' (lea.factor - 1) more ']');
+				call Store: lea.dst t;
+			;;
+			is AddrI ad
+				int t: (Target: ad.dst);
+				call E: ('lea ' (Sub: t) ', ' (Place: ad.label));
+				call Store: ad.dst t;
+			;;
+			is AddrOfI ao
+				int t: (Target: ao.dst);
+				call E: ('lea ' (Sub: t) ', [rbp - ' (Slot: ao.of) ']');
+				call Store: ao.dst t;
+			;;
+			is FConstI fc
+				int t: (FTarget: fc.dst VReg.NONE);
+				if (X86More.IsZeroBits: fc.value)
+					call E: ('xorps ' (Sub: t) ', ' (Sub: t));
+				;;
+				else
+					call E: ('movsd ' (Sub: t) ', qword [rel ' (X86More.FloatLabel: fc.value) ']');
+				;;
+				call FStore: fc.dst t;
+			;;
+			is FBinI fb
+				int t: (FTarget: fb.dst fb.b);
+				call FLoad: t fb.a;
+				ptr<u8> op: 'divsd ';
+				if fb.op is FOp.ADD
+					op is 'addsd ';
+				;;
+				elif fb.op is FOp.SUB
+					op is 'subsd ';
+				;;
+				elif fb.op is FOp.MUL
+					op is 'mulsd ';
+				;;
+				call E: (op (Sub: t) ', ' (F: fb.b));
+				call FStore: fb.dst t;
+			;;
+			is FNegI fn_
+				call X86More.Negate: fn_;
+			;;
+			is X87I x87
+				call X86More.Fpu: x87;
+			;;
+			is ToFloatI tf
+				call X86More.ToFloat: tf;
+			;;
+			is ToWholeI tw
+				call E: ('cvttsd2si rax, ' (F: tw.src));
+				call Store: tw.dst RAX;
+			;;
+			is TextI t
+				call X86More.Text_: t;
+			;;
+			is VecI v
+				call X86Vecs.Op: v;
+			;;
+			is VecMakeI vm
+				call X86Vecs.Make: vm;
+			;;
+			is VecGetI vg
+				call X86Vecs.Get: vg;
+			;;
+			is VecSetI vs
+				call X86Vecs.Set: vs;
+			;;
+			is VecReduceI vr
+				call X86Vecs.Reduce: vr;
+			;;
+			is RoundF32I r
+				int t: (FTarget: r.dst VReg.NONE);
+				call E: ('cvtsd2ss xmm15, ' (F: r.src));
+				call E: ('cvtss2sd ' (Sub: t) ', xmm15');
+				call FStore: r.dst t;
+			;;
+			is PrintI p
+				call X86More.Print: p;
+			;;
+			is RoutineI ro
+				call X86.NeedWord: ro.label;
+				call To: 'call' ro.label;
+			;;
+			else
+				call X86More.Instruction: i;
+			;;
+		;;
+	[end]
+
+	[Constant: ConstI c;]
+		if (IsVec: c.dst)
+			# (a vec that's read before it's set starts as zeros)
+			int t: (X86Vecs.Target: c.dst);
+			call E: ('pxor ' (Sub: t) ', ' (Sub: t));
+			call X86Vecs.Store: c.dst t;
+			return;
+		;;
+		if (IsFloat: c.dst)
+			int t: (FTarget: c.dst VReg.NONE);
+			call E: ('xorps ' (Sub: t) ', ' (Sub: t));
+			call FStore: c.dst t;
+			return;
+		;;
+		call Move: c.dst (Ir.Const: c.value);
+	[end]
+
+	# a value = what's in memory
+	[Read: VReg dst; MemKind kind; ptr<u8> place: '';]
+		when kind
+			is MemKind.V128 MemKind.V32 MemKind.V64
+				# (movss and movsd from memory: the bits as they are, the rest of the register zeros, in 32-bit code too)
+				int t: (X86Vecs.Target: dst);
+				ptr<u8> op: 'movdqu ';
+				if kind is MemKind.V32
+					op is 'movss ';
+				;;
+				elif kind is MemKind.V64
+					op is 'movsd ';
+				;;
+				call E: (op (Sub: t) ', ' place);
+				call X86Vecs.Store: dst t;
+				return;
+			;;
+			is MemKind.F32
+				int t: (FTarget: dst VReg.NONE);
+				call E: ('cvtss2sd ' (Sub: t) ', dword ' place);
+				call FStore: dst t;
+				return;
+			;;
+			is MemKind.F64
+				int t: (FTarget: dst VReg.NONE);
+				call E: ('movsd ' (Sub: t) ', qword ' place);
+				call FStore: dst t;
+				return;
+			;;
+			else
+			;;
+		;;
+		int t: (Target: dst);
+		ptr<u8> its: (Sub: t 32);
+		when kind
+			is MemKind.U8
+				call E: ('movzx ' its ', byte ' place);
+			;;
+			is MemKind.S8
+				call E: ('movsx ' its ', byte ' place);
+			;;
+			is MemKind.U16
+				call E: ('movzx ' its ', word ' place);
+			;;
+			is MemKind.S16
+				call E: ('movsx ' its ', word ' place);
+			;;
+			is MemKind.Q64
+				call E: ('mov ' (Sub: t 64) ', qword ' place);
+			;;
+			else
+				call E: ('mov ' its ', dword ' place);
+			;;
+		;;
+		call Store: dst t;
+	[end]
+
+	# how many bits a whole number's kind moves
+	[KindBits: MemKind kind; : int]
+		if kind is MemKind.U8 or kind is MemKind.S8 return 8;
+		if kind is MemKind.U16 or kind is MemKind.S16 return 16;
+		if kind is MemKind.Q64 return 64;
+	[end: 32]
+
+	# a number as it's kept in so many bits
+	[Masked: i64 value: 0; int bits: 0; : i64]
+		if bits is 64 return value;
+		if bits is 32 return value & 0xFFFFFFFF;
+	[end: value & (((1 as i64) << bits) - 1)]
+
+	# what's in memory = an operand
+	[Write: MemKind kind; Opnd src; ptr<u8> place: '';]
+		if (WriteFloat: kind src place) return;
+		int bits: (KindBits: kind);
+		if (Ir.IsImm: src)
+			i64 value: (Ir.Imm: src);
+			if bits < 64 or (FitsImm32: value)
+				call E: ('mov ' (Size: bits) ' ' place ', ' (Masked: value bits));
+				return;
+			;;
+			call Load: RAX src 64;
+			call E: ('mov ' (Size: bits) ' ' place ', ' (Sub: RAX bits));
+			return;
+		;;
+		int r: (Reg: (Ir.Reg: src));
+		if r < 0 or bits is 8 and (NoLowByte: r)
+			r is RAX;
+			int wide: 32;
+			if bits is 64
+				wide is 64;
+			;;
+			call Load: RAX src wide;
+		;;
+		call E: ('mov ' (Size: bits) ' ' place ', ' (Sub: r bits));
+	[end]
+
+	# (each kind's own order: a vec or an f64 is found before its address, or after, as the C# has it)
+	[WriteAt: StoreIdxI s;]
+		if s.kind is MemKind.V128
+			int x: (X86Vecs.In: (Ir.Reg: s.src) XMM15);
+			str place: (Address: s.base s.index s.scale);
+			call E: ('movdqu ' place ', ' (Sub: x));
+			return;
+		;;
+		if s.kind is MemKind.F32
+			call E: ('cvtsd2ss xmm15, ' (F: (Ir.Reg: s.src)));
+			str place: (Address: s.base s.index s.scale);
+			call E: ('movss dword ' place ', xmm15');
+			return;
+		;;
+		if s.kind is MemKind.F64
+			int x: (FTarget: (Ir.Reg: s.src) VReg.NONE);
+			call FLoad: x (Ir.Reg: s.src);
+			str place: (Address: s.base s.index s.scale);
+			call E: ('movsd qword ' place ', ' (Sub: x));
+			return;
+		;;
+		int bits: (KindBits: s.kind);
+		str place: (Address: s.base s.index s.scale);
+		if (Ir.IsImm: s.src)
+			call E: ('mov ' (Size: bits) ' ' place ', ' (Masked: (Ir.Imm: s.src) bits));
+			return;
+		;;
+		VReg src: (Ir.Reg: s.src);
+		int r: (Reg: src);
+		if r < 0 or bits is 8 and (NoLowByte: r)
+			r is RAX;
+			int wide: 32;
+			if bits is 64
+				wide is 64;
+			;;
+			call E: ('mov ' (Sub: RAX wide) ', ' (At_: src wide));
+		;;
+		call E: ('mov ' (Size: bits) ' ' place ', ' (Sub: r bits));
+	[end]
+
+	[WriteFloat: MemKind kind; Opnd src; ptr<u8> place: ''; : bln]
+		if kind is MemKind.V128
+			int x: (X86Vecs.In: (Ir.Reg: src) XMM15);
+			call E: ('movdqu ' place ', ' (Sub: x));
+			return true;
+		;;
+		if kind is MemKind.F32
+			call E: ('cvtsd2ss xmm15, ' (F: (Ir.Reg: src)));
+			call E: ('movss dword ' place ', xmm15');
+			return true;
+		;;
+		if kind is not MemKind.F64 return false;
+		int x: (FTarget: (Ir.Reg: src) VReg.NONE);
+		call FLoad: x (Ir.Reg: src);
+		call E: ('movsd qword ' place ', ' (Sub: x));
+	[end: true]
+
+	[Extend: ExtendI x;]
+		if x32
+			# (in 32-bit code an address is 32 bits: widening one to it is a copy)
+			call Move: x.dst (Ir.Of: x.src);
+			return;
+		;;
+		int t: (Target: x.dst);
+		if x.signed
+			call E: ('movsxd ' (Sub: t) ', ' (At_: x.src 32));
+		;;
+		elif (Reg: x.src) is not t
+			call E: ('mov ' (Sub: t 32) ', ' (At_: x.src 32));
+		;;
+		elif not (JustWrote32: t)
+			call E: ('mov ' (Sub: t 32) ', ' (Sub: t 32));      # (clears the top half)
+		;;
+		call Store: x.dst t;
+	[end]
+
+	[Narrow: NarrowI n;]
+		int t: (Target: n.dst);
+		bln byte_: n.kind is MemKind.U8 or n.kind is MemKind.S8;
+		int from: (Reg: n.src);
+		if byte_ and from >= 0 and (NoLowByte: from)
+			# (32-bit code has no low byte of esi or edi: by way of eax)
+			call E: ('mov eax, ' (At_: n.src 32));
+			ptr<u8> op: 'movsx ';
+			if n.kind is MemKind.U8
+				op is 'movzx ';
+			;;
+			call E: (op (Sub: t 32) ', al');
+			call Store: n.dst t;
+			return;
+		;;
+		int bits: 32;
+		ptr<u8> op: 'mov ';
+		if byte_
+			bits is 8;
+		;;
+		elif n.kind is MemKind.U16 or n.kind is MemKind.S16
+			bits is 16;
+		;;
+		if n.kind is MemKind.U8 or n.kind is MemKind.U16
+			op is 'movzx ';
+		;;
+		elif bits < 32
+			op is 'movsx ';
+		;;
+		call E: (op (Sub: t 32) ', ' (At_: n.src bits));
+		call Store: n.dst t;
+	[end]
+
+	[SetCc: SetCcI s;]
+		if s.is_float
+			ptr<u8> holds: (FCompare: s.cond s.a (Ir.Reg: s.b));
+			if holds is not 0
+				call E: ('set' holds ' al');
+			;;
+			elif s.cond is Cond.EQ
+				call E: 'sete al';
+				call E: 'setnp cl';
+				call E: 'and al, cl';
+			;;
+			else
+				call E: 'setne al';
+				call E: 'setp cl';
+				call E: 'or al, cl';
+			;;
+		;;
+		else
+			call Compare: s.a s.b;
+			call E: ('set' (Cc: s.cond) ' al');
+		;;
+		call E: 'movzx eax, al';
+		call Store: s.dst RAX;
+	[end]
+
+	# as the generator's IndexCheck: unsigned, so a negative index fails too
+	[Check: CheckI c;]
+		call X86.Need: 'phi_index_error';
+		Word ok: (X86.NewLabel: 'inbounds');
+		if c.limit_value is not VReg.NONE
+			call E: ('mov rax, ' (At_: c.limit_value 64));
+			call E: ('cmp ' (At_: c.index 64) ', rax');
+		;;
+		else
+			call E: ('cmp ' (At_: c.index 64) ', ' c.limit);
+		;;
+		call To: 'jb' ok;
+		call WriteBack: c.held;
+		call X86Arrays.IndexError: c.at_;
+		call X86.Here: ok;
+	[end]
+
+	# ---------------------------------------------------------------- arithmetic
+
+	[OpName: BinOp op; : ptr<u8>]
+		if op is BinOp.ADD return 'add ';
+		if op is BinOp.SUB return 'sub ';
+		if op is BinOp.MUL return 'imul ';
+		if op is BinOp.AND return 'and ';
+		if op is BinOp.OR return 'or ';
+	[end: 'xor ']
+
+	[Binary: BinI b;]
+		int bits: (Bits: b.dst);
+		int own: (Reg: b.dst);
+		int other: -1;                  # where B is, when it's a value in a register
+		if not (Ir.IsImm: b.b)
+			other is (Reg: (Ir.Reg: b.b));
+		;;
+		if b.op >= BinOp.DIV_S
+			call Divide: b bits;
+			return;
+		;;
+		bln b_in_dst: own >= 0 and other is own;
+		if b.op >= BinOp.SHL
+			ptr<u8> op: 'sar ';
+			if b.op is BinOp.SHL
+				op is 'shl ';
+			;;
+			elif b.op is BinOp.SHR
+				op is 'shr ';
+			;;
+			int t: RAX;
+			if own >= 0 and not b_in_dst
+				t is own;
+			;;
+			if (Ir.IsImm: b.b)
+				call Load: t b.a bits;
+				call E: (op (Sub: t bits) ', ' ((Ir.Imm: b.b) & (bits - 1)));
+			;;
+			else
+				call E: ('mov ecx, ' (At_: (Ir.Reg: b.b) 32));
+				call Load: t b.a bits;
+				call E: (op (Sub: t bits) ', cl');
+			;;
+			call Store: b.dst t;
+			return;
+		;;
+		# the rest: t = A, then t op= B, with t the destination's own register unless B is in it
+		if b_in_dst and not (Ir.IsImm: b.a) and b.op is not BinOp.SUB and b.a is not b.b
+			# (b + a is a + b: worked out where b is, when that's where it goes)
+			call E: ((OpName: b.op) (Sub: own bits) ', ' (At_: (Ir.Reg: b.a) bits));
+			return;
+		;;
+		int target: RAX;
+		if own >= 0 and not b_in_dst
+			target is own;
+		;;
+		ptr<u8> tb: (Sub: target bits);
+		if b.op is BinOp.MUL and (Ir.IsImm: b.b)
+			# imul with a number takes its own source: no copy of A first
+			str src: tb;
+			if (Ir.IsImm: b.a)
+				call Load: target b.a bits;
+			;;
+			else
+				src is (At_: (Ir.Reg: b.a) bits);
+			;;
+			call E: ('imul ' tb ', ' src ', ' (Number: (Ir.Imm: b.b) bits));
+			call Store: b.dst target;
+			return;
+		;;
+		call Load: target b.a bits;
+		call E: ((OpName: b.op) tb ', ' (Operand: b.b bits));
+		call Store: b.dst target;
+	[end]
+
+	[Divide: BinI b; int bits: 32;]
+		if bits is 32 and (Ir.IsImm: b.b)
+			if (DivideByConstant: b) return;
+		;;
+		bln signed: b.op is BinOp.DIV_S or b.op is BinOp.REM_S;
+		call Load: RAX b.a bits;
+		# (a divisor that's a number goes in rcx; div takes only a register or memory)
+		str divisor: (Sub: RCX bits);
+		if (Ir.IsImm: b.b)
+			call Load: RCX b.b bits;
+		;;
+		else
+			divisor is (At_: (Ir.Reg: b.b) bits);
+		;;
+		if not signed call E: 'xor edx, edx';
+		if signed and bits is 64 call E: 'cqo';
+		if signed and bits is 32 call E: 'cdq';
+		ptr<u8> op: 'div ';
+		if signed
+			op is 'idiv ';
+		;;
+		call E: (op divisor);
+		int gives: RDX;
+		if b.op is BinOp.DIV_S or b.op is BinOp.DIV_U
+			gives is RAX;
+		;;
+		call Store: b.dst gives;
+	[end]
+
+	# x / d and x % d, 32 bits, with d a number of 2 or more: the generator's own, instruction for instruction (a shift or a
+	# mask for a power of two, a multiply by a number near 2^32 / d for any other), into the destination. A divisor of 0, 1
+	# or less is left to the CPU's divide, whose error dividing by 0 is.
+	[DivideByConstant: BinI b; : bln]
+		bln unsigned: b.op is BinOp.DIV_U or b.op is BinOp.REM_U;
+		bln modulo: b.op is BinOp.REM_S or b.op is BinOp.REM_U;
+		i64 d: (Ir.Imm: b.b);
+		if d < 2 or d > 0xFFFFFFFF or not unsigned and d > 0x7FFFFFFF return false;
+		bln power: (d & (d - 1)) is 0;
+		int times: 0;
+		while (d >> (times + 1)) is not 0
+			times++;
+		;;
+		int its: d as int;
+		int less: (d - 1) as int;
+		call Load: RAX b.a 32;
+		if power and unsigned
+			if modulo call E: ('and eax, ' less);
+			if not modulo call E: ('shr eax, ' times);
+		;;
+		elif power
+			call E: 'cdq';
+			call E: ('and edx, ' less);
+			call E: 'add eax, edx';
+			if modulo
+				call E: ('and eax, ' less);
+				call E: 'sub eax, edx';
+			;;
+			else
+				call E: ('sar eax, ' times);
+			;;
+		;;
+		elif unsigned
+			call Division.ForUnsigned: d as u32;
+			if Division.adds and modulo call E: 'push rax';
+			if Division.adds or modulo call E: 'mov ecx, eax';
+			call E: ('mov edx, ' Division.multiplier);
+			call E: 'mul edx';
+			if Division.adds
+				call E: 'sub ecx, edx';
+				call E: 'shr ecx, 1';
+				call E: 'add edx, ecx';
+				if Division.shift > 1 call E: ('shr edx, ' (Division.shift - 1));
+				if modulo call E: 'pop rcx';
+			;;
+			elif Division.shift > 0
+				call E: ('shr edx, ' Division.shift);
+			;;
+			if modulo
+				call E: ('imul edx, edx, ' its);
+				call E: 'sub ecx, edx';
+				call E: 'mov eax, ecx';
+			;;
+			else
+				call E: 'mov eax, edx';
+			;;
+		;;
+		else
+			call Division.ForSigned: its;
+			call E: 'mov ecx, eax';
+			call E: ('mov edx, ' Division.multiplier);
+			call E: 'imul edx';
+			if Division.adds call E: 'add edx, ecx';
+			if Division.shift > 0 call E: ('sar edx, ' Division.shift);
+			call E: 'mov eax, edx';
+			call E: 'shr eax, 31';
+			call E: 'add eax, edx';
+			if modulo
+				call E: ('imul eax, eax, ' its);
+				call E: 'sub ecx, eax';
+				call E: 'mov eax, ecx';
+			;;
+		;;
+		call Store: b.dst RAX;
+	[end: true]
+
+	# sets the flags for A against B, at A's width
+	[Compare: VReg a; Opnd b;]
+		int bits: (Bits: a);
+		if b is Opnd.ZERO and (InRegister: a)
+			call E: ('test ' (At_: a) ', ' (At_: a));
+			return;
+		;;
+		str left: (At_: a);
+		if not (InRegister: a) and not (Ir.IsImm: b)
+			if not (InRegister: (Ir.Reg: b))
+				call Get: RAX a bits;
+				left is (Sub: RAX bits);
+			;;
+		;;
+		call E: ('cmp ' left ', ' (Operand: b bits));
+	[end]
+
+	[Cc: Cond c; : ptr<u8>]
+		when c
+			is Cond.EQ
+				return 'e';
+			;;
+			is Cond.NE
+				return 'ne';
+			;;
+			is Cond.LT_S
+				return 'l';
+			;;
+			is Cond.LE_S
+				return 'le';
+			;;
+			is Cond.GT_S
+				return 'g';
+			;;
+			is Cond.GE_S
+				return 'ge';
+			;;
+			is Cond.LT_U
+				return 'b';
+			;;
+			is Cond.LE_U
+				return 'be';
+			;;
+			is Cond.GT_U
+				return 'a';
+			;;
+			else
+			;;
+		;;
+	[end: 'ae']
+
+	[Not: Cond c; : Cond]
+		when c
+			is Cond.EQ
+				return Cond.NE;
+			;;
+			is Cond.NE
+				return Cond.EQ;
+			;;
+			is Cond.LT_S
+				return Cond.GE_S;
+			;;
+			is Cond.LE_S
+				return Cond.GT_S;
+			;;
+			is Cond.GT_S
+				return Cond.LE_S;
+			;;
+			is Cond.GE_S
+				return Cond.LT_S;
+			;;
+			is Cond.LT_U
+				return Cond.GE_U;
+			;;
+			is Cond.LE_U
+				return Cond.GT_U;
+			;;
+			is Cond.GT_U
+				return Cond.LE_U;
+			;;
+			else
+			;;
+		;;
+	[end: Cond.LT_U]
+
+	# ---------------------------------------------------------------- calls
+
+	[Call_: CallI c;]
+		int pushed: 0;
+		while int k: 0; k < c.args.len; k++;
+			MemKind kind: MemKind.Q64;
+			if k < c.arg_kinds.len
+				kind is c.arg_kinds:k;
+			;;
+			pushed is pushed + (Pushed: c.args:k kind);
+		;;
+		if c.target is not VReg.NONE
+			# through a method value: the address it holds
+			call E: ('mov r11, ' (At_: c.target 64));
+			call E: 'call r11';
+		;;
+		else
+			if c.routine call X86.NeedWord: c.label;
+			call To: 'call' c.label;
+		;;
+		if pushed > 0 call E: ('add rsp, ' pushed);
+		if c.result is CallResult.XMM0
+			if c.dst is not VReg.NONE call X86Vecs.Store: c.dst FLOATS;
+			return;
+		;;
+		if c.result is CallResult.ST0
+			# an f64 comes back on the x87's stack (as the generator gives one): it's taken off it, used or not
+			if c.dst is VReg.NONE
+				call E: 'fstp st0';
+				return;
+			;;
+			call E: 'sub rsp, 8';
+			call E: 'fstp qword [rsp]';
+			int t: (FTarget: c.dst VReg.NONE);
+			call E: ('movsd ' (Sub: t) ', qword [rsp]');
+			call E: 'add rsp, 8';
+			call FStore: c.dst t;
+			return;
+		;;
+		if c.dst is VReg.NONE return;
+		if c.result is CallResult.EDX_EAX
+			if x32
+				call X86Halves.Store: c.dst 'eax' 'edx';
+				return;
+			;;
+			# (a 64-bit result comes back in edx:eax, as the generator gives one)
+			call E: 'shl rdx, 32';
+			call E: 'mov eax, eax';
+			call E: 'or rax, rdx';
+		;;
+		call Store: c.dst RAX;
+	[end]
+
+	# an argument pushed: the bytes it takes
+	[Pushed: Opnd a; MemKind kind; : int]
+		if kind is MemKind.V128
+			call E: 'sub rsp, 16';
+			int x: (X86Vecs.In: (Ir.Reg: a) XMM15);
+			call E: ('movdqu [rsp], ' (Sub: x));
+			return 16;
+		;;
+		if x32 and kind is MemKind.Q64
+			# (an i64: its high half, then its low, 8 bytes as the generator pushes one)
+			call E: ('push ' (X86Halves.HighOf: a));
+			call E: ('push ' (X86Halves.LowOf: a));
+			return 8;
+		;;
+		bln number: (Ir.IsImm: a);
+		VReg v: VReg.NONE;
+		if not number
+			v is (Ir.Reg: a);
+		;;
+		bln float_: false;
+		if not number
+			float_ is (IsFloat: v);
+		;;
+		if x32 and (kind is MemKind.F64 or kind is MemKind.F32 or float_)
+			# (an f64 takes 8 bytes of the stack in 32-bit code, an f32 4, as the generator pushes them)
+			if kind is MemKind.F32
+				call E: ('cvtsd2ss xmm15, ' (F: v));
+				call E: 'sub rsp, 4';
+				call E: 'movss dword [rsp], xmm15';
+				return 4;
+			;;
+			call FLoad: XMM15 v;
+			call E: 'sub rsp, 8';
+			call E: 'movsd qword [rsp], xmm15';
+			return 8;
+		;;
+		if kind is MemKind.F32
+			# (an f32 is in the low half of its 8 bytes, as the generator pushes one)
+			call E: ('cvtsd2ss xmm15, ' (F: v));
+			call E: 'sub rsp, 8';
+			call E: 'movss dword [rsp], xmm15';
+			return 8;
+		;;
+		if number
+			i64 value: (Ir.Imm: a);
+			if (FitsImm32: value)
+				call E: ('push ' value);
+			;;
+			else
+				call E: ('mov rax, ' value);
+				call E: 'push rax';
+			;;
+		;;
+		elif float_ and (InRegister: v)
+			call E: 'sub rsp, 8';
+			call E: ('movsd qword [rsp], ' (F: v));
+		;;
+		elif (InRegister: v)
+			call E: ('push ' (Sub: (Reg: v)));
+		;;
+		else
+			call E: ('push qword [rbp - ' (Slot: v) ']');
+		;;
+	[end: word]
+
+	# ---------------------------------------------------------------- the ends of blocks
+
+	[JumpTo: ptr<u8> op: ''; ref Block to;]
+		call To: op labels:(to.place);
+	[end]
+
+	# next: the place of the block written after it, which needs no jump
+	[Finish: ref Terminator t; int next: 0;]
+		when t
+			is JumpT j
+				if j.target.place is not next call JumpTo: 'jmp' j.target;
+			;;
+			is BranchT b
+				call Branch: b next;
+			;;
+			is SwitchT s
+				call Switch: s next;
+			;;
+			is TryT tr
+				if tr.body.place is not next call JumpTo: 'jmp' tr.body;
+			;;
+			is RetT r
+				call Return: r;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	[Branch: BranchT b; int next: 0;]
+		int then: b.then.place;
+		int otherwise: b.otherwise.place;
+		if b.is_float
+			ptr<u8> holds: (FCompare: b.cond b.a (Ir.Reg: b.b));
+			if holds is not 0
+				# (not a number fails the jump: it goes to otherwise, as it should)
+				if then is next
+					call To: ('jn' holds) labels:otherwise;
+					return;
+				;;
+				call To: ('j' holds) labels:then;
+				if otherwise is not next call To: 'jmp' labels:otherwise;
+			;;
+			elif b.cond is Cond.EQ
+				call To: 'jne' labels:otherwise;
+				call To: 'jp' labels:otherwise;
+				if then is not next call To: 'jmp' labels:then;
+			;;
+			else
+				call To: 'jne' labels:then;
+				call To: 'jp' labels:then;
+				if otherwise is not next call To: 'jmp' labels:otherwise;
+			;;
+			return;
+		;;
+		if b.has_test_mask
+			call E: ('test ' (At_: b.a) ', ' (Number: b.test_mask (Bits: b.a)));
+		;;
+		else
+			if x32
+				bln halves: (Int64: b.a);
+				if not halves and not (Ir.IsImm: b.b)
+					halves is (Int64: (Ir.Reg: b.b));
+				;;
+				if halves
+					call X86Halves.Compare: (Ir.Of: b.a) b.b b.cond labels:then labels:otherwise;
+					return;
+				;;
+			;;
+			call Compare: b.a b.b;
+		;;
+		if then is next
+			call To: ('j' (Cc: (Not: b.cond))) labels:otherwise;
+			return;
+		;;
+		call To: ('j' (Cc: b.cond)) labels:then;
+		if otherwise is not next call To: 'jmp' labels:otherwise;
+	[end]
+
+	# when: with 4 or more cases close together (no more than three places for each case), a table of where each value
+	# jumps, indexed by the value less the smallest; otherwise a compare and jump for each case.
+	[Switch: SwitchT s; int next: 0;]
+		int bits: (Bits: s.value);
+		str v: (At_: s.value);
+		int count: s.case_values.len;
+		if count >= 4
+			i64 low: s.case_values:0;
+			i64 high: low;
+			while each value in s.case_values
+				if value < low
+					low is value;
+				;;
+				if value > high
+					high is value;
+				;;
+			;;
+			i64 span: high - low + 1;
+			if span <= 3 * count and span <= 1024 and (FitsImm32: low)
+				ref JumpTable table: new JumpTable;
+				table.label is (X86.NewLabel: 'irtable');
+				while i64 k: low; k <= high; k++;
+					Word to: labels:(s.default.place);
+					while int c: 0; c < count; c++;
+						if s.case_values:c is k
+							to is labels:(s.case_targets:c.place);
+							break;
+						;;
+					;;
+					table.targets++ to;
+				;;
+				tables++ table;
+				ptr<u8> rax: (Sub: RAX bits);
+				call E: ('mov ' rax ', ' v);
+				if low is not 0 call E: ('sub ' rax ', ' (Number: low bits));
+				call E: ('cmp ' rax ', ' (span - 1));
+				call JumpTo: 'ja' s.default;
+				if bits is 32 call E: 'mov eax, eax';
+				call E: ('lea r11, [rel ' (Words.Text: table.label) ']');
+				call E: ('jmp [r11 + rax*' word ']');
+				return;
+			;;
+		;;
+		while int c: 0; c < count; c++;
+			i64 value: s.case_values:c;
+			if bits is 64 and not (FitsImm32: value)
+				call E: ('mov rax, ' value);
+				call E: ('cmp ' v ', rax');
+			;;
+			else
+				call E: ('cmp ' v ', ' (Number: value bits));
+			;;
+			call JumpTo: 'je' s.case_targets:c;
+		;;
+		if s.default.place is not next call JumpTo: 'jmp' s.default;
+	[end]
+
+	[Return: RetT r;]
+		if r.has_value
+			if r.is_vec
+				# a vec is given back in xmm0
+				int x: (X86Vecs.In: (Ir.Reg: r.value) FLOATS);
+				if x is not FLOATS call E: ('movdqa xmm0, ' (Sub: x));
+			;;
+			elif r.is_float
+				# an f64 is given back in st0, as the generator gives one
+				call ToFpu: (Ir.Reg: r.value);
+			;;
+			elif r.pointer
+				call Load: RAX r.value 64;
+			;;
+			elif r.wide and x32
+				call X86Halves.Load: r.value 'eax' 'edx';
+			;;
+			elif r.wide
+				call Load: RAX r.value 64;
+				call E: 'mov rdx, rax';
+				call E: 'shr rdx, 32';
+				call E: 'mov eax, eax';
+			;;
+			else
+				call Load: RAX r.value 32;
+			;;
+		;;
+		if not unsaved
+			while int k: 0; k < Registers.used.list.len; k++;
+				call E: ('mov ' (Sub: Registers.used.list:k 64) ', [rbp - ' (SavedAt: k) ']');
+			;;
+		;;
+		call E: 'mov rsp, rbp';
+		call E: 'pop rbp';
+		call E: 'ret';
+	[end]
+
+	# an f64 on the FPU's stack
+	[ToFpu: VReg v;]
+		if not (InRegister: v)
+			call E: ('fld ' (F: v));
+			return;
+		;;
+		call E: 'sub rsp, 8';
+		call E: ('movsd qword [rsp], ' (F: v));
+		call E: 'fld qword [rsp]';
+		call E: 'add rsp, 8';
+	[end]
+}

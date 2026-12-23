@@ -1,0 +1,1251 @@
+# (x64) A value a loop works out from its counter in a straight line (k * n + j, with n and j the same all the way
+# round) kept as a running total, and an element whose index is only that reached through a pointer stepped each time
+# round (Compiler/Phi.Compiler/CodeGen/Ir/IrStrides.cs, which says why and what was measured): PHI_OPT_OFF=strides, and
+# =pointers for the second. Exact: a whole number's sums and products wrap at its width.
+#
+# For a loop of one block (IrTails makes most loops that) with one counter (i is i + a number, written once, the block's
+# last step before its test but for numbers the test reads), and a value made from the counter by +, -, * and a shift,
+# with values the loop doesn't change: made once in the block before the step, read only there and nowhere outside the
+# loop, and read by something else than the arithmetic that makes another.
+#
+# The pointers' way is a copy of the loop, taken when checks made as it starts show the index can't wrap on the way
+# (Guard); else the loop as it was. Values that are one of these plus a number share its pointer.
+use ir.ir;
+use ir.walk;
+use ir.options;
+use words;
+use user.strings;
+
+# how much a value changes when the counter goes up by one: a number, or a value the loop doesn't change times a number
+struct.Rate
+{
+	bln known;
+	VReg by;
+	i64 times;
+
+	[Set: VReg of; i64 n: 0;]
+		known is true;
+		by is of;
+		times is n;
+	[end]
+}
+
+# a load or store at a pointer: where it is in the loop, and how many elements from the pointer
+struct.PointedAt
+{
+	int at_;
+	i64 plus;
+}
+
+struct.StridePointer
+{
+	VReg value;
+	bln signed;
+	VReg base;
+	Word base_label;            # the base is an array's address made in the loop itself (the same every time round), by name
+	int scale;
+	PointedAt mems[];
+	int exts[];                 # each one's index made 64 bits, which goes
+	i64 least;                  # the furthest below and above, 0 when there's none
+	i64 most;
+}
+
+# what's added after the step: to a running value, or (none) to a pointer
+struct.AfterStep
+{
+	VReg value;
+	ref Instr add;
+}
+
+struct.AfterSteps
+{
+	AfterStep list[];
+}
+
+# a check made as the loop starts
+struct.StrideCheck
+{
+	Cond cond;
+	VReg a;
+	Opnd b;
+}
+
+# what a step does with an instruction of the loop: 0 kept, 1 left out; and what it's replaced by
+struct.Changes
+{
+	bln dropped[];
+	ref Instr other[];
+}
+
+phi.IrStrides:Library
+{
+	const int MOST_RUNNING: 4;
+	const i64 MOST_STEP: 536870912;         # 2^29: how far a pointer's index can go fits in 64 bits with room
+	const i64 MOST_APART: 65536;
+	const i64 MOST_RATE: 1048576;
+
+	ref IrFunction fn;
+	ref Block loop;
+	VReg counter;
+	i64 stride;                             # what the counter goes up by
+	int step_at;
+
+	# by value
+	int defs[];                             # how often the loop writes it
+	int first_def[];                        # and where first
+	Rate rates[];
+	int made_at[];                          # where it's made from the counter in a straight line, or -1
+	VReg root[];                            # the value it's that number more than
+	i64 plus[];
+	int read_first[];                       # its reads, a list: each one's place in read_*, or -1
+	int read_last[];
+	bln read_outside[];
+
+	# the reads
+	bln read_in_loop[];
+	int read_at[];                          # the instruction, or the most an int holds: the block's end
+	int read_next[];
+
+	bln makes_line[];                       # by instruction of the loop: it makes one of the straight line's values
+	int order[];                            # the values the loop writes, in the order it first does
+
+	new StridePointer pointers[];
+	StrideCheck checks[];
+	Opnd steps[];
+	VReg starts[];
+
+	[Run: ref IrFunction of;]
+		if not (IrOptions.On: 'strides') return;
+		fn is of;
+		new BlockList all;
+		while each b in fn.blocks
+			all.list++ b;
+		;;
+		while each b in all.list
+			ref Block one: b;
+			ref Terminator last: b.finish;
+			if last is BranchT test
+				if test.is_float or test.has_test_mask continue;
+				if test.then is not one and test.otherwise is not one continue;
+				loop is one;
+				call Try: test;
+			;;
+		;;
+	[end]
+
+	[Abs: i64 n: 0; : i64]
+		if n < 0 return -n;
+	[end: n]
+
+	# |a * b| as a number with a fraction, which can't wrap
+	[Size: i64 a: 0; i64 b: 0; : f64]
+		f64 product: (a as f64) * (b as f64);
+		if product < 0.0 return 0.0 - product;
+	[end: product]
+
+	[Takes: ref Instr i; : bln]
+		when i
+			is LineMark n
+				return true;
+			;;
+			is ConstI n
+				return true;
+			;;
+			is CopyI n
+				return true;
+			;;
+			is BinI n
+				return true;
+			;;
+			is UnI n
+				return true;
+			;;
+			is ExtendI n
+				return true;
+			;;
+			is NarrowI n
+				return true;
+			;;
+			is SetCcI n
+				return true;
+			;;
+			is LoadI n
+				return true;
+			;;
+			is LoadIdxI n
+				return true;
+			;;
+			is StoreI n
+				return true;
+			;;
+			is StoreIdxI n
+				return true;
+			;;
+			is LeaI n
+				return true;
+			;;
+			is AddrI n
+				return true;
+			;;
+			is CheckI n
+				return true;
+			;;
+			is FConstI n
+				return true;
+			;;
+			is FBinI n
+				return true;
+			;;
+			is FNegI n
+				return true;
+			;;
+			is ToFloatI n
+				return true;
+			;;
+			is VecI n
+				return true;
+			;;
+			is VecMakeI n
+				return true;
+			;;
+			is VecGetI n
+				return true;
+			;;
+			is VecSetI n
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# the counter: written once, i is i + s, the last thing before the test (but for a number the test reads, which may be
+	# made after it)
+	[Counter: : bln]
+		step_at is loop.instrs.len - 1;
+		while step_at >= 0
+			ref Instr one: loop.instrs:step_at;
+			bln passed: false;
+			when one
+				is LineMark n
+					passed is true;
+				;;
+				is ConstI n
+					passed is true;
+				;;
+				else
+				;;
+			;;
+			if not passed break;
+			step_at--;
+		;;
+		if step_at < 0 return false;
+		ref Instr one: loop.instrs:step_at;
+		if one is BinI step_
+			if step_.op is not BinOp.ADD or (Ir.IsImm: step_.a) or not (Ir.IsImm: step_.b) return false;
+			counter is (Ir.Reg: step_.a);
+			stride is (Ir.Imm: step_.b);
+			if step_.dst is not counter or stride is 0 return false;
+			int c: counter as int;
+			return not fn.values:c.is_float and not fn.values:c.is_vec and not fn.values:c.pinned and defs:c is 1;
+		;;
+	[end: false]
+
+	[Invariant: Opnd o; : bln]
+		if (Ir.IsImm: o) return true;
+		int v: (Ir.Reg: o) as int;
+	[end: defs:v is 0 and not fn.values:v.pinned]
+
+	# an operand's rate (known false when it has none)
+	[RateOf: Opnd o; Rate found;]
+		found.known is false;
+		int v: (Ir.Reg: o) as int;
+		if v > 0
+			if rates:v.known
+				found is rates:v;
+				return;
+			;;
+		;;
+		if (Invariant: o) call found.Set: VReg.NONE 0 as i64;
+	[end]
+
+	[Sum: Rate a; Rate b; i64 sign: 1; Rate found;]
+		found.known is false;
+		if a.times is 0
+			call found.Set: b.by (b.times * sign);
+			return;
+		;;
+		if b.times is 0
+			found is a;
+			return;
+		;;
+		if a.by is not b.by return;
+		i64 t: a.times + sign * b.times;
+		VReg by: a.by;
+		if t is 0
+			by is VReg.NONE;
+		;;
+		call found.Set: by t;
+	[end]
+
+	[Times: Rate a; Rate b; Opnd x; Opnd y; Rate found;]
+		found.known is false;
+		if a.times is not 0 and b.times is not 0 return;
+		# (the counter's side times a number, or times a value the loop doesn't change)
+		Rate side;
+		side is a;
+		Opnd other: y;
+		if a.times is 0
+			side is b;
+			other is x;
+		;;
+		if (Ir.IsImm: other)
+			i64 n: (Ir.Imm: other);
+			if n > -MOST_RATE and n < MOST_RATE call found.Set: side.by (side.times * n);
+			return;
+		;;
+		if side.by is VReg.NONE call found.Set: (Ir.Reg: other) side.times;
+	[end]
+
+	# each value made once before the step, from the counter in a straight line: its rate
+	[Rates]
+		int c: counter as int;
+		call rates:c.Set: VReg.NONE 1 as i64;
+		bln wide: fn.values:c.wide;
+		while int k: 0; k < step_at; k++;
+			ref Instr i: loop.instrs:k;
+			VReg d: (IrWalk.Def: i);
+			int n: d as int;
+			if n is 0 or d is counter continue;
+			if defs:n is not 1 or fn.values:n.is_float or fn.values:n.is_vec or fn.values:n.pinned or fn.values:n.wide is not wide continue;
+			Rate r;
+			Rate a;
+			Rate b;
+			r.known is false;
+			when i
+				is BinI bin
+					call RateOf: bin.a a;
+					call RateOf: bin.b b;
+					if a.known
+						if bin.op is BinOp.SHL
+							if (Ir.IsImm: bin.b)
+								i64 by: (Ir.Imm: bin.b);
+								if by >= 0 and by < 20 call r.Set: a.by (a.times << (by as int));
+							;;
+						;;
+						elif b.known
+							if bin.op is BinOp.ADD call Sum: a b 1 as i64 r;
+							if bin.op is BinOp.SUB call Sum: a b (-1) as i64 r;
+							if bin.op is BinOp.MUL call Times: a b bin.a bin.b r;
+						;;
+					;;
+				;;
+				is LeaI lea
+					call RateOf: (Ir.Of: lea.a) a;
+					if a.known call r.Set: a.by (a.times * lea.factor);
+				;;
+				is CopyI copy
+					call RateOf: copy.src a;
+					if a.known
+						r is a;
+					;;
+				;;
+				else
+				;;
+			;;
+			if r.known and r.times is not 0 and (Abs: r.times) < MOST_RATE
+				rates:n is r;
+				made_at:n is k;
+				makes_line:k is true;
+			;;
+		;;
+	[end]
+
+	# a value that's another of these plus a number: which one (the first of its line), and how much more; itself and 0
+	# when it isn't
+	[Bases]
+		while int k: 0; k < step_at; k++;
+			if not makes_line:k continue;
+			ref Instr i: loop.instrs:k;
+			VReg d: (IrWalk.Def: i);
+			int n: d as int;
+			root:n is d;
+			plus:n is 0;
+			VReg from: VReg.NONE;
+			i64 more: 0;
+			when i
+				is BinI bin
+					if bin.op is BinOp.ADD and not (Ir.IsImm: bin.a) and (Ir.IsImm: bin.b)
+						from is (Ir.Reg: bin.a);
+						more is (Ir.Imm: bin.b);
+					;;
+					elif bin.op is BinOp.ADD and (Ir.IsImm: bin.a) and not (Ir.IsImm: bin.b)
+						from is (Ir.Reg: bin.b);
+						more is (Ir.Imm: bin.a);
+					;;
+					elif bin.op is BinOp.SUB and not (Ir.IsImm: bin.a) and (Ir.IsImm: bin.b)
+						from is (Ir.Reg: bin.a);
+						more is -(Ir.Imm: bin.b);
+					;;
+				;;
+				is CopyI copy
+					from is (Ir.Reg: copy.src);
+				;;
+				else
+				;;
+			;;
+			# (the other made before it in the block: this time round's)
+			int o: from as int;
+			if o is 0 or (Abs: more) > MOST_APART continue;
+			if made_at:o >= 0 and made_at:o < k
+				root:n is root:o;
+				plus:n is plus:o + more;
+			;;
+		;;
+	[end]
+
+	[Read: bln inside: false; int at_: 0;]
+		while each place in IrWalk.reads.list
+			int v: place:0;
+			int one: read_at.len;
+			read_in_loop++ inside;
+			read_at++ at_;
+			read_next++ -1;
+			if read_first:v < 0
+				read_first:v is one;
+			;;
+			else
+				read_next:(read_last:v) is one;
+			;;
+			read_last:v is one;
+			if not inside
+				read_outside:v is true;
+			;;
+		;;
+	[end]
+
+	# where each value is read, in the order the blocks have
+	[Readers]
+		while each b in fn.blocks
+			bln inside: b is loop;
+			while int k: 0; k < b.instrs.len; k++;
+				ref Instr one: b.instrs:k;
+				call IrWalk.Reads: one;
+				call Read: inside k;
+			;;
+			call IrWalk.EndReads: b.finish;
+			call Read: inside 2147483647;
+		;;
+	[end]
+
+	# the values kept running are those read by something else than the straight line itself, only in the loop, before the
+	# step
+	[Kept: int v: 0; : bln]
+		if made_at:v < 0 or read_first:v < 0 return false;
+		bln other: false;
+		int r: read_first:v;
+		while r >= 0
+			int at_: read_at:r;
+			if not read_in_loop:r or at_ <= made_at:v or at_ >= step_at return false;
+			if not makes_line:at_
+				other is true;
+			;;
+			r is read_next:r;
+		;;
+	[end: other]
+
+	[MadeToo: Opnd o; : bln]
+		int v: (Ir.Reg: o) as int;
+		if v is 0 or v is counter as int return false;
+	[end: made_at:v >= 0]
+
+	# (worth it only for a value that took more than one step to make, or a multiply)
+	[Worth: int v: 0; : bln]
+		ref Instr i: loop.instrs:(made_at:v);
+		when i
+			is BinI bin
+				return bin.op is BinOp.MUL or (MadeToo: bin.a) or (MadeToo: bin.b);
+			;;
+			is LeaI lea
+				return (MadeToo: (Ir.Of: lea.a));
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[Clear]
+		defs.len is 0;
+		first_def.len is 0;
+		rates.len is 0;
+		made_at.len is 0;
+		root.len is 0;
+		plus.len is 0;
+		read_first.len is 0;
+		read_last.len is 0;
+		read_outside.len is 0;
+		read_in_loop.len is 0;
+		read_at.len is 0;
+		read_next.len is 0;
+		makes_line.len is 0;
+		order.len is 0;
+		pointers.len is 0;
+		checks.len is 0;
+		steps.len is 0;
+		starts.len is 0;
+		Rate none;
+		none.known is false;
+		while int v: 0; v < fn.values.len; v++;
+			defs++ 0;
+			first_def++ -1;
+			rates++ none;
+			made_at++ -1;
+			root++ VReg.NONE;
+			plus++ 0 as i64;
+			read_first++ -1;
+			read_last++ -1;
+			read_outside++ false;
+		;;
+	[end]
+
+	[Try: BranchT test;]
+		while each i in loop.instrs
+			ref Instr one: i;
+			if not (Takes: one) return;
+		;;
+		call Clear;
+		while int k: 0; k < loop.instrs.len; k++;
+			makes_line++ false;
+			ref Instr one: loop.instrs:k;
+			int d: (IrWalk.Def: one) as int;
+			if d is 0 continue;
+			if defs:d is 0
+				first_def:d is k;
+				order++ d;
+			;;
+			defs:d ++ 1;
+		;;
+		if not (Counter) return;
+		call Rates;
+		call Bases;
+		call Readers;
+
+		# (not one that's another running one plus a number: pos + 1 is one add from pos either way, and kept running it
+		# holds a register all the way round)
+		bln worth[];
+		while int v: 0; v < defs.len; v++;
+			bln so: false;
+			if (Kept: v)
+				# (what's added each time round a number an instruction holds: below 2^31 either way)
+				so is (Worth: v) and (Size: rates:v.times stride) < 2147483647.0;
+			;;
+			worth++ so;
+		;;
+		int running[];
+		while int k: 0; k < step_at and running.len < MOST_RUNNING; k++;
+			if not makes_line:k continue;
+			ref Instr one: loop.instrs:k;
+			int v: (IrWalk.Def: one) as int;
+			if not worth:v continue;
+			if root:v as int is v or not worth:(root:v as int)
+				running++ v;
+			;;
+		;;
+		call Pointers: test;
+		if running.len is 0 and pointers.len is 0 return;
+		while each b in fn.blocks
+			ref Terminator last: b.finish;
+			if last is TryT t
+				if t.body is loop or t.caught is loop return;
+			;;
+		;;
+
+		# a copy of the loop as it is, for the pointers' way (its instructions where the loop's are)
+		ref Block fast;
+		if pointers.len > 0
+			call fn.NewBlock: fast;
+			while each i in loop.instrs
+				ref Instr one: i;
+				ref Instr copy;
+				call IrWalk.Copy: one copy;
+				fast.instrs++ copy;
+			;;
+			ref BranchT round: new BranchT;
+			round.cond is test.cond;
+			round.a is test.a;
+			round.b is test.b;
+			round.then is test.then;
+			round.otherwise is test.otherwise;
+			if round.then is loop
+				round.then is fast;
+			;;
+			if round.otherwise is loop
+				round.otherwise is fast;
+			;;
+			fast.finish is round;
+		;;
+
+		# a block of its own before the loop, that every way in from outside goes through
+		ref Block before;
+		call fn.NewBlock: before;
+		while each one in fn.blocks
+			ref Block b: one;
+			if b is loop or b is before continue;
+			if fast exists
+				if b is fast continue;
+			;;
+			ref Terminator last: b.finish;
+			when last
+				is JumpT j
+					if j.target is loop
+						j.target is before;
+					;;
+				;;
+				is BranchT br
+					if br.then is loop
+						br.then is before;
+					;;
+					if br.otherwise is loop
+						br.otherwise is before;
+					;;
+				;;
+				is SwitchT sw
+					while int k: 0; k < sw.case_targets.len; k++;
+						if sw.case_targets:k is loop
+							sw.case_targets:k is before;
+						;;
+					;;
+					if sw.default is loop
+						sw.default is before;
+					;;
+				;;
+				else
+				;;
+			;;
+		;;
+
+		# each value worked out there as the loop would at its start (the straight line that makes it, copied), and what a
+		# running one goes up by each time round
+		bln line[];
+		while int k: 0; k < loop.instrs.len; k++;
+			line++ false;
+		;;
+		while each v in running
+			call Need: v line;
+		;;
+		while each p in pointers
+			call Need: p.value as int line;
+		;;
+		while int k: 0; k < line.len; k++;
+			if not line:k continue;
+			ref Instr one: loop.instrs:k;
+			ref Instr copy;
+			call IrWalk.Copy: one copy;
+			before.instrs++ copy;
+		;;
+		if fast exists call Own: fast before line;
+
+		new AfterSteps after;
+		while each v in running
+			i64 times: rates:v.times * stride;
+			Opnd by: Opnd.ZERO;
+			if rates:v.by is VReg.NONE
+				by is (Ir.Const: times);
+			;;
+			elif times is 1
+				by is (Ir.Of: rates:v.by);
+			;;
+			else
+				VReg each_: (fn.NewValue: fn.values:v.wide (Named: v 'step'));
+				ref Instr work: (Work: BinOp.MUL each_ (Ir.Of: rates:v.by) (Ir.Const: times));
+				before.instrs++ work;
+				by is (Ir.Of: each_);
+			;;
+			AfterStep adds;
+			adds.value is v as VReg;
+			adds.add is (Work: BinOp.ADD v as VReg (Ir.Of: v as VReg) by);
+			after.list++ adds;
+		;;
+
+		new BlockList ahead;
+		ahead.list++ before;
+		ref Block enter;
+		new Changes changes;
+		if fast exists
+			# the checks, made once as the loop starts: past them, the pointers' way
+			call Guard: before fast test ahead enter;
+			# there each element is read or written at its pointer, which goes up after the step; a value only the pointer
+			# needed is made no more
+			call Same: changes;
+			while each v in running
+				changes.dropped:(made_at:v) is true;
+			;;
+			# (a running value the pointers' way still reads keeps its step: Rewrite leaves out the others')
+			new AfterSteps fast_after;
+			while each a in after.list
+				ref Instr copy;
+				call IrWalk.Copy: a.add copy;
+				AfterStep adds;
+				adds.value is a.value;
+				adds.add is copy;
+				fast_after.list++ adds;
+			;;
+			while int n: 0; n < pointers.len; n++;
+				while each m in pointers:n.mems
+					ref Instr mem: fast.instrs:(m.at_);
+					when mem
+						is LoadIdxI l
+							l.base is starts:n;
+							l.index is (Ir.Const: m.plus);
+						;;
+						is StoreIdxI st
+							st.base is starts:n;
+							st.index is (Ir.Const: m.plus);
+						;;
+						else
+							throw 'IrStrides: a pointer\'s element is a load or a store';
+						;;
+					;;
+				;;
+				while each e in pointers:n.exts
+					changes.dropped:e is true;
+				;;
+				AfterStep adds;
+				adds.value is VReg.NONE;
+				adds.add is (Work: BinOp.ADD starts:n (Ir.Of: starts:n) steps:n);
+				fast_after.list++ adds;
+			;;
+			call Rewrite: fast changes fast_after;
+		;;
+		else
+			ref JumpT goes: new JumpT;
+			goes.target is loop;
+			before.finish is goes;
+		;;
+		# the loop as it was, the running values made no more but added to after the step
+		call Same: changes;
+		while each v in running
+			changes.dropped:(made_at:v) is true;
+		;;
+		call Rewrite: loop changes after;
+		call LayOut: ahead enter fast;
+		call Note: running.len;
+	[end]
+
+	[Named: int v: 0; ptr<u8> what: ''; : Word]
+		if fn.values:v.name is Word.NONE return (Words.Of: what);
+	[end: (Words.Of: ((Words.Text: fn.values:v.name) what))]
+
+	[Work: BinOp op; VReg dst; Opnd a; Opnd b; : ref Instr]
+		ref BinI one: new BinI;
+		one.op is op;
+		one.dst is dst;
+		one.a is a;
+		one.b is b;
+		ref Instr made_: one;
+	[end: made_]
+
+	[Same: Changes changes;]
+		changes.dropped.len is 0;
+		while int k: 0; k < loop.instrs.len; k++;
+			changes.dropped++ false;
+		;;
+	[end]
+
+	[Need: int v: 0; bln line[];]
+		int at_: made_at:v;
+		if at_ < 0 return;
+		if line:at_ return;
+		line:at_ is true;
+		int uses[];
+		ref Instr one: loop.instrs:at_;
+		call IrWalk.Reads: one;
+		while each place in IrWalk.reads.list
+			uses++ place:0;
+		;;
+		while each u in uses
+			call Need: u line;
+		;;
+	[end]
+
+	# the pointers' way has values of its own for what a time round makes and only that time round reads (a byte shifted
+	# out to be stored): the allocator gives a value one stretch of the layout, and one made in both ways of the loop would
+	# have a stretch from the first to the second, through everything between. Not a value worked out before the loop too,
+	# one the next time round or anything outside reads, or one made anywhere else.
+	[Own: ref Block fast; ref Block before; bln line[];]
+		bln elsewhere[];
+		VReg own[];
+		while int v: 0; v < defs.len; v++;
+			elsewhere++ false;
+			own++ VReg.NONE;
+		;;
+		while each b in fn.blocks
+			if b is loop or b is fast continue;
+			while each i in b.instrs
+				ref Instr one: i;
+				int d: (IrWalk.Def: one) as int;
+				if d > 0 and d < elsewhere.len
+					elsewhere:d is true;
+				;;
+			;;
+		;;
+		while int k: 0; k < line.len; k++;
+			if not line:k continue;
+			ref Instr one: loop.instrs:k;
+			elsewhere:((IrWalk.Def: one) as int) is true;
+		;;
+		while each d in order
+			if d is counter as int or fn.values:d.pinned or read_outside:d or elsewhere:d continue;
+			bln again: false;
+			int r: read_first:d;
+			while r >= 0
+				if read_in_loop:r and read_at:r <= first_def:d
+					again is true;
+				;;
+				r is read_next:r;
+			;;
+			if again continue;
+			own:d is (fn.Made: fn.values:d.wide fn.values:d.is_float fn.values:d.is_vec fn.values:d.name);
+		;;
+		while each i in fast.instrs
+			ref Instr one: i;
+			call IrWalk.Reads: one;
+			call Renamed: own;
+			ptr<int> makes: (IrWalk.Makes: one);
+			if makes is not 0
+				if own:(makes:0) is not VReg.NONE
+					makes:0 is own:(makes:0) as int;
+				;;
+			;;
+		;;
+		call IrWalk.EndReads: fast.finish;
+		call Renamed: own;
+	[end]
+
+	[Renamed: VReg own[];]
+		while each place in IrWalk.reads.list
+			VReg now: own:(place:0);
+			if now is not VReg.NONE
+				place:0 is now as int;
+			;;
+		;;
+	[end]
+
+	# what made a value goes too, where nothing else reads it (in this block, or outside the loop): its instruction, a
+	# running value's add after the step, and an array's address made in the loop that only elements now at a pointer read
+	[Rewrite: ref Block b; Changes changes; AfterSteps after;]
+		bln read[];
+		bln gone[];                     # of what's added after the step
+		while each a in after.list
+			gone++ false;
+		;;
+		bln more: true;
+		while more
+			more is false;
+			read.len is 0;
+			while int v: 0; v < fn.values.len; v++;
+				bln outside: false;
+				if v < read_outside.len
+					outside is read_outside:v;
+				;;
+				read++ outside;
+			;;
+			while int k: 0; k < b.instrs.len; k++;
+				if changes.dropped:k continue;
+				ref Instr one: b.instrs:k;
+				call IrWalk.Reads: one;
+				while each place in IrWalk.reads.list
+					read:(place:0) is true;
+				;;
+			;;
+			call IrWalk.EndReads: b.finish;
+			while each place in IrWalk.reads.list
+				read:(place:0) is true;
+			;;
+			# (a running value's add reads the value itself, which is no reason to keep it; what it adds, it reads)
+			while int n: 0; n < after.list.len; n++;
+				if gone:n continue;
+				call IrWalk.Reads: after.list:n.add;
+				while each place in IrWalk.reads.list
+					if after.list:n.value is VReg.NONE or place:0 is not after.list:n.value as int
+						read:(place:0) is true;
+					;;
+				;;
+			;;
+			while int k: 0; k < b.instrs.len; k++;
+				if changes.dropped:k continue;
+				ref Instr one: b.instrs:k;
+				int d: (IrWalk.Def: one) as int;
+				if d is 0 or d is counter as int or read:d continue;
+				bln goes: makes_line:k;
+				if not goes
+					if one is AddrI a
+						goes is not fn.values:d.pinned;
+						if goes and d < defs.len
+							goes is defs:d <= 1;
+						;;
+					;;
+				;;
+				if goes
+					changes.dropped:k is true;
+					more is true;
+				;;
+			;;
+			while int n: 0; n < after.list.len; n++;
+				if gone:n or after.list:n.value is VReg.NONE continue;
+				if not read:(after.list:n.value as int)
+					gone:n is true;
+					more is true;
+				;;
+			;;
+		;;
+		new Block now;
+		while int k: 0; k < b.instrs.len; k++;
+			if not changes.dropped:k
+				now.instrs++ b.instrs:k;
+			;;
+			if k is not step_at continue;
+			while int n: 0; n < after.list.len; n++;
+				if not gone:n
+					now.instrs++ after.list:n.add;
+				;;
+			;;
+		;;
+		b.instrs.len is 0;
+		while each i in now.instrs
+			b.instrs++ i;
+		;;
+	[end]
+
+	# laid out: before and its checks, the loop as it was, then the pointers' way (the allocator gives a value one stretch
+	# of the layout: this way the loop as it was, whose running values the pointers' way doesn't read, has them only
+	# before it)
+	[LayOut: BlockList ahead; ref Block enter; ref Block fast;]
+		new BlockList all;
+		while each one in fn.blocks
+			ref Block b: one;
+			bln moved: false;
+			while each a in ahead.list
+				if a is b
+					moved is true;
+				;;
+			;;
+			if fast exists
+				if b is fast or b is enter
+					moved is true;
+				;;
+			;;
+			if moved continue;
+			if b is loop
+				while each a in ahead.list
+					all.list++ a;
+				;;
+			;;
+			all.list++ b;
+			if b is loop and fast exists
+				all.list++ enter;
+				all.list++ fast;
+			;;
+		;;
+		fn.blocks.len is 0;
+		while each b in all.list
+			fn.blocks++ b;
+		;;
+	[end]
+
+	# (at the loop's own line: its test is marked with the while, the last mark in the block)
+	[Note: int running: 0;]
+		int line: -1;
+		while each i in loop.instrs
+			if i is LineMark mark
+				if mark.node >= 0
+					line is mark.node;
+				;;
+			;;
+		;;
+		if line < 0 return;
+		str said: ('keeps ' running ' values running, not worked out each time round');
+		if running is 1
+			said is 'keeps 1 value running, not worked out each time round';
+		;;
+		if pointers.len > 0
+			said++ (', and steps ' pointers.len ' pointers where the index can\'t wrap');
+			if pointers.len is 1
+				said is (Strings.Replace: said ' 1 pointers ' ' 1 pointer ');
+			;;
+		;;
+		LoopNote note;
+		note.at_ is line;
+		note.note is (Words.Of: said);
+		fn.notes++ note;
+	[end]
+
+	# ---------------------------------------------------------------- pointers
+
+	# the counter's limit as a 64-bit number: as an int, or as a u32
+	[Limit: Cond c; i64 n: 0; : i64]
+		if c is Cond.LT_S return (n << 32) >> 32;
+	[end: n & 0xFFFFFFFF]
+
+	# the greatest the counter can be: an int's, or a u32's
+	[Most: Cond c; : i64]
+		if c is Cond.LT_S return 2147483647;
+	[end: 4294967295]
+
+	# an array's address made in the loop, once, is the same every time round: its name
+	[LabelOf: VReg b; : Word]
+		int v: b as int;
+		if defs:v is not 1 or fn.values:v.pinned return Word.NONE;
+		ref Instr one: loop.instrs:(first_def:v);
+		if one is AddrI a return a.label;
+	[end: Word.NONE]
+
+	# The values whose elements can be reached through a pointer, when the loop's test says how far its counter goes
+	# (i < n, n not changed, i going up).
+	[Pointers: BranchT test;]
+		if not (IrOptions.On: 'pointers') return;
+		if fn.values:(counter as int).wide or stride <= 0 or test.a is not counter or test.then is not loop return;
+		if test.cond is not Cond.LT_S and test.cond is not Cond.LT_U return;
+		VReg limit: (Ir.Reg: test.b);
+		if limit is VReg.NONE
+			if (Limit: test.cond (Ir.Imm: test.b)) + stride > (Most: test.cond) return;
+		;;
+		elif fn.values:(limit as int).wide or not (Invariant: test.b)
+			return;
+		;;
+		while int k: 0; k < step_at; k++;
+			if not makes_line:k continue;
+			ref Instr one: loop.instrs:k;
+			int v: (IrWalk.Def: one) as int;
+			if not fn.values:v.wide and (Kept: v) call Pointer: v;
+		;;
+	[end]
+
+	[Pointer: int v: 0;]
+		i64 times: rates:v.times * stride;
+		if (Size: rates:v.times stride) > MOST_STEP as f64 return;
+		int ext_at: -1;
+		VReg wide: VReg.NONE;
+		bln signed: false;
+		int r: read_first:v;
+		while r >= 0 and ext_at < 0
+			ref Instr one: loop.instrs:(read_at:r);
+			if one is ExtendI e
+				if e.src as int is v
+					ext_at is read_at:r;
+					wide is e.dst;
+					signed is e.signed;
+				;;
+			;;
+			r is read_next:r;
+		;;
+		if ext_at < 0 return;
+		int w: wide as int;
+		if defs:w is not 1 or read_first:w < 0 return;
+		VReg base: VReg.NONE;
+		int scale: 0;
+		int mems[];
+		r is read_first:w;
+		while r >= 0
+			int k: read_at:r;
+			if not read_in_loop:r or k >= step_at return;
+			ref Instr one: loop.instrs:k;
+			VReg its: VReg.NONE;
+			Opnd index: Opnd.ZERO;
+			int by: 0;
+			when one
+				is LoadIdxI l
+					if l.has_index_signed return;
+					its is l.base;
+					index is l.index;
+					by is l.scale;
+				;;
+				is StoreIdxI st
+					if st.has_index_signed or (Ir.Reg: st.src) is wide return;
+					its is st.base;
+					index is st.index;
+					by is st.scale;
+				;;
+				else
+					return;
+				;;
+			;;
+			if (Ir.Reg: index) is not wide return;
+			if not (Invariant: (Ir.Of: its)) and (LabelOf: its) is Word.NONE return;
+			if base is not VReg.NONE and (its is not base or by is not scale) return;
+			base is its;
+			scale is by;
+			mems++ k;
+			r is read_next:r;
+		;;
+		if base is VReg.NONE return;
+		if not fn.values:(base as int).wide return;
+		if rates:v.by is VReg.NONE and (Size: times scale as i64) >= 2147483647.0 return;
+		# one more on a pointer there already: made from the same value, at the same base
+		Word label: (LabelOf: base);
+		while each p in pointers
+			if root:(p.value as int) is not root:v or p.scale is not scale or p.signed is not signed continue;
+			if p.base is not base and (label is Word.NONE or p.base_label is not label) continue;
+			i64 apart: plus:v - plus:(p.value as int);
+			if (Abs: apart) > MOST_APART return;
+			while each m in mems
+				PointedAt one;
+				one.at_ is m;
+				one.plus is apart;
+				p.mems++ one;
+			;;
+			p.exts++ ext_at;
+			if apart < p.least
+				p.least is apart;
+			;;
+			if apart > p.most
+				p.most is apart;
+			;;
+			return;
+		;;
+		if pointers.len is MOST_RUNNING return;
+		new StridePointer found;
+		found.value is v as VReg;
+		found.signed is signed;
+		found.base is base;
+		found.base_label is label;
+		found.scale is scale;
+		while each m in mems
+			PointedAt one;
+			one.at_ is m;
+			one.plus is 0;
+			found.mems++ one;
+		;;
+		found.exts++ ext_at;
+		pointers++ found;
+	[end]
+
+	[Wide: ref Block to_; VReg v; bln with_sign: false; : VReg]
+		VReg w: (fn.NewValue: true);
+		ref ExtendI one: new ExtendI;
+		one.dst is w;
+		one.src is v;
+		one.signed is with_sign;
+		to_.instrs++ one;
+	[end: w]
+
+	[Op: ref Block to_; BinOp op; Opnd a; Opnd b; : VReg]
+		VReg w: (fn.NewValue: true);
+		ref Instr work: (Work: op w a b);
+		to_.instrs++ work;
+	[end: w]
+
+	[Number: ref Block to_; i64 n: 0; : VReg]
+		VReg w: (fn.NewValue: true);
+		ref ConstI one: new ConstI;
+		one.dst is w;
+		one.value is n;
+		to_.instrs++ one;
+	[end: w]
+
+	# (a compare takes a number of 32 bits, made 64 with its sign: a bigger one in a register)
+	[Bound: ref Block to_; i64 n: 0; : Opnd]
+		if n >= -2147483648 and n <= 2147483647 return (Ir.Const: n);
+	[end: (Ir.Of: (Number: to_ n))]
+
+	[Check: Cond cond; VReg a; Opnd b;]
+		StrideCheck one;
+		one.cond is cond;
+		one.a is a;
+		one.b is b;
+		checks++ one;
+	[end]
+
+	# The checks, after before's straight lines (each value as it is when the loop starts): the counter can't wrap going up
+	# to its limit (the limit plus the step is still a number of its kind), each pointer's step is below 2^29 either way,
+	# and its index, made 64 bits, is still one of its kind (an int, or a u32) as far as the counter can go: then the index
+	# made 64 bits is the one it started at plus the step times how many times round, which a pointer stepped each time is.
+	# Any one failing: the loop as it was.
+	[Guard: ref Block before; ref Block fast; BranchT test; BlockList ahead; ref Block enter;]
+		bln signed: test.cond is Cond.LT_S;
+		call fn.NewBlock: enter;
+		ref JumpT goes: new JumpT;
+		goes.target is fast;
+		enter.finish is goes;
+		# how many times round it can go at most: the limit less where the counter starts
+		VReg first: (Wide: before counter signed);
+		VReg limit: VReg.NONE;
+		if (Ir.IsImm: test.b)
+			limit is (Number: before (Limit: test.cond (Ir.Imm: test.b)));
+		;;
+		else
+			limit is (Wide: before (Ir.Reg: test.b) signed);
+			call Check: Cond.LE_S limit (Bound: before ((Most: test.cond) - stride));
+		;;
+		VReg rounds: (Op: before BinOp.SUB (Ir.Of: limit) (Ir.Of: first));
+		while each p in pointers
+			int v: p.value as int;
+			i64 times: rates:v.times * stride;
+			Opnd step_: (Ir.Const: times);
+			if rates:v.by is not VReg.NONE
+				VReg by: (Wide: before rates:v.by true);
+				VReg each_: (Op: before BinOp.MUL (Ir.Of: by) step_);
+				call Check: Cond.GE_S each_ (Ir.Const: -MOST_STEP);
+				call Check: Cond.LE_S each_ (Ir.Const: MOST_STEP);
+				step_ is (Ir.Of: each_);
+			;;
+			VReg start: (Wide: before p.value p.signed);
+			VReg far: (Op: before BinOp.MUL step_ (Ir.Of: rounds));
+			VReg finish: (Op: before BinOp.ADD (Ir.Of: start) (Ir.Of: far));
+			# (with the furthest of the values on this pointer below and above: each of them is this one plus a number, and
+			# wraps as an index of its own would, so each has to stay one of its kind too, at the start and as far as the
+			# counter can go)
+			i64 least: 0 - p.least;
+			i64 most: 4294967295 - p.most;
+			if p.signed
+				least is -2147483648 - p.least;
+				most is 2147483647 - p.most;
+			;;
+			call Check: Cond.GE_S finish (Bound: before least);
+			call Check: Cond.LE_S finish (Bound: before most);
+			if p.least < 0 call Check: Cond.GE_S start (Bound: before least);
+			if p.most > 0 call Check: Cond.LE_S start (Bound: before most);
+			# the pointer, and how far it goes each time round: made in a block of their own just before the pointers' way (so
+			# the allocator has them only from there)
+			VReg pointer: (fn.NewAddress: (Named: v 'at'));
+			VReg offset: (fn.NewValue: true);
+			VReg from: p.base;
+			if p.base_label is not Word.NONE
+				# (the loop's own instruction makes it each time round: here, once, for the pointer)
+				from is (fn.NewAddress);
+				ref AddrI takes_: new AddrI;
+				takes_.dst is from;
+				takes_.label is p.base_label;
+				enter.instrs++ takes_;
+			;;
+			ref Instr work: (Work: BinOp.MUL offset (Ir.Of: start) (Ir.Const: p.scale as i64));
+			enter.instrs++ work;
+			ref Instr more: (Work: BinOp.ADD pointer (Ir.Of: from) (Ir.Of: offset));
+			enter.instrs++ more;
+			starts++ pointer;
+			if (Ir.IsImm: step_)
+				steps++ (Ir.Const: (Ir.Imm: step_) * p.scale);
+			;;
+			else
+				steps++ (Ir.Of: (Op: enter BinOp.MUL step_ (Ir.Const: p.scale as i64)));
+			;;
+		;;
+		# each check a block's test: passing, the next; failing, the loop as it was
+		ref Block from: before;
+		while int k: 0; k < checks.len; k++;
+			ref Block following: enter;
+			if k < checks.len - 1 call fn.NewBlock: following;
+			ref BranchT asks: new BranchT;
+			asks.cond is checks:k.cond;
+			asks.a is checks:k.a;
+			asks.b is checks:k.b;
+			asks.then is following;
+			asks.otherwise is loop;
+			from.finish is asks;
+			if k < checks.len - 1
+				ahead.list++ following;
+			;;
+			from is following;
+		;;
+	[end]
+}

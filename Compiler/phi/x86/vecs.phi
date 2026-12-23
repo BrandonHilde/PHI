@@ -1,0 +1,1124 @@
+# vec<T>'s code, from the intermediate form: SSE2, which every x86-64 CPU has, and with --x86-64-v2 the one-instruction
+# forms of what's done here in several (Compiler/Phi.Compiler/CodeGen/X86Generator.IrVec.cs). An operation SSE2 has no
+# instructions for at all (a 64-bit lane's multiply, min, max and comparisons; some conversions) is worked out a lane at a
+# time through the method's scratch bytes. xmm12 to xmm15 are this code's own.
+use words;
+use ir.ir;
+use semantics.types;
+use x86.build;
+use x86.data;
+use x86.emit;
+use x86.emit_more;
+use x86.write;
+
+phi.X86Vecs:Library
+{
+	const int BYTES: 16;
+	const int XMM0: 32;
+	const int XMM12: 44;
+	const int XMM13: 45;
+	const int XMM14: 46;
+	const int XMM15: 47;
+
+	[E: ptr<u8> text: '';]
+		call X86Emit.E: text;
+	[end]
+
+	# ---------------------------------------------------------------- where vecs are
+
+	[Slot: VReg v; : str]
+	[end: ('[rbp - ' (X86Emit.Slot: v) ']')]
+
+	[N: int register_: 0; : ptr<u8>]
+	[end: (X86Emit.Sub: register_)]
+
+	[S: int offset: 0; : str]
+	[end: (X86More.S: offset)]
+
+	# the register a vec is worked out in: the destination's own, or xmm15
+	[Target: VReg dst; : int]
+		int r: (X86Emit.Reg: dst);
+		if r < 0 return XMM15;
+	[end: r]
+
+	# a vec in a register: its own, or (from the frame) the scratch one given
+	[In: VReg v; int scratch: 47; : int]
+		int r: (X86Emit.Reg: v);
+		if r >= 0 return r;
+		call E: ('movdqu ' (N: scratch) ', ' (Slot: v));
+	[end: scratch]
+
+	# and its name
+	[Named: VReg v; int scratch: 47; : ptr<u8>]
+	[end: (N: (In: v scratch))]
+
+	[Load: int xmm: 0; VReg v;]
+		int r: (X86Emit.Reg: v);
+		if r is xmm return;
+		if r >= 0 call E: ('movdqa ' (N: xmm) ', ' (N: r));
+		if r < 0 call E: ('movdqu ' (N: xmm) ', ' (Slot: v));
+	[end]
+
+	[Store: VReg dst; int xmm: 0;]
+		int r: (X86Emit.Reg: dst);
+		if r is xmm return;
+		if r >= 0 call E: ('movdqa ' (N: r) ', ' (N: xmm));
+		if r < 0 call E: ('movdqu ' (Slot: dst) ', ' (N: xmm));
+	[end]
+
+	[Move: VReg dst; VReg src;]
+		if dst is src return;
+		int r: (X86Emit.Reg: dst);
+		if r >= 0
+			call Load: r src;
+			return;
+		;;
+		int x: (In: src XMM15);
+		call E: ('movdqu ' (Slot: dst) ', ' (N: x));
+	[end]
+
+	[LaneBytes: TypeKind k; : int]
+		when k
+			is TypeKind.I8 TypeKind.U8
+				return 1;
+			;;
+			is TypeKind.I16 TypeKind.U16
+				return 2;
+			;;
+			is TypeKind.I32 TypeKind.U32 TypeKind.F32
+				return 4;
+			;;
+			else
+			;;
+		;;
+	[end: 8]
+
+	[Signed: TypeKind k; : bln]
+	[end: k is TypeKind.I8 or k is TypeKind.I16 or k is TypeKind.I32 or k is TypeKind.I64]
+
+	[Float: TypeKind k; : bln]
+	[end: k is TypeKind.F32 or k is TypeKind.F64]
+
+	[Suffix: int bytes: 0; : ptr<u8>]
+		if bytes is 1 return 'b';
+		if bytes is 2 return 'w';
+		if bytes is 4 return 'd';
+	[end: 'q']
+
+	# 16 bytes made of one lane's bytes again and again, in the program's data (aligned, so an instruction can read it)
+	[Splat: i64 value: 0; int bytes: 0; : str]
+		str all: '';
+		while int k: 0; k < BYTES; k++;
+			int one: ((value >> ((k % bytes) * 8)) & 0xFF) as int;
+			if k > 0
+				all++ ', ';
+			;;
+			all++ one;
+		;;
+	[end: ('[rel ' (X86Data.Vec: all) ']')]
+
+	# the bit at the top of each lane: whole numbers xored with it compare as signed ones
+	[SignBits: int bytes: 0; : str]
+	[end: (Splat: ((1 as i64) << (8 * bytes - 1)) bytes)]
+
+	# a lane read from memory into a register as 64 bits, with its sign or zeros
+	[LaneInto: int register_: 0; ptr<u8> place: ''; TypeKind k;]
+		int bytes: (LaneBytes: k);
+		bln signed: (Signed: k);
+		ptr<u8> whole: (N: register_);
+		ptr<u8> half: (X86Emit.Sub: register_ 32);
+		if bytes < 4
+			ptr<u8> size: ' byte ';
+			if bytes is 2
+				size is ' word ';
+			;;
+			if signed call E: ('movsx ' whole ',' size place);
+			if not signed call E: ('movzx ' half ',' size place);
+		;;
+		elif bytes is 4
+			# (32-bit code's registers are the lane's 32 bits)
+			if signed and not X86Emit.x32
+				call E: ('movsxd ' whole ', dword ' place);
+			;;
+			else
+				call E: ('mov ' half ', dword ' place);
+			;;
+		;;
+		else
+			call E: ('mov ' whole ', qword ' place);
+		;;
+	[end]
+
+	[LaneFrom: ptr<u8> place: ''; int register_: 0; int bytes: 0;]
+		call E: ('mov ' (X86Emit.Size: 8 * bytes) ' ' place ', ' (X86Emit.Sub: register_ (8 * bytes)));
+	[end]
+
+	# how wide a lane's value is in a register
+	[Wide: int bytes: 0; : int]
+		if bytes is 8 return 64;
+	[end: 32]
+
+	# ---------------------------------------------------------------- made, and a lane of one
+
+	[Make: VecMakeI m;]
+		int to: (Target: m.dst);
+		ptr<u8> t: (N: to);
+		int bytes: (LaneBytes: m.lane);
+		if m.has_bytes
+			bln zeros: true;
+			str all: '';
+			while int k: 0; k < BYTES; k++;
+				if m.bytes:k is not 0
+					zeros is false;
+				;;
+				if k > 0
+					all++ ', ';
+				;;
+				all++ m.bytes:k as int;
+			;;
+			if zeros call E: ('pxor ' t ', ' t);
+			if not zeros call E: ('movdqa ' t ', [rel ' (X86Data.Vec: all) ']');
+		;;
+		elif m.lanes.len is 0
+			call E: ('pxor ' t ', ' t);
+		;;
+		elif m.lanes.len is 1
+			call MakeAll: m.lanes:0 m.lane t;
+		;;
+		else
+			# each lane where it goes in the scratch bytes, then all 16 at once
+			while int k: 0; k < m.lanes.len; k++;
+				Opnd lane: m.lanes:k;
+				str place: (S: bytes * k);
+				if m.lane is TypeKind.F64
+					if (X86Emit.InRegister: (Ir.Reg: lane))
+						call E: ('movsd qword ' place ', ' (X86Emit.F: (Ir.Reg: lane)));
+					;;
+					else
+						call E: ('mov rax, ' (X86Emit.F: (Ir.Reg: lane)));
+						call E: ('mov qword ' place ', rax');
+					;;
+				;;
+				elif m.lane is TypeKind.F32
+					call E: ('cvtsd2ss xmm14, ' (X86Emit.F: (Ir.Reg: lane)));
+					call E: ('movss dword ' place ', xmm14');
+				;;
+				else
+					call X86Emit.Load: X86Emit.RAX lane (Wide: bytes);
+					call LaneFrom: place X86Emit.RAX bytes;
+				;;
+			;;
+			call E: ('movdqu ' t ', ' (S: 0));
+		;;
+		call Store: m.dst to;
+	[end]
+
+	# one value in every lane
+	[MakeAll: Opnd one; TypeKind lane; ptr<u8> t: '';]
+		int bytes: (LaneBytes: lane);
+		if lane is TypeKind.F64
+			ptr<u8> op: 'movsd ';
+			if (X86Emit.InRegister: (Ir.Reg: one))
+				op is 'movaps ';
+			;;
+			call E: (op t ', ' (X86Emit.F: (Ir.Reg: one)));
+			call E: ('movlhps ' t ', ' t);
+			return;
+		;;
+		if lane is TypeKind.F32
+			call E: ('cvtsd2ss ' t ', ' (X86Emit.F: (Ir.Reg: one)));
+			call E: ('shufps ' t ', ' t ', 0');
+			return;
+		;;
+		call X86Emit.Load: X86Emit.RAX one (Wide: bytes);
+		if bytes is 8
+			call E: ('movq ' t ', rax');
+			call E: ('punpcklqdq ' t ', ' t);
+			return;
+		;;
+		call E: ('movd ' t ', eax');
+		if bytes is 1 call E: ('punpcklbw ' t ', ' t);
+		if bytes <= 2 call E: ('pshuflw ' t ', ' t ', 0');
+		call E: ('pshufd ' t ', ' t ', 0');
+	[end]
+
+	# where a lane of the vec in the scratch bytes is (its index in rcx, if it isn't a number)
+	[LanePlace: Opnd index; int bytes: 0; : str]
+		if (Ir.IsImm: index) return (S: (Ir.Imm: index) as int * bytes);
+		call E: ('mov rcx, ' (X86Emit.At_: (Ir.Reg: index) 64));
+		if bytes > 1 return ('[' (Words.Text: X86Emit.fn.scratch) ' + rcx*' bytes ']');
+	[end: ('[' (Words.Text: X86Emit.fn.scratch) ' + rcx]')]
+
+	# is a lane read or set with one instruction (pextrw and pinsrw are SSE2's; the others SSE4.1's)?
+	[OneStep: Opnd index; TypeKind lane; : bln]
+		if not (Ir.IsImm: index) or (Float: lane) return false;
+	[end: X86Build.v2 or (LaneBytes: lane) is 2]
+
+	[Get: VecGetI g;]
+		int bytes: (LaneBytes: g.lane);
+		if (OneStep: g.index g.lane)
+			int r: (X86Emit.Target: g.dst);
+			ptr<u8> a: (Named: g.a XMM15);
+			ptr<u8> half: (X86Emit.Sub: r 32);
+			if bytes is 8 call E: ('pextrq ' (N: r) ', ' a ', ' (Ir.Imm: g.index));
+			if bytes < 8 call E: ('pextr' (Suffix: bytes) ' ' half ', ' a ', ' (Ir.Imm: g.index));
+			if (Signed: g.lane) and bytes < 4 call E: ('movsx ' half ', ' (X86Emit.Sub: r (8 * bytes)));
+			call X86Emit.Store: g.dst r;
+			return;
+		;;
+		ptr<u8> from: (Named: g.a XMM15);
+		call E: ('movdqu ' (S: 0) ', ' from);
+		str place: (LanePlace: g.index bytes);
+		if (Float: g.lane)
+			int f: (X86Emit.FTarget: g.dst VReg.NONE);
+			if g.lane is TypeKind.F64 call E: ('movsd ' (N: f) ', qword ' place);
+			if g.lane is TypeKind.F32 call E: ('cvtss2sd ' (N: f) ', dword ' place);
+			call X86Emit.FStore: g.dst f;
+			return;
+		;;
+		int t: (X86Emit.Target: g.dst);
+		call LaneInto: t place g.lane;
+		# (a lane of up to 32 bits is kept as 32, with the top half clear)
+		if bytes < 8 and (Signed: g.lane) call E: ('mov ' (X86Emit.Sub: t 32) ', ' (X86Emit.Sub: t 32));
+		call X86Emit.Store: g.dst t;
+	[end]
+
+	[Set: VecSetI s;]
+		int bytes: (LaneBytes: s.lane);
+		int t: (Target: s.dst);
+		if (OneStep: s.index s.lane)
+			call Load: t s.a;
+			call X86Emit.Load: X86Emit.RAX s.value (Wide: bytes);
+			if bytes is 8 call E: ('pinsrq ' (N: t) ', rax, ' (Ir.Imm: s.index));
+			if bytes < 8 call E: ('pinsr' (Suffix: bytes) ' ' (N: t) ', eax, ' (Ir.Imm: s.index));
+			call Store: s.dst t;
+			return;
+		;;
+		ptr<u8> from: (Named: s.a XMM15);
+		call E: ('movdqu ' (S: 0) ', ' from);
+		str place: (LanePlace: s.index bytes);
+		if s.lane is TypeKind.F64
+			call E: ('movsd xmm14, ' (X86Emit.F: (Ir.Reg: s.value)));
+			call E: ('movsd qword ' place ', xmm14');
+		;;
+		elif s.lane is TypeKind.F32
+			call E: ('cvtsd2ss xmm14, ' (X86Emit.F: (Ir.Reg: s.value)));
+			call E: ('movss dword ' place ', xmm14');
+		;;
+		else
+			call X86Emit.Load: X86Emit.RAX s.value (Wide: bytes);
+			call LaneFrom: place X86Emit.RAX bytes;
+		;;
+		call E: ('movdqu ' (N: t) ', ' (S: 0));
+		call Store: s.dst t;
+	[end]
+
+	# ---------------------------------------------------------------- one value from every lane
+
+	# a mask's top bits, in eax
+	[TopBits: int bytes: 0; bln floats: false; ptr<u8> a: '';]
+		if bytes is 4 and floats
+			call E: ('movmskps eax, ' a);
+		;;
+		elif bytes is 8 and floats
+			call E: ('movmskpd eax, ' a);
+		;;
+		else
+			call E: ('pmovmskb eax, ' a);
+		;;
+	[end]
+
+	[Answer: VReg dst; ptr<u8> set_: '';]
+		call E: (set_ ' al');
+		call E: 'movzx eax, al';
+		call X86Emit.Store: dst X86Emit.RAX;
+	[end]
+
+	[Reduce: VecReduceI r;]
+		TypeKind k: r.lane;
+		int bytes: (LaneBytes: k);
+		int lanes: BYTES / bytes;
+		if r.op is VReduce.SAME
+			call Load: XMM14 r.a;
+			ptr<u8> b: (Named: r.b XMM13);
+			# floats compare as numbers (0 is -0; nan is never the same); whole numbers by their bytes
+			int all: 0xFFFF;
+			ptr<u8> op: 'pcmpeqb';
+			if k is TypeKind.F32
+				all is 0xF;
+				op is 'cmpeqps';
+			;;
+			elif k is TypeKind.F64
+				all is 0x3;
+				op is 'cmpeqpd';
+			;;
+			call E: (op ' xmm14, ' b);
+			call TopBits: bytes (Float: k) 'xmm14';
+			call E: ('cmp eax, ' all);
+			call Answer: r.dst 'sete';
+			return;
+		;;
+		if r.op is VReduce.ANY or r.op is VReduce.ALL
+			# a mask's lanes are all ones or all zeros: the top bit of each says which
+			ptr<u8> a: (Named: r.a XMM14);
+			int mask: 0x3;
+			if bytes is 1
+				mask is 0xFFFF;
+			;;
+			elif bytes is 2
+				mask is 0xAAAA;
+			;;
+			elif bytes is 4
+				mask is 0xF;
+			;;
+			call TopBits: bytes true a;
+			if r.op is VReduce.ANY
+				call E: ('test eax, ' mask);
+				call Answer: r.dst 'setnz';
+				return;
+			;;
+			call E: ('and eax, ' mask);
+			call E: ('cmp eax, ' mask);
+			call Answer: r.dst 'sete';
+			return;
+		;;
+		# the sum, the smallest or the largest: lane by lane, in order
+		ptr<u8> from: (Named: r.a XMM15);
+		call E: ('movdqu ' (S: 0) ', ' from);
+		if (Float: k)
+			# (an f32's lanes as f64s, as the x87 adds f32s; rounded where it's kept)
+			ptr<u8> op: 'maxsd';
+			if r.op is VReduce.SUM
+				op is 'addsd';
+			;;
+			elif r.op is VReduce.SMALLEST
+				op is 'minsd';
+			;;
+			if k is TypeKind.F64 call E: ('movsd xmm14, qword ' (S: 0));
+			if k is TypeKind.F32 call E: ('cvtss2sd xmm14, dword ' (S: 0));
+			while int n: 1; n < lanes; n++;
+				if k is TypeKind.F64
+					call E: (op ' xmm14, qword ' (S: 8 * n));
+				;;
+				else
+					call E: ('cvtss2sd xmm13, dword ' (S: 4 * n));
+					call E: (op ' xmm14, xmm13');
+				;;
+			;;
+			call X86Emit.FStore: r.dst XMM14;
+			return;
+		;;
+		bln signed: (Signed: k);
+		call LaneInto: X86Emit.RAX (S: 0) k;
+		while int n: 1; n < lanes; n++;
+			call LaneInto: X86Emit.RCX (S: bytes * n) k;
+			if r.op is VReduce.SUM
+				call E: 'add rax, rcx';
+				continue;
+			;;
+			call E: 'cmp rax, rcx';
+			call E: ((Moves: (r.op is VReduce.SMALLEST) signed) ' rax, rcx');
+		;;
+		# (a sum is a lane's kind, wrapping as its numbers do)
+		ptr<u8> op: 'movzx eax, ';
+		if signed
+			op is 'movsx eax, ';
+		;;
+		if bytes is 1 call E: (op 'al');
+		if bytes is 2 call E: (op 'ax');
+		if bytes is 4 call E: 'mov eax, eax';
+		call X86Emit.Store: r.dst X86Emit.RAX;
+	[end]
+
+	# the move that keeps the smaller (or the larger) of two
+	[Moves: bln smaller: false; bln signed: false; : ptr<u8>]
+		if smaller
+			if signed return 'cmovg';
+			return 'cmova';
+		;;
+		if signed return 'cmovl';
+	[end: 'cmovb']
+
+	# ---------------------------------------------------------------- lane by lane
+
+	# where an operation's result is worked out, with A put in it first (the destination's own register, unless B or C is
+	# in it)
+	[Begin: VecI v; : int]
+		int t: (X86Emit.Reg: v.dst);
+		if t >= 0
+			if v.b is not VReg.NONE and (X86Emit.Reg: v.b) is t
+				t is -1;
+			;;
+			elif v.c is not VReg.NONE and (X86Emit.Reg: v.c) is t
+				t is -1;
+			;;
+		;;
+		if t < 0
+			t is XMM15;
+		;;
+		call Load: t v.a;
+	[end: t]
+
+	# a and b put in the scratch bytes (at 0 and 16), each lane then worked out into the result (at 32), and that into the
+	# destination (Ends): what SSE2 can't do at once
+	[Lanes: VecI v;]
+		ptr<u8> a: (Named: v.a XMM15);
+		call E: ('movdqu ' (S: 0) ', ' a);
+		if v.b is VReg.NONE return;
+		ptr<u8> b: (Named: v.b XMM15);
+		call E: ('movdqu ' (S: 16) ', ' b);
+	[end]
+
+	[Ends: VecI v;]
+		int t: (Target: v.dst);
+		call E: ('movdqu ' (N: t) ', ' (S: 32));
+		call Store: v.dst t;
+	[end]
+
+	[Ready: int n: 0; ptr<u8> register_: 'rax'; int offset: 0;]
+		call E: ('mov ' register_ ', qword ' (S: offset + 8 * n));
+	[end]
+
+	[Result: int n: 0;]
+		call E: ('mov qword ' (S: 32 + 8 * n) ', rax');
+	[end]
+
+	# op t, b
+	[Plain: VecI v; ptr<u8> op: '';]
+		int to: (Begin: v);
+		ptr<u8> b: (Named: v.b XMM14);
+		call E: (op ' ' (N: to) ', ' b);
+		call Store: v.dst to;
+	[end]
+
+	[Op: VecI v;]
+		TypeKind k: v.lane;
+		int bytes: (LaneBytes: k);
+		int lanes: BYTES / bytes;
+		bln floats: (Float: k);
+		ptr<u8> sfx: (Suffix: bytes);
+		ptr<u8> fs: 'pd';
+		if k is TypeKind.F32
+			fs is 'ps';
+		;;
+		when v.op
+			is VOp.ADD
+				if floats call Plain: v ('add' fs);
+				if not floats call Plain: v ('padd' sfx);
+			;;
+			is VOp.SUB
+				if floats call Plain: v ('sub' fs);
+				if not floats call Plain: v ('psub' sfx);
+			;;
+			is VOp.MUL
+				call Multiply: v bytes floats fs;
+			;;
+			is VOp.DIV
+				call Plain: v ('div' fs);
+			;;
+			is VOp.AND
+				call Plain: v 'pand';
+			;;
+			is VOp.OR
+				call Plain: v 'por';
+			;;
+			is VOp.XOR
+				call Plain: v 'pxor';
+			;;
+			is VOp.ADD_SAT
+				if (Signed: k) call Plain: v ('padds' sfx);
+				if not (Signed: k) call Plain: v ('paddus' sfx);
+			;;
+			is VOp.SUB_SAT
+				if (Signed: k) call Plain: v ('psubs' sfx);
+				if not (Signed: k) call Plain: v ('psubus' sfx);
+			;;
+			is VOp.AVERAGE
+				call Plain: v ('pavg' sfx);
+			;;
+			is VOp.NOT
+				int to: (Begin: v);
+				call E: 'pcmpeqd xmm14, xmm14';
+				call E: ('pxor ' (N: to) ', xmm14');
+				call Store: v.dst to;
+			;;
+			is VOp.NEG
+				if floats
+					int to: (Begin: v);
+					call E: ('xorps ' (N: to) ', ' (SignBits: bytes));
+					call Store: v.dst to;
+					return;
+				;;
+				ptr<u8> a: (Named: v.a XMM13);
+				call E: 'pxor xmm14, xmm14';
+				call E: ('psub' sfx ' xmm14, ' a);
+				call Store: v.dst XMM14;
+			;;
+			is VOp.SQRT
+				int to: (Target: v.dst);
+				ptr<u8> a: (Named: v.a XMM14);
+				call E: ('sqrt' fs ' ' (N: to) ', ' a);
+				call Store: v.dst to;
+			;;
+			is VOp.SHL VOp.SHR
+				call Shift: v bytes lanes;
+			;;
+			is VOp.MIN VOp.MAX
+				call MinMax: v bytes lanes;
+			;;
+			is VOp.ABS
+				call Abs: v bytes lanes;
+			;;
+			is VOp.LESS VOp.GREATER VOp.EQUAL
+				call Compare: v bytes lanes;
+			;;
+			is VOp.PICK
+				call Load: XMM13 v.a;
+				ptr<u8> b: (Named: v.b XMM14);
+				call E: ('movdqa xmm12, ' b);
+				call E: 'pand xmm12, xmm13';
+				ptr<u8> c: (Named: v.c XMM14);
+				call E: ('pandn xmm13, ' c);
+				call E: 'por xmm13, xmm12';
+				call Store: v.dst XMM13;
+			;;
+			is VOp.WIDEN VOp.WIDEN_HIGH
+				call Widen: v bytes;
+			;;
+			is VOp.NARROW
+				call Narrow: v bytes;
+			;;
+			else
+				call Convert_: v;
+			;;
+		;;
+	[end]
+
+	[Multiply: VecI v; int bytes: 0; bln floats: false; ptr<u8> fs: '';]
+		if floats
+			call Plain: v ('mul' fs);
+			return;
+		;;
+		if bytes is 2
+			call Plain: v 'pmullw';
+			return;
+		;;
+		if bytes is 4 and X86Build.v2
+			call Plain: v 'pmulld';
+			return;
+		;;
+		if bytes is 8
+			call Lanes: v;
+			while int n: 0; n < 2; n++;
+				call Ready: n;
+				call E: ('imul rax, qword ' (S: 16 + 8 * n));
+				call Result: n;
+			;;
+			call Ends: v;
+			return;
+		;;
+		int to: (Begin: v);
+		ptr<u8> t: (N: to);
+		ptr<u8> b: (Named: v.b XMM14);
+		call E: ('movdqa xmm13, ' t);
+		if bytes is 4
+			# two pmuludqs (lanes 0 and 2, then 1 and 3), their low halves put back together
+			call E: ('pmuludq ' t ', ' b);
+			call E: 'psrlq xmm13, 32';
+			call E: ('movdqa xmm12, ' b);
+			call E: 'psrlq xmm12, 32';
+			call E: 'pmuludq xmm13, xmm12';
+			call E: ('pshufd ' t ', ' t ', 0x08');
+			call E: 'pshufd xmm13, xmm13, 0x08';
+			call E: ('punpckldq ' t ', xmm13');
+		;;
+		else
+			# the even bytes' and the odd bytes' products as 16 bits each, their low bytes kept
+			call E: ('movdqa xmm12, ' b);
+			call E: ('pmullw ' t ', ' b);
+			call E: 'psrlw xmm13, 8';
+			call E: 'psrlw xmm12, 8';
+			call E: 'pmullw xmm13, xmm12';
+			call E: 'psllw xmm13, 8';
+			call E: ('pand ' t ', ' (Splat: 0x00FF 2));
+			call E: ('por ' t ', xmm13');
+		;;
+		call Store: v.dst to;
+	[end]
+
+	# v << n and v >> n, every lane by the same count (one of a lane's width or more leaves 0, or the sign in each bit for a
+	# signed >>, as the instructions do)
+	[Shift: VecI v; int bytes: 0; int lanes: 0;]
+		bln right: v.op is VOp.SHR;
+		bln signed: (Signed: v.lane);
+		bln known: (Ir.IsImm: v.count);
+		if bytes is 8 and right and signed
+			# (no psraq in SSE2: each lane, its count no more than 63)
+			call X86Emit.Load: X86Emit.RCX v.count 32;
+			call E: 'mov edx, 63';
+			call E: 'cmp ecx, 63';
+			call E: 'cmova ecx, edx';
+			call Lanes: v;
+			while int n: 0; n < lanes; n++;
+				call Ready: n;
+				call E: 'sar rax, cl';
+				call Result: n;
+			;;
+			call Ends: v;
+			return;
+		;;
+		int to: (Begin: v);
+		ptr<u8> t: (N: to);
+		str count: 'xmm14';
+		int most: 0;
+		if known
+			i64 n: (Ir.Imm: v.count);
+			if n > 255
+				n is 255;
+			;;
+			if n > 0
+				most is n as int;
+			;;
+			count is ('' most);
+		;;
+		else
+			call X86Emit.Load: X86Emit.RAX v.count 32;
+			call E: 'movd xmm14, eax';
+		;;
+		if bytes > 1
+			ptr<u8> op: 'psll';
+			if right and signed
+				op is 'psra';
+			;;
+			elif right
+				op is 'psrl';
+			;;
+			call E: (op (Suffix: bytes) ' ' t ', ' count);
+			call Store: v.dst to;
+			return;
+		;;
+		if right and signed
+			# bytes: each made a word with its sign, shifted, and packed back
+			call E: ('movdqa xmm13, ' t);
+			call E: 'punpcklbw xmm13, xmm13';
+			call E: ('punpckhbw ' t ', ' t);
+			call E: 'psraw xmm13, 8';
+			call E: ('psraw ' t ', 8');
+			call E: ('psraw xmm13, ' count);
+			call E: ('psraw ' t ', ' count);
+			call E: ('packsswb xmm13, ' t);
+			call Store: v.dst XMM13;
+			return;
+		;;
+		# bytes: shifted as words, with the bits that crossed from the next byte cleared
+		if right call E: ('psrlw ' t ', ' count);
+		if not right call E: ('psllw ' t ', ' count);
+		if known
+			int keep: 0;
+			if most < 8 and right
+				keep is 0xFF >> most;
+			;;
+			elif most < 8
+				keep is (0xFF << most) & 0xFF;
+			;;
+			call E: ('pand ' t ', ' (Splat: keep 1));
+		;;
+		else
+			call X86Emit.Load: X86Emit.RCX v.count 32;
+			call E: 'mov eax, 0xFF';
+			if right call E: 'shr eax, cl';
+			if not right call E: 'shl eax, cl';
+			call E: 'and eax, 0xFF';
+			call E: 'imul eax, eax, 0x01010101';
+			call E: 'movd xmm13, eax';
+			call E: 'pshufd xmm13, xmm13, 0';
+			call E: ('pand ' t ', xmm13');
+		;;
+		call Store: v.dst to;
+	[end]
+
+	[MinMax: VecI v; int bytes: 0; int lanes: 0;]
+		TypeKind k: v.lane;
+		bln min_: v.op is VOp.MIN;
+		bln signed: (Signed: k);
+		str name: 'max';
+		if min_
+			name is 'min';
+		;;
+		if (Float: k)
+			if k is TypeKind.F32 call Plain: v (name 'ps');
+			if k is TypeKind.F64 call Plain: v (name 'pd');
+			return;
+		;;
+		if k is TypeKind.U8 or k is TypeKind.I16 or X86Build.v2 and bytes <= 4
+			ptr<u8> kind: 'u';
+			if signed
+				kind is 's';
+			;;
+			call Plain: v ('p' name kind (Suffix: bytes));
+			return;
+		;;
+		if bytes is 8 and not X86Build.v2
+			call Lanes: v;
+			while int n: 0; n < lanes; n++;
+				call Ready: n;
+				call Ready: n 'rdx' 16;
+				call E: 'cmp rax, rdx';
+				call E: ((Moves: min_ signed) ' rax, rdx');
+				call Result: n;
+			;;
+			call Ends: v;
+			return;
+		;;
+		int to: (Begin: v);
+		ptr<u8> t: (N: to);
+		ptr<u8> b: (Named: v.b XMM14);
+		if bytes < 4
+			# the other's instruction, on numbers with their top bits turned over
+			str flip: (SignBits: bytes);
+			call E: ('pxor ' t ', ' flip);
+			call E: ('movdqa xmm13, ' b);
+			call E: ('pxor xmm13, ' flip);
+			if k is TypeKind.I8 call E: ('p' name 'ub ' t ', xmm13');
+			if k is not TypeKind.I8 call E: ('p' name 'sw ' t ', xmm13');
+			call E: ('pxor ' t ', ' flip);
+			call Store: v.dst to;
+			return;
+		;;
+		# a > b as a mask, then each lane picked from a or b by it (64 bits: SSE4.2's pcmpgtq)
+		call E: ('movdqa xmm13, ' t);
+		call E: ('movdqa xmm12, ' b);
+		if not signed
+			call E: ('pxor xmm13, ' (SignBits: bytes));
+			call E: ('pxor xmm12, ' (SignBits: bytes));
+		;;
+		call E: ('pcmpgt' (Suffix: bytes) ' xmm13, xmm12');
+		ptr<u8> first: t;
+		ptr<u8> second: b;
+		if min_
+			first is b;
+			second is t;
+		;;
+		call E: ('movdqa xmm12, ' first);
+		call E: 'pand xmm12, xmm13';
+		call E: ('pandn xmm13, ' second);
+		call E: 'por xmm13, xmm12';
+		call Store: v.dst XMM13;
+	[end]
+
+	[Abs: VecI v; int bytes: 0; int lanes: 0;]
+		ptr<u8> sfx: (Suffix: bytes);
+		if (Float: v.lane)
+			int f: (Begin: v);
+			i64 most: 0x7FFFFFFF;
+			if bytes is 8
+				most is 0x7FFFFFFFFFFFFFFF;
+			;;
+			call E: ('pand ' (N: f) ', ' (Splat: most bytes));
+			call Store: v.dst f;
+			return;
+		;;
+		if bytes is 8
+			call Lanes: v;
+			while int n: 0; n < lanes; n++;
+				call Ready: n;
+				call E: 'mov rdx, rax';
+				call E: 'sar rdx, 63';
+				call E: 'xor rax, rdx';
+				call E: 'sub rax, rdx';
+				call Result: n;
+			;;
+			call Ends: v;
+			return;
+		;;
+		if X86Build.v2
+			int own: (Target: v.dst);
+			ptr<u8> a: (Named: v.a XMM14);
+			call E: ('pabs' sfx ' ' (N: own) ', ' a);
+			call Store: v.dst own;
+			return;
+		;;
+		# (a ^ sign) - sign, with sign each lane's top bit spread over it
+		int to: (Begin: v);
+		ptr<u8> t: (N: to);
+		if bytes is 1
+			call E: 'pxor xmm13, xmm13';
+			call E: ('pcmpgtb xmm13, ' t);
+		;;
+		else
+			call E: ('movdqa xmm13, ' t);
+			call E: ('psra' sfx ' xmm13, ' (8 * bytes - 1));
+		;;
+		call E: ('pxor ' t ', xmm13');
+		call E: ('psub' sfx ' ' t ', xmm13');
+		call Store: v.dst to;
+	[end]
+
+	[Compare: VecI v; int bytes: 0; int lanes: 0;]
+		TypeKind k: v.lane;
+		bln signed: (Signed: k);
+		bln less: v.op is VOp.LESS;
+		ptr<u8> sfx: (Suffix: bytes);
+		if v.op is not VOp.EQUAL and not (Float: k) and bytes is 8 and not X86Build.v2
+			ptr<u8> set_: 'seta al';
+			if less and signed
+				set_ is 'setl al';
+			;;
+			elif less
+				set_ is 'setb al';
+			;;
+			elif signed
+				set_ is 'setg al';
+			;;
+			call Lanes: v;
+			while int n: 0; n < lanes; n++;
+				call Ready: n;
+				call E: ('cmp rax, qword ' (S: 16 + 8 * n));
+				call E: set_;
+				call E: 'movzx eax, al';
+				call E: 'neg rax';
+				call Result: n;
+			;;
+			call Ends: v;
+			return;
+		;;
+		int to: (Begin: v);
+		ptr<u8> t: (N: to);
+		ptr<u8> b: (Named: v.b XMM14);
+		if (Float: k)
+			ptr<u8> fs: 'pd ';
+			if k is TypeKind.F32
+				fs is 'ps ';
+			;;
+			if v.op is VOp.GREATER
+				# a > b is b < a
+				call E: ('movdqa xmm13, ' b);
+				call E: ('cmplt' fs 'xmm13, ' t);
+				call Store: v.dst XMM13;
+				return;
+			;;
+			if less call E: ('cmplt' fs t ', ' b);
+			if not less call E: ('cmpeq' fs t ', ' b);
+			call Store: v.dst to;
+			return;
+		;;
+		if v.op is VOp.EQUAL
+			if bytes < 8 or X86Build.v2
+				call E: ('pcmpeq' sfx ' ' t ', ' b);
+			;;
+			else
+				# both halves of each 64-bit lane the same
+				call E: ('pcmpeqd ' t ', ' b);
+				call E: ('pshufd xmm13, ' t ', 0xB1');
+				call E: ('pand ' t ', xmm13');
+			;;
+			call Store: v.dst to;
+			return;
+		;;
+		# a > b (or b > a for less), signed; unsigned ones with their top bits turned over
+		call E: ('movdqa xmm13, ' b);
+		if not signed
+			call E: ('pxor ' t ', ' (SignBits: bytes));
+			call E: ('pxor xmm13, ' (SignBits: bytes));
+		;;
+		if less
+			call E: ('pcmpgt' sfx ' xmm13, ' t);
+			call Store: v.dst XMM13;
+			return;
+		;;
+		call E: ('pcmpgt' sfx ' ' t ', xmm13');
+		call Store: v.dst to;
+	[end]
+
+	[Widen: VecI v; int bytes: 0;]
+		TypeKind k: v.lane;
+		bln high: v.op is VOp.WIDEN_HIGH;
+		if k is TypeKind.F32
+			ptr<u8> a: (Named: v.a XMM14);
+			int own: (Target: v.dst);
+			if high
+				call E: ('movhlps xmm14, ' a);
+				a is 'xmm14';
+			;;
+			call E: ('cvtps2pd ' (N: own) ', ' a);
+			call Store: v.dst own;
+			return;
+		;;
+		ptr<u8> pair: 'dq ';
+		if bytes is 1
+			pair is 'bw ';
+		;;
+		elif bytes is 2
+			pair is 'wd ';
+		;;
+		if X86Build.v2 and not high
+			int own: (Target: v.dst);
+			ptr<u8> kind: 'pmovzx';
+			if (Signed: k)
+				kind is 'pmovsx';
+			;;
+			ptr<u8> a: (Named: v.a XMM14);
+			call E: (kind pair (N: own) ', ' a);
+			call Store: v.dst own;
+			return;
+		;;
+		# each lane next to what goes above it: zeros, or its sign spread over them
+		int to: (Begin: v);
+		call E: 'pxor xmm13, xmm13';
+		if (Signed: k) call E: ('pcmpgt' (Suffix: bytes) ' xmm13, ' (N: to));
+		ptr<u8> op: 'punpckl';
+		if high
+			op is 'punpckh';
+		;;
+		call E: (op pair (N: to) ', xmm13');
+		call Store: v.dst to;
+	[end]
+
+	[Narrow: VecI v; int bytes: 0;]
+		TypeKind k: v.lane;
+		if k is TypeKind.F64
+			int f: (Target: v.dst);
+			if f is not XMM15 and (X86Emit.Reg: v.b) is f
+				f is XMM15;
+			;;
+			ptr<u8> a: (Named: v.a XMM13);
+			call E: ('cvtpd2ps ' (N: f) ', ' a);
+			ptr<u8> b: (Named: v.b XMM14);
+			call E: ('cvtpd2ps xmm14, ' b);
+			call E: ('movlhps ' (N: f) ', xmm14');
+			call Store: v.dst f;
+			return;
+		;;
+		if k is TypeKind.I16
+			call Plain: v 'packsswb';
+			return;
+		;;
+		if k is TypeKind.I32
+			call Plain: v 'packssdw';
+			return;
+		;;
+		if k is TypeKind.U16
+			# each made no more than 255 (x less what's over 255), then packed
+			int to: (Begin: v);
+			ptr<u8> t: (N: to);
+			ptr<u8> b: (Named: v.b XMM14);
+			str most: (Splat: 255 2);
+			call E: ('movdqa xmm13, ' t);
+			call E: ('psubusw xmm13, ' most);
+			call E: ('psubw ' t ', xmm13');
+			call E: ('movdqa xmm13, ' b);
+			call E: ('psubusw xmm13, ' most);
+			call E: ('movdqa xmm12, ' b);
+			call E: 'psubw xmm12, xmm13';
+			call E: ('packuswb ' t ', xmm12');
+			call Store: v.dst to;
+			return;
+		;;
+		if k is TypeKind.U32 and X86Build.v2
+			# each made no more than 65535, then SSE4.1's packusdw
+			int to: (Begin: v);
+			ptr<u8> t: (N: to);
+			str most: (Splat: 0xFFFF 4);
+			call E: ('pminud ' t ', ' most);
+			ptr<u8> b: (Named: v.b XMM14);
+			call E: ('movdqa xmm12, ' b);
+			call E: ('pminud xmm12, ' most);
+			call E: ('packusdw ' t ', xmm12');
+			call Store: v.dst to;
+			return;
+		;;
+		# u32 to u16, and 64 bits to 32: each lane, stopping at the ends
+		int half: BYTES / bytes;
+		call Lanes: v;
+		while int n: 0; n < 2 * half; n++;
+			int from: bytes * (n % half);
+			if n >= half
+				from is from + 16;
+			;;
+			if k is TypeKind.U32
+				call E: ('mov eax, dword ' (S: from));
+				call E: 'mov edx, 0xFFFF';
+				call E: 'cmp eax, edx';
+				call E: 'cmova eax, edx';
+				call E: ('mov word ' (S: 32 + 2 * n) ', ax');
+				continue;
+			;;
+			call E: ('mov rax, qword ' (S: from));
+			if k is TypeKind.U64
+				call E: 'mov edx, 0xFFFFFFFF';
+				call E: 'cmp rax, rdx';
+				call E: 'cmova rax, rdx';
+			;;
+			else
+				call E: 'mov rdx, 0x7FFFFFFF';
+				call E: 'cmp rax, rdx';
+				call E: 'cmovg rax, rdx';
+				call E: 'mov rdx, -0x80000000';
+				call E: 'cmp rax, rdx';
+				call E: 'cmovl rax, rdx';
+			;;
+			call E: ('mov dword ' (S: 32 + 4 * n) ', eax');
+		;;
+		call Ends: v;
+	[end]
+
+	# v as vec<T> between floats and whole numbers: each lane's value, toward zero
+	[Convert_: VecI v;]
+		TypeKind k: v.lane;
+		if k is TypeKind.I32 and v.to is TypeKind.F32 or k is TypeKind.F32 and v.to is TypeKind.I32
+			int own: (Target: v.dst);
+			ptr<u8> op: 'cvttps2dq ';
+			if v.to is TypeKind.F32
+				op is 'cvtdq2ps ';
+			;;
+			ptr<u8> a: (Named: v.a XMM14);
+			call E: (op (N: own) ', ' a);
+			call Store: v.dst own;
+			return;
+		;;
+		int bytes: (LaneBytes: k);
+		call Lanes: v;
+		while int n: 0; n < BYTES / bytes; n++;
+			str from: (S: bytes * n);
+			str to: (S: 32 + bytes * n);
+			if k is TypeKind.U32 and v.to is TypeKind.F32
+				call E: ('mov eax, dword ' from);
+				call E: 'cvtsi2ss xmm13, rax';
+				call E: ('movss dword ' to ', xmm13');
+			;;
+			elif k is TypeKind.F32 and v.to is TypeKind.U32
+				call E: ('cvttss2si rax, dword ' from);
+				call E: ('mov dword ' to ', eax');
+			;;
+			elif k is TypeKind.I64 and v.to is TypeKind.F64
+				call E: ('cvtsi2sd xmm13, qword ' from);
+				call E: ('movsd qword ' to ', xmm13');
+			;;
+			elif k is TypeKind.U64 and v.to is TypeKind.F64
+				# (one with its top bit set is halved, keeping the bit that rounds, and doubled)
+				Word big: (X86.NewLabel: 'u64big');
+				Word done: (X86.NewLabel: 'u64done');
+				call E: ('mov rax, qword ' from);
+				call E: 'test rax, rax';
+				call X86Emit.To: 'js' big;
+				call E: 'cvtsi2sd xmm13, rax';
+				call X86Emit.To: 'jmp' done;
+				call X86.Here: big;
+				call E: 'mov rcx, rax';
+				call E: 'shr rcx, 1';
+				call E: 'and eax, 1';
+				call E: 'or rcx, rax';
+				call E: 'cvtsi2sd xmm13, rcx';
+				call E: 'addsd xmm13, xmm13';
+				call X86.Here: done;
+				call E: ('movsd qword ' to ', xmm13');
+			;;
+			else
+				# f64 to i64 or u64
+				call E: ('cvttsd2si rax, qword ' from);
+				call E: ('mov qword ' to ', rax');
+			;;
+		;;
+		call Ends: v;
+	[end]
+}

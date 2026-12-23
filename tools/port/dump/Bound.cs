@@ -8,7 +8,7 @@
 //   all        the whole program, bound
 //   ir:STEP    each method's intermediate form, after a step: built, inlined, peephole, ranges, tails, selects,
 //              unrolled, extends (a macOS program's: A64Generator.Watch)
-//   asm        the program's assembly (asm:debug with --debug)
+//   asm        the program's assembly (asm:debug with --debug; for x86-64-v2 when DUMP_V2 is set)
 using System.Reflection;
 using System.Text;
 using Phi.Compiler;
@@ -48,6 +48,7 @@ sealed class Bound
                 {
                     if (host != Host.MacOS)
                     {
+                        Phi.Compiler.CodeGen.X86Generator.X8664V2 = Environment.GetEnvironmentVariable("DUMP_V2") != null;
                         foreach (BoundUnit u in bound.Units)
                             o.Append(Phi.Compiler.CodeGen.X86Generator.Generate(bound, u, bag, stage == "asm:debug").Text);
                         if (bag.HasErrors) o.Clear();       // (they're said instead)

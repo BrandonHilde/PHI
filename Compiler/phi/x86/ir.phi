@@ -1,9 +1,399 @@
-# A method written from the intermediate form (Compiler/Phi.Compiler/CodeGen/X86Generator.Ir.cs).
+# x86 (a program for PHI OS, Linux or Windows): the methods the intermediate form takes, written from it in place of the
+# generator's own code for them (Compiler/Phi.Compiler/CodeGen/X86Generator.Ir.cs). Their lines are marked as the
+# generator's are, for errors and phi profile.
+#
+# In 64-bit programs it's what builds every method it takes; PHI_IR=0 leaves them all to the generator, to compare the two
+# or to find which one a difference is in, and PHI_IR32=0 a 32-bit program's. Kernels and debug builds are the generator's.
+use words;
+use a64.shape;
+use ir.form;
+use ir.inline;
+use ir.ir;
+use ir.lengths;
+use ir.loops;
+use ir.options;
+use ir.peephole;
+use ir.ranges;
+use ir.registers;
+use ir.strides;
+use ir.tails;
+use ir.walk;
+use semantics.binder;
+use semantics.state;
 use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use user.environment;
+use user.strings;
+use x86.about;
+use x86.emit;
+use x86.methods;
+use x86.write;
 
 phi.X86Ir:Library
 {
+	bln asked;
+	bln wanted;                     # not PHI_IR=0,
+	bln wanted32;                   # nor PHI_IR32=0
+	str skips: '';                  # ,Heap.Alloc,Map.Get, (PHI_IR_SKIP: methods left to the generator)
+
+	new RegisterSet wide;           # x64's registers for values,
+	new RegisterSet narrow;         # and 32-bit code's
+
+	new Tally uses;
+	new Tally makes;
+
+	[IsOff: ptr<u8> name: ''; : bln]
+		ptr<u8> given: (Environment.Find: name);
+		if given is 0 return false;
+	[end: (Strings.Same: given '0') or (Strings.Same: given 'off')]
+
+	[Ask]
+		if asked return;
+		asked is true;
+		wanted is not (IsOff: 'PHI_IR');
+		wanted32 is not (IsOff: 'PHI_IR32');
+		FormLoops.off is (IsOff: 'PHI_VECTORIZE');
+		skips is '';
+		ptr<u8> given: (Environment.Find: 'PHI_IR_SKIP');
+		if given is not 0
+			skips is (',' given ',');
+		;;
+		wide.caller++ X86Emit.RBX X86Emit.RSI X86Emit.RDI 8 9 10;
+		wide.callee++ 12 13 14 15;
+		while int k: 0; k < 12; k++;
+			wide.floats++ X86Emit.FLOATS + k;
+		;;
+		wide.shares_slots is true;
+		narrow.caller++ X86Emit.RBX;
+		narrow.callee++ X86Emit.RSI X86Emit.RDI;
+		narrow.saves++ X86Emit.RDI X86Emit.RSI;
+		while int k: 0; k < 4; k++;
+			narrow.floats++ X86Emit.FLOATS + k;
+		;;
+		narrow.x32 is true;
+	[end]
+
+	# A program's unit, before its methods are written.
+	[Start]
+		call Ask;
+		ref BoundUnit unit: X86.unit;
+		Form.on_arm is false;
+		Form.one_go is X86.bits64;
+		Form.program is unit.kind is UnitKind.PROGRAM;
+		Form.unit is unit.kind;
+		Form.catches is X86.catches;
+		Form.grow_results is X86.grow_results;
+		Form.holds is true;
+		call IrInline.Start: unit true;
+	[end]
+
 	# the method written from the intermediate form, if it takes it; false leaves it to the generator
 	[Method: ref MethodSymbol m; : bln]
+		# a method that uses a vec is always the intermediate form's: the generator has no vectors
+		bln vectors: (About.UsesVec: m);
+		bln program: X86.unit.kind is UnitKind.PROGRAM and not X86.debug_info and wanted and not IrOptions.plain;
+		bln x32: not X86.bits64 and not vectors and wanted32 and program;
+		if not vectors and not x32 and (not program or not X86.bits64) return false;
+		if not vectors and skips.len > 0
+			if (Strings.Contains: skips (',' (X86.T: m.name) ',')) return false;
+		;;
+		ref IrFunction fn;
+		str why: '';
+		if not (Form.Build: m fn why)
+			if not vectors return false;
+			# (the generator has no vectors: the build stops here, with why)
+			call X86.bag.Error: X86.file m.decl.start m.decl.stop ((X86.T: m.decl.name) ' uses a vec, and what writes vector code doesn\'t take ' why ' yet; put that part in a method of its own and call it');
+			call X86.E: 'ud2';
+			return true;
+		;;
+		bln in64: X86.bits64;
+		# (a small method put in where a 64-bit program calls it, as ARM's are)
+		if in64 and X86.unit.kind is UnitKind.PROGRAM and (IrOptions.On: 'inline') call IrInline.Run: fn m;
+		if in64 and (IrOptions.On: 'join') call IrPeephole.JoinBlocks: fn;
+		call IrPeephole.Run: fn x32 false not x32 not Binder.volatiles 2 in64;
+		# (an index check the form shows can't fail, with the methods put in: left out)
+		if in64 call IrRanges.Run: fn;
+		# (a loop's test, or a when's dispatch, written again at the end of each block that jumps to it; then, in a loop that's
+		# one block, index arithmetic kept as running totals)
+		if not x32
+			call IrTails.Run: fn true;
+			call IrStrides.Run: fn;
+		;;
+		if x32
+			if not (Fits32: fn) return false;
+		;;
+		ref RegisterSet all: wide as ref;
+		if x32
+			all is narrow as ref;
+		;;
+		call Registers.Give: fn all;
+		if not x32 and Registers.used.list.len > 0 and (IrOptions.On: 'entry')
+			ref Block back;
+			ref Block rest;
+			if (Shape.EarlyReturn: fn back rest)
+				# (kept registers to save, and a way that returns at once: that way on values of its own, as ARM's, so it saves
+				# none; the emitter saves them where the rest begins)
+				call Shape.SplitEntry: fn;
+				call Registers.Give: fn all;
+			;;
+		;;
+		if not x32 and (IrOptions.On: 'rax') call ThroughRax: fn;
+		# (as the generator's frames: no more than the stack it runs on takes)
+		call X86Methods.CheckFrame: m (8 * (Registers.slot_count + Registers.used.list.len));
+		# (what was done with each loop, in the listing too)
+		while each note in fn.notes
+			if note.at_ >= 0
+				call X86.Comment: ('the loop on line ' (X86.LineOf: note.at_) ' ' (X86.T: note.note));
+			;;
+			else
+				call X86.Comment: ('a loop ' (X86.T: note.note));
+			;;
+		;;
+		call X86Emit.Method: fn m.label x32;
+	[end: true]
+
+	# ---------------------------------------------------------------- values left in rax
+
+	# A value a call gives, or a + b and the like, that only the next instruction reads (or the return after it) stays in rax:
+	# a call's result is there already and a method's result goes there, so (F: n - 1) + (F: n - 2) given back is one add with
+	# no copies round it (as ARM's ThroughX0). Only where the emitter writes that next instruction without using rax for
+	# anything else first: see X86Emit.Binary.
+	[ThroughRax: ref IrFunction fn;]
+		call uses.Reads: fn;
+		call makes.Makes: fn;
+		while each one in fn.blocks
+			ref Block b: one;
+			int k: (Next: b 0);
+			while k < b.instrs.len
+				ref Instr made_: b.instrs:k;
+				k is (Next: b (k + 1));
+				VReg d: (IrWalk.Def: made_);
+				if d is VReg.NONE continue;
+				int v: d as int;
+				if fn.values:v.is_float or fn.values:v.is_vec or fn.values:v.pinned continue;
+				if (uses.Get: d) is not 1 or (makes.Get: d) is not 1 continue;
+				if not (Stays: made_) continue;
+				bln read: false;
+				if k < b.instrs.len
+					# a op d with a's result in a register of its own, or d op b
+					ref Instr next: b.instrs:k;
+					if next is BinI nb
+						if (IsPlain: nb)
+							VReg a: (ValueOf: nb.a);
+							VReg other: (ValueOf: nb.b);
+							read is a is d and other is not d or other is d and a is not d and Registers.of:(nb.dst as int) >= 0;
+						;;
+					;;
+				;;
+				else
+					ref Terminator last: b.finish;
+					if last is RetT r
+						read is not r.is_float and not r.is_vec and r.has_value and (ValueOf: r.value) is d;
+					;;
+				;;
+				if not read continue;
+				Registers.of:v is X86Emit.RAX;
+				Registers.slots:v is 0;
+			;;
+		;;
+	[end]
+
+	# the next instruction that isn't a line's mark
+	[Next: ref Block b; int from: 0; : int]
+		int k: from;
+		while k < b.instrs.len
+			ref Instr i: b.instrs:k;
+			bln mark: false;
+			if i is LineMark m
+				mark is true;
+			;;
+			if not mark return k;
+			k++;
+		;;
+	[end: k]
+
+	[ValueOf: Opnd o; : VReg]
+		if (Ir.IsImm: o) return VReg.NONE;
+	[end: (Ir.Reg: o)]
+
+	[IsPlain: BinI b; : bln]
+	[end: b.op <= BinOp.XOR]
+
+	# can what it makes be left in rax?
+	[Stays: ref Instr i; : bln]
+		if i is CallI c
+			return not c.outside and (c.result is CallResult.EAX or c.result is CallResult.RAX or c.result is CallResult.EDX_EAX);
+		;;
+		if i is BinI b
+			if not (IsPlain: b) return false;
+			# (worked out in rax: with b there already, only b + a, which starts from b)
+			VReg other: (ValueOf: b.b);
+			if other is VReg.NONE return true;
+			if Registers.of:(other as int) is not X86Emit.RAX return true;
+			VReg a: (ValueOf: b.a);
+			return b.op is not BinOp.SUB and a is not VReg.NONE and a is not other;
+		;;
 	[end: false]
+
+	# ---------------------------------------------------------------- 32-bit code
+
+	[Wide: TypeKind k; : bln]
+	[end: k is TypeKind.I64 or k is TypeKind.U64]
+
+	[Float: TypeKind k; : bln]
+	[end: k is TypeKind.F32 or k is TypeKind.F64]
+
+	# What the emitter writes in 32-bit code so far: whether it writes all of a method.
+	[Fits32: ref IrFunction fn; : bln]
+		# (a PHI OS program has no SSE: its kernel doesn't turn it on, and the generator's floats are the FPU's)
+		if not (Hosts.IsLinux: X86.host) and not (Hosts.IsWindows: X86.host)
+			while int k: 1; k < fn.values.len; k++;
+				if fn.values:k.is_float or fn.values:k.is_vec return false;
+			;;
+		;;
+		while each one in fn.blocks
+			while each i in one.instrs
+				ref Instr its: i;
+				if not (Fits: its) return false;
+				# (an i64 is two halves there: only what X86Halves and the calls work on with them)
+				if (HasWide: fn its) and not (TakesWide: its) return false;
+			;;
+			ref Terminator last: one.finish;
+			if last is RetT r
+				if r.is_vec return false;
+			;;
+		;;
+	[end: true]
+
+	[HasWide: ref IrFunction fn; ref Instr i; : bln]
+		VReg d: (IrWalk.Def: i);
+		if d is not VReg.NONE
+			if (fn.values:(d as int).Int64) return true;
+		;;
+		call IrWalk.Reads: i;
+		while each place in IrWalk.reads.list
+			if (fn.values:(place:0).Int64) return true;
+		;;
+	[end: false]
+
+	[TakesWide: ref Instr i; : bln]
+		when i
+			is ConstI a
+				return true;
+			;;
+			is CopyI a
+				return true;
+			;;
+			is LoadI a
+				return true;
+			;;
+			is StoreI a
+				return true;
+			;;
+			is LoadIdxI a
+				return true;
+			;;
+			is StoreIdxI a
+				return true;
+			;;
+			is BinI a
+				return true;
+			;;
+			is UnI a
+				return true;
+			;;
+			is ExtendI a
+				return true;
+			;;
+			is NarrowI a
+				return true;
+			;;
+			is SetCcI a
+				return true;
+			;;
+			is ToFloatI f
+				return f.signed;
+			;;
+			is ToWholeI a
+				return true;
+			;;
+			is PrintI a
+				return true;
+			;;
+			is NumberTextI a
+				return true;
+			;;
+			is CallI a
+				return true;
+			;;
+			is SysCallI a
+				return true;
+			;;
+			is LineMark a
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[Fits: ref Instr i; : bln]
+		when i
+			# (lanes of i64s are worked in 64-bit registers: not in 32-bit code; and a u32 made a float, or back, takes 64 bits
+			# to hold one of 2^31 or more)
+			is VecI v
+				if (Wide: v.lane) or (Wide: v.to) return false;
+				return not (v.lane is TypeKind.U32 and (Float: v.to)) and not (v.to is TypeKind.U32 and (Float: v.lane));
+			;;
+			is VecMakeI m
+				return not (Wide: m.lane);
+			;;
+			is VecGetI g
+				return not (Wide: g.lane);
+			;;
+			is VecSetI s
+				return not (Wide: s.lane);
+			;;
+			is VecReduceI r
+				return not (Wide: r.lane);
+			;;
+			is ToFloatI f
+				return f.signed;
+			;;
+			is AtomicI a
+				return a.bytes <= 4;
+			;;
+			is LoadIdxI l
+				return l.scale <= 8 or l.kind is MemKind.V128 or l.kind is MemKind.V32 or l.kind is MemKind.V64;
+			;;
+			is StoreIdxI s
+				return s.scale <= 8 or s.kind is MemKind.V128;
+			;;
+			is CallI c
+				if c.routine or c.result is CallResult.XMM0 return false;
+				while each k in c.arg_kinds
+					if k is MemKind.V128 return false;
+				;;
+				return true;
+			;;
+			is TextReserveI t
+				return false;
+			;;
+			is TextBytesI t
+				return false;
+			;;
+			is TextIntI t
+				return false;
+			;;
+			is TextEndI t
+				return false;
+			;;
+			is SelectI s
+				return false;
+			;;
+			else
+			;;
+		;;
+	[end: true]
 }

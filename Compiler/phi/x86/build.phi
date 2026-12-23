@@ -51,6 +51,7 @@ phi.X86Build:Library
 		call X86Texts.Start;
 		call X86Statements.Start;
 		call X86Headers.Start;
+		call X86Ir.Start;
 		call Lengths.Start: its;
 		if its.compiled_libraries.len > 0
 			call said.Error: of.file 0 0 'compiled libraries in x86 programs aren\'t done yet';

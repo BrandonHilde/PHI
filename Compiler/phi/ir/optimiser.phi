@@ -7,8 +7,7 @@
 # Same (same.phi): what was worked out, read or checked a moment ago isn't worked out, read or checked again while
 # nothing it's made from has changed.
 # Hoist: arithmetic that comes to the same every time round a loop is done once, before it.
-#
-# (The C#'s Bases, which is x64's, isn't here yet.)
+# Bases (x64): an array's address worked out once in a block.
 use ir.ir;
 use ir.walk;
 use ir.live;
@@ -40,6 +39,7 @@ phi.IrOptimiser:Library
 	# out before it (each holds a register all the way round).
 	[Run: ref IrFunction fn; bln loads: false; int hoist_most: 0; bln on_arm: false;]
 		if not (IrOptions.Asked: (Words.Text: fn.name)) return;
+		if not on_arm and (IrOptions.On: 'bases') call Bases: fn;
 		if (IrOptions.On: 'same')
 			if (IrOptions.On: 'copies') call Copies: fn;
 			call IrSame.Run: fn loads on_arm;
@@ -47,6 +47,98 @@ phi.IrOptimiser:Library
 		if (IrOptions.On: 'hoist') and hoist_most > 0 call Hoist: fn hoist_most;
 		if on_arm and (IrOptions.On: 'limits') call Limits: fn;
 	[end]
+
+	# ---------------------------------------------------------------- bases
+
+	# (x64) A class's array's address is worked out for each element read or written (a lea: Same counts it too small to
+	# keep). Worked out again in one block with no call between, it's worked out once, and that one first in its block: a
+	# loop that's one block, with twelve stores into one array, then has one address, which Hoist takes out of the loop
+	# before anything else. Only values made once and never read before they're made, so every read of a later one comes
+	# after the first, which holds the same address.
+	[Bases: ref IrFunction fn;]
+		call made_.Makes: fn;
+		new Liveness live;
+		bln looked: false;
+		bln any: false;
+		VReg same[];
+		Word labels[];                  # the addresses worked out in the block so far,
+		VReg values[];                  # what holds each,
+		int places[];                   # and where it's made
+		int shared[];                   # those worked out again, in the order they were
+		while each one in fn.blocks
+			ref Block b: one;
+			labels.len is 0;
+			values.len is 0;
+			places.len is 0;
+			shared.len is 0;
+			int from: 0;                # (what's before was worked out before a call)
+			int left: 0;
+			while int k: 0; k < b.instrs.len; k++;
+				ref Instr i: b.instrs:k;
+				b.instrs:left is i;
+				left++;
+				# (kept across a call it would take a register the method has to save, or the frame)
+				if (IrWalk.IsCall: i) or (IsRawOrFpu: i)
+					from is labels.len;
+				;;
+				if i is AddrI a
+					if fn.values:(a.dst as int).pinned or (made_.Get: a.dst) is not 1 continue;
+					if not looked
+						looked is true;
+						call live.Of: fn;
+						while int v: 0; v < fn.values.len; v++;
+							same++ VReg.NONE;
+						;;
+					;;
+					if (live.In: 0 a.dst) continue;
+					int known: from;
+					while known < labels.len
+						if labels:known is a.label break;
+						known++;
+					;;
+					if known is labels.len
+						labels++ a.label;
+						values++ a.dst;
+						places++ left - 1;
+						continue;
+					;;
+					same:(a.dst as int) is values:known;
+					any is true;
+					left--;
+					bln had: false;
+					while each s in shared
+						if s is known
+							had is true;
+						;;
+					;;
+					if not had
+						shared++ known;
+					;;
+				;;
+			;;
+			b.instrs.len is left;
+			while each s in shared
+				int at_: places:s;
+				ref Instr first: b.instrs:at_;
+				while int k: at_; k > 0; k--;
+					b.instrs:k is b.instrs:(k - 1);
+				;;
+				b.instrs:0 is first;
+				while int k: 0; k < places.len; k++;
+					if places:k < at_
+						places:k++;
+					;;
+				;;
+				places:s is 0;
+			;;
+		;;
+		if any call RenameAll: fn same;
+	[end]
+
+	[IsRawOrFpu: ref Instr i; : bln]
+		if i is RawCallI r return true;
+		if i is X87I x return true;
+	[end: false]
 
 	# ---------------------------------------------------------------- consts
 
@@ -227,7 +319,10 @@ phi.IrOptimiser:Library
 			;;
 			b.instrs.len is left;
 		;;
-		if not any return;
+		if any call RenameAll: fn same;
+	[end]
+
+	[RenameAll: ref IrFunction fn; VReg same[];]
 		while each one in fn.blocks
 			ref Block b: one;
 			while each i in b.instrs

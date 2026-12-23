@@ -16,8 +16,9 @@ phi.IrPeephole:Library
 
 	# fold_offsets: base + n's n into the load or store that reads it (32-bit code's, and ARM's, whose loads take an
 	# offset). optimise: IrOptimiser's steps too; reuse_loads: and its reads of memory used again; hoist_most: how
-	# many values a loop may have worked out before it.
-	[Run: ref IrFunction fn; bln x32: false; bln fold_offsets: false; bln optimise: false; bln reuse_loads: false; int hoist_most: 0;]
+	# many values a loop may have worked out before it. low_bytes: a value narrowed to a byte or two only to be stored
+	# as that is stored as it was (x64).
+	[Run: ref IrFunction fn; bln x32: false; bln fold_offsets: false; bln optimise: false; bln reuse_loads: false; int hoist_most: 0; bln low_bytes: false;]
 		call IrOptimiser.Consts: fn;
 		call IrOptimiser.ConstDivisors: fn;
 		call ThreadJumps: fn;
@@ -29,10 +30,164 @@ phi.IrPeephole:Library
 		call ZeroWhatsReadFirst: fn;
 		call Fold: fn;
 		call TestBits: fn;
+		# (after Fold: a mask worked out into a temporary and copied is the mask itself by now)
+		if low_bytes and (IrOptions.On: 'bytes')
+			call NarrowStores: fn;
+			call RemoveDead: fn;
+		;;
 		if x32 or fold_offsets call FoldOffsets: fn;
 	[end]
 
+	# (x64) Blocks one after another with one way from the first to the second and no other way in: one block. (What a
+	# method put in where it's called leaves.)
+	[JoinBlocks: ref IrFunction fn;]
+		new BlockList ways;
+		int into_[];
+		bln caught[];
+		call fn.Number;
+		while int k: 0; k < fn.blocks.len; k++;
+			into_++ 0;
+			caught++ false;
+		;;
+		while each one in fn.blocks
+			ref Block b: one;
+			call b.Successors: ways;
+			while each to_ in ways.list
+				into_:(to_.place) ++ 1;
+			;;
+			ref Terminator last: b.finish;
+			if last is TryT t
+				caught:(t.caught.place) is true;
+			;;
+			while each i in b.instrs
+				ref Instr its: i;
+				if its is CatchI c
+					caught:(c.caught.place) is true;
+				;;
+			;;
+		;;
+		new BlockList kept;
+		int k: 0;
+		while k < fn.blocks.len
+			ref Block b: fn.blocks:k;
+			kept.list++ b;
+			k++;
+			while k < fn.blocks.len
+				ref Block following: fn.blocks:k;
+				ref Terminator last: b.finish;
+				bln joins: false;
+				if last is JumpT j
+					joins is j.target is following and into_:(following.place) is 1 and not caught:(following.place);
+				;;
+				if not joins break;
+				while each i in following.instrs
+					b.instrs++ i;
+				;;
+				b.finish is following.finish;
+				k++;
+			;;
+		;;
+		fn.blocks.len is 0;
+		while each one in kept.list
+			fn.blocks++ one;
+		;;
+	[end]
+
 	# ---------------------------------------------------------------- stores and narrowings
+
+	[Bits: MemKind kind; : int]
+		if kind is MemKind.U8 or kind is MemKind.S8 return 8;
+		if kind is MemKind.U16 or kind is MemKind.S16 return 16;
+	[end: 0]
+
+	# (x64) A value narrowed to a u8 (or masked with 0xFF) only to be stored as a byte: the store takes the low byte of
+	# what it's given, so it's given the value as it was, and the narrowing, which nothing else reads, goes (RemoveDead).
+	# The same for two bytes. Only where the narrowing is in the store's block with nothing between that sets the value
+	# again.
+	[NarrowStores: ref IrFunction fn;]
+		call made_.Makes: fn;
+		call reads.Reads: fn;
+		while each one in fn.blocks
+			ref Block b: one;
+			while int k: 0; k < b.instrs.len; k++;
+				ref Instr store: b.instrs:k;
+				Opnd src: Opnd.ZERO;
+				MemKind kind: MemKind.D32;
+				when store
+					is StoreIdxI sx
+						src is sx.src;
+						kind is sx.kind;
+					;;
+					is StoreI st
+						src is st.src;
+						kind is st.kind;
+					;;
+					else
+					;;
+				;;
+				int bits: (Bits: kind);
+				VReg v: (Ir.Reg: src);
+				if bits is 0 or v is VReg.NONE continue;
+				if not (IsWhole: fn v) or (made_.Get: v) is not 1 or (reads.Get: v) is not 1 continue;
+				VReg whole: (Before: b k v bits);
+				if whole is VReg.NONE or not (IsWhole: fn whole) continue;
+				# (the store's own instruction is read nowhere else)
+				when store
+					is StoreIdxI sx
+						sx.src is (Ir.Of: whole);
+					;;
+					is StoreI st
+						st.src is (Ir.Of: whole);
+					;;
+					else
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	[IsWhole: ref IrFunction fn; VReg v; : bln]
+		int n: v as int;
+	[end: not fn.values:n.pinned and not fn.values:n.is_float and not fn.values:n.is_vec]
+
+	# what v, stored at k as that many bits, was narrowed from, when that's the same still; or none
+	[Before: ref Block b; int k: 0; VReg v; int bits: 0; : VReg]
+		int j: k - 1;
+		while j >= 0
+			ref Instr one: b.instrs:j;
+			if (IrWalk.Def: one) is v break;
+			j--;
+		;;
+		if j < 0 return VReg.NONE;
+		ref Instr making: b.instrs:j;
+		VReg whole: VReg.NONE;
+		when making
+			is NarrowI n
+				if (Bits: n.kind) >= bits
+					whole is n.src;
+				;;
+			;;
+			is BinI n
+				i64 mask: ((1 as i64) << bits) - 1;
+				if n.op is BinOp.AND and (Ir.IsImm: n.b) and not (Ir.IsImm: n.a)
+					if (Ir.Imm: n.b) & mask is mask
+						whole is (Ir.Reg: n.a);
+					;;
+				;;
+			;;
+			else
+			;;
+		;;
+		if whole is VReg.NONE return VReg.NONE;
+		# (what v was made from, set again since: not the same any more)
+		while int m: j + 1; m < k; m++;
+			ref Instr one: b.instrs:m;
+			VReg d: (IrWalk.Def: one);
+			if d is VReg.NONE continue;
+			call IrWalk.Reads: making;
+			if (IrWalk.reads.Has: d) return VReg.NONE;
+		;;
+	[end: whole]
 
 	# A class's variable written again later in the block, with only arithmetic between (no call, lock, check, throw
 	# or division that could stop or let anything else run, and no read of it): the first write goes, as nothing could
