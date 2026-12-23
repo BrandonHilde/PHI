@@ -803,7 +803,7 @@ phi.X86Values:Library
 	[end]
 
 	[IsAddress: ref Expr e; : bln]
-	[end: X86.bits64 and (About.IsAddress: e)]
+	[end: (About.IsAddress: e)]
 
 	[Arithmetic: ref BinaryExpr b;]
 		ref Expr whole: b;

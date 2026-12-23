@@ -4,6 +4,7 @@ use syntax.tree;
 use semantics.state;
 use semantics.symbols;
 use semantics.types;
+use x86.write;
 
 phi.About:Library
 {
@@ -108,7 +109,9 @@ phi.About:Library
 	[end: false]
 
 	# In 64-bit code: whether a value is an address, a pointer or one a number was added to or taken from.
+	# (32-bit code has none: an address is worked out there as the number it is.)
 	[IsAddress: ref Expr e; : bln]
+		if not X86.bits64 return false;
 		ptr<PhiType> type: (Binder.TypeOf: e);
 		if (type.IsPointer) return true;
 		if e is BinaryExpr b
