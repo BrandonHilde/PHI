@@ -1,0 +1,694 @@
+# phi check: one file checked as what it is, without building it (Compiler/Phi.Cli/SourceCheck.cs). A program is checked by
+# itself. A module isn't a program, and some only make sense with what's around them (lib/phi/host's work as a family;
+# net.tlslink needs the Tcp its program has), so it's checked in the first of these that has no errors in it: a smallest
+# program around it, its system's runtime, or a program here that uses it. A file with a :Program or :Kernel class can be a
+# module too, so one that has errors by itself is tried in those as well. Only the errors in the file itself are reported.
+use command.building;
+use compiler;
+use program;
+use source;
+use standard;
+use syntax.tree;
+use syntax.parser;
+use words;
+use data.buffer;
+use user.files;
+use user.paths;
+use user.strings;
+
+# How a file is checked: what program it's in, on which system.
+struct.CheckPlan
+{
+	Host host;
+	new str added;              # more source after the program's own: a wrapper, the class Machine
+	new str root;               # the program it's a part of, when that isn't the file with added after it
+	bln whole_host;             # the program has every part of the system's runtime
+	bln only_added;             # the program is only what's added: root isn't on the disk
+}
+
+struct.FileNames
+{
+	str list[];
+}
+
+struct.Checker
+{
+	bln has_target;             # the system asked for; otherwise what the file itself says, else PHI OS
+	Host target;
+	bln vendor_too;             # (the vendor folder's libraries are found)
+
+	new str path;
+	new str full;
+	Word key;
+	ref SourceFile file;
+	ref ProgramNode own;        # what it has by itself
+	bln is_program;
+	bln has_own_system;
+	Host own_system;
+	new str top;                # the folder its uses are from, when that's one above it
+
+	ref Compiled best;          # the check with the fewest errors so far
+	int best_errors;
+	Host best_host;
+	bln best_has_root;
+	ref Compiled alone;         # the first check of it by itself, for the files it has then
+
+	# the file's own errors and warnings are in best.said then
+	[Check: ptr<u8> name: '';]
+		path is name;
+		full is (Paths.Full: path);
+		ref SourceFile read: new SourceFile;
+		if not (read.Load: path)
+			throw 'can\'t read ' path;
+		;;
+		file is read;
+		new Loader names;
+		key is (names.Key: read);
+		ref DiagnosticBag said: new DiagnosticBag;
+		own is (Parsed: read said);
+		has_own_system is (SystemOf: own addr own_system);
+		Host first: Host.PHI_OS;
+		if has_target
+			first is target;
+		;;
+		elif has_own_system
+			first is own_system;
+		;;
+		str from: (FolderItsUsesAreFrom: full own);
+		top is from;
+
+		# (what's added would read as part of a class that was never closed, so with parse errors the file goes by itself:
+		# only those errors are reported, and its uses are found from where its program would find them)
+		if (said.HasErrors)
+			ref Compiled one: new Compiled;
+			call Building.Prepare: one first;
+			one.checked is key;
+			if top.len > 0
+				str kernel: (Paths.Join: top 'phi_check_module.phi');
+				one.loader.kernel_file is (Words.Of: kernel);
+			;;
+			ref SourceFile again: new SourceFile;
+			call again.Read: path read.text read.size;
+			bln good: (one.Compile: again false false);
+			call OnlyThis: one;
+			best is one;
+			best_host is first;
+			return;
+		;;
+
+		# (lib/phi/host's are :Program classes, but they're parts of the runtime of every program)
+		bln of_runtime: (Strings.Starts: (Words.Text: key) 'lib/phi/host/');
+		is_program is (IsProgram: own) and not of_runtime;
+		call Plans: first of_runtime;
+	[end]
+
+	# ---------------------------------------------------------------- one try
+
+	# A check by one plan; true when it's the one: no errors in the file, in a program that really has the file in it.
+	[Try: CheckPlan plan; : bln]
+		# (a module that uses its own program isn't a bigger one the program is part of: checked in that, the module's errors
+		# were left out, and it had none)
+		if is_program and plan.root.len > 0 and alone exists
+			if (HasFile: alone plan.root) return false;
+		;;
+		ref Compiled result: (Run: plan);
+		if is_program and plan.root.len is 0 and alone is empty
+			alone is result;
+		;;
+		bln there_: (HasKey: result);
+		int errors: (Errors: result);
+		if there_ and errors is 0
+			call Keep: result errors plan;
+			return true;
+		;;
+		# (a program that has another file of this name says nothing about this one)
+		if best is empty
+			call Keep: result errors plan;
+		;;
+		elif there_ and errors < best_errors
+			call Keep: result errors plan;
+		;;
+		# what a program's mistakes say tells which systems are worth a try
+		if is_program and not has_target and plan.root.len is 0
+			new Systems others;
+			call others.Of: best plan.host;
+			while each other in others.list
+				new CheckPlan elsewhere;
+				elsewhere.host is other;
+				elsewhere.added is plan.added;
+				ref Compiled there: (Run: elsewhere);
+				errors is (Errors: there);
+				if errors < best_errors
+					call Keep: there errors elsewhere;
+				;;
+			;;
+		;;
+	[end: false]
+
+	[Keep: ref Compiled result; int errors: 0; CheckPlan plan;]
+		best is result;
+		best_errors is errors;
+		best_host is plan.host;
+	[end]
+
+	[Run: CheckPlan plan; : ref Compiled]
+		ref Compiled one: new Compiled;
+		call Building.Prepare: one plan.host;
+		one.checked is key;
+		one.loader.whole_host is plan.whole_host;
+		new Buffer text;
+		str named: path;
+		if plan.root.len is 0
+			call text.AddBytes: file.text file.size;
+		;;
+		else
+			named is plan.root;
+			if not plan.only_added
+				if not (Files.Read: plan.root text)
+					throw 'can\'t read ' plan.root;
+				;;
+			;;
+		;;
+		call text.Add: plan.added;
+		ref SourceFile source: new SourceFile;
+		ptr<u8> bytes: (Checking.Copied: (text.Text) text.bytes.len);
+		call source.Read: named bytes text.bytes.len;
+		bln good: (one.Compile: source false false);
+		call OnlyThis: one;
+	[end: one]
+
+	# the result with only what's said of this file, when it was checked as a part of something else
+	[OnlyThis: ref Compiled result;]
+		if (result.loader.Key: result.loader.main) is key return;
+		ref DiagnosticBag only: new DiagnosticBag;
+		while each d in result.said.items
+			if d.file is empty continue;
+			if (result.loader.Key: d.file) is key
+				only.items++ d;
+			;;
+		;;
+		result.said is only;
+	[end]
+
+	[HasKey: ref Compiled result; : bln]
+	[end: (result.loader.seen.Get: key) is not 0]
+
+	[HasFile: ref Compiled result; ptr<u8> name: ''; : bln]
+		ref SourceFile named: new SourceFile;
+		named.path is (Words.Of: name);
+	[end: (result.loader.seen.Get: (result.loader.Key: named)) is not 0]
+
+	[Errors: ref Compiled result; : int]
+		int count: 0;
+		while each d in result.said.items
+			if not d.warning
+				count++;
+			;;
+		;;
+	[end: count]
+
+	# ---------------------------------------------------------------- the ways to check a file, most likely first
+
+	[Plans: Host host; bln of_runtime: false;]
+		str machine: ((MachineFor: path own) (WebFor: path own));
+
+		# a program by itself, unless its uses say it's in a subfolder of one. Then, or if it has errors by itself, it can be
+		# a module with a class of its own: lib/game.phi's phi.Game:Program, a kernel's phi.Wm:Kernel. The plans below find
+		# what it's a part of.
+		if is_program and top.len is 0
+			if (By: host machine '') return;
+		;;
+
+		# a load client: as phi load builds it, in a kernel or a program
+		if not is_program and not has_own_system and not of_runtime and (IsLoadClient)
+			str kernel: ('\nuse net.tcp;\nuse net.udp;\nphi.LoadMachine:Kernel\n{\n}\n' (LoadClasses));
+			if host is Host.PHI_OS
+				if (By: host kernel '') return;
+			;;
+			str user: ('\nuse net.sockets;\nphi.LoadMachine:Program\n{\n}\n' (LoadClasses));
+			if (By: host user '') return;
+		;;
+
+		# in a program with all of its system's runtime
+		if of_runtime
+			str root: (Paths.Join: (Paths.Folder: full) 'phi_check_runtime.phi');
+			new CheckPlan whole;
+			whole.added is 'use memory.program_heap;\nphi.PhiCheck:Program\n{\n}\n';
+			whole.root is root;
+			whole.whole_host is true;
+			whole.only_added is true;
+			whole.host is Host.LINUX;
+			if has_own_system
+				whole.host is own_system;
+			;;
+			if has_target
+				whole.host is target;
+			;;
+			if (Try: whole) return;
+			if not has_own_system
+				if not has_target
+					whole.host is Host.WINDOWS;
+				;;
+				if (Try: whole) return;
+			;;
+		;;
+
+		# a module in a subfolder, whose uses are written from the folder above it, as its program finds them: in the smallest
+		# program there, which isn't on the disk
+		if top.len > 0 and not has_own_system and not of_runtime
+			str used: (UseFrom: top);
+			str root: (Paths.Join: top 'phi_check_module.phi');
+			if host is Host.PHI_OS and not (HasBase: own Word.PROGRAM)
+				if (Only: host (used Checking.KERNEL_AROUND) root) return;
+			;;
+			if not (HasBase: own Word.OS)
+				if (Only: host (used Checking.PROGRAM_AROUND) root) return;
+			;;
+		;;
+
+		if not is_program and not has_own_system and not of_runtime
+			if host is not Host.PHI_OS
+				if (By: host (machine Checking.PROGRAM_AROUND) '') return;
+			;;
+			else
+				# (:OS classes are a 16-bit program's: nothing else takes them)
+				if not (HasBase: own Word.OS)
+					if (By: host (machine Checking.KERNEL_AROUND) '') return;
+					if (By: host (machine Checking.PROGRAM_AROUND) '') return;
+				;;
+				if (By: host (machine Checking.BOOT_AROUND) '') return;
+			;;
+		;;
+
+		# in a program that uses it, as it's built
+		if (InUsers) return;
+
+		# one system's module that nothing uses yet: in the smallest program for that system (it can't have a program added to
+		# it, as a file with one system's classes has only those)
+		if has_own_system and not of_runtime
+			str folder: top;
+			if folder.len is 0
+				folder is (Paths.Folder: full);
+			;;
+			Host its: own_system;
+			if has_target
+				its is target;
+			;;
+			bln done: (Only: its ((UseFrom: folder) Checking.PROGRAM_AROUND) (Paths.Join: folder 'phi_check_module.phi'));
+		;;
+	[end]
+
+	# the file (or root, a program that has it) with something added
+	[By: Host host; ptr<u8> added: ''; ptr<u8> root: ''; : bln]
+		new CheckPlan plan;
+		plan.host is host;
+		plan.added is added;
+		plan.root is root;
+	[end: (Try: plan)]
+
+	# a program that isn't on the disk
+	[Only: Host host; ptr<u8> added: ''; ptr<u8> root: ''; : bln]
+		new CheckPlan plan;
+		plan.host is host;
+		plan.added is added;
+		plan.root is root;
+		plan.only_added is true;
+	[end: (Try: plan)]
+
+	# this file's use from a folder above it
+	[UseFrom: ptr<u8> folder: ''; : str]
+		str relative: (Paths.Relative: folder (Paths.WithExtension: full ''));
+	[end: ('use ' (Strings.Replace: relative '/' '.') ';\n')]
+
+	# ---------------------------------------------------------------- the programs that use it
+
+	# The .phi files in this repository (or folder, without one) with a `use` of this file's name, then those with a `use` of
+	# theirs: a program can have a module through another. The first 8, as each is a whole compile.
+	[InUsers: : bln]
+		new FileNames files;
+		call Checking.PhiFiles: (Repository) files;
+		new ByWord seen;
+		call seen.Set: (Words.Lower: (Words.Of: full)) 1;
+		new FileNames used;
+		used.list++ full;
+		int found: 0;
+		while int next: 0; next < used.list.len; next++;
+			str name: (Paths.Stem: used.list:next);
+			while int i: 0; i < files.list.len; i++;
+				Word user: (Words.Lower: (Words.Of: files.list:i));
+				if (seen.Get: user) is not 0 continue;
+				new Buffer text;
+				if not (Files.Read: files.list:i text) continue;        # (gone since the folder was listed)
+				if not (Checking.Uses: (text.Text) name false) continue;
+				call seen.Set: user 1;
+				used.list++ files.list:i;
+				if (InUser: files.list:i) return true;
+				found++;
+				if found is 8 return false;
+			;;
+		;;
+	[end: false]
+
+	[InUser: ptr<u8> user: ''; : bln]
+		ref SourceFile theirs: new SourceFile;
+		if not (theirs.Load: user) return false;
+		ref DiagnosticBag said: new DiagnosticBag;
+		ref ProgramNode node: (Parsed: theirs said);
+		if (said.HasErrors) return false;
+		Host system: Host.PHI_OS;
+		if has_target
+			system is target;
+		;;
+		elif not (SystemOf: node addr system)
+			system is Host.PHI_OS;
+			if has_own_system
+				system is own_system;
+			;;
+		;;
+		str machine: ((MachineFor: user node) (WebFor: user node));
+		if (IsProgram: node)
+			if (By: system machine user) return true;
+			# the systems of the modules it uses
+			ref Compiled whole: new Compiled;
+			call Building.Prepare: whole Host.PHI_OS;
+			bln good: (whole.Compile: theirs false false);
+			new Systems others;
+			call others.Of: whole system;
+			while each other in others.list
+				if (By: other machine user) return true;
+			;;
+			return false;
+		;;
+		if (By: system (machine Checking.KERNEL_AROUND) user) return true;
+	[end: (By: system (machine Checking.PROGRAM_AROUND) user)]
+
+	# The folder above a file with a .git in it. Without one, the folder its uses are from, or else the highest of the three
+	# folders above it that show they're its project.
+	[Repository: : str]
+		str own_folder: (Paths.Folder: full);
+		str at_: own_folder;
+		while true
+			if (Files.Exists: (Paths.Join: at_ '.git')) return at_;     # (a file, in a worktree or a submodule)
+			if (Paths.Length: at_) <= (Paths.Root: at_) break;
+			at_ is (Paths.Folder: at_);
+		;;
+		if top.len > 0 return top;
+		str highest: own_folder;
+		str upper: own_folder;
+		while int i: 0; i < 3 and (Paths.Length: upper) > (Paths.Root: upper); i++;
+			upper is (Paths.Folder: upper);
+			if (Checking.IsProjectOf: upper own_folder)
+				highest is upper;
+			;;
+		;;
+	[end: highest]
+
+	# ---------------------------------------------------------------- what a file says of itself
+
+	[Parsed: ref SourceFile read; ref DiagnosticBag said; : ref ProgramNode]
+		ref ProgramNode node: new ProgramNode;
+		node.file is read;
+		new Parser parser;
+		call parser.Read: read said node;
+	[end: node]
+
+	[HasBase: ref ProgramNode node; Word base; : bln]
+		while each c in node.classes
+			if c.base is base return true;
+		;;
+	[end: false]
+
+	[HasClass: ref ProgramNode node; ptr<u8> name: ''; : bln]
+		Word word: (Words.Of: name);
+		while each c in node.classes
+			if c.name is word return true;
+		;;
+	[end: false]
+
+	# whether the file can be a program by itself; otherwise it's a module for one
+	[IsProgram: ref ProgramNode node; : bln]
+	[end: (HasBase: node Word.BOOTLOADER) or (HasBase: node Word.KERNEL) or (HasBase: node Word.PROGRAM)]
+
+	# the system a file's classes are for: phi.Sockets:Windows is Windows' alone
+	[SystemOf: ref ProgramNode node; ptr<Host> host: 0; : bln]
+		while each c in node.classes
+			if (Hosts.IsSystem: c.base)
+				host:0 is (Hosts.FirstOf: c.base);
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# whether a module is a client for phi load: it reads the class LoadSettings, which phi load makes
+	[IsLoadClient: : bln]
+	[end: not (HasClass: own 'LoadSettings') and (Strings.Contains: file.text 'LoadSettings.')]
+
+	# what a run of phi load adds to a load client: which machine it is and how many connections don't matter to a check
+	[LoadClasses: : str]
+	[end: ((MachineClass: 2 2 '0A000302' '0A000301') '\nphi.LoadSettings:Library\n{\n\tu32 connections: 1;\n\tu32 seconds: 1;\n\tu32 port: 4001;\n\tbln tls: false;\n\tstr host: \'\';\n\tu8 root[1];\n}\n')]
+
+	[MachineClass: int number: 0; int count: 0; ptr<u8> address: ''; ptr<u8> first: ''; : str]
+	[end: ('\nphi.Machine:Library\n{\n\tu32 number: ' number ';\n\tu32 count: ' count ';\n\tu32 address: 0x' address ';\n\tu32 first: 0x' first ';\n}\n')]
+
+	# The class Machine, for a file that's a machine of a network: it has a NAME.machines, or one next to it lists it. Which
+	# machine it is doesn't matter to a check.
+	[MachineFor: ptr<u8> name: ''; ref ProgramNode node; : str]
+		if (HasClass: node 'Machine') return '';
+		str whole: (Paths.Full: name);
+		str one: (MachineClass: 1 1 '0A000301' '0A000301');
+		if (Files.IsFile: (Paths.WithExtension: whole '.machines')) return one;
+		str folder: (Paths.Folder: whole);
+		new Listing here;
+		if not (Files.IsFolder: folder) return '';
+		if call here.Read: folder throws err return '';
+		while each other in here.names
+			if not (Strings.Ends: (Strings.Lower: other) '.machines') continue;
+			if (Checking.Lists: (Paths.Join: folder other) folder whole) return one;
+		;;
+	[end: '']
+
+	# The class TestWeb, for a test with a NAME.web folder, which phi test serves while it runs. Its addresses don't matter to
+	# a check.
+	[WebFor: ptr<u8> name: ''; ref ProgramNode node; : str]
+		if (HasClass: node 'TestWeb') return '';
+		if not (Files.IsFolder: (Paths.WithExtension: (Paths.Full: name) '.web')) return '';
+	[end: '\nphi.TestWeb:Library\n{\n\tstr url: \'http://10.0.2.2:80\';\n\tstr secure_url: \'https://10.0.2.2:443\';\n\tu8 root: 0x00 0x00;\n}\n']
+
+	# A use is found next to the file, next to its program or in the standard library. For a module by itself, one that's none
+	# of those says where its program must be: the nearest folder above it that has every such use. Nothing if it has none,
+	# or none does.
+	[FolderItsUsesAreFrom: ptr<u8> whole: ''; ref ProgramNode node; : str]
+		str here: (Paths.Folder: whole);
+		# (a program anywhere in a rootfs finds them next to its kernel, as it's built)
+		str kernels: '';
+		str upper: here;
+		while (Paths.Length: upper) > (Paths.Root: upper)
+			str name: (Paths.Name: upper);
+			if (Strings.Same: name 'rootfs') or (Strings.Ends: name '.rootfs')
+				kernels is (Paths.Folder: upper);
+				break;
+			;;
+			upper is (Paths.Folder: upper);
+		;;
+		new FileNames missing;
+		while each u in node.uses
+			str relative: ((Strings.Replace: (Words.Text: u.path) '.' '/') '.phi');
+			if (Files.IsFile: (Paths.Join: here relative)) continue;
+			if kernels.len > 0
+				if (Files.IsFile: (Paths.Join: kernels relative)) continue;
+			;;
+			if (Standard.Has: ('phi/' relative)) or (Building.HasVendor: (Words.Text: u.path)) continue;
+			missing.list++ relative;
+		;;
+		if missing.list.len is 0 return '';
+		upper is here;
+		while (Paths.Length: upper) > (Paths.Root: upper)
+			upper is (Paths.Folder: upper);
+			bln all: true;
+			while each relative in missing.list
+				if not (Files.IsFile: (Paths.Join: upper relative))
+					all is false;
+					break;
+				;;
+			;;
+			if all return upper;
+		;;
+	[end: '']
+}
+
+# The systems of the modules a program uses, but for one.
+struct.Systems
+{
+	Host list[];
+
+	[Of: ref Compiled result; Host but;]
+		new Checker one;
+		while int i: 0; i < result.loader.files.len; i++;
+			if result.loader.files:i.used is empty and not (i is 0 and (MainIsUsed: result)) continue;
+			ref SourceFile read: result.loader.files:i.file;
+			ref DiagnosticBag ignored: new DiagnosticBag;
+			ref ProgramNode node: (one.Parsed: read ignored);
+			Host system: Host.PHI_OS;
+			if not (one.SystemOf: node addr system) continue;
+			if system is but continue;
+			bln had: false;
+			while each s in list
+				if s is system
+					had is true;
+				;;
+			;;
+			if not had
+				list++ system;
+			;;
+		;;
+	[end]
+
+	[MainIsUsed: ref Compiled result; : bln]
+		Word main: (result.loader.Key: result.loader.main);
+		while each u in result.program.uses
+			if u.target is empty continue;
+			if (result.loader.Key: u.target) is main return true;
+		;;
+	[end: false]
+}
+
+phi.Checking:Library
+{
+	# the smallest programs a module is checked in
+	str KERNEL_AROUND: '\nphi.PhiCheck:Kernel\n{\n}\n';
+	str PROGRAM_AROUND: '\nphi.PhiCheck:Program\n{\n}\n';
+	str BOOT_AROUND: '\nphi.PhiCheck:Bootloader\n{\n}\n';
+
+	# bytes of its own for a file's text, with a zero after them
+	[Copied: ptr<u8> text: ''; int length: 0; : ptr<u8>]
+		ptr<u8> bytes: new u8[length + 1];
+		while int i: 0; i < length; i++;
+			bytes:i is text:i;
+		;;
+		bytes:length is 0;
+	[end: bytes]
+
+	[IsSpace: u8 c: 0; : bln]
+	[end: c is ' ' or (c >= 9 and c <= 13)]
+
+	[IsWordByte: u8 c: 0; : bln]
+	[end: (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c is '_' or c >= 0x80]
+
+	# whether a file has a line that uses NAME, or a.b.NAME; with starts, one that uses NAME.anything
+	[Uses: ptr<u8> text: ''; ptr<u8> name: ''; bln starts: false; : bln]
+		int length: (Strings.Length: name);
+		bln line: true;                     # nothing but spaces since the line's start
+		while int i: 0; text:i is not 0; i++;
+			if text:i is '\n'
+				line is true;
+				continue;
+			;;
+			if (IsSpace: text:i) continue;
+			if not line continue;
+			line is false;
+			if text:i is not 'u' or text:(i + 1) is not 's' or text:(i + 2) is not 'e' or not (IsSpace: text:(i + 3)) continue;
+			int k: i + 3;
+			while (IsSpace: text:k)
+				k++;
+			;;
+			while true
+				if (Strings.Starts: text + k name)
+					int after: k + length;
+					if starts
+						if text:after is '.' return true;
+						break;
+					;;
+					while (IsSpace: text:after)
+						after++;
+					;;
+					if text:after is ';' return true;
+				;;
+				if starts break;
+				int word: k;
+				while (IsWordByte: text:word)
+					word++;
+				;;
+				if word is k or text:word is not '.' break;
+				k is word + 1;
+			;;
+		;;
+	[end: false]
+
+	# whether a NAME.machines lists a file
+	[Lists: ptr<u8> manifest: ''; ptr<u8> folder: ''; ptr<u8> whole: ''; : bln]
+		new Buffer text;
+		if not (Files.Read: manifest text) return false;
+		str wanted: (Strings.Lower: whole);
+		new Pieces lines;
+		call lines.Lines: (text.Text);
+		while each raw in lines.parts
+			str line: (Strings.Trim: raw);
+			if line.len is 0 or line:0 is '#' or (Strings.Starts: line 'lose ') or (Strings.Starts: line 'card ') continue;
+			if (Strings.Starts: line 'mtu ') or (Strings.Same: line 'dhcp') continue;
+			new Pieces words;
+			call words.Words: line;
+			str file: (Paths.Full: (Paths.Join: folder words.parts:0));
+			if (Strings.Same: (Strings.Lower: file) wanted) return true;
+		;;
+	[end: false]
+
+	# Whether a folder above a module's is its project, and not only somewhere it happens to be (a .phi file left in the
+	# temporary folder says nothing): it has a kernel's rootfs, or a file right there uses something in the module's folder.
+	[IsProjectOf: ptr<u8> folder: ''; ptr<u8> module: ''; : bln]
+		new Listing here;
+		if call here.Read: folder throws err return false;
+		while int i: 0; i < here.names.len; i++;
+			if not (here.IsFolder: i) continue;
+			if (Strings.Same: here.names:i 'rootfs') or (Strings.Ends: here.names:i '.rootfs') return true;
+		;;
+		str from: (Strings.Replace: (Paths.Relative: folder module) '/' '.');
+		while int i: 0; i < here.names.len; i++;
+			if (here.IsFolder: i) or not (Strings.Ends: (Strings.Lower: here.names:i) '.phi') continue;
+			new Buffer text;
+			if not (Files.Read: (Paths.Join: folder here.names:i) text) return false;
+			if (Uses: (text.Text) from true) return true;
+		;;
+	[end: false]
+
+	# the .phi files in a folder and in those in it, but for what's built or hidden (.NAME.phi: an editor's copy of unsaved
+	# text, here for a moment), whatever case their names are written in
+	[PhiFiles: ptr<u8> folder: ''; FileNames files;]
+		new Listing here;
+		if call here.Read: folder throws err return;                # one that can't be read has nothing to go by
+		int order[];
+		while int i: 0; i < here.names.len; i++;
+			int k: order.len;
+			order++ i;
+			while k > 0
+				if not (Sooner: here.names:i here.names:(order:(k - 1))) break;
+				order:k is order:(k - 1);
+				k--;
+			;;
+			order:k is i;
+		;;
+		while each i in order
+			if (here.IsFolder: i) or here.names:i:0 is '.' continue;
+			if (Strings.Ends: (Strings.Lower: here.names:i) '.phi')
+				files.list++ (Paths.Join: folder here.names:i);
+			;;
+		;;
+		while each i in order
+			if not (here.IsFolder: i) or here.names:i:0 is '.' continue;
+			if (Strings.Same: here.names:i 'build') or (Strings.Same: here.names:i 'bin') or (Strings.Same: here.names:i 'obj') continue;
+			if (Strings.Same: here.names:i 'node_modules') continue;
+			call PhiFiles: (Paths.Join: folder here.names:i) files;
+		;;
+	[end]
+
+	# whether a sorts before b, small letters as capitals
+	[Sooner: ptr<u8> a: ''; ptr<u8> b: ''; : bln]
+		int i: 0;
+		while a:i is not 0 and (Capital: a:i) is (Capital: b:i)
+			i++;
+		;;
+	[end: (Capital: a:i) < (Capital: b:i)]
+
+	[Capital: u8 c: 0; : int]
+		if c >= 'a' and c <= 'z' return c - 32;
+	[end: c]
+}

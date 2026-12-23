@@ -199,7 +199,7 @@ phi.Statements:Library
 			;;
 			is OutStmt o
 				if scope.unit is UnitKind.PROGRAM
-					call Wrong: o.head.start o.head.stop 'user programs can\'t use ports; only the kernel can talk to hardware';
+					call Binder.Wrong: o.head.start o.head.stop 'user programs can\'t use ports; only the kernel can talk to hardware';
 				;;
 				call Expressions.Bind: o.port scope;
 				call Expressions.Bind: o.value scope;
@@ -247,7 +247,7 @@ phi.Statements:Library
 
 	[InLoop: int start: 0; int stop: 0; ptr<u8> name: 0;]
 		if loop_depth > 0 return;
-		call Wrong: start stop (name ' can only be used inside a while loop');
+		call Binder.Wrong: start stop (name ' can only be used inside a while loop');
 	[end]
 
 	[Log: ref Expr value; ref Scope scope;]
@@ -338,7 +338,7 @@ phi.Statements:Library
 		ptr<PhiType> type: (Binder.TypeOf: l.guard);
 		if not (type.IsError)
 			if (Binder.Is16: scope)
-				call Wrong: l.head.start l.head.stop 'locked needs 32-bit code (a Kernel or a Program): 16-bit code has one core';
+				call Binder.Wrong: l.head.start l.head.stop 'locked needs 32-bit code (a Kernel or a Program): 16-bit code has one core';
 			;;
 			elif not (type.IsLock) or not (Members.IsAssignable: l.guard)
 				call WrongIn: l.guard ('locked needs a lock, and \'' (Wording.Describe: l.guard) '\' is a ' (Types.Show: type) '; declare one like lock guard;');
@@ -349,7 +349,7 @@ phi.Statements:Library
 
 	[Throw: ThrowStmt t; ref Scope scope;]
 		if (Binder.Is16: scope)
-			call Wrong: t.head.start t.head.stop 'throw needs 32-bit code (a Kernel or a Program)';
+			call Binder.Wrong: t.head.start t.head.stop 'throw needs 32-bit code (a Kernel or a Program)';
 		;;
 		bln literal: false;
 		if t.values.list.len is 1
@@ -396,7 +396,7 @@ phi.Statements:Library
 		;;
 		ref MethodSymbol m: scope.method_;
 		if m is empty
-			call Wrong: r.head.start r.head.stop 'return can only be used inside a method';
+			call Binder.Wrong: r.head.start r.head.stop 'return can only be used inside a method';
 			return;
 		;;
 		ptr<u8> name: (Words.Text: m.decl.name);
@@ -407,7 +407,7 @@ phi.Statements:Library
 			return;
 		;;
 		if r.value is empty
-			call Wrong: r.head.start r.head.stop (name ' returns a value (it ends with [end: value]), so return needs one: return value;');
+			call Binder.Wrong: r.head.start r.head.stop (name ' returns a value (it ends with [end: value]), so return needs one: return value;');
 			return;
 		;;
 		ptr<PhiType> result: (Results.Of: m);
@@ -1030,7 +1030,7 @@ phi.Statements:Library
 		ref StructSymbol seen[];
 		while each b in w.branches
 			if b.type_name is Word.NONE
-				call Wrong: b.start b.stop 'this when picks a branch by the struct it holds, so each is names one, like is Player p';
+				call Binder.Wrong: b.start b.stop 'this when picks a branch by the struct it holds, so each is names one, like is Player p';
 				continue;
 			;;
 			ref StructSymbol of;
@@ -1043,7 +1043,7 @@ phi.Statements:Library
 					;;
 				;;
 				if again
-					call Wrong: b.type_start b.type_stop ((Words.Text: b.type_name) ' already has a branch in this when');
+					call Binder.Wrong: b.type_start b.type_stop ((Words.Text: b.type_name) ' already has a branch in this when');
 				;;
 				else
 					seen++ of;
@@ -1102,7 +1102,7 @@ phi.Statements:Library
 		if (v.type.IsError) return;                 # already reported
 		ptr<u8> name: (Words.Text: decl.name);
 		if v.type.kind is TypeKind.LOCK and decl.values.list.len > 0
-			call Wrong: decl.head.start decl.head.stop ('a lock starts free: declare it without a value, like lock ' name ';');
+			call Binder.Wrong: decl.head.start decl.head.stop ('a lock starts free: declare it without a value, like lock ' name ';');
 			return;
 		;;
 		if decl.is_new
@@ -1243,7 +1243,7 @@ phi.Statements:Library
 			;;
 		;;
 		ptr<u8> name: (Words.Text: decl.name);
-		call Wrong: decl.name_start decl.name_stop ('several values make \'' name '\' a str array of ' decl.values.list.len '; for one text built from them, put them in parentheses: str ' name ': ('
+		call Binder.Wrong: decl.name_start decl.name_stop ('several values make \'' name '\' a str array of ' decl.values.list.len '; for one text built from them, put them in parentheses: str ' name ': ('
 			together '); for an array, put each value that isn\'t a literal in its own: (' (AsWritten: decl.values.list:odd) ')');
 	[end]
 

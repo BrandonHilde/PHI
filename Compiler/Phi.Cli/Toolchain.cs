@@ -95,6 +95,21 @@ namespace Phi.Cli
             }
         }
 
+        /// <summary>
+        /// Which compiler builds a macOS program: this one, or the one written in PHI (Compiler/phi), or
+        /// both, which fails where they differ. PHI_COMPILER says; it's for the time there are two.
+        /// </summary>
+        public static WhichCompiler Compiler { get; } = (Environment.GetEnvironmentVariable("PHI_COMPILER") ?? "").Trim().ToLowerInvariant() switch
+        {
+            "" or "cs" => WhichCompiler.CSharp,
+            "phi" => WhichCompiler.Phi,
+            "both" => WhichCompiler.Both,
+            _ => throw new ArgumentException("PHI_COMPILER takes the compiler: cs, phi (the one written in PHI), or both (which checks that they make the same program)"),
+        };
+
+        /// <summary>The phi written in PHI, which PHI_SELF names, or phi-self beside this one.</summary>
+        public static string SelfHosted => Find("PHI_SELF", "phi-self", BesidePhi("phi-self"), preferFallbacks: true);
+
         public static string Qemu => Find("PHI_QEMU", "qemu-system-i386", QemuFallbacks);
 
         /// <summary>
@@ -153,6 +168,8 @@ namespace Phi.Cli
     }
 
     public enum Assembler { Nasm, Phi, Both }
+
+    public enum WhichCompiler { CSharp, Phi, Both }
 
     /// <param name="Tool">the one that made it, or that failed, for a message</param>
     /// <param name="Output">what it printed</param>

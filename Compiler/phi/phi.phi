@@ -7,10 +7,13 @@ use inside;
 use standard;
 use program;
 use command.building;
+use command.checking;
+use command.formatting;
 use command.options;
 use command.say;
 use command.tools;
 use command.usage;
+use command.vendoring;
 use user.environment;
 use user.files;
 use user.paths;
@@ -70,7 +73,18 @@ phi.Phi:Program
 			call Build: true;
 			return;
 		;;
-		str others: 'check' 'fmt' 'vendor' 'test' 'compare' 'profile' 'load' 'lsp' 'fuzz' 'serve';
+		if (Strings.Same: command 'check')
+			call Check;
+			return;
+		;;
+		if (Strings.Same: command 'fmt')
+			bln checks: (options.Flag: '--check');
+			exit (Formatting.Run: options.rest checks);
+		;;
+		if (Strings.Same: command 'vendor')
+			exit (Vendoring.Show);
+		;;
+		str others: 'test' 'compare' 'profile' 'load' 'lsp' 'fuzz' 'serve';
 		while each other in others
 			if (Strings.Same: command other)
 				call Say.Fail: ('phi ' command ' isn\'t in this phi yet: it\'s the one written in PHI, which builds and runs macOS programs so far');
@@ -122,6 +136,34 @@ phi.Phi:Program
 			if (Strings.Same: one given) return;
 		;;
 		call Usage.Refuse: why;
+	[end]
+
+	[Check]
+		new Checker checker;
+		checker.has_target is (options.Target: addr checker.target);
+		if options.rest.len is not 1
+			call Usage.Refuse: 'check needs exactly one .phi file';
+		;;
+		str file: options.rest:0;
+		if not (Files.IsFile: file)
+			call Usage.Refuse: ('file not found: ' file);
+		;;
+		call checker.Check: file;
+		ref Compiled made_: checker.best;
+		new Buffer text;
+		while each d in made_.said.items
+			call d.Show: text;
+			call text.AddByte: '\n';
+		;;
+		call Say.ToErrors: (text.Text);
+		if (made_.said.HasErrors)
+			exit 1;
+		;;
+		if checker.best_host is Host.LINUX64 or checker.best_host is Host.WINDOWS64
+			# (what 64-bit x86 code can't do is found by its generator)
+			call Say.Fail: 'this phi, the one written in PHI, can\'t check all of a 64-bit Linux or Windows program yet; what it can check has no errors';
+		;;
+		log file ': no errors\n';
 	[end]
 
 	# phi build and phi run

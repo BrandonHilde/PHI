@@ -279,7 +279,7 @@ phi.Checks:Library
 		ptr<u8> its: (Words.Text: iface.name);
 		ref MethodSymbol m;
 		if not (Callees.StructMethod: s wanted.name scope m)
-			call Wrong: s.decl.start s.decl.stop (name ' has ' its ', so it needs a method [' (Header: wanted) ']');
+			call Binder.Wrong: s.decl.start s.decl.stop (name ' has ' its ', so it needs a method [' (Header: wanted) ']');
 			return;
 		;;
 		if iface.signatures.len <= i return;
@@ -301,7 +301,7 @@ phi.Checks:Library
 			;;
 		;;
 		if not same
-			call Wrong: m.decl.start m.decl.stop (name '.' method_ ' has to take what ' its ' says: [' (Header: wanted) ']');
+			call Binder.Wrong: m.decl.start m.decl.stop (name '.' method_ ' has to take what ' its ' says: [' (Header: wanted) ']');
 			return;
 		;;
 		# (numbers, characters and pointers are told apart only where the interface says which)
@@ -325,7 +325,7 @@ phi.Checks:Library
 		if wanted.declared_result is empty
 			as_ is ' (as ' (Words.Text: iface.members:0.name) '.' (Words.Text: wanted.name) ' does)';
 		;;
-		call Wrong: m.decl.start m.decl.stop (name '.' method_ ' returns ' (Returns: (Results.Of: m)) ', but ' its '\'s ' (Words.Text: wanted.name) ' returns ' (Returns: expected.result)
+		call Binder.Wrong: m.decl.start m.decl.stop (name '.' method_ ' returns ' (Returns: (Results.Of: m)) ', but ' its '\'s ' (Words.Text: wanted.name) ' returns ' (Returns: expected.result)
 			as_ ': every struct with ' its ' has to return the same');
 	[end]
 
@@ -1045,7 +1045,7 @@ phi.Checks:Library
 			if all.expression is PointerViewExpr v
 				if v.passed or v.head.type is 0 continue;
 				if (v.head.type.IsError) continue;
-				call Wrong: v.head.start v.head.stop 'an array made with `as` can only be passed to a method that takes an array (u8 bytes[])';
+				call Binder.Wrong: v.head.start v.head.stop 'an array made with `as` can only be passed to a method that takes an array (u8 bytes[])';
 			;;
 		;;
 	[end]
@@ -1232,7 +1232,7 @@ phi.Checks:Library
 				if boot.used_builtins:jump
 					ref ClassDecl first: boot.classes:0;
 					Binder.file is first.file;
-					call Wrong: first.base_start first.base_stop 'Bootloader.JumpToSectorTwo needs a class that inherits OS to jump to';
+					call Binder.Wrong: first.base_start first.base_stop 'Bootloader.JumpToSectorTwo needs a class that inherits OS to jump to';
 				;;
 			;;
 		;;

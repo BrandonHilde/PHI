@@ -103,6 +103,26 @@ phi.Hosts:Library
 	[IsSystem: Word base; : bln]
 	[end: base >= Word.LINUX and base <= Word.PHI_OS]
 
+	# (the first of those it's for: :Linux is both widths')
+	[FirstOf: Word base; : Host]
+		when base
+			is Word.LINUX Word.LINUX32
+				return Host.LINUX;
+			;;
+			is Word.LINUX64
+				return Host.LINUX64;
+			;;
+			is Word.WINDOWS
+				return Host.WINDOWS;
+			;;
+			is Word.MAC_OS
+				return Host.MACOS;
+			;;
+			else
+			;;
+		;;
+	[end: Host.PHI_OS]
+
 	[IsBase: Host host; Word base; : bln]
 		when base
 			is Word.LINUX

@@ -552,25 +552,25 @@ phi.IrPeephole:Library
 	[ZeroWhatsReadFirst: ref IrFunction fn;]
 		new Liveness live;
 		call live.Of: fn;
-		VReg first[];
+		int first[];
 		while int v: 1; v < fn.values.len; v++;
-			VReg one: v as VReg;
-			if (live.In: 0 one)
-				# (in order of their numbers in the C#: ValueInfo.id)
-				first++ one;
-				int k: first.len - 1;
-				while k > 0
-					if fn.values:(first:(k - 1) as int).id <= fn.values:v.id break;
-					first:k is first:(k - 1);
-					k--;
-				;;
-				first:k is one;
+			if (live.In: 0 v as VReg)
+				first++ v;
 			;;
 		;;
-		ref Block entry: fn.blocks:0;
+		if first.len is 0 return;
+		# (in order of their numbers in the C#, ValueInfo.id, and of two with one number as its set has them)
+		new LiveOrder settling;
+		call settling.Settle: fn 0 first 0;
+		new Sorted order;
 		while each v in first
+			call order.Add: fn.values:v.id v;
+		;;
+		call order.Sort;
+		ref Block entry: fn.blocks:0;
+		while each v in order.items
 			ref ConstI zero: new ConstI;
-			zero.dst is v;
+			zero.dst is v as VReg;
 			call entry.Insert: 0 zero;
 		;;
 	[end]

@@ -1,0 +1,78 @@
+# phi vendor: the C libraries that come with PHI, each used whole from one line.
+use command.building;
+use command.say;
+use data.buffer;
+use data.json;
+use user.files;
+use user.paths;
+use user.strings;
+
+phi.Vendoring:Library
+{
+	# what there is; its exit code
+	[Show: : int]
+		str folder: (Building.Vendor);
+		if folder.len is 0
+			call Say.Error: 'there\'s no vendor folder beside phi (a release has one; PHI_VENDOR names another)';
+			return 1;
+		;;
+		log 'the C libraries in ' folder ':\n\n';
+		new Listing here;
+		if call here.Read: folder throws err
+			call Say.Fail: ('can\'t read ' folder ': ' err.text);
+		;;
+		while int i: 0; i < here.names.len; i++;
+			if (here.IsFolder: i)
+				call Package: (Paths.Join: folder here.names:i);
+			;;
+		;;
+		log '\nEach folder\'s README has an example; vendor/README says how a C library reads in PHI.\n';
+	[end: 0]
+
+	[Package: ptr<u8> package: '';]
+		new Buffer text;
+		str file: (Paths.Join: package 'package.json');
+		if not (Files.IsFile: file) return;
+		if not (Files.Read: file text)
+			call Say.Fail: ('can\'t read ' file);
+		;;
+		new Json json;
+		if not (json.Parse: (text.Text) text.bytes.len)
+			call Say.Fail: (file ': ' json.error);
+		;;
+		ptr<u8> name: (json.Text: (json.Find: 0 'name'));
+		# (a library whose own files weren't fetched is there to read, not yet to build with)
+		bln fetched: (json.Find: 0 'system') >= 0 or ((json.Find: 0 'downloads') < 0 and (json.Find: 0 'build') < 0);
+		str systems: 'windows64' 'windows' 'macos' 'linux64';
+		while each system in systems
+			if (Files.IsFolder: (Paths.Join: package system))
+				fetched is true;
+			;;
+		;;
+		log '  ' name ' ' (json.Text: (json.Find: 0 'version'));
+		if not fetched
+			log '   (its files aren\'t here: python3 vendor/fetch.py)';
+		;;
+		log '\n      ' (json.Text: (json.Find: 0 'about')) '\n';
+		int bindings: (json.Find: 0 'bindings');
+		if (json.Is: bindings JsonKind.LIST)
+			int one: (json.First: bindings);
+			while one >= 0
+				call Module: json one name;
+				one is (json.Next: one);
+			;;
+			return;
+		;;
+		call Module: json bindings name;
+	[end]
+
+	[Module: Json json; int module: 0; ptr<u8> name: '';]
+		str used: ('use vendor.' name);
+		int output: (json.Find: module 'output');
+		if output >= 0
+			used++ '.' (Paths.Stem: (json.Text: output));
+		;;
+		used++ ';';
+		log '      ' (Strings.PadRight: used 28) ' called as ' (json.Text: (json.Find: module 'alias')) '.\n';
+	[end]
+}

@@ -1,0 +1,555 @@
+# phi fmt: the layout of a file, and nothing that changes what it means (Compiler/Phi.Compiler/Language/Formatter.cs). Each
+# line is indented by what it's inside, with tabs; a line that carries on the one before keeps how much deeper it is, which
+# is what says it carries on (Parser.AtEndOfValues); comments stay, at the depth of the code after them; trailing spaces go.
+# In a call with several arguments, one that's an expression gets parentheses, so a reader doesn't have to count:
+# call Add: x (y + h) w; What's between the lines of an asm block, a block comment or a long string isn't touched.
+use command.say;
+use command.usage;
+use source;
+use syntax.parser;
+use syntax.token;
+use syntax.tree;
+use words;
+use data.buffer;
+use user.files;
+use user.paths;
+use user.strings;
+
+# what a { opens
+enum.LaidBlock
+{
+	PLAIN
+	INTERFACE
+	ENUM
+}
+
+struct.LaidLine
+{
+	int from;                       # its text, without the end of the line
+	int to;
+	int first;                      # its tokens: from first on, count of them
+	int count;
+	int tabs;                       # how it's written: tabs and its trimmed text, or (-1) as it was, or (-2) nothing
+	bln inside;                     # it starts inside a token
+}
+
+struct.Layout
+{
+	ref SourceFile file;
+	LaidLine lines[];
+	int waiting[];                  # comment lines, for the code after them to place
+	u8 blocks[];
+	int depth;
+	int brackets;
+	bln terminated;
+	bln opens;
+	bln guarded;
+	Word declaring;
+
+	# the file's text laid out, in out_
+	[Of: ref SourceFile laid; Buffer out_;]
+		file is laid;
+		bln returns: (Strings.Contains: file.text '\r\n');
+		call Lines: returns;
+		call Places: returns;
+		int head_width: 0;
+		int head_tabs: 0;
+		bln in_comment: false;
+		terminated is true;
+		declaring is Word.NONE;
+
+		while int i: 0; i < lines.len; i++;
+			int from: lines:i.from;
+			int to: lines:i.to;
+			call Trim: addr from addr to;
+			if lines:i.inside or in_comment
+				lines:i.tabs is -1;
+				if in_comment
+					while int k: from; k < to; k++;
+						if file.text:k is '#'
+							in_comment is false;
+						;;
+					;;
+				;;
+				if lines:i.inside
+					call Respond: i;
+				;;
+				continue;
+			;;
+			if lines:i.count is 0
+				if from is to
+					lines:i.tabs is -2;
+				;;
+				elif to is from + 1 and file.text:from is '#'
+					in_comment is true;
+					lines:i.tabs is -1;
+				;;
+				else
+					waiting++ i;
+				;;
+				continue;
+			;;
+
+			TokenKind first: file.tokens:(lines:i.first).kind;
+			Word word: file.tokens:(lines:i.first).word;
+			bln closer: first is TokenKind.CLOSE_BRACE or first is TokenKind.DOUBLE_SEMICOLON or (AtMethodEnd: i 0);
+			int width: (Width: lines:i.from lines:i.to);
+			bln more: brackets > 0;
+			if not terminated and not closer and first is not TokenKind.OPEN_BRACE and width > head_width
+				more is true;
+			;;
+			int tabs: 0;
+			if more
+				int deeper: (width - head_width + 3) / 4;
+				if deeper < 1
+					deeper is 1;
+				;;
+				tabs is head_tabs + deeper;
+				call Place: tabs;
+			;;
+			else
+				if opens
+					depth++;
+				;;
+				opens is false;
+				guarded is false;
+				if closer
+					call Out;
+				;;
+				tabs is depth;
+				head_width is width;
+				head_tabs is tabs;
+				if closer
+					call Place: tabs + 1;
+				;;
+				else
+					call Place: tabs;
+				;;
+				if first is TokenKind.IDENTIFIER
+					if word is Word.IF or word is Word.ELIF
+						opens is true;
+						guarded is true;
+					;;
+					elif word is Word.WHILE or word is Word.WHEN or word is Word.UNSAFE or word is Word.LOCKED or word is Word.ELSE or word is Word.IS
+						opens is true;
+					;;
+					declaring is word;
+				;;
+				elif first is TokenKind.OPEN_BRACKET and not (AtMethodEnd: i 0)
+					opens is not (InBlock: LaidBlock.INTERFACE);
+				;;
+			;;
+			lines:i.tabs is tabs;
+			call Respond: i;
+		;;
+		call Place: 0;
+		call Write: returns out_;
+	[end]
+
+	# the depth one less, but never below 0
+	[Out]
+		if depth > 0
+			depth--;
+		;;
+	[end]
+
+	[InBlock: LaidBlock kind; : bln]
+		if blocks.len is 0 return false;
+	[end: blocks:(blocks.len - 1) is kind as u8]
+
+	[Place: int tabs: 0;]
+		while each c in waiting
+			lines:c.tabs is tabs;
+		;;
+		waiting.len is 0;
+	[end]
+
+	# what a line's tokens open and close
+	[Respond: int i: 0;]
+		int first: lines:i.first;
+		int count: lines:i.count;
+		while int k: 0; k < count; k++;
+			int t: first + k;
+			when file.tokens:t.kind
+				is TokenKind.OPEN_PAREN TokenKind.OPEN_BRACKET
+					brackets++;
+				;;
+				is TokenKind.CLOSE_PAREN TokenKind.CLOSE_BRACKET
+					if brackets > 0
+						brackets--;
+					;;
+				;;
+				is TokenKind.OPEN_BRACE
+					if file.tokens:(t + 1).kind is TokenKind.RAW_BLOCK continue;
+					LaidBlock kind: LaidBlock.PLAIN;
+					if declaring is Word.INTERFACE
+						kind is LaidBlock.INTERFACE;
+					;;
+					elif declaring is Word.ENUM
+						kind is LaidBlock.ENUM;
+					;;
+					blocks++ kind as u8;
+					depth++;
+				;;
+				is TokenKind.CLOSE_BRACE
+					if t > 0
+						if file.tokens:(t - 1).kind is TokenKind.RAW_BLOCK continue;
+					;;
+					if blocks.len > 0
+						blocks.len is blocks.len - 1;
+					;;
+					if k > 0
+						call Out;
+					;;
+				;;
+				is TokenKind.DOUBLE_SEMICOLON
+					if k > 0
+						if opens
+							opens is false;
+						;;
+						else
+							call Out;
+						;;
+					;;
+				;;
+				else
+				;;
+			;;
+		;;
+		if count is 0 return;
+		TokenKind last: file.tokens:(first + count - 1).kind;
+		if guarded and brackets is 0 and last is TokenKind.SEMICOLON
+			opens is false;
+			guarded is false;
+		;;
+		terminated is false;
+		if brackets is not 0 return;
+		if opens or (InBlock: LaidBlock.ENUM)
+			terminated is true;
+			return;
+		;;
+		when last
+			is TokenKind.SEMICOLON TokenKind.DOUBLE_SEMICOLON TokenKind.OPEN_BRACE TokenKind.CLOSE_BRACE TokenKind.RAW_BLOCK TokenKind.CLOSE_BRACKET
+				terminated is true;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# whether a line's token k starts [end
+	[AtMethodEnd: int i: 0; int k: 0; : bln]
+		if k + 1 >= lines:i.count return false;
+		int t: lines:i.first + k;
+		if file.tokens:t.kind is not TokenKind.OPEN_BRACKET return false;
+	[end: file.tokens:(t + 1).kind is TokenKind.IDENTIFIER and (Strings.Same: (Words.Text: file.tokens:(t + 1).word) 'end')]
+
+	# ---------------------------------------------------------------- lines
+
+	[Lines: bln returns: false;]
+		int from: 0;
+		while int i: 0; i <= file.size; i++;
+			if i < file.size and file.text:i is not '\n' continue;
+			LaidLine one;
+			one.from is from;
+			one.to is i;
+			if i < file.size and i > from
+				if file.text:(i - 1) is '\r'
+					one.to is i - 1;
+				;;
+			;;
+			one.first is 0;
+			one.count is 0;
+			one.tabs is 0;
+			one.inside is false;
+			lines++ one;
+			from is i + 1;
+		;;
+	[end]
+
+	# which tokens start on each line, and which lines start inside one
+	[Places: bln returns: false;]
+		int line: 0;
+		while int t: 0; t < file.tokens.len; t++;
+			if file.tokens:t.kind is TokenKind.END break;
+			while line + 1 < lines.len
+				if lines:(line + 1).from > file.tokens:t.start break;
+				line++;
+			;;
+			if lines:line.count is 0
+				lines:line.first is t;
+			;;
+			lines:line.count is lines:line.count + 1;
+			while int l: line + 1; l < lines.len; l++;
+				if lines:l.from >= file.tokens:t.stop break;
+				lines:l.inside is true;
+			;;
+		;;
+	[end]
+
+	# how many bytes the space (of any script) at a place is, or 0 if there's none
+	[Space: int at_: 0; : int]
+		u8 c: file.text:at_;
+		if c is ' ' or (c >= 9 and c <= 13) return 1;
+		if c < 0xC2 return 0;
+		u8 d: file.text:(at_ + 1);
+		if c is 0xC2 and (d is 0x85 or d is 0xA0) return 2;
+		if c < 0xE1 or d is 0 return 0;
+		u8 e: file.text:(at_ + 2);
+		if c is 0xE1 and d is 0x9A and e is 0x80 return 3;
+		if c is 0xE2 and d is 0x80 and (e <= 0x8A or e is 0xA8 or e is 0xA9 or e is 0xAF) return 3;
+		if c is 0xE2 and d is 0x81 and e is 0x9F return 3;
+		if c is 0xE3 and d is 0x80 and e is 0x80 return 3;
+	[end: 0]
+
+	# from and to without the spaces at either end
+	[Trim: ptr<int> from: 0; ptr<int> to: 0;]
+		int a: from:0;
+		int b: to:0;
+		while a < b
+			int size: (Space: a);
+			if size is 0 break;
+			a is a + size;
+		;;
+		while b > a
+			if (Space: b - 1) is 1
+				b--;
+				continue;
+			;;
+			if b - a >= 2 and (Space: b - 2) is 2
+				b is b - 2;
+				continue;
+			;;
+			if b - a >= 3 and (Space: b - 3) is 3
+				b is b - 3;
+				continue;
+			;;
+			break;
+		;;
+		from:0 is a;
+		to:0 is b;
+	[end]
+
+	# the width of a line's leading spaces and tabs, as the parser counts them (a tab is 4)
+	[Width: int from: 0; int to: 0; : int]
+		int width: 0;
+		while int i: from; i < to; i++;
+			if file.text:i is '\t'
+				width is width + 4;
+			;;
+			elif file.text:i is ' '
+				width++;
+			;;
+			else
+				break;
+			;;
+		;;
+	[end: width]
+
+	# the lines as they're laid out, with one end of line after the last that has anything
+	[Write: bln returns: false; Buffer out_;]
+		int stop: lines.len;
+		while stop > 0
+			if lines:(stop - 1).tabs is -2
+				stop--;
+				continue;
+			;;
+			if lines:(stop - 1).tabs is -1 and lines:(stop - 1).from is lines:(stop - 1).to
+				stop--;
+				continue;
+			;;
+			break;
+		;;
+		while int i: 0; i < stop; i++;
+			int from: lines:i.from;
+			int to: lines:i.to;
+			if lines:i.tabs >= 0
+				call out_.AddRepeated: '\t' lines:i.tabs;
+				call Trim: addr from addr to;
+			;;
+			if lines:i.tabs > -2
+				call out_.AddBytes: file.text + from to - from;
+			;;
+			if returns
+				call out_.AddByte: '\r';
+			;;
+			call out_.AddByte: '\n';
+		;;
+		if stop is 0
+			if returns
+				call out_.AddByte: '\r';
+			;;
+			call out_.AddByte: '\n';
+		;;
+	[end]
+}
+
+phi.Formatting:Library
+{
+	# a file's text laid out, or false when it doesn't parse (what's wrong is in said)
+	[Format: ref SourceFile file; ref DiagnosticBag said; Buffer out_; : bln]
+		new Parser parser;
+		parser.noting is true;
+		ref ProgramNode node: new ProgramNode;
+		node.file is file;
+		call parser.Read: file said node;
+		if (said.HasErrors) return false;
+
+		# parentheses around each argument that's an expression, in a call that has several
+		u8 marks[];
+		while int i: 0; i <= file.size; i++;
+			marks++ 0;
+		;;
+		bln any: false;
+		while each one in parser.listed
+			if one.argument is BinaryExpr b
+				if (Wrapped: file one.first one.last) continue;
+				int from: file.tokens:(one.first).start;
+				int to: file.tokens:(one.last).stop;
+				marks:from is marks:from | 1;
+				marks:to is marks:to | 2;
+				any is true;
+			;;
+		;;
+		new Buffer text;
+		while int i: 0; i <= file.size; i++;
+			if (marks:i & 2) is not 0
+				call text.AddByte: ')';
+			;;
+			if (marks:i & 1) is not 0
+				call text.AddByte: '(';
+			;;
+			if i < file.size
+				call text.AddByte: file.text:i;
+			;;
+		;;
+		ref SourceFile laid: file;
+		if any
+			laid is (Again: file text);
+		;;
+		new Layout layout;
+		call layout.Of: laid out_;
+	[end: true]
+
+	# the text with its parentheses, and its tokens
+	[Again: ref SourceFile file; Buffer text; : ref SourceFile]
+		ref SourceFile laid: new SourceFile;
+		int size: text.bytes.len;
+		ptr<u8> bytes: new u8[size + 1];
+		while int i: 0; i < size; i++;
+			bytes:i is text.bytes:i;
+		;;
+		bytes:size is 0;
+		call laid.Read: (Words.Text: file.path) bytes size;
+		new Parser parser;
+		ref DiagnosticBag ignored: new DiagnosticBag;
+		ref ProgramNode node: new ProgramNode;
+		node.file is laid;
+		call parser.Read: laid ignored node;
+	[end: laid]
+
+	# do the first and last token make one pair of parentheses? ((a + b) * c isn't: its first closes early)
+	[Wrapped: ref SourceFile file; int first: 0; int last: 0; : bln]
+		if file.tokens:first.kind is not TokenKind.OPEN_PAREN return false;
+		int depth: 0;
+		while int i: first; i <= last; i++;
+			if file.tokens:i.kind is TokenKind.OPEN_PAREN
+				depth++;
+			;;
+			elif file.tokens:i.kind is TokenKind.CLOSE_PAREN
+				depth--;
+				if depth is 0 return i is last;
+			;;
+		;;
+	[end: false]
+
+	# phi fmt: each file or folder of .phi files named, laid out in place. Its exit code.
+	[Run: str paths[]; bln checks: false; : int]
+		if paths.len is 0
+			call Usage.Refuse: 'fmt needs a .phi file or a folder';
+		;;
+		new FormatList files;
+		while each path in paths
+			if (Files.IsFile: path)
+				files.names++ path;
+			;;
+			elif (Files.IsFolder: path)
+				call files.In: path;
+			;;
+			else
+				call Usage.Refuse: ('file not found: ' path);
+			;;
+		;;
+		int changed: 0;
+		int failed: 0;
+		while each path in files.names
+			ref SourceFile file: new SourceFile;
+			if call file.Load: path throws err
+				call Say.Fail: ('can\'t read ' path ': ' err.text);
+			;;
+			ref DiagnosticBag said: new DiagnosticBag;
+			new Buffer laid;
+			if not (Format: file said laid)
+				call Say.All: said false;
+				failed++;
+				continue;
+			;;
+			if laid.bytes.len is file.size
+				if (Same: laid file) continue;
+			;;
+			changed++;
+			if checks
+				log path ' would change\n';
+				continue;
+			;;
+			if call Files.Write: path laid throws err
+				call Say.Fail: ('can\'t write ' path ': ' err.text);
+			;;
+			log path ' laid out\n';
+		;;
+		if failed is 1
+			call Say.ToErrors: '1 file left alone, with errors to fix first\n';
+		;;
+		elif failed > 0
+			call Say.ToErrors: (failed ' files left alone, with errors to fix first\n');
+		;;
+		if changed is 0 and failed is 0
+			if files.names.len is 1
+				log '1 file laid out already\n';
+			;;
+			else
+				log files.names.len ' files laid out already\n';
+			;;
+		;;
+		if failed > 0 or (checks and changed > 0) return 1;
+	[end: 0]
+
+	[Same: Buffer laid; ref SourceFile file; : bln]
+		while int i: 0; i < file.size; i++;
+			if laid.bytes:i is not file.text:i return false;
+		;;
+	[end: true]
+}
+
+struct.FormatList
+{
+	str names[];
+
+	# the .phi files in a folder and in those in it, but for what's built or hidden
+	[In: ptr<u8> folder: '';]
+		new Listing here;
+		if call here.Read: folder throws err
+			call Say.Fail: ('can\'t read ' folder ': ' err.text);
+		;;
+		while int i: 0; i < here.names.len; i++;
+			if (here.IsFolder: i) or not (Strings.Ends: (Strings.Lower: here.names:i) '.phi') continue;
+			names++ (Paths.Join: folder here.names:i);
+		;;
+		while int i: 0; i < here.names.len; i++;
+			if not (here.IsFolder: i) or here.names:i:0 is '.' continue;
+			if (Strings.Same: here.names:i 'build') or (Strings.Same: here.names:i 'bin') or (Strings.Same: here.names:i 'obj') continue;
+			if (Strings.Same: here.names:i 'node_modules') continue;
+			call In: (Paths.Join: folder here.names:i);
+		;;
+	[end]
+}

@@ -1,6 +1,6 @@
 # What the binder knows while it works, and what it hands on (the fields of Binder, and BoundProgram, in
 # Compiler/Phi.Compiler/Semantics/Binder.cs). The binder is several classes, each a part of the work on
-# the state here: Binder.file is the file what's being bound came from, and call Wrong: ... says an
+# the state here: Binder.file is the file what's being bound came from, and call Binder.Wrong: ... says an
 # error in it.
 use words;
 use source;
@@ -336,7 +336,7 @@ phi.Binder:Library
 	# the same, about an expression
 	[WrongIn: ref Expr e; ptr<u8> message: 0;]
 		ptr<ExprHead> head: (e.Head);
-		call Wrong: head.start head.stop message;
+		call Binder.Wrong: head.start head.stop message;
 	[end]
 
 	# what binding found an expression is; one that isn't bound is an error's

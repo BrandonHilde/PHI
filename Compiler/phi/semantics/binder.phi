@@ -160,7 +160,7 @@ phi.Binding:Library
 					;;
 				;;
 				if own
-					call Wrong: n.head.start n.head.stop ('a parameter\'s default can\'t use the method\'s own variables or parameters (\'' (Words.Text: n.name) '\')');
+					call Binder.Wrong: n.head.start n.head.stop ('a parameter\'s default can\'t use the method\'s own variables or parameters (\'' (Words.Text: n.name) '\')');
 					return;
 				;;
 			;;

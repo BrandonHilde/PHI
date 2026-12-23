@@ -73,6 +73,16 @@ namespace Phi.Cli
                                         bool listing = false, Host host = Host.PhiOS, bool debug = false, int stack = 0, bool v2 = false, bool app = false,
                                         int? diskMegabytes = null)
         {
+            // (the compiler that's written in PHI, Compiler/phi, for the systems it builds for: SelfHostPlan.md)
+            if (host.IsMacOS() && Toolchain.Compiler == WhichCompiler.Phi) return SelfHosted.Build(phiFile, outDir, appendSource, debug, app);
+            BuildResult built = BuildHere(phiFile, outDir, appendSource, kernel, listing, host, debug, stack, v2, app, diskMegabytes);
+            if (host.IsMacOS() && Toolchain.Compiler == WhichCompiler.Both) SelfHosted.Compare(built, phiFile, outDir, appendSource, debug, app);
+            return built;
+        }
+
+        static BuildResult BuildHere(string phiFile, string outDir, string appendSource, string? kernel, bool listing, Host host, bool debug, int stack, bool v2, bool app,
+                                     int? diskMegabytes)
+        {
             string name = Path.GetFileNameWithoutExtension(phiFile);
             Phi.Compiler.CodeGen.X86Generator.MainStack = stack;
             Phi.Compiler.CodeGen.X86Generator.X8664V2 = v2;

@@ -24,7 +24,7 @@ phi.Guards:Library
 	[Bind: ref ThrowsExpr t; ref Scope scope;]
 		t.head.type is Types.bln_;
 		if (Binder.Is16: scope)
-			call Wrong: t.head.start t.head.stop 'catching errors needs 32-bit code (a Kernel or a Program)';
+			call Binder.Wrong: t.head.start t.head.stop 'catching errors needs 32-bit code (a Kernel or a Program)';
 		;;
 		# the callee first, without the call's target: a method that says which answers mean it failed gets its
 		# answer looked at inside the guard

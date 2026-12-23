@@ -139,7 +139,7 @@ phi.Vecs:Library
 			;;
 		;;
 		if why.len > 0
-			call Wrong: b.head.start b.head.stop why;
+			call Binder.Wrong: b.head.start b.head.stop why;
 			return;
 		;;
 		call Converting.Convert: b.left vec_ 'the left side';
@@ -189,11 +189,11 @@ phi.Vecs:Library
 		ptr<u8> name: (Words.Text: method_);
 		int wanted: (Callees.vec_methods.Get: method_) - 1;
 		if wanted < 0
-			call Wrong: start stop ((Binder.An: v) ' has no method ' name '; its methods are ' (Callees.VecNames));
+			call Binder.Wrong: start stop ((Binder.An: v) ' has no method ' name '; its methods are ' (Callees.VecNames));
 			return false;
 		;;
 		if arguments.list.len is not wanted
-			call Wrong: start stop (name ' is given ' (Wording.Plural: wanted 'value') ', and this gives it ' arguments.list.len);
+			call Binder.Wrong: start stop (name ' is given ' (Wording.Plural: wanted 'value') ', and this gives it ' arguments.list.len);
 			return false;
 		;;
 		while each a in arguments.list
@@ -202,7 +202,7 @@ phi.Vecs:Library
 		;;
 		str why: (WhyNot: name v);
 		if why.len > 0
-			call Wrong: start stop why;
+			call Binder.Wrong: start stop why;
 			return false;
 		;;
 		ptr<PhiType> result: v;
@@ -219,7 +219,7 @@ phi.Vecs:Library
 			call Converting.Convert: arguments.list:0 result 'what\'s picked where the mask is set';
 			call Converting.Convert: arguments.list:1 result 'what\'s picked where it isn\'t';
 			if (result.Lanes) is not (v.Lanes)
-				call Wrong: start stop ('a mask picks lane by lane: ' (Binder.An: v) ' has ' (v.Lanes) ' lanes, and ' (Binder.An: result) ' ' (result.Lanes));
+				call Binder.Wrong: start stop ('a mask picks lane by lane: ' (Binder.An: v) ' has ' (v.Lanes) ' lanes, and ' (Binder.An: result) ' ' (result.Lanes));
 				return false;
 			;;
 		;;

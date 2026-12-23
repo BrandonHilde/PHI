@@ -31,69 +31,6 @@ struct.RegisterSet
 	bln shares_slots;               # a slot is another value's once its own value's life is over
 }
 
-# items sorted by a number each, those with the same one as they were
-struct.Sorted
-{
-	i64 keys[];
-	int items[];
-	i64 other_keys[];
-	int other_items[];
-
-	[Clear]
-		keys.len is 0;
-		items.len is 0;
-	[end]
-
-	[Add: i64 key: 0; int item: 0;]
-		keys++ key;
-		items++ item;
-	[end]
-
-	[Sort]
-		int n: keys.len;
-		other_keys.len is 0;
-		other_items.len is 0;
-		while int k: 0; k < n; k++;
-			other_keys++ 0 as i64;
-			other_items++ 0;
-		;;
-		while int width: 1; width < n; width is width * 2;
-			while int from: 0; from < n; from++ width * 2;
-				int middle: from + width;
-				int stop: from + width * 2;
-				if middle > n
-					middle is n;
-				;;
-				if stop > n
-					stop is n;
-				;;
-				int a: from;
-				int b: middle;
-				while int k: from; k < stop; k++;
-					bln first: a < middle;
-					if first and b < stop
-						first is keys:a <= keys:b;
-					;;
-					if first
-						other_keys:k is keys:a;
-						other_items:k is items:a;
-						a++;
-					;;
-					else
-						other_keys:k is keys:b;
-						other_items:k is items:b;
-						b++;
-					;;
-				;;
-			;;
-			while int k: 0; k < n; k++;
-				keys:k is other_keys:k;
-				items:k is other_items:k;
-			;;
-		;;
-	[end]
-}
-
 # registers, in order
 struct.RegisterList
 {
@@ -282,6 +219,7 @@ phi.Registers:Library
 		set_ is registers;
 		new Liveness live;
 		call live.Of: fn;                           # (and numbers the blocks)
+		new LiveOrder settling;
 		bln x32: set_.x32;
 		bln hinted: (IrOptions.On: 'share');
 		bln shares: hinted or set_.on_arm or x32;   # (an ARM or 32-bit result starts after what's read there, hinted or not)
@@ -341,7 +279,9 @@ phi.Registers:Library
 			while int d: 0; d < depth:k and d < 6; d++;
 				costs is costs * 10;
 			;;
+			int met: order.len;
 			call TouchRow: live.come live.words k at_;
+			call settling.Settle: fn k order met;
 			while each one in b.instrs
 				ref Instr i: one;
 				at_ is at_ + 2;

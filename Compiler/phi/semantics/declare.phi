@@ -247,7 +247,7 @@ phi.Declaring:Library
 				boots++;
 				if boots > 1
 					Binder.file is c.file;
-					call Wrong: c.base_start c.base_stop 'only one class can inherit Bootloader; it becomes the 512-byte boot sector';
+					call Binder.Wrong: c.base_start c.base_stop 'only one class can inherit Bootloader; it becomes the 512-byte boot sector';
 				;;
 			;;
 			if boots is 0
@@ -284,11 +284,11 @@ phi.Declaring:Library
 		ptr<u8> base: (Words.Text: c.base);
 		bln of_system: (Hosts.IsSystem: c.base);
 		if user_program and c.base is not Word.PROGRAM and c.base is not Word.LIBRARY and not of_system
-			call Wrong: c.base_start c.base_stop ('class ' name ' (' base ') can\'t be part of a user program; a program\'s classes inherit Program (or Library)');
+			call Binder.Wrong: c.base_start c.base_stop ('class ' name ' (' base ') can\'t be part of a user program; a program\'s classes inherit Program (or Library)');
 			return;
 		;;
 		if protected_mode and (c.base is Word.BOOTLOADER or c.base is Word.OS)
-			call Wrong: c.base_start c.base_stop ('class ' name ' is 16-bit code (' base '), but this program is a 32-bit kernel; use :Kernel for every class (PHI supplies the boot sector and loader)');
+			call Binder.Wrong: c.base_start c.base_stop ('class ' name ' is 16-bit code (' base '), but this program is a 32-bit kernel; use :Kernel for every class (PHI supplies the boot sector and loader)');
 			return;
 		;;
 		UnitKind kind: UnitKind.PROGRAM;
@@ -314,7 +314,7 @@ phi.Declaring:Library
 			if c.base is not Word.NONE
 				why is ('inherits \'' base '\', which PHI doesn\'t know');
 			;;
-			call Wrong: c.base_start c.base_stop ('class ' name ' ' why '; use :Bootloader for the boot sector, :OS for 16-bit code loaded after it, :Kernel for a 32-bit kernel, or :Library for code shared by both');
+			call Binder.Wrong: c.base_start c.base_stop ('class ' name ' ' why '; use :Bootloader for the boot sector, :OS for 16-bit code loaded after it, :Kernel for a 32-bit kernel, or :Library for code shared by both');
 			return;
 		;;
 		if kind is UnitKind.OS and not Binder.has_units:(kind as int)
@@ -490,7 +490,7 @@ phi.Declaring:Library
 				ref StructSymbol made_;
 				if not (Binder.StructNamed: d.type.name made_) continue;
 				if made_.is_interface continue;
-				call Wrong: d.head.start d.head.stop ((Words.Text: d.name) ' would never be made: a new object is made when its line is reached, and ' (Words.Text: c.name)
+				call Binder.Wrong: d.head.start d.head.stop ((Words.Text: d.name) ' would never be made: a new object is made when its line is reached, and ' (Words.Text: c.name)
 					'\'s own code always ends at the ' by ' on line ' (c.file.Line: ends) '. Move this line above that');
 			;;
 		;;
@@ -697,7 +697,7 @@ phi.Declaring:Library
 		while next > 0
 			DeclaredName one: names.declared:(next - 1);
 			if (names.InSight: one block)
-				call Wrong: decl.name_start decl.name_stop ('\'' (Words.Text: decl.name) '\' is already declared in ' (ScopeName: scope) '; a name can be declared again only in a separate block (another branch or loop)');
+				call Binder.Wrong: decl.name_start decl.name_stop ('\'' (Words.Text: decl.name) '\' is already declared in ' (ScopeName: scope) '; a name can be declared again only in a separate block (another branch or loop)');
 				return;
 			;;
 			next is one.next;
@@ -741,11 +741,11 @@ phi.Declaring:Library
 	[Name: ref Scope scope; ref VarDecl decl; bln is_parameter: false;]
 		if (Words.IsReserved: decl.name)
 			str words: (KeywordNameMessage: decl.name 'variable');
-			call Wrong: decl.name_start decl.name_stop words;
+			call Binder.Wrong: decl.name_start decl.name_stop words;
 			return;
 		;;
 		if (scope.names.Has: decl.name)
-			call Wrong: decl.name_start decl.name_stop ('\'' (Words.Text: decl.name) '\' is already declared in ' (ScopeName: scope));
+			call Binder.Wrong: decl.name_start decl.name_stop ('\'' (Words.Text: decl.name) '\' is already declared in ' (ScopeName: scope));
 			return;
 		;;
 		ref VariableSymbol symbol;
@@ -768,11 +768,11 @@ phi.Declaring:Library
 		ptr<u8> name: (Words.Text: c.name);
 		if (Words.IsReserved: c.name)
 			str words: (KeywordNameMessage: c.name 'constant');
-			call Wrong: c.name_start c.name_stop words;
+			call Binder.Wrong: c.name_start c.name_stop words;
 			return;
 		;;
 		if (scope.names.Has: c.name)
-			call Wrong: c.name_start c.name_stop ('\'' name '\' is already declared in ' (ScopeName: scope));
+			call Binder.Wrong: c.name_start c.name_stop ('\'' name '\' is already declared in ' (ScopeName: scope));
 			return;
 		;;
 
@@ -815,7 +815,7 @@ phi.Declaring:Library
 
 		# (an i64 or u64 too: the folder works them out whole, as 64 bits)
 		if (type.IsArray) or not (type.IsNumeric) and not (type.IsWide)
-			call Wrong: c.type.start c.type.stop 'constants must be numbers';
+			call Binder.Wrong: c.type.start c.type.stop 'constants must be numbers';
 			return;
 		;;
 
@@ -902,32 +902,32 @@ phi.Declaring:Library
 		bln dotted: (Naming.HasDot: name);
 		bln hook: name is timer_event or name is keyboard_event;
 		if dotted and not hook
-			call Wrong: m.start m.stop ('\'' (Words.Text: name) '\' isn\'t an event PHI knows; method names can\'t contain \'.\' unless they are one of: OS.TimerEvent, OS.KeyboardEvent');
+			call Binder.Wrong: m.start m.stop ('\'' (Words.Text: name) '\' isn\'t an event PHI knows; method names can\'t contain \'.\' unless they are one of: OS.TimerEvent, OS.KeyboardEvent');
 			return;
 		;;
 		if not dotted and (Words.IsReserved: name)
 			str words: (KeywordNameMessage: name 'method');
-			call Wrong: m.start m.stop words;
+			call Binder.Wrong: m.start m.stop words;
 			return;
 		;;
 
 		UnitKind unit: class_scope.unit;
 		if m.is_interrupt_handler
 			if unit is UnitKind.PROGRAM
-				call Wrong: m.start m.stop 'user programs can\'t handle interrupts';
+				call Binder.Wrong: m.start m.stop 'user programs can\'t handle interrupts';
 			;;
 			if dotted
-				call Wrong: m.start m.stop 'an event can\'t also be an isr';
+				call Binder.Wrong: m.start m.stop 'an event can\'t also be an isr';
 			;;
 			if m.parameters.len > 0
-				call Wrong: m.parameters:0.head.start m.parameters:0.head.stop 'interrupt handlers can\'t take parameters';
+				call Binder.Wrong: m.parameters:0.head.start m.parameters:0.head.stop 'interrupt handlers can\'t take parameters';
 			;;
 			if m.result exists
 				call WrongIn: m.result 'interrupt handlers can\'t return a value';
 			;;
 		;;
 		if hook and m.parameters.len > 0
-			call Wrong: m.parameters:0.head.start m.parameters:0.head.stop 'events can\'t take parameters; the library calls them without any';
+			call Binder.Wrong: m.parameters:0.head.start m.parameters:0.head.stop 'events can\'t take parameters; the library calls them without any';
 		;;
 
 		ref MethodSymbol symbol: new MethodSymbol;
@@ -968,12 +968,12 @@ phi.Declaring:Library
 			# (a call's result is at least 32 bits, so a smaller number would need cutting at each return)
 			if not m.is_compiled and (result.kind is TypeKind.U8 or result.kind is TypeKind.I8 or result.kind is TypeKind.U16 or result.kind is TypeKind.I16)
 				ptr<u8> its: (Binder.An: result);
-				call Wrong: m.declared_result.start m.declared_result.stop ('a method returns a whole number as an int or a u32, not ' its '; say int or u32, and store it in ' its ' if it\'s wanted');
+				call Binder.Wrong: m.declared_result.start m.declared_result.stop ('a method returns a whole number as an int or a u32, not ' its '; say int or u32, and store it in ' its ' if it\'s wanted');
 			;;
 		;;
 
 		if (Binder.methods.Find: unit symbol.name) >= 0
-			call Wrong: m.start m.stop ('method ' (Words.Text: symbol.name) ' is already defined');
+			call Binder.Wrong: m.start m.stop ('method ' (Words.Text: symbol.name) ' is already defined');
 			return;
 		;;
 		MethodEntry entry;
@@ -1020,7 +1020,7 @@ phi.Declaring:Library
 		ptr<PhiType> type: Types.int_;
 		if d.type.name is Word.VAR
 			if d.values.list.len is 0
-				call Wrong: d.type.start d.type.stop 'var needs a value to work out its type';
+				call Binder.Wrong: d.type.start d.type.stop 'var needs a value to work out its type';
 				return;
 			;;
 			type is Types.str_;
@@ -1074,11 +1074,11 @@ phi.Declaring:Library
 
 		if (type.IsStruct)
 			if type.struct_.is_interface
-				call Wrong: d.type.start d.type.stop ('a ' its ' holds an object of whichever struct it is, so declare it with new, like new ' its ' ' name (Brackets: d) ';');
+				call Binder.Wrong: d.type.start d.type.stop ('a ' its ' holds an object of whichever struct it is, so declare it with new, like new ' its ' ' name (Brackets: d) ';');
 				return;
 			;;
 			if (type.struct_.OwnsObjects)
-				call Wrong: d.type.start d.type.stop (its ' owns objects (new fields, or arrays without a size), so PHI has to manage it: declare it with new, like new ' its ' ' name (Brackets: d) ';');
+				call Binder.Wrong: d.type.start d.type.stop (its ' owns objects (new fields, or arrays without a size), so PHI has to manage it: declare it with new, like new ' its ' ' name (Brackets: d) ';');
 				return;
 			;;
 		;;
@@ -1086,7 +1086,7 @@ phi.Declaring:Library
 		if d.unsized and not v.is_parameter
 			# an array that grows as it's added to, with no most
 			if not (HasHeap: scope)
-				call Wrong: d.name_start d.name_stop 'an array without a size grows on the heap, which needs 32-bit code (a Kernel or a Program); give it a size';
+				call Binder.Wrong: d.name_start d.name_stop 'an array without a size grows on the heap, which needs 32-bit code (a Kernel or a Program); give it a size';
 				return;
 			;;
 			# (a str one is laid out like what a str rows[] parameter sees: each element's text address, then
@@ -1099,7 +1099,7 @@ phi.Declaring:Library
 		# str into; and chr into[]; as parameters: the caller's own text, to read or fill in
 		if v.is_parameter and d.values.list.len is 0 and d.buffer_size is empty and ((type.IsString) and not d.unsized or (type.IsChar) and d.unsized)
 			if not (HasHeap: scope)
-				call Wrong: d.name_start d.name_stop ('a str parameter that\'s the caller\'s own text needs 32-bit code (a Kernel or a Program); give it a default to get a copy (str ' name ': \'\';)');
+				call Binder.Wrong: d.name_start d.name_stop ('a str parameter that\'s the caller\'s own text needs 32-bit code (a Kernel or a Program); give it a default to get a copy (str ' name ': \'\';)');
 			;;
 			# (it needs the heap, which is checked once every class's methods are declared, since the heap's
 			# class may come after this one)
@@ -1111,7 +1111,7 @@ phi.Declaring:Library
 
 		if d.unsized
 			if (type.IsString) and not (HasHeap: scope)
-				call Wrong: d.name_start d.name_stop 'a str array parameter needs 32-bit code (a Kernel or a Program)';
+				call Binder.Wrong: d.name_start d.name_stop 'a str array parameter needs 32-bit code (a Kernel or a Program)';
 				return;
 			;;
 			v.type is (Types.OpenOf: type);
@@ -1161,7 +1161,7 @@ phi.Declaring:Library
 			;;
 			# str names[8]; or str names[atmost 64]; texts that each grow, starting empty
 			if not (HasHeap: scope)
-				call Wrong: d.name_start d.name_stop ('texts that grow need 32-bit code (a Kernel or a Program); give each a size: str ' (Words.Text: d.name) '[' size ']: [20];');
+				call Binder.Wrong: d.name_start d.name_stop ('texts that grow need 32-bit code (a Kernel or a Program); give each a size: str ' (Words.Text: d.name) '[' size ']: [20];');
 				return;
 			;;
 			v.type is (Types.ArrayOf: Types.str_ size d.filled);
@@ -1189,7 +1189,7 @@ phi.Declaring:Library
 		int count: d.values.list.len;
 		if count is 0
 			ptr<u8> name: (Words.Text: d.name);
-			call Wrong: d.name_start d.name_stop ('str \'' name '\' needs a value or a size, like str ' name ': [40];');
+			call Binder.Wrong: d.name_start d.name_stop ('str \'' name '\' needs a value or a size, like str ' name ': [40];');
 			return;
 		;;
 		if count > 1
@@ -1286,7 +1286,7 @@ phi.Declaring:Library
 		;;
 		ptr<u8> its: (Binder.An: type);
 		if d.each_as exists
-			call Wrong: d.each_as.start d.each_as.stop ('`as` after while each is for text (while each c in name as int); this is ' its ', whose elements come as they are');
+			call Binder.Wrong: d.each_as.start d.each_as.stop ('`as` after while each is for text (while each c in name as int); this is ' its ', whose elements come as they are');
 			return;
 		;;
 		# a vec's lanes, one at a time
@@ -1368,7 +1368,7 @@ phi.Declaring:Library
 				v.type is Types.chr_;
 			;;
 			else
-				call Wrong: d.each_as.start d.each_as.stop ('text is gone through as str (each character, the default), as int (each character\'s number), or as u8, byt or chr (each byte), not as ' (Words.Text: given));
+				call Binder.Wrong: d.each_as.start d.each_as.stop ('text is gone through as str (each character, the default), as int (each character\'s number), or as u8, byt or chr (each byte), not as ' (Words.Text: given));
 				return;
 			;;
 		;;
@@ -1390,7 +1390,7 @@ phi.Declaring:Library
 			return;
 		;;
 		if not (type.IsStruct)
-			call Wrong: d.type.start d.type.stop ('new is for structs; a ' its ' is stored where it\'s declared, so leave out new: ' its ' ' name ';');
+			call Binder.Wrong: d.type.start d.type.stop ('new is for structs; a ' its ' is stored where it\'s declared, so leave out new: ' its ' ' name ';');
 			return;
 		;;
 		ptr<PhiType> object: (Types.ObjectOf: type.struct_);

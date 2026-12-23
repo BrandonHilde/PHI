@@ -33,7 +33,7 @@ phi.Arithmetic:Library
 				call Ranges.Of: u.operand range;
 				if not (range.high.IsNegative) and not (range.high.IsZero)
 					str its: (Wording.Written: u.operand);
-					call Wrong: u.head.start u.head.stop ('-' its ' is below 0, which a u64 never is, and an i64 doesn\'t hold every u64: write -(' its ' as i64) if it\'s never past 9223372036854775807');
+					call Binder.Wrong: u.head.start u.head.stop ('-' its ' is below 0, which a u64 never is, and an i64 doesn\'t hold every u64: write -(' its ' as i64) if it\'s never past 9223372036854775807');
 				;;
 			;;
 			return;
@@ -42,7 +42,7 @@ phi.Arithmetic:Library
 			# -v and ~v work on every lane (~ on its bits, as & | ^ do, for masks too)
 			u.head.type is type;
 			if u.op is UnaryOp.NOT
-				call Wrong: u.head.start u.head.stop ('not is for a bln, and this is ' (Binder.An: type) '; (v.Equal: 0) gives a mask of the lanes that are 0, and ~ turns every bit over');
+				call Binder.Wrong: u.head.start u.head.stop ('not is for a bln, and this is ' (Binder.An: type) '; (v.Equal: 0) gives a mask of the lanes that are 0, and ~ turns every bit over');
 				u.head.type is Types.error;
 			;;
 			return;
@@ -50,7 +50,7 @@ phi.Arithmetic:Library
 		if (type.IsFloat)
 			u.head.type is type;
 			if u.op is UnaryOp.BIT_NOT
-				call Wrong: u.head.start u.head.stop ('~ works on whole numbers, and this is ' (Binder.An: type));
+				call Binder.Wrong: u.head.start u.head.stop ('~ works on whole numbers, and this is ' (Binder.An: type));
 			;;
 			elif u.op is UnaryOp.NOT
 				u.head.type is Types.bln_;
@@ -99,10 +99,10 @@ phi.Arithmetic:Library
 			if (from.IsError) return;
 			# (a ref given with `as ref` to a method that takes one)
 			if (Converting.IsRefCell: from)
-				call Wrong: c.head.start c.head.stop ('\'' (Wording.Describe: c.operand) '\' is a ref already: leave \'as ref\' out, and it\'s given as it is');
+				call Binder.Wrong: c.head.start c.head.stop ('\'' (Wording.Describe: c.operand) '\' is a ref already: leave \'as ref\' out, and it\'s given as it is');
 				return;
 			;;
-			call Wrong: c.head.start c.head.stop '\'as ref\' makes a reference for a ref to hold, so it goes where one is set (parent is root as ref;  ref Node walk: list as ref;) or given to a method by a call that\'s a statement (call Adopt: child as ref;). Anywhere else, set a ref variable first and use that';
+			call Binder.Wrong: c.head.start c.head.stop '\'as ref\' makes a reference for a ref to hold, so it goes where one is set (parent is root as ref;  ref Node walk: list as ref;) or given to a method by a call that\'s a statement (call Adopt: child as ref;). Anywhere else, set a ref variable first and use that';
 			return;
 		;;
 		ptr<PhiType> to: (Structs.Resolve: c.target_type scope false);
@@ -110,7 +110,7 @@ phi.Arithmetic:Library
 		if (from.IsVec) or (to.IsVec)
 			str why: (Vecs.CastError: from to);
 			if why.len > 0
-				call Wrong: c.head.start c.head.stop why;
+				call Binder.Wrong: c.head.start c.head.stop why;
 				return;
 			;;
 			c.head.type is to;
@@ -119,7 +119,7 @@ phi.Arithmetic:Library
 		# numbers, pointers and method addresses become each other; nothing else does (an i64 or u64 to 32
 		# bits keeps the low half)
 		if not (CanCast: from) or not (CanCast: to) or (to.IsMethod) and (from.IsFloat)
-			call Wrong: c.head.start c.head.stop ('a ' (Types.Show: from) ' can\'t be used as a ' (Types.Show: to) '; only numbers, pointers and methods can');
+			call Binder.Wrong: c.head.start c.head.stop ('a ' (Types.Show: from) ' can\'t be used as a ' (Types.Show: to) '; only numbers, pointers and methods can');
 			return;
 		;;
 		c.head.type is to;
@@ -154,7 +154,7 @@ phi.Arithmetic:Library
 			return;
 		;;
 		if (t.IsHeapText)
-			call Wrong: s.head.start s.head.stop 'this is text that grows (a new str field), so its room isn\'t known when the program is built; use .max';
+			call Binder.Wrong: s.head.start s.head.stop 'this is text that grows (a new str field), so its room isn\'t known when the program is built; use .max';
 			return;
 		;;
 		if (t.HasFields)
@@ -162,7 +162,7 @@ phi.Arithmetic:Library
 				if not (f.type.IsHeapText) continue;
 				ptr<u8> its: (Words.Text: t.struct_.name);
 				ptr<u8> grows: (Words.Text: f.name);
-				call Wrong: s.head.start s.head.stop (its '\'s ' grows ' is text that grows, so ' its '\'s bytes hold where it is, not the text, and can\'t be written or sent as they are; give it a size (str ' grows ': [200];) for that');
+				call Binder.Wrong: s.head.start s.head.stop (its '\'s ' grows ' is text that grows, so ' its '\'s bytes hold where it is, not the text, and can\'t be written or sent as they are; give it a size (str ' grows ': [200];) for that');
 				return;
 			;;
 		;;
@@ -171,7 +171,7 @@ phi.Arithmetic:Library
 			return;
 		;;
 		if t.kind is TypeKind.VOID
-			call Wrong: s.head.start s.head.stop 'this has no size';
+			call Binder.Wrong: s.head.start s.head.stop 'this has no size';
 			return;
 		;;
 		if (t.IsObject)
@@ -209,11 +209,11 @@ phi.Arithmetic:Library
 		if variable exists
 			ptr<u8> name: (Words.Text: variable.name);
 			if variable.text_ref
-				call Wrong: s.head.start s.head.stop ('\'' name '\' is the caller\'s str, so its room isn\'t known when the program is built; use ' name '.max');
+				call Binder.Wrong: s.head.start s.head.stop ('\'' name '\' is the caller\'s str, so its room isn\'t known when the program is built; use ' name '.max');
 				return;
 			;;
 			if variable.grows
-				call Wrong: s.head.start s.head.stop ('\'' name '\' has no size, so it grows as it\'s written and its room isn\'t known when the program is built; give it one (str ' name ': [40];) to pass it as a buffer, or build it with ' name ' is ... and ' name '++ ...');
+				call Binder.Wrong: s.head.start s.head.stop ('\'' name '\' has no size, so it grows as it\'s written and its room isn\'t known when the program is built; give it one (str ' name ': [40];) to pass it as a buffer, or build it with ' name ' is ... and ' name '++ ...');
 				return;
 			;;
 			if not (t.IsArray)
@@ -221,7 +221,7 @@ phi.Arithmetic:Library
 				return;
 			;;
 		;;
-		call Wrong: s.head.start s.head.stop 'the size of a str depends on its declaration; use sizeof on a str variable';
+		call Binder.Wrong: s.head.start s.head.stop 'the size of a str depends on its declaration; use sizeof on a str variable';
 	[end]
 
 	# ---------------------------------------------------------------- two values
@@ -278,7 +278,7 @@ phi.Arithmetic:Library
 		if comparison and ((left.IsArray) or (right.IsArray))
 			b.head.type is Types.bln_;
 			if b.op is not BinaryOp.EQUAL and b.op is not BinaryOp.NOT_EQUAL
-				call Wrong: b.head.start b.head.stop 'arrays can only be compared with is / == and is not / !=';
+				call Binder.Wrong: b.head.start b.head.stop 'arrays can only be compared with is / == and is not / !=';
 			;;
 			elif (ArrayPair: b)
 				b.array_compare is true;
@@ -308,7 +308,7 @@ phi.Arithmetic:Library
 				other is left;
 			;;
 			ptr<u8> its: (Types.Show: kind);
-			call Wrong: b.head.start b.head.stop ((Binder.An: kind) ' is compared with ' its '\'s own values (like ' its '.' (Words.Text: kind.enum_.members:0.name) '), and this is ' (Binder.An: other) '; write `as ' its '` if that\'s meant');
+			call Binder.Wrong: b.head.start b.head.stop ((Binder.An: kind) ' is compared with ' its '\'s own values (like ' its '.' (Words.Text: kind.enum_.members:0.name) '), and this is ' (Binder.An: other) '; write `as ' its '` if that\'s meant');
 		;;
 
 		# floating point: the other side becomes one too, and the wider of two kinds wins
@@ -318,7 +318,7 @@ phi.Arithmetic:Library
 				if (left.IsFloat)
 					its is (Wording.Describe: b.left);
 				;;
-				call Wrong: b.head.start b.head.stop ('this works on whole numbers; for a floating point number, write (' its ' as int)');
+				call Binder.Wrong: b.head.start b.head.stop ('this works on whole numbers; for a floating point number, write (' its ' as int)');
 				b.head.type is Types.error;
 				return;
 			;;
@@ -406,10 +406,10 @@ phi.Arithmetic:Library
 		if ((t.IsWide) or (t.IsNumeric) and not (t.IsEnum)) and (t.IsSigned) return true;
 		ptr<u8> its: (Binder.An: t);
 		if (t.IsNumeric) and not (t.IsEnum) and not (t.IsChar) and t.kind is not TypeKind.BOOL
-			call Wrong: b.head.start b.head.stop ('exists asks if a number isn\'t less than zero, and ' its ' never is, so this is always true; compare it with what stands for none (like `is not 0`)');
+			call Binder.Wrong: b.head.start b.head.stop ('exists asks if a number isn\'t less than zero, and ' its ' never is, so this is always true; compare it with what stands for none (like `is not 0`)');
 		;;
 		else
-			call Wrong: b.head.start b.head.stop ('exists is for a number that\'s less than zero when there\'s none (an int: an index, a count), an object (not empty) or a pointer (not 0), and this is ' its);
+			call Binder.Wrong: b.head.start b.head.stop ('exists is for a number that\'s less than zero when there\'s none (an int: an index, a count), an object (not empty) or a pointer (not 0), and this is ' its);
 		;;
 		b.head.type is Types.bln_;
 	[end: false]
@@ -442,7 +442,7 @@ phi.Arithmetic:Library
 		ptr<PhiType> one: (Types.Element: left);
 		ptr<PhiType> two: (Types.Element: right);
 		if one is two return true;
-		call Wrong: b.head.start b.head.stop ('\'' (Wording.Describe: b.left) '\' holds ' (Binder.An: one) ' and \'' (Wording.Describe: b.right) '\' ' (Binder.An: two) '; they have to hold the same kind');
+		call Binder.Wrong: b.head.start b.head.stop ('\'' (Wording.Describe: b.left) '\' holds ' (Binder.An: one) ' and \'' (Wording.Describe: b.right) '\' ' (Binder.An: two) '; they have to hold the same kind');
 	[end: false]
 
 	[IsObjectValue: ref Expr e; : bln]
@@ -456,7 +456,7 @@ phi.Arithmetic:Library
 		b.head.type is Types.bln_;
 		if b.op is not BinaryOp.EQUAL and b.op is not BinaryOp.NOT_EQUAL
 			if (Ranges.IsComparison: b.op)
-				call Wrong: b.head.start b.head.stop 'objects can only be compared with is / == and is not / !=';
+				call Binder.Wrong: b.head.start b.head.stop 'objects can only be compared with is / == and is not / !=';
 				return;
 			;;
 			# (count + 1 with count a struct isn't a comparison at all)
@@ -470,7 +470,7 @@ phi.Arithmetic:Library
 			if (Converting.IsRefCell: its)
 				more is ': a field of what it refers to is written after a dot';
 			;;
-			call Wrong: b.head.start b.head.stop ('this works on numbers, and \'' name '\' is ' (Binder.An: its) more);
+			call Binder.Wrong: b.head.start b.head.stop ('this works on numbers, and \'' name '\' is ' (Binder.An: its) more);
 			return;
 		;;
 
@@ -487,11 +487,11 @@ phi.Arithmetic:Library
 			fits is (Converting.RefFits: left.struct_ right.struct_) or (Converting.RefFits: right.struct_ left.struct_);
 		;;
 		if not fits
-			call Wrong: b.head.start b.head.stop ('a ' (Types.Show: left) ' can\'t be compared with a ' (Types.Show: right));
+			call Binder.Wrong: b.head.start b.head.stop ('a ' (Types.Show: left) ' can\'t be compared with a ' (Types.Show: right));
 			return;
 		;;
 		if (Binder.Is16: scope)
-			call Wrong: b.head.start b.head.stop 'comparing whole structs needs 32-bit code (a Kernel or a Program); compare their fields';
+			call Binder.Wrong: b.head.start b.head.stop 'comparing whole structs needs 32-bit code (a Kernel or a Program); compare their fields';
 			return;
 		;;
 		b.object_compare is left.struct_;
@@ -589,7 +589,7 @@ phi.Arithmetic:Library
 				signed is (Wording.Describe: b.right);
 				unsigned is (Wording.Describe: b.left);
 			;;
-			call Wrong: b.head.start b.head.stop ('this works out ' (Binder.An: left) ' and ' (Binder.An: right) ' together, and no type holds every value of both (an i64 can be below 0, a u64 past an i64\'s top): write `as u64` on ' signed ' if it\'s never below 0, or `as i64` on ' unsigned ' if it\'s never past 9223372036854775807');
+			call Binder.Wrong: b.head.start b.head.stop ('this works out ' (Binder.An: left) ' and ' (Binder.An: right) ' together, and no type holds every value of both (an i64 can be below 0, a u64 past an i64\'s top): write `as u64` on ' signed ' if it\'s never below 0, or `as i64` on ' unsigned ' if it\'s never past 9223372036854775807');
 		;;
 	[end: Types.i64_]
 
@@ -624,7 +624,7 @@ phi.Arithmetic:Library
 		if not (type.IsWide)
 			message++ ': write (' left ' as i64) ' sign ' ' right ' to work it out in an i64, or `as ' (Types.Show: type) '` around it for its low ' (Ranges.WholeBits: type) ' bits';
 		;;
-		call Wrong: b.head.start b.head.stop message;
+		call Binder.Wrong: b.head.start b.head.stop message;
 	[end]
 
 	# A shift by a written count as wide as what's shifted, or wider (1 << 42 in an int), or below 0: the

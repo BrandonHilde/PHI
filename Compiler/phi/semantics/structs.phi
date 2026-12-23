@@ -48,7 +48,7 @@ phi.Structs:Library
 			Binder.file is d.file;
 			if (Words.IsReserved: d.name)
 				str words: (KeywordNameMessage: d.name 'enum');
-				call Wrong: d.start d.stop words;
+				call Binder.Wrong: d.start d.stop words;
 				continue;
 			;;
 			ref EnumSymbol symbol: new EnumSymbol;
@@ -58,14 +58,14 @@ phi.Structs:Library
 			symbol.decl is d;
 			d.symbol is symbol;
 			if (Binder.enum_places.Get: d.name) is not 0
-				call Wrong: d.start d.stop ('an enum named ' (Words.Text: d.name) ' already exists');
+				call Binder.Wrong: d.start d.stop ('an enum named ' (Words.Text: d.name) ' already exists');
 				continue;
 			;;
 			Binder.enums++ symbol;
 			call Binder.enum_places.Set: d.name Binder.enums.len;
 			call EnumValues: d symbol;
 			if d.members.len is 0
-				call Wrong: d.start d.stop ('enum ' (Words.Text: d.name) ' needs at least one value');
+				call Binder.Wrong: d.start d.stop ('enum ' (Words.Text: d.name) ' needs at least one value');
 			;;
 		;;
 	[end]
@@ -92,7 +92,7 @@ phi.Structs:Library
 				;;
 			;;
 			if already
-				call Wrong: m.start m.stop ((Words.Text: d.name) ' already has a value named ' (Words.Text: m.name));
+				call Binder.Wrong: m.start m.stop ((Words.Text: d.name) ' already has a value named ' (Words.Text: m.name));
 			;;
 			else
 				EnumValue made;
@@ -111,11 +111,11 @@ phi.Structs:Library
 			Binder.file is d.file;
 			if (Words.IsReserved: d.name)
 				str words: (KeywordNameMessage: d.name 'struct');
-				call Wrong: d.start d.stop words;
+				call Binder.Wrong: d.start d.stop words;
 				continue;
 			;;
 			if (Binder.enum_places.Get: d.name) is not 0 or (Binder.struct_places.Get: d.name) is not 0
-				call Wrong: d.start d.stop ('a struct, interface or enum named ' (Words.Text: d.name) ' already exists');
+				call Binder.Wrong: d.start d.stop ('a struct, interface or enum named ' (Words.Text: d.name) ' already exists');
 				continue;
 			;;
 			ref StructSymbol symbol;
@@ -172,7 +172,7 @@ phi.Structs:Library
 			Binder.file is alias.file;
 			if (Words.IsReserved: alias.name)
 				str words: (KeywordNameMessage: alias.name 'struct');
-				call Wrong: alias.start alias.stop words;
+				call Binder.Wrong: alias.start alias.stop words;
 				continue;
 			;;
 			int place: (Binder.struct_places.Get: alias.target);
@@ -181,17 +181,17 @@ phi.Structs:Library
 			;;
 			ptr<u8> target: (Words.Text: alias.target);
 			if place is 0
-				call Wrong: alias.start alias.stop ((Words.Text: alias.name) ' is to be another name for ' target ', and there\'s no struct named that (above this line or in a file used)');
+				call Binder.Wrong: alias.start alias.stop ((Words.Text: alias.name) ' is to be another name for ' target ', and there\'s no struct named that (above this line or in a file used)');
 				continue;
 			;;
 			if Binder.structs:(place - 1).is_interface
-				call Wrong: alias.start alias.stop (target ' is an interface: another name is for a struct');
+				call Binder.Wrong: alias.start alias.stop (target ' is an interface: another name is for a struct');
 				continue;
 			;;
 			int already: (Binder.alias_places.Get: alias.name);
 			if (Binder.enum_places.Get: alias.name) is not 0 or (Binder.struct_places.Get: alias.name) is not 0 or already is not 0
 				if already is not place
-					call Wrong: alias.start alias.stop ('a struct, interface or enum named ' (Words.Text: alias.name) ' already exists');
+					call Binder.Wrong: alias.start alias.stop ('a struct, interface or enum named ' (Words.Text: alias.name) ' already exists');
 				;;
 				continue;
 			;;
@@ -206,7 +206,7 @@ phi.Structs:Library
 			s.signatures++ none;
 			while int before: 0; before < i; before++;
 				if s.decl.methods:before.name is m.name
-					call Wrong: m.start m.stop ('interface ' (Words.Text: s.name) ' already has a method named ' (Words.Text: m.name));
+					call Binder.Wrong: m.start m.stop ('interface ' (Words.Text: s.name) ' already has a method named ' (Words.Text: m.name));
 					break;
 				;;
 			;;
@@ -226,16 +226,16 @@ phi.Structs:Library
 			ptr<u8> name: (Words.Text: named.name);
 			int place: (Binder.struct_places.Get: named.name);
 			if place is 0
-				call Wrong: named.start named.stop ('unknown interface \'' name '\'');
+				call Binder.Wrong: named.start named.stop ('unknown interface \'' name '\'');
 				continue;
 			;;
 			ref StructSymbol iface: Binder.structs:(place - 1);
 			if not iface.is_interface
-				call Wrong: named.start named.stop (name ' is a struct, not an interface; has names interfaces (interface.' name ' { ... })');
+				call Binder.Wrong: named.start named.stop (name ' is a struct, not an interface; has names interfaces (interface.' name ' { ... })');
 				continue;
 			;;
 			if (HasInterface: s iface)
-				call Wrong: named.start named.stop ((Words.Text: s.name) ' already has ' name);
+				call Binder.Wrong: named.start named.stop ((Words.Text: s.name) ' already has ' name);
 				continue;
 			;;
 			s.interfaces++ iface;
@@ -373,7 +373,7 @@ phi.Structs:Library
 				ptr<u8> name: (Words.Text: inner.name);
 				while each d in s.decl.fields
 					if d.name is f.name
-						call Wrong: d.start d.stop (name ' owns objects (new fields, or arrays without a size), so an array of them has to be objects too: new ' name ' ' (Words.Text: f.name) '[...];');
+						call Binder.Wrong: d.start d.stop (name ' owns objects (new fields, or arrays without a size), so an array of them has to be objects too: new ' name ' ' (Words.Text: f.name) '[...];');
 						break;
 					;;
 				;;
@@ -429,7 +429,7 @@ phi.Structs:Library
 			plain is not (WillOwnObjects: element.struct_);
 		;;
 		if not plain
-			call Wrong: written.start written.stop ('an array of more than one size holds numbers, pointers or plain structs, kept in place, and this is ' (Binder.An: element));
+			call Binder.Wrong: written.start written.stop ('an array of more than one size holds numbers, pointers or plain structs, kept in place, and this is ' (Binder.An: element));
 			return 0;
 		;;
 		ptr<PhiType> type: element;
@@ -492,7 +492,7 @@ phi.Structs:Library
 	[LayOutFields: ref StructSymbol s;]
 		if s.laying_out
 			ptr<u8> name: (Words.Text: s.name);
-			call Wrong: s.decl.start s.decl.stop ('struct ' name ' contains itself; use a new ' name ' field (an object it owns) or a ptr<' name '> field instead');
+			call Binder.Wrong: s.decl.start s.decl.stop ('struct ' name ' contains itself; use a new ' name ' field (an object it owns) or a ptr<' name '> field instead');
 			s.layout_done is true;
 			return;
 		;;
@@ -509,7 +509,7 @@ phi.Structs:Library
 			;;
 			ref FieldSymbol before;
 			if (s.Find: f.name before)
-				call Wrong: f.start f.stop ('struct ' (Words.Text: s.name) ' already has a field named ' (Words.Text: f.name));
+				call Binder.Wrong: f.start f.stop ('struct ' (Words.Text: s.name) ' already has a field named ' (Words.Text: f.name));
 				continue;
 			;;
 			ptr<PhiType> type: (FieldType: s f);
@@ -548,7 +548,7 @@ phi.Structs:Library
 			if type is 0 return 0;
 		;;
 		if s.decl.is_foreign and (f.is_new or text_sized or (type.IsString) or f.unsized)
-			call Wrong: f.start f.stop (name ': a foreign struct holds what C does: numbers, pointers, arrays of them, and other foreign structs');
+			call Binder.Wrong: f.start f.stop (name ': a foreign struct holds what C does: numbers, pointers, arrays of them, and other foreign structs');
 			return 0;
 		;;
 		if (type.IsChar) and sized and not text_sized and not f.is_new
@@ -566,7 +566,7 @@ phi.Structs:Library
 		if f.is_new and (type.IsString)
 			# new str name; text that grows, owned by the struct
 			if sized or text_sized
-				call Wrong: f.start f.stop ('new str ' name '; is one text that grows; for an array of texts in a struct write str ' name '[8]: [40];');
+				call Binder.Wrong: f.start f.stop ('new str ' name '; is one text that grows; for an array of texts in a struct write str ' name '[8]: [40];');
 				return 0;
 			;;
 			return Types.heap_text;
@@ -575,7 +575,7 @@ phi.Structs:Library
 			# a separate object: the field holds its address
 			if (type.IsError) return 0;
 			if not (type.IsStruct)
-				call Wrong: f.type.start f.type.stop ('new is for structs; a ' (Types.Show: type) ' field is stored in the struct itself, so leave out new');
+				call Binder.Wrong: f.type.start f.type.stop ('new is for structs; a ' (Types.Show: type) ' field is stored in the struct itself, so leave out new');
 				return 0;
 			;;
 			ptr<PhiType> object: (Types.ObjectOf: type.struct_);
@@ -589,7 +589,7 @@ phi.Structs:Library
 			ref StructSymbol inner: type.struct_;
 			if inner.is_interface
 				ptr<u8> shown: (Types.Show: type);
-				call Wrong: f.type.start f.type.stop ('a ' shown ' holds an object of whichever struct it is, so the field is new: new ' shown ' ' name ';');
+				call Binder.Wrong: f.type.start f.type.stop ('a ' shown ' holds an object of whichever struct it is, so the field is new: new ' shown ' ' name ';');
 				return 0;
 			;;
 			call Layout: inner;
@@ -603,7 +603,7 @@ phi.Structs:Library
 		;;
 		if s.decl.is_foreign
 			if (ForeignAlignment: type) < 0
-				call Wrong: f.type.start f.type.stop (name ' is ' (Binder.An: type) ', but a foreign struct holds what C does: numbers, pointers, arrays of them, and other foreign structs');
+				call Binder.Wrong: f.type.start f.type.stop (name ' is ' (Binder.An: type) ', but a foreign struct holds what C does: numbers, pointers, arrays of them, and other foreign structs');
 				return 0;
 			;;
 		;;
@@ -623,13 +623,13 @@ phi.Structs:Library
 			return (Types.ArrayOf: one n f.filled);
 		;;
 		if f.count exists or f.unsized
-			call Wrong: f.start f.stop ('a str array in a struct needs a size for each text: str ' name '[8]: [40];');
+			call Binder.Wrong: f.start f.stop ('a str array in a struct needs a size for each text: str ' name '[8]: [40];');
 			return 0;
 		;;
 		if f.text_size is empty
 			str words: ('a str field needs a size: str ' name ': [24]; holds up to 24 characters in the struct, ');
 			words++ 'or new str ' name '; is text that grows (and makes the struct one PHI manages, declared with new)';
-			call Wrong: f.start f.stop words;
+			call Binder.Wrong: f.start f.stop words;
 			return 0;
 		;;
 		int characters: (ConstantCount: f.text_size none);
@@ -657,10 +657,10 @@ phi.Structs:Library
 		if f.is_new and not (type.IsStruct)
 			# (the field is there all the same, as numbers: one error, not one for each use of it)
 			if f.type.from_parameter
-				call Wrong: f.type.start f.type.stop ('new is for structs, and here the type is ' shown ': leave out new (without it the elements are objects all the same when the type is a struct PHI manages)');
+				call Binder.Wrong: f.type.start f.type.stop ('new is for structs, and here the type is ' shown ': leave out new (without it the elements are objects all the same when the type is a struct PHI manages)');
 			;;
 			else
-				call Wrong: f.type.start f.type.stop ('new is for structs; for numbers, leave out new: ' shown ' ' name '[];');
+				call Binder.Wrong: f.type.start f.type.stop ('new is for structs; for numbers, leave out new: ' shown ' ' name '[];');
 			;;
 		;;
 		elif f.is_new
@@ -675,12 +675,12 @@ phi.Structs:Library
 				if type.struct_.is_interface
 					why is 'a ' shown ' holds an object';
 				;;
-				call Wrong: f.type.start f.type.stop (why ', so the elements are new: new ' shown ' ' name '[];');
+				call Binder.Wrong: f.type.start f.type.stop (why ', so the elements are new: new ' shown ' ' name '[];');
 			;;
 			element is (Types.ObjectOf: type.struct_);
 		;;
 		elif (type.IsChar) or (type.kind is TypeKind.STR and f.text_size exists)
-			call Wrong: f.start f.stop ('an array of texts without a size holds texts that grow: str ' name '[];');
+			call Binder.Wrong: f.start f.stop ('an array of texts without a size holds texts that grow: str ' name '[];');
 			return 0;
 		;;
 		if (element.IsStruct)
@@ -706,7 +706,7 @@ phi.Structs:Library
 	# ---------------------------------------------------------------- types as they're written
 
 	[ResolveError: ref TypeRef t; ptr<u8> message: 0; : ptr<PhiType>]
-		call Wrong: t.start t.stop message;
+		call Binder.Wrong: t.start t.stop message;
 	[end: Types.error]
 
 	# What a written type is. str is only allowed for variables.
@@ -905,7 +905,7 @@ phi.Structs:Library
 	[FitsMemory: ptr<PhiType> element: 0; int count: 0; int start: 0; int stop: 0; : bln]
 		i64 bytes: ((element.ElementSize) as i64) * count;
 		if bytes <= MOST_BYTES return true;
-		call Wrong: start stop (count ' of ' (Binder.An: element) ' is ' bytes ' bytes, and an array holds at most ' MOST_BYTES ' (1 GB)');
+		call Binder.Wrong: start stop (count ' of ' (Binder.An: element) ' is ' bytes ' bytes, and an array holds at most ' MOST_BYTES ' (1 GB)');
 	[end: false]
 
 	# An element count that must be known when the program is built, or -1 after an error.

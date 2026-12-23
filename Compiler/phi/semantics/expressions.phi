@@ -194,7 +194,7 @@ phi.Expressions:Library
 			if message.len is 0
 				message is (Callees.Describe: n.name scope);
 			;;
-			call Wrong: n.head.start n.head.stop message;
+			call Binder.Wrong: n.head.start n.head.stop message;
 			return;
 		;;
 		ptr<PhiType> type: (TypeOfSymbol: symbol);

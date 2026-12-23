@@ -8,6 +8,7 @@ use standard;
 use syntax.tree;
 use words;
 use data.buffer;
+use memory.mem;
 use user.environment;
 use user.files;
 use user.paths;
@@ -85,6 +86,18 @@ phi.Building:Library
 		;;
 	[end: vendor]
 
+	# whether a use of this name finds a file in the vendor folder: vendor.raylib is vendor/raylib/raylib.phi, and
+	# vendor.raylib.part vendor/raylib/part.phi
+	[HasVendor: ptr<u8> dotted: ''; : bln]
+		if not (Strings.Starts: dotted 'vendor.') return false;
+		str folder: (Vendor);
+		if folder.len is 0 return false;
+		str part: (Strings.Replace: dotted + 7 '.' '/');
+		if not (Strings.Contains: part '/')
+			part is (part '/' part);
+		;;
+	[end: (Files.IsFile: ((Paths.Join: folder part) '.phi'))]
+
 	# Where a file's build folder goes: next to it, or for a program in a kernel's rootfs folder, next to that folder (which
 	# becomes a disk, with only 8.3 names).
 	[Home: ptr<u8> file: ''; : str]
@@ -142,16 +155,19 @@ phi.Building:Library
 	[end]
 
 	[Load: ref SourceFile source; ptr<u8> file: ''; ptr<u8> added: ''; : bln]
-		new Buffer text;
-		if not (Files.Read: file text) return false;
-		call text.Add: added;
-		int size: text.bytes.len;
-		ptr<u8> bytes: new u8[size + 1];
-		while int i: 0; i < size; i++;
-			bytes:i is text.bytes:i;
-		;;
-		bytes:size is 0;
+		int size: 0;
+		ptr<u8> bytes: (Files.Load: file addr size);
+		if bytes is 0 return false;
 		call source.Read: (Short: file) bytes size;
+		if added:0 is 0 return true;
+		new Buffer text;
+		call text.AddBytes: source.text source.size;
+		call text.Add: added;
+		size is text.bytes.len;
+		ptr<u8> whole: new u8[size + 1];
+		call Mem.Copy: whole (text.Text) size as u32;
+		whole:size is 0;
+		call source.Read: (Short: file) whole size;
 	[end: true throws false]
 
 	# Where a program's assembly and what the assembler makes of it go: a folder obj in the one it's built into, so that

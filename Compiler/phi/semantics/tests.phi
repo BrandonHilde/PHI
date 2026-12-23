@@ -88,7 +88,7 @@ phi.Tests:Library
 
 	[In: ref InExpr e; ref Scope scope;]
 		if scope.unit is UnitKind.PROGRAM
-			call Wrong: e.head.start e.head.stop 'user programs can\'t use ports; only the kernel can talk to hardware';
+			call Binder.Wrong: e.head.start e.head.stop 'user programs can\'t use ports; only the kernel can talk to hardware';
 		;;
 		call Expressions.Bind: e.port scope;
 		call Converting.Convert: e.port Types.u16_ 'the port';
@@ -142,7 +142,7 @@ phi.Tests:Library
 		;;
 		if wrong_ return;
 		if (Binder.Is16: scope)
-			call Wrong: start stop 'atomic needs 32-bit code (a Kernel or a Program): 16-bit code has one core';
+			call Binder.Wrong: start stop 'atomic needs 32-bit code (a Kernel or a Program): 16-bit code has one core';
 			return;
 		;;
 		if not (Members.IsAssignable: target)
@@ -181,7 +181,7 @@ phi.Tests:Library
 		ptr<PhiType> v: (Binder.TypeOf: h.value);
 		if (t.IsError) or (v.IsError) return;
 		if (Binder.Is16: scope)
-			call Wrong: h.head.start h.head.stop 'has needs 32-bit code (a Kernel or a Program)';
+			call Binder.Wrong: h.head.start h.head.stop 'has needs 32-bit code (a Kernel or a Program)';
 			return;
 		;;
 		str name: (Wording.Describe: h.collection);
@@ -281,16 +281,16 @@ phi.Tests:Library
 		;;
 		ref StructSymbol s;
 		if not (Binder.StructNamed: name s)
-			call Wrong: start stop ('unknown struct \'' wanted '\'');
+			call Binder.Wrong: start stop ('unknown struct \'' wanted '\'');
 			return false;
 		;;
 		ptr<u8> its: (Words.Text: iface.name);
 		if s.is_interface
-			call Wrong: start stop (wanted ' is an interface; is names a struct that has ' its);
+			call Binder.Wrong: start stop (wanted ' is an interface; is names a struct that has ' its);
 			return false;
 		;;
 		if not (Structs.HasInterface: s iface)
-			call Wrong: start stop (wanted ' doesn\'t have ' its ', so ' (Binder.An: (Types.ObjectOf: iface)) ' never holds one');
+			call Binder.Wrong: start stop (wanted ' doesn\'t have ' its ', so ' (Binder.An: (Types.ObjectOf: iface)) ' never holds one');
 			return false;
 		;;
 		found is s;
@@ -306,7 +306,7 @@ phi.Tests:Library
 		if not t.declares
 			ptr<u8> type_: (Words.Text: t.type_name);
 			ptr<u8> name: (Words.Text: t.name);
-			call Wrong: t.head.start t.head.stop ('is ' type_ ' ' name ' names what it finds, so it\'s an if\'s whole condition: if ' (Wording.Describe: t.value) ' is ' type_ ' ' name);
+			call Binder.Wrong: t.head.start t.head.stop ('is ' type_ ' ' name ' names what it finds, so it\'s an if\'s whole condition: if ' (Wording.Describe: t.value) ' is ' type_ ' ' name);
 		;;
 		elif good
 			if not (Members.NeedsHeap: t.head.start t.head.stop scope 'an interface') return;

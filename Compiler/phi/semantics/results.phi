@@ -145,18 +145,18 @@ phi.Results:Library
 			bln there: (Members.NeedsHeap: start stop decl.scope ('returning a ' (Types.Show: type)));
 		;;
 		else
-			call Wrong: start stop ('a method can return a number, a str or an object, not a ' (Types.Show: type));
+			call Binder.Wrong: start stop ('a method can return a number, a str or an object, not a ' (Types.Show: type));
 		;;
 
 		if not m.return_type_assumed return;
 		ptr<PhiType> given: m.return_type;
 		if (given.IsString) or (given.IsObject)
-			call Wrong: start stop (name ' returns a ' (Types.Show: given) ' and uses its own result in [end: ...]; store that result in a variable first');
+			call Binder.Wrong: start stop (name ' returns a ' (Types.Show: given) ' and uses its own result in [end: ...]; store that result in a variable first');
 		;;
 		# (taken for an int where it called itself: an f64's value would be left in the FPU and an i64's top
 		# half or a pointer's dropped, with nothing to say so)
 		elif (given.IsWide) or (given.IsFloat) or (given.IsPointer)
-			call Wrong: start stop (name ' returns ' (Binder.An: given) ' and uses its own result in [end: ...], which is worked out before that\'s known; say what it returns in its header: ['
+			call Binder.Wrong: start stop (name ' returns ' (Binder.An: given) ' and uses its own result in [end: ...], which is worked out before that\'s known; say what it returns in its header: ['
 				name ': ... : ' (Types.Show: given) ']');
 		;;
 	[end]
@@ -383,7 +383,7 @@ phi.Results:Library
 			fails.constant is value;
 		;;
 		if why.len > 0
-			call Wrong: fails.start fails.stop why;
+			call Binder.Wrong: fails.start fails.stop why;
 		;;
 		Binder.file is outer;
 	[end]

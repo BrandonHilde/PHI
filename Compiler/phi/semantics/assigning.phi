@@ -205,7 +205,7 @@ phi.Assigning:Library
 	[end]
 
 	[OnlyNumbers: ref AssignStmt a; ptr<PhiType> type: 0;]
-		call Wrong: a.head.start a.head.stop ((OpText: a.op) ' only works on numbers, and \'' (Wording.Describe: a.target) '\' is a ' (Types.Show: type));
+		call Binder.Wrong: a.head.start a.head.stop ((OpText: a.op) ' only works on numbers, and \'' (Wording.Describe: a.target) '\' is a ' (Types.Show: type));
 	[end]
 
 	# ---------------------------------------------------------------- x++ 2 and its like
@@ -319,7 +319,7 @@ phi.Assigning:Library
 		str fix: ('if it\'s never ' never ', have it in ' its ' (putting it in one is checked as it runs); `' (Wording.WrittenAs: right (Types.Show: type))
 			'` keeps its low bits, as 1.1 did; or keep \'' name '\' in an i64');
 		str added: (Wording.Written: right);
-		call Wrong: a.head.start a.head.stop ('\'' name '\' is ' its ' and ' added ' is ' (Binder.An: (Binder.TypeOf: right)) ': `' name op ' ' added '` works them out together as an i64, as `'
+		call Binder.Wrong: a.head.start a.head.stop ('\'' name '\' is ' its ' and ' added ' is ' (Binder.An: (Binder.TypeOf: right)) ': `' name op ' ' added '` works them out together as an i64, as `'
 			name ' is ' name ' ' plain ' ' (Wording.WrittenPart: right) '` does, and that may not go back into ' its '; ' fix);
 	[end]
 
@@ -497,7 +497,7 @@ phi.Assigning:Library
 			return false;
 		;;
 		if (Binder.Is16: scope)
-			call Wrong: start stop 'copying a whole struct needs 32-bit code (a Kernel or a Program); set its fields one at a time';
+			call Binder.Wrong: start stop 'copying a whole struct needs 32-bit code (a Kernel or a Program); set its fields one at a time';
 			return false;
 		;;
 		# whatever may allocate or free needs the heap
@@ -571,7 +571,7 @@ phi.Assigning:Library
 			if inner.list.len > outer.list.len
 				Likeness same: (Places.SameStart: inner outer);
 				if same is Likeness.ALIKE
-					call Wrong: t.head.start t.head.stop ('\'' (Places.Text: t.target) '\' is inside \'' (Places.Text: t.source) '\', so it can\'t take it (it would own itself)');
+					call Binder.Wrong: t.head.start t.head.stop ('\'' (Places.Text: t.target) '\' is inside \'' (Places.Text: t.source) '\', so it can\'t take it (it would own itself)');
 					return;
 				;;
 				if same is Likeness.PERHAPS and not (Places.HasCall: t.target false) and not (Places.HasCall: t.source false)
@@ -752,7 +752,7 @@ phi.Assigning:Library
 		ptr<PhiType> one: (Types.Element: to);
 		ptr<PhiType> two: (Types.Element: from);
 		if one is not two
-			call Wrong: a.head.start a.head.stop ('\'' name '\' holds ' (Binder.An: one) ' and \'' given '\' ' (Binder.An: two) '; they have to hold the same kind');
+			call Binder.Wrong: a.head.start a.head.stop ('\'' name '\' holds ' (Binder.An: one) ' and \'' given '\' ' (Binder.An: two) '; they have to hold the same kind');
 			return false;
 		;;
 		if to.open or from.open return true;
@@ -761,11 +761,11 @@ phi.Assigning:Library
 			if from.filled
 				why is '\'' name '\' always has ' to.length ' elements, and \'' given '\' has as many as were added; make it [atmost ' to.length '] to take that';
 			;;
-			call Wrong: a.head.start a.head.stop why;
+			call Binder.Wrong: a.head.start a.head.stop why;
 			return false;
 		;;
 		if to.filled and from.length > to.length
-			call Wrong: a.head.start a.head.stop ('\'' given '\' can hold ' from.length ', more than \'' name '\' has room for (' to.length ')');
+			call Binder.Wrong: a.head.start a.head.stop ('\'' given '\' can hold ' from.length ', more than \'' name '\' has room for (' to.length ')');
 			return false;
 		;;
 	[end: true]
@@ -776,7 +776,7 @@ phi.Assigning:Library
 		ptr<PhiType> given: (Binder.TypeOf: a.value);
 		if (given.IsError) return;
 		if a.op is not AssignOp.SET and a.op is not AssignOp.SUBTRACT
-			call Wrong: a.head.start a.head.stop ('\'' (Wording.Describe: a.target) '\' can only be made smaller, with is or --; add elements with ' (Wording.Describe: array) '++ value;');
+			call Binder.Wrong: a.head.start a.head.stop ('\'' (Wording.Describe: a.target) '\' can only be made smaller, with is or --; add elements with ' (Wording.Describe: array) '++ value;');
 			return;
 		;;
 		ref Expr value: a.value;
@@ -800,7 +800,7 @@ phi.Assigning:Library
 	[Append: ref AssignStmt a; ref Scope scope; ref Stmt now;]
 		str name: (Wording.Describe: a.target);
 		if a.op is not AssignOp.ADD
-			call Wrong: a.head.start a.head.stop ('\'' name '\' is filled as it goes: add to its end with ' name '++ value; set one that\'s in it with ' name ':i is value;');
+			call Binder.Wrong: a.head.start a.head.stop ('\'' name '\' is filled as it goes: add to its end with ' name '++ value; set one that\'s in it with ' name ':i is value;');
 			return;
 		;;
 		new Exprs values;
@@ -1100,11 +1100,11 @@ phi.Assigning:Library
 				start is second.start;
 				stop is second.stop;
 			;;
-			call Wrong: start stop ('\'' name '\' (' (Types.Show: type) ') takes one value; only a str can be built from several');
+			call Binder.Wrong: start stop ('\'' name '\' (' (Types.Show: type) ') takes one value; only a str can be built from several');
 			return;
 		;;
 		if a.bare
-			call Wrong: a.head.start a.head.stop ('\'' name '\' is a str: write what to add to its end, like ' name '++ \' more\';');
+			call Binder.Wrong: a.head.start a.head.stop ('\'' name '\' is a str: write what to add to its end, like ' name '++ \' more\';');
 			return;
 		;;
 		if not adds and count is 1

@@ -90,3 +90,186 @@ struct.Liveness
 		if n / 64 >= words return false;
 	[end: go:(b * words + n / 64) & (1 as u64) << (n & 63) is not 0]
 }
+
+# items sorted by a number each, those with the same one as they were
+struct.Sorted
+{
+	i64 keys[];
+	int items[];
+	i64 other_keys[];
+	int other_items[];
+
+	[Clear]
+		keys.len is 0;
+		items.len is 0;
+	[end]
+
+	[Add: i64 key: 0; int item: 0;]
+		keys++ key;
+		items++ item;
+	[end]
+
+	[Sort]
+		int n: keys.len;
+		other_keys.len is 0;
+		other_items.len is 0;
+		while int k: 0; k < n; k++;
+			other_keys++ 0 as i64;
+			other_items++ 0;
+		;;
+		while int width: 1; width < n; width is width * 2;
+			while int from: 0; from < n; from++ width * 2;
+				int middle: from + width;
+				int stop: from + width * 2;
+				if middle > n
+					middle is n;
+				;;
+				if stop > n
+					stop is n;
+				;;
+				int a: from;
+				int b: middle;
+				while int k: from; k < stop; k++;
+					bln first: a < middle;
+					if first and b < stop
+						first is keys:a <= keys:b;
+					;;
+					if first
+						other_keys:k is keys:a;
+						other_items:k is items:a;
+						a++;
+					;;
+					else
+						other_keys:k is keys:b;
+						other_items:k is items:b;
+						b++;
+					;;
+				;;
+			;;
+			while int k: 0; k < n; k++;
+				keys:k is other_keys:k;
+				items:k is other_items:k;
+			;;
+		;;
+	[end]
+}
+
+# The order the C#'s sets hold the values live into each block in: the order they were added, as it went over the
+# blocks. Only for the few values asked about. It matters where two values have one number (ValueInfo.id: a method put
+# in where it's called twice brings its values' numbers twice), and what's sorted by number keeps the set's order.
+struct.LiveOrder
+{
+	int stride;                     # how many were asked about
+	int come[];                     # each block's row: those live in, as places in what was asked, in order
+	int counts[];                   # how many each row has
+
+	[Of: ref IrFunction fn; int only[];]
+		call fn.Number;
+		stride is only.len;
+		come.len is 0;
+		counts.len is 0;
+		int asked[];                # by value: its place in only, and 1; or 0
+		while int v: 0; v < fn.values.len; v++;
+			asked++ 0;
+		;;
+		while int k: 0; k < only.len; k++;
+			asked:(only:k) is k + 1;
+		;;
+		int go[];
+		int go_counts[];
+		bln in_come[];
+		bln in_go[];
+		bln made_[];
+		while int k: 0; k < stride * fn.blocks.len; k++;
+			come++ 0;
+			go++ 0;
+			in_come++ false;
+			in_go++ false;
+			made_++ false;
+		;;
+		while each one in fn.blocks
+			ref Block b: one;
+			counts++ 0;
+			go_counts++ 0;
+			int row: b.place * stride;
+			while int i: 0; i <= b.instrs.len; i++;
+				VReg def: VReg.NONE;
+				if i < b.instrs.len
+					ref Instr its: b.instrs:i;
+					call IrWalk.Reads: its;
+					def is (IrWalk.Def: its);
+				;;
+				else
+					call IrWalk.EndReads: b.finish;
+				;;
+				while each place in IrWalk.reads.list
+					int n: asked:(place:0) - 1;
+					if n < 0 continue;
+					if made_:(row + n) or in_come:(row + n) continue;
+					in_come:(row + n) is true;
+					come:(row + counts:(b.place)) is n;
+					counts:(b.place) ++ 1;
+				;;
+				if def is not VReg.NONE
+					int n: asked:(def as int) - 1;
+					if n >= 0
+						made_:(row + n) is true;
+					;;
+				;;
+			;;
+		;;
+		new BlockList ways;
+		bln changed: true;
+		while changed
+			changed is false;
+			while int k: fn.blocks.len - 1; k >= 0; k--;
+				int row: k * stride;
+				call fn.blocks:k.Successors: ways;
+				while each w in ways.list
+					int other: w.place * stride;
+					while int j: 0; j < counts:(w.place); j++;
+						int n: come:(other + j);
+						if in_go:(row + n) continue;
+						in_go:(row + n) is true;
+						go:(row + go_counts:k) is n;
+						go_counts:k ++ 1;
+						changed is true;
+					;;
+				;;
+				while int j: 0; j < go_counts:k; j++;
+					int n: go:(row + j);
+					if made_:(row + n) or in_come:(row + n) continue;
+					in_come:(row + n) is true;
+					come:(row + counts:k) is n;
+					counts:k ++ 1;
+					changed is true;
+				;;
+			;;
+		;;
+	[end]
+
+	# list's values from a place on, all live into block b, put in the order its set has them, when two have one number
+	[Settle: ref IrFunction fn; int b: 0; int list[]; int from: 0;]
+		if list.len - from < 2 return;
+		bln twice: false;
+		new Sorted ids;
+		while int k: from; k < list.len; k++;
+			call ids.Add: fn.values:(list:k).id k;
+		;;
+		call ids.Sort;
+		while int k: 1; k < ids.keys.len; k++;
+			if ids.keys:k is ids.keys:(k - 1)
+				twice is true;
+			;;
+		;;
+		if not twice return;
+		int only[];
+		while int k: from; k < list.len; k++;
+			only++ list:k;
+		;;
+		call Of: fn only;
+		while int k: 0; k < counts:b; k++;
+			list:(from + k) is only:(come:(b * stride + k));
+		;;
+	[end]
+}

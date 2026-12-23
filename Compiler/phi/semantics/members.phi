@@ -100,7 +100,7 @@ phi.Members:Library
 			str given: (': ' (Wording.SourceText: x.index));
 			str hint: (Callees.Hint: callee.name given scope);
 			if hint.len is 0 return false;
-			call Wrong: callee.head.start callee.head.stop hint;
+			call Binder.Wrong: callee.head.start callee.head.stop hint;
 			return true;
 		;;
 	[end: false]
@@ -162,7 +162,7 @@ phi.Members:Library
 			kind is 'lanes here';
 		;;
 		else
-			call Wrong: x.head.start x.head.stop ('\'' (Wording.Describe: x.target) '\' is ' (Binder.An: t) ', which can\'t be indexed');
+			call Binder.Wrong: x.head.start x.head.stop ('\'' (Wording.Describe: x.target) '\' is ' (Binder.An: t) ', which can\'t be indexed');
 			return;
 		;;
 
@@ -352,7 +352,7 @@ phi.Members:Library
 		;;
 		# list:0.name.len: an array field's length (and max) is known when built
 		if t.open and most
-			call Wrong: m.member_start m.member_stop 'the room in an array field without a size is read by name (like board.scores.max), not through an element or a call; .len works on either';
+			call Binder.Wrong: m.member_start m.member_stop 'the room in an array field without a size is read by name (like board.scores.max), not through an element or a call; .len works on either';
 			return;
 		;;
 		if (t.IsArray) and (length or most)
@@ -368,7 +368,7 @@ phi.Members:Library
 		if has_fields
 			message is ((Words.Text: fields.name) ' has no field \'' (Words.Text: m.member) '\'');
 		;;
-		call Wrong: m.member_start m.member_stop message;
+		call Binder.Wrong: m.member_start m.member_stop message;
 	[end]
 
 	# v.len: its lanes; (v.Sum), (rows:i.Min: b): its own methods
@@ -391,7 +391,7 @@ phi.Members:Library
 			;;
 			message is (its ' is ' (Binder.An: t) '\'s method: call it in parentheses, (' (Wording.Describe: m.target) '.' its more ')');
 		;;
-		call Wrong: m.member_start m.member_stop message;
+		call Binder.Wrong: m.member_start m.member_stop message;
 	[end]
 
 	# ---------------------------------------------------------------- new objects
@@ -399,7 +399,7 @@ phi.Members:Library
 	# a method of the heap's, or false after saying what needs it
 	[Heap: ptr<u8> name: 0; int start: 0; int stop: 0; ref Scope scope; ptr<u8> what: 0; ref MethodSymbol found; : bln]
 		if scope.unit is not UnitKind.KERNEL and scope.unit is not UnitKind.PROGRAM
-			call Wrong: start stop (what ' needs a heap, which only 32-bit kernels (phi.Name:Kernel) and user programs have');
+			call Binder.Wrong: start stop (what ' needs a heap, which only 32-bit kernels (phi.Name:Kernel) and user programs have');
 			return false;
 		;;
 		int at_: (Binder.methods.Find: scope.unit (Words.Of: name));
@@ -411,7 +411,7 @@ phi.Members:Library
 		if scope.unit is UnitKind.PROGRAM
 			module is 'memory.program_heap';
 		;;
-		call Wrong: start stop (what ' needs ' name '; add use ' module ';');
+		call Binder.Wrong: start stop (what ' needs ' name '; add use ' module ';');
 	[end: false]
 
 	# the same where the method itself isn't wanted, only that there is one
@@ -578,7 +578,7 @@ phi.Members:Library
 					return true;
 				;;
 				is MissingCallee missing
-					call Wrong: n.head.start n.head.stop (Words.Text: missing.why);
+					call Binder.Wrong: n.head.start n.head.stop (Words.Text: missing.why);
 					a.head.type is Types.error;
 					return true;
 				;;
@@ -653,19 +653,19 @@ phi.Members:Library
 		ptr<u8> name: (Words.Text: m.decl.name);
 		bln for_system: (Systems.CallsOutside: scope.class_.base);
 		if not for_system and not (Hosts.CallsC: Binder.host)
-			call Wrong: start stop ('addr foreign ' name ' is for outside code to call, which it does in Windows, macOS and 64-bit Linux programs (for now), not ' (Hosts.Name: Binder.host) '\'s');
+			call Binder.Wrong: start stop ('addr foreign ' name ' is for outside code to call, which it does in Windows, macOS and 64-bit Linux programs (for now), not ' (Hosts.Name: Binder.host) '\'s');
 		;;
 		while each p in m.parameters
 			str problem: (Systems.TypeProblem: p.type);
 			if problem.len > 0
-				call Wrong: start stop (name '\'s \'' (Words.Text: p.name) '\' is ' problem);
+				call Binder.Wrong: start stop (name '\'s \'' (Words.Text: p.name) '\' is ' problem);
 			;;
 		;;
 		ptr<PhiType> result: (Results.Of: m);
 		if not (result.IsVoid)
 			str gives: (Systems.TypeProblem: result);
 			if gives.len > 0
-				call Wrong: start stop ('what ' name ' gives is ' gives);
+				call Binder.Wrong: start stop ('what ' name ' gives is ' gives);
 			;;
 		;;
 		ptr<u8> before: 'phi_foreign_c_';

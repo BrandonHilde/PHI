@@ -123,11 +123,11 @@ phi.Systems:Library
 			Word system: sys_.file.system;
 			ptr<u8> name: (Words.Text: sys_.name);
 			if system is Word.NONE
-				call Wrong: sys_.start sys_.stop ('sys.' name ' goes in a module for the system it calls, one whose classes are :Linux, :Linux32, :Linux64 or :PhiOS (the system calls\' numbers are that system\'s own)');
+				call Binder.Wrong: sys_.start sys_.stop ('sys.' name ' goes in a module for the system it calls, one whose classes are :Linux, :Linux32, :Linux64 or :PhiOS (the system calls\' numbers are that system\'s own)');
 			;;
 			elif not (CallsSystem: system)
 				ptr<u8> its: (Words.Text: system);
-				call Wrong: sys_.start sys_.stop (its ' has no system calls a program makes itself, so sys.' name ' can\'t be in a :' its ' module');
+				call Binder.Wrong: sys_.start sys_.stop (its ' has no system calls a program makes itself, so sys.' name ' can\'t be in a :' its ' module');
 			;;
 		;;
 
@@ -136,7 +136,7 @@ phi.Systems:Library
 			l.is_portable is (l.file.system is Word.NONE);
 			if l.is_portable or (CallsOutside: l.file.system) continue;
 			Binder.file is l.file;
-			call Wrong: l.start l.stop ('\'' (Words.Text: l.path) '\' is an outside library, named in a :Windows or :MacOS module, or in one that\'s no system\'s own (which Windows, macOS and 64-bit Linux programs all call)');
+			call Binder.Wrong: l.start l.stop ('\'' (Words.Text: l.path) '\' is an outside library, named in a :Windows or :MacOS module, or in one that\'s no system\'s own (which Windows, macOS and 64-bit Linux programs all call)');
 		;;
 		call LeaveOut: program user_program;
 	[end]
@@ -160,7 +160,7 @@ phi.Systems:Library
 				if first.file is c.file and first.for_struct is empty and first.base is system
 					str words: ('this file is for :' (Words.Text: system) ' (' (Words.Text: first.name) '), so each of its classes is too; ');
 					words++ (Words.Text: c.name) ' (:' (Words.Text: c.base) ') goes in a file of its own';
-					call Wrong: c.base_start c.base_stop words;
+					call Binder.Wrong: c.base_start c.base_stop words;
 					break;
 				;;
 			;;
@@ -191,7 +191,7 @@ phi.Systems:Library
 				Binder.file is second.file;
 				str words: ((Words.Text: first.name) ' has a :' (Words.Text: first.base) ' and a :' (Words.Text: second.base) ' version, so which one ');
 				words++ (Hosts.Name: Binder.host) ' builds is unclear; keep one';
-				call Wrong: second.base_start second.base_stop words;
+				call Binder.Wrong: second.base_start second.base_stop words;
 				break;
 			;;
 		;;
@@ -301,7 +301,7 @@ phi.Systems:Library
 				;;
 			;;
 			if not fresh
-				call Wrong: raw.start raw.stop ('an assembly block named ' (Words.Text: raw.language) '.' (Words.Text: raw.name) ' already exists');
+				call Binder.Wrong: raw.start raw.stop ('an assembly block named ' (Words.Text: raw.language) '.' (Words.Text: raw.name) ' already exists');
 			;;
 		;;
 	[end]
@@ -339,13 +339,13 @@ phi.Systems:Library
 				if first.number is not sys_.number or not (Strings.Same: before shape)
 					str words: ('sys.' name ' is declared differently in ' (Words.Text: first.file.path) ' (number ' first.number ': ');
 					words++ before '); one name is one system call, declared the same way everywhere';
-					call Wrong: sys_.start sys_.stop words;
+					call Binder.Wrong: sys_.start sys_.stop words;
 				;;
 				continue;
 			;;
 			call sys_calls.Set: sys_.name i + 1;
 			if sys_.parameters.len > 6
-				call Wrong: sys_.start sys_.stop ('sys.' name ' takes ' sys_.parameters.len ' values, but a system call takes at most 6');
+				call Binder.Wrong: sys_.start sys_.stop ('sys.' name ' takes ' sys_.parameters.len ' values, but a system call takes at most 6');
 			;;
 			sys_.parameter_types.len is 0;
 			while each p in sys_.parameters
@@ -372,7 +372,7 @@ phi.Systems:Library
 			;;
 			ref LibraryUseDecl named: program.libraries:(place - 1);
 			if (Words.Lower: named.path) is not (Words.Lower: l.path)
-				call Wrong: l.start l.stop ((Words.Text: l.name) ' is already the name of \'' (Words.Text: named.path) '\' (' (Words.Text: named.file.path) '); give \'' (Words.Text: l.path) '\' another');
+				call Binder.Wrong: l.start l.stop ((Words.Text: l.name) ' is already the name of \'' (Words.Text: named.path) '\' (' (Words.Text: named.file.path) '); give \'' (Words.Text: l.path) '\' another');
 			;;
 		;;
 	[end]
@@ -402,10 +402,10 @@ phi.Systems:Library
 			;;
 		;;
 		if unknown is not Word.NONE
-			call Wrong: l.start l.stop ('\'' (Words.Text: unknown) '\' doesn\'t say which system it\'s on: a library\'s file ends in .dll (Windows) or .dylib (macOS), or is a framework\'s path');
+			call Binder.Wrong: l.start l.stop ('\'' (Words.Text: unknown) '\' doesn\'t say which system it\'s on: a library\'s file ends in .dll (Windows) or .dylib (macOS), or is a framework\'s path');
 		;;
 		elif count > 1
-			call Wrong: l.start l.stop ('\'' (Words.Text: mine) '\' and \'' (Words.Text: second) '\' are both ' (Words.Text: system) '\'s; name one file for each system');
+			call Binder.Wrong: l.start l.stop ('\'' (Words.Text: mine) '\' and \'' (Words.Text: second) '\' are both ' (Words.Text: system) '\'s; name one file for each system');
 		;;
 		l.path is Word.NONE;
 		if count is 1
@@ -420,7 +420,7 @@ phi.Systems:Library
 			int library: (libraries.Get: f.library);
 			if library is 0
 				ptr<u8> its: (Words.Text: f.library);
-				call Wrong: f.start f.stop (its ' isn\'t an outside library\'s name here: one is named with use \'its file\' as ' its '; in this file or one it uses');
+				call Binder.Wrong: f.start f.stop (its ' isn\'t an outside library\'s name here: one is named with use \'its file\' as ' its '; in this file or one it uses');
 				continue;
 			;;
 			Word full: (Naming.Joined: f.library f.name);
@@ -430,7 +430,7 @@ phi.Systems:Library
 				str before: (Shape: first.parameters first.result);
 				str shape: (Shape: f.parameters f.result);
 				if not (Strings.Same: before shape)
-					call Wrong: f.start f.stop ((Words.Text: full) ' is declared differently in ' (Words.Text: first.file.path) ' (' before '); one name is one function, declared the same way everywhere');
+					call Binder.Wrong: f.start f.stop ((Words.Text: full) ' is declared differently in ' (Words.Text: first.file.path) ' (' before '); one name is one function, declared the same way everywhere');
 				;;
 				continue;
 			;;
@@ -469,13 +469,13 @@ phi.Systems:Library
 			str problem: (TypeProblem: f.declared_types:i);
 			if problem.len > 0
 				ref OutsideParameter p: f.parameters:i;
-				call Wrong: p.start p.stop ((Words.Text: full) '\'s \'' (Words.Text: p.name) '\' is ' problem);
+				call Binder.Wrong: p.start p.stop ((Words.Text: full) '\'s \'' (Words.Text: p.name) '\' is ' problem);
 			;;
 		;;
 		if f.result exists and not (f.result_type.IsStruct)
 			str problem: (TypeProblem: f.result_type);
 			if problem.len > 0
-				call Wrong: f.result.start f.result.stop ('what ' (Words.Text: full) ' gives is ' problem);
+				call Binder.Wrong: f.result.start f.result.stop ('what ' (Words.Text: full) ' gives is ' problem);
 			;;
 		;;
 	[end]
@@ -728,7 +728,7 @@ phi.Systems:Library
 			new PassedPieces pieces;
 			str problem: (StructPieces: t pieces);
 			if problem.len > 0
-				call Wrong: f.parameters:i.start f.parameters:i.stop (full '\'s \'' (Words.Text: f.parameters:i.name) '\' is ' problem);
+				call Binder.Wrong: f.parameters:i.start f.parameters:i.stop (full '\'s \'' (Words.Text: f.parameters:i.name) '\' is ' problem);
 			;;
 			f.in_pieces++ true;
 			if pieces.list.len is 0
@@ -767,7 +767,7 @@ phi.Systems:Library
 		f.struct_result is result;
 		f.result_type is Types.int_;
 		if not result.struct_.decl.is_foreign
-			call Wrong: f.result.start f.result.stop ('what ' full ' gives is a ' name ', and a struct C gives by value is one laid out as C\'s (struct.' (Words.Text: result.struct_.name) ' foreign)');
+			call Binder.Wrong: f.result.start f.result.stop ('what ' full ' gives is a ' name ', and a struct C gives by value is one laid out as C\'s (struct.' (Words.Text: result.struct_.name) ' foreign)');
 			return;
 		;;
 		new LeafList leaves;
@@ -797,7 +797,7 @@ phi.Systems:Library
 				f.arm_struct_size is size;
 				return;
 			;;
-			call Wrong: f.result.start f.result.stop ('what ' full ' gives is a ' name ' of ' size ' bytes, which can\'t come back by value yet');
+			call Binder.Wrong: f.result.start f.result.stop ('what ' full ' gives is a ' name ' of ' size ' bytes, which can\'t come back by value yet');
 			return;
 		;;
 		if Binder.host is Host.LINUX64

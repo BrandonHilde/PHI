@@ -147,7 +147,7 @@ phi.Calls:Library
 			ptr<PhiType> place: (PlaceType: c.callee scope true);
 			if place is not 0
 				if not (place.IsMethod)
-					call Wrong: c.callee_start c.callee_stop ('\'' name '\' isn\'t a method; for an element, leave out the space after \':\' (' name ':i)');
+					call Binder.Wrong: c.callee_start c.callee_stop ('\'' name '\' isn\'t a method; for an element, leave out the space after \':\' (' name ':i)');
 					return;
 				;;
 			;;
@@ -166,14 +166,14 @@ phi.Calls:Library
 		when callee
 			is PointerCall p
 				if (p.signature.result.IsVoid)
-					call Wrong: c.callee_start c.callee_stop (name ' is a ' (Types.Show: (Binder.TypeOf: p.target)) ', which doesn\'t return a value, so it can\'t be used as one');
+					call Binder.Wrong: c.callee_start c.callee_stop (name ' is a ' (Types.Show: (Binder.TypeOf: p.target)) ', which doesn\'t return a value, so it can\'t be used as one');
 					return;
 				;;
 				c.head.type is p.signature.result;
 			;;
 			is MethodSymbol method_
 				if method_.decl.result is empty and method_.decl.declared_result is empty
-					call Wrong: c.callee_start c.callee_stop ((Words.Text: method_.name) ' doesn\'t return a value (it ends with [end]), so it can\'t be used as one');
+					call Binder.Wrong: c.callee_start c.callee_stop ((Words.Text: method_.name) ' doesn\'t return a value (it ends with [end]), so it can\'t be used as one');
 					return;
 				;;
 				ref MethodSymbol m: method_ as ref;
@@ -181,7 +181,7 @@ phi.Calls:Library
 			;;
 			is BuiltinCallee b
 				if Builtins.all:(b.place).gives is BuiltinGives.NOTHING
-					call Wrong: c.callee_start c.callee_stop ((Words.Text: Builtins.all:(b.place).name) ' doesn\'t return a value, so it can\'t be used as one');
+					call Binder.Wrong: c.callee_start c.callee_stop ((Words.Text: Builtins.all:(b.place).name) ' doesn\'t return a value, so it can\'t be used as one');
 					return;
 				;;
 				c.head.type is (Results.OfBuiltin: b);
@@ -198,7 +198,7 @@ phi.Calls:Library
 			is OutsideFunctionDecl f
 				c.head.type is f.result_type;
 				if f.struct_result is not 0
-					call Wrong: c.callee_start c.callee_stop (name ' gives a ' (Types.Show: f.struct_result) ' by value, which goes into a variable first: call place is ' name ': ...;');
+					call Binder.Wrong: c.callee_start c.callee_stop (name ' gives a ' (Types.Show: f.struct_result) ' by value, which goes into a variable first: call place is ' name ': ...;');
 				;;
 			;;
 			else
@@ -253,7 +253,7 @@ phi.Calls:Library
 			ptr<u8> name: (Words.Text: c.callee);
 			str message: (name ' gives a ' gives ' by value, which goes into a ' gives ' variable, parameter, field or element: call place is ' name ': ...;');
 			if c.result_target is empty
-				call Wrong: c.callee_start c.callee_stop message;
+				call Binder.Wrong: c.callee_start c.callee_stop message;
 			;;
 			elif not said
 				call WrongIn: c.result_target (message ' (this is ' (Binder.An: (Binder.TypeOf: c.result_target)) ')');
@@ -313,7 +313,7 @@ phi.Calls:Library
 			;;
 		;;
 		if why.len > 0
-			call Wrong: c.callee_start c.callee_stop why;
+			call Binder.Wrong: c.callee_start c.callee_stop why;
 		;;
 		elif result is not 0
 			call Stored: c result;
@@ -441,7 +441,7 @@ phi.Calls:Library
 				return (OfLanguage: c arguments scope b);
 			;;
 			is MissingCallee missing
-				call Wrong: c.callee_start c.callee_stop (Words.Text: missing.why);
+				call Binder.Wrong: c.callee_start c.callee_stop (Words.Text: missing.why);
 				return false;
 			;;
 			is OutsideFunctionDecl outside
@@ -520,7 +520,7 @@ phi.Calls:Library
 		;;
 		if not here
 			ptr<u8> name: (Words.Text: m.decl.name);
-			call Wrong: c.callee_start c.callee_stop (name ' is a method of struct ' (Words.Text: of.name) '; call it on one, like value.' name);
+			call Binder.Wrong: c.callee_start c.callee_stop (name ' is a method of struct ' (Words.Text: of.name) '; call it on one, like value.' name);
 			return false;
 		;;
 		ref NameExpr self_: new NameExpr;
@@ -537,7 +537,7 @@ phi.Calls:Library
 	# error
 	[Hashed: CallParts c; Exprs arguments; ref Scope scope; ref MethodSymbol own; : Word]
 		if arguments.list.len is not 1
-			call Wrong: c.callee_start c.callee_stop ('Hash.Of takes one value, and was given ' arguments.list.len '; for one text built from parts, put them in parentheses: (Hash.Of: (first second))');
+			call Binder.Wrong: c.callee_start c.callee_stop ('Hash.Of takes one value, and was given ' arguments.list.len '; for one text built from parts, put them in parentheses: (Hash.Of: (first second))');
 			return Word.NONE;
 		;;
 		ptr<PhiType> kind: (Binder.TypeOf: arguments.list:0);
@@ -567,7 +567,7 @@ phi.Calls:Library
 			return Word.NONE;
 		;;
 		if not (Callees.Find: its scope there)
-			call Wrong: c.callee_start c.callee_stop 'Hash.Of is in data.hash; add use data.hash;';
+			call Binder.Wrong: c.callee_start c.callee_stop 'Hash.Of is in data.hash; add use data.hash;';
 			return Word.NONE;
 		;;
 	[end: its]
@@ -588,7 +588,7 @@ phi.Calls:Library
 				ref Callee callee;
 				if not (Lookup.Find: root.name scope symbol)
 					if (Callees.Resolve: root.name scope callee)
-						call Wrong: c.callee_start c.callee_stop ('put a space after the \':\' that starts the arguments: ' (Words.Text: root.name) ': ...');
+						call Binder.Wrong: c.callee_start c.callee_stop ('put a space after the \':\' that starts the arguments: ' (Words.Text: root.name) ': ...');
 						return false;
 					;;
 				;;
@@ -600,7 +600,7 @@ phi.Calls:Library
 		ptr<u8> name: (Words.Text: c.callee);
 		ptr<u8> shown: (Types.Show: type);
 		if not (type.IsMethod)
-			call Wrong: c.callee_start c.callee_stop ('\'' name '\' is a ' shown ', not a method');
+			call Binder.Wrong: c.callee_start c.callee_stop ('\'' name '\' is a ' shown ', not a method');
 			return false;
 		;;
 		ref MethodSignature signature: type.signature;
@@ -610,7 +610,7 @@ phi.Calls:Library
 		int wanted: signature.parameters.len;
 		int given: arguments.list.len;
 		if given is not wanted
-			call Wrong: c.start c.stop (name ' is a ' shown ', which takes ' (Wording.Plural: wanted 'argument') ', but was given ' given);
+			call Binder.Wrong: c.start c.stop (name ' is a ' shown ', which takes ' (Wording.Plural: wanted 'argument') ', but was given ' given);
 		;;
 		while int k: 0; k < given and k < wanted; k++;
 			str what: ('argument ' (k + 1) ' of ' name);
@@ -642,7 +642,7 @@ phi.Calls:Library
 			;;
 		;;
 		if place < 0
-			call Wrong: c.callee_start c.callee_stop ('interface ' its ' has no method ' name);
+			call Binder.Wrong: c.callee_start c.callee_stop ('interface ' its ' has no method ' name);
 			return false;
 		;;
 		ptr<PhiType> type: (Binder.TypeOf: receiver);
@@ -659,7 +659,7 @@ phi.Calls:Library
 		ref MethodSignature signature;
 		if not (Results.InterfaceSignature: iface place bare signature)
 			if iface.members.len is 0
-				call Wrong: c.callee_start c.callee_stop ('no struct has ' its ' yet (struct.Name has ' its ' { ... }), so there\'s no ' name ' to call');
+				call Binder.Wrong: c.callee_start c.callee_stop ('no struct has ' its ' yet (struct.Name has ' its ' { ... }), so there\'s no ' name ' to call');
 			;;
 			return false;
 		;;
@@ -675,7 +675,7 @@ phi.Calls:Library
 		int given: arguments.list.len - 1;
 		int wanted: signature.parameters.len - 1;
 		if given is not wanted
-			call Wrong: c.start c.stop (its '.' name ' takes ' (Wording.Plural: wanted 'argument') ', but was given ' given);
+			call Binder.Wrong: c.start c.stop (its '.' name ' takes ' (Wording.Plural: wanted 'argument') ', but was given ' given);
 		;;
 		while int a: 1; a <= given and a <= wanted; a++;
 			str what: ('parameter \'' (Words.Text: iface.decl.methods:place.parameters:(a - 1).name) '\' of ' its '.' name);
@@ -688,7 +688,7 @@ phi.Calls:Library
 			;;
 		;;
 		if (Binder.Is16: scope)
-			call Wrong: c.callee_start c.callee_stop 'interfaces need 32-bit code (a Kernel or a Program)';
+			call Binder.Wrong: c.callee_start c.callee_stop 'interfaces need 32-bit code (a Kernel or a Program)';
 		;;
 		elif (signature.result.IsString) or (signature.result.IsObject)
 			bln there: (Members.NeedsHeap: c.start c.stop scope ('a ' (Types.Show: signature.result) ' from ' its '.' name));
@@ -705,11 +705,11 @@ phi.Calls:Library
 		ptr<u8> full: (Words.Text: m.name);
 		ptr<u8> short: (Words.Text: m.decl.name);
 		if m.unit is not scope.unit
-			call Wrong: c.callee_start c.callee_stop (full ' is in the ' (UnitName: m.unit) ' and can\'t be called from the ' (UnitName: scope.unit));
+			call Binder.Wrong: c.callee_start c.callee_stop (full ' is in the ' (UnitName: m.unit) ' and can\'t be called from the ' (UnitName: scope.unit));
 			return false;
 		;;
 		if m.is_interrupt_handler
-			call Wrong: c.callee_start c.callee_stop (full ' is an interrupt handler; install it with call OS.SetInterruptHandler: vector addr ' short ';');
+			call Binder.Wrong: c.callee_start c.callee_stop (full ' is an interrupt handler; install it with call OS.SetInterruptHandler: vector addr ' short ';');
 			return false;
 		;;
 		int count: m.decl.parameters.len;
@@ -727,7 +727,7 @@ phi.Calls:Library
 		int place: (Builtins.Find: name);
 		if place >= 0
 			if Builtins.all:place.on_host is m.name and given is not Builtins.all:place.parameters.len
-				call Wrong: c.callee_start c.callee_stop ((Words.Text: Builtins.all:place.name) ' takes ' (BuiltinTakes: place) ' but was given ' given);
+				call Binder.Wrong: c.callee_start c.callee_stop ((Words.Text: Builtins.all:place.name) ' takes ' (BuiltinTakes: place) ' but was given ' given);
 			;;
 		;;
 		call ArgumentLeftOut: m arguments;
@@ -864,16 +864,16 @@ phi.Calls:Library
 		ptr<u8> name: (Words.Text: Builtins.all:place.name);
 		int given: arguments.list.len;
 		if Builtins.all:place.only_boot and scope.unit is not UnitKind.BOOT
-			call Wrong: c.callee_start c.callee_stop (name ' can only be used in the ' (UnitName: UnitKind.BOOT));
+			call Binder.Wrong: c.callee_start c.callee_stop (name ' can only be used in the ' (UnitName: UnitKind.BOOT));
 			return false;
 		;;
 		if Builtins.all:place.x87 is not Word.NONE
 			if (Binder.Is16: scope)
-				call Wrong: c.callee_start c.callee_stop (name ' needs 32-bit code (a Kernel or a Program)');
+				call Binder.Wrong: c.callee_start c.callee_stop (name ' needs 32-bit code (a Kernel or a Program)');
 				return false;
 			;;
 			if given is not 1
-				call Wrong: c.start c.stop (name ' takes 1 argument (x) but was given ' given);
+				call Binder.Wrong: c.start c.stop (name ' takes 1 argument (x) but was given ' given);
 				return false;
 			;;
 			call Converting.Convert: arguments.list:0 Types.f64_ '\'x\'';
@@ -887,11 +887,11 @@ phi.Calls:Library
 				elsewhere is (Runtime.Provides: (Target: scope.unit Host.PHI_OS) label);
 			;;
 			if elsewhere
-				call Wrong: c.callee_start c.callee_stop (name ' isn\'t available in a ' (Hosts.Name: Binder.host) ' program; it works in a PHI OS program');
+				call Binder.Wrong: c.callee_start c.callee_stop (name ' isn\'t available in a ' (Hosts.Name: Binder.host) ' program; it works in a PHI OS program');
 				return false;
 			;;
 			if Builtins.all:place.in_kernel is not Word.NONE and scope.unit is UnitKind.KERNEL
-				call Wrong: c.callee_start c.callee_stop (name ' is a program\'s call; in a kernel it\'s ' (Words.Text: Builtins.all:place.in_kernel) ', which needs use ' (Words.Text: Builtins.all:place.in_kernel_use) ';');
+				call Binder.Wrong: c.callee_start c.callee_stop (name ' is a program\'s call; in a kernel it\'s ' (Words.Text: Builtins.all:place.in_kernel) ', which needs use ' (Words.Text: Builtins.all:place.in_kernel_use) ';');
 				return false;
 			;;
 			ptr<u8> why: 'it needs the 32-bit kernel\'s drivers; make the program a phi.Name:Kernel';
@@ -901,7 +901,7 @@ phi.Calls:Library
 			elif scope.unit is UnitKind.PROGRAM
 				why is 'user programs reach the hardware only through the kernel\'s system calls';
 			;;
-			call Wrong: c.callee_start c.callee_stop (name ' isn\'t available in the ' (UnitName: scope.unit) ' (' why ')');
+			call Binder.Wrong: c.callee_start c.callee_stop (name ' isn\'t available in the ' (UnitName: scope.unit) ' (' why ')');
 			return false;
 		;;
 
@@ -912,7 +912,7 @@ phi.Calls:Library
 		unit.used_builtins:place is true;
 		int count: Builtins.all:place.parameters.len;
 		if given is not count
-			call Wrong: c.start c.stop (name ' takes ' (BuiltinTakes: place) ' but was given ' given);
+			call Binder.Wrong: c.start c.stop (name ' takes ' (BuiltinTakes: place) ' but was given ' given);
 		;;
 		while int i: 0; i < count and i < given; i++;
 			ptr<PhiType> wanted: Types.int_;
@@ -967,7 +967,7 @@ phi.Calls:Library
 		;;
 		if library is empty
 			if (Systems.CallsOutside: scope.class_.base) return true;
-			call Wrong: c.callee_start c.callee_stop (full ' is a function of \'' (Words.Text: f.library_path) '\', used only from a :Windows or :MacOS module (for now), not from '
+			call Binder.Wrong: c.callee_start c.callee_stop (full ' is a function of \'' (Words.Text: f.library_path) '\', used only from a :Windows or :MacOS module (for now), not from '
 				(Words.Text: scope.class_.name) ' (:' (Words.Text: scope.class_.base) ')');
 			return false;
 		;;
@@ -979,14 +979,14 @@ phi.Calls:Library
 			if Binder.host is Host.PHI_OS
 				plain is ' (which a build with no --target is)';
 			;;
-			call Wrong: c.callee_start c.callee_stop (full ' is a function of a C library (' (Files: library ', ') '), which a Windows, macOS or 64-bit Linux program calls, and this is being built as '
+			call Binder.Wrong: c.callee_start c.callee_stop (full ' is a function of a C library (' (Files: library ', ') '), which a Windows, macOS or 64-bit Linux program calls, and this is being built as '
 				(Hosts.Name: Binder.host) '\'s' plain ': build it with --target windows64, windows, macos or linux64');
 			Binder.said_no_outside is true;
 			return false;
 		;;
 		if (Words.Size: f.library_path) is 0
 			ptr<u8> its: (Words.Text: f.library);
-			call Wrong: c.callee_start c.callee_stop (its ' has no file named for ' (Hosts.Name: Binder.host) ': use ' (Files: library ' ') ' as ' its
+			call Binder.Wrong: c.callee_start c.callee_stop (its ' has no file named for ' (Hosts.Name: Binder.host) ': use ' (Files: library ' ') ' as ' its
 				'; names a .dll for Windows, a .dylib (or a framework) for macOS and a .so for Linux');
 			return false;
 		;;
@@ -1012,7 +1012,7 @@ phi.Calls:Library
 			if names.len > 0
 				names++ ')';
 			;;
-			call Wrong: c.start c.stop (full ' takes ' (Wording.Plural: wanted 'value') names ', but was given ' given);
+			call Binder.Wrong: c.start c.stop (full ' takes ' (Wording.Plural: wanted 'value') names ', but was given ' given);
 		;;
 		new Exprs passed;
 		while int i: 0; i < given and i < wanted; i++;
@@ -1117,7 +1117,7 @@ phi.Calls:Library
 	[OfSystem: CallParts c; Exprs arguments; ref Scope scope; SysCallDecl s; : bln]
 		ptr<u8> name: (Words.Text: s.name);
 		if not (Systems.CallsSystem: scope.class_.base)
-			call Wrong: c.callee_start c.callee_stop ('sys.' name ' is a system call, used only in a module for a system that has them (phi.Name:Linux, :Linux32, :Linux64 or :PhiOS), not in '
+			call Binder.Wrong: c.callee_start c.callee_stop ('sys.' name ' is a system call, used only in a module for a system that has them (phi.Name:Linux, :Linux32, :Linux64 or :PhiOS), not in '
 				(Words.Text: scope.class_.name) ' (:' (Words.Text: scope.class_.base) ')');
 			return false;
 		;;
@@ -1131,7 +1131,7 @@ phi.Calls:Library
 				;;
 			;;
 			if wide
-				call Wrong: c.start c.stop ('sys.' name ' has a 64-bit number, and a 32-bit system\'s calls take and give 32 bits at a time; declare its two halves');
+				call Binder.Wrong: c.start c.stop ('sys.' name ' has a 64-bit number, and a 32-bit system\'s calls take and give 32 bits at a time; declare its two halves');
 			;;
 		;;
 		if given is not wanted
@@ -1142,7 +1142,7 @@ phi.Calls:Library
 				;;
 				names++ (Words.Text: s.parameters:i.name);
 			;;
-			call Wrong: c.start c.stop ('sys.' name ' takes ' (Wording.Plural: wanted 'value') ' (' names '), but was given ' given);
+			call Binder.Wrong: c.start c.stop ('sys.' name ' takes ' (Wording.Plural: wanted 'value') ' (' names '), but was given ' given);
 		;;
 		while int i: 0; i < given and i < wanted; i++;
 			call Ranges.ConvertChecked: arguments.list:i s.parameter_types:i ('\'' (Words.Text: s.parameters:i.name) '\' of sys.' name);
@@ -1159,7 +1159,7 @@ phi.Calls:Library
 			if arm_
 				why is ('arm.' name ' runs only on ARM (a macOS program); x86 code needs asm.' name ' or x64.' name);
 			;;
-			call Wrong: c.callee_start c.callee_stop why;
+			call Binder.Wrong: c.callee_start c.callee_stop why;
 			return false;
 		;;
 		if arguments.list.len > 0
@@ -1188,7 +1188,7 @@ phi.Calls:Library
 		if why.len is 0
 			why is ('unknown method \'' name '\'');
 		;;
-		call Wrong: c.callee_start c.callee_stop why;
+		call Binder.Wrong: c.callee_start c.callee_stop why;
 	[end]
 
 	# What's in the library, but not where 16-bit code can use it: Float.Log and the rest of lang.float (what a
