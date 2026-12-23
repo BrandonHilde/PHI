@@ -44,8 +44,10 @@ to NASM's. `AsmSnapshotTests` already covers 5,403 builds.
 
 What's in the way, checked on 2026-12-22:
 
-- **A program on Linux, Windows or a Mac can't start another one** (`OS.Run` is PHI OS's only). `phi run` and `phi test`
-  need it, with the other program's output and its exit code.
+- **Nothing built in starts another program on Linux, Windows or a Mac** (`OS.Run` is PHI OS's only). A program can
+  still do it by calling the system itself: with 1.2.1, one that reads another's output and its exit code ran on a Mac
+  (`posix_spawn`) and on 64-bit Linux (`fork` and `execve`), and one for Windows (`CreateProcessA`) builds but hasn't
+  been run. So it's a library to write, not something that stops the port. `phi run` and `phi test` need it.
 - **Methods inside methods.** The C# has some 2,300 that use the variables of the method they're in. PHI has none.
 - **Asking what kind a node is.** `if x is Player p` has to be a condition of its own in PHI. The C# tests a node's
   kind about 1,300 times, often in the middle of a condition.
