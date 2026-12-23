@@ -1,0 +1,998 @@
+# made by gen.py: a program's tree as text, to compare with the C#'s
+use words;
+use source;
+use syntax.tree;
+use data.buffer;
+
+struct.Dump
+{
+	Buffer out_;
+	int depth;
+	ref SourceFile file;        # whose places are being written
+
+	[A: ptr<u8> text: 0;]
+		call out_.Add: text;
+	[end]
+
+	[W: Word word: Word.NONE;]
+		if word is Word.NONE
+			call out_.Add: ' -';
+			return;
+		;;
+		call out_.AddByte: ' ';
+		call out_.Add: (Words.Text: word);
+	[end]
+
+	[F: ref SourceFile its;]
+		file is its;
+		call W: its.path;
+	[end]
+
+	[S: Word word: Word.NONE;]
+		call out_.Add: ' \'';
+		ptr<u8> text: (Words.Text: word);
+		while int i: 0; i < (Words.Size: word); i++;
+			if text:i >= ' ' and text:i < 127
+				call out_.AddByte: text:i;
+			;;
+			else
+				call out_.AddByte: '%';
+				call out_.AddHex: text:i 2;
+			;;
+		;;
+		call out_.AddByte: '\'';
+	[end]
+
+	[B: bln yes: false;]
+		if yes
+			call out_.Add: ' y';
+		;;
+		else
+			call out_.Add: ' n';
+		;;
+	[end]
+
+	[I: i64 n: 0;]
+		call out_.AddByte: ' ';
+		call out_.AddNumber: n;
+	[end]
+
+	[O: int place: 0;]
+		call I: (file.Units: place);
+	[end]
+
+	[N: int n: 0;]
+		call out_.Add: ' [';
+		call out_.AddNumber: n;
+	[end]
+
+	[H: u64 bits: 0;]
+		call out_.AddByte: ' ';
+		call out_.AddHex: bits 1;
+	[end]
+
+	[P: int start: 0; int stop: 0;]
+		call out_.AddByte: ' ';
+		call out_.AddNumber: (file.Units: start);
+		call out_.AddByte: '-';
+		call out_.AddNumber: (file.Units: stop);
+	[end]
+
+	[Open: ptr<u8> name: 0; int start: 0; int stop: 0;]
+		call out_.AddByte: '\n';
+		call out_.AddRepeated: ' ' depth;
+		depth++;
+		call out_.Add: name;
+		call P: start stop;
+	[end]
+
+	[T: ref TypeRef type;]
+		if type is empty
+			call out_.Add: ' -';
+			return;
+		;;
+		call TypeRef: type;
+	[end]
+
+	[LE: Exprs all;]
+		call N: all.list.len;
+		while each x in all.list
+			call E: x;
+		;;
+		call out_.AddByte: ']';
+	[end]
+
+	[LS: Stmts all;]
+		call N: all.list.len;
+		while each x in all.list
+			call St: x;
+		;;
+		call out_.AddByte: ']';
+	[end]
+
+	[TypeRef: ref TypeRef n;]
+		call Open: 'TypeRef' n.start n.stop;
+		call W: n.name;
+		ref TypeRef pointee_: n.pointee;
+		call T: pointee_;
+		call B: n.from_parameter;
+		call N: n.parameters.len;
+		while each x in n.parameters
+			call T: x;
+		;;
+		call A: ']';
+		call N: n.parameter_into.len;
+		while each x in n.parameter_into
+			call B: x;
+		;;
+		call A: ']';
+		ref TypeRef result_: n.result;
+		call T: result_;
+		depth--;
+	[end]
+
+	[UseDecl: ref UseDecl n;]
+		call Open: 'UseDecl' n.start n.stop;
+		call W: n.path;
+		depth--;
+	[end]
+
+	[ClassDecl: ref ClassDecl n;]
+		file is n.file;
+		call Open: 'ClassDecl' n.start n.stop;
+		call F: n.file;
+		call W: n.name;
+		call W: n.base;
+		call P: n.base_start n.base_stop;
+		call N: n.methods.len;
+		while each x in n.methods
+			call MethodDecl: x;
+		;;
+		call A: ']';
+		call O: n.finish;
+		call LS: n.body;
+		if n.for_struct is empty
+			call A: ' -';
+		;;
+		else
+			call W: n.for_struct.name;
+		;;
+		depth--;
+	[end]
+
+	[RawBlockDecl: ref RawBlockDecl n;]
+		file is n.file;
+		call Open: 'RawBlockDecl' n.start n.stop;
+		call F: n.file;
+		call W: n.language;
+		call W: n.name;
+		call P: n.text_start n.text_stop;
+		depth--;
+	[end]
+
+	[OutsideParameter: ref OutsideParameter n;]
+		call Open: 'OutsideParameter' n.start n.stop;
+		ref TypeRef type_: n.type;
+		call T: type_;
+		call W: n.name;
+		depth--;
+	[end]
+
+	[SysCallDecl: ref SysCallDecl n;]
+		file is n.file;
+		call Open: 'SysCallDecl' n.start n.stop;
+		call F: n.file;
+		call W: n.name;
+		call I: n.number;
+		call N: n.parameters.len;
+		while each x in n.parameters
+			call OutsideParameter: x;
+		;;
+		call A: ']';
+		ref TypeRef result_: n.result;
+		call T: result_;
+		depth--;
+	[end]
+
+	[LibraryUseDecl: ref LibraryUseDecl n;]
+		file is n.file;
+		call Open: 'LibraryUseDecl' n.start n.stop;
+		call F: n.file;
+		call S: n.path;
+		call N: n.paths.len;
+		while each x in n.paths
+			call S: x;
+		;;
+		call A: ']';
+		call W: n.name;
+		call W: n.phi_library;
+		call P: n.phi_library_start n.phi_library_stop;
+		depth--;
+	[end]
+
+	[OutsideFunctionDecl: ref OutsideFunctionDecl n;]
+		file is n.file;
+		call Open: 'OutsideFunctionDecl' n.start n.stop;
+		call F: n.file;
+		call W: n.library;
+		call W: n.name;
+		call N: n.parameters.len;
+		while each x in n.parameters
+			call OutsideParameter: x;
+		;;
+		call A: ']';
+		ref TypeRef result_: n.result;
+		call T: result_;
+		if n.has_symbol
+			call S: n.symbol;
+		;;
+		else
+			call A: ' -';
+		;;
+		call I: n.variadic_from;
+		depth--;
+	[end]
+
+	[StructDecl: ref StructDecl n;]
+		file is n.file;
+		call Open: 'StructDecl' n.start n.stop;
+		call F: n.file;
+		call W: n.name;
+		call N: n.fields.len;
+		while each x in n.fields
+			call FieldDecl: x;
+		;;
+		call A: ']';
+		call N: n.has_interfaces.len;
+		while each x in n.has_interfaces
+			call W: x.name;
+			call P: x.start x.stop;
+		;;
+		call A: ']';
+		call B: n.is_foreign;
+		call B: n.is_interface;
+		call N: n.methods.len;
+		while each x in n.methods
+			call MethodDecl: x;
+		;;
+		call A: ']';
+		depth--;
+	[end]
+
+	[StructAlias: ref StructAlias n;]
+		file is n.file;
+		call Open: 'StructAlias' n.start n.stop;
+		call F: n.file;
+		call W: n.name;
+		call W: n.target;
+		depth--;
+	[end]
+
+	[EnumDecl: ref EnumDecl n;]
+		file is n.file;
+		call Open: 'EnumDecl' n.start n.stop;
+		call F: n.file;
+		call W: n.name;
+		call N: n.members.len;
+		while each x in n.members
+			call EnumMember: x;
+		;;
+		call A: ']';
+		depth--;
+	[end]
+
+	[EnumMember: ref EnumMember n;]
+		call Open: 'EnumMember' n.start n.stop;
+		call W: n.name;
+		ref Expr value_: n.value;
+		call E: value_;
+		depth--;
+	[end]
+
+	[FieldDecl: ref FieldDecl n;]
+		call Open: 'FieldDecl' n.start n.stop;
+		ref TypeRef type_: n.type;
+		call T: type_;
+		call B: n.is_volatile;
+		call W: n.name;
+		ref Expr count_: n.count;
+		call E: count_;
+		call LE: n.more_sizes;
+		call B: n.filled;
+		call B: n.unsized;
+		call B: n.is_new;
+		ref Expr text_size_: n.text_size;
+		call E: text_size_;
+		call P: n.text_start n.text_stop;
+		depth--;
+	[end]
+
+	[MethodDecl: ref MethodDecl n;]
+		ref SourceFile outer: file;
+		if n.own_file is not empty
+			file is n.own_file;
+		;;
+		call Open: 'MethodDecl' n.start n.stop;
+		call W: n.name;
+		call B: n.is_interrupt_handler;
+		call N: n.parameters.len;
+		while each x in n.parameters
+			ref Stmt one: x;
+			call St: one;
+		;;
+		call A: ']';
+		call LS: n.body;
+		ref Expr result_: n.result;
+		call E: result_;
+		if n.fails is empty
+			call A: ' -';
+		;;
+		else
+			call FailTest: n.fails;
+		;;
+		ref TypeRef declared_result_: n.declared_result;
+		call T: declared_result_;
+		call B: n.is_compiled;
+		call I: n.declared_room;
+		call N: n.writes.len;
+		while each x in n.writes
+			call W: x;
+		;;
+		call A: ']';
+		if n.owner is empty
+			call A: ' -';
+		;;
+		else
+			call W: n.owner.name;
+		;;
+		call B: n.own_file is not empty;
+		call O: n.finish;
+		depth--;
+		file is outer;
+	[end]
+
+	[FailTest: ref FailTest n;]
+		call Open: 'FailTest' n.start n.stop;
+		call I: n.op as int;
+		ref Expr value_: n.value;
+		call E: value_;
+		call W: n.words;
+		depth--;
+	[end]
+
+	[StructTemplate: ref StructTemplate n;]
+		file is n.file;
+		call Open: 'StructTemplate' n.start n.stop;
+		call F: n.file;
+		call W: n.name;
+		call P: n.name_start n.name_stop;
+		call N: n.parameters.len;
+		while each x in n.parameters
+			call W: x.name;
+			call P: x.start x.stop;
+			if x.needs_interface
+				call W: x.interface_name;
+				call P: x.interface_start x.interface_stop;
+			;;
+			else
+				call A: ' -';
+			;;
+		;;
+		call A: ']';
+		call I: n.start_token;
+		call P: n.text_start n.text_stop;
+		depth--;
+	[end]
+
+	[MethodTemplate: ref MethodTemplate n;]
+		file is n.file;
+		call Open: 'MethodTemplate' n.start n.stop;
+		call F: n.file;
+		if n.owner is empty
+			call A: ' -';
+		;;
+		else
+			call W: n.owner.name;
+		;;
+		call W: n.name;
+		call P: n.name_start n.name_stop;
+		call N: n.parameters.len;
+		while each x in n.parameters
+			call W: x.name;
+			call P: x.start x.stop;
+			if x.needs_interface
+				call W: x.interface_name;
+				call P: x.interface_start x.interface_stop;
+			;;
+			else
+				call A: ' -';
+			;;
+		;;
+		call A: ']';
+		call I: n.start_token;
+		if n.has_text
+			call P: n.text_start n.text_stop;
+		;;
+		else
+			call A: ' -';
+		;;
+		if n.has_given
+			call N: n.given.len;
+			while each x in n.given
+				call W: x.name;
+				ref TypeRef its: x.type;
+				call T: its;
+			;;
+			call A: ']';
+		;;
+		else
+			call A: ' -';
+		;;
+		depth--;
+	[end]
+
+	[MethodTemplateUse: ref MethodTemplateUse n;]
+		file is n.file;
+		call Open: 'MethodTemplateUse' n.start n.stop;
+		call F: n.file;
+		call W: n.class_name;
+		call W: n.in_class;
+		call B: n.exact;
+		call W: n.template;
+		call N: n.arguments.len;
+		while each x in n.arguments
+			call T: x;
+		;;
+		call A: ']';
+		call W: n.full_name;
+		depth--;
+	[end]
+
+	[TemplateUse: ref TemplateUse n;]
+		file is n.file;
+		call Open: 'TemplateUse' n.start n.stop;
+		call F: n.file;
+		call W: n.template;
+		call N: n.arguments.len;
+		while each x in n.arguments
+			call T: x;
+		;;
+		call A: ']';
+		call W: n.full_name;
+		depth--;
+	[end]
+
+	[WhenBranch: ref WhenBranch n;]
+		call Open: 'WhenBranch' n.start n.stop;
+		call LE: n.values;
+		call LS: n.body;
+		depth--;
+	[end]
+
+	[St: ref Stmt any;]
+		if any is empty
+			call out_.Add: ' -';
+			return;
+		;;
+		when any
+			is VarDecl n
+				call Open: 'VarDecl' n.head.start n.head.stop;
+				ref TypeRef type_: n.type;
+				call T: type_;
+				call B: n.is_volatile;
+				call W: n.name;
+				call P: n.name_start n.name_stop;
+				call LE: n.values;
+				ref Expr buffer_size_: n.buffer_size;
+				call E: buffer_size_;
+				call LE: n.more_sizes;
+				call B: n.filled;
+				call B: n.unsized;
+				call B: n.size_after_colon;
+				ref Expr text_size_: n.text_size;
+				call E: text_size_;
+				ref Expr each_of_: n.each_of;
+				call E: each_of_;
+				call B: n.each_finds;
+				ref TypeRef each_as_: n.each_as;
+				call T: each_as_;
+				call B: n.is_new;
+				ref Expr at_address_: n.at_address;
+				call E: at_address_;
+				ref Expr narrows_: n.narrows;
+				call E: narrows_;
+				if n.has_text
+					call P: n.text_start n.text_stop;
+				;;
+				else
+					call A: ' -';
+				;;
+				depth--;
+			;;
+			is ConstDecl n
+				call Open: 'ConstDecl' n.head.start n.head.stop;
+				ref TypeRef type_: n.type;
+				call T: type_;
+				call W: n.name;
+				call P: n.name_start n.name_stop;
+				ref Expr value_: n.value;
+				call E: value_;
+				depth--;
+			;;
+			is LogStmt n
+				call Open: 'LogStmt' n.head.start n.head.stop;
+				call I: n.serial_only as int;
+				call LE: n.values;
+				depth--;
+			;;
+			is AskStmt n
+				call Open: 'AskStmt' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				depth--;
+			;;
+			is ExitStmt n
+				call Open: 'ExitStmt' n.head.start n.head.stop;
+				ref Expr code_: n.code;
+				call E: code_;
+				depth--;
+			;;
+			is ThrowStmt n
+				call Open: 'ThrowStmt' n.head.start n.head.stop;
+				call LE: n.values;
+				depth--;
+			;;
+			is OutStmt n
+				call Open: 'OutStmt' n.head.start n.head.stop;
+				call I: n.size;
+				ref Expr port_: n.port;
+				call E: port_;
+				ref Expr value_: n.value;
+				call E: value_;
+				depth--;
+			;;
+			is FreeStmt n
+				call Open: 'FreeStmt' n.head.start n.head.stop;
+				ref Expr pointer_: n.pointer;
+				call E: pointer_;
+				depth--;
+			;;
+			is UnsafeStmt n
+				call Open: 'UnsafeStmt' n.head.start n.head.stop;
+				call LS: n.body;
+				depth--;
+			;;
+			is LockedStmt n
+				call Open: 'LockedStmt' n.head.start n.head.stop;
+				ref Expr guard_: n.guard;
+				call E: guard_;
+				call LS: n.body;
+				depth--;
+			;;
+			is AtomicStmt n
+				call Open: 'AtomicStmt' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				call I: n.op as int;
+				ref Expr value_: n.value;
+				call E: value_;
+				ref Expr expected_: n.expected;
+				call E: expected_;
+				depth--;
+			;;
+			is CallStmt n
+				call Open: 'CallStmt' n.head.start n.head.stop;
+				ref Expr result_target_: n.result_target;
+				call E: result_target_;
+				call W: n.callee;
+				call P: n.callee_start n.callee_stop;
+				ref Expr callee_target_: n.callee_target;
+				call E: callee_target_;
+				call LE: n.arguments;
+				depth--;
+			;;
+			is BreakStmt n
+				call Open: 'BreakStmt' n.head.start n.head.stop;
+				depth--;
+			;;
+			is ContinueStmt n
+				call Open: 'ContinueStmt' n.head.start n.head.stop;
+				depth--;
+			;;
+			is ReturnStmt n
+				call Open: 'ReturnStmt' n.head.start n.head.stop;
+				ref Expr value_: n.value;
+				call E: value_;
+				depth--;
+			;;
+			is IfStmt n
+				call Open: 'IfStmt' n.head.start n.head.stop;
+				ref Expr condition_: n.condition;
+				call E: condition_;
+				call LS: n.then;
+				if n.has_else
+					call LS: n.otherwise;
+				;;
+				else
+					call A: ' -';
+				;;
+				depth--;
+			;;
+			is WhileStmt n
+				call Open: 'WhileStmt' n.head.start n.head.stop;
+				ref Stmt init_: empty;
+				if n.init is not empty
+					init_ is n.init;
+				;;
+				call St: init_;
+				ref Expr condition_: n.condition;
+				call E: condition_;
+				ref Stmt step_: empty;
+				if n.step is not empty
+					step_ is n.step;
+				;;
+				call St: step_;
+				call LS: n.body;
+				depth--;
+			;;
+			is WhileEachStmt n
+				call Open: 'WhileEachStmt' n.head.start n.head.stop;
+				ref Stmt element_: empty;
+				if n.element is not empty
+					element_ is n.element;
+				;;
+				call St: element_;
+				ref Stmt index_: empty;
+				if n.index is not empty
+					index_ is n.index;
+				;;
+				call St: index_;
+				ref Expr array_: n.array;
+				call E: array_;
+				call LS: n.body;
+				call B: n.finds;
+				depth--;
+			;;
+			is TakesStmt n
+				call Open: 'TakesStmt' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				ref Expr source_: n.source;
+				call E: source_;
+				depth--;
+			;;
+			is AssignStmt n
+				call Open: 'AssignStmt' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				call I: n.op as int;
+				ref Expr value_: n.value;
+				call E: value_;
+				if n.has_values
+					call LE: n.values;
+				;;
+				else
+					call A: ' -';
+				;;
+				call B: n.value_is_whole;
+				call B: n.bare;
+				depth--;
+			;;
+			is WhenStmt n
+				call Open: 'WhenStmt' n.head.start n.head.stop;
+				ref Expr subject_: n.subject;
+				call E: subject_;
+				call N: n.branches.len;
+				while each x in n.branches
+					call WhenBranch: x;
+				;;
+				call A: ']';
+				if n.has_else
+					call LS: n.otherwise;
+				;;
+				else
+					call A: ' -';
+				;;
+				depth--;
+			;;
+		;;
+	[end]
+
+	[E: ref Expr any;]
+		if any is empty
+			call out_.Add: ' -';
+			return;
+		;;
+		when any
+			is NumberExpr n
+				call Open: 'NumberExpr' n.head.start n.head.stop;
+				call I: n.value;
+				call B: n.unsigned64;
+				depth--;
+			;;
+			is DecimalExpr n
+				call Open: 'DecimalExpr' n.head.start n.head.stop;
+				call H: n.bits;
+				depth--;
+			;;
+			is StringExpr n
+				call Open: 'StringExpr' n.head.start n.head.stop;
+				call S: n.value;
+				depth--;
+			;;
+			is BoolExpr n
+				call Open: 'BoolExpr' n.head.start n.head.stop;
+				call B: n.value;
+				depth--;
+			;;
+			is EmptyExpr n
+				call Open: 'EmptyExpr' n.head.start n.head.stop;
+				depth--;
+			;;
+			is NameExpr n
+				call Open: 'NameExpr' n.head.start n.head.stop;
+				call W: n.name;
+				call B: n.in_parens;
+				depth--;
+			;;
+			is CallExpr n
+				call Open: 'CallExpr' n.head.start n.head.stop;
+				call W: n.callee;
+				call P: n.callee_start n.callee_stop;
+				ref Expr callee_target_: n.callee_target;
+				call E: callee_target_;
+				call LE: n.arguments;
+				depth--;
+			;;
+			is IndexExpr n
+				call Open: 'IndexExpr' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				ref Expr index_: n.index;
+				call E: index_;
+				call B: n.in_parens;
+				depth--;
+			;;
+			is MemberExpr n
+				call Open: 'MemberExpr' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				call W: n.member;
+				call P: n.member_start n.member_stop;
+				call B: n.in_parens;
+				depth--;
+			;;
+			is AddrExpr n
+				call Open: 'AddrExpr' n.head.start n.head.stop;
+				ref Expr operand_: n.operand;
+				call E: operand_;
+				call B: n.foreign_call;
+				depth--;
+			;;
+			is CastExpr n
+				call Open: 'CastExpr' n.head.start n.head.stop;
+				ref Expr operand_: n.operand;
+				call E: operand_;
+				ref TypeRef target_type_: n.target_type;
+				call T: target_type_;
+				depth--;
+			;;
+			is PointerViewExpr n
+				call Open: 'PointerViewExpr' n.head.start n.head.stop;
+				ref Expr pointer_: n.pointer;
+				call E: pointer_;
+				ref TypeRef element_type_: n.element_type;
+				call T: element_type_;
+				ref Expr count_: n.count;
+				call E: count_;
+				depth--;
+			;;
+			is SizeofExpr n
+				call Open: 'SizeofExpr' n.head.start n.head.stop;
+				ref TypeRef type_name_: n.type_name;
+				call T: type_name_;
+				ref Expr operand_: n.operand;
+				call E: operand_;
+				call B: n.lanes;
+				depth--;
+			;;
+			is NewExpr n
+				call Open: 'NewExpr' n.head.start n.head.stop;
+				ref TypeRef element_type_: n.element_type;
+				call T: element_type_;
+				ref Expr count_: n.count;
+				call E: count_;
+				depth--;
+			;;
+			is InExpr n
+				call Open: 'InExpr' n.head.start n.head.stop;
+				call I: n.size;
+				ref Expr port_: n.port;
+				call E: port_;
+				depth--;
+			;;
+			is AtomicExpr n
+				call Open: 'AtomicExpr' n.head.start n.head.stop;
+				ref Expr target_: n.target;
+				call E: target_;
+				ref Expr value_: n.value;
+				call E: value_;
+				ref Expr expected_: n.expected;
+				call E: expected_;
+				depth--;
+			;;
+			is TextExpr n
+				call Open: 'TextExpr' n.head.start n.head.stop;
+				call LE: n.parts;
+				depth--;
+			;;
+			is ThrowsExpr n
+				call Open: 'ThrowsExpr' n.head.start n.head.stop;
+				ref Stmt guarded_: empty;
+				if n.guarded is not empty
+					guarded_ is n.guarded;
+				;;
+				call St: guarded_;
+				call W: n.name;
+				call P: n.name_start n.name_stop;
+				ref Stmt answer_: empty;
+				if n.answer is not empty
+					answer_ is n.answer;
+				;;
+				call St: answer_;
+				depth--;
+			;;
+			is HasWhenExpr n
+				call Open: 'HasWhenExpr' n.head.start n.head.stop;
+				ref Expr collection_: n.collection;
+				call E: collection_;
+				call W: n.name;
+				call P: n.name_start n.name_stop;
+				ref Expr condition_: n.condition;
+				call E: condition_;
+				depth--;
+			;;
+			is HasExpr n
+				call Open: 'HasExpr' n.head.start n.head.stop;
+				ref Expr collection_: n.collection;
+				call E: collection_;
+				ref Expr value_: n.value;
+				call E: value_;
+				depth--;
+			;;
+			is IsTypeExpr n
+				call Open: 'IsTypeExpr' n.head.start n.head.stop;
+				ref Expr value_: n.value;
+				call E: value_;
+				call W: n.type_name;
+				call P: n.type_start n.type_stop;
+				call W: n.name;
+				call P: n.name_start n.name_stop;
+				call B: n.declares;
+				depth--;
+			;;
+			is UnaryExpr n
+				call Open: 'UnaryExpr' n.head.start n.head.stop;
+				call I: n.op as int;
+				ref Expr operand_: n.operand;
+				call E: operand_;
+				depth--;
+			;;
+			is BinaryExpr n
+				call Open: 'BinaryExpr' n.head.start n.head.stop;
+				call I: n.op as int;
+				ref Expr left_: n.left;
+				call E: left_;
+				ref Expr right_: n.right;
+				call E: right_;
+				call B: n.exists_test;
+				depth--;
+			;;
+		;;
+	[end]
+
+	[Program: ref ProgramNode n;]
+		call out_.Add: '\nClasses';
+		call N: n.classes.len;
+		while each x in n.classes
+			call ClassDecl: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nRawBlocks';
+		call N: n.raw_blocks.len;
+		while each x in n.raw_blocks
+			call RawBlockDecl: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nSysCalls';
+		call N: n.sys_calls.len;
+		while each x in n.sys_calls
+			call SysCallDecl: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nLibraries';
+		call N: n.libraries.len;
+		while each x in n.libraries
+			call LibraryUseDecl: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nOutsideFunctions';
+		call N: n.outside_functions.len;
+		while each x in n.outside_functions
+			call OutsideFunctionDecl: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nStructs';
+		call N: n.structs.len;
+		while each x in n.structs
+			call StructDecl: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nStructAliases';
+		call N: n.struct_aliases.len;
+		while each x in n.struct_aliases
+			call StructAlias: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nEnums';
+		call N: n.enums.len;
+		while each x in n.enums
+			call EnumDecl: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nUses';
+		call N: n.uses.len;
+		while each x in n.uses
+			call UseDecl: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nTemplates';
+		call N: n.templates.len;
+		while each x in n.templates
+			call StructTemplate: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nTemplateUses';
+		call N: n.template_uses.len;
+		while each x in n.template_uses
+			call TemplateUse: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nMethodTemplates';
+		call N: n.method_templates.len;
+		while each x in n.method_templates
+			call MethodTemplate: x;
+		;;
+		call out_.AddByte: ']';
+		call out_.Add: '\nMethodTemplateUses';
+		call N: n.method_template_uses.len;
+		while each x in n.method_template_uses
+			call MethodTemplateUse: x;
+		;;
+		call out_.AddByte: ']';
+		call B: n.templates_gave_up;
+		call out_.AddByte: '\n';
+	[end]
+
+	[Said: ref DiagnosticBag bag;]
+		while each d in bag.items
+			if d.warning
+				call out_.Add: 'warning';
+			;;
+			else
+				call out_.Add: 'error';
+			;;
+			if d.file is not empty
+				call F: d.file;
+				call P: d.start d.stop;
+				call I: (file.Line: d.start);
+				call out_.AddByte: ':';
+				call out_.AddNumber: (file.Column: d.start);
+			;;
+			call B: d.for_a_use;
+			call out_.AddByte: ' ';
+			call out_.Add: d.message;
+			call out_.AddByte: '\n';
+		;;
+	[end]
+}

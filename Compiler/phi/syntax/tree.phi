@@ -1,0 +1,951 @@
+# A program as the parser reads it (Compiler/Phi.Compiler/Syntax/Ast.cs): a struct for each kind of
+# statement and expression, linked by refs. `when e` says which kind one is, and its place in the file
+# is in its head, whichever it is: (e.Head).start.
+#
+# What a program's code is made of is never freed on its own: it's there until the compiler ends.
+use words;
+use source;
+
+struct.StmtHead
+{
+	int start;                  # its bytes in its file
+	int stop;
+}
+
+struct.ExprHead
+{
+	int start;
+	int stop;
+}
+
+interface.Stmt
+{
+	[Head: : ptr<StmtHead>]
+}
+
+interface.Expr
+{
+	[Head: : ptr<ExprHead>]
+}
+
+# Lists of them, for the nodes that have one: a struct, so a method can be given one to fill.
+struct.Stmts
+{
+	ref Stmt list[];
+}
+
+struct.Exprs
+{
+	ref Expr list[];
+}
+
+# ---------------------------------------------------------------- types
+
+# a type as written: int, u16, str, Task, ptr<u8>, method<int: int>
+struct.TypeRef
+{
+	int start;
+	int stop;
+	Word name;
+	ref TypeRef pointee;             # what's in the <> of a ptr or a vec
+	bln from_parameter;              # written as one of a struct's own types (Item), and this is what a use gave it
+	ref TypeRef parameters[];        # method<int str into: int>: what it takes
+	bln parameter_into[];            # and for each: written str into (the caller's own text)
+	ref TypeRef result;              # and what it returns, or none
+}
+
+# one of the names in struct.Stack<Item has Ordered>
+struct.TemplateParameter
+{
+	int start;
+	int stop;
+	Word name;
+	bln needs_interface;             # it says an interface the type must have: this one
+	Word interface_name;
+	int interface_start;
+	int interface_stop;
+}
+
+# ---------------------------------------------------------------- declarations
+
+# every file of a program together (or one, as it's read)
+struct.ProgramNode
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	ref ClassDecl classes[];
+	ref RawBlockDecl raw_blocks[];
+	ref SysCallDecl sys_calls[];
+	ref LibraryUseDecl libraries[];
+	ref OutsideFunctionDecl outside_functions[];
+	ref StructDecl structs[];
+	ref StructAlias struct_aliases[];
+	ref EnumDecl enums[];
+	ref UseDecl uses[];
+	ref StructTemplate templates[];  # structs that take types: each is made into a struct for every set of types it's used with
+	ref TemplateUse template_uses[]; # every place one is named with its types (Stack<int>)
+	ref MethodTemplate method_templates[]; # methods that take types: each is made into a method for every set it's called with
+	ref MethodTemplateUse method_template_uses[]; # every call of one, with its types (Lists.Largest<int>: scores)
+	bln templates_gave_up;           # Templates.Expand stopped at its most, so nothing should try to bind it
+}
+
+# use drivers.vga_text;   (loads drivers/vga_text.phi)
+struct.UseDecl
+{
+	int start;
+	int stop;
+	Word path;
+	ref SourceFile target;           # the file it loaded, once it's found
+}
+
+# phi.Name:Base { members }
+struct.ClassDecl
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	Word name;
+	Word base;
+	int base_start;
+	int base_stop;
+	ref MethodDecl methods[];
+	int finish;                      # where its closing brace ends
+	Stmts body;                      # statements at class level, which run in order when the class starts
+	ref StructDecl for_struct;       # for the class that holds a struct's methods, which take the struct they're called on first, as self
+}
+
+# asm.Name { raw }, x64.Name { raw } or arm.Name { raw }
+struct.RawBlockDecl
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	Word language;
+	Word name;
+	int text_start;                  # what's between the braces
+	int text_stop;
+}
+
+# what a system call or an outside function takes
+struct.OutsideParameter
+{
+	int start;
+	int stop;
+	ref TypeRef type;
+	Word name;
+}
+
+# sys.Name: number  type name  type name ...: type;
+struct.SysCallDecl
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	Word name;
+	i64 number;
+	ref OutsideParameter parameters[];
+	ref TypeRef result;              # what it gives, or none when it doesn't say (an int)
+}
+
+# use 'SDL3.dll' 'libSDL3.dylib' sdl_phi as SDL;
+struct.LibraryUseDecl
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	Word path;                       # the file for the system being built (the first, as it's read)
+	Word paths[];                    # each file named, as written
+	Word name;
+	Word phi_library;                # the PHI library named beside the files, for a system with none of them; or NONE
+	int phi_library_start;
+	int phi_library_stop;
+	ref UseDecl phi_use;             # its use, on a system it stands in for,
+	ref SourceFile phi_file;         # and the file that loaded
+}
+
+# Kernel32.CreateThread: type name ...: result;
+struct.OutsideFunctionDecl
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	Word library;
+	Word name;
+	ref OutsideParameter parameters[];
+	ref TypeRef result;
+	bln has_symbol;                  # its name in its library is another (LibC.Write = 'write'): this one
+	Word symbol;
+	int variadic_from;               # the first parameter of C's variadic part (after ...), or -1
+}
+
+# an interface a struct has, by name
+struct.StructHas
+{
+	int start;
+	int stop;
+	Word name;
+}
+
+# struct.Name { type field; }, struct.Name has Shape { ... }; and interface.Name { [Method: params;] }
+struct.StructDecl
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	Word name;
+	ref FieldDecl fields[];
+	StructHas has_interfaces[];
+	bln is_foreign;                  # laid out as C lays a struct out
+	bln is_row;                      # made by the binder: a row of an array of more than one size
+	bln is_interface;
+	ref MethodDecl methods[];        # an interface's: only their headers
+}
+
+# struct.Name is Other;
+struct.StructAlias
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	Word name;
+	Word target;
+}
+
+# one name of an enum, with the value written for it (or none: one more than the last)
+struct.EnumMember
+{
+	int start;
+	int stop;
+	Word name;
+	ref Expr value;
+}
+
+# enum.Name { A  B  C: 10 }
+struct.EnumDecl
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	Word name;
+	ref EnumMember members[];
+}
+
+# a field of a struct
+struct.FieldDecl
+{
+	int start;
+	int stop;
+	ref TypeRef type;
+	bln is_volatile;
+	Word name;
+	ref Expr count;
+	Exprs more_sizes;                # int grid[3][2]: the sizes after the first
+	bln filled;                      # name[atmost N]
+	bln unsized;                     # name[]
+	bln is_new;                      # a separate object the struct owns
+	ref Expr text_size;              # str name: [24]
+	int text_start;                  # the whole declaration as it's written, for a library's interface
+	int text_stop;
+}
+
+# an error that waits to see whether it's about anything
+struct.HeldError
+{
+	ref SourceFile file;
+	int start;
+	int stop;
+	new str message;
+}
+
+# [Name: params] body [end: result]   or   [isr Name] body [end]
+struct.MethodDecl
+{
+	int start;
+	int stop;
+	Word name;
+	bln is_interrupt_handler;
+	ref VarDecl parameters[];
+	Stmts body;
+	ref Expr result;
+	ref FailTest fails;              # [end: value throws below 0]
+	ref TypeRef declared_result;     # [Make: : ptr<Node>]
+	bln is_compiled;                 # from a compiled library: no code here, only this header
+	int declared_room;               # and the room a caller gives a str result
+	Word writes[];                   # and the str parameters it writes into
+	ref ClassDecl owner;
+	ref SourceFile own_file;         # made from one that takes types: the copy of the file it was read from
+	int finish;                      # where its [end] ends
+	ref HeldError held_errors[];     # what's wrong with the types a call on an object gave it, said only if this is the method called
+}
+
+# [end: value throws below 0]: the answers that say it failed, one comparison with one value
+struct.FailTest
+{
+	int start;
+	int stop;
+	BinaryOp op;
+	ref Expr value;
+	Word words;                      # as it's written after throws
+}
+
+# struct.Stack<Item> { ... }: written once for any type, and read again for each use
+struct.StructTemplate
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	Word name;
+	int name_start;
+	int name_stop;
+	ref TemplateParameter parameters[];
+	int start_token;                 # where its `struct` is among the file's tokens
+	int text_start;                  # all of it in the file
+	int text_stop;
+}
+
+# the type one of a struct's own names stands for, in one made from a template
+struct.TypeGiven
+{
+	int start;
+	int stop;
+	Word name;
+	ref TypeRef type;
+}
+
+# [Largest<Item>: Item items[];] ... [end: best] in a class
+struct.MethodTemplate
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	ref ClassDecl owner;
+	Word name;
+	int name_start;
+	int name_stop;
+	ref TemplateParameter parameters[];
+	int start_token;                 # where its `[` is among the file's tokens
+	bln has_text;
+	int text_start;
+	int text_stop;
+	bln has_given;                   # it's in a struct made from one that takes types: what each of the struct's own stands for
+	TypeGiven given[];
+}
+
+# a call of a method that takes types: Lists.Largest<int>
+struct.MethodTemplateUse
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	Word class_name;                 # the class it names before the method, or NONE for the class the call is in
+	Word in_class;
+	bln exact;                       # from a compiled library, which left its code to the program: class_name is whose it is
+	Word template;
+	ref TypeRef arguments[];
+	Word full_name;                  # Largest<int>
+	bln found;                       # a call on an object, that a struct turned out to have the method for
+}
+
+# Stack<int> where a type goes
+struct.TemplateUse
+{
+	int start;
+	int stop;
+	ref SourceFile file;
+	Word template;
+	ref TypeRef arguments[];
+	Word full_name;
+}
+
+# ---------------------------------------------------------------- statements
+
+enum.AtomicOp
+{
+	ADD
+	SUBTRACT
+	SWAP
+	COMPARE_SWAP
+}
+
+enum.AssignOp
+{
+	SET
+	ADD
+	SUBTRACT
+	MULTIPLY
+	DIVIDE
+	MODULO
+	POWER
+}
+
+# type name: value;   type name: v1 v2 v3;   type name[N];   type name;   new T name: v1 v2;   new T name at address;
+struct.VarDecl has Stmt
+{
+	StmtHead head;
+	ref TypeRef type;
+	bln is_volatile;
+	Word name;
+	int name_start;
+	int name_stop;
+	Exprs values;
+	ref Expr buffer_size;
+	Exprs more_sizes;
+	bln filled;                      # type name[atmost N]
+	bln unsized;                     # type name[]
+	bln size_after_colon;            # str name: [40]; the size is the text's, not an array's
+	ref Expr text_size;              # str lines[8]: [40]
+	ref Expr each_of;                # the element of while each name in list: its type is list's elements'
+	bln each_finds;                  # the element of if list has x when ..., not of a while each
+	ref TypeRef each_as;             # while each c in text as int
+	bln is_new;
+	ref Expr at_address;
+	ref Expr narrows;                # if thing is Player p: p is the object this value holds, borrowed
+	bln has_text;                    # a class variable's or parameter's whole declaration as it's written
+	int text_start;
+	int text_stop;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# const type name: value;
+struct.ConstDecl has Stmt
+{
+	StmtHead head;
+	ref TypeRef type;
+	Word name;
+	int name_start;
+	int name_stop;
+	ref Expr value;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# log a b c;   debug a b c;
+struct.LogStmt has Stmt
+{
+	StmtHead head;
+	bln serial_only;                 # debug
+	Exprs values;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# ask name;
+struct.AskStmt has Stmt
+{
+	StmtHead head;
+	ref NameExpr target;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# exit code;
+struct.ExitStmt has Stmt
+{
+	StmtHead head;
+	ref Expr code;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# throw 'no such file: ' path;
+struct.ThrowStmt has Stmt
+{
+	StmtHead head;
+	Exprs values;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# out port value;  outw port value;  outd port value;
+struct.OutStmt has Stmt
+{
+	StmtHead head;
+	int size;
+	ref Expr port;
+	ref Expr value;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# free pointer;
+struct.FreeStmt has Stmt
+{
+	StmtHead head;
+	ref Expr pointer;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# unsafe ... ;;
+struct.UnsafeStmt has Stmt
+{
+	StmtHead head;
+	Stmts body;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# locked guard ... ;;
+struct.LockedStmt has Stmt
+{
+	StmtHead head;
+	ref Expr guard;
+	Stmts body;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# atomic x++ n; atomic x-- n; atomic x is v; atomic x is v when old;
+struct.AtomicStmt has Stmt
+{
+	StmtHead head;
+	ref Expr target;
+	AtomicOp op;
+	ref Expr value;
+	ref Expr expected;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# call [target is] Name[: args];
+struct.CallStmt has Stmt
+{
+	StmtHead head;
+	ref Expr result_target;
+	Word callee;
+	int callee_start;
+	int callee_stop;
+	ref Expr callee_target;          # a method variable reached through an index or a field: call handlers:i: key;
+	Exprs arguments;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# break;
+struct.BreakStmt has Stmt
+{
+	StmtHead head;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# continue;
+struct.ContinueStmt has Stmt
+{
+	StmtHead head;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# return;  or  return value;
+struct.ReturnStmt has Stmt
+{
+	StmtHead head;
+	ref Expr value;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# if cond ... ;; else ... ;;   (an elif is an IfStmt alone in otherwise)
+struct.IfStmt has Stmt
+{
+	StmtHead head;
+	ref Expr condition;
+	Stmts then;
+	bln has_else;
+	Stmts otherwise;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# while cond ... ;;   while type i: start; cond; step; ... ;;
+struct.WhileStmt has Stmt
+{
+	StmtHead head;
+	ref VarDecl init;
+	ref Expr condition;
+	ref Stmt step;
+	Stmts body;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# while each x in list ... ;;
+struct.WhileEachStmt has Stmt
+{
+	StmtHead head;
+	ref VarDecl element;
+	ref VarDecl index;               # the count, with a name no program can write
+	ref Expr array;
+	Stmts body;
+	bln finds;                       # made for if list has x when ...: it stops at the first, and x is in sight after it
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# dest takes source;
+struct.TakesStmt has Stmt
+{
+	StmtHead head;
+	ref Expr target;
+	ref Expr source;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# x is 5;  x = 5;  x++ 2;  x-- y;  x** 3;  x// 2;  x%% 2;  x++;  x--;
+struct.AssignStmt has Stmt
+{
+	StmtHead head;
+	ref Expr target;
+	AssignOp op;
+	ref Expr value;
+	bln has_values;                  # the right side read as a list, as log reads it, when that isn't just value
+	Exprs values;
+	bln value_is_whole;              # value is the whole right side (nothing came after it)
+	bln bare;                        # x++; or x--; with no value written
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# is a b ... ;;
+struct.WhenBranch
+{
+	int start;
+	int stop;
+	Exprs values;
+	Stmts body;
+}
+
+# when x  /  is a b ... ;;  /  else ... ;;  /  ;;
+struct.WhenStmt has Stmt
+{
+	StmtHead head;
+	ref Expr subject;
+	ref WhenBranch branches[];
+	bln has_else;
+	Stmts otherwise;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# ---------------------------------------------------------------- expressions
+
+enum.UnaryOp
+{
+	NEGATE
+	NOT
+	BIT_NOT
+}
+
+enum.BinaryOp
+{
+	ADD
+	SUBTRACT
+	MULTIPLY
+	DIVIDE
+	MODULO
+	POWER
+	BIT_AND
+	BIT_OR
+	BIT_XOR
+	SHIFT_LEFT
+	SHIFT_RIGHT
+	EQUAL
+	NOT_EQUAL
+	LESS
+	LESS_EQUAL
+	GREATER
+	GREATER_EQUAL
+	AND
+	OR
+}
+
+struct.NumberExpr has Expr
+{
+	ExprHead head;
+	i64 value;
+	bln unsigned64;                  # past what an i64 holds: a u64, kept in value's bits
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+struct.DecimalExpr has Expr
+{
+	ExprHead head;
+	u64 bits;                        # an f64's
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# a string, as its bytes
+struct.StringExpr has Expr
+{
+	ExprHead head;
+	Word value;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+struct.BoolExpr has Expr
+{
+	ExprHead head;
+	bln value;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# empty: no object
+struct.EmptyExpr has Expr
+{
+	ExprHead head;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# a name, possibly with dots in it: x, Colors.Black, days.len, task.id
+struct.NameExpr has Expr
+{
+	ExprHead head;
+	Word name;
+	bln in_parens;                   # (OS.GetTicks): it may be a call with no arguments
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# (Name: args)  a call used as a value
+struct.CallExpr has Expr
+{
+	ExprHead head;
+	Word callee;
+	int callee_start;
+	int callee_stop;
+	ref Expr callee_target;
+	Exprs arguments;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# array:index  (also pointer:index and str:index)
+struct.IndexExpr has Expr
+{
+	ExprHead head;
+	ref Expr target;
+	ref Expr index;
+	bln in_parens;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# tasks:i.id
+struct.MemberExpr has Expr
+{
+	ExprHead head;
+	ref Expr target;
+	Word member;
+	int member_start;
+	int member_stop;
+	bln in_parens;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# addr x
+struct.AddrExpr has Expr
+{
+	ExprHead head;
+	ref Expr operand;
+	bln foreign_call;                # addr foreign Name: where outside code calls the method
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# value as Type
+struct.CastExpr has Expr
+{
+	ExprHead head;
+	ref Expr operand;
+	ref TypeRef target_type;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# p as u8[count]
+struct.PointerViewExpr has Expr
+{
+	ExprHead head;
+	ref Expr pointer;
+	ref TypeRef element_type;
+	ref Expr count;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# sizeof Type   or   sizeof variable
+struct.SizeofExpr has Expr
+{
+	ExprHead head;
+	ref TypeRef type_name;
+	ref Expr operand;
+	bln lanes;                       # vec<f32>.len: how many lanes, rather than bytes
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# new Type   or   new Type[count]
+struct.NewExpr has Expr
+{
+	ExprHead head;
+	ref TypeRef element_type;
+	ref Expr count;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# in port, inw port, ind port
+struct.InExpr has Expr
+{
+	ExprHead head;
+	int size;
+	ref Expr port;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# atomic x is v when old, as a value
+struct.AtomicExpr has Expr
+{
+	ExprHead head;
+	ref Expr target;
+	ref Expr value;
+	ref Expr expected;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# ('Hello ' name): one text, built from the values
+struct.TextExpr has Expr
+{
+	ExprHead head;
+	Exprs parts;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# call Load: path throws err  (an if's whole condition)
+struct.ThrowsExpr has Expr
+{
+	ExprHead head;
+	ref CallStmt guarded;
+	Word name;
+	int name_start;
+	int name_stop;
+	ref VarDecl answer;              # a variable for the call's answer, used if the method says which answers mean it failed
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# list has x when x.score is 0  (an if's whole condition, which becomes a search: Parser.FindFirst)
+struct.HasWhenExpr has Expr
+{
+	ExprHead head;
+	ref Expr collection;
+	Word name;
+	int name_start;
+	int name_stop;
+	ref Expr condition;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# list has x;  text has 'abc'
+struct.HasExpr has Expr
+{
+	ExprHead head;
+	ref Expr collection;
+	ref Expr value;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# value is Player p
+struct.IsTypeExpr has Expr
+{
+	ExprHead head;
+	ref Expr value;
+	Word type_name;
+	int type_start;
+	int type_stop;
+	Word name;
+	int name_start;
+	int name_stop;
+	bln declares;                    # the if declares the name (it's the whole condition)
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+struct.UnaryExpr has Expr
+{
+	ExprHead head;
+	UnaryOp op;
+	ref Expr operand;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+struct.BinaryExpr has Expr
+{
+	ExprHead head;
+	BinaryOp op;
+	ref Expr left;
+	ref Expr right;
+	bln exists_test;                 # written `x exists`
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}

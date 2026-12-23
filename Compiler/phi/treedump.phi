@@ -1,0 +1,214 @@
+# What the port's parser makes of source files, as text, to compare with the C#'s:
+#
+#   treedump FILE.phi         one file's tree, and what's said about it
+#   treedump LIST             a hash of that for each file a list names
+#   treedump LIST time        how long reading them all takes
+#   treedump LIST SYSTEM      a hash of the whole program each file is, with all it uses, on a system
+#   treedump FILE.phi SYSTEM  (macos, linux, linux64, windows, windows64, phios), or its text
+#   treedump builtins         the built-ins' table
+use words;
+use program;
+use semantics.builtins;
+use source;
+use syntax.tree;
+use syntax.parser;
+use syntax.templates;
+use syntax.refpaths;
+use syntax.nodes;
+use syntax.dump;
+use user.console;
+use user.environment;
+use user.files;
+use user.stopwatch;
+use user.paths;
+use user.strings;
+
+phi.TreeDump:Program
+{
+	bln whole: false;           # the program with all it uses, not the file alone
+	Host host: Host.MACOS;
+	str library: '';            # where lib/phi is, and vendor
+	str vendor: '';
+	call Main;
+
+	[HostNamed: ptr<u8> name: 0; : Host]
+		if (Strings.Same: name 'phios') return Host.PHI_OS;
+		if (Strings.Same: name 'linux') return Host.LINUX;
+		if (Strings.Same: name 'linux64') return Host.LINUX64;
+		if (Strings.Same: name 'windows') return Host.WINDOWS;
+		if (Strings.Same: name 'windows64') return Host.WINDOWS64;
+	[end: Host.MACOS]
+
+	# (from PHI_SOURCE, the repository's folder: this program isn't in it)
+	[FindFolders]
+		ptr<u8> source: (Environment.Find: 'PHI_SOURCE');
+		if source is 0
+			log 'PHI_SOURCE isn\'t set to the repository\'s folder\n';
+			exit 1;
+		;;
+		library is (Paths.Join: source 'lib/phi');
+		vendor is (Paths.Join: source 'vendor');
+	[end]
+
+	[Main]
+		if (Environment.Count) > 1 and not (Strings.Same: (Environment.Argument: 1) 'time')
+			whole is true;
+			host is (HostNamed: (Environment.Argument: 1));
+			call FindFolders;
+		;;
+		if (Environment.Count) is 0
+			log 'treedump FILE.phi | LIST [time]\n';
+			exit 1;
+		;;
+		ptr<u8> path: (Environment.Argument: 0);
+		if (Strings.Same: path 'builtins')
+			call ShowBuiltins;
+			return;
+		;;
+		if (Strings.Ends: path '.phi')
+			new Dump one;
+			call Tree: path one;
+			call Console.Write: (one.out_.Text) one.out_.bytes.len;
+			return;
+		;;
+		new Buffer list;
+		if not (Files.Read: path list)
+			log 'no ' path '\n';
+			exit 1;
+		;;
+		new Pieces paths;
+		call paths.Lines: (list.Text);
+		if (Environment.Count) > (1 + whole as int)
+			while int round: 0; round < 3; round++;
+				call Time: paths;
+			;;
+			return;
+		;;
+		new Buffer hashes;
+		new Dump tree;
+		while each file in paths.parts
+			if file.len is 0 continue;
+			if call Tree: file tree throws err
+				call tree.out_.Clear;
+				call tree.out_.Add: 'crash ';
+				call tree.out_.Add: err.message;
+			;;
+			u64 hash: 14695981039346656037;
+			while int i: 0; i < tree.out_.bytes.len; i++;
+				hash is (hash ^ tree.out_.bytes:i) * 1099511628211;
+			;;
+			call hashes.AddHex: hash 1;
+			call hashes.AddByte: ' ';
+			call hashes.AddNumber: tree.out_.bytes.len;
+			call hashes.AddByte: ' ';
+			call hashes.Add: file;
+			call hashes.AddByte: '\n';
+		;;
+		call Console.Write: (hashes.Text) hashes.bytes.len;
+	[end]
+
+	[ShowBuiltins]
+		while each b in Builtins.all
+			log (Words.Text: b.name) ' ' (Words.Text: b.label) ' [' (Words.Text: b.also) '] (';
+			while int i: 0; i < b.parameters.len; i++;
+				BuiltinParameter p: b.parameters:i;
+				if i > 0
+					log ' ';
+				;;
+				log (Words.Text: p.name);
+				if p.text
+					log '\'';
+				;;
+				if p.buffer
+					log '&';
+				;;
+			;;
+			log ') ';
+			when b.gives
+				is BuiltinGives.NOTHING
+					log '-';
+				;;
+				is BuiltinGives.INT
+					log 'int';
+				;;
+				is BuiltinGives.U32
+					log 'u32';
+				;;
+				is BuiltinGives.F64
+					log 'f64';
+				;;
+				else
+					log 'ptr<u8>';
+				;;
+			;;
+			log ' ' (Words.Text: b.fails) ' ' (Words.Text: b.on_host) ' ';
+			if b.on_phi_os
+				log 'phios';
+			;;
+			log ' ' (Words.Text: b.in_kernel) ' ' (Words.Text: b.in_kernel_use) ' ';
+			if b.only_boot
+				log 'Boot';
+			;;
+			log ' ' (Words.Text: b.x87) ' ' b.rounding '\n';
+		;;
+	[end]
+
+	[Tree: ptr<u8> path: 0; Dump tree;]
+		call tree.out_.Clear;
+		tree.depth is 0;
+		ref SourceFile file: new SourceFile;
+		if not (file.Load: path)
+			throw 'can\'t read ' path;
+		;;
+		ref DiagnosticBag bag: new DiagnosticBag;
+		ref ProgramNode program: new ProgramNode;
+		if whole
+			new Loader loader;
+			loader.host is host;
+			loader.library_folder is (Words.Of: library);
+			loader.vendor_folder is (Words.Of: vendor);
+			program is (loader.Program: file bag);
+			program.uses.len is 0;          # (their places are in many files)
+		;;
+		else
+			program.file is file;
+			new Parser parser;
+			call parser.Read: file bag program;
+		;;
+		tree.file is file;
+		call tree.Program: program;
+		call tree.Said: bag;
+	[end]
+
+	[Time: Pieces paths;]
+		ref SourceFile files[];
+		while each path in paths.parts
+			if path.len is 0 continue;
+			ref SourceFile file: new SourceFile;
+			if (file.Load: path)
+				files++ file;
+			;;
+		;;
+		Stopwatch watch;
+		call watch.Restart;
+		int classes: 0;
+		new Parser parser;
+		while each file in files
+			ref DiagnosticBag bag: new DiagnosticBag;
+			ref ProgramNode program: new ProgramNode;
+			if whole
+				new Loader loader;
+				loader.host is host;
+				loader.library_folder is (Words.Of: library);
+				loader.vendor_folder is (Words.Of: vendor);
+				file.lexed is false;
+				program is (loader.Program: file bag);
+			;;
+			else
+				call parser.Read: file bag program;
+			;;
+			classes is classes + program.classes.len;
+		;;
+		log files.len ' files, ' classes ' classes: ' (watch.Milliseconds) ' ms\n';
+	[end]
+}

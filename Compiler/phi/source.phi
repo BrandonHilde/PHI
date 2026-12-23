@@ -1,0 +1,361 @@
+# The files a program is written in, and what's said about them.
+use memory.mem;
+use words;
+use syntax.token;
+use data.buffer;
+use user.files;
+use user.strings;
+use user.utf8;
+
+# A source file. Its text is UTF-8, whatever the file was, and places in it are bytes. The C#'s
+# are UTF-16 units, which a column is counted in here too, so both say the same one.
+struct.SourceFile
+{
+	Word path;
+	ptr<u8> text;               # with a zero after it
+	int size;
+	bln is_compiled;            # a compiled library's: declarations with no code, from a .philib
+	bln ascii;                  # every character is one byte (and one unit)
+	int line_starts[];
+	int line_units[];           # the units before each line; none when it's all ASCII
+	Token tokens[];             # what the lexer made of it
+	bln lexed;
+
+	# for a copy that a struct or a method made from one that takes types is read from: the file it's
+	# a copy of, and which use it was made for, which is said after each message (DiagnosticBag)
+	ref SourceFile real;
+	new str note;
+
+	# what's at a path; false if it can't be read
+	[Load: ptr<u8> name: 0; : bln]
+		int count: 0;
+		ptr<u8> bytes: (Files.Load: name addr count);
+		if bytes is 0 return false;
+		call Read: name bytes count;
+	[end: true throws false]
+
+	# bytes with a zero after them, which are this file's from now on
+	[Read: ptr<u8> name: 0; ptr<u8> bytes: 0; int count: 0;]
+		path is (Words.Of: name);
+		new Buffer mended;
+		if (Reading.Mend: bytes count mended)
+			count is mended.bytes.len;
+			ptr<u8> whole: new u8[count + 1];
+			call Mem.Copy: whole (mended.Text) count as u32;
+			free bytes;
+			bytes is whole;
+		;;
+		text is bytes;
+		size is count;
+		ascii is true;
+		line_starts.len is 0;
+		line_starts++ 0;
+		while int i: 0; i < size; i++;
+			if text:i is '\n'
+				line_starts++ i + 1;
+			;;
+			elif text:i >= 0x80
+				ascii is false;
+			;;
+		;;
+		if ascii return;
+		int units: 0;
+		int next: 0;
+		while int k: 0; k < size; k++;
+			if next < line_starts.len and line_starts:next is k
+				line_units++ units;
+				next++;
+			;;
+			units is units + (Reading.Units: text:k);
+		;;
+		if next < line_starts.len
+			line_units++ units;
+		;;
+	[end]
+
+	# a copy to read again for one use of what's in it: the same text, whose lines and tokens it leaves
+	# to the real one
+	[CopyOf: ref SourceFile other; ptr<u8> about: 0;]
+		path is other.path;
+		text is other.text;
+		size is other.size;
+		is_compiled is other.is_compiled;
+		ascii is other.ascii;
+		lexed is true;
+		real is other;
+		if other.real exists
+			real is other.real;
+		;;
+		note is about;
+	[end]
+
+	# the line a place is on, from 0
+	[LineAt: int place: 0; : int]
+		if real exists return (real.LineAt: place);
+		int low: 0;
+		int high: line_starts.len - 1;
+		while low < high
+			int middle: (low + high + 1) / 2;
+			if line_starts:middle <= place
+				low is middle;
+			;;
+			else
+				high is middle - 1;
+			;;
+		;;
+	[end: low]
+
+	# as an editor says it: from 1
+	[Line: int place: 0; : int]
+	[end: (LineAt: place) + 1]
+
+	[Column: int place: 0; : int]
+		if real exists return (real.Column: place);
+		int line: (LineAt: place);
+		if ascii return place - line_starts:line + 1;
+	[end: (Units: place) - line_units:line + 1]
+
+	# how many units are before a place, which is the place itself in ASCII
+	[Units: int place: 0; : int]
+		if ascii return place;
+		if real exists return (real.Units: place);
+		int line: (LineAt: place);
+		int units: line_units:line;
+		while int i: line_starts:line; i < place; i++;
+			units is units + (Reading.Units: text:i);
+		;;
+	[end: units]
+}
+
+phi.Reading:Library
+{
+	# how many UTF-16 units a byte of UTF-8 stands for: a character's first byte has its one or two
+	[Units: u8 byte: 0; : int]
+		if (byte & 0xC0) is 0x80 return 0;
+		if byte >= 0xF0 return 2;
+	[end: 1]
+
+	# A file as .NET reads one: what it starts with says if it's UTF-16 or UTF-32, which become
+	# UTF-8, and in UTF-8 each run of bytes that isn't a character becomes U+FFFD. False when it's
+	# fine as it is, with nothing in target.
+	[Mend: ptr<u8> bytes: 0; int count: 0; Buffer target; : bln]
+		int from: 0;
+		if count >= 4 and bytes:0 is 0xFF and bytes:1 is 0xFE and bytes:2 is 0 and bytes:3 is 0
+			call Wide: bytes count 4 false target;
+			return true;
+		;;
+		if count >= 4 and bytes:0 is 0 and bytes:1 is 0 and bytes:2 is 0xFE and bytes:3 is 0xFF
+			call Wide: bytes count 4 true target;
+			return true;
+		;;
+		if count >= 2 and bytes:0 is 0xFF and bytes:1 is 0xFE
+			call Wide: bytes count 2 false target;
+			return true;
+		;;
+		if count >= 2 and bytes:0 is 0xFE and bytes:1 is 0xFF
+			call Wide: bytes count 2 true target;
+			return true;
+		;;
+		if count >= 3 and bytes:0 is 0xEF and bytes:1 is 0xBB and bytes:2 is 0xBF
+			from is 3;
+		;;
+		int i: from;
+		while i < count
+			if bytes:i < 0x80
+				i++;
+				continue;
+			;;
+			int good: (Good: bytes i count);
+			if good < 0 break;
+			i is i + good;
+		;;
+		if i >= count
+			if from is 0 return false;
+			call target.AddBytes: bytes + from count - from;
+			return true;
+		;;
+		call target.AddBytes: bytes + from i - from;
+		while i < count
+			int good: 1;
+			if bytes:i >= 0x80
+				good is (Good: bytes i count);
+			;;
+			if good > 0
+				call target.AddBytes: bytes + i good;
+				i is i + good;
+			;;
+			else
+				call target.Add: '\uFFFD';
+				i is i - good;
+			;;
+		;;
+	[end: true]
+
+	# at a byte past ASCII: how many bytes its character is, or less than 0 for how many of them
+	# are the start of one that isn't finished (at least the one)
+	[Good: ptr<u8> bytes: 0; int i: 0; int count: 0; : int]
+		int first: bytes:i;
+		int more: 0;
+		int low: 0x80;              # what the second byte can be
+		int high: 0xBF;
+		if first >= 0xC2 and first <= 0xDF
+			more is 1;
+		;;
+		elif first >= 0xE0 and first <= 0xEF
+			more is 2;
+			if first is 0xE0
+				low is 0xA0;
+			;;
+			if first is 0xED
+				high is 0x9F;
+			;;
+		;;
+		elif first >= 0xF0 and first <= 0xF4
+			more is 3;
+			if first is 0xF0
+				low is 0x90;
+			;;
+			if first is 0xF4
+				high is 0x8F;
+			;;
+		;;
+		else
+			return -1;
+		;;
+		int seen: 1;
+		while seen <= more
+			if i + seen >= count return 0 - seen;
+			int next: bytes:(i + seen);
+			if next < low or next > high return 0 - seen;
+			low is 0x80;
+			high is 0xBF;
+			seen++;
+		;;
+	[end: seen]
+
+	# UTF-16 or UTF-32, after the mark it starts with
+	[Wide: ptr<u8> bytes: 0; int count: 0; int width: 2; bln big: false; Buffer target;]
+		int i: width;
+		while i < count
+			if i + width > count
+				call target.Add: '\uFFFD';
+				return;
+			;;
+			u32 code: (Unit: bytes + i width big);
+			i is i + width;
+			if width is 2 and code >= 0xD800 and code <= 0xDFFF
+				u32 second: 0;
+				if i + 2 <= count
+					second is (Unit: bytes + i 2 big);
+				;;
+				if code <= 0xDBFF and second >= 0xDC00 and second <= 0xDFFF
+					code is 0x10000 + ((code - 0xD800) << 10) + (second - 0xDC00);
+					i is i + 2;
+				;;
+				else
+					code is 0xFFFD;
+				;;
+			;;
+			if code > 0x10FFFF or (code >= 0xD800 and code <= 0xDFFF)
+				code is 0xFFFD;
+			;;
+			if code < 0x80
+				call target.AddByte: code as u8;
+			;;
+			else
+				call target.Add: (Utf8.Of: code as int);
+			;;
+		;;
+	[end]
+
+	[Unit: ptr<u8> bytes: 0; int width: 2; bln big: false; : u32]
+		u32 value: 0;
+		while int i: 0; i < width; i++;
+			int place: i;
+			if not big
+				place is width - 1 - i;
+			;;
+			value is (value << 8) | bytes:place;
+		;;
+	[end: value]
+}
+
+struct.Diagnostic
+{
+	bln warning;
+	ref SourceFile file;        # none: it's about the whole program
+	int start;
+	int stop;
+	new str message;
+
+	# in a struct or a method made from one that takes types, for the types one use gave it: the
+	# message says which use. What's wrong is that use's, whoever wrote the template
+	bln for_a_use;
+
+	# as the command line shows it
+	[Show: Buffer target;]
+		if file exists
+			call target.Add: (Words.Text: file.path);
+			call target.AddByte: ':';
+			call target.AddNumber: (file.Line: start);
+			call target.AddByte: ':';
+			call target.AddNumber: (file.Column: start);
+			call target.Add: ': ';
+		;;
+		if warning
+			call target.Add: 'warning: ';
+		;;
+		else
+			call target.Add: 'error: ';
+		;;
+		call target.Add: message;
+	[end]
+}
+
+struct.DiagnosticBag
+{
+	ref Diagnostic items[];
+
+	[HasErrors: : bln]
+		while each item in items
+			if not item.warning return true;
+		;;
+	[end: false]
+
+	[Error: ref SourceFile file; int start: 0; int stop: 0; ptr<u8> message: 0;]
+		call Say: file start stop message false;
+	[end]
+
+	[Warning: ref SourceFile file; int start: 0; int stop: 0; ptr<u8> message: 0;]
+		call Say: file start stop message true;
+	[end]
+
+	# A struct made from a template is read from a copy of the template's file, so what's said
+	# about it can be told from what's said about the template's other uses: each is said at the
+	# real file, with which use it was, and once if every use has it.
+	[Say: ref SourceFile file; int start: 0; int stop: 0; ptr<u8> message: 0; bln warning: false;]
+		ref Diagnostic one: new Diagnostic;
+		one.warning is warning;
+		one.start is start;
+		one.stop is stop;
+		one.message is message;
+		one.file is file;
+		if file exists
+			if file.real exists
+				str noted: (message ' (in ');
+				while each said in items
+					if said.start is start and said.stop is stop and said.warning is warning and said.file is file.real
+						if (Strings.Same: said.message message) or (Strings.Starts: said.message noted)
+							free one;
+							return;
+						;;
+					;;
+				;;
+				one.file is file.real;
+				one.message++ file.note;
+				one.for_a_use is true;
+			;;
+		;;
+		items++ one;
+	[end]
+}

@@ -1,0 +1,541 @@
+# Structs and methods that take types (Compiler/Phi.Compiler/Syntax/Templates.cs).
+#
+# struct.Stack<Item> is written once, and a program that says Stack<int> and Stack<Player> gets two
+# structs, each the template's text read with the type in Item's place. That's done here, once every
+# file is read and before any name is looked up, so everything after sees ordinary structs whose
+# names happen to be Stack<int> and Stack<Player>. A method that takes types is made the same way,
+# for each set of types it's called with.
+use words;
+use source;
+use data.buffer;
+use syntax.tree;
+use syntax.parser;
+
+# a template that a call read before it was waiting for
+struct.WaitingCall
+{
+	ref MethodTemplate template;
+	ref MethodTemplateUse used;
+}
+
+# <Item has Ordered>, to look into once every struct there will be is there to ask
+struct.TemplateCheck
+{
+	Word type;
+	Word interface_name;
+	Word made;                  # what it's for: Stack<int>
+	ref SourceFile file;
+	int start;
+	int stop;
+	ref MethodDecl hold;        # made for a call on an object: only the method that's called says it
+}
+
+# the structs' methods that take types, by their name; and the calls on an object, by the method's
+struct.MethodsNamed
+{
+	Word name;
+	ref MethodTemplate list[];
+}
+
+struct.CallsNamed
+{
+	Word name;
+	ref MethodTemplateUse list[];
+}
+
+# The most structs and methods one program's templates may become: one that uses itself with a
+# bigger type each time never ends.
+enum.TemplatesMost
+{
+	MOST: 2000
+}
+
+struct.Templates
+{
+	ref ProgramNode program;
+	ref DiagnosticBag bag;
+	Parser parser;
+	ByWord plain;               # structs and enums that take no types
+	ByWord struct_templates;    # a name's place in program.templates, and 1
+	ByWord made;                # what's been made, or can't be and is said: Stack<int>, and ' Lists.Largest<int>' (no struct's name starts with a space)
+	int made_count;
+	TemplateCheck checks[];
+
+	# A program's methods that take types: a class's by the class and their name, and a struct's by
+	# their name too, for a call on an object (stack.Convert<f64>), whose struct isn't known where
+	# the call is read. Such a call has its method made in every struct with a method of that name
+	# taking that many types, whenever the struct is made; the ones nothing calls are left out if
+	# something's wrong in them, as an unused method of a struct that takes types is.
+	ByWord by_owner;            # Lists.Largest's place in program.method_templates, and 1
+	new MethodsNamed of_structs[];
+	new CallsNamed on_objects[];
+	int read;                   # how many of the program's method templates are in these
+	WaitingCall waiting[];
+
+	# makes each struct and method the program uses; false when there's no end to them
+	[Expand: ref ProgramNode whole; ref DiagnosticBag said;]
+		program is whole;
+		bag is said;
+		if program.templates.len is 0 and program.template_uses.len is 0 and program.method_templates.len is 0 and program.method_template_uses.len is 0 return;
+
+		while each s in program.structs
+			call plain.Set: s.name 1;
+		;;
+		while each e in program.enums
+			call plain.Set: e.name 1;
+		;;
+		while int i: 0; i < program.templates.len; i++;
+			ref StructTemplate t: program.templates:i;
+			if (plain.Get: t.name) is not 0
+				call bag.Error: t.file t.name_start t.name_stop ((Words.Text: t.name) ' is already a struct or an enum');
+			;;
+			elif (struct_templates.Get: t.name) is not 0
+				call bag.Error: t.file t.name_start t.name_stop ('struct ' (Words.Text: t.name) ' is already defined');
+			;;
+			else
+				call struct_templates.Set: t.name i + 1;
+			;;
+		;;
+		while int i: 0; i < program.templates.len; i++;
+			ref StructTemplate t: program.templates:i;
+			if (struct_templates.Get: t.name) is not i + 1 continue;
+			while each p in t.parameters
+				if (plain.Get: p.name) is 0 and (struct_templates.Get: p.name) is 0 continue;
+				call bag.Error: t.file p.start p.stop
+					('\'' (Words.Text: p.name) '\' is a type already (a struct or an enum of this program); here it would name whatever type '
+						(Words.Text: t.name) ' is used with, so give that another name');
+			;;
+		;;
+
+		# each use makes its struct, which may use others (a Map<str Stack<int>> has a Stack<int> in
+		# it), and each call its method, which may call others and use structs, as a struct's methods
+		# may call them: until there are no more
+		int next: 0;
+		int next_call: 0;
+		while next < program.template_uses.len or next_call < program.method_template_uses.len or read < program.method_templates.len
+			if next < program.template_uses.len
+				ref TemplateUse used: program.template_uses:next;
+				next++;
+				if not (MakeStruct: used) return;
+				continue;
+			;;
+			# (a struct just made may have a method that calls read before it were waiting for)
+			if not (MakeWaiting) return;
+			if next_call < program.method_template_uses.len
+				ref MethodTemplateUse called: program.method_template_uses:next_call;
+				next_call++;
+				if not (MakeMethods: called) return;
+			;;
+		;;
+		call SayNoneFound;
+		call CheckInterfaces;
+	[end]
+
+	# '1 type', '2 types'
+	[Types: int n: 0; : str]
+		str said: '1 type';
+		if n is not 1
+			said is n ' types';
+		;;
+	[end: said]
+
+	# the names a template's types go by, with spaces between
+	[Takes: ref TemplateParameter parameters[]; : str]
+		str names: '';
+		while int i: 0; i < parameters.len; i++;
+			if i > 0
+				names++ ' ';
+			;;
+			names++ (Words.Text: parameters:i.name);
+		;;
+	[end: names]
+
+	[TooManyOrFew: ref SourceFile file; int start: 0; int stop: 0; Word name: Word.NONE; ref TemplateParameter parameters[]; Word whole: Word.NONE; int given: 0;]
+		ptr<u8> called: (Words.Text: name);
+		call bag.Error: file start stop
+			(called ' takes ' (Types: parameters.len) ' (' called '<' (Takes: parameters) '>), but ' (Words.Text: whole) ' gives it ' (Types: given));
+	[end]
+
+	# a file's name, without the folders it's in
+	[FileName: ref SourceFile file; : ptr<u8>]
+		ptr<u8> name: (Words.Text: file.path);
+		int from: 0;
+		while int i: 0; name:i is not 0; i++;
+			if name:i is '/' or name:i is '\\'
+				from is i + 1;
+			;;
+		;;
+	[end: name + from]
+
+	# the struct one use's types make; false when there are too many
+	[MakeStruct: ref TemplateUse used; : bln]
+		if (made.Get: used.full_name) is not 0 return true;
+		call made.Set: used.full_name 1;
+		made_count++;
+		int at_: (struct_templates.Get: used.template);
+		ptr<u8> name: (Words.Text: used.template);
+		if at_ is 0
+			if (plain.Get: used.template) is not 0
+				call bag.Error: used.file used.start used.stop (name ' takes no types: it\'s declared struct.' name ', not struct.' name '<...>');
+			;;
+			else
+				call bag.Error: used.file used.start used.stop ('unknown type \'' name '\' (in ' (Words.Text: used.full_name) ')');
+			;;
+			return true;
+		;;
+		ref StructTemplate template: program.templates:(at_ - 1);
+		if used.arguments.len is not template.parameters.len
+			call TooManyOrFew: used.file used.start used.stop template.name template.parameters used.full_name used.arguments.len;
+			return true;
+		;;
+		if made_count > TemplatesMost.MOST as int
+			call bag.Error: used.file used.start used.stop
+				(name ' is used with more than ' (TemplatesMost.MOST as int) ' sets of types, the last ' (Words.Text: used.full_name) ': does it use itself with a bigger type each time?');
+			program.templates_gave_up is true;
+			return false;
+		;;
+		# (read from a copy of the template's file: see DiagnosticBag.Say)
+		# (a template from a compiled library's interface is there whole, and the struct made from it
+		# is this program's own code, not the library's)
+		ref SourceFile copy: new SourceFile;
+		call copy.CopyOf: template.file
+			(' (in ' (Words.Text: used.full_name) ', which line ' (used.file.Line: used.start) ' of ' (FileName: used.file) ' uses)');
+		copy.is_compiled is false;
+		while int i: 0; i < template.parameters.len; i++;
+			ref TemplateParameter p: template.parameters:i;
+			if not p.needs_interface continue;
+			ref TypeRef argument: used.arguments:i;
+			TemplateCheck check;
+			check.type is argument.name;
+			check.interface_name is p.interface_name;
+			check.made is used.full_name;
+			check.file is used.file;
+			check.start is used.start;
+			check.stop is used.stop;
+			check.hold is empty;
+			checks++ check;
+		;;
+		call parser.Instantiate: template used.arguments used.full_name program copy;
+	[end: true]
+
+	[Named: Word name: Word.NONE; : int]
+		while int i: 0; i < of_structs.len; i++;
+			if of_structs:i.name is name return i;
+		;;
+	[end: -1]
+
+	[CallsOf: Word name: Word.NONE; : int]
+		while int i: 0; i < on_objects.len; i++;
+			if on_objects:i.name is name return i;
+		;;
+	[end: -1]
+
+	[Wait: ref MethodTemplate template; ref MethodTemplateUse used;]
+		used.found is true;
+		WaitingCall one;
+		one.template is template;
+		one.used is used;
+		waiting++ one;
+	[end]
+
+	# a method's whole name: Lists.Largest
+	[Whole: Word owner: Word.NONE; Word name: Word.NONE; : Word]
+	[end: (Words.Of: ((Words.Text: owner) '.' (Words.Text: name)))]
+
+	[HasMethod: ref ClassDecl owner; Word name: Word.NONE; : bln]
+		while each m in owner.methods
+			if m.name is name return true;
+		;;
+	[end: false]
+
+	# Reads in the templates there are by now, and makes each new one of a struct for each call on an
+	# object it may be for; false when there are too many.
+	[MakeWaiting: : bln]
+		waiting.len is 0;
+		while read < program.method_templates.len
+			ref MethodTemplate t: program.method_templates:read;
+			read++;
+			ref ClassDecl owner: t.owner;
+			ptr<u8> name: (Words.Text: t.name);
+			if (HasMethod: owner t.name)
+				call bag.Error: t.file t.name_start t.name_stop ((Words.Text: owner.name) ' already has a method ' name '; one that takes types needs a name of its own');
+				continue;
+			;;
+			Word whole: (Whole: owner.name t.name);
+			if (by_owner.Get: whole) is not 0
+				call bag.Error: t.file t.name_start t.name_stop ('method ' name ' is already defined in ' (Words.Text: owner.name));
+				continue;
+			;;
+			call by_owner.Set: whole read;
+			if owner.for_struct is empty continue;
+			int same: (Named: t.name);
+			if same < 0
+				same is of_structs.len;
+				new MethodsNamed first: t.name;
+				of_structs++ first;
+			;;
+			of_structs:same.list++ t;
+			int calls: (CallsOf: t.name);
+			if calls < 0 continue;
+			while int i: 0; i < on_objects:calls.list.len; i++;
+				ref MethodTemplateUse called: on_objects:calls.list:i;
+				if called.arguments.len is t.parameters.len
+					call Wait: t called;
+				;;
+			;;
+		;;
+		while int i: 0; i < waiting.len; i++;
+			ref MethodTemplate template: waiting:i.template;
+			ref MethodTemplateUse used: waiting:i.used;
+			if not (MakeMethod: template used) return false;
+		;;
+	[end: true]
+
+	# The calls on objects that no struct turned out to have a method for.
+	[SayNoneFound]
+		while int i: 0; i < on_objects.len; i++;
+			while int k: 0; k < on_objects:i.list.len; k++;
+				ref MethodTemplateUse called: on_objects:i.list:k;
+				if called.found continue;
+				int same: (Named: called.template);
+				ptr<u8> name: (Words.Text: called.template);
+				if same >= 0
+					ref MethodTemplate t: of_structs:same.list:0;
+					call TooManyOrFew: called.file called.start called.stop t.name t.parameters called.full_name called.arguments.len;
+					continue;
+				;;
+				bln takes_none: false;
+				while each c in program.classes
+					if c.for_struct is not empty
+						if (HasMethod: c called.template)
+							takes_none is true;
+							break;
+						;;
+					;;
+				;;
+				if takes_none
+					call bag.Error: called.file called.start called.stop (name ' takes no types: it\'s declared [' name '], not [' name '<...>]');
+					continue;
+				;;
+				str first: '';
+				ptr<u8> class_name: (Words.Text: called.class_name);
+				while int j: 0; class_name:j is not 0 and class_name:j is not '.'; j++;
+					first++ class_name:j as chr;
+				;;
+				call bag.Error: called.file called.start called.stop
+					('no struct has a method ' name ' that takes types (declared [' name '<Item>: ...]), and there\'s no class ' first);
+			;;
+		;;
+	[end]
+
+	# The method (or, for a call on an object, the methods) one call's types make; false when there
+	# are too many.
+	[MakeMethods: ref MethodTemplateUse used; : bln]
+		if not (MakeWaiting) return false;
+
+		Word owner: used.class_name;
+		if owner is Word.NONE
+			owner is used.in_class;
+		;;
+		bln is_class: false;
+		while each c in program.classes
+			if c.name is owner and c.for_struct is empty
+				is_class is true;
+				break;
+			;;
+		;;
+		# stack.Convert<f64>, on an object: stack's struct isn't known here, so in each struct with one
+		if used.class_name is not Word.NONE and not used.exact and not is_class
+			int calls: (CallsOf: used.template);
+			if calls < 0
+				calls is on_objects.len;
+				new CallsNamed first: used.template;
+				on_objects++ first;
+			;;
+			on_objects:calls.list++ used;
+			int same: (Named: used.template);
+			if same < 0 return true;
+			waiting.len is 0;
+			while int i: 0; i < of_structs:same.list.len; i++;
+				ref MethodTemplate t: of_structs:same.list:i;
+				if t.parameters.len is used.arguments.len
+					call Wait: t used;
+				;;
+			;;
+			while int i: 0; i < waiting.len; i++;
+				ref MethodTemplate t: waiting:i.template;
+				if not (MakeMethod: t used) return false;
+			;;
+			return true;
+		;;
+
+		# a compiled library's class has the ones it was built with, as methods
+		bln takes_none: false;
+		while each c in program.classes
+			if c.name is owner
+				if (HasMethod: c used.full_name) return true;
+				if (HasMethod: c used.template)
+					takes_none is true;
+				;;
+			;;
+		;;
+		int at_: (by_owner.Get: (Whole: owner used.template));
+		if at_ is 0
+			if (SaidAlready: owner used) return true;
+			ptr<u8> name: (Words.Text: used.template);
+			if takes_none
+				call bag.Error: used.file used.start used.stop (name ' takes no types: it\'s declared [' name '], not [' name '<...>]');
+			;;
+			else
+				call bag.Error: used.file used.start used.stop ((Words.Text: owner) ' has no method ' name ' that takes types (declared [' name '<Item>: ...])');
+			;;
+			return true;
+		;;
+		ref MethodTemplate template: program.method_templates:(at_ - 1);
+		if used.arguments.len is not template.parameters.len
+			if not (SaidAlready: owner used)
+				call TooManyOrFew: used.file used.start used.stop template.name template.parameters used.full_name used.arguments.len;
+			;;
+			return true;
+		;;
+	[end: (MakeMethod: template used)]
+
+	# whether a call has been made its method already, or what's wrong with it said; from now on it has
+	[SaidAlready: Word owner: Word.NONE; ref MethodTemplateUse used; : bln]
+		Word whole: (Words.Of: (' ' (Words.Text: owner) '.' (Words.Text: used.full_name)));
+		if (made.Get: whole) is not 0 return true;
+		call made.Set: whole 1;
+		made_count++;
+	[end: false]
+
+	# The method a template is for one call's types, added to its class or struct; false when there are
+	# too many.
+	[MakeMethod: ref MethodTemplate template; ref MethodTemplateUse used; : bln]
+		ref ClassDecl owner: template.owner;
+		if (SaidAlready: owner.name used) return true;
+		# a compiled library's class or struct has the ones it was built with, as methods
+		if (HasMethod: owner used.full_name) return true;
+		if made_count > TemplatesMost.MOST as int
+			call bag.Error: used.file used.start used.stop
+				((Words.Text: used.template) ' is called with more than ' (TemplatesMost.MOST as int) ' sets of types, the last ' (Words.Text: used.full_name) ': does it call itself with a bigger type each time?');
+			program.templates_gave_up is true;
+			return false;
+		;;
+		# (a struct made from a template is itself read from a copy of its file)
+		ref SourceFile copy: new SourceFile;
+		call copy.CopyOf: template.file
+			(' (in ' (Words.Text: used.full_name) ', which line ' (used.file.Line: used.start) ' of ' (FileName: used.file) ' calls)');
+		copy.is_compiled is false;
+		ref MethodDecl routine: empty;
+		call parser.InstantiateMethod: template used.arguments used.full_name program copy routine;
+		# (on an object, what's wrong with the types is the called struct's method's to say)
+		bln on_object: used.class_name is not Word.NONE and not used.exact and owner.for_struct is not empty;
+		if routine is empty and on_object return true;
+		while int i: 0; i < template.parameters.len; i++;
+			ref TemplateParameter p: template.parameters:i;
+			if not p.needs_interface continue;
+			ref TypeRef argument: used.arguments:i;
+			TemplateCheck check;
+			check.type is argument.name;
+			check.interface_name is p.interface_name;
+			check.made is used.full_name;
+			check.file is used.file;
+			check.start is used.start;
+			check.stop is used.stop;
+			check.hold is empty;
+			if on_object
+				check.made is (Whole: owner.name used.full_name);
+				check.hold is routine;
+			;;
+			checks++ check;
+		;;
+	[end: true]
+
+	# <Item has Ordered>: each type given for one has the interface
+	[CheckInterfaces]
+		if checks.len is 0 return;
+		new ByWord interfaces;
+		new ByWord owned;           # a struct's place in program.structs, and 1: the first of its name
+		while int i: 0; i < program.structs.len; i++;
+			ref StructDecl s: program.structs:i;
+			if s.is_interface
+				call interfaces.Set: s.name 1;
+			;;
+			elif (owned.Get: s.name) is 0
+				call owned.Set: s.name i + 1;
+			;;
+		;;
+		new ByWord said;
+		while int i: 0; i < checks.len; i++;
+			Word made_: checks:i.made;
+			if (said.Get: made_) is not 0 continue;
+			call said.Set: made_ 1;
+			Word wanted: checks:i.interface_name;
+			Word type: checks:i.type;
+			ptr<u8> its: (Words.Text: type);
+			str wrong: ((MethodOf: made_) ' takes a type that has ' (Words.Text: wanted) ', ');
+			int at_: (owned.Get: type);
+			if (interfaces.Get: wanted) is 0
+				wrong++ 'which isn\'t an interface of this program';
+			;;
+			elif at_ is 0
+				wrong++ 'and ' its ' isn\'t a struct, so it has no interfaces';
+			;;
+			else
+				ref StructDecl s: program.structs:(at_ - 1);
+				bln has_it: false;
+				str others: '';
+				while int k: 0; k < s.has_interfaces.len; k++;
+					Word one: s.has_interfaces:k.name;
+					if one is wanted
+						has_it is true;
+					;;
+					bln again: false;
+					while int j: 0; j < k; j++;
+						if s.has_interfaces:j.name is one
+							again is true;
+						;;
+					;;
+					if not again
+						others++ ' ' (Words.Text: one);
+					;;
+				;;
+				if has_it continue;
+				wrong++ 'and ' its ' doesn\'t: it\'s declared struct.' its;
+				if s.has_interfaces.len > 0
+					wrong++ ' has' others;
+				;;
+			;;
+			# (one made for a call on an object is in every struct with such a method: only the one
+			# called says it)
+			ref MethodDecl hold: checks:i.hold;
+			if hold is empty
+				call bag.Error: checks:i.file checks:i.start checks:i.stop wrong;
+			;;
+			else
+				ref HeldError held: new HeldError;
+				held.file is checks:i.file;
+				held.start is checks:i.start;
+				held.stop is checks:i.stop;
+				held.message is wrong;
+				hold.held_errors++ held;
+			;;
+		;;
+	[end]
+
+	# what's before the types, and after the class: Largest, of Lists.Largest<int>
+	[MethodOf: Word whole: Word.NONE; : str]
+		ptr<u8> text: (Words.Text: whole);
+		int from: 0;
+		while int i: 0; text:i is not 0; i++;
+			if text:i is '.'
+				from is i + 1;
+			;;
+		;;
+		new Buffer name;
+		while int i: from; text:i is not 0 and text:i is not '<'; i++;
+			call name.AddByte: text:i;
+		;;
+		str only: (name.Text);
+	[end: only]
+}

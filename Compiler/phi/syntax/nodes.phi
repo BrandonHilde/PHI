@@ -1,0 +1,271 @@
+# Every statement and expression under some, one after another, for questions like "does it use new?"
+# (Compiler/Phi.Compiler/Syntax/SyntaxWalker.cs).
+#
+#   new Nodes all;
+#   call all.Program: program;          # or Statement, Expression, Body
+#   while (all.Next)
+#       if all.expression is NewExpr n
+#           ...
+#
+# Each comes before what's in it, in the order they're written. statement or expression is the one
+# it's at, and the other is empty.
+use syntax.tree;
+
+struct.WaitingNode
+{
+	ref Stmt statement;
+	ref Expr expression;
+}
+
+struct.Nodes
+{
+	ref Stmt statement;
+	ref Expr expression;
+	WaitingNode waiting[];      # still to come, the next one last
+
+	[Program: ref ProgramNode program;]
+		int from: waiting.len;
+		while each c in program.classes
+			call AddBody: c.body;
+			while each m in c.methods
+				while each p in m.parameters
+					ref Stmt one: p;
+					call AddStatement: one;
+				;;
+				call AddBody: m.body;
+				ref Expr result: m.result;
+				call Add: result;
+			;;
+		;;
+		call Turn: from;
+	[end]
+
+	[Statement: ref Stmt one;]
+		call AddStatement: one;
+	[end]
+
+	[Expression: ref Expr one;]
+		call Add: one;
+	[end]
+
+	[Body: Stmts body;]
+		int from: waiting.len;
+		call AddBody: body;
+		call Turn: from;
+	[end]
+
+	[Add: ref Expr one;]
+		if one is empty return;
+		WaitingNode next;
+		next.expression is one;
+		waiting++ next;
+	[end]
+
+	[AddStatement: ref Stmt one;]
+		if one is empty return;
+		WaitingNode next;
+		next.statement is one;
+		waiting++ next;
+	[end]
+
+	[AddAll: Exprs all;]
+		while each e in all.list
+			call Add: e;
+		;;
+	[end]
+
+	[AddBody: Stmts body;]
+		while each s in body.list
+			call AddStatement: s;
+		;;
+	[end]
+
+	# what was added from a place on comes out in the order it was added
+	[Turn: int from: 0;]
+		int a: from;
+		int b: waiting.len - 1;
+		while a < b
+			WaitingNode one: waiting:a;
+			waiting:a is waiting:b;
+			waiting:b is one;
+			a++;
+			b--;
+		;;
+	[end]
+
+	[AddVariable: ref VarDecl v;]
+		if v is empty return;
+		ref Stmt one: v;
+		call AddStatement: one;
+	[end]
+
+	[Next: : bln]
+		if waiting.len is 0 return false;
+		int last: waiting.len - 1;
+		statement is waiting:last.statement;
+		expression is waiting:last.expression;
+		waiting.len is last;
+		if statement is empty
+			call InExpression;
+		;;
+		else
+			call InStatement;
+		;;
+		call Turn: last;
+	[end: true]
+
+	[InStatement]
+		ref Stmt s: statement;
+		when s
+			is VarDecl v
+				call AddAll: v.values;
+				call Add: v.buffer_size;
+				call Add: v.at_address;
+			;;
+			is TakesStmt t
+				call Add: t.target;
+				call Add: t.source;
+			;;
+			is ConstDecl c
+				call Add: c.value;
+			;;
+			is LogStmt l
+				call AddAll: l.values;
+			;;
+			is AskStmt a
+				call Add: a.target;
+			;;
+			is ExitStmt e
+				call Add: e.code;
+			;;
+			is ThrowStmt t
+				call AddAll: t.values;
+			;;
+			is OutStmt o
+				call Add: o.port;
+				call Add: o.value;
+			;;
+			is FreeStmt f
+				call Add: f.pointer;
+			;;
+			is UnsafeStmt u
+				call AddBody: u.body;
+			;;
+			is LockedStmt l
+				call Add: l.guard;
+				call AddBody: l.body;
+			;;
+			is AtomicStmt a
+				call Add: a.target;
+				call Add: a.value;
+				call Add: a.expected;
+			;;
+			is CallStmt c
+				call AddAll: c.arguments;
+				call Add: c.result_target;
+				call Add: c.callee_target;
+			;;
+			is IfStmt i
+				call Add: i.condition;
+				call AddBody: i.then;
+				call AddBody: i.otherwise;
+			;;
+			is WhileStmt w
+				call AddVariable: w.init;
+				call Add: w.condition;
+				call AddStatement: w.step;
+				call AddBody: w.body;
+			;;
+			is AssignStmt a
+				call Add: a.target;
+				call Add: a.value;
+				call AddAll: a.values;
+			;;
+			is WhileEachStmt e
+				call AddVariable: e.element;
+				call AddVariable: e.index;
+				call Add: e.array;
+				call AddBody: e.body;
+			;;
+			is WhenStmt w
+				call Add: w.subject;
+				while each branch in w.branches
+					call AddAll: branch.values;
+					call AddBody: branch.body;
+				;;
+				call AddBody: w.otherwise;
+			;;
+			is ReturnStmt r
+				call Add: r.value;
+			;;
+			is BreakStmt b
+			;;
+			is ContinueStmt c
+			;;
+		;;
+	[end]
+
+	[InExpression]
+		ref Expr e: expression;
+		when e
+			is IndexExpr i
+				call Add: i.target;
+				call Add: i.index;
+			;;
+			is MemberExpr m
+				call Add: m.target;
+			;;
+			is AddrExpr a
+				call Add: a.operand;
+			;;
+			is CastExpr c
+				call Add: c.operand;
+			;;
+			is PointerViewExpr v
+				call Add: v.pointer;
+				call Add: v.count;
+			;;
+			is SizeofExpr s
+				call Add: s.operand;
+			;;
+			is InExpr i
+				call Add: i.port;
+			;;
+			is AtomicExpr a
+				call Add: a.target;
+				call Add: a.value;
+				call Add: a.expected;
+			;;
+			is IsTypeExpr t
+				call Add: t.value;
+			;;
+			is HasExpr h
+				call Add: h.collection;
+				call Add: h.value;
+			;;
+			is TextExpr t
+				call AddAll: t.parts;
+			;;
+			is NewExpr n
+				call Add: n.count;
+			;;
+			is UnaryExpr u
+				call Add: u.operand;
+			;;
+			is BinaryExpr b
+				call Add: b.left;
+				call Add: b.right;
+			;;
+			is CallExpr c
+				call AddAll: c.arguments;
+				call Add: c.callee_target;
+			;;
+			is ThrowsExpr t
+				ref Stmt guarded: t.guarded;
+				call AddStatement: guarded;
+			;;
+			else
+			;;
+		;;
+	[end]
+}

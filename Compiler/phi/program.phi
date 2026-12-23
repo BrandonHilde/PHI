@@ -1,0 +1,570 @@
+# A program: its file, every file that uses, and what the language puts beside them (ParseWithUses in
+# Compiler/Phi.Compiler/PhiCompiler.cs).
+use words;
+use source;
+use semantics.builtins;
+use syntax.tree;
+use syntax.parser;
+use syntax.templates;
+use syntax.refpaths;
+use syntax.nodes;
+use data.buffer;
+use user.files;
+use user.paths;
+use user.strings;
+
+# Where the program being built runs.
+enum.Host
+{
+	PHI_OS
+	LINUX
+	WINDOWS
+	LINUX64
+	WINDOWS64
+	MACOS
+}
+
+phi.Hosts:Library
+{
+	[IsWindows: Host host; : bln]
+	[end: host is Host.WINDOWS or host is Host.WINDOWS64]
+
+	[IsLinux: Host host; : bln]
+	[end: host is Host.LINUX or host is Host.LINUX64]
+
+	# whether its programs can call outside libraries' functions
+	[CallsC: Host host; : bln]
+	[end: (IsWindows: host) or host is Host.MACOS or host is Host.LINUX64]
+
+	# whether an outside library's file is this system's: a .dll is Windows', a .dylib or a framework
+	# macOS's, a .so Linux's
+	[HasFile: Host host; Word file; : bln]
+		str lower: '';
+		ptr<u8> path: (Words.Text: file);
+		while int i: 0; path:i is not 0; i++;
+			u8 c: path:i;
+			if c >= 'A' and c <= 'Z'
+				c is (c + 32) as u8;
+			;;
+			lower++ c as chr;
+		;;
+		if (Strings.Ends: lower '.dll') return (IsWindows: host);
+		if (Strings.Ends: lower '.dylib') or (Strings.Contains: lower '.framework/') return host is Host.MACOS;
+		if (Strings.Ends: lower '.so') or (Strings.Contains: lower '.so.') return (IsLinux: host);
+	[end: false]
+
+	# Whether a C library's PHI library is used in place of it: where there's none of its files.
+	[StandsIn: ref LibraryUseDecl library; Host host; : bln]
+		if library.phi_library is Word.NONE return false;
+		if not (CallsC: host) return true;
+		while int i: 0; i < library.paths.len; i++;
+			if (HasFile: host library.paths:i) return false;
+		;;
+	[end: true]
+}
+
+# what a file is known by, and which `use` loaded it
+struct.LoadedFile
+{
+	Word key;
+	ref SourceFile file;
+	ref SourceFile used_from;   # none for the main file, and for what the language adds itself
+	ref UseDecl used;
+}
+
+struct.Loader
+{
+	ref DiagnosticBag bag;
+	ref SourceFile main;
+	Host host;
+	bln whole_host;             # every part of the system's own modules, used or not
+	Word kernel_file;           # for a program in a kernel's rootfs: the kernel's file, whose folder a use looks in too
+	Word library_folder;        # where the standard library is (its files' names start lib/phi/)
+	Word vendor_folder;         # other people's libraries, or NONE
+	Parser parser;
+	ByWord seen;                # a file's place in files, and 1, by its key
+	LoadedFile files[];
+
+	# The file and all it uses, those first, so their classes run before its own; then a struct for
+	# each use of one that takes types, and names that cross a ref cut there.
+	[Program: ref SourceFile first; ref DiagnosticBag said; : ref ProgramNode]
+		main is first;
+		bag is said;
+		call IsNew: first;
+		ref ProgramNode program: new ProgramNode;
+		program.file is main;
+		call Load: first program;
+
+		# a program with a ref gets what one is made of (Ref<Item>), before the structs that take types
+		# are made for their uses
+		bln has_refs: false;
+		while each u in program.template_uses
+			if u.template is Word.REF_STRUCT
+				has_refs is true;
+				break;
+			;;
+		;;
+		if has_refs
+			bln there: false;
+			while each t in program.templates
+				if t.name is Word.REF_STRUCT
+					there is true;
+				;;
+			;;
+			if not there
+				call LoadModule: 'lang.ref' program;
+			;;
+		;;
+
+		new Templates templates;
+		call templates.Expand: program bag;
+		if has_refs
+			new RefPaths paths;
+			call paths.Split: program;
+		;;
+
+		new Uses uses;
+		call uses.Look: program;
+		# a program that catches errors gets the Error struct they're caught in
+		if uses.catches
+			call LoadModule: 'lang.error' program;
+			call uses.Look: program;
+		;;
+
+		# a 32-bit kernel or a user program that uses new or free (or objects) gets a heap without
+		# having to ask; its classes go first, so it is ready before the program's own code runs
+		bln kernel: false;
+		bln user: false;
+		bln has_float: false;
+		while each c in program.classes
+			if c.base is Word.KERNEL
+				kernel is true;
+			;;
+			elif c.base is Word.PROGRAM
+				user is true;
+			;;
+			if c.name is Word.FLOAT
+				has_float is true;
+			;;
+		;;
+		# one that calls a Float method that isn't a built-in (Float.Log) gets lang.float
+		if (kernel or user) and not has_float and uses.floats
+			call LoadModule: 'lang.float' program;
+			call uses.Look: program;
+		;;
+		if uses.heap or has_refs
+			ref ProgramNode with_heap: new ProgramNode;
+			with_heap.file is main;
+			bln loaded: false;
+			if user
+				loaded is (LoadModule: 'memory.program_heap' with_heap);
+			;;
+			elif kernel
+				loaded is (LoadModule: 'memory.heap' with_heap);
+			;;
+			if loaded
+				call Append: program with_heap;
+				program is with_heap;
+				call uses.Look: program;
+			;;
+		;;
+		if not user return program;
+
+		# A program on another system gets the parts of its system's own modules that it uses, which do
+		# what PHI OS's system calls do (OS.Sleep and the rest: see builtins); first of all, so they're
+		# ready before anything else runs. Each system keeps its own. (A PHI OS program's built-ins are
+		# system calls, but for those that take or give an i64.)
+		ref ProgramNode with_host: new ProgramNode;
+		with_host.file is main;
+		int parts: uses.parts;
+		if whole_host
+			parts is -1;
+		;;
+		if host is Host.PHI_OS
+			if (parts & (1 << (HostPart.FILES as int))) is 0 or (not whole_host and not uses.phi_os_files) return program;
+			call LoadModule: 'host.files_phios' with_host;
+		;;
+		else
+			if parts is 0 return program;
+			call LoadModule: 'host.linux32' with_host;
+			call LoadModule: 'host.linux64' with_host;
+			while int p: 0; p <= HostPart.SOUND as int; p++;
+				if (parts & (1 << p)) is 0 continue;
+				ptr<u8> modules: (HostParts.Modules: p as HostPart);
+				int from: 0;
+				while modules:from is not 0
+					str module: '';
+					while modules:from is not 0 and modules:from is not ' '
+						module++ modules:from as chr;
+						from++;
+					;;
+					call LoadModule: ('host.' module) with_host;
+					if modules:from is ' '
+						from++;
+					;;
+				;;
+			;;
+		;;
+		call Append: program with_host;
+	[end: with_host]
+
+	# ------------------------------------------------------------ files
+
+	# whether a file isn't in the program yet; from now on it is
+	[IsNew: ref SourceFile file; : bln]
+		Word key: (Key: file);
+		if (seen.Get: key) is not 0 return false;
+		LoadedFile one;
+		one.key is key;
+		one.file is file;
+		files++ one;
+		call seen.Set: key files.len;
+	[end: true]
+
+	# What says two paths are one file: its whole path, and for a file of the standard library (from a
+	# folder lib/phi/ too, as when the repository's own are opened) its name there.
+	[Key: ref SourceFile file; : Word]
+		ptr<u8> path: (Words.Text: file.path);
+		if (Strings.Starts: path 'lib/phi/') return (Lower: path);
+		str full: (Paths.Full: path);
+		int at_: -1;
+		while int i: 0; full:i is not 0; i++;
+			if (Strings.Starts: (addr full:i) '/lib/phi/')
+				at_ is i + 1;
+			;;
+		;;
+		if at_ > 0
+			if (IsStandard: (addr full:at_)) return (Lower: (addr full:at_));
+		;;
+	[end: (Lower: full)]
+
+	# (one file, whatever case its name is written in)
+	[Lower: ptr<u8> path: 0; : Word]
+		str lower: '';
+		while int i: 0; path:i is not 0; i++;
+			u8 c: path:i;
+			if c >= 'A' and c <= 'Z'
+				c is (c + 32) as u8;
+			;;
+			lower++ c as chr;
+		;;
+	[end: (Words.Of: lower)]
+
+	# whether the standard library has a file of this name (lib/phi/user/files.phi)
+	[IsStandard: ptr<u8> name: 0; : bln]
+		str path: (Paths.Join: (Words.Text: library_folder) (name + 8));
+	[end: (Files.IsFile: path)]
+
+	# a module of the standard library, that the language adds itself; false if it's there already
+	[LoadModule: ptr<u8> dotted: 0; ref ProgramNode program; : bln]
+		ref SourceFile file: empty;
+		call Find: dotted main false file;
+		if file is empty return false;
+		if not (IsNew: file) return false;
+		call Load: file program;
+	[end: true]
+
+	# The file a use names: beside the file it's in, beside the main one, beside the kernel, in the
+	# standard library, in the vendor folder; left empty when it's nowhere.
+	[Find: ptr<u8> dotted: 0; ref SourceFile from; bln kernel: true; ref SourceFile found;]
+		found is empty;
+		str relative: '';
+		while int i: 0; dotted:i is not 0; i++;
+			if dotted:i is '.'
+				relative++ '/';
+			;;
+			else
+				relative++ dotted:i as chr;
+			;;
+		;;
+		relative++ '.phi';
+
+		if (FoundBeside: (Words.Text: from.path) relative found) return;
+		if from is not main
+			if (FoundBeside: (Words.Text: main.path) relative found) return;
+		;;
+		if kernel and kernel_file is not Word.NONE
+			if (FoundBeside: (Words.Text: kernel_file) relative found) return;
+		;;
+		else
+			# (a file inside a rootfs folder: beside the kernel that folder is for)
+			str upper: (Paths.Folder: (Paths.Full: (Words.Text: main.path)));
+			while (Paths.Length: upper) > (Paths.Root: upper)
+				str name: (Paths.Name: upper);
+				if (Strings.Same: name 'rootfs') or (Strings.Ends: name '.rootfs')
+					if (FoundBeside: upper relative found) return;
+					break;
+				;;
+				upper is (Paths.Folder: upper);
+			;;
+		;;
+
+		str standard: (Paths.Join: (Words.Text: library_folder) relative);
+		ref SourceFile file: new SourceFile;
+		if (file.Load: standard)
+			file.path is (Words.Of: ('lib/phi/' relative));
+			found is file;
+			return;
+		;;
+		if vendor_folder is Word.NONE or not (Strings.Starts: dotted 'vendor.') return;
+		# use vendor.raylib; is vendor/raylib/raylib.phi, and use vendor.raylib.part; vendor/raylib/part.phi
+		str part: (Paths.WithExtension: (addr relative:7) '');
+		bln one_part: not (Strings.Contains: part '/');
+		if one_part
+			part++ '/' (Paths.Name: part);
+		;;
+		str path: (Paths.Join: (Words.Text: vendor_folder) part);
+		path++ '.phi';
+		if (Files.IsFile: path)
+			if (file.Load: path)
+				found is file;
+			;;
+		;;
+	[end]
+
+	[FoundBeside: ptr<u8> near: 0; ptr<u8> relative: 0; ref SourceFile found; : bln]
+		if (Strings.Starts: near 'lib/phi/') return false;
+		str path: (Paths.Join: (Paths.Folder: near) relative);
+		if not (Files.IsFile: path) return false;
+		ref SourceFile file: new SourceFile;
+		if not (file.Load: path) return false;
+		found is file;
+	[end: true]
+
+	# a file's classes and all, after those of the files it uses
+	[Load: ref SourceFile file; ref ProgramNode program;]
+		ref ProgramNode node: new ProgramNode;
+		node.file is file;
+		call parser.Read: file bag node;
+
+		# a C library's PHI library, on a system it stands in for (PHI OS): used as the file that names
+		# it uses it. Elsewhere it isn't read at all, so it may use what only PHI OS has.
+		while each library in node.libraries
+			if (Hosts.StandsIn: library host)
+				ref UseDecl added: new UseDecl;
+				added.path is library.phi_library;
+				added.start is library.phi_library_start;
+				added.stop is library.phi_library_stop;
+				node.uses++ added;
+				library.phi_use is added;
+			;;
+		;;
+
+		while each used in node.uses
+			ref SourceFile target: empty;
+			call Find: (Words.Text: used.path) file true target;
+			if target is empty
+				call SayNotFound: file used;
+				continue;
+			;;
+			used.target is target;
+			while each library in node.libraries
+				if library.phi_use is used
+					library.phi_file is target;
+					break;
+				;;
+			;;
+			if (IsNew: target)
+				files:(files.len - 1).used_from is file;
+				files:(files.len - 1).used is used;
+				call Load: target program;
+			;;
+		;;
+		call Append: node program;
+	[end]
+
+	[SayNotFound: ref SourceFile file; ref UseDecl used;]
+		ptr<u8> dotted: (Words.Text: used.path);
+		str relative: '';
+		while int i: 0; dotted:i is not 0; i++;
+			if dotted:i is '.'
+				relative++ '/';
+			;;
+			else
+				relative++ dotted:i as chr;
+			;;
+		;;
+		relative++ '.phi';
+		str places: ('next to ' (Paths.Name: (Words.Text: file.path)));
+		bln several: false;
+		if file is not main
+			places++ ', next to ' (Paths.Name: (Words.Text: main.path));
+			several is true;
+		;;
+		if kernel_file is not Word.NONE
+			places++ ', next to the kernel ' (Paths.Name: (Words.Text: kernel_file));
+			several is true;
+		;;
+		if (Strings.Starts: dotted 'vendor.')
+			str name: '';
+			while int i: 7; dotted:i is not 0 and dotted:i is not '.'; i++;
+				name++ dotted:i as chr;
+			;;
+			if vendor_folder is not Word.NONE
+				call bag.Error: file used.start used.stop ('can\'t find ' name ' in the vendor folder (' (Words.Text: vendor_folder) '), or ' relative ' ' places);
+			;;
+			else
+				call bag.Error: file used.start used.stop ('can\'t find the vendor folder, which is beside phi in a release (or where PHI_VENDOR says), or ' relative ' ' places);
+			;;
+			return;
+		;;
+		if several
+			places++ ',';
+		;;
+		call bag.Error: file used.start used.stop ('can\'t find ' relative ' ' places ' or in the standard library (lib/phi/)');
+	[end]
+
+	# everything in one, after what another has
+	[Append: ref ProgramNode from; ref ProgramNode program;]
+		while each x in from.classes
+			program.classes++ x;
+		;;
+		while each x in from.raw_blocks
+			program.raw_blocks++ x;
+		;;
+		while each x in from.sys_calls
+			program.sys_calls++ x;
+		;;
+		while each x in from.libraries
+			program.libraries++ x;
+		;;
+		while each x in from.outside_functions
+			program.outside_functions++ x;
+		;;
+		while each x in from.structs
+			program.structs++ x;
+		;;
+		while each x in from.struct_aliases
+			program.struct_aliases++ x;
+		;;
+		while each x in from.templates
+			program.templates++ x;
+		;;
+		while each x in from.template_uses
+			program.template_uses++ x;
+		;;
+		while each x in from.method_templates
+			program.method_templates++ x;
+		;;
+		while each x in from.method_template_uses
+			program.method_template_uses++ x;
+		;;
+		while each x in from.enums
+			program.enums++ x;
+		;;
+		while each x in from.uses
+			program.uses++ x;
+		;;
+		if from.templates_gave_up
+			program.templates_gave_up is true;
+		;;
+	[end]
+}
+
+# What a program uses that the language brings: looked for in all of its code at once.
+struct.Uses
+{
+	bln catches;                # if call ... throws: the Error struct
+	bln floats;                 # Float.Log and the others that aren't built-ins: lang.float
+	bln heap;                   # new, free, objects, text and arrays that grow
+	int parts;                  # the system's own modules it calls, a bit for each HostPart
+	bln phi_os_files;           # and one a PHI OS program's system calls don't answer
+
+	[Look: ref ProgramNode program;]
+		catches is false;
+		floats is false;
+		heap is false;
+		parts is 0;
+		phi_os_files is false;
+		new Nodes all;
+		call all.Program: program;
+		while (all.Next)
+			if all.expression is not empty
+				ref Expr e: all.expression;
+				when e
+					is CallExpr c
+						call Named: c.callee;
+					;;
+					is NameExpr n
+						call Named: n.name;
+					;;
+					is ThrowsExpr t
+						catches is true;
+					;;
+					is NewExpr n
+						heap is true;
+					;;
+					else
+					;;
+				;;
+				continue;
+			;;
+			ref Stmt s: all.statement;
+			when s
+				is CallStmt c
+					call Named: c.callee;
+				;;
+				is VarDecl v
+					call Variable: v;
+				;;
+				is FreeStmt f
+					heap is true;
+				;;
+				is TakesStmt t
+					heap is true;
+				;;
+				else
+				;;
+			;;
+		;;
+		while each s in program.structs
+			while each f in s.fields
+				if f.is_new
+					heap is true;
+				;;
+			;;
+		;;
+	[end]
+
+	[Named: Word name;]
+		ptr<u8> text: (Words.Text: name);
+		if text:0 is 'O' and text:1 is 'S' and text:2 is '.'
+			int found: (Builtins.PartOf: name);
+			if found >= 0
+				parts is parts | (1 << found);
+				if (Builtins.OnPhiOs: name)
+					phi_os_files is true;
+				;;
+			;;
+			return;
+		;;
+		if text:0 is 'F' and (Strings.Starts: text 'Float.')
+			if not (Builtins.Has: name)
+				floats is true;
+			;;
+		;;
+	[end]
+
+	[Variable: VarDecl v;]
+		if v.is_new and v.at_address is empty
+			heap is true;
+		;;
+		if v.unsized
+			heap is true;               # an array that grows
+		;;
+		Word type: (v.type).name;
+		if type is Word.STR
+			# (a str without a size grows, and so do an array of strs' texts: str names[atmost 8];)
+			if v.buffer_size is empty or (not v.size_after_colon and v.text_size is empty)
+				heap is true;
+			;;
+		;;
+		elif type is Word.VAR and v.buffer_size is empty
+			while each value in v.values.list
+				if value is StringExpr t
+					heap is true;
+				;;
+			;;
+		;;
+	[end]
+}

@@ -176,6 +176,28 @@ written on from step **d**.
 
 After **a** it's plain what the rest will be like. If it went badly, that's the place to stop and think.
 
+**Where it stands**
+
+| | Passed | What was compared | Time |
+|---|---|---|---|
+| **a** | 2026-12-22 | the tree and messages of 12,578 files and of 32,000 broken ones; 6,537 whole programs for macOS, the tests and samples for PHI OS, Linux and Windows too, and 24,000 broken programs: all the same | 1.17 s for 6,714 files, 1.5 times faster than the C#; 1.09 s for 694 whole programs, 1.5 times faster |
+
+Left from **a** for step **e**: reading compiled libraries (`.philib`), which PHI's own source doesn't use. 177 of the
+6,714 programs do, and aren't compared yet. Until **d**, the standard library is read from the repository, not from inside
+`phi`.
+
+`python3 tools/port/compare.py` compares the two (`--as macos,phios` for whole programs, `--broken 8000 --seed 5` for
+broken files, `--time`). `tools/port/gen.py` makes both sides' dumpers from one table of the nodes' fields.
+
+**Mistakes in the C# that the port has found**, all of them in 1.2.1 as well, each fixed on this branch with a test:
+
+- a program with a mistake in it could end `phi` with a .NET exception: a use of a struct that takes types and has an
+  error of syntax, and `ask who.name;` with `who` a `ref`;
+- `while each x in r.list` with `r` a `ref`, and one over what a method declared later gives, were refused;
+- a `while each` or a name with a `ref` in it could take the wrong one of two variables of one name;
+- a `ref` given to a `ptr` parameter pointed at the `ref` itself, with only a warning;
+- text in an error message had its letters past ASCII garbled.
+
 At each gate, time and memory are no more than the C#'s on the same work (today: 1.7 s and 109 MB for `phiasm`; 4.1 s and
 260 MB to read and check PHI Media, on the M1 Mac; both to be measured again at the freeze).
 

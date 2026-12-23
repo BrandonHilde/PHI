@@ -1,0 +1,278 @@
+# Every name and text in a program, each kept once and known by a number: a Word. Two names are the
+# same when their Words are, so asking is comparing two numbers however long they are, and a table by
+# name is one by number. A name made by the compiler (Stack<int>, each#12) is a Word as one that's
+# written is. A Word's text is where it is for as long as the compiler runs.
+#
+#   Word name: (Words.Of: 'count');
+#   if name is Word.WHILE ...                       # the language's own words have names here
+#   log (Words.Text: name) '\n';
+#
+# (In the C# these are strings.)
+use memory.mem;
+
+# The words PHI knows, in the order Words.first has them: the types, the rest that can't be a
+# name, then ones that mean something in one place only. Every other Word comes after these.
+enum.Word
+{
+	NONE: 0                     # no name, or an empty one
+	STR
+	INT
+	BYT
+	BLN
+	CHR
+	VAR
+	U8
+	U16
+	U32
+	I8
+	I16
+	I32
+	I64
+	U64
+	LNG
+	ULNG
+	ISZ
+	USZ
+	F16
+	F32
+	F64
+	PTR
+	METHOD
+	LOCK
+	VEC
+	REF
+	LOG
+	DEBUG
+	ASK
+	CALL
+	EXIT
+	IF
+	ELIF
+	ELSE
+	WHILE
+	EACH
+	WHEN
+	UNSAFE
+	BREAK
+	CONTINUE
+	RETURN
+	OUT
+	OUTW
+	OUTD
+	IN
+	INW
+	IND
+	ADDR
+	SIZEOF
+	NEW
+	FREE
+	IS
+	NOT
+	AND
+	OR
+	HAS
+	EXISTS
+	TRUE
+	FALSE
+	END
+	ISR
+	AS
+	TAKES
+	EMPTY
+	BELOW
+	ABOVE
+	ATMOST
+	ATLEAST
+	AT
+	PHI
+	ASM
+	X64
+	ARM
+	STRUCT
+	ENUM
+	INTERFACE
+	USE
+	CONST
+	VOLATILE
+	ATOMIC
+	LOCKED
+	INTO
+	THROW
+	THROWS
+	SYS
+	FOREIGN
+	VOID
+	ROOM
+	WRITES
+	LEN
+	SELF
+	REF_STRUCT
+	ERROR_STRUCT
+	NO_REF
+	KERNEL
+	PROGRAM
+	LIBRARY
+	FLOAT
+}
+
+struct.WordEntry
+{
+	ptr<u8> text;               # with a zero after it
+	int size;
+	u32 hash;
+}
+
+phi.Words:Library
+{
+	const int CHUNK: 65536;     # texts are kept in pieces of memory this big
+
+	str first:
+		'str' 'int' 'byt' 'bln' 'chr' 'var' 'u8' 'u16' 'u32' 'i8' 'i16' 'i32'
+		'i64' 'u64' 'lng' 'ulng' 'isz' 'usz' 'f16' 'f32' 'f64' 'ptr' 'method' 'lock'
+		'vec' 'ref'
+		'log' 'debug' 'ask' 'call' 'exit' 'if' 'elif' 'else' 'while' 'each' 'when' 'unsafe'
+		'break' 'continue' 'return' 'out' 'outw' 'outd' 'in' 'inw' 'ind' 'addr' 'sizeof' 'new'
+		'free' 'is' 'not' 'and' 'or' 'has' 'exists' 'true' 'false' 'end' 'isr' 'as'
+		'takes' 'empty' 'below' 'above' 'atmost' 'atleast' 'at' 'phi' 'asm' 'x64' 'arm' 'struct'
+		'enum' 'interface' 'use' 'const' 'volatile' 'atomic' 'locked' 'into' 'throw' 'throws' 'sys' 'foreign'
+		'void' 'room' 'writes' 'len' 'self' 'Ref' 'Error' 'ref#none'
+		'Kernel' 'Program' 'Library' 'Float';
+
+	WordEntry entries[];        # by a Word's number
+	int places[];               # which Word is there, or 0 while it's free; a power of 2 of them
+	u32 shift: 0;               # 32 minus the bits in places.len
+	ptr<u8> room: 0;            # where the next text goes, and how much is left there
+	int left: 0;
+	call Start;
+
+	[Start]
+		entries++;
+		entries:0.text is '';
+		call Grow;
+		while each word in first
+			call Of: word;
+		;;
+	[end]
+
+	# text, as far as its zero
+	[Of: ptr<u8> text: 0; : Word]
+		int size: 0;
+		while text:size is not 0
+			size++;
+		;;
+	[end: (OfBytes: text size)]
+
+	# size bytes, whatever they are
+	[OfBytes: ptr<u8> text: 0; int size: 0; : Word]
+		u32 hash: 2166136261;
+		while int i: 0; i < size; i++;
+			hash is (hash ^ text:i) * 16777619;
+		;;
+	[end: (OfHashed: text size hash)]
+
+	# the same, for text whose hash is known (the lexer works it out as it reads a name)
+	[OfHashed: ptr<u8> text: 0; int size: 0; u32 hash: 0; : Word]
+		if size is 0 return Word.NONE;
+		# (a place is always inside the table, and the number in it inside the entries)
+		unsafe
+			u32 mask: (places.len - 1) as u32;
+			u32 pos: (hash * 0x9E3779B1) >> shift;
+			while places:pos is not 0
+				int found: places:pos;
+				if entries:found.hash is hash and entries:found.size is size
+					ptr<u8> its: entries:found.text;
+					int i: 0;
+					while i < size and its:i is text:i
+						i++;
+					;;
+					if i is size return found as Word;
+				;;
+				pos is (pos + 1) & mask;
+			;;
+			places:pos is entries.len;
+		;;
+		WordEntry one;
+		one.text is (Keep: text size);
+		one.size is size;
+		one.hash is hash;
+		int number: entries.len;
+		entries++ one;
+		if entries.len * 2 > places.len
+			call Grow;
+		;;
+	[end: number as Word]
+
+	[Text: Word word: Word.NONE; : ptr<u8>]
+	[end: entries:(word as int).text]
+
+	[Size: Word word: Word.NONE; : int]
+	[end: entries:(word as int).size]
+
+	# one that's a type's keyword (Struct names are ordinary names)
+	[IsType: Word word: Word.NONE; : bln]
+	[end: word >= Word.STR and word <= Word.REF]
+
+	# one that can't be the name of a variable, a method or a type
+	[IsReserved: Word word: Word.NONE; : bln]
+	[end: word >= Word.STR and word <= Word.FOREIGN]
+
+	# a copy of size bytes that stays where it is, with a zero after it
+	[Keep: ptr<u8> text: 0; int size: 0; : ptr<u8>]
+		if size >= left
+			left is CHUNK;
+			if size >= CHUNK
+				left is size + 1;
+			;;
+			room is new u8[left];
+		;;
+		ptr<u8> kept: room;
+		call Mem.Copy: kept text size as u32;
+		kept:size is 0;
+		room is room + size + 1;
+		left is left - size - 1;
+	[end: kept]
+
+	[Grow]
+		int size: 4096;
+		if places.len > 0
+			size is places.len * 2;
+		;;
+		places.len is 0;
+		while places.len < size
+			places++ 0;
+		;;
+		shift is 32;
+		while int n: 1; n < size; n is n * 2;
+			shift--;
+		;;
+		u32 mask: (size - 1) as u32;
+		while int i: 1; i < entries.len; i++;
+			u32 pos: (entries:i.hash * 0x9E3779B1) >> shift;
+			while places:pos is not 0
+				pos is (pos + 1) & mask;
+			;;
+			places:pos is i;
+		;;
+	[end]
+}
+
+# A number for each of some names, 0 for the rest: a place in a list and 1, or 1 for 'it's one of them'.
+struct.ByWord
+{
+	int numbers[];
+
+	[Get: Word name: Word.NONE; : int]
+		if name as int >= numbers.len return 0;
+	[end: numbers:(name as int)]
+
+	[Set: Word name: Word.NONE; int number: 0;]
+		while numbers.len <= name as int
+			numbers++ 0;
+		;;
+		numbers:(name as int) is number;
+	[end]
+
+	[Clear]
+		numbers.len is 0;
+	[end]
+}

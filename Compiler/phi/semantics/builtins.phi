@@ -1,0 +1,473 @@
+# The methods the language brings itself: OS.* (in a PHI OS program a system call, in a kernel the
+# runtime's assembly or a method of its own library, in a program on another system a method of that
+# system's modules in lib/phi/host), Bootloader.* and the parts of Float.* that are one instruction
+# (Compiler/Phi.Compiler/Semantics/Builtins.cs).
+use words;
+use user.strings;
+
+# The parts of the systems' own modules, by the class that answers their built-ins (HostTime.Sleep).
+enum.HostPart
+{
+	TIME
+	FILES
+	NET
+	RUN
+	THREADS
+	WINDOW
+	SOUND
+}
+
+phi.HostParts:Library
+{
+	str classes: 'HostTime.' 'HostFiles.' 'HostNet.' 'HostRun.' 'HostThreads.' 'HostWindow.' 'HostSound.';
+
+	# each part's modules in lib/phi/host, with a space between (linux32 and linux64, Linux's numbers,
+	# go with any)
+	str modules:
+		'time_linux32 time_linux64 time_windows time_macos'
+		'files_linux files_windows files_macos'
+		'net net_linux net_windows net_macos'
+		'time_linux32 time_linux64 time_windows time_macos programs'
+		'threads threads_linux threads_windows threads_macos'
+		'files_linux files_windows environment_linux window_windows window_linux files_macos window_macos'
+		'time_linux32 time_linux64 time_windows files_linux files_windows environment_linux sound sound_windows sound_linux sound_macos';
+
+	[Modules: HostPart part; : ptr<u8>]
+		ptr<u8> its: modules:(part as int);
+	[end: its]
+
+	# the part a method is in, or -1
+	[Of: ptr<u8> its: 0; : int]
+		while int i: 0; i < classes.len; i++;
+			if (Strings.Starts: its classes:i) return i;
+		;;
+	[end: -1]
+}
+
+# What a built-in gives back.
+enum.BuiltinGives
+{
+	NOTHING
+	INT
+	U32                         # OS.Now: past 2038, when an int would go negative
+	F64
+	TEXT                        # a ptr<u8> that prints as text
+	ADDRESS                     # a ptr<u8> that isn't text (OS.ThreadHeap)
+}
+
+struct.BuiltinParameter
+{
+	Word name;
+	bln text;                   # takes text (a str or a ptr<u8>), not a number
+	bln buffer;                 # takes the address of a buffer: an array gives its address, as to a method
+}
+
+struct.Builtin
+{
+	Word name;
+	Word label;                 # its routine's in the assembly: OS_Sleep. NONE when it's an instruction
+	Word also;                  # another name for it, or NONE
+	BuiltinParameter parameters[];
+	BuiltinGives gives;
+
+	# Which of its answers say it failed, as a method's [end: value throws below 0] does: 'below 0',
+	# 'atmost 0', '0'; NONE when none does. A guard (if call ... throws err) catches such an answer.
+	Word fails;
+
+	# For a program on another system: the method of the system's own module that does it (and a PHI OS
+	# program's too when on_phi_os is set: what takes or gives an i64, which a system call can't)
+	Word on_host;
+	int part;                   # the HostPart that's in, or -1
+	bln on_phi_os;
+
+	# For a program's call: what a 32-bit kernel calls to do the same, and the library that's in, so
+	# code shared by kernels and programs can use the same name
+	Word in_kernel;
+	Word in_kernel_use;
+	bln only_boot;              # only in the boot sector
+
+	Word x87;                   # Float.Sqrt and the like: the FPU instruction that works it out on st0,
+	int rounding;               # and the rounding it needs, or -1
+}
+
+phi.Builtins:Library
+{
+	# A built-in a line: its name, its parameters (text:path, buffer:data), -> what it gives, then what
+	# else there is to say of it (see Read).
+	str table:
+		# Load the OS classes from disk and start running them
+		'Bootloader.JumpToSectorTwo only:boot'
+		# Wait for a key (through the BIOS) and return its character
+		'Bootloader.WaitForKeyPress -> int also:OS.WaitForKeyPress'
+		# Switch to 320x200, 256-color graphics (VGA mode 13h)
+		'Bootloader.EnableVideoMode also:OS.EnableVideoMode'
+		# Call [OS.TimerEvent] 60 times a second
+		'OS.SetupInteruptTimer also:OS.SetupInterruptTimer'
+		# Track key presses and call [OS.KeyboardEvent] on every key event (replaces the BIOS keyboard)
+		'OS.SetupKeyboardInterupt also:OS.SetupKeyboardInterrupt'
+		# The character of the last key pressed or released
+		'OS.GetKey -> int'
+		# 1 if the key (e.g. 'w') is held down
+		'OS.IsKeyDown key -> int host:HostWindow.IsKeyDown'
+		# 32-bit: wait for a key press and return its character
+		'OS.ReadKey -> int'
+		# 32-bit: 1 if OS.ReadKey has a character waiting
+		'OS.KeyAvailable -> int'
+		# 32-bit: milliseconds since the timer started
+		'OS.GetTicks -> int host:HostTime.GetTicks'
+		# 32-bit: wait
+		'OS.Sleep milliseconds host:HostTime.Sleep'
+		# 32-bit: the date and time now, as seconds since the start of 1970 (UTC)
+		'OS.Now -> u32 host:HostTime.Now'
+		# Turn on the PS/2 mouse
+		'OS.SetupMouse'
+		# Read any waiting mouse movement (GetMouseX/Y/Down/Up do this too)
+		'OS.UpdateMouse'
+		# Mouse cursor x (0-310)
+		'OS.GetMouseX -> int'
+		# Mouse cursor y (0-190)
+		'OS.GetMouseY -> int'
+		# 1 if the left button is down
+		'OS.GetMouseDown -> int'
+		# 1 if the left button is up
+		'OS.GetMouseUp -> int'
+		# Fill a rectangle in graphics mode (clipped to the screen)
+		'OS.DrawRectangle x y width height color'
+		# Set one pixel in graphics mode
+		'OS.DrawPixel x y color'
+		# Run an [isr Name] method for an interrupt vector (handler is addr Name)
+		'OS.SetInterruptHandler vector handler'
+		# Tell the interrupt controller a hardware interrupt (IRQ 0-15) was handled
+		'OS.EndOfInterrupt irq'
+		# 32-bit: run an ordinary method (addr Name) for a hardware interrupt; end-of-interrupt is automatic
+		'OS.SetIrqHandler irq handler'
+		# sti
+		'OS.EnableInterrupts'
+		# give the CPU to another task
+		'OS.Yield host:HostTime.Yield'
+		# kernel: give the CPU to the programs, and if none of them can run, wait for the next interrupt instead of coming straight back
+		'OS.Idle'
+		# the square root
+		'Float.Sqrt x -> f64 x87:fsqrt'
+		# without its sign
+		'Float.Abs x -> f64 x87:fabs'
+		# the nearest whole number (halves to even)
+		'Float.Round x -> f64 x87:frndint rounding:0'
+		# the whole number at or below
+		'Float.Floor x -> f64 x87:frndint rounding:1'
+		# the whole number at or above
+		'Float.Ceil x -> f64 x87:frndint rounding:2'
+		# the whole number toward zero
+		'Float.Trunc x -> f64 x87:frndint rounding:3'
+		# this task's number (0 is the kernel)
+		'OS.CurrentTask -> int'
+		# kernel: set up tasks, user mode and system calls
+		'OS.StartMultitasking'
+		# kernel: start a ring-3 task (proc.process does this for you)
+		'OS.CreateUserTask pageDirectory entry userStack kernelStack imageEnd stackBottom -> int'
+		# kernel: a task's state
+		'OS.TaskState task -> int'
+		# kernel: a finished task's exit code
+		'OS.TaskExitCode task -> int'
+		# kernel: the task that started it
+		'OS.TaskParent task -> int'
+		# kernel: let a finished task's slot be reused
+		'OS.FreeTask task'
+		# kernel: where a program's heap (from 0x40400000) ends, for every task of it, so text it passes from there is accepted
+		'OS.SetTaskHeapEnd task end'
+		# kernel: start a thread of a program, in its memory (proc.process does this for you)
+		'OS.CreateUserThread program entry userStack kernelStack stackBottom stackTop -> int'
+		# kernel: the program a task belongs to (its first task's number; 0: the kernel's)
+		'OS.TaskProcess task -> int'
+		# kernel: the program the current task belongs to (0: the kernel)
+		'OS.CurrentProcess -> int'
+		# program: run method: value as a thread, on the stack from stackBottom to stackTop; its number, or -1 (user.threads does this)
+		'OS.ThreadStart method value stackBottom stackTop -> int host:HostThreads.ThreadStart'
+		# program: 1 once a thread of this program has finished, 0 while it runs, -1 if it isn't one
+		'OS.ThreadDone thread -> int host:HostThreads.ThreadDone'
+		# a Linux program: clone, which lib/phi/host/threads_linux.phi can't make itself (the new thread comes back on another stack)
+		'OS.ThreadClone buffer:frame buffer:id -> int'
+		# a macOS program: pthread_create, on a stack of size bytes, starting at its first instructions (lib/phi/host/threads_macos.phi); 0 if it started
+		'OS.ThreadCreate buffer:frame size buffer:id -> int'
+		# a Windows program: where a new thread starts, for CreateThread (lib/phi/host/threads_windows.phi)
+		'OS.ThreadEntry -> int'
+		# program: where this thread's block keeps its own blocks of the heap (memory.program_heap's ThreadHeap), or 0 while the program has one thread
+		'OS.ThreadHeap -> address'
+		# program: give a finished thread's number back; 1, or 0 if it hasn't finished
+		'OS.ThreadFree thread -> int host:HostThreads.ThreadFree'
+		# program: a window of width x height pixels (gui.surfaces in the kernel); 1, or 0 (gui.app does this)
+		'OS.SurfaceOpen width height -> int host:HostWindow.SurfaceOpen'
+		# program: show width x height pixels from its memory in its window; 1, or 0
+		'OS.SurfacePresent buffer:pixels -> int host:HostWindow.SurfacePresent'
+		# program: the oldest event for its window, into a GuiEvent (gui.events); 1, or 0 if there's none
+		'OS.NextEvent buffer:event -> int host:HostWindow.NextEvent'
+		# program: copy the kernel's 8x16 font (4096 bytes) into glyphs; 1, or 0 if it has none
+		'OS.CopyFont buffer:glyphs -> int host:HostWindow.CopyFont'
+		# program: name its window (gui.app's App.SetTitle); 1
+		'OS.SetWindowTitle text:title -> int host:HostWindow.SetWindowTitle'
+		# program: start a program with a command line, in a window of its own (gui.app's App.OpenWindow); its process number, or -1
+		'OS.OpenWindow text:path text:arguments -> int host:HostWindow.OpenWindow'
+		# program: 1 if its window is in front (gui.app's App.Focused)
+		'OS.WindowFocused -> int host:HostWindow.WindowFocused'
+		# program: 0 if its window can't be resized, 1 if it can (gui.app's App.SetResizable); 1
+		'OS.SetResizable resizable -> int host:HostWindow.SetResizable'
+		# program: another window, which has nothing in it until it's selected and OS.SurfaceOpen is called; its number, or -1 (gui.app's Windows.Open)
+		'OS.WindowNew -> int host:HostWindow.WindowNew'
+		# program: which window the calls for one act on from now on, 0 being its first; 1, or 0 if it has no such window
+		'OS.WindowSelect window -> int host:HostWindow.WindowSelect'
+		# program: a window OS.WindowNew made is gone; 1, or 0 if it has no such window (its first ends with the program)
+		'OS.WindowClose window -> int host:HostWindow.WindowClose'
+		# program: the address of the system's name server, or 0 if it doesn't know one (net.sockets' Dns asks it)
+		'OS.NetNameServer -> int host:HostNet.NameServer'
+		# program: this machine's address, or 0 if the kernel has no network (net.sockets does this)
+		'OS.NetAddress -> int host:HostNet.NetAddress'
+		# program: a UDP socket on port (0: any free one), keeping up to queue datagrams; -1 if it can't (net.sockets does this)
+		'OS.UdpOpen port queue -> int host:HostNet.UdpOpen'
+		# program: close a UDP socket; 1, or 0 if it isn't this program's (net.sockets does this)
+		'OS.UdpClose socket -> int host:HostNet.UdpClose'
+		# program: the oldest datagram for the socket, into a UdpDatagram; 1, or 0 if none is waiting (net.sockets does this)
+		'OS.UdpReceive socket buffer:datagram -> int host:HostNet.UdpReceive'
+		# program: send a datagram from a socket (its number, plus the port times 65536); 1 if it went (net.sockets does this)
+		'OS.UdpSend socketAndPort to buffer:data length -> int host:HostNet.UdpSend'
+		# program: start a TCP connection; its number (ask OS.TcpState), or -1 (net.sockets does this)
+		'OS.TcpBegin to port -> int host:HostNet.TcpBegin'
+		# program: 1 once a connection is open, 0 while it's connecting, -1 if it failed (net.sockets does this)
+		'OS.TcpState connection -> int host:HostNet.TcpState'
+		# program: put bytes in a connection's send buffer; how many it took, or -1 (net.sockets does this)
+		'OS.TcpSend connection buffer:data length -> int host:HostNet.TcpSend'
+		# program: what has arrived, up to max bytes: the bytes, 0 if none yet, -2 once closed and all read, -1 if broken (net.sockets does this)
+		'OS.TcpTake connection buffer:buffer max -> int host:HostNet.TcpTake'
+		# program: close a connection; 1 (net.sockets does this)
+		'OS.TcpClose connection -> int host:HostNet.TcpClose'
+		# program: take connections on a port; a listener, or -1 (net.sockets does this)
+		'OS.TcpListen port backlog -> int host:HostNet.TcpListen'
+		# program: a connection that has come in, or -1 if none is waiting (net.sockets does this)
+		'OS.TcpAccept listener -> int host:HostNet.TcpAccept'
+		# program: bytes to read; -1 once it's closed or reset (net.sockets does this)
+		'OS.TcpWaiting connection -> int host:HostNet.TcpWaiting'
+		# program: the address of the other end (net.sockets does this)
+		'OS.TcpAddress connection -> int host:HostNet.TcpAddress'
+		# program: stop taking connections; 1, or 0 if it isn't this program's (net.sockets does this)
+		'OS.TcpStopListening listener -> int host:HostNet.TcpStopListening'
+		# program: a mailbox of this program's for records of size bytes; its number, or -1 (user.mail does this)
+		'OS.MailOpen text:name size capacity -> int'
+		# program: the number of the mailbox with this name, or -1 (user.mail does this)
+		'OS.MailFind text:name -> int'
+		# program: a record to a mailbox; 1 if it went in (user.mail does this)
+		'OS.MailSend box buffer:record -> int'
+		# program: the oldest record in one of its mailboxes: who sent it plus one, or 0 if none is waiting (user.mail does this)
+		'OS.MailReceive box buffer:into -> int'
+		# program: how many records are waiting in a mailbox, or -1 (user.mail does this)
+		'OS.MailWaiting box -> int'
+		# program: close one of its mailboxes; 1, or 0 if it isn't its own (user.mail does this)
+		'OS.MailClose box -> int'
+		# program: more memory for its heap, right after what it has; where it starts, or 0 (memory.heap does this for new)
+		'OS.Grow bytes -> text'
+		# kernel: run a method for system calls numbered 16 and up
+		'OS.SetSyscallHandler handler'
+		# kernel: the saved registers of the system call being handled
+		'OS.SyscallFrame -> int'
+		# program: start a program; its process number, or -1
+		'OS.Spawn text:path -> int fails:below:0 host:HostRun.Spawn'
+		# program: wait for a child to finish; its exit code
+		'OS.Wait process -> int host:HostRun.Wait'
+		# program: start a program with a command line; its process number, or -1
+		'OS.Run text:path text:arguments -> int fails:below:0 host:HostRun.Run'
+		# program: its command line, as a ptr<u8>
+		'OS.Arguments -> text'
+		# program: read a file into buffer; bytes read, or -1
+		'OS.ReadFile text:path buffer:buffer max -> int fails:below:0 host:HostFiles.ReadFile kernel:Fat.ReadFile from:fs.fat16'
+		# program: create or replace a file; 1 if written
+		'OS.WriteFile text:path text:data length -> int fails:atmost:0 host:HostFiles.WriteFile kernel:Fat.WriteFile from:fs.fat16'
+		# program: add to the end of a file (creating it); 1 if written
+		'OS.AppendFile text:path buffer:data length -> int fails:atmost:0 host:HostFiles.AppendFile kernel:Fat.Append from:fs.fat16'
+		# program: delete a file; 1 if deleted
+		'OS.DeleteFile text:path -> int fails:atmost:0 host:HostFiles.DeleteFile kernel:Fat.Delete from:fs.fat16'
+		# program: print a folder; how many entries it has
+		'OS.ListFiles text:path -> int kernel:Fat.List from:fs.fat16'
+		# program: a file's size (an i64), or -1
+		'OS.FileSize text:path -> int fails:below:0 host:HostFiles.FileSize phios kernel:Fat.FileSize from:fs.fat16'
+		# program: a folder's entries, as FileInfo (use fs.fileinfo), into up to max of them; how many, or -1
+		'OS.ListFolder text:path buffer:into max -> int fails:below:0 host:HostFiles.ListFolder kernel:Fat.Entries from:fs.fat16'
+		# program: make a folder; 1 if made
+		'OS.MakeFolder text:path -> int fails:atmost:0 host:HostFiles.MakeFolder kernel:Fat.MakeFolder from:fs.fat16'
+		# program: rename a file or folder, or move it to another folder; 1 if done
+		'OS.Rename text:from text:to -> int fails:atmost:0 host:HostFiles.Rename kernel:Fat.Rename from:fs.fat16'
+		# program: delete an empty folder; 1 if deleted
+		'OS.DeleteFolder text:path -> int fails:atmost:0 host:HostFiles.DeleteFolder kernel:Fat.DeleteFolder from:fs.fat16'
+		# program: read part of a file, from offset (an i64) on, into buffer; bytes read, or -1
+		'OS.ReadFileAt text:path offset buffer:buffer max -> int fails:below:0 host:HostFiles.ReadFileAt phios kernel:Fat.ReadAt from:fs.fat16'
+		# program: give the sound card 16-bit stereo sound; the bytes it took (0 while it's full), or -1 if there's no card
+		'OS.SoundWrite buffer:data length -> int host:HostSound.Write kernel:Ac97.Write from:drivers.ac97'
+		# program: set the frames a second the sound card plays; the rate it got, or -1 if there's no card
+		'OS.SoundRate hz -> int host:HostSound.SetRate kernel:Ac97.StartAt from:drivers.ac97'
+		# program: bytes of sound still to play, or -1 if there's no card
+		'OS.SoundQueued -> int host:HostSound.Queued kernel:Ac97.Left from:drivers.ac97'
+		# program: stop the sound at once, dropping what hasn't played
+		'OS.SoundStop -> int host:HostSound.Stop kernel:Ac97.Stop from:drivers.ac97'
+		# program: set the sound card's volume, 0 to 100
+		'OS.SoundVolume percent -> int host:HostSound.SetVolume kernel:Ac97.SetVolume from:drivers.ac97'
+		# program: copy a process's name (up to 15 characters) into buffer
+		'OS.TaskName process buffer:buffer -> int kernel:Process.TaskName from:proc.process'
+		# program: stop another program; 1 if it was stopped
+		'OS.Kill process -> int host:HostRun.Kill kernel:OS.KillTask'
+		# kernel: stop a task with exit code -1
+		'OS.KillTask task -> int'
+		# program: free memory in KB
+		'OS.FreeMemory -> int'
+		# program: usable memory in KB
+		'OS.TotalMemory -> int'
+		# restart the machine
+		'OS.Reboot'
+		# clear the text screen
+		'OS.ClearScreen'
+		# put a character (low byte) and color (high byte) at a place on the text screen
+		'OS.PutCell column row cell'
+		# cli
+		'OS.DisableInterrupts'
+		# Let a hardware interrupt (IRQ 0-15) through the interrupt controller
+		'OS.UnmaskIrq irq'
+		# Block a hardware interrupt (IRQ 0-15) at the interrupt controller
+		'OS.MaskIrq irq';
+
+	new Builtin all[];
+	new ByWord places;            # a built-in's place in all, and 1, by its name
+	call Start;
+
+	[Start]
+		while each line in table
+			call Read: line;
+		;;
+	[end]
+
+	[Read: ptr<u8> line: 0;]
+		all++;
+		int at_: all.len - 1;
+		all:at_.part is -1;
+		all:at_.rounding is -1;
+		new Pieces words;
+		call words.Split: line ' ';
+		bln gives: false;
+		while int i: 0; i < words.parts.len; i++;
+			ptr<u8> word: (words.parts:i);
+			if i is 0
+				all:at_.name is (Words.Of: word);
+				str label: '';
+				while int c: 0; word:c is not 0; c++;
+					if word:c is '.'
+						label++ '_';
+					;;
+					else
+						label++ word:c as chr;
+					;;
+				;;
+				all:at_.label is (Words.Of: label);
+				call places.Set: all:at_.name at_ + 1;
+				continue;
+			;;
+			if gives
+				gives is false;
+				if (Strings.Same: word 'int')
+					all:at_.gives is BuiltinGives.INT;
+				;;
+				elif (Strings.Same: word 'u32')
+					all:at_.gives is BuiltinGives.U32;
+				;;
+				elif (Strings.Same: word 'f64')
+					all:at_.gives is BuiltinGives.F64;
+				;;
+				elif (Strings.Same: word 'text')
+					all:at_.gives is BuiltinGives.TEXT;
+				;;
+				else
+					all:at_.gives is BuiltinGives.ADDRESS;
+				;;
+				continue;
+			;;
+			if (Strings.Same: word '->')
+				gives is true;
+				continue;
+			;;
+			if (Strings.Same: word 'phios')
+				all:at_.on_phi_os is true;
+				continue;
+			;;
+			int colon: 0;
+			while word:colon is not 0 and word:colon is not ':'
+				colon++;
+			;;
+			BuiltinParameter one;
+			if word:colon is 0
+				one.name is (Words.Of: word);
+				all:at_.parameters++ one;
+				continue;
+			;;
+			ptr<u8> rest: word + colon + 1;
+			if (Strings.Starts: word 'text:')
+				one.name is (Words.Of: rest);
+				one.text is true;
+				all:at_.parameters++ one;
+			;;
+			elif (Strings.Starts: word 'buffer:')
+				one.name is (Words.Of: rest);
+				one.buffer is true;
+				all:at_.parameters++ one;
+			;;
+			elif (Strings.Starts: word 'also:')
+				all:at_.also is (Words.Of: rest);
+				call places.Set: all:at_.also at_ + 1;
+			;;
+			elif (Strings.Starts: word 'fails:')
+				str words_: '';
+				while int c: 0; rest:c is not 0; c++;
+					if rest:c is ':'
+						words_++ ' ';
+					;;
+					else
+						words_++ rest:c as chr;
+					;;
+				;;
+				all:at_.fails is (Words.Of: words_);
+			;;
+			elif (Strings.Starts: word 'host:')
+				all:at_.on_host is (Words.Of: rest);
+				all:at_.part is (HostParts.Of: rest);
+			;;
+			elif (Strings.Starts: word 'kernel:')
+				all:at_.in_kernel is (Words.Of: rest);
+			;;
+			elif (Strings.Starts: word 'from:')
+				all:at_.in_kernel_use is (Words.Of: rest);
+			;;
+			elif (Strings.Starts: word 'only:')
+				all:at_.only_boot is true;
+			;;
+			elif (Strings.Starts: word 'x87:')
+				all:at_.x87 is (Words.Of: rest);
+				all:at_.label is Word.NONE;
+			;;
+			else
+				all:at_.rounding is rest:0 - '0';
+			;;
+		;;
+	[end]
+
+	# a name's place in all, or -1
+	[Find: Word name: Word.NONE; : int]
+	[end: (places.Get: name) - 1]
+
+	[Has: Word name: Word.NONE; : bln]
+	[end: (places.Get: name) is not 0]
+
+	# which of the systems' modules answers it (a HostPart), or -1
+	[PartOf: Word name: Word.NONE; : int]
+		int at_: (Find: name);
+		if at_ < 0 return -1;
+	[end: all:at_.part]
+
+	# whether a PHI OS program's call goes to a module too
+	[OnPhiOs: Word name: Word.NONE; : bln]
+		int at_: (Find: name);
+		if at_ < 0 return false;
+	[end: all:at_.on_phi_os]
+}

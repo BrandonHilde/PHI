@@ -1,0 +1,62 @@
+# What a source file is made of, in the order it's written.
+use words;
+
+enum.TokenKind
+{
+	END                         # the end of the file
+	BAD
+
+	IDENTIFIER
+	NUMBER
+	DECIMAL
+	TEXT
+	RAW_BLOCK                   # the text between { } after asm.Name / arm.Name
+
+	OPEN_BRACE
+	CLOSE_BRACE
+	OPEN_BRACKET
+	CLOSE_BRACKET
+	OPEN_PAREN
+	CLOSE_PAREN
+	COLON
+	SEMICOLON
+	DOUBLE_SEMICOLON
+	DOT
+
+	PLUS
+	MINUS
+	STAR
+	SLASH
+	PERCENT
+	PLUS_PLUS
+	MINUS_MINUS
+	STAR_STAR
+	SLASH_SLASH
+	PERCENT_PERCENT
+	CARET_CARET
+	EQUALS
+	EQUALS_EQUALS
+	BANG_EQUALS
+	BANG
+	LESS
+	GREATER
+	LESS_EQUALS
+	GREATER_EQUALS
+	LESS_LESS                   # shifts
+	GREATER_GREATER
+	AMPERSAND
+	PIPE
+	CARET
+	TILDE
+}
+
+struct.Token
+{
+	TokenKind kind;
+	bln starts_line;            # a line break comes between it and the token before
+	int start;                  # its bytes in the file, from start up to stop
+	int stop;
+	Word word;                  # an IDENTIFIER's name; NONE for any other
+	Word text;                  # a TEXT's bytes: what's between the quotes, once read
+	u64 number;                 # a NUMBER, or a DECIMAL's bits
+}

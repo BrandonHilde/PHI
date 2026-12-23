@@ -1,0 +1,557 @@
+# A file's text as tokens (Compiler/Phi.Compiler/Syntax/Lexer.cs).
+use source;
+use syntax.token;
+use data.buffer;
+use data.numbers;
+use user.letters;
+use user.utf8;
+
+struct.Lexer
+{
+	ref SourceFile file;
+	ref DiagnosticBag bag;
+	ptr<u8> source;             # the file's text, which ends in a zero
+	int size;
+	int pos;
+	bln saw_newline;
+	Token found[];              # its tokens so far (kept from file to file, so it seldom has to grow)
+	Buffer text;                # the string being read
+
+	# the file's tokens, into the file
+	[Lex: ref SourceFile whole; ref DiagnosticBag said;]
+		file is whole;
+		bag is said;
+		source is file.text;
+		size is file.size;
+		pos is 0;
+		found.len is 0;
+		saw_newline is true;
+		bln more: true;
+		while more
+			call SkipTrivia;
+			more is (Next);
+		;;
+		file.tokens is found;
+		file.lexed is true;
+	[end]
+
+	[Error: int start: 0; int stop: 0; ptr<u8> words: 0;]
+		call bag.Error: file start stop words;
+	[end]
+
+	# after a '{': is it an assembly block's (asm.Name {)?
+	[AtRawBlock: : bln]
+		int n: found.len;
+		if n < 4 return false;
+		if found:(n - 2).kind is not TokenKind.IDENTIFIER or found:(n - 3).kind is not TokenKind.DOT return false;
+		Word language: found:(n - 4).word;
+	[end: language is Word.ASM or language is Word.X64 or language is Word.ARM]
+
+	[ReadRawBlock]
+		int start: pos;
+		int depth: 1;
+		while pos < size
+			if source:pos is '{'
+				depth++;
+			;;
+			elif source:pos is '}'
+				depth--;
+				if depth is 0 break;
+			;;
+			pos++;
+		;;
+		if pos >= size
+			call Error: start - 1 start 'assembly block is missing its closing \'}\'';
+		;;
+		saw_newline is false;
+		call Make: TokenKind.RAW_BLOCK start;
+	[end]
+
+	# the character that starts at a place (0 past the end), and how many bytes it is
+	[CharAt: int place: 0; : int]
+		if source:place < 0x80 return source:place;
+	[end: (Utf8.At: source place)]
+
+	[SizeAt: int place: 0; : int]
+		if source:place < 0x80 return 1;
+	[end: (Utf8.Size: source place)]
+
+	[IsNamePart: int code: 0; : bln]
+		if code < 0x80
+			int small: code | 0x20;
+			return (small >= 'a' and small <= 'z') or (code >= '0' and code <= '9');
+		;;
+		if code > 0xFFFF return false;
+	[end: (Letters.IsLetterOrDigit: code)]
+
+	[IsLetter: int code: 0; : bln]
+		if code > 0xFFFF return false;
+	[end: (Letters.IsLetter: code)]
+
+	[IsDigit: int code: 0; : bln]
+	[end: code >= '0' and code <= '9']
+
+	[IsHex: int code: 0; : bln]
+	[end: (IsDigit: code) or (code >= 'a' and code <= 'f') or (code >= 'A' and code <= 'F')]
+
+	[SkipTrivia]
+		while true
+			u8 c: source:pos;
+			if c is ' ' or c is '\t'
+				pos++;
+			;;
+			elif c is '\n'
+				saw_newline is true;
+				pos++;
+			;;
+			elif c is '#'
+				call SkipComment;
+			;;
+			elif c is not 0 and (Letters.IsSpace: (CharAt: pos))
+				pos is pos + (SizeAt: pos);
+			;;
+			else
+				return;
+			;;
+		;;
+	[end]
+
+	[SkipComment]
+		int start: pos;
+		pos++;
+		# a '#' alone on its line starts a block comment
+		int scan: pos;
+		while source:scan is not 0 and source:scan is not '\n' and (Letters.IsSpace: (CharAt: scan))
+			scan is scan + (SizeAt: scan);
+		;;
+		if scan >= size or source:scan is '\n'
+			while scan < size and source:scan is not '#'
+				scan++;
+			;;
+			if scan >= size
+				call Error: start start + 1 'block comment is never closed (expected a closing \'#\')';
+				pos is size;
+				return;
+			;;
+			while int i: start; i < scan; i++;
+				if source:i is '\n'
+					saw_newline is true;
+				;;
+			;;
+			pos is scan + 1;
+			# (the closing '#' line may carry a trailing remark)
+		;;
+		while pos < size and source:pos is not '\n'
+			pos++;
+		;;
+	[end]
+
+	[Make: TokenKind kind: TokenKind.END; int start: 0; u64 number: 0; Word word: Word.NONE; Word text: Word.NONE;]
+		Token one;
+		one.kind is kind;
+		one.start is start;
+		one.stop is pos;
+		one.number is number;
+		one.word is word;
+		one.text is text;
+		one.starts_line is saw_newline;
+		saw_newline is false;
+		found++ one;
+	[end]
+
+	[Match: u8 expected: 0; : bln]
+		if source:pos is not expected return false;
+		pos++;
+	[end: true]
+
+	[Pair: u8 second: 0; TokenKind both: TokenKind.END; TokenKind one: TokenKind.END; : TokenKind]
+		if (Match: second) return both;
+	[end: one]
+
+	# the next token; false when it's the end
+	[Next: : bln]
+		int start: pos;
+		int c: source:pos;
+		int small: c | 0x20;
+		if (small >= 'a' and small <= 'z') or c is '_' or (c >= 0x80 and (IsLetter: (CharAt: pos)))
+			# (its hash is worked out on the way: Words.OfBytes)
+			u32 hash: 2166136261;
+			while true
+				c is source:pos;
+				small is c | 0x20;
+				if (small >= 'a' and small <= 'z') or (c >= '0' and c <= '9') or c is '_'
+					hash is (hash ^ c as u32) * 16777619;
+					pos++;
+					continue;
+				;;
+				if c < 0x80 break;
+				if not (IsNamePart: (CharAt: pos)) break;
+				int past: pos + (SizeAt: pos);
+				while pos < past
+					hash is (hash ^ source:pos) * 16777619;
+					pos++;
+				;;
+			;;
+			call Make: TokenKind.IDENTIFIER start 0 (Words.OfHashed: source + start pos - start hash);
+			return true;
+		;;
+		if c is 0 and pos >= size
+			call Make: TokenKind.END start;
+			return false;
+		;;
+		# (a number's digits are 0 to 9; those of other scripts can only be in a name, after its first letter)
+		if c >= '0' and c <= '9'
+			call ReadNumber;
+			return true;
+		;;
+		if c is '\''
+			call ReadString;
+			if source:pos is '\''
+				call Error: pos pos + 1 'a string has just ended here, so this quote starts a second one; for a quote inside a string, write it once (\'can\'t\') or as \\\' (put a space between them for two strings)';
+			;;
+			return true;
+		;;
+		pos is pos + (SizeAt: pos);
+		TokenKind kind: TokenKind.BAD;
+		when c
+			is ';'
+				kind is (Pair: ';' TokenKind.DOUBLE_SEMICOLON TokenKind.SEMICOLON);
+			;;
+			is ':'
+				kind is TokenKind.COLON;
+			;;
+			is '('
+				kind is TokenKind.OPEN_PAREN;
+			;;
+			is ')'
+				kind is TokenKind.CLOSE_PAREN;
+			;;
+			is '.'
+				kind is TokenKind.DOT;
+			;;
+			is '{'
+				call Make: TokenKind.OPEN_BRACE start;
+				if (AtRawBlock)
+					call ReadRawBlock;
+				;;
+				return true;
+			;;
+			is '}'
+				kind is TokenKind.CLOSE_BRACE;
+			;;
+			is '['
+				kind is TokenKind.OPEN_BRACKET;
+			;;
+			is ']'
+				kind is TokenKind.CLOSE_BRACKET;
+			;;
+			is '+'
+				kind is (Pair: '+' TokenKind.PLUS_PLUS TokenKind.PLUS);
+			;;
+			is '-'
+				kind is (Pair: '-' TokenKind.MINUS_MINUS TokenKind.MINUS);
+			;;
+			is '*'
+				kind is (Pair: '*' TokenKind.STAR_STAR TokenKind.STAR);
+			;;
+			is '/'
+				kind is (Pair: '/' TokenKind.SLASH_SLASH TokenKind.SLASH);
+			;;
+			is '%'
+				kind is (Pair: '%' TokenKind.PERCENT_PERCENT TokenKind.PERCENT);
+			;;
+			is '^'
+				kind is (Pair: '^' TokenKind.CARET_CARET TokenKind.CARET);
+			;;
+			is '&'
+				kind is TokenKind.AMPERSAND;
+			;;
+			is '|'
+				kind is TokenKind.PIPE;
+			;;
+			is '~'
+				kind is TokenKind.TILDE;
+			;;
+			is '='
+				kind is (Pair: '=' TokenKind.EQUALS_EQUALS TokenKind.EQUALS);
+			;;
+			is '!'
+				kind is (Pair: '=' TokenKind.BANG_EQUALS TokenKind.BANG);
+			;;
+			is '<'
+				kind is (Pair: '=' TokenKind.LESS_EQUALS TokenKind.LESS);
+				if kind is TokenKind.LESS
+					kind is (Pair: '<' TokenKind.LESS_LESS TokenKind.LESS);
+				;;
+			;;
+			is '>'
+				kind is (Pair: '=' TokenKind.GREATER_EQUALS TokenKind.GREATER);
+				if kind is TokenKind.GREATER
+					kind is (Pair: '>' TokenKind.GREATER_GREATER TokenKind.GREATER);
+				;;
+			;;
+			else
+				new Buffer words;
+				call words.Add: 'unexpected character \'';
+				# (a zero would end the message there)
+				if source:start is not 0
+					call words.AddBytes: source + start pos - start;
+				;;
+				call words.Add: '\'';
+				call Error: start pos (words.Text);
+			;;
+		;;
+		call Make: kind start;
+	[end: true]
+
+	[SkipDigits]
+		while (IsDigit: source:pos) or source:pos is '_'
+			pos++;
+		;;
+	[end]
+
+	[ReadNumber]
+		int start: pos;
+		if source:pos is '0' and (source:(pos + 1) | 0x20) is 'x'
+			pos is pos + 2;
+			while (IsHex: source:pos) or source:pos is '_'
+				pos++;
+			;;
+			call MakeInteger: start start + 2 pos 16;
+			return;
+		;;
+		call SkipDigits;
+		# 0101b is binary, as long as the 'b' isn't the start of a longer word
+		if source:pos is 'b' and source:(pos + 1) is not '_' and not (IsNamePart: (CharAt: pos + 1))
+			int stop: pos;
+			pos++;
+			while int i: start; i < stop; i++;
+				if source:i is not '0' and source:i is not '1' and source:i is not '_'
+					call Error: start pos 'binary numbers may only contain 0 and 1';
+					call Make: TokenKind.NUMBER start;
+					return;
+				;;
+			;;
+			call MakeInteger: start start stop 2;
+			return;
+		;;
+		# 3.14, 6.02e23, 1e-5: a number with a point or an exponent is floating point
+		int digits: pos;
+		bln point: source:pos is '.' and (IsDigit: source:(pos + 1));
+		if point
+			pos++;
+			call SkipDigits;
+		;;
+		bln exponent: false;
+		if (source:pos | 0x20) is 'e'
+			int past: pos + 1;
+			if source:past is '+' or source:past is '-'
+				past++;
+			;;
+			if (IsDigit: source:past)
+				while (IsDigit: source:past)
+					past++;
+				;;
+				exponent is not (IsLetter: (CharAt: past));
+			;;
+			if exponent
+				pos is past;
+			;;
+		;;
+		if point or exponent
+			new Buffer written;
+			while int k: start; k < pos; k++;
+				if source:k is not '_'
+					call written.AddByte: source:k;
+				;;
+			;;
+			f64 value: 0.0;
+			call Numbers.F64: (written.Text) addr value;
+			ptr<u64> bits: addr value as ptr<u64>;
+			call Make: TokenKind.DECIMAL start bits:0;
+			return;
+		;;
+		call MakeInteger: start start digits 10;
+	[end]
+
+	# a whole number of up to 64 bits
+	[MakeInteger: int start: 0; int from: 0; int to: 0; int base: 10;]
+		u64 value: 0;
+		int digits: 0;
+		bln overflow: false;
+		u64 most: 0xFFFFFFFFFFFFFFFF;
+		while int i: from; i < to; i++;
+			int c: source:i;
+			if c is '_' continue;
+			digits++;
+			int digit: c - '0';
+			if c > '9'
+				digit is (c | 0x20) - 'a' + 10;
+			;;
+			if digits > 15 and value > (most - digit as u64) / base as u64
+				overflow is true;
+			;;
+			else
+				value is value * base as u64 + digit as u64;
+			;;
+		;;
+		if overflow or digits is 0
+			call Error: start pos 'number is not a valid 64-bit value';
+		;;
+		call Make: TokenKind.NUMBER start value;
+	[end]
+
+	# digits hexadecimal ones at pos as a number, or -1 if they aren't all there
+	[HexAt: int digits: 0; : i64]
+		i64 value: 0;
+		while int i: 0; i < digits; i++;
+			int c: source:(pos + i);
+			if not (IsHex: c) return -1;
+			int digit: c - '0';
+			if c > '9'
+				digit is (c | 0x20) - 'a' + 10;
+			;;
+			value is value * 16 + digit;
+		;;
+	[end: value]
+
+	[ReadString]
+		int start: pos;
+		bln not_text: false;
+		call text.Clear;
+		pos++;
+		while true
+			int c: source:pos;
+			int place: pos;
+			if c >= ' ' and c < 0x80 and c is not '\\' and c is not '\''
+				# (as much as is plain)
+				while c >= ' ' and c < 0x80 and c is not '\\' and c is not '\''
+					pos++;
+					c is source:pos;
+				;;
+				call text.AddBytes: source + place pos - place;
+				continue;
+			;;
+			if pos >= size
+				call Error: start start + 1 'string is never closed (expected \')';
+				break;
+			;;
+			c is (CharAt: pos);
+			pos is pos + (SizeAt: pos);
+			if c is '\\' and pos < size
+				call Escape;
+				continue;
+			;;
+			# a quote directly followed by a letter or digit is an apostrophe (hasn't)
+			if c is '\'' and not (IsNamePart: (CharAt: pos)) break;
+			if c is '\r' and source:pos is '\n' continue;       # (a string of many lines has \n only)
+			if c is Utf8.MISSING
+				# (what a file's bytes that aren't UTF-8 are read as)
+				if not not_text
+					call Error: place pos 'this isn\'t a character: the file has to be saved as UTF-8 for text past ASCII (for the character that stands for one that\'s missing, write \\uFFFD)';
+				;;
+				not_text is true;
+				continue;
+			;;
+			call text.AddBytes: source + place pos - place;
+		;;
+		# a line break written into the string just before its end is more often a '\n' that an edit
+		# split across two lines than a string of many lines
+		if pos >= 2 and source:(pos - 1) is '\'' and source:(pos - 2) is '\n'
+			call bag.Warning: file start start + 1 'this string ends with a line break written into it; for a new line write \'\\n\' (if the break is meant, end the string on the same line as its text)';
+		;;
+		Word read: Word.NONE;
+		if text.bytes.len > 0
+			read is (Words.OfBytes: addr text.bytes:0 text.bytes.len);
+		;;
+		call Make: TokenKind.TEXT start 0 Word.NONE read;
+	[end]
+
+	[Escape]
+		int e: (CharAt: pos);
+		int place: pos;
+		pos is pos + (SizeAt: pos);
+		when e
+			is 'n'
+				call text.AddByte: '\n';
+			;;
+			is 'r'
+				call text.AddByte: '\r';
+			;;
+			is 't'
+				call text.AddByte: '\t';
+			;;
+			is '0'
+				call text.AddByte: 0;
+			;;
+			is '\\'
+				call text.AddByte: '\\';
+			;;
+			is '\''
+				call text.AddByte: '\'';
+			;;
+			is 'x'
+				# any byte by its two hex digits: '\xED' (φ in code page 437)
+				i64 byte: (HexAt: 2);
+				if byte < 0
+					call Error: pos - 2 pos '\\x needs two hex digits after it, like \'\\x41\'';
+					return;
+				;;
+				call text.AddByte: byte as u8;
+				pos is pos + 2;
+			;;
+			is 'u'
+				call Character: 4;
+			;;
+			is 'U'
+				call Character: 8;
+			;;
+			else
+				new Buffer words;
+				call words.Add: 'unknown escape \'\\';
+				call words.AddBytes: source + place pos - place;
+				call words.Add: '\'';
+				call Error: place - 1 pos (words.Text);
+			;;
+		;;
+	[end]
+
+	# any character by its number, as C writes it: '\u00E9' (é), '\U0001F600'
+	[Character: int digits: 4;]
+		i64 code: (HexAt: digits);
+		if code < 0
+			if digits is 4
+				call Error: pos - 2 pos '\\u needs four hex digits after it, like \'\\u00E9\'; a character past FFFF is \\U and eight, like \'\\U0001F600\'';
+			;;
+			else
+				call Error: pos - 2 pos '\\U needs eight hex digits after it, like \'\\U0001F600\'; \\u takes four, like \'\\u00E9\'';
+			;;
+			return;
+		;;
+		if code > 0x10FFFF or (code >= 0xD800 and code <= 0xDFFF)
+			new Buffer number;
+			call number.AddHex: code as u64 1;
+			new Buffer words;
+			call words.Add: 'there\'s no character ';
+			while each c in number.bytes
+				if c >= 'a'
+					call words.AddByte: (c - 32) as u8;
+				;;
+				else
+					call words.AddByte: c;
+				;;
+			;;
+			call words.Add: ': they run from 0 to 10FFFF, without D800 to DFFF';
+			call Error: pos - 2 pos + digits (words.Text);
+		;;
+		else
+			if code is 0
+				call text.AddByte: 0;
+			;;
+			else
+				call text.Add: (Utf8.Of: code as int);
+			;;
+		;;
+		pos is pos + digits;
+	[end]
+}

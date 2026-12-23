@@ -1,0 +1,3566 @@
+# PHI's parser: a file's tokens as a tree, by recursive descent (Compiler/Phi.Compiler/Syntax/Parser.cs).
+# docs/language.md has the grammar.
+#
+# What's wrong is said where it's found. When what's being read can't go on, Fail throws, and it's
+# caught where the next thing of its kind starts (a statement, a method, a class), so one mistake
+# doesn't hide the rest.
+use words;
+use source;
+use casing;
+use data.buffer;
+use user.letters;
+use user.utf8;
+use syntax.token;
+use syntax.lexer;
+use syntax.tree;
+
+# A token changed as it was read: the first half of a '>>' taken (ptr<ptr<u8>>).
+struct.SplitToken
+{
+	int place;
+	Token was;
+}
+
+# An argument of a call that has several, by its first and last token, for phi fmt.
+struct.ListedArgument
+{
+	int first;
+	int last;
+	ref Expr argument;
+}
+
+struct.Parser
+{
+	ref SourceFile file;
+	ref DiagnosticBag bag;
+	ref ProgramNode reading;    # the program being read, which the uses of structs that take types are noted in
+	ptr<Token> tokens;          # the file's
+	int count;
+	int pos;
+	Lexer lexer;
+	SplitToken splits[];
+
+	bln failing;                # Fail has thrown, and nothing has caught it yet
+	bln in_list;                # one value of a list with spaces between is being read, where a spaced '-1' starts the next
+	int paren_depth;
+	bln in_condition;           # an if's condition is being read: where `has ... when` can be
+	ref HasWhenExpr last_has_when;   # the one just read, which only an if's whole condition can be
+	int has_when_count;         # each has a variable of its own for whether one was found
+	int answer_count;           # and each if call ... throws one for the call's answer
+
+	Word keyword_names[];       # keywords this file declared as names, each said where it was: later uses read as names
+	Word library_names[];       # the names this file gives outside libraries (use 'kernel32.dll' as Kernel32;)
+
+	bln in_template;            # a struct or a method that takes types is being read as itself: its types' names stand for none yet
+	bln has_given;              # one is being read for one use: the type each of its names stands for
+	TypeGiven given[];
+	Word current_class;         # the class or struct being read, whose own methods a call with no class before it means
+	Word made_method;           # a method that takes types, being read for one call: the name it's made under (Largest<int>)
+	bln read_parameters;        # the types it takes have been read from its header, into parameters
+	ref TemplateParameter parameters[];
+
+	ref MethodTemplateUse last_use;  # the call of one that WithTypes noted last
+	Buffer qualified;           # a name with dots in it, as it's put together
+
+	bln noting;                 # for phi fmt: note each argument of a call that has several
+	ListedArgument listed[];
+
+	# ------------------------------------------------------------ whole files
+
+	[Open: ref SourceFile whole; ref DiagnosticBag said;]
+		file is whole;
+		bag is said;
+		if not file.lexed
+			call lexer.Lex: file bag;
+		;;
+		# (a copy's are the real file's: only one parser reads at a time, and Close puts back what it splits)
+		ref SourceFile of: file;
+		if file.real exists
+			of is file.real;
+		;;
+		tokens is addr of.tokens:0;
+		count is of.tokens.len;
+		pos is 0;
+		splits.len is 0;
+		failing is false;
+		in_list is false;
+		paren_depth is 0;
+		in_condition is false;
+		last_has_when is empty;
+		has_when_count is 0;
+		answer_count is 0;
+		keyword_names.len is 0;
+		library_names.len is 0;
+		in_template is false;
+		has_given is false;
+		given.len is 0;
+		current_class is Word.NONE;
+		made_method is Word.NONE;
+		read_parameters is false;
+		parameters.len is 0;
+		listed.len is 0;
+	[end]
+
+	# done with the file: its tokens as they were, for whoever reads it again
+	[Close]
+		while splits.len > 0
+			int last: splits.len - 1;
+			tokens:(splits:last.place) is splits:last.was;
+			splits.len is last;
+		;;
+	[end]
+
+	# a file's classes and all, added to program
+	[Read: ref SourceFile whole; ref DiagnosticBag said; ref ProgramNode program;]
+		call Open: whole said;
+		reading is program;
+		while not (At: TokenKind.END)
+			int before: pos;
+			if call ParseTopLevel: program throws err
+				call Caught: err;
+				# on to the next thing at the top of the file
+				call Advance;
+				while not (At: TokenKind.END) and not (AtTopLevelHeader)
+					call Advance;
+				;;
+			;;
+			if pos is before
+				call Advance;
+			;;
+		;;
+		call Close;
+	[end]
+
+	# ------------------------------------------------------------ what's wrong
+
+	# say what's wrong, and stop reading what's being read
+	[Fail: int start: 0; int stop: 0; ptr<u8> words: 0;]
+		call bag.Error: file start stop words;
+		failing is true;
+		throw 'syntax';
+	[end]
+
+	# the same, at the token being read
+	[FailHere: ptr<u8> words: 0;]
+		call Fail: tokens:pos.start tokens:pos.stop words;
+	[end]
+
+	# and where the last one ended
+	[FailAfter: ptr<u8> words: 0;]
+		call Fail: (PreviousStop) (PreviousStop) words;
+	[end]
+
+	[Say: int start: 0; int stop: 0; ptr<u8> words: 0;]
+		call bag.Error: file start stop words;
+	[end]
+
+	[Expected: ptr<u8> what: 0;]
+		call FailHere: ('expected ' what ' but found ' (Shown: pos));
+	[end]
+
+	# what a guard caught is what Fail threw, or a mistake of the compiler's own, which goes on
+	[Caught: Error err;]
+		if not failing
+			throw err.message;
+		;;
+		failing is false;
+		in_list is false;
+		paren_depth is 0;
+		in_condition is false;
+	[end]
+
+	# a token, as a message says it
+	[Shown: int token: 0; : str]
+		str shown: '';
+		if tokens:token.kind is TokenKind.END
+			shown is 'end of file';
+		;;
+		elif tokens:token.kind is TokenKind.TEXT
+			shown is (Slice: tokens:token.start tokens:token.stop);
+		;;
+		else
+			shown is '\'' (Slice: tokens:token.start tokens:token.stop) '\'';
+		;;
+	[end: shown]
+
+	# the file's text from start up to stop
+	[Slice: int start: 0; int stop: 0; : str]
+		new Buffer part;
+		while int i: start; i < stop; i++;
+			if file.text:i is not 0
+				call part.AddByte: file.text:i;
+			;;
+		;;
+		str whole: (part.Text);
+	[end: whole]
+
+	# ------------------------------------------------------------ tokens
+
+	[At: TokenKind kind: TokenKind.END; : bln]
+	[end: tokens:pos.kind is kind]
+
+	[AtWord: Word word: Word.NONE; : bln]
+	[end: tokens:pos.word is word]
+
+	# the number of the token some way on, or of the last
+	[Ahead: int on: 0; : int]
+		int i: pos + on;
+		if i >= count return count - 1;
+	[end: i]
+
+	[KindAhead: int on: 0; : TokenKind]
+	[end: tokens:(Ahead: on).kind]
+
+	[PreviousStop: : int]
+		if pos is 0 return tokens:0.stop;
+	[end: tokens:(pos - 1).stop]
+
+	[StartsLine: : bln]
+	[end: tokens:pos.starts_line]
+
+	# past this token; its number
+	[Advance: : int]
+		int here: pos;
+		if tokens:pos.kind is not TokenKind.END
+			pos++;
+		;;
+	[end: here]
+
+	[Accept: TokenKind kind: TokenKind.END; : bln]
+		if tokens:pos.kind is not kind return false;
+		call Advance;
+	[end: true]
+
+	[AcceptWord: Word word: Word.NONE; : bln]
+		if tokens:pos.word is not word return false;
+		pos++;
+	[end: true]
+
+	[Expect: TokenKind kind: TokenKind.END; ptr<u8> what: 0; : int]
+		if tokens:pos.kind is not kind call Expected: what;
+	[end: (Advance)]
+
+	[ExpectIdentifier: ptr<u8> what: 0; : int]
+		if tokens:pos.kind is not TokenKind.IDENTIFIER call Expected: what;
+	[end: (Advance)]
+
+	# Statements end with ';'. If it's missing, that's said where the line ended.
+	[ExpectSemicolon]
+		if (Accept: TokenKind.SEMICOLON) return;
+		call Say: (PreviousStop) (PreviousStop) ('expected \';\' but found ' (Shown: pos));
+		if not tokens:pos.starts_line
+			failing is true;
+			throw 'syntax';
+		;;
+	[end]
+
+	[IsName: int token: 0; : bln]
+	[end: tokens:token.word > Word.FOREIGN]
+
+	# a declared name that is a keyword: said here, so the binder never sees it
+	[CheckNotKeyword: int name: 0; ptr<u8> what: 0;]
+		Word word: tokens:name.word;
+		if not (Words.IsReserved: word) return;
+		str words: (KeywordNameMessage: word what);
+		call Say: tokens:name.start tokens:name.stop words;
+		if not (HasWord: keyword_names word)
+			keyword_names++ word;
+		;;
+	[end]
+
+	[HasWord: Word words[]; Word word: Word.NONE; : bln]
+		while int i: 0; i < words.len; i++;
+			if words:i is word return true;
+		;;
+	[end: false]
+
+	# the error for a keyword used as a name, with other names to try when there are common ones
+	[KeywordNameMessage: Word word: Word.NONE; ptr<u8> what: 0; : str]
+		str message: ('\'' (Words.Text: word) '\' is a keyword and can\'t be a ' what ' name');
+		ptr<u8> others: (Alternatives: word);
+		if others is not 0
+			message++ '; try ' others;
+		;;
+	[end: message]
+
+	[Alternatives: Word word: Word.NONE; : ptr<u8>]
+		when word
+			is Word.AT
+				return '\'pos\' or \'offset\'';
+			;;
+			is Word.REF
+				return '\'link\', \'from\' or \'href\'';
+			;;
+			is Word.END
+				return '\'stop\' or \'last\'';
+			;;
+			is Word.ABOVE
+				return '\'upper\' or \'over\'';
+			;;
+			is Word.BELOW
+				return '\'lower\' or \'under\'';
+			;;
+			is Word.ATMOST
+				return '\'most\' or \'max\'';
+			;;
+			is Word.ATLEAST
+				return '\'least\' or \'min\'';
+			;;
+			is Word.IN
+				return '\'input\'';
+			;;
+			is Word.OUT
+				return '\'output\'';
+			;;
+			is Word.FREE
+				return '\'spare\' or \'unused\'';
+			;;
+			is Word.EMPTY
+				return '\'blank\' or \'none\'';
+			;;
+			is Word.LOG
+				return '\'entry\' or \'history\'';
+			;;
+			is Word.SIZEOF
+				return '\'size\'';
+			;;
+			is Word.LOCK
+				return '\'guard\' or \'mutex\'';
+			;;
+			is Word.LOCKED
+				return '\'held\' or \'taken\'';
+			;;
+			is Word.ATOMIC
+				return '\'shared\' or \'whole\'';
+			;;
+			is Word.INTO
+				return '\'target\'';
+			;;
+			is Word.RETURN
+				return '\'result\'';
+			;;
+			is Word.ASK
+				return '\'question\' or \'prompt\'';
+			;;
+			is Word.HAS
+				return '\'holds\' or \'found\'';
+			;;
+			is Word.EXISTS
+				return '\'present\' or \'found\'';
+			;;
+			is Word.WHEN
+				return '\'time\' or \'moment\'';
+			;;
+			is Word.EACH
+				return '\'item\' or \'every\'';
+			;;
+		;;
+	[end: 0]
+
+	# A declaration starts with a type keyword, or with a struct name followed by a name.
+	[AtDeclaration: : bln]
+		Word word: tokens:pos.word;
+		if word is Word.NONE return false;
+		if (Words.IsType: word) return true;
+		if word <= Word.FOREIGN return false;
+		int next: (Ahead: 1);
+		if tokens:next.word > Word.FOREIGN and not tokens:next.starts_line return true;
+		if (AtKeywordAsDeclaredName) return true;
+	[end: (AtTemplateDeclaration: 0)]
+
+	# Button free; or Prompt ask: ...: a struct name and a keyword where the variable name goes,
+	# read as a declaration so the keyword is said to be one
+	[AtKeywordAsDeclaredName: : bln]
+		int name: (Ahead: 1);
+		if tokens:name.starts_line or not (Words.IsReserved: tokens:name.word) return false;
+		if tokens:name.word is Word.IS or tokens:name.word is Word.TAKES return false;
+		TokenKind after: (KindAhead: 2);
+	[end: after is TokenKind.COLON or after is TokenKind.SEMICOLON or after is TokenKind.OPEN_BRACKET or after is TokenKind.EQUALS]
+
+	# A keyword this file declared as a name, used as one (out++ 4;, free:0 is 1;): read as an
+	# assignment, since the declaration was already said to be wrong.
+	[AtKeywordNameAssignment: : bln]
+		if keyword_names.len is 0 or tokens:pos.word is Word.NONE return false;
+		if not (HasWord: keyword_names tokens:pos.word) return false;
+		int next: (Ahead: 1);
+		if tokens:next.starts_line return false;
+		if tokens:next.word is Word.IS or tokens:next.word is Word.TAKES return true;
+		when tokens:next.kind
+			is TokenKind.EQUALS TokenKind.PLUS_PLUS TokenKind.MINUS_MINUS TokenKind.STAR_STAR TokenKind.SLASH_SLASH TokenKind.PERCENT_PERCENT TokenKind.CARET_CARET TokenKind.COLON TokenKind.DOT
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# new T name ... as a statement declares an object (a new expression is never a statement)
+	[AtNewDeclaration: : bln]
+		if tokens:pos.word is not Word.NEW return false;
+		if (KindAhead: 1) is TokenKind.IDENTIFIER and (KindAhead: 2) is TokenKind.IDENTIFIER return true;
+	[end: (AtTemplateDeclaration: 1)]
+
+	[IsBlockWord: Word word: Word.NONE; : bln]
+	[end: word is Word.PHI or word is Word.STRUCT or word is Word.ENUM or word is Word.INTERFACE or word is Word.ASM or word is Word.X64 or word is Word.ARM or word is Word.SYS]
+
+	[AtTopLevelHeader: : bln]
+		if not tokens:pos.starts_line return false;
+		Word word: tokens:pos.word;
+		if word is Word.NONE return false;
+		if word is Word.USE return true;
+		if (KindAhead: 1) is not TokenKind.DOT return false;
+	[end: (IsBlockWord: word) or (HasWord: library_names word)]
+
+	# on to where a statement likely starts or ends, after an error
+	[Synchronize]
+		int start: pos;
+		while not (At: TokenKind.END)
+			if pos > start and tokens:pos.starts_line return;
+			if (Accept: TokenKind.SEMICOLON) return;
+			if (At: TokenKind.DOUBLE_SEMICOLON) or (At: TokenKind.CLOSE_BRACE) or (At: TokenKind.OPEN_BRACKET) return;
+			call Advance;
+		;;
+	[end]
+
+	[Later: int a: 0; int b: 0; : int]
+		if a > b return a;
+	[end: b]
+
+	# ------------------------------------------------------------ the top of a file
+
+	[ParseTopLevel: ref ProgramNode program;]
+		int start: pos;
+		Word word: tokens:pos.word;
+		TokenKind next: (KindAhead: 1);
+
+		if word is Word.USE and next is TokenKind.TEXT
+			call Advance;
+			call ParseLibraryFiles: program start Word.NONE 0 0;
+			return;
+		;;
+
+		# Kernel32.Sleep: u32 ms;  a function of an outside library: one this file names, or
+		# (Ray.TraceInt = 'TraceLog': ...;) one a file it uses does, a vendor library's say
+		if word is not Word.NONE and next is TokenKind.DOT
+			bln outside: (HasWord: library_names word);
+			if not outside and not (IsBlockWord: word) and (KindAhead: 2) is TokenKind.IDENTIFIER
+				TokenKind after: (KindAhead: 3);
+				outside is (after is TokenKind.COLON or after is TokenKind.SEMICOLON or after is TokenKind.EQUALS);
+			;;
+			if outside
+				call ParseOutsideFunction: program start;
+				return;
+			;;
+		;;
+
+		if word is Word.USE
+			call Advance;
+			int name_start: tokens:pos.start;
+			int name_stop: 0;
+			Word path: (ParseQualifiedName: addr name_stop);
+			if (At: TokenKind.TEXT)
+				# use x_phi 'x.dll' ... as X;  the PHI library first, then the C library's files
+				call ParseLibraryFiles: program start path name_start name_stop;
+				return;
+			;;
+			call ExpectSemicolon;
+			ref UseDecl used: new UseDecl;
+			used.path is path;
+			used.start is tokens:start.start;
+			used.stop is (Later: tokens:start.stop name_stop);
+			program.uses++ used;
+			return;
+		;;
+
+		if (IsBlockWord: word) and next is TokenKind.DOT
+			call Advance;
+			call Advance;
+			int name: (ExpectIdentifier: 'a name');
+			when word
+				is Word.PHI
+					call ParseClass: program start name;
+				;;
+				is Word.STRUCT
+					if (At: TokenKind.LESS)
+						call ParseStructTemplate: program start name;
+					;;
+					elif (AcceptWord: Word.IS)
+						# struct.Texture2D is Texture;  another name for the same struct
+						int other: (ExpectIdentifier: 'the struct this is another name for');
+						call Expect: TokenKind.SEMICOLON '\';\'';
+						ref StructAlias alias: new StructAlias;
+						alias.file is file;
+						alias.name is tokens:name.word;
+						alias.target is tokens:other.word;
+						alias.start is tokens:start.start;
+						alias.stop is (Later: tokens:start.stop tokens:other.stop);
+						program.struct_aliases++ alias;
+					;;
+					else
+						ref StructDecl made: (ParseStruct: tokens:start.start tokens:start.stop tokens:name.word tokens:name.start tokens:name.stop program);
+						program.structs++ made;
+					;;
+				;;
+				is Word.ENUM
+					call ParseEnum: program start name;
+				;;
+				is Word.INTERFACE
+					call ParseInterface: program start name;
+				;;
+				is Word.SYS
+					call ParseSysCall: program start name;
+				;;
+				else
+					call ParseRawBlock: program start name word;
+				;;
+			;;
+			return;
+		;;
+
+		call FailHere: ('expected a class (phi.Name:Base { ... }) but found ' (Shown: pos));
+	[end]
+
+	[ParseRawBlock: ref ProgramNode program; int start: 0; int name: 0; Word language: Word.NONE;]
+		call Expect: TokenKind.OPEN_BRACE '\'{\'';
+		ref RawBlockDecl block: new RawBlockDecl;
+		block.text_start is tokens:pos.start;
+		block.text_stop is tokens:pos.start;
+		if (At: TokenKind.RAW_BLOCK)
+			block.text_stop is tokens:pos.stop;
+			call Advance;
+		;;
+		int close: (Expect: TokenKind.CLOSE_BRACE '\'}\'');
+		block.file is file;
+		block.language is language;
+		block.name is tokens:name.word;
+		block.start is tokens:start.start;
+		block.stop is (Later: tokens:start.stop tokens:close.stop);
+		program.raw_blocks++ block;
+	[end]
+
+	# sys.Name: number  type name  type name ...;  (the 'sys.Name' read already)
+	[ParseSysCall: ref ProgramNode program; int start: 0; int name: 0;]
+		call CheckNotKeyword: name 'system call';
+		ptr<u8> called: (Words.Text: tokens:name.word);
+		if not (Accept: TokenKind.COLON) call Expected: ('\':\' and the system call\'s number, like sys.' called ': 41 int fd;');
+		int number: pos;
+		if not (At: TokenKind.NUMBER) call FailHere: ('expected the system call\'s number after sys.' called ': but found ' (Shown: pos));
+		call Advance;
+		ref SysCallDecl made: new SysCallDecl;
+		made.file is file;
+		made.name is tokens:name.word;
+		made.number is tokens:number.number as i64;
+		made.start is tokens:start.start;
+		made.stop is (Later: tokens:start.stop tokens:number.stop);
+		str what: ('sys.' called);
+		ref TypeRef result: empty;
+		while not (At: TokenKind.SEMICOLON)
+			ref OutsideParameter parameter: (ParseOutsideParameter: what result);
+			if parameter is empty break;
+			made.parameters++ parameter;
+		;;
+		call Advance;
+		made.result is result;
+		program.sys_calls++ made;
+	[end]
+
+	# One of what a system call or outside function takes: type name; or ': type' for what it gives,
+	# as a method type's result is, which goes in result and is the last.
+	[ParseOutsideParameter: ptr<u8> what: 0; ref TypeRef result; : ref OutsideParameter]
+		if (At: TokenKind.END) or tokens:pos.starts_line call FailAfter: ('expected \';\' to end ' what);
+		if (Accept: TokenKind.COLON)
+			result is (ParseType);
+			if not (At: TokenKind.SEMICOLON) call FailHere: ('expected \';\' after what ' what ' gives (' (Words.Text: result.name) '), but found ' (Shown: pos));
+			return empty;
+		;;
+		ref TypeRef type: (ParseType);
+		if not (At: TokenKind.IDENTIFIER) call Expected: ('a name for what ' what ' takes, after its type (' (Words.Text: type.name) ')');
+		int name: (Advance);
+		call CheckNotKeyword: name 'parameter';
+		ref OutsideParameter parameter: new OutsideParameter;
+		parameter.type is type;
+		parameter.name is tokens:name.word;
+		parameter.start is type.start;
+		parameter.stop is (Later: type.stop tokens:name.stop);
+	[end: parameter]
+
+	# use 'kernel32.dll' as Kernel32;  and, with a PHI library for the systems that have no file
+	# of it: use 'x.dll' 'libx.dylib' 'libx.so' x_phi as X;  (in any order). What's after 'use', and
+	# the PHI library when it comes first.
+	[ParseLibraryFiles: ref ProgramNode program; int start: 0; Word phi_library: Word.NONE; int phi_start: 0; int phi_stop: 0;]
+		ref LibraryUseDecl made: new LibraryUseDecl;
+		int file_name: -1;          # the first file's name, as it's written
+		while true
+			if (At: TokenKind.TEXT)
+				if file_name < 0
+					file_name is pos;
+				;;
+				made.paths++ tokens:(Advance).text;
+			;;
+			elif (At: TokenKind.IDENTIFIER) and not (AtWord: Word.AS) and made.paths.len > 0
+				if phi_library is not Word.NONE call FailHere: ('a use names one PHI library, and this one names ' (Words.Text: phi_library) ' already');
+				phi_start is tokens:pos.start;
+				phi_library is (ParseQualifiedName: addr phi_stop);
+			;;
+			else
+				break;
+			;;
+		;;
+		if made.paths.len is 0
+			ptr<u8> library: (Words.Text: phi_library);
+			call FailHere: ('use ' library ' with a C library\'s files names them in quotes, like use ' library ' \'x.dll\' \'libx.dylib\' \'libx.so\' as X;');
+		;;
+		if not (AcceptWord: Word.AS) call FailHere: ('expected \'as\' and a name for the library, like use ' (Shown: file_name) ' as Kernel32;');
+		int name: (ExpectIdentifier: 'a name for the library, like Kernel32');
+		call CheckNotKeyword: name 'library';
+		ptr<u8> written: (Words.Text: tokens:name.word);
+		int first: (Utf8.At: written 0);
+		if not (Casing.IsUpper: first)
+			call Say: tokens:name.start tokens:name.stop
+				('a library\'s name reads as a class\'s does, so it starts with a capital: as ' (Utf8.Of: (Casing.ToUpper: first)) (written + (Utf8.Size: written 0)));
+		;;
+		call ExpectSemicolon;
+		if not (HasWord: library_names tokens:name.word)
+			library_names++ tokens:name.word;
+		;;
+		made.file is file;
+		made.path is made.paths:0;
+		made.name is tokens:name.word;
+		made.phi_library is phi_library;
+		made.phi_library_start is phi_start;
+		made.phi_library_stop is phi_stop;
+		made.start is tokens:start.start;
+		made.stop is (Later: tokens:start.stop tokens:name.stop);
+		program.libraries++ made;
+	[end]
+
+	# Kernel32.CreateThread: type name ...: result;  or  Kernel32.GetCurrentProcessId;
+	[ParseOutsideFunction: ref ProgramNode program; int start: 0;]
+		int library: (Advance);
+		call Advance;
+		ptr<u8> owner: (Words.Text: tokens:library.word);
+		if not (At: TokenKind.IDENTIFIER) call Expected: ('the name of a function in ' owner);
+		int name: (Advance);
+		str what: (owner '.' (Words.Text: tokens:name.word));
+		ref OutsideFunctionDecl made: new OutsideFunctionDecl;
+		made.file is file;
+		made.library is tokens:library.word;
+		made.name is tokens:name.word;
+		made.variadic_from is -1;
+		made.start is tokens:start.start;
+		made.stop is (Later: tokens:start.stop tokens:name.stop);
+		# LibC.Write = 'write': ...;  the function's own name in its library, when PHI's is another
+		if (Accept: TokenKind.EQUALS)
+			if not (At: TokenKind.TEXT) call FailHere: ('expected the function\'s name in ' owner ', in quotes: ' what ' = \'name\': ...;');
+			made.symbol is tokens:(Advance).text;
+			made.has_symbol is true;
+		;;
+		# with nothing to take or give, just its name and ';'
+		if (Accept: TokenKind.SEMICOLON)
+			program.outside_functions++ made;
+			return;
+		;;
+		if not (Accept: TokenKind.COLON) call Expected: ('\':\' and what ' what ' takes, or \';\'');
+		ref TypeRef result: empty;
+		while not (At: TokenKind.SEMICOLON)
+			# ... : what follows is C's variadic part (printf's values), passed as C passes those
+			if (At: TokenKind.DOT) and not tokens:pos.starts_line and (KindAhead: 1) is TokenKind.DOT and (KindAhead: 2) is TokenKind.DOT
+				call Advance;
+				call Advance;
+				int last: (Advance);
+				if made.variadic_from >= 0 call Fail: tokens:last.start tokens:last.stop (what ' has \'...\' once, before its variadic part');
+				made.variadic_from is made.parameters.len;
+				continue;
+			;;
+			ref OutsideParameter parameter: (ParseOutsideParameter: what result);
+			if parameter is empty break;
+			made.parameters++ parameter;
+		;;
+		call Advance;
+		made.result is result;
+		program.outside_functions++ made;
+	[end]
+
+	# enum.Name { A  B: 5  C }: one name a line, each one more than the last unless it says
+	[ParseEnum: ref ProgramNode program; int start: 0; int name: 0;]
+		ref EnumDecl made: new EnumDecl;
+		made.file is file;
+		made.name is tokens:name.word;
+		made.start is tokens:start.start;
+		made.stop is (Later: tokens:start.stop tokens:name.stop);
+		ptr<u8> called: (Words.Text: made.name);
+		call Expect: TokenKind.OPEN_BRACE '\'{\'';
+		while not (At: TokenKind.CLOSE_BRACE) and not (At: TokenKind.END)
+			int place: (ExpectIdentifier: 'a name for one of the enum\'s values');
+			call CheckNotKeyword: place 'enum value';
+			ref EnumMember member: new EnumMember;
+			member.name is tokens:place.word;
+			member.start is tokens:place.start;
+			member.stop is tokens:place.stop;
+			if (Accept: TokenKind.COLON)
+				member.value is (ParseExpression);
+			;;
+			call Accept: TokenKind.SEMICOLON;
+			made.members++ member;
+			if not (At: TokenKind.CLOSE_BRACE) and not tokens:pos.starts_line
+				call FailHere: ('one value a line in enum ' called ', like\n    ' (Words.Text: member.name) '\n    ' (Slice: tokens:pos.start tokens:pos.stop));
+			;;
+		;;
+		if not (Accept: TokenKind.CLOSE_BRACE) call Expected: ('\'}\' to close enum ' called);
+		program.enums++ made;
+	[end]
+
+	[ParseClass: ref ProgramNode program; int start: 0; int name: 0;]
+		ref ClassDecl made: new ClassDecl;
+		made.file is file;
+		made.name is tokens:name.word;
+		made.base_start is tokens:name.start;
+		made.base_stop is tokens:name.stop;
+		made.start is tokens:start.start;
+		made.stop is (Later: tokens:start.stop tokens:name.stop);
+		if (Accept: TokenKind.COLON)
+			int base: (ExpectIdentifier: 'a base class name, like Bootloader or OS');
+			made.base is tokens:base.word;
+			made.base_start is tokens:base.start;
+			made.base_stop is tokens:base.stop;
+		;;
+		call Expect: TokenKind.OPEN_BRACE '\'{\'';
+		current_class is made.name;
+		while not (At: TokenKind.CLOSE_BRACE) and not (At: TokenKind.END)
+			int before: pos;
+			if call ParseClassMember: made throws err
+				call Caught: err;
+				call Synchronize;
+			;;
+			if pos is before
+				call Advance;
+			;;
+		;;
+		if not (Accept: TokenKind.CLOSE_BRACE) call Expected: ('\'}\' to close class ' (Words.Text: made.name));
+		made.finish is (PreviousStop);
+		program.classes++ made;
+	[end]
+
+	[ParseClassMember: ref ClassDecl owner;]
+		if (AtMethodTemplate)
+			call ParseMethodTemplate: owner;
+			return;
+		;;
+		if (At: TokenKind.OPEN_BRACKET)
+			ref MethodDecl routine: (ParseMethod);
+			routine.owner is owner;
+			owner.methods++ routine;
+			return;
+		;;
+		int start: tokens:pos.start;
+		ref Stmt statement: (ParseStatement);
+		if statement is VarDecl variable
+			variable.has_text is true;
+			variable.text_start is start;
+			variable.text_stop is (PreviousStop);
+		;;
+		owner.body.list++ statement;
+	[end]
+
+	# interface.Name { [Area] [Draw: int x; int y;] }: method headers, one after another
+	[ParseInterface: ref ProgramNode program; int start: 0; int name: 0;]
+		ref StructDecl made: new StructDecl;
+		made.file is file;
+		made.name is tokens:name.word;
+		made.is_interface is true;
+		made.start is tokens:start.start;
+		made.stop is (Later: tokens:start.stop tokens:name.stop);
+		ptr<u8> called: (Words.Text: made.name);
+		call Expect: TokenKind.OPEN_BRACE '\'{\'';
+		while not (At: TokenKind.CLOSE_BRACE) and not (At: TokenKind.END)
+			if not (At: TokenKind.OPEN_BRACKET) call Expected: ('a method header like [Draw: int x;] in interface ' called);
+			int open: (Advance);
+			if (AtWord: Word.END) call FailHere: ('an interface\'s methods have no body or [end]: each struct that has ' called ' writes its own');
+			int place: (ExpectIdentifier: 'a method name');
+			call CheckNotKeyword: place 'method';
+			ref MethodDecl routine: new MethodDecl;
+			routine.name is tokens:place.word;
+			routine.start is tokens:open.start;
+			routine.stop is (Later: tokens:open.stop tokens:place.stop);
+			if (Accept: TokenKind.COLON)
+				while not (At: TokenKind.CLOSE_BRACKET) and not (At: TokenKind.END)
+					# [Area: : int]  [Grow: int by; : int]: what it returns, after the second ':'
+					if (Accept: TokenKind.COLON)
+						routine.declared_result is (ParseType);
+						break;
+					;;
+					if not (AtDeclaration) call FailHere: ('expected a parameter like \'int x;\' but found ' (Shown: pos));
+					ref VarDecl parameter: (ParseParameter);
+					routine.parameters++ parameter;
+				;;
+			;;
+			call Expect: TokenKind.CLOSE_BRACKET '\']\' to close the method header';
+			made.methods++ routine;
+		;;
+		if not (Accept: TokenKind.CLOSE_BRACE) call Expected: ('\'}\' to close interface ' called);
+		program.structs++ made;
+	[end]
+
+	# ------------------------------------------------------------ what takes types
+
+	# True where a method is only its header: in a compiled library's interface. But a struct that
+	# takes types is there whole, code and all, since each program that uses the library makes its
+	# own structs from it.
+	[CompiledHeader: : bln]
+	[end: file.is_compiled and not in_template and not has_given]
+
+	# struct.Stack<Item> { ... }: read once here for its syntax, with Item a type nothing is known
+	# about, and kept as a template. It becomes a struct for each use (Instantiate).
+	[ParseStructTemplate: ref ProgramNode program; int start: 0; int name: 0;]
+		ref StructTemplate template: new StructTemplate;
+		template.file is file;
+		template.name is tokens:name.word;
+		template.name_start is tokens:name.start;
+		template.name_stop is tokens:name.stop;
+		template.start_token is start;
+		template.start is tokens:start.start;
+		template.stop is (Later: tokens:start.stop tokens:name.stop);
+		call ParseTemplateParameters: tokens:name.word ('struct.' (Words.Text: tokens:name.word));
+		template.parameters is parameters;
+		program.templates++ template;
+
+		# (its fields and methods go nowhere: they're read again for each use)
+		ref ProgramNode nowhere: new ProgramNode;
+		in_template is true;
+		if call ParseStruct: tokens:start.start tokens:start.stop tokens:name.word tokens:name.start tokens:name.stop nowhere throws err
+			in_template is false;
+			throw err.message;
+		;;
+		in_template is false;
+		template.text_start is tokens:start.start;
+		template.text_stop is (PreviousStop);
+	[end]
+
+	# <Key Value> after a struct's or a method's name: the names its types go by, and for each the
+	# interface it must have, if it says one (<Item has Ordered>), into parameters. `written` is how
+	# it starts, for a message: struct.Stack, or [Largest.
+	[ParseTemplateParameters: Word name: Word.NONE; ptr<u8> written: 0;]
+		call Expect: TokenKind.LESS '\'<\'';
+		parameters.len is 0;
+		ptr<u8> called: (Words.Text: name);
+		while not (At: TokenKind.GREATER)
+			if tokens:pos.starts_line or not (At: TokenKind.IDENTIFIER)
+				call FailHere: ('expected a name for a type ' called ' takes, or \'>\', as in ' written '<Item>, but found ' (Shown: pos));
+			;;
+			int place: (Advance);
+			ref TemplateParameter one: new TemplateParameter;
+			one.name is tokens:place.word;
+			one.start is tokens:place.start;
+			one.stop is tokens:place.stop;
+			ptr<u8> its: (Words.Text: one.name);
+			if (Words.IsType: one.name)
+				call Say: one.start one.stop ('\'' its '\' is a type already; this is a name for whatever type ' called ' is used with, like Item (the type itself goes where it\'s used: ' called '<' its '>)');
+			;;
+			elif (Words.IsReserved: one.name)
+				str message: (KeywordNameMessage: one.name 'type');
+				call Say: one.start one.stop message;
+			;;
+			else
+				while each before in parameters
+					if before.name is one.name
+						call Say: one.start one.stop (called ' already takes a type called \'' its '\'');
+						break;
+					;;
+				;;
+			;;
+			# <Item has Ordered>: only a struct that has the interface is taken for it
+			if (AcceptWord: Word.HAS)
+				if not (IsName: pos) or tokens:pos.starts_line
+					call FailHere: ('expected the interface a ' its ' must have, as in ' written '<' its ' has Ordered>, but found ' (Shown: pos));
+				;;
+				int interface_: (Advance);
+				one.needs_interface is true;
+				one.interface_name is tokens:interface_.word;
+				one.interface_start is tokens:interface_.start;
+				one.interface_stop is tokens:interface_.stop;
+			;;
+			parameters++ one;
+		;;
+		if parameters.len is 0
+			call Say: tokens:pos.start tokens:pos.stop (written '<> takes no types; name one, as in ' written '<Item>, or leave the <> out');
+		;;
+		call Advance;
+	[end]
+
+	# at [Name< : the header of a method that takes types
+	[AtMethodTemplate: : bln]
+		if not (At: TokenKind.OPEN_BRACKET) return false;
+		if (KindAhead: 1) is not TokenKind.IDENTIFIER or (KindAhead: 2) is not TokenKind.LESS return false;
+		if made_method is not Word.NONE return false;
+		if not (CompiledHeader) return true;
+	[end: (CodeFollowsHeader)]
+
+	# In a compiled library's interface, at a method's '[': is its code there after its header? A
+	# method that takes types is, whole, for a program to make its own from; any other is its header
+	# alone, and the next thing is another's '[' or the '}'.
+	[CodeFollowsHeader: : bln]
+		int depth: 0;
+		while int i: pos; i < count; i++;
+			if tokens:i.kind is TokenKind.OPEN_BRACKET
+				depth++;
+			;;
+			elif tokens:i.kind is TokenKind.CLOSE_BRACKET
+				depth--;
+				if depth is 0
+					int next: (Ahead: i + 1 - pos);
+					if tokens:next.kind is TokenKind.CLOSE_BRACE return false;
+					if tokens:next.kind is not TokenKind.OPEN_BRACKET return true;
+					return tokens:(Ahead: i + 2 - pos).word is Word.END;
+				;;
+			;;
+		;;
+	[end: false]
+
+	# [Largest<Item>: Item items[];] ... [end: best]: read once here for its syntax, with Item a type
+	# nothing is known about, and kept as a template. It becomes a method of the class for each set
+	# of types it's called with (InstantiateMethod).
+	[ParseMethodTemplate: ref ClassDecl owner;]
+		int start: pos;
+		int name: (Ahead: 1);
+		# (in a struct made from one that takes types, the struct's own types are known by now)
+		ref MethodTemplate template: new MethodTemplate;
+		template.file is file;
+		template.owner is owner;
+		template.name is tokens:name.word;
+		template.name_start is tokens:name.start;
+		template.name_stop is tokens:name.stop;
+		template.start_token is start;
+		template.start is tokens:pos.start;
+		template.stop is (Later: tokens:pos.stop tokens:name.stop);
+		template.has_given is has_given;
+		template.given is given;
+		# (its code goes nowhere: it's read again for each call's types; and in a struct that takes
+		# types, read as itself, so does the method, until the struct is made)
+		bln outer: in_template;
+		in_template is true;
+		made_method is tokens:name.word;
+		read_parameters is false;
+		bln failed: false;
+		if call ParseMethod throws err
+			failed is true;
+			if not failing
+				throw err.message;
+			;;
+		;;
+		else
+			template.has_text is true;
+			template.text_start is tokens:start.start;
+			template.text_stop is (PreviousStop);
+		;;
+		in_template is outer;
+		made_method is Word.NONE;
+		# (kept even when its code has an error of syntax, so its calls don't each say there's no such method)
+		if read_parameters and not outer
+			template.parameters is parameters;
+			reading.method_templates++ template;
+		;;
+		if failed
+			throw 'syntax';
+		;;
+	[end]
+
+	# what a type's name stands for, from here on
+	[Give: Word name: Word.NONE; ref TypeRef type;]
+		has_given is true;
+		while int i: 0; i < given.len; i++;
+			if given:i.name is name
+				given:i.type is type;
+				return;
+			;;
+		;;
+		TypeGiven one;
+		one.name is name;
+		one.type is type;
+		given++ one;
+	[end]
+
+	# The method a template is for one call's types: its text read again with each of its types' names
+	# standing for the type given, under the call's whole name (Largest<int>), and added to its class.
+	# What's wrong in how it's written was said when the template was read, so it isn't again; made is
+	# left empty when it can't be read.
+	[InstantiateMethod: ref MethodTemplate template; ref TypeRef arguments[]; Word full_name: Word.NONE; ref ProgramNode program; ref SourceFile copy; ref MethodDecl made;]
+		ref DiagnosticBag unsaid: new DiagnosticBag;
+		call Open: copy unsaid;
+		reading is program;
+		pos is template.start_token;
+		ref ClassDecl owner: template.owner;
+		current_class is owner.name;
+		made_method is full_name;
+		has_given is true;
+		given is template.given;
+		while int i: 0; i < template.parameters.len; i++;
+			ref TypeRef argument: arguments:i;
+			call Give: template.parameters:i.name argument;
+		;;
+		if call made is ParseMethod throws err
+			call Caught: err;
+			made is empty;
+			call Close;
+			return;
+		;;
+		call Close;
+		made.owner is owner;
+		made.own_file is copy;
+		if owner.for_struct is not empty
+			call GiveSelf: made owner.name owner.base_start owner.base_stop;
+		;;
+		owner.methods++ made;
+	[end]
+
+	# The struct a template is for one use, the same way, under the use's whole name (Stack<int>). (One
+	# that can't be read to its end isn't made.)
+	[Instantiate: ref StructTemplate template; ref TypeRef arguments[]; Word full_name: Word.NONE; ref ProgramNode program; ref SourceFile copy;]
+		ref DiagnosticBag unsaid: new DiagnosticBag;
+		call Open: copy unsaid;
+		reading is program;
+		pos is template.start_token;
+		has_given is true;
+		while int i: 0; i < template.parameters.len; i++;
+			ref TypeRef argument: arguments:i;
+			call Give: template.parameters:i.name argument;
+		;;
+		if call ReadInstance: full_name program throws err
+			call Caught: err;
+		;;
+		call Close;
+	[end]
+
+	[ReadInstance: Word full_name: Word.NONE; ref ProgramNode program;]
+		int start: (Advance);           # struct
+		call Advance;                   # .
+		int name: (Advance);
+		call ParseTemplateParameters: tokens:name.word 'struct';
+		ref StructDecl made: (ParseStruct: tokens:start.start tokens:start.stop full_name tokens:name.start tokens:name.stop program);
+		program.structs++ made;
+	[end]
+
+	# What a struct's method is given before its own parameters: the struct it's called on.
+	[SelfOf: Word name: Word.NONE; int start: 0; int stop: 0; : ref VarDecl]
+		ref TypeRef of: (PlainType: name start stop);
+		ref TypeRef pointer: (PlainType: Word.PTR start stop);
+		pointer.pointee is of;
+		ref VarDecl self_: (Declared: pointer Word.SELF start stop);
+		ref Expr zero: (Number: 0 start stop);
+		self_.values.list++ zero;
+	[end: self_]
+
+	[PlainType: Word name: Word.NONE; int start: 0; int stop: 0; : ref TypeRef]
+		ref TypeRef type: new TypeRef;
+		type.name is name;
+		type.start is start;
+		type.stop is stop;
+	[end: type]
+
+	[Declared: ref TypeRef type; Word name: Word.NONE; int start: 0; int stop: 0; : ref VarDecl]
+		ref VarDecl made: new VarDecl;
+		made.type is type;
+		made.name is name;
+		made.name_start is start;
+		made.name_stop is stop;
+		made.head.start is start;
+		made.head.stop is stop;
+	[end: made]
+
+	# After a call's method name: the types it gives a method that takes them
+	# (Lists.Largest<int>: scores), which are part of the method's name. Told from a comparison by
+	# what's between the brackets (only types) and what follows them (the call's arguments or its end).
+	[WithTypes: Word callee: Word.NONE; ptr<int> stop: 0; bln header: false; : Word]
+		int after: (TypesEndAhead: 0);
+		if after < 0 return callee;
+		int next: (Ahead: after);
+		if not header
+			TokenKind follows: tokens:next.kind;
+			if follows is not TokenKind.COLON and follows is not TokenKind.SEMICOLON and follows is not TokenKind.CLOSE_PAREN and tokens:next.word is not Word.THROWS return callee;
+		;;
+		call Advance;
+		ref MethodTemplateUse used: new MethodTemplateUse;
+		ptr<u8> whole: (Words.Text: callee);
+		new Buffer routine;
+		int dot: -1;
+		while int i: 0; whole:i is not 0; i++;
+			if whole:i is '.'
+				dot is i;
+			;;
+		;;
+		used.template is (Words.Of: whole + dot + 1);
+		call routine.Add: whole + dot + 1;
+		call routine.AddByte: '<';
+		while not (At: TokenKind.GREATER) and not (At: TokenKind.GREATER_GREATER)
+			if (At: TokenKind.END) or (At: TokenKind.SEMICOLON) call FailHere: ('expected \'>\' to close ' whole '<...>');
+			ref TypeRef argument: (ParseType);
+			if used.arguments.len > 0
+				call routine.AddByte: ' ';
+			;;
+			call routine.Add: (Words.Text: (Written: argument));
+			used.arguments++ argument;
+		;;
+		call routine.AddByte: '>';
+		int close_stop: tokens:pos.stop;
+		call TakeGreater;
+		stop:0 is (Later: stop:0 close_stop);
+		used.full_name is (Words.Of: (routine.Text));
+		# (inside a template read as itself, Largest<Item> is no call of anything yet)
+		if not in_template and not header
+			used.file is file;
+			if dot >= 0
+				used.class_name is (Words.OfBytes: whole dot);
+			;;
+			used.in_class is current_class;
+			used.stop is stop:0;
+			reading.method_template_uses++ used;
+			last_use is used;
+		;;
+		if dot < 0 return used.full_name;
+		new Buffer named;
+		call named.AddBytes: whole dot + 1;
+		call named.Add: (routine.Text);
+	[end: (Words.Of: (named.Text))]
+
+	# past a '>', or the first half of a '>>', which the lexer reads as one token (Largest<ptr<u8>>)
+	[TakeGreater]
+		if not (At: TokenKind.GREATER_GREATER)
+			call Advance;
+			return;
+		;;
+		SplitToken split;
+		split.place is pos;
+		split.was is tokens:pos;
+		splits++ split;
+		tokens:pos.kind is TokenKind.GREATER;
+		tokens:pos.start++;
+		tokens:pos.starts_line is false;
+	[end]
+
+	# At a '<' (some tokens on): how far on the token after the '>' that closes it is, when what's
+	# between can only be types (names, ptr<...>, method<...: ...>, on one line), or -1. That's how
+	# Stack<int> names; is told from a < b. Inside another type's brackets the close may be the first
+	# half of a '>>': then it's that token.
+	[TypesEndAhead: int on: 0; : int]
+		if (KindAhead: on) is not TokenKind.LESS return -1;
+		int depth: 0;
+		while int i: on; pos + i < count; i++;
+			ptr<Token> t: addr tokens:(pos + i);
+			if i > on and t.starts_line return -1;
+			when t.kind
+				is TokenKind.IDENTIFIER
+					if (Words.IsReserved: t.word) and not (Words.IsType: t.word) and t.word is not Word.INTO return -1;
+				;;
+				is TokenKind.LESS
+					depth++;
+				;;
+				is TokenKind.GREATER
+					depth--;
+				;;
+				is TokenKind.GREATER_GREATER
+					if depth is 1 return i;
+					depth is depth - 2;
+				;;
+				is TokenKind.COLON
+				;;
+				else
+					return -1;
+				;;
+			;;
+			if depth is 0 return i + 1;
+			if depth < 0 return -1;
+		;;
+	[end: -1]
+
+	# Name<types> then a name: a variable of a struct that takes types (Stack<int> undo;)
+	[AtTemplateDeclaration: int on: 0; : bln]
+		if not (IsName: (Ahead: on)) return false;
+		int after: (TypesEndAhead: on + 1);
+		if after <= 0 return false;
+		int name: (Ahead: after);
+	[end: tokens:name.kind is TokenKind.IDENTIFIER and not tokens:name.starts_line]
+
+	# ------------------------------------------------------------ structs and types
+
+	[ParseStruct: int start: 0; int stop: 0; Word name: Word.NONE; int name_start: 0; int name_stop: 0; ref ProgramNode program; : ref StructDecl]
+		ref StructDecl made: new StructDecl;
+		made.file is file;
+		made.name is name;
+		made.start is start;
+		made.stop is (Later: stop name_stop);
+		current_class is name;
+		# struct.Message foreign { ... }: laid out as C lays a struct out
+		made.is_foreign is (AcceptWord: Word.FOREIGN);
+		# struct.Circle has Shape { ... }: the interfaces it has, whose methods it must have
+		if (AcceptWord: Word.HAS)
+			bln more: true;
+			while more
+				int place: (ExpectIdentifier: 'the name of an interface it has');
+				StructHas has_one;
+				has_one.name is tokens:place.word;
+				has_one.start is tokens:place.start;
+				has_one.stop is tokens:place.stop;
+				made.has_interfaces++ has_one;
+				more is ((At: TokenKind.IDENTIFIER) and not (AtWord: Word.HAS));
+			;;
+		;;
+		call Expect: TokenKind.OPEN_BRACE '\'{\'';
+		ref ClassDecl methods: empty;
+		while not (At: TokenKind.CLOSE_BRACE) and not (At: TokenKind.END)
+			int before: pos;
+			if call ParseStructMember: made methods name_start name_stop program throws err
+				call Caught: err;
+				call Synchronize;
+			;;
+			if pos is before
+				call Advance;
+			;;
+		;;
+		if not (Accept: TokenKind.CLOSE_BRACE) call Expected: ('\'}\' to close struct ' (Words.Text: name));
+		if methods is not empty
+			methods.finish is (PreviousStop);
+		;;
+	[end: made]
+
+	[ParseStructMember: ref StructDecl made; ref ClassDecl methods; int name_start: 0; int name_stop: 0; ref ProgramNode program;]
+		if (At: TokenKind.OPEN_BRACKET)
+			# a method: it gets the struct it's called on as self
+			if methods is empty
+				methods is new ClassDecl;
+				methods.file is file;
+				methods.name is made.name;
+				methods.base is Word.STRUCT;
+				methods.base_start is name_start;
+				methods.base_stop is name_stop;
+				methods.for_struct is made;
+				methods.start is made.start;
+				methods.stop is made.stop;
+				program.classes++ methods;
+			;;
+			# (one that takes types of its own is made for each call's, as a class's is)
+			if (AtMethodTemplate)
+				call ParseMethodTemplate: methods;
+				return;
+			;;
+			ref MethodDecl routine: (ParseMethod);
+			routine.owner is methods;
+			call GiveSelf: routine made.name name_start name_stop;
+			methods.methods++ routine;
+			return;
+		;;
+
+		int start: tokens:pos.start;
+		ref FieldDecl field: new FieldDecl;
+		field.is_volatile is (AcceptWord: Word.VOLATILE);
+		field.is_new is (AcceptWord: Word.NEW);
+		ref TypeRef type: (ParseType);
+		field.type is type;
+		int name: (ExpectIdentifier: 'a field name');
+		call CheckNotKeyword: name 'field';
+		field.name is tokens:name.word;
+		if (At: TokenKind.OPEN_BRACKET)
+			field.count is (ParseBufferSize: addr field.filled addr field.unsized);
+		;;
+		ref Expr first: field.count;
+		call ParseMoreSizes: field.name first field.filled field.more_sizes;
+
+		# str name: [24]; (or [atmost 24]) is text of up to 24 characters
+		if (At: TokenKind.COLON) and (KindAhead: 1) is TokenKind.OPEN_BRACKET
+			call Advance;
+			bln filled: false;
+			bln unsized: false;
+			ref Expr size: (ParseBufferSize: addr filled addr unsized);
+			field.text_size is size;
+			if size is empty call Fail: tokens:(pos - 1).start tokens:(pos - 1).stop ('a str field needs a size: str ' (Words.Text: field.name) ': [24];');
+		;;
+		call ExpectSemicolon;
+		field.start is type.start;
+		field.stop is (Later: type.stop tokens:name.stop);
+		field.text_start is start;
+		field.text_stop is (PreviousStop);
+		made.fields++ field;
+	[end]
+
+	# self, before the method's own parameters
+	[GiveSelf: ref MethodDecl routine; Word name: Word.NONE; int start: 0; int stop: 0;]
+		ref VarDecl self_: (SelfOf: name start stop);
+		routine.parameters++ self_;
+		while int i: routine.parameters.len - 1; i > 0; i--;
+			routine.parameters:i is routine.parameters:(i - 1);
+		;;
+		routine.parameters:0 is self_;
+	[end]
+
+	# a type as it's written, all of it: method<int str: int>, ptr<ptr<u8>>
+	[Written: ref TypeRef type; : Word]
+		if type.name is not Word.METHOD and type.pointee is empty return type.name;
+		new Buffer whole;
+		call Write: type whole;
+	[end: (Words.Of: (whole.Text))]
+
+	[Write: ref TypeRef type; Buffer target;]
+		call target.Add: (Words.Text: type.name);
+		if type.name is Word.METHOD
+			call target.AddByte: '<';
+			while int i: 0; i < type.parameters.len; i++;
+				if i > 0
+					call target.AddByte: ' ';
+				;;
+				call Write: type.parameters:i target;
+			;;
+			if type.result is not empty
+				call target.Add: ': ';
+				call Write: type.result target;
+			;;
+			call target.AddByte: '>';
+		;;
+		elif type.pointee is not empty
+			call target.AddByte: '<';
+			call Write: type.pointee target;
+			call target.AddByte: '>';
+		;;
+	[end]
+
+	[NoteTemplateUse: Word template: Word.NONE; ref TemplateUse used; ref TypeRef type;]
+		if in_template return;
+		used.file is file;
+		used.template is template;
+		used.full_name is type.name;
+		used.start is type.start;
+		used.stop is type.stop;
+		reading.template_uses++ used;
+	[end]
+
+	# int, u16, Task, ptr<u8>, ptr<ptr<u8>>, vec<f32>
+	[ParseType: : ref TypeRef]
+		int name: (ExpectIdentifier: 'a type');
+		Word word: tokens:name.word;
+		int start: tokens:name.start;
+		int stop: tokens:name.stop;
+		if word is Word.METHOD return (ParseMethodType: start stop);
+		if word is Word.REF
+			# ref Node: a Ref<Node>, the struct that's made for it
+			if not (At: TokenKind.IDENTIFIER) or tokens:pos.starts_line
+				call Fail: start stop 'ref goes before the kind of object it refers to, as in ref Node parent;';
+			;;
+			if (Words.IsType: tokens:pos.word)
+				call RefToNoObject;
+			;;
+			ref TypeRef of: (ParseType);
+			new Buffer whole;
+			call whole.Add: 'Ref<';
+			call whole.Add: (Words.Text: (Written: of));
+			call whole.AddByte: '>';
+			ref TypeRef made: (PlainType: (Words.Of: (whole.Text)) start (Later: stop of.stop));
+			if not in_template
+				ref TemplateUse used: new TemplateUse;
+				used.arguments++ of;
+				call NoteTemplateUse: Word.REF_STRUCT used made;
+			;;
+			return made;
+		;;
+		if word is not Word.PTR and word is not Word.VEC
+			# one of a struct's own types (Item): the type this use of the struct gave it
+			if has_given
+				while int i: 0; i < given.len; i++;
+					if given:i.name is word
+						ref TypeRef stands: given:i.type;
+						ref TypeRef same: (PlainType: stands.name start stop);
+						same.pointee is stands.pointee;
+						same.result is stands.result;
+						same.from_parameter is true;
+						same.parameters is stands.parameters;
+						same.parameter_into is stands.parameter_into;
+						return same;
+					;;
+				;;
+			;;
+			if (At: TokenKind.LESS)
+				if (TypesEndAhead: 0) > 0 return (ParseTemplateUse: word start stop);
+			;;
+			return (PlainType: word start stop);
+		;;
+
+		# (vec<f32>'s element is kept where ptr<u8>'s is)
+		if word is Word.PTR
+			call Expect: TokenKind.LESS '\'<\' after ptr, as in ptr<u8>';
+		;;
+		else
+			call Expect: TokenKind.LESS '\'<\' after vec, as in vec<f32>';
+		;;
+		ref TypeRef pointee: (ParseType);
+		# (ptr<ptr<u8>> ends in '>>', which the lexer reads as one token)
+		int close_stop: tokens:pos.stop;
+		if not (At: TokenKind.GREATER) and not (At: TokenKind.GREATER_GREATER) call Expected: ('\'>\' to close ' (Words.Text: word) '<...>');
+		call TakeGreater;
+		ref TypeRef type: (PlainType: word start (Later: stop close_stop));
+		type.pointee is pointee;
+	[end: type]
+
+	[RefToNoObject]
+		Word kind: tokens:pos.word;
+		str message: ('a ref refers to an object (a struct, as in ref Node parent;), and ' (Words.Text: kind) ' isn\'t one');
+		if kind is not Word.REF
+			ptr<u8> what: 'a number';
+			if kind is Word.STR
+				what is 'text';
+			;;
+			ptr<u8> pointed: (Words.Text: kind);
+			if kind is Word.STR or kind is Word.PTR or kind is Word.METHOD or kind is Word.VEC or kind is Word.VAR or kind is Word.LOCK
+				pointed is 'u8';
+			;;
+			message++ ': for the place of ' what ', a pointer (ptr<' pointed '>)';
+		;;
+		call FailHere: message;
+	[end]
+
+	# Stack<int>, Map<str Player>: a struct that takes types, with the types this use gives it. As a
+	# type its name is the whole of it, which is the struct made for these types.
+	[ParseTemplateUse: Word name: Word.NONE; int start: 0; int stop: 0; : ref TypeRef]
+		call Advance;
+		ref TemplateUse used: new TemplateUse;
+		new Buffer whole;
+		call whole.Add: (Words.Text: name);
+		call whole.AddByte: '<';
+		while not (At: TokenKind.GREATER) and not (At: TokenKind.GREATER_GREATER)
+			if (At: TokenKind.END) or (At: TokenKind.SEMICOLON) call FailHere: ('expected \'>\' to close ' (Words.Text: name) '<...>');
+			ref TypeRef argument: (ParseType);
+			if used.arguments.len > 0
+				call whole.AddByte: ' ';
+			;;
+			call whole.Add: (Words.Text: (Written: argument));
+			used.arguments++ argument;
+		;;
+		call whole.AddByte: '>';
+		int close_stop: tokens:pos.stop;
+		call TakeGreater;
+		ref TypeRef type: (PlainType: (Words.Of: (whole.Text)) start (Later: stop close_stop));
+		# (inside a template read as itself, Stack<Item> is no use of anything yet)
+		call NoteTemplateUse: name used type;
+	[end: type]
+
+	# method<int ptr<u8>: int>: the parameters' types, then ': ' and the result's. A parameter
+	# written str into is the caller's own text (as str target; with no default is).
+	[ParseMethodType: int start: 0; int stop: 0; : ref TypeRef]
+		call Expect: TokenKind.LESS '\'<\' after method, as in method<int: int>';
+		ref TypeRef type: (PlainType: Word.METHOD start stop);
+		while not (At: TokenKind.GREATER) and not (At: TokenKind.COLON) and not (At: TokenKind.GREATER_GREATER)
+			if (At: TokenKind.END) or (At: TokenKind.SEMICOLON) call FailHere: 'expected \'>\' to close method<...>';
+			ref TypeRef parameter: (ParseType);
+			type.parameters++ parameter;
+			type.parameter_into++ (AcceptWord: Word.INTO);
+		;;
+		if (Accept: TokenKind.COLON)
+			type.result is (ParseType);
+		;;
+		type.stop is (Later: stop tokens:pos.stop);
+		if not (At: TokenKind.GREATER) and not (At: TokenKind.GREATER_GREATER) call Expected: '\'>\' to close method<...>';
+		call TakeGreater;
+	[end: type]
+
+	# ------------------------------------------------------------ methods
+
+	[AtMethodEnd: : bln]
+	[end: tokens:pos.kind is TokenKind.OPEN_BRACKET and tokens:(Ahead: 1).word is Word.END]
+
+	[ParseMethod: : ref MethodDecl]
+		int open: (Expect: TokenKind.OPEN_BRACKET '\'[\'');
+		int open_start: tokens:open.start;
+		if (AtWord: Word.END) call FailHere: '[end] without a matching method header';
+
+		ref MethodDecl routine: new MethodDecl;
+		if (AtWord: Word.ISR) and (KindAhead: 1) is TokenKind.IDENTIFIER
+			routine.is_interrupt_handler is true;
+			call Advance;
+		;;
+		int name_stop: 0;
+		Word name: (ParseQualifiedName: addr name_stop);
+		if (At: TokenKind.LESS)
+			# a method that takes types, read as a template or for one call's types (whose name it
+			# then goes by); a compiled library's has its types in its name
+			if (CompiledHeader)
+				name is (WithTypes: name addr name_stop true);
+			;;
+			elif made_method is not Word.NONE
+				call ParseTemplateParameters: tokens:(pos - 1).word ('[' (Words.Text: name));
+				read_parameters is true;
+				name is made_method;
+			;;
+			else
+				call FailHere: ('a method can\'t be declared inside another, and ' (Words.Text: name) ' takes types (missing [end]?)');
+			;;
+		;;
+		routine.name is name;
+		routine.start is open_start;
+		routine.stop is (Later: tokens:open.stop name_stop);
+
+		if (Accept: TokenKind.COLON)
+			while not (At: TokenKind.CLOSE_BRACKET) and not (At: TokenKind.END)
+				# what it returns, after a second ':' (a compiled library's says a little more)
+				if (Accept: TokenKind.COLON)
+					if (CompiledHeader)
+						call ParseCompiledResult: routine;
+					;;
+					else
+						routine.declared_result is (ParseType);
+					;;
+					break;
+				;;
+				bln is_new: (AtNewDeclaration);
+				# (new Node list[] is an array of objects, which only new says)
+				if is_new and not ((KindAhead: 3) is TokenKind.OPEN_BRACKET and (KindAhead: 4) is TokenKind.CLOSE_BRACKET)
+					call FailHere: 'a parameter borrows the caller\'s object, so it\'s written without new: Point p;';
+				;;
+				if not is_new and not (AtDeclaration) call FailHere: ('expected a parameter like \'int count: 0;\' but found ' (Shown: pos));
+				ref VarDecl parameter: (ParseParameter);
+				routine.parameters++ parameter;
+			;;
+		;;
+		call Expect: TokenKind.CLOSE_BRACKET '\']\' to close the method header';
+
+		# a compiled library's method is only this header: its code is in the library
+		if (CompiledHeader)
+			routine.is_compiled is true;
+			routine.finish is (PreviousStop);
+			return routine;
+		;;
+
+		while not (AtMethodEnd) and not (At: TokenKind.END) and not (At: TokenKind.CLOSE_BRACE)
+			int before: pos;
+			if call ParseMethodStatement: routine throws err
+				call Caught: err;
+				call Synchronize;
+				if (At: TokenKind.OPEN_BRACKET) and not (AtMethodEnd) break;
+			;;
+			if pos is before
+				call Advance;
+			;;
+		;;
+		if not (AtMethodEnd) call Fail: routine.start routine.stop ('method ' (Words.Text: name) ' is missing its [end]');
+
+		call Advance;
+		call Advance;
+		if (Accept: TokenKind.COLON)
+			routine.result is (ParseExpression);
+			# [end: count throws below 0]: the answers that say it failed
+			if (AtWord: Word.THROWS)
+				routine.fails is (ParseFailTest);
+			;;
+		;;
+		ref TypeRef declared: routine.declared_result;
+		if declared is not empty
+			if (IsRefName: declared.name)
+				call EmptyRefResults: routine;
+			;;
+			if routine.result is empty call Fail: tokens:(pos - 1).start tokens:(pos - 1).stop ((Words.Text: name) '\'s header says what it returns, so it ends with [end: value]');
+		;;
+		call Expect: TokenKind.CLOSE_BRACKET '\']\' after [end';
+		routine.finish is (PreviousStop);
+	[end: routine]
+
+	[ParseMethodStatement: ref MethodDecl routine;]
+		if (At: TokenKind.OPEN_BRACKET) call FailHere: ('methods can\'t be declared inside method ' (Words.Text: routine.name) ' (missing [end]?)');
+		ref Stmt statement: (ParseStatement);
+		routine.body.list++ statement;
+	[end]
+
+	# whether a struct's name is a ref's: Ref<Node>
+	[IsRefName: Word name: Word.NONE; : bln]
+		ptr<u8> text: (Words.Text: name);
+	[end: text:0 is 'R' and text:1 is 'e' and text:2 is 'f' and text:3 is '<']
+
+	# A method that gives back a ref (its header says so) may give back none: `return empty;` or
+	# `[end: empty]`, and `return;` or `[end]` alone, which say the same. Each is a ref of the
+	# method's own, declared first thing in it and never set (so it refers to nothing), where the
+	# method's writer would have declared one to return.
+	[EmptyRefResults: ref MethodDecl routine;]
+		int found: (EmptyReturns: routine.body);
+		bln at_end: (IsNone: routine.result);
+		if found is 0 and not at_end return;
+		ref TypeRef type: routine.declared_result;
+		ref Stmt none: (Declared: type Word.NO_REF routine.start routine.stop);
+		routine.body.list++ none;
+		while int i: routine.body.list.len - 1; i > 0; i--;
+			routine.body.list:i is routine.body.list:(i - 1);
+		;;
+		routine.body.list:0 is none;
+		if at_end
+			int start: tokens:(pos - 1).start;
+			int stop: tokens:(pos - 1).stop;
+			if routine.result is not empty
+				start is (routine.result.Head).start;
+				stop is (routine.result.Head).stop;
+			;;
+			routine.result is (Name: Word.NO_REF start stop);
+		;;
+	[end]
+
+	# no value, or `empty`
+	[IsNone: ref Expr value; : bln]
+		if value is empty return true;
+		if value is EmptyExpr e return true;
+	[end: false]
+
+	# makes each return of no ref in these statements one of the method's own; how many there were
+	[EmptyReturns: Stmts body; : int]
+		int found: 0;
+		while each s in body.list
+			when s
+				is ReturnStmt r
+					ref Expr value: r.value;
+					if (IsNone: value)
+						int start: r.head.start;
+						int stop: r.head.stop;
+						if value is not empty
+							start is (value.Head).start;
+							stop is (value.Head).stop;
+						;;
+						r.value is (Name: Word.NO_REF start stop);
+						found++;
+					;;
+				;;
+				is IfStmt i
+					found++ (EmptyReturns: i.then) + (EmptyReturns: i.otherwise);
+				;;
+				is WhileStmt w
+					found++ (EmptyReturns: w.body);
+				;;
+				is WhileEachStmt e
+					found++ (EmptyReturns: e.body);
+				;;
+				is WhenStmt w
+					while each branch in w.branches
+						found++ (EmptyReturns: branch.body);
+					;;
+					found++ (EmptyReturns: w.otherwise);
+				;;
+				is UnsafeStmt u
+					found++ (EmptyReturns: u.body);
+				;;
+				is LockedStmt l
+					found++ (EmptyReturns: l.body);
+				;;
+			;;
+		;;
+	[end: found]
+
+	[ComparisonWord: Word word: Word.NONE; BinaryOp none: BinaryOp.ADD; : BinaryOp]
+		when word
+			is Word.BELOW
+				return BinaryOp.LESS;
+			;;
+			is Word.ABOVE
+				return BinaryOp.GREATER;
+			;;
+			is Word.ATMOST
+				return BinaryOp.LESS_EQUAL;
+			;;
+			is Word.ATLEAST
+				return BinaryOp.GREATER_EQUAL;
+			;;
+		;;
+	[end: none]
+
+	# (BinaryOp.ADD: it isn't one)
+	[ComparisonSign: TokenKind kind: TokenKind.END; : BinaryOp]
+		when kind
+			is TokenKind.EQUALS_EQUALS
+				return BinaryOp.EQUAL;
+			;;
+			is TokenKind.BANG_EQUALS
+				return BinaryOp.NOT_EQUAL;
+			;;
+			is TokenKind.LESS
+				return BinaryOp.LESS;
+			;;
+			is TokenKind.GREATER
+				return BinaryOp.GREATER;
+			;;
+			is TokenKind.LESS_EQUALS
+				return BinaryOp.LESS_EQUAL;
+			;;
+			is TokenKind.GREATER_EQUALS
+				return BinaryOp.GREATER_EQUAL;
+			;;
+		;;
+	[end: BinaryOp.ADD]
+
+	# After a method's answer, or a compiled method's type: throws, and which answers mean it failed.
+	# One comparison with one value: throws below 0, throws atmost 0, throws is not Saved.OK; a value
+	# alone (throws false, throws -1) is `is` that value.
+	[ParseFailTest: : ref FailTest]
+		int keyword: (Advance);
+		int start: tokens:pos.start;
+		BinaryOp op: BinaryOp.EQUAL;
+		if (AcceptWord: Word.IS)
+			if (AcceptWord: Word.NOT)
+				op is BinaryOp.NOT_EQUAL;
+			;;
+		;;
+		else
+			BinaryOp said: (ComparisonWord: tokens:pos.word (ComparisonSign: tokens:pos.kind));
+			if said is not BinaryOp.ADD
+				call Advance;
+				op is said;
+			;;
+		;;
+		if (At: TokenKind.CLOSE_BRACKET) or (At: TokenKind.END) or tokens:pos.starts_line
+			call Fail: tokens:keyword.start tokens:keyword.stop 'after throws goes which answers mean it failed, like: [end: count throws below 0] or [end: saved throws false]';
+		;;
+		ref FailTest test: new FailTest;
+		test.value is (ParseBitOr);
+		if not (At: TokenKind.CLOSE_BRACKET) and not (AtWord: Word.WRITES)
+			call FailHere: 'the answers that mean it failed are one comparison with one value, like: throws below 0, throws atmost 0, throws false';
+		;;
+		test.op is op;
+		test.words is (Spaced: start (PreviousStop));
+		test.start is tokens:keyword.start;
+		test.stop is (Later: tokens:keyword.stop (PreviousStop));
+	[end: test]
+
+	# the file's text from start up to stop, with one space wherever it has any
+	[Spaced: int start: 0; int stop: 0; : Word]
+		new Buffer words;
+		int i: start;
+		while i < stop
+			int c: (Utf8.At: file.text i);
+			int size: 1;
+			if c > 0x7F
+				size is (Utf8.Size: file.text i);
+			;;
+			if (Letters.IsSpace: c)
+				if words.bytes.len > 0 and words.bytes:(words.bytes.len - 1) is not ' '
+					call words.AddByte: ' ';
+				;;
+			;;
+			else
+				call words.AddBytes: file.text + i size;
+			;;
+			i is i + size;
+		;;
+		if words.bytes.len > 0 and words.bytes:(words.bytes.len - 1) is ' '
+			words.bytes.len--;
+		;;
+	[end: (Words.Of: (words.Text))]
+
+	# a parameter, keeping its text for a library's interface
+	[ParseParameter: : ref VarDecl]
+		int start: tokens:pos.start;
+		ref VarDecl parameter: (ParseVarDecl: true);
+		parameter.has_text is true;
+		parameter.text_start is start;
+		parameter.text_stop is (PreviousStop);
+	[end: parameter]
+
+	# In a compiled library's interface, what a method's header says after a second ':': what it
+	# returns (void for nothing), the room for a str result, the answers that say it failed, and the
+	# str parameters it writes into.
+	# [Name: : str room 64]  [Read: : int throws below 0]  [Fill: str target; : void writes target]
+	[ParseCompiledResult: ref MethodDecl routine;]
+		if not (AcceptWord: Word.VOID)
+			routine.declared_result is (ParseType);
+		;;
+		if (AcceptWord: Word.ROOM)
+			int room: (Advance);
+			routine.declared_room is tokens:room.number as int;
+		;;
+		if (AtWord: Word.THROWS)
+			routine.fails is (ParseFailTest);
+		;;
+		if (AcceptWord: Word.WRITES)
+			while (At: TokenKind.IDENTIFIER)
+				routine.writes++ tokens:(Advance).word;
+			;;
+		;;
+	[end]
+
+	# a name with any after it by dots (Colors.Black); where it ends goes into stop
+	[ParseQualifiedName: ptr<int> stop: 0; : Word]
+		int first: (ExpectIdentifier: 'a name');
+		Word name: tokens:first.word;
+		if not (At: TokenKind.DOT) or (KindAhead: 1) is not TokenKind.IDENTIFIER
+			stop:0 is tokens:first.stop;
+			return name;
+		;;
+		qualified.bytes.len is 0;
+		call qualified.AddBytes: (Words.Text: name) (Words.Size: name);
+		while (At: TokenKind.DOT) and (KindAhead: 1) is TokenKind.IDENTIFIER
+			call Advance;
+			int part: (Advance);
+			call qualified.AddByte: '.';
+			call qualified.AddBytes: (Words.Text: tokens:part.word) (Words.Size: tokens:part.word);
+			stop:0 is tokens:part.stop;
+		;;
+	[end: (Words.OfBytes: addr qualified.bytes:0 qualified.bytes.len)]
+
+	# ------------------------------------------------------------ statements
+
+	# statements up to the ';;' that closes them, added to body
+	[ParseBlock: ptr<u8> owner: 0; Stmts body;]
+		while not (At: TokenKind.DOUBLE_SEMICOLON)
+			if (At: TokenKind.END) or (At: TokenKind.CLOSE_BRACE) or (AtMethodEnd) call FailHere: ('expected \';;\' to close the ' owner);
+			int before: pos;
+			ref Stmt statement: empty;
+			if call statement is ParseStatement throws err
+				call Caught: err;
+				call Synchronize;
+			;;
+			else
+				body.list++ statement;
+			;;
+			if pos is before
+				call Advance;
+			;;
+		;;
+		call Advance;
+	[end]
+
+	[ParseStatement: : ref Stmt]
+		int start: pos;
+		Word word: tokens:pos.word;
+		if word is Word.CONST return (ParseConst);
+		if word is Word.VOLATILE
+			# memory that changes by itself: every read and write goes to it
+			call Advance;
+			if not (AtDeclaration) call FailHere: 'volatile goes before a declaration: volatile ptr<u32> status: 0xFEBF0000;';
+			ref VarDecl declared: (ParseVarDecl: false);
+			declared.is_volatile is true;
+			return declared;
+		;;
+		if (AtNewDeclaration) or (AtDeclaration)
+			ref VarDecl declared: (ParseVarDecl: false);
+			return declared;
+		;;
+		if (AtKeywordNameAssignment) return (ParseAssignment: true);
+
+		when word
+			is Word.NONE
+				if (At: TokenKind.EQUALS) call FailHere: 'to compare, write is or ==, as in while count is 5; one = gives a variable its value where it\'s declared';
+				call FailHere: ('expected a statement but found ' (Shown: pos));
+			;;
+			is Word.IF
+				return (ParseIf);
+			;;
+			is Word.CALL
+				ref CallStmt called: (ParseCall: false);
+				return called;
+			;;
+			is Word.RETURN
+				call Advance;
+				ref ReturnStmt back: new ReturnStmt;
+				if not (At: TokenKind.SEMICOLON)
+					back.value is (ParseExpression);
+				;;
+				call ExpectSemicolon;
+				call SetPlace: back.head start;
+				return back;
+			;;
+			is Word.WHILE
+				return (ParseWhile);
+			;;
+			is Word.WHEN
+				return (ParseWhen);
+			;;
+			is Word.LOG Word.DEBUG
+				return (ParseLog);
+			;;
+			is Word.BREAK
+				call Advance;
+				call ExpectSemicolon;
+				ref BreakStmt stopped: new BreakStmt;
+				call SetPlace: stopped.head start;
+				return stopped;
+			;;
+			is Word.CONTINUE
+				call Advance;
+				call ExpectSemicolon;
+				ref ContinueStmt again: new ContinueStmt;
+				call SetPlace: again.head start;
+				return again;
+			;;
+			is Word.THROW
+				return (ParseThrow);
+			;;
+			is Word.UNSAFE
+				call Advance;
+				call Accept: TokenKind.SEMICOLON;
+				ref UnsafeStmt loose: new UnsafeStmt;
+				loose.head.start is tokens:start.start;
+				loose.head.stop is tokens:start.stop;
+				call ParseBlock: 'unsafe block' loose.body;
+				return loose;
+			;;
+			is Word.LOCKED
+				call Advance;
+				ref LockedStmt held: new LockedStmt;
+				held.guard is (ParsePostfix: false);
+				call Accept: TokenKind.SEMICOLON;
+				held.head.start is tokens:start.start;
+				held.head.stop is (Later: tokens:start.stop (held.guard.Head).stop);
+				call ParseBlock: 'locked block' held.body;
+				return held;
+			;;
+			is Word.ATOMIC
+				return (ParseAtomic);
+			;;
+			is Word.FREE
+				call Advance;
+				ref FreeStmt freed: new FreeStmt;
+				freed.pointer is (ParseExpression);
+				call ExpectSemicolon;
+				call SetPlace: freed.head start;
+				return freed;
+			;;
+			is Word.EXIT
+				call Advance;
+				ref ExitStmt left: new ExitStmt;
+				if not (At: TokenKind.SEMICOLON)
+					left.code is (ParseExpression);
+				;;
+				call ExpectSemicolon;
+				call SetPlace: left.head start;
+				return left;
+			;;
+			is Word.ASK
+				call Advance;
+				int name_start: tokens:pos.start;
+				int name_stop: 0;
+				Word name: (ParseQualifiedName: addr name_stop);
+				call ExpectSemicolon;
+				ref AskStmt asked: new AskStmt;
+				ref NameExpr target: new NameExpr;
+				target.name is name;
+				target.head.start is name_start;
+				target.head.stop is name_stop;
+				asked.target is target;
+				asked.head.start is tokens:start.start;
+				asked.head.stop is (Later: tokens:start.stop name_stop);
+				return asked;
+			;;
+			is Word.OUT Word.OUTW Word.OUTD
+				call Advance;
+				ref OutStmt sent: new OutStmt;
+				sent.port is (ParseListElement);
+				sent.value is (ParseListElement);
+				call ExpectSemicolon;
+				sent.size is (PortSize: word Word.OUT Word.OUTW);
+				call SetPlace: sent.head start;
+				return sent;
+			;;
+			is Word.ELSE Word.ELIF
+				call FailHere: ('\'' (Words.Text: word) '\' must directly follow the \';;\' that closes an if');
+			;;
+		;;
+	[end: (ParseAssignment: true)]
+
+	[PortSize: Word word: Word.NONE; Word one: Word.NONE; Word two: Word.NONE; : int]
+		if word is one return 1;
+		if word is two return 2;
+	[end: 4]
+
+	# from the token a statement starts with to the last one read
+	[SetPlace: StmtHead head; int start: 0;]
+		head.start is tokens:start.start;
+		head.stop is (Later: tokens:start.stop (PreviousStop));
+	[end]
+
+	# atomic x++ n;  atomic x-- n;  atomic x is v;  atomic x is v when old;
+	[ParseAtomic: : ref Stmt]
+		int start: (Advance);
+		ref AtomicStmt made: new AtomicStmt;
+		made.target is (ParsePostfix: false);
+		int op: pos;
+		if (Accept: TokenKind.PLUS_PLUS) or (Accept: TokenKind.MINUS_MINUS)
+			made.op is AtomicOp.ADD;
+			if tokens:op.kind is TokenKind.MINUS_MINUS
+				made.op is AtomicOp.SUBTRACT;
+			;;
+			if (At: TokenKind.SEMICOLON)
+				made.value is (Number: 1 tokens:op.start tokens:op.stop);
+			;;
+			else
+				made.value is (ParseBitOr);
+			;;
+		;;
+		elif (AcceptWord: Word.IS)
+			made.value is (ParseBitOr);
+			made.op is AtomicOp.SWAP;
+			if (AcceptWord: Word.WHEN)
+				made.op is AtomicOp.COMPARE_SWAP;
+				made.expected is (ParseBitOr);
+			;;
+		;;
+		else
+			call FailHere: ('atomic goes before x++, x--, x is v, or x is v when old, but found ' (Shown: pos));
+		;;
+		call ExpectSemicolon;
+		call SetPlace: made.head start;
+	[end: made]
+
+	[ParseConst: : ref Stmt]
+		int keyword: (Advance);
+		ref ConstDecl made: new ConstDecl;
+		made.type is (ParseType);
+		int name: (ExpectIdentifier: 'a constant name');
+		if not (Accept: TokenKind.COLON) and not (Accept: TokenKind.EQUALS)
+			call FailHere: ('expected \':\' after constant name \'' (Words.Text: tokens:name.word) '\' but found ' (Shown: pos));
+		;;
+		made.value is (ParseExpression);
+		call ExpectSemicolon;
+		made.name is tokens:name.word;
+		made.name_start is tokens:name.start;
+		made.name_stop is tokens:name.stop;
+		call SetPlace: made.head keyword;
+	[end: made]
+
+	# in_brackets: it's a parameter, which the ']' of its method's header can end
+	[ParseVarDecl: bln in_brackets: false; : ref VarDecl]
+		int start: pos;
+		int start_start: tokens:pos.start;
+		int start_stop: tokens:pos.stop;
+		ref VarDecl made: new VarDecl;
+		made.is_new is (AcceptWord: Word.NEW);
+		made.type is (ParseType);
+		int name: (ExpectIdentifier: 'a variable name');
+		call CheckNotKeyword: name 'variable';
+		made.name is tokens:name.word;
+		made.name_start is tokens:name.start;
+		made.name_stop is tokens:name.stop;
+
+		if made.is_new and (AtWord: Word.AT) and not tokens:pos.starts_line
+			# new T name at address;
+			call Advance;
+			made.at_address is (ParseExpression);
+		;;
+		elif (At: TokenKind.OPEN_BRACKET)
+			ref Expr size: (ParseBufferSize: addr made.filled addr made.unsized);
+			made.buffer_size is size;
+			call ParseMoreSizes: made.name size made.filled made.more_sizes;
+			# str lines[8]: [40]; each element holds up to 40 characters
+			if (At: TokenKind.COLON) and (KindAhead: 1) is TokenKind.OPEN_BRACKET
+				call Advance;
+				bln filled: false;
+				bln unsized: false;
+				made.text_size is (ParseBufferSize: addr filled addr unsized);
+			;;
+		;;
+		elif (At: TokenKind.SEMICOLON) or (in_brackets and (At: TokenKind.CLOSE_BRACKET))
+			# no value: starts as zero
+		;;
+		else
+			if not (Accept: TokenKind.COLON) and not (Accept: TokenKind.EQUALS)
+				call FailHere: ('expected \':\' after variable name \'' (Words.Text: made.name) '\' but found ' (Shown: pos));
+			;;
+			if (At: TokenKind.OPEN_BRACKET)
+				made.buffer_size is (ParseBufferSize: addr made.filled addr made.unsized);
+				made.size_after_colon is true;
+			;;
+			else
+				while not (At: TokenKind.SEMICOLON) and not (in_brackets and (At: TokenKind.CLOSE_BRACKET))
+					if (At: TokenKind.END) or (At: TokenKind.CLOSE_BRACE) or (At: TokenKind.DOUBLE_SEMICOLON)
+						call FailAfter: ('expected \';\' to end the declaration of \'' (Words.Text: made.name) '\'');
+					;;
+					ref Expr value: (ParseListElement);
+					made.values.list++ value;
+				;;
+				if made.values.list.len is 0 call FailHere: ('variable \'' (Words.Text: made.name) '\' needs a value');
+			;;
+		;;
+		made.head.start is start_start;
+		made.head.stop is (Later: start_stop (PreviousStop));
+		if in_brackets and (At: TokenKind.CLOSE_BRACKET) return made;
+		call ExpectSemicolon;
+	[end: made]
+
+	# int table[3][2]: the sizes after the first, when there are any. Each is a number of elements,
+	# as the first is then too (not [] or [atmost n]: a row is always whole).
+	[ParseMoreSizes: Word name: Word.NONE; ref Expr first; bln first_filled: false; Exprs more;]
+		while (At: TokenKind.OPEN_BRACKET)
+			int open: pos;
+			bln filled: false;
+			bln unsized: false;
+			ref Expr size: (ParseBufferSize: addr filled addr unsized);
+			if size is empty or filled or first is empty or first_filled
+				ptr<u8> called: (Words.Text: name);
+				call Fail: tokens:open.start tokens:open.stop ('each size of ' called ' is a number of elements, like ' called '[3][2]: an array of more than one size has all of its rows, whole');
+			;;
+			more.list++ size;
+		;;
+	[end]
+
+	# [N], [atmost N] for an array that's filled as it goes, or [] with no size
+	[ParseBufferSize: ptr<bln> filled: 0; ptr<bln> unsized: 0; : ref Expr]
+		call Expect: TokenKind.OPEN_BRACKET '\'[\'';
+		filled:0 is false;
+		unsized:0 is false;
+		if (Accept: TokenKind.CLOSE_BRACKET)
+			unsized:0 is true;
+			return empty;
+		;;
+		bln most: (AcceptWord: Word.ATMOST);
+		ref Expr size: (ParseExpression);
+		call Expect: TokenKind.CLOSE_BRACKET '\']\'';
+		filled:0 is most;
+	[end: size]
+
+	# the values of a log or a throw
+	[ParseValues: int keyword: 0; Exprs values;]
+		while not (At: TokenKind.SEMICOLON)
+			if values.list.len > 0 and (AtEndOfValues: (IndentOf: tokens:keyword.start)) break;
+			if (At: TokenKind.END) or (At: TokenKind.CLOSE_BRACE) or (At: TokenKind.DOUBLE_SEMICOLON) break;
+			ref Expr value: (ParseListElement);
+			values.list++ value;
+		;;
+	[end]
+
+	[ParseLog: : ref Stmt]
+		int keyword: (Advance);
+		ref LogStmt made: new LogStmt;
+		call ParseValues: keyword made.values;
+		if made.values.list.len is 0 call Fail: tokens:keyword.start tokens:keyword.stop ('\'' (Words.Text: tokens:keyword.word) '\' needs something to print');
+		call ExpectSemicolon;
+		made.serial_only is (tokens:keyword.word is Word.DEBUG);
+		call SetPlace: made.head keyword;
+	[end: made]
+
+	# throw 'no such file: ' path;  the values are the error's text, as log reads them
+	[ParseThrow: : ref Stmt]
+		int keyword: (Advance);
+		ref ThrowStmt made: new ThrowStmt;
+		call ParseValues: keyword made.values;
+		if made.values.list.len is 0 call Fail: tokens:keyword.start tokens:keyword.stop '\'throw\' needs the error\'s text, like: throw \'no such file: \' path;';
+		call ExpectSemicolon;
+		call SetPlace: made.head keyword;
+	[end: made]
+
+	# before_throws: the call of an if call ... throws err, whose arguments end at throws, not ';'
+	[ParseCall: bln before_throws: false; : ref CallStmt]
+		int keyword: (Advance);
+		ref CallStmt made: new CallStmt;
+
+		# call target is Name: args;
+		if (At: TokenKind.IDENTIFIER) and (FindIsBeforeCallee)
+			made.result_target is (ParsePostfix: false);
+			if not (AcceptWord: Word.IS) call FailHere: 'expected \'is\'';
+		;;
+
+		# call handlers:i: key;  calls a method variable reached through an index
+		made.callee_start is tokens:pos.start;
+		if (CalleeHasIndex)
+			made.callee_target is (ParsePostfix: true);
+			made.callee_stop is (made.callee_target.Head).stop;
+			made.callee_start is (made.callee_target.Head).start;
+			made.callee is (Words.OfBytes: file.text + made.callee_start made.callee_stop - made.callee_start);
+		;;
+		else
+			int stop: 0;
+			Word name: (ParseQualifiedName: addr stop);
+			made.callee is (CalleeWithTypes: name made.callee_start addr stop);
+			made.callee_stop is stop;
+		;;
+		if (Accept: TokenKind.COLON)
+			while not (At: TokenKind.SEMICOLON) and not (before_throws and (AtWord: Word.THROWS))
+				if (At: TokenKind.END) or (At: TokenKind.CLOSE_BRACE) or (At: TokenKind.DOUBLE_SEMICOLON) or (before_throws and (tokens:pos.starts_line or (AtOneLineWord)))
+					if before_throws call FailAfter: 'expected \'throws\' and a name for the error, like: if call Load: path throws err';
+					call FailAfter: 'expected \';\' to end the call';
+				;;
+				call ParseArgument: made.arguments;
+			;;
+		;;
+		call NoteArguments: made.arguments;
+		if not before_throws
+			call ExpectSemicolon;
+		;;
+		call SetPlace: made.head keyword;
+	[end: made]
+
+	# WithTypes, for a call: the use of the method that it notes starts where the call's name does
+	[CalleeWithTypes: Word callee: Word.NONE; int start: 0; ptr<int> stop: 0; : Word]
+		if not (At: TokenKind.LESS) return callee;
+		last_use is empty;
+		Word whole: (WithTypes: callee stop false);
+		if last_use is not empty
+			last_use.start is start;
+		;;
+	[end: whole]
+
+	# an argument of a call, noted for phi fmt
+	[ParseArgument: Exprs arguments;]
+		int first: pos;
+		ref Expr argument: (ParseListElement);
+		arguments.list++ argument;
+		if noting
+			ListedArgument one;
+			one.first is first;
+			one.last is pos - 1;
+			one.argument is argument;
+			listed++ one;
+		;;
+	[end]
+
+	# (a call's own are noted when it has two or more)
+	[NoteArguments: Exprs arguments;]
+		if noting and arguments.list.len is 1
+			listed.len is listed.len - 1;
+		;;
+	[end]
+
+	# After '(': a name, then ':' followed by a space, as in (Str.Len: text). An index has no space
+	# after the ':' (list:i), so (list:i) stays an element.
+	[AtCallInParens: : bln]
+		int i: (ScanPostfix: 0);
+		if i < 0 return false;
+		# (Lists.Largest<int>: scores), and (Zero<f64>) with nothing to give it
+		if (KindAhead: i) is TokenKind.LESS
+			int types: (TypesEndAhead: i);
+			if types > 0
+				if (KindAhead: types) is TokenKind.CLOSE_PAREN return true;
+				i is types;
+			;;
+		;;
+		int colon: (Ahead: i);
+	[end: tokens:colon.kind is TokenKind.COLON and tokens:(Ahead: i + 1).start > tokens:colon.stop]
+
+	# the callee ahead is more than a name: it has an index, like handlers:i
+	[CalleeHasIndex: : bln]
+		if not (IsName: pos) return false;
+		int name: 1;
+		while (KindAhead: name) is TokenKind.DOT and (KindAhead: name + 1) is TokenKind.IDENTIFIER
+			name is name + 2;
+		;;
+	[end: (ScanPostfix: 0) > name]
+
+	# Looks over name(.name)*, then any indexes (':' with no space after it, then a name, number or
+	# expression in parentheses) and fields: how far on the token after them is, or -1 if no name is
+	# ahead.
+	[ScanPostfix: int i: 0; : int]
+		# (sys.Name: args): a system call, by the name it was declared with
+		int first: (Ahead: i);
+		if not (IsName: first)
+			if tokens:first.word is not Word.SYS or (KindAhead: i + 1) is not TokenKind.DOT return -1;
+		;;
+		i++;
+		while true
+			int t: (Ahead: i);
+			int next: (Ahead: i + 1);
+			if tokens:t.kind is TokenKind.DOT and tokens:next.kind is TokenKind.IDENTIFIER and not tokens:next.starts_line
+				i is i + 2;
+				continue;
+			;;
+			if tokens:t.kind is not TokenKind.COLON or tokens:next.start is not tokens:t.stop or tokens:next.starts_line return i;
+			if tokens:next.kind is TokenKind.IDENTIFIER or tokens:next.kind is TokenKind.NUMBER
+				i is i + 2;
+				continue;
+			;;
+			if tokens:next.kind is not TokenKind.OPEN_PAREN return i;
+			int depth: 0;
+			int j: i + 1;
+			while true
+				TokenKind k: (KindAhead: j);
+				if k is TokenKind.OPEN_PAREN
+					depth++;
+				;;
+				elif k is TokenKind.CLOSE_PAREN
+					depth--;
+				;;
+				elif k is TokenKind.END
+					return -1;
+				;;
+				j++;
+				if depth <= 0 break;
+			;;
+			i is j;
+		;;
+	[end: -1]
+
+	# (Name: args) after the '(' has been read
+	[ParseCallExpr: int open: 0; : ref Expr]
+		ref CallExpr made: new CallExpr;
+		made.callee_start is tokens:pos.start;
+		if (CalleeHasIndex)
+			made.callee_target is (ParsePostfix: true);
+			made.callee_start is (made.callee_target.Head).start;
+			made.callee_stop is (made.callee_target.Head).stop;
+			made.callee is (Words.OfBytes: file.text + made.callee_start made.callee_stop - made.callee_start);
+		;;
+		else
+			int stop: 0;
+			Word name: (ParseQualifiedName: addr stop);
+			made.callee is (CalleeWithTypes: name made.callee_start addr stop);
+			made.callee_stop is stop;
+		;;
+		# (a method that takes types and nothing else: (Zero<f64>))
+		if not (At: TokenKind.CLOSE_PAREN) or not (EndsInTypes: made.callee)
+			call Expect: TokenKind.COLON '\':\'';
+		;;
+		while not (At: TokenKind.CLOSE_PAREN)
+			if (At: TokenKind.END) or (At: TokenKind.SEMICOLON) or (At: TokenKind.CLOSE_BRACE) or (At: TokenKind.DOUBLE_SEMICOLON)
+				call FailAfter: ('expected \')\' to end the call to ' (Words.Text: made.callee));
+			;;
+			call ParseArgument: made.arguments;
+		;;
+		call NoteArguments: made.arguments;
+		int close: (Advance);
+		made.head.start is tokens:open.start;
+		made.head.stop is (Later: tokens:open.stop tokens:close.stop);
+	[end: made]
+
+	[EndsInTypes: Word name: Word.NONE; : bln]
+		int size: (Words.Size: name);
+		if size is 0 return false;
+		ptr<u8> text: (Words.Text: name);
+	[end: text:(size - 1) is '>']
+
+	# Looks ahead for `name is` (or `name:index is`) before the callee. A ':' followed by a space
+	# starts the arguments, so the 'is' in `call Show: a is 1;` is a comparison. However long the name
+	# is (`call list:0.next.next.next.next is ...`): the statement's own end stops the search.
+	[FindIsBeforeCallee: : bln]
+		int i: 1;
+		while true
+			int t: (Ahead: i);
+			if tokens:t.word is Word.IS return true;
+			TokenKind kind: tokens:t.kind;
+			if kind is TokenKind.SEMICOLON or kind is TokenKind.END or tokens:t.starts_line return false;
+			if kind is TokenKind.COLON and tokens:(Ahead: i + 1).start > tokens:t.stop return false;
+			i++;
+		;;
+	[end: false]
+
+	# call Load: path throws err  (an if's condition)
+	[ParseThrows: : ref Expr]
+		ref CallStmt guarded: (ParseCall: true);
+		if not (AcceptWord: Word.THROWS) call FailHere: 'after the call, expected \'throws\' and a name for the error, like: if call Load: path throws err';
+		if not (At: TokenKind.IDENTIFIER) or tokens:pos.starts_line call FailHere: 'expected a name for the error after throws, like: if call Load: path throws err';
+		int name: (Advance);
+		call CheckNotKeyword: name 'variable';
+		# (a variable for the call's answer, used if the method says which answers mean it failed;
+		# numbered in the order they're written, not by where: laying the file out again leaves a
+		# class's own variable, and so the code, as it was)
+		int start: guarded.head.start;
+		int stop: guarded.head.stop;
+		ref TypeRef type: (PlainType: Word.INT start stop);
+		ref VarDecl answer: (Declared: type (Words.Of: ('answer#' answer_count)) start stop);
+		answer_count++;
+		ref ThrowsExpr made: new ThrowsExpr;
+		made.guarded is guarded;
+		made.answer is answer;
+		made.name is tokens:name.word;
+		made.name_start is tokens:name.start;
+		made.name_stop is tokens:name.stop;
+		made.head.start is start;
+		made.head.stop is (Later: stop tokens:name.stop);
+	[end: made]
+
+	# the statements that can follow an if's condition on the same line
+	[AtOneLineWord: : bln]
+		Word word: tokens:pos.word;
+	[end: word is Word.RETURN or word is Word.BREAK or word is Word.CONTINUE or word is Word.CALL or word is Word.EXIT]
+
+	[ParseIf: : ref Stmt]
+		int keyword: (Advance);
+		last_has_when is empty;
+		in_condition is true;
+		ref Expr condition: empty;
+		if (AtWord: Word.CALL)
+			condition is (ParseThrows);
+		;;
+		else
+			condition is (ParseExpression);
+		;;
+		in_condition is false;
+		call Accept: TokenKind.SEMICOLON;
+		ref HasWhenExpr find: empty;
+		if condition is HasWhenExpr search
+			find is search as ref;
+		;;
+		if last_has_when is not empty and find is not last_has_when
+			call Say: last_has_when.head.start last_has_when.head.stop '`has ... when` is the whole condition of an if, not part of one; put the rest after the `when`: if players has p when p.score is 0 and p.lives > 0';
+		;;
+		last_has_when is empty;
+		if find is not empty
+			Word found: (Words.Of: ('has#' (file.Units: tokens:keyword.start) '_' has_when_count));
+			has_when_count++;
+			condition is (Name: found find.head.start find.head.stop);
+		;;
+
+		ref IfStmt made: new IfStmt;
+		made.condition is condition;
+		made.head.start is tokens:keyword.start;
+		made.head.stop is (Later: tokens:keyword.stop (condition.Head).stop);
+		ref Stmt whole: made;
+		if find is not empty
+			whole is (FindFirst: find made keyword);
+		;;
+
+		when condition
+			is ThrowsExpr thrown
+				# if call Load: path throws err: inside, err is the error
+				ref TypeRef type: (PlainType: Word.ERROR_STRUCT thrown.name_start thrown.name_stop);
+				ref Stmt err: (Declared: type thrown.name thrown.name_start thrown.name_stop);
+				made.then.list++ err;
+			;;
+			is IsTypeExpr test
+				# if thing is Player p: inside, p is the Player it holds
+				test.declares is true;
+				ref Expr value: test.value;
+				ref Stmt narrowed: (NarrowedDecl: value test.type_name test.type_start test.type_stop test.name test.name_start test.name_stop);
+				made.then.list++ narrowed;
+			;;
+		;;
+
+		# a guard on one line, with no ;; :  if key is 27 return true;
+		if not tokens:pos.starts_line and (AtOneLineWord)
+			ref Stmt only: (ParseStatement);
+			made.then.list++ only;
+			if (AtWord: Word.ELIF) or (AtWord: Word.ELSE)
+				call FailHere: ('an if on one line can\'t have an ' (Words.Text: tokens:pos.word) '; write the if as a block, ending in ;;');
+			;;
+			return whole;
+		;;
+
+		# if k is 'p' tool is 1; would otherwise read as a block that never closes
+		if not tokens:pos.starts_line
+			if (At: TokenKind.EQUALS) call FailHere: 'to compare, write is or ==, as in if count is 5; one = gives a variable its value where it\'s declared';
+			if not (At: TokenKind.END) and not (At: TokenKind.DOUBLE_SEMICOLON)
+				call FailHere: 'an if on one line can only return, break, continue, call or exit; for anything else, put it on the next line and close the if with ;;';
+			;;
+		;;
+
+		call ParseBlock: 'if' made.then;
+
+		if (AtWord: Word.ELIF)
+			made.has_else is true;
+			ref Stmt next: (ParseIf);
+			made.otherwise.list++ next;
+		;;
+		elif (AcceptWord: Word.ELSE)
+			made.has_else is true;
+			# (C's else if: read on, it's an if inside the else that's never closed, and the error
+			# would come at the method's end; said here, it's read as the elif meant)
+			if (AtWord: Word.IF) and not tokens:pos.starts_line
+				call Say: tokens:pos.start tokens:pos.stop 'else if is written elif here, as in elif count is 2';
+				ref Stmt next: (ParseIf);
+				made.otherwise.list++ next;
+				return whole;
+			;;
+			call Accept: TokenKind.SEMICOLON;
+			call ParseBlock: 'else' made.otherwise;
+		;;
+	[end: whole]
+
+	# if list has x when cond ... ;; else ... ;;  as the statements it stands for:
+	#
+	#     bln found: false;
+	#     while each x in list        (x stays in sight after it)
+	#         if cond
+	#             found is true;
+	#             break;
+	#         ;;
+	#     ;;
+	#     if found ... ;; else ... ;;
+	#
+	# in a block of their own. The if's statements come after the loop, not inside it, so a break or
+	# continue among them is about the loop the whole if is in, as it reads.
+	[FindFirst: ref HasWhenExpr find; ref IfStmt then; int keyword: 0; : ref Stmt]
+		int start: find.name_start;
+		int stop: find.name_stop;
+		Word found: Word.NONE;
+		ref Expr condition: then.condition;
+		if condition is NameExpr named
+			found is named.name;
+		;;
+		ref TypeRef flag_type: (PlainType: Word.BLN start stop);
+		ref VarDecl flag: (Declared: flag_type found start stop);
+		ref Expr no: (Truth: false start stop);
+		flag.values.list++ no;
+
+		ref IfStmt ended: new IfStmt;
+		ended.condition is find.condition;
+		ended.head.start is (find.condition.Head).start;
+		ended.head.stop is (find.condition.Head).stop;
+		ref AssignStmt set: new AssignStmt;
+		set.target is (Name: found start stop);
+		set.op is AssignOp.SET;
+		set.value is (Truth: true start stop);
+		set.value_is_whole is true;
+		set.head.start is start;
+		set.head.stop is stop;
+		ended.then.list++ set;
+		ref BreakStmt out_: new BreakStmt;
+		out_.head.start is start;
+		out_.head.stop is stop;
+		ended.then.list++ out_;
+
+		ref WhileEachStmt each_: new WhileEachStmt;
+		ref TypeRef element_type: (PlainType: Word.EACH start stop);
+		ref VarDecl element: (Declared: element_type find.name start stop);
+		element.each_of is find.collection;
+		element.each_finds is true;
+		each_.element is element;
+		each_.index is (EachIndex: start stop);
+		each_.array is find.collection;
+		each_.finds is true;
+		each_.head.start is find.head.start;
+		each_.head.stop is find.head.stop;
+		each_.body.list++ ended;
+
+		ref IfStmt block: new IfStmt;
+		block.condition is (Truth: true tokens:keyword.start tokens:keyword.stop);
+		block.head.start is tokens:keyword.start;
+		block.head.stop is (Later: tokens:keyword.stop find.head.stop);
+		block.then.list++ flag;
+		block.then.list++ each_;
+		block.then.list++ then;
+	[end: block]
+
+	# a while each's count, with a name no program can write
+	[EachIndex: int start: 0; int stop: 0; : ref VarDecl]
+		ref TypeRef type: (PlainType: Word.INT start stop);
+		ref VarDecl made: (Declared: type (Words.Of: ('each#' (file.Units: start))) start stop);
+	[end: made]
+
+	# the name a type test gives the object it found: new Player p, borrowed from value
+	[NarrowedDecl: ref Expr value; Word type_name: Word.NONE; int type_start: 0; int type_stop: 0; Word name: Word.NONE; int name_start: 0; int name_stop: 0; : ref VarDecl]
+		ref TypeRef type: (PlainType: type_name type_start type_stop);
+		ref VarDecl made: (Declared: type name name_start name_stop);
+		made.head.start is type_start;
+		made.head.stop is (Later: type_stop name_stop);
+		made.is_new is true;
+		made.narrows is value;
+	[end: made]
+
+	# when x  /  is a b ... ;;  /  else ... ;;  /  ;;
+	[ParseWhen: : ref Stmt]
+		int keyword: (Advance);
+		ref WhenStmt made: new WhenStmt;
+		made.subject is (ParseExpression);
+		call Accept: TokenKind.SEMICOLON;
+		made.head.start is tokens:keyword.start;
+		made.head.stop is (Later: tokens:keyword.stop (made.subject.Head).stop);
+		while true
+			int word: pos;
+			if (AcceptWord: Word.IS)
+				ref WhenBranch branch: new WhenBranch;
+				branch.start is tokens:word.start;
+				branch.stop is tokens:word.stop;
+				while not tokens:pos.starts_line and not (At: TokenKind.END) and not (At: TokenKind.SEMICOLON) and not (At: TokenKind.DOUBLE_SEMICOLON)
+					ref Expr value: (ParseListElement);
+					branch.values.list++ value;
+				;;
+				call Accept: TokenKind.SEMICOLON;
+				if branch.values.list.len is 0 call Fail: tokens:word.start tokens:word.stop '\'is\' needs the values that pick this branch, like is \'q\' 27';
+				if made.has_else call Fail: tokens:word.start tokens:word.stop 'else comes last in a when, after every is';
+				call ParseBlock: 'is' branch.body;
+				made.branches++ branch;
+			;;
+			elif (AcceptWord: Word.ELSE)
+				call Accept: TokenKind.SEMICOLON;
+				if made.has_else call Fail: tokens:word.start tokens:word.stop 'a when has one else';
+				call ParseBlock: 'else' made.otherwise;
+				made.has_else is true;
+			;;
+			elif (Accept: TokenKind.DOUBLE_SEMICOLON)
+				break;
+			;;
+			else
+				call FailHere: 'expected \'is\' (a branch), \'else\' or \';;\' (the end of the when)';
+			;;
+		;;
+		if made.branches.len is 0 call Fail: tokens:keyword.start tokens:keyword.stop 'a when needs at least one \'is\' branch';
+	[end: made]
+
+	[ParseWhile: : ref Stmt]
+		int keyword: (Advance);
+
+		# while each x in list: each element in turn
+		if (AcceptWord: Word.EACH)
+			int name: (ExpectIdentifier: 'a name for each element');
+			call CheckNotKeyword: name 'variable';
+			if not (AcceptWord: Word.IN) call FailHere: ('expected \'in\' and an array, like while each ' (Words.Text: tokens:name.word) ' in list');
+			ref WhileEachStmt loop: new WhileEachStmt;
+			ref Expr array: (ParseExpression);
+			# while each c in text as int: `as` here is what each of the text's characters is given
+			# as, not the text made another type (which no text or array can be)
+			ref TypeRef as_: empty;
+			if array is CastExpr cast
+				as_ is cast.target_type;
+				array is cast.operand;
+			;;
+			call Accept: TokenKind.SEMICOLON;
+			int start: tokens:name.start;
+			int stop: tokens:name.stop;
+			ref TypeRef type: (PlainType: Word.EACH start stop);
+			ref VarDecl element: (Declared: type tokens:name.word start stop);
+			element.each_of is array;
+			element.each_as is as_;
+			loop.element is element;
+			loop.index is (EachIndex: start stop);
+			loop.array is array;
+			loop.head.start is tokens:keyword.start;
+			loop.head.stop is (Later: tokens:keyword.stop (array.Head).stop);
+			call ParseBlock: 'while each loop' loop.body;
+			return loop;
+		;;
+
+		ref WhileStmt made: new WhileStmt;
+		if (AtDeclaration)
+			# while int i: 0; i < 10; i++;
+			made.init is (ParseVarDecl: false);
+			made.condition is (ParseExpression);
+			call ExpectSemicolon;
+			made.step is (ParseAssignment: false);
+			call Accept: TokenKind.SEMICOLON;
+			call SetPlace: made.head keyword;
+		;;
+		else
+			made.condition is (ParseExpression);
+			call Accept: TokenKind.SEMICOLON;
+			made.head.start is tokens:keyword.start;
+			made.head.stop is (Later: tokens:keyword.stop (made.condition.Head).stop);
+		;;
+		call ParseBlock: 'while loop' made.body;
+	[end: made]
+
+	# the operator of an assignment, past it; false when there's none
+	[AcceptAssignOp: ptr<AssignOp> op: 0; : bln]
+		op:0 is AssignOp.SET;
+		if (AcceptWord: Word.IS) return true;
+		when tokens:pos.kind
+			is TokenKind.EQUALS
+			;;
+			is TokenKind.PLUS_PLUS
+				op:0 is AssignOp.ADD;
+			;;
+			is TokenKind.MINUS_MINUS
+				op:0 is AssignOp.SUBTRACT;
+			;;
+			is TokenKind.STAR_STAR
+				op:0 is AssignOp.MULTIPLY;
+			;;
+			is TokenKind.SLASH_SLASH
+				op:0 is AssignOp.DIVIDE;
+			;;
+			is TokenKind.PERCENT_PERCENT
+				op:0 is AssignOp.MODULO;
+			;;
+			is TokenKind.CARET_CARET
+				op:0 is AssignOp.POWER;
+			;;
+			else
+				return false;
+			;;
+		;;
+		pos++;
+	[end: true]
+
+	[ParseAssignment: bln needs_semicolon: true; : ref Stmt]
+		ref Expr target: (ParsePostfix: false);
+		int start: (target.Head).start;
+		int stop: (target.Head).stop;
+
+		if (AtWord: Word.TAKES) and not tokens:pos.starts_line
+			call Advance;
+			ref TakesStmt taken: new TakesStmt;
+			taken.target is target;
+			taken.source is (ParsePostfix: false);
+			if needs_semicolon
+				call ExpectSemicolon;
+			;;
+			taken.head.start is start;
+			taken.head.stop is (Later: stop (PreviousStop));
+			return taken;
+		;;
+
+		ref AssignStmt made: new AssignStmt;
+		int sign: pos;
+		if not (AcceptAssignOp: addr made.op)
+			if tokens:pos.starts_line or (At: TokenKind.END)
+				# a name alone on its line: it's the name that's wrong, and the next line is its own
+				# statement, which is still read (so its mistakes are found and its names known)
+				call Say: start stop ('expected an assignment like \'x is 5;\' or \'x++;\' after \'' (Slice: start stop) '\'');
+				ref UnsafeStmt nothing: new UnsafeStmt;
+				nothing.head.start is start;
+				nothing.head.stop is stop;
+				return nothing;
+			;;
+			call FailHere: ('expected an assignment like \'x is 5;\' or \'x++;\' but found ' (Shown: pos));
+		;;
+		made.target is target;
+		AssignOp op: made.op;
+
+		# x++; and x--; step by one
+		bln by_one: op is AssignOp.ADD or op is AssignOp.SUBTRACT;
+		bln bare: (At: TokenKind.SEMICOLON) or (tokens:pos.starts_line and by_one);
+		int value_start: pos;
+		if bare and by_one
+			made.value is (Number: 1 tokens:sign.start tokens:sign.stop);
+		;;
+		else
+			made.value is (ParseExpression);
+		;;
+
+		if tokens:sign.word is Word.IS
+			ref Expr value: made.value;
+			call WarnOfComparison: value sign start stop;
+		;;
+
+		# the right side as a list builds a str: line is 'Ln ' n ', Col ' col;
+		int indent: (IndentOf: start);
+		bln whole: (AtEndOfValues: indent);
+		if needs_semicolon and not bare and (op is AssignOp.SET or op is AssignOp.ADD)
+			if (HasListMinus: value_start pos)
+				# the first value reads differently as a list ('!' -3 is two values): read it again
+				pos is value_start;
+				made.has_values is true;
+			;;
+			elif not whole
+				made.has_values is true;
+				made.values.list++ made.value;
+			;;
+			if made.has_values
+				while not (AtEndOfValues: indent)
+					ref Expr next: (ParseListElement);
+					made.values.list++ next;
+				;;
+			;;
+		;;
+		if needs_semicolon
+			call ExpectSemicolon;
+		;;
+		made.value_is_whole is whole;
+		made.bare is bare;
+		made.head.start is start;
+		made.head.stop is (Later: stop (PreviousStop));
+	[end: made]
+
+	# x is a is b; stores whether they're equal: a warning, unless it's in parentheses
+	[WarnOfComparison: ref Expr value; int sign: 0; int start: 0; int stop: 0;]
+		if value is BinaryExpr compare
+			if compare.op is not BinaryOp.EQUAL and compare.op is not BinaryOp.NOT_EQUAL return;
+			if compare.exists_test return;
+			bln by_word: false;
+			while int i: (compare.left.Head).stop; i + 1 < (compare.right.Head).start; i++;
+				if file.text:i is 'i' and file.text:(i + 1) is 's'
+					by_word is true;
+				;;
+			;;
+			if not by_word or (InParens: compare.head.start) return;
+			str text: (Slice: compare.head.start compare.head.stop);
+			call bag.Warning: file tokens:sign.start tokens:sign.stop ('this stores whether ' text ' in \'' (Slice: start stop) '\'; write (' text ') to make that clear');
+		;;
+	[end]
+
+	# The end of a list of values: ';', or a new line that isn't indented deeper than the statement's
+	# first line (indent), since a deeper line carries on the list.
+	[AtEndOfValues: int indent: 0; : bln]
+		when tokens:pos.kind
+			is TokenKind.SEMICOLON TokenKind.END TokenKind.CLOSE_BRACE TokenKind.DOUBLE_SEMICOLON
+				return true;
+			;;
+		;;
+		if not tokens:pos.starts_line return false;
+	[end: (IndentOf: tokens:pos.start) <= indent]
+
+	# the width of the spaces and tabs that start the line a place is on (a tab counts as 4)
+	[IndentOf: int place: 0; : int]
+		int i: place;
+		while i > 0 and file.text:(i - 1) is not '\n'
+			i--;
+		;;
+		int width: 0;
+		while i < place
+			if file.text:i is '\t'
+				width is width + 4;
+			;;
+			elif file.text:i is ' '
+				width++;
+			;;
+			else
+				break;
+			;;
+			i++;
+		;;
+	[end: width]
+
+	# Whether tokens from..to have a '-' outside parentheses that a list would read as the start of a
+	# negative value (a space before it, none after: `6 -1`).
+	[HasListMinus: int from: 0; int to: 0; : bln]
+		int depth: 0;
+		while int i: from; i < to; i++;
+			when tokens:i.kind
+				is TokenKind.OPEN_PAREN TokenKind.OPEN_BRACKET
+					depth++;
+				;;
+				is TokenKind.CLOSE_PAREN TokenKind.CLOSE_BRACKET
+					depth--;
+				;;
+				is TokenKind.MINUS
+					if depth is 0 and i > from and i + 1 < count and tokens:i.start > tokens:(i - 1).stop and tokens:(i + 1).start is tokens:i.stop return true;
+				;;
+			;;
+		;;
+	[end: false]
+
+	# true when what's just before a place (but for spaces) is '('
+	[InParens: int place: 0; : bln]
+		int i: place - 1;
+		while i >= 0 and (file.text:i is ' ' or file.text:i is '\t')
+			i--;
+		;;
+		if i < 0 return false;
+	[end: file.text:i is '(']
+
+	# ------------------------------------------------------------ expressions
+	#
+	# lowest to highest: or, and, comparison, |, ^, &, << >>, + -, * / %, unary, postfix
+
+	[ParseExpression: : ref Expr]
+		# inside ( ) and [ ] a '-' always subtracts
+		bln outer: in_list;
+		in_list is false;
+		ref Expr value: (ParseOr);
+		in_list is outer;
+	[end: value]
+
+	# one value of a list with spaces between: in `3 1 -2`, the '-2' is its own value
+	[ParseListElement: : ref Expr]
+		bln outer: in_list;
+		in_list is true;
+		ref Expr value: (ParseOr);
+		in_list is outer;
+	[end: value]
+
+	# A '-' with a space before it and none after (as in `6 -1`) starts a negative value in a list
+	# instead of subtracting. `6 - 1` and `6-1` still subtract.
+	[AtNegativeListValue: : bln]
+		if not in_list or tokens:pos.kind is not TokenKind.MINUS return false;
+	[end: tokens:pos.start > (PreviousStop) and tokens:(Ahead: 1).start is tokens:pos.stop]
+
+	# A binary operator goes on the same line as its left side, which is how `if ready` with a
+	# statement on the next line knows where the condition ends. Inside parentheses the ')' says
+	# where it ends, so one can start a line there.
+	[OperatorMayFollow: : bln]
+	[end: paren_depth > 0 or not tokens:pos.starts_line]
+
+	[AtOperator: TokenKind kind: TokenKind.END; : bln]
+	[end: tokens:pos.kind is kind and (paren_depth > 0 or not tokens:pos.starts_line)]
+
+	[AtOperatorWord: Word word: Word.NONE; : bln]
+	[end: tokens:pos.word is word and (paren_depth > 0 or not tokens:pos.starts_line)]
+
+	[Binary: BinaryOp op: BinaryOp.ADD; ref Expr left; ref Expr right; : ref Expr]
+		ref BinaryExpr made: new BinaryExpr;
+		made.op is op;
+		made.left is left;
+		made.right is right;
+		ptr<ExprHead> first: (left.Head);
+		made.head.start is first.start;
+		made.head.stop is (Later: first.stop (right.Head).stop);
+	[end: made]
+
+	[Number: i64 value: 0; int start: 0; int stop: 0; : ref Expr]
+		ref NumberExpr made: new NumberExpr;
+		made.value is value;
+		made.head.start is start;
+		made.head.stop is stop;
+	[end: made]
+
+	[Truth: bln value: false; int start: 0; int stop: 0; : ref Expr]
+		ref BoolExpr made: new BoolExpr;
+		made.value is value;
+		made.head.start is start;
+		made.head.stop is stop;
+	[end: made]
+
+	[Name: Word name: Word.NONE; int start: 0; int stop: 0; : ref Expr]
+		ref NameExpr made: new NameExpr;
+		made.name is name;
+		made.head.start is start;
+		made.head.stop is stop;
+	[end: made]
+
+	# or, and `and`, which binds tighter: a or b and c is a or (b and c)
+	[ParseOr: : ref Expr]
+		ref Expr left: empty;
+		call ReadComparison: left;
+		if tokens:pos.word is not Word.AND and tokens:pos.word is not Word.OR return left;
+		call ReadAnds: left;
+		while (AtOperatorWord: Word.OR)
+			call Advance;
+			ref Expr right: empty;
+			call ReadComparison: right;
+			call ReadAnds: right;
+			left is (Binary: BinaryOp.OR left right);
+		;;
+	[end: left]
+
+	# the rest of a and b and c, after a
+	[ReadAnds: ref Expr left;]
+		while (AtOperatorWord: Word.AND)
+			call Advance;
+			ref Expr right: empty;
+			call ReadComparison: right;
+			left is (Binary: BinaryOp.AND left right);
+		;;
+	[end]
+
+	[Exists: ref Expr of; int word: 0; : ref Expr]
+		ref BinaryExpr made: new BinaryExpr;
+		made.op is BinaryOp.GREATER_EQUAL;
+		made.left is of;
+		made.right is (Number: 0 tokens:word.start tokens:word.stop);
+		made.exists_test is true;
+		made.head.start is (of.Head).start;
+		made.head.stop is (Later: (of.Head).stop tokens:word.stop);
+	[end: made]
+
+	# These set the ref they're given, where one that gave a ref back would make an object for it:
+	# most expressions are one name or number, which comes up through all of them.
+	[ReadComparison: ref Expr left;]
+		call ReadBinary: left 1;
+		if not (OperatorMayFollow) return;
+		Word word: tokens:pos.word;
+		BinaryOp op: BinaryOp.ADD;      # (none)
+
+		if word is Word.EXISTS
+			# index exists: there is one (not less than zero; for an object, not empty). `not` before
+			# it is about the whole of it: not index exists
+			int place: (Advance);
+			if (OperatorMayFollow) and ((AtWord: Word.IS) or (AtWord: Word.EXISTS) or (AtComparisonWord))
+				call FailHere: 'exists is the whole question; for the other answer, write `not x exists`';
+			;;
+			if left is UnaryExpr unary
+				if unary.op is UnaryOp.NOT
+					ref Expr operand: unary.operand;
+					ref UnaryExpr made: new UnaryExpr;
+					made.op is UnaryOp.NOT;
+					made.operand is (Exists: operand place);
+					made.head.start is unary.head.start;
+					made.head.stop is (Later: unary.head.stop tokens:place.stop);
+					left is made;
+					return;
+				;;
+			;;
+			left is (Exists: left place);
+			return;
+		;;
+		if word is Word.IS
+			call Advance;
+			op is BinaryOp.EQUAL;
+			if (AcceptWord: Word.NOT)
+				op is BinaryOp.NOT_EQUAL;
+			;;
+			# thing is Player p: does the interface value hold a Player (then p is it)
+			elif (IsName: pos) and (IsName: (Ahead: 1)) and not tokens:(Ahead: 1).starts_line and (KindAhead: 2) is not TokenKind.DOT
+				int type: (Advance);
+				int name: (Advance);
+				ref IsTypeExpr test: new IsTypeExpr;
+				test.value is left;
+				test.type_name is tokens:type.word;
+				test.type_start is tokens:type.start;
+				test.type_stop is tokens:type.stop;
+				test.name is tokens:name.word;
+				test.name_start is tokens:name.start;
+				test.name_stop is tokens:name.stop;
+				test.head.start is (left.Head).start;
+				test.head.stop is (Later: (left.Head).stop tokens:name.stop);
+				left is test;
+				return;
+			;;
+		;;
+		elif word is Word.HAS
+			left is (ParseHas: left);
+			return;
+		;;
+		elif word is not Word.NONE
+			op is (ComparisonWord: word BinaryOp.ADD);
+			if op is BinaryOp.ADD return;
+			call Advance;
+		;;
+		else
+			if tokens:pos.starts_line return;
+			op is (ComparisonSign: tokens:pos.kind);
+			if op is BinaryOp.ADD return;
+			call Advance;
+		;;
+
+		ref Expr right: empty;
+		call ReadBinary: right 1;
+		left is (Binary: op left right);
+		if (OperatorMayFollow) and ((AtWord: Word.IS) or (AtComparisonWord) or (ComparisonSign: tokens:pos.kind) is not BinaryOp.ADD)
+			call FailHere: 'comparisons can\'t be chained; use parentheses, like (a < b) is false, or \'and\'';
+		;;
+	[end]
+
+	[AtComparisonWord: : bln]
+	[end: (ComparisonWord: tokens:pos.word BinaryOp.ADD) is not BinaryOp.ADD and (OperatorMayFollow)]
+
+	# list has x, text has 'abc'
+	[ParseHas: ref Expr left; : ref Expr]
+		call Advance;
+		ref Expr value: (ParseBitOr);
+		int start: (left.Head).start;
+		int stop: (left.Head).stop;
+		if not (AtOperatorWord: Word.WHEN)
+			ref HasExpr made: new HasExpr;
+			made.collection is left;
+			made.value is value;
+			made.head.start is start;
+			made.head.stop is (Later: stop (value.Head).stop);
+			return made;
+		;;
+		# list has x when x.score is 0: the first element the condition holds for
+		# (what's wrong is said, and it's read on as what it would be, so the lines after aren't each an error too)
+		int when_: (Advance);
+		bln wrong: true;
+		Word name: Word.NONE;
+		if value is NameExpr named
+			if not (Words.IsReserved: named.name) and not (HasDot: named.name)
+				name is named.name;
+				wrong is false;
+			;;
+		;;
+		if wrong
+			call Say: (value.Head).start (value.Head).stop 'before `when` goes a name for the element that\'s looked for, as in: if players has p when p.score is 0';
+		;;
+		if not in_condition or paren_depth > 0
+			if not wrong
+				call Say: tokens:when_.start tokens:when_.stop '`has ... when` is the whole condition of an if (if players has p when p.score is 0): inside the if, p is the one that was found';
+			;;
+			wrong is true;
+		;;
+		ref Expr holds: (ParseExpression);
+		stop is (Later: stop (holds.Head).stop);
+		if wrong return (Truth: false start stop);
+		ref HasWhenExpr find: new HasWhenExpr;
+		find.collection is left;
+		find.name is name;
+		find.name_start is (value.Head).start;
+		find.name_stop is (value.Head).stop;
+		find.condition is holds;
+		find.head.start is start;
+		find.head.stop is stop;
+		last_has_when is find;
+	[end: find]
+
+	[HasDot: Word name: Word.NONE; : bln]
+		ptr<u8> text: (Words.Text: name);
+		while int i: 0; text:i is not 0; i++;
+			if text:i is '.' return true;
+		;;
+	[end: false]
+
+	[ParseBitOr: : ref Expr]
+		ref Expr value: empty;
+		call ReadBinary: value 1;
+	[end: value]
+
+	# How tightly an operator between two values binds, | the loosest and * / % the tightest, and
+	# which it is; 0 for anything else.
+	[Strength: TokenKind kind: TokenKind.END; ptr<BinaryOp> op: 0; : int]
+		when kind
+			is TokenKind.PIPE
+				op:0 is BinaryOp.BIT_OR;
+				return 1;
+			;;
+			is TokenKind.CARET
+				op:0 is BinaryOp.BIT_XOR;
+				return 2;
+			;;
+			is TokenKind.AMPERSAND
+				op:0 is BinaryOp.BIT_AND;
+				return 3;
+			;;
+			is TokenKind.LESS_LESS
+				op:0 is BinaryOp.SHIFT_LEFT;
+				return 4;
+			;;
+			is TokenKind.GREATER_GREATER
+				op:0 is BinaryOp.SHIFT_RIGHT;
+				return 4;
+			;;
+			is TokenKind.PLUS
+				op:0 is BinaryOp.ADD;
+				return 5;
+			;;
+			is TokenKind.MINUS
+				op:0 is BinaryOp.SUBTRACT;
+				return 5;
+			;;
+			is TokenKind.STAR
+				op:0 is BinaryOp.MULTIPLY;
+				return 6;
+			;;
+			is TokenKind.SLASH
+				op:0 is BinaryOp.DIVIDE;
+				return 6;
+			;;
+			is TokenKind.PERCENT
+				op:0 is BinaryOp.MODULO;
+				return 6;
+			;;
+			else
+				return 0;
+			;;
+		;;
+	[end: 0]
+
+	# values with operators at least this strong between them, from left to right: 8 - 2 - 1 is 5
+	[ReadBinary: ref Expr left; int least: 1;]
+		call ReadUnary: left;
+		while true
+			BinaryOp op: BinaryOp.ADD;
+			int strength: (Strength: tokens:pos.kind addr op);
+			if strength < least or not (OperatorMayFollow) return;
+			if op is BinaryOp.SUBTRACT and (AtNegativeListValue) return;
+			call Advance;
+			ref Expr right: empty;
+			call ReadBinary: right strength + 1;
+			left is (Binary: op left right);
+		;;
+	[end]
+
+	# a unary expression, then any number of `as Type`: w:0.data as ptr<Note>, or p as u8[count]
+	[ReadUnary: ref Expr value;]
+		call ReadOperand: value;
+		while (AtOperatorWord: Word.AS)
+			call Advance;
+			int start: (value.Head).start;
+			int stop: (value.Head).stop;
+			ref TypeRef type: empty;
+			# root as ref: a reference to it, for a ref to hold (it takes no type: a ref Node's is its own)
+			bln as_ref: (AtWord: Word.REF);
+			if as_ref
+				type is (PlainType: Word.REF tokens:pos.start tokens:pos.stop);
+				call Advance;
+			;;
+			else
+				type is (ParseType);
+			;;
+			if not as_ref and (At: TokenKind.OPEN_BRACKET) and not tokens:pos.starts_line
+				call Advance;
+				ref PointerViewExpr view: new PointerViewExpr;
+				view.pointer is value;
+				view.element_type is type;
+				view.count is (ParseExpression);
+				int close: (Expect: TokenKind.CLOSE_BRACKET '\']\'');
+				view.head.start is start;
+				view.head.stop is (Later: stop tokens:close.stop);
+				value is view;
+			;;
+			else
+				ref CastExpr cast: new CastExpr;
+				cast.operand is value;
+				cast.target_type is type;
+				cast.head.start is start;
+				cast.head.stop is (Later: stop type.stop);
+				value is cast;
+			;;
+		;;
+	[end]
+
+	[ReadOperand: ref Expr value;]
+		int t: pos;
+		TokenKind kind: tokens:t.kind;
+		Word word: tokens:t.word;
+		int start: tokens:t.start;
+		int stop: tokens:t.stop;
+		if word > Word.FOREIGN
+			call ReadPostfix: value false;
+			return;
+		;;
+
+		if kind is TokenKind.MINUS or kind is TokenKind.BANG or kind is TokenKind.TILDE or word is Word.NOT
+			call Advance;
+			ref Expr operand: empty;
+			call ReadOperand: operand;
+			stop is (Later: stop (operand.Head).stop);
+			if kind is TokenKind.MINUS
+				if operand is NumberExpr n
+					value is (Number: 0 - n.value start stop);
+					return;
+				;;
+				if operand is DecimalExpr d
+					ref DecimalExpr negative: new DecimalExpr;
+					negative.bits is d.bits ^ 0x8000000000000000;
+					negative.head.start is start;
+					negative.head.stop is stop;
+					value is negative;
+					return;
+				;;
+			;;
+			ref UnaryExpr made: new UnaryExpr;
+			made.op is UnaryOp.NOT;
+			if kind is TokenKind.MINUS
+				made.op is UnaryOp.NEGATE;
+			;;
+			elif kind is TokenKind.TILDE
+				made.op is UnaryOp.BIT_NOT;
+			;;
+			made.operand is operand;
+			made.head.start is start;
+			made.head.stop is stop;
+			value is made;
+			return;
+		;;
+
+		when word
+			is Word.NONE
+				call ReadPostfix: value false;
+				return;
+			;;
+			is Word.ATOMIC
+				# atomic x is v when old, as a value: true if x was old (a compare and swap)
+				call Advance;
+				ref AtomicExpr swap: new AtomicExpr;
+				swap.target is (ParsePostfix: false);
+				if not (AcceptWord: Word.IS) call FailHere: 'as a value, atomic is a compare and swap: atomic x is v when old';
+				swap.value is (ParseBitOr);
+				if not (AcceptWord: Word.WHEN) call FailHere: 'as a value, atomic is a compare and swap: atomic x is v when old';
+				swap.expected is (ParseBitOr);
+				swap.head.start is start;
+				swap.head.stop is (Later: stop (PreviousStop));
+				value is swap;
+				return;
+			;;
+			is Word.NEW
+				call Advance;
+				ref TypeRef type: (ParseType);
+				ref NewExpr made: new NewExpr;
+				made.element_type is type;
+				int finish: type.stop;
+				if (At: TokenKind.OPEN_BRACKET) and not tokens:pos.starts_line
+					call Advance;
+					made.count is (ParseExpression);
+					finish is tokens:(Expect: TokenKind.CLOSE_BRACKET '\']\'').stop;
+				;;
+				made.head.start is start;
+				made.head.stop is (Later: stop finish);
+				value is made;
+				return;
+			;;
+			is Word.ADDR
+				call Advance;
+				ref AddrExpr made: new AddrExpr;
+				made.foreign_call is (AcceptWord: Word.FOREIGN);
+				made.operand is (ParsePostfix: false);
+				made.head.start is start;
+				made.head.stop is (Later: stop (made.operand.Head).stop);
+				value is made;
+				return;
+			;;
+			is Word.VEC
+				# vec<f32>.len: how many lanes it has, as v.len is for a value
+				if (KindAhead: 1) is TokenKind.LESS
+					ref SizeofExpr made: new SizeofExpr;
+					made.type_name is (ParseType);
+					call Expect: TokenKind.DOT '\'.len\' after vec<...>, for how many lanes it has (vec<f32>.len)';
+					int len: (ExpectIdentifier: 'len, for how many lanes it has');
+					if tokens:len.word is not Word.LEN
+						call Say: tokens:len.start tokens:len.stop 'a vec\'s type has .len, how many lanes it has; its methods are called on a value';
+					;;
+					made.lanes is true;
+					made.head.start is start;
+					made.head.stop is (Later: stop tokens:len.stop);
+					value is made;
+					return;
+				;;
+			;;
+			is Word.SIZEOF
+				call Advance;
+				ref SizeofExpr made: new SizeofExpr;
+				made.head.start is start;
+				# a type keyword or ptr<T> is a type; a name may be a struct or a variable, which the
+				# binder decides
+				if (AtTypeName)
+					made.type_name is (ParseType);
+					made.head.stop is (Later: stop made.type_name.stop);
+				;;
+				else
+					made.operand is (ParsePostfix: false);
+					made.head.stop is (Later: stop (made.operand.Head).stop);
+				;;
+				value is made;
+				return;
+			;;
+			is Word.IN Word.INW Word.IND
+				call Advance;
+				ref InExpr made: new InExpr;
+				ref Expr port: empty;
+				call ReadOperand: port;
+				made.port is port;
+				made.size is (PortSize: word Word.IN Word.INW);
+				made.head.start is start;
+				made.head.stop is (Later: stop (made.port.Head).stop);
+				value is made;
+				return;
+			;;
+		;;
+		call ReadPostfix: value false;
+	[end]
+
+	# after sizeof: what's plainly a type
+	[AtTypeName: : bln]
+		Word word: tokens:pos.word;
+		if word is Word.NONE return false;
+		if (Words.IsType: word) return true;
+		if has_given
+			while int i: 0; i < given.len; i++;
+				if given:i.name is word return true;
+			;;
+		;;
+	[end: (IsName: pos) and (TypesEndAhead: 1) > 0]
+
+	# name, name:index, name:i:j, tasks:i.field, (Find: id).field, (Find: id):0.field
+	# stop_at_arguments: for a callee, whose arguments a ':' followed by a space starts, not an index
+	[ParsePostfix: bln stop_at_arguments: false; : ref Expr]
+		ref Expr value: empty;
+		call ReadPostfix: value stop_at_arguments;
+	[end: value]
+
+	[ReadPostfix: ref Expr value; bln stop_at_arguments: false;]
+		bln in_parens: tokens:pos.kind is TokenKind.OPEN_PAREN;
+		call ReadPrimary: value;
+		if tokens:pos.starts_line return;
+		TokenKind after: tokens:pos.kind;
+		if after is not TokenKind.COLON and after is not TokenKind.DOT return;
+
+		bln indexed: false;             # it can have an index after it
+		bln fielded: false;             # and a field
+		bln result: false;              # a call's result, which can be used as a variable's can
+		when value
+			is NameExpr n
+				indexed is true;
+				result is (in_parens and n.in_parens);
+			;;
+			is IndexExpr i
+				indexed is true;
+				fielded is true;
+			;;
+			is MemberExpr m
+				indexed is true;
+				fielded is true;
+				result is (in_parens and m.in_parens);
+			;;
+			is CallExpr c
+				result is in_parens;
+			;;
+		;;
+
+		while not tokens:pos.starts_line
+			if (At: TokenKind.COLON)
+				if stop_at_arguments and tokens:(Ahead: 1).start > tokens:pos.stop break;
+				if not result and not indexed break;
+				call Advance;
+				ref IndexExpr element: new IndexExpr;
+				element.target is value;
+				element.index is (ParseIndex);
+				element.head.start is (value.Head).start;
+				element.head.stop is (Later: (value.Head).stop (element.index.Head).stop);
+				value is element;
+			;;
+			elif (At: TokenKind.DOT)
+				if (not result and not fielded) or (KindAhead: 1) is not TokenKind.IDENTIFIER break;
+				result is false;
+				call Advance;
+				int member: (Advance);
+				ref MemberExpr field: new MemberExpr;
+				field.target is value;
+				field.member is tokens:member.word;
+				field.member_start is tokens:member.start;
+				field.member_stop is tokens:member.stop;
+				field.head.start is (value.Head).start;
+				field.head.stop is (Later: (value.Head).stop tokens:member.stop);
+				value is field;
+			;;
+			else
+				break;
+			;;
+			indexed is true;
+			fielded is true;
+		;;
+	[end]
+
+	# The index after ':' is a number, a single name, a class's constant or variable (list:Wm.NOTEPAD)
+	# or an expression in parentheses, so that tasks:i.id means (tasks:i).id. Write arr:(t.count) for
+	# anything longer.
+	[ParseIndex: : ref Expr]
+		if not (IsName: pos)
+			ref Expr value: empty;
+			call ReadPrimary: value;
+			return value;
+		;;
+		int name: (Advance);
+		int next: (Ahead: 1);
+		if (At: TokenKind.DOT) and tokens:next.kind is TokenKind.IDENTIFIER and not tokens:next.starts_line and (IsClassMember: tokens:name.word tokens:next.word)
+			call Advance;
+			int member: (Advance);
+			qualified.bytes.len is 0;
+			call qualified.Add: (Words.Text: tokens:name.word);
+			call qualified.AddByte: '.';
+			call qualified.Add: (Words.Text: tokens:member.word);
+			return (Name: (Words.OfBytes: addr qualified.bytes:0 qualified.bytes.len) tokens:name.start (Later: tokens:name.stop tokens:member.stop));
+		;;
+	[end: (Name: tokens:name.word tokens:name.start tokens:name.stop)]
+
+	# Class names are PascalCase and variables lowerCamelCase, so Wm.NOTEPAD and Wm.count name a
+	# class's member, while i.id and CURRENT.id are a field of the element.
+	[IsClassMember: Word first: Word.NONE; Word member: Word.NONE; : bln]
+		if not (Casing.IsUpper: (Utf8.At: (Words.Text: first) 0)) return false;
+	[end: (HasSmall: first) or not (HasSmall: member)]
+
+	# does a name have a small letter in it?
+	[HasSmall: Word name: Word.NONE; : bln]
+		ptr<u8> text: (Words.Text: name);
+		int i: 0;
+		while text:i is not 0
+			if text:i < 0x80
+				if text:i >= 'a' and text:i <= 'z' return true;
+				i++;
+				continue;
+			;;
+			if (Casing.IsLower: (Utf8.At: text i)) return true;
+			i is i + (Utf8.Size: text i);
+		;;
+	[end: false]
+
+	# what's after a '(': a call, (Name), one value, or several that make one text
+	[ParseInParens: int open: 0; : ref Expr]
+		if (AtCallInParens) return (ParseCallExpr: open);
+		ref Expr inner: (ParseExpression);
+
+		# ('Hello ' name): several values in parentheses are one text built from them
+		if not (At: TokenKind.CLOSE_PAREN) and not (At: TokenKind.END)
+			ref TextExpr text: new TextExpr;
+			text.parts.list++ inner;
+			while not (At: TokenKind.CLOSE_PAREN) and not (At: TokenKind.END)
+				ref Expr part: (ParseListElement);
+				text.parts.list++ part;
+			;;
+			int close: (Expect: TokenKind.CLOSE_PAREN '\')\'');
+			text.head.start is tokens:open.start;
+			text.head.stop is (Later: tokens:open.stop tokens:close.stop);
+			return text;
+		;;
+		call Expect: TokenKind.CLOSE_PAREN '\')\'';
+		# (Name) may be a call with no arguments, which the binder decides
+		when inner
+			is NameExpr named
+				named.in_parens is true;
+			;;
+			is MemberExpr member
+				member.in_parens is true;
+			;;
+			is IndexExpr element
+				element.in_parens is true;
+			;;
+		;;
+	[end: inner]
+
+	[ReadPrimary: ref Expr value;]
+		int t: pos;
+		int start: tokens:t.start;
+		int stop: tokens:t.stop;
+		when tokens:t.kind
+			is TokenKind.IDENTIFIER
+				call ReadWord: value;
+				return;
+			;;
+			is TokenKind.NUMBER
+				call Advance;
+				ref NumberExpr number: new NumberExpr;
+				number.value is tokens:t.number as i64;
+				number.unsigned64 is (tokens:t.number > 0x7FFFFFFFFFFFFFFF);
+				number.head.start is start;
+				number.head.stop is stop;
+				value is number;
+				return;
+			;;
+			is TokenKind.TEXT
+				call Advance;
+				ref StringExpr text: new StringExpr;
+				text.value is tokens:t.text;
+				text.head.start is start;
+				text.head.stop is stop;
+				value is text;
+				return;
+			;;
+			is TokenKind.OPEN_PAREN
+				call Advance;
+				paren_depth++;
+				ref Expr inner: (ParseInParens: t);
+				paren_depth--;
+				value is inner;
+				return;
+			;;
+			is TokenKind.DECIMAL
+				call Advance;
+				ref DecimalExpr decimal: new DecimalExpr;
+				decimal.bits is tokens:t.number;
+				decimal.head.start is start;
+				decimal.head.stop is stop;
+				value is decimal;
+				return;
+			;;
+		;;
+		call Fail: start stop ('expected a value but found ' (Shown: t));
+	[end]
+
+	[ReadWord: ref Expr value;]
+		int t: pos;
+		Word word: tokens:t.word;
+		int start: tokens:t.start;
+		int stop: tokens:t.stop;
+		if word is Word.TRUE or word is Word.FALSE
+			call Advance;
+			value is (Truth: word is Word.TRUE start stop);
+			return;
+		;;
+		if word is Word.EMPTY
+			call Advance;
+			ref EmptyExpr none: new EmptyExpr;
+			none.head.start is start;
+			none.head.stop is stop;
+			value is none;
+			return;
+		;;
+		if keyword_names.len > 0 and (HasWord: keyword_names word)
+			call Advance;
+			value is (Name: word start stop);
+			return;
+		;;
+		if word <= Word.FOREIGN
+			# (sys.GetPid): a system call that takes nothing, as (Name) calls a method
+			bln dotted: (KindAhead: 1) is TokenKind.DOT;
+			if word is Word.SYS and dotted
+				ref CallExpr made: new CallExpr;
+				int finish: 0;
+				made.callee is (ParseQualifiedName: addr finish);
+				made.callee_start is start;
+				made.callee_stop is finish;
+				made.head.start is start;
+				made.head.stop is finish;
+				value is made;
+				return;
+			;;
+			ptr<u8> called: (Words.Text: word);
+			# asm.Name { ... } (and struct., enum., phi.) written inside a class
+			if dotted and (IsBlockWord: word)
+				str message: (called '. blocks go at the top level of the file, outside any class');
+				if word is Word.ASM or word is Word.ARM
+					message++ '; write ' called '.Name { ... } there and call Name; from the class';
+				;;
+				call Fail: start stop message;
+			;;
+			# int count: 5 with no ';' reads on into the next line, whose first word is no value
+			if tokens:t.starts_line and pos > 0
+				call Fail: tokens:(pos - 1).start tokens:(pos - 1).stop ('expected \';\' at the end of this line: the next line (\'' called ' ...\') was read as more of it');
+			;;
+			call Fail: start stop ('expected a value but found the keyword \'' called '\'');
+		;;
+		int name_stop: 0;
+		Word name: (ParseQualifiedName: addr name_stop);
+		ref NameExpr named: new NameExpr;
+		named.name is name;
+		named.head.start is start;
+		named.head.stop is name_stop;
+		value is named;
+	[end]
+}

@@ -1,0 +1,548 @@
+# Names that cross a ref (Compiler/Phi.Compiler/Syntax/RefPaths.cs).
+#
+# A name with dots in it (child.parent.tag) is one NameExpr, which the binder reads as a place at a
+# fixed offset from a variable or through the objects on the way. A ref on the way is neither: what's
+# after it is in the object it refers to, which the heap is asked about first. So before a program
+# with refs is bound, each such name is cut after the first part that's a ref, and the rest become
+# fields of what's before (MemberExprs, as tasks:i.id is): child.parent.tag is (child.parent).tag.
+# A call's name is cut the same way: call walk.next.Bump: 5; is Bump called on what walk.next refers to.
+#
+# Nothing has a type yet, so a name's parts are followed by what they were declared as: the first is
+# a variable of the method, a field of the struct the method is of, a variable of the class, or another
+# class's; each next one a field of the struct before it. A name that can't be followed is left whole,
+# and so is every name that crosses no ref.
+use words;
+use data.buffer;
+use syntax.tree;
+
+# A variable, where it's declared and as what. A name can be declared again in another block (is
+# WhileStmt w in one branch of a when, is WhenStmt w in the next): it means the last before it.
+struct.Declared
+{
+	Word name;
+	int place;
+	ref TypeRef type;
+}
+
+struct.Variables
+{
+	Declared list[];
+
+	[Add: Word name: Word.NONE; int place: 0; ref TypeRef type;]
+		while int i: 0; i < list.len; i++;
+			if list:i.name is name and list:i.place is place return;
+		;;
+		Declared one;
+		one.name is name;
+		one.place is place;
+		one.type is type;
+		list++ one;
+	[end]
+
+	# which of them a name means, from a place in the file; -1 when there's none of that name
+	[Find: Word name: Word.NONE; int from: 0; : int]
+		int best: -1;
+		while int i: 0; i < list.len; i++;
+			if list:i.name is not name continue;
+			if best < 0
+				best is i;
+				continue;
+			;;
+			int place: list:i.place;
+			if place <= from and (list:best.place > from or place > list:best.place)
+				best is i;
+			;;
+		;;
+	[end: best]
+}
+
+struct.RefPaths
+{
+	ref ProgramNode program;
+	ByWord structs;             # a struct's place in program.structs, and 1: the first of its name
+	ByWord classes;             # a class's place in class_variables, and 1
+	new Variables class_variables[];
+
+	# what names mean where an expression is: the method's variables, the struct its method is of, its class
+	Variables locals;
+	ref StructDecl own;
+	Word in_class;
+
+	Word parts[];               # the name being looked at, at its dots
+
+	[Split: ref ProgramNode whole;]
+		program is whole;
+		while int i: 0; i < program.structs.len; i++;
+			Word name: program.structs:i.name;
+			if (structs.Get: name) is 0
+				call structs.Set: name i + 1;
+			;;
+		;;
+		while each c in program.classes
+			if c.for_struct is not empty or (classes.Get: c.name) is not 0 continue;
+			locals.list.len is 0;
+			call Declares: c.body false;
+			class_variables++ locals;
+			call classes.Set: c.name class_variables.len;
+		;;
+		# (and what a while each in a class's own code goes through, now each class's variables are known)
+		while each c in program.classes
+			if c.for_struct is not empty continue;
+			locals.list.len is 0;
+			own is empty;
+			in_class is c.name;
+			call Declares: c.body true;
+			int at_: (classes.Get: c.name) - 1;
+			while int i: 0; i < locals.list.len; i++;
+				ref TypeRef type: locals.list:i.type;
+				call class_variables:at_.Add: locals.list:i.name locals.list:i.place type;
+			;;
+		;;
+
+		while each c in program.classes
+			own is c.for_struct;
+			in_class is c.name;
+			locals.list.len is 0;
+			if own is empty
+				locals is class_variables:((classes.Get: c.name) - 1);
+			;;
+			call CutBody: c.body;
+			while each m in c.methods
+				locals.list.len is 0;
+				while each p in m.parameters
+					ref TypeRef type: p.type;
+					call locals.Add: p.name p.head.start type;
+				;;
+				call Declares: m.body true;
+				while each p in m.parameters
+					ref Stmt one: p;
+					call CutStatement: one;
+				;;
+				call CutBody: m.body;
+				call Cut: m.result;
+				if m.fails is not empty
+					call Cut: (m.fails).value;
+				;;
+			;;
+		;;
+	[end]
+
+	# ------------------------------------------------------------ what's declared
+
+	# every variable these statements declare, into locals, with the type it's declared as (a while
+	# each's element: its array's, when what's gone through can be looked up)
+	[Declares: Stmts body; bln look: false;]
+		while each s in body.list
+			when s
+				is VarDecl v
+					ref VarDecl one: v as ref;
+					call DeclaresVariable: one;
+				;;
+				is IfStmt i
+					call Declares: i.then look;
+					call Declares: i.otherwise look;
+				;;
+				is WhileStmt w
+					if w.init is not empty
+						ref VarDecl counter: w.init;
+						call DeclaresVariable: counter;
+					;;
+					call Declares: w.body look;
+				;;
+				is WhileEachStmt e
+					if look
+						ref Expr array: e.array;
+						if array is NameExpr list
+							call SplitName: list.name;
+							ref TypeRef element: empty;
+							call TypeOf: parts.len list.head.start element;
+							if element is not empty
+								ref VarDecl one: e.element;
+								call locals.Add: one.name one.head.start element;
+							;;
+						;;
+					;;
+					call Declares: e.body look;
+				;;
+				is WhenStmt w
+					while each branch in w.branches
+						# (in a when on an interface: is WhenStmt w, which the binder makes a variable of)
+						if branch.values.list.len is 2
+							ref Expr first: branch.values.list:0;
+							ref Expr second: branch.values.list:1;
+							if first is NameExpr kind
+								if second is NameExpr given
+									if (structs.Get: kind.name) is not 0
+										ref TypeRef type: new TypeRef;
+										type.name is kind.name;
+										type.start is kind.head.start;
+										type.stop is kind.head.stop;
+										call locals.Add: given.name given.head.start type;
+									;;
+								;;
+							;;
+						;;
+						call Declares: branch.body look;
+					;;
+					call Declares: w.otherwise look;
+				;;
+				is UnsafeStmt u
+					call Declares: u.body look;
+				;;
+				is LockedStmt l
+					call Declares: l.body look;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end]
+
+	[DeclaresVariable: ref VarDecl v;]
+		if v.each_of is not empty return;
+		ref TypeRef type: v.type;
+		if type.name is Word.VAR return;
+		call locals.Add: v.name v.head.start type;
+	[end]
+
+	# ------------------------------------------------------------ following a name
+
+	[HasDot: Word name: Word.NONE; : bln]
+		ptr<u8> text: (Words.Text: name);
+		int i: 0;
+		bln dotted: false;
+		while text:i is not 0
+			if text:i is '<' return false;
+			if text:i is '.'
+				dotted is true;
+			;;
+			i++;
+		;;
+	[end: dotted]
+
+	[SplitName: Word name: Word.NONE;]
+		parts.len is 0;
+		ptr<u8> text: (Words.Text: name);
+		int from: 0;
+		int i: 0;
+		while true
+			if text:i is '.' or text:i is 0
+				parts++ (Words.OfBytes: text + from i - from);
+				from is i + 1;
+				if text:i is 0 break;
+			;;
+			i++;
+		;;
+	[end]
+
+	# Node, of Ref<Node>; any other name is NONE's
+	[Referred: Word name: Word.NONE; : Word]
+		ptr<u8> text: (Words.Text: name);
+		if not (text:0 is 'R' and text:1 is 'e' and text:2 is 'f' and text:3 is '<') return Word.NONE;
+	[end: (Words.OfBytes: text + 4 (Words.Size: name) - 5)]
+
+	# what the first count parts of a name are declared as; left empty when they can't be followed
+	[TypeOf: int count: 0; int from: 0; ref TypeRef type;]
+		type is empty;
+		int next: 1;
+		Word first: parts:0;
+		int at_: (locals.Find: first from);
+		if at_ >= 0
+			type is locals.list:at_.type;
+		;;
+		if type is empty and own is not empty
+			while each f in own.fields
+				if f.name is first
+					type is f.type;
+					break;
+				;;
+			;;
+		;;
+		if type is empty
+			int mine: (classes.Get: in_class) - 1;
+			if mine >= 0
+				at_ is (class_variables:mine.Find: first from);
+				if at_ >= 0
+					type is class_variables:mine.list:at_.type;
+				;;
+			;;
+		;;
+		if type is empty and parts.len > 1
+			int theirs: (classes.Get: first) - 1;
+			if theirs >= 0
+				at_ is (class_variables:theirs.Find: parts:1 from);
+				if at_ >= 0
+					type is class_variables:theirs.list:at_.type;
+					next is 2;
+				;;
+			;;
+		;;
+		if type is empty return;
+		if count < next
+			type is empty;
+			return;
+		;;
+		while next < count
+			# a field of the struct this is, or of the one it points at or refers to
+			Word of: (Referred: type.name);
+			if of is Word.NONE
+				of is type.name;
+				if of is Word.PTR and type.pointee is not empty
+					of is (type.pointee).name;
+				;;
+			;;
+			int s: (structs.Get: of) - 1;
+			type is empty;
+			if s < 0 return;
+			ref StructDecl holder: program.structs:s;
+			while each f in holder.fields
+				if f.name is parts:next
+					type is f.type;
+					break;
+				;;
+			;;
+			if type is empty return;
+			next++;
+		;;
+	[end]
+
+	# which of the first `before` parts is the first that's a ref, or -1
+	[FirstRef: int before: 0; int from: 0; : int]
+		while int count: 1; count <= before; count++;
+			ref TypeRef type: empty;
+			call TypeOf: count from type;
+			if type is empty return -1;
+			if (Referred: type.name) is not Word.NONE return count - 1;
+		;;
+	[end: -1]
+
+	# parts 0 to at_ as a name, and each part after as a field of what's before it
+	[Fields: int at_: 0; int start: 0; int stop: 0; bln in_parens: false; : ref Expr]
+		new Buffer whole;
+		while int i: 0; i <= at_; i++;
+			if i > 0
+				call whole.AddByte: '.';
+			;;
+			call whole.Add: (Words.Text: parts:i);
+		;;
+		ref NameExpr name: new NameExpr;
+		name.name is (Words.Of: (whole.Text));
+		name.head.start is start;
+		name.head.stop is stop;
+		ref Expr made: name;
+		while int i: at_ + 1; i < parts.len; i++;
+			ref MemberExpr field: new MemberExpr;
+			field.target is made;
+			field.member is parts:i;
+			field.member_start is start;
+			field.member_stop is stop;
+			field.head.start is start;
+			field.head.stop is stop;
+			field.in_parens is (in_parens and i is parts.len - 1);
+			made is field;
+		;;
+	[end: made]
+
+	# For a call named a.b.Method with a ref among what's before the method's name and not the last of
+	# it: (a.b).Method, to call it on. (A ref that's the last part before the method is one the binder
+	# sees whole.)
+	[Receiver: Word callee: Word.NONE; int start: 0; int stop: 0; ref Expr on;]
+		if on is not empty or not (HasDot: callee) return;
+		call SplitName: callee;
+		int at_: (FirstRef: parts.len - 2 start);
+		if at_ >= 0
+			on is (Fields: at_ start stop false);
+		;;
+	[end]
+
+	# ------------------------------------------------------------ every expression
+
+	[CutBody: Stmts body;]
+		while each s in body.list
+			call CutStatement: s;
+		;;
+	[end]
+
+	[CutAll: Exprs all;]
+		while int i: 0; i < all.list.len; i++;
+			call Cut: all.list:i;
+		;;
+	[end]
+
+	[CutStatement: ref Stmt s;]
+		if s is empty return;
+		when s
+			is VarDecl v
+				call CutAll: v.values;
+				call Cut: v.buffer_size;
+				call CutAll: v.more_sizes;
+				call Cut: v.text_size;
+				call Cut: v.each_of;
+				call Cut: v.at_address;
+				call Cut: v.narrows;
+			;;
+			is TakesStmt t
+				call Cut: t.target;
+				call Cut: t.source;
+			;;
+			is ConstDecl c
+				call Cut: c.value;
+			;;
+			is LogStmt l
+				call CutAll: l.values;
+			;;
+			is AskStmt a
+				# (only a variable's name can be asked for: it's left whole for the binder to say so)
+			;;
+			is ExitStmt e
+				call Cut: e.code;
+			;;
+			is ThrowStmt t
+				call CutAll: t.values;
+			;;
+			is OutStmt o
+				call Cut: o.port;
+				call Cut: o.value;
+			;;
+			is FreeStmt f
+				call Cut: f.pointer;
+			;;
+			is UnsafeStmt u
+				call CutBody: u.body;
+			;;
+			is LockedStmt l
+				call Cut: l.guard;
+				call CutBody: l.body;
+			;;
+			is AtomicStmt a
+				call Cut: a.target;
+				call Cut: a.value;
+				call Cut: a.expected;
+			;;
+			is CallStmt c
+				call Receiver: c.callee c.callee_start c.callee_stop c.callee_target;
+				call Cut: c.result_target;
+				call Cut: c.callee_target;
+				call CutAll: c.arguments;
+			;;
+			is IfStmt i
+				call Cut: i.condition;
+				call CutBody: i.then;
+				call CutBody: i.otherwise;
+			;;
+			is WhileStmt w
+				if w.init is not empty
+					ref Stmt counter: w.init;
+					call CutStatement: counter;
+				;;
+				call Cut: w.condition;
+				call CutStatement: w.step;
+				call CutBody: w.body;
+			;;
+			is AssignStmt a
+				call Cut: a.target;
+				call Cut: a.value;
+				call CutAll: a.values;
+			;;
+			is WhileEachStmt e
+				ref Stmt element: e.element;
+				call CutStatement: element;
+				call Cut: e.array;
+				call CutBody: e.body;
+			;;
+			is WhenStmt w
+				call Cut: w.subject;
+				while each branch in w.branches
+					call CutAll: branch.values;
+					call CutBody: branch.body;
+				;;
+				call CutBody: w.otherwise;
+			;;
+			is ReturnStmt r
+				call Cut: r.value;
+			;;
+			is BreakStmt b
+			;;
+			is ContinueStmt c
+			;;
+		;;
+	[end]
+
+	# an expression, or what it becomes: a name as fields of its first parts, if a part before its
+	# last is a ref
+	[Cut: ref Expr e;]
+		if e is empty return;
+		when e
+			is NameExpr n
+				if not (HasDot: n.name) return;
+				call SplitName: n.name;
+				int at_: (FirstRef: parts.len - 1 n.head.start);
+				if at_ < 0 return;
+				e is (Fields: at_ n.head.start n.head.stop n.in_parens);
+			;;
+			is IndexExpr i
+				call Cut: i.target;
+				call Cut: i.index;
+			;;
+			is MemberExpr m
+				call Cut: m.target;
+			;;
+			is AddrExpr a
+				call Cut: a.operand;
+			;;
+			is CastExpr c
+				call Cut: c.operand;
+			;;
+			is PointerViewExpr v
+				call Cut: v.pointer;
+				call Cut: v.count;
+			;;
+			is SizeofExpr s
+				call Cut: s.operand;
+			;;
+			is InExpr i
+				call Cut: i.port;
+			;;
+			is AtomicExpr a
+				call Cut: a.target;
+				call Cut: a.value;
+				call Cut: a.expected;
+			;;
+			is IsTypeExpr t
+				call Cut: t.value;
+			;;
+			is HasExpr h
+				call Cut: h.collection;
+				call Cut: h.value;
+			;;
+			is HasWhenExpr h
+				call Cut: h.collection;
+				call Cut: h.condition;
+			;;
+			is TextExpr t
+				call CutAll: t.parts;
+			;;
+			is NewExpr n
+				call Cut: n.count;
+			;;
+			is UnaryExpr u
+				call Cut: u.operand;
+			;;
+			is BinaryExpr b
+				call Cut: b.left;
+				call Cut: b.right;
+			;;
+			is CallExpr c
+				call Receiver: c.callee c.callee_start c.callee_stop c.callee_target;
+				call Cut: c.callee_target;
+				call CutAll: c.arguments;
+			;;
+			is ThrowsExpr t
+				ref Stmt guarded: t.guarded;
+				call CutStatement: guarded;
+			;;
+			else
+			;;
+		;;
+	[end]
+}
