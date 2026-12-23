@@ -64,6 +64,17 @@ struct.FatSpace
 		;;
 	[end: (OS.ReadFileAt: path (origin + place) into_ count) is count throws false]
 
+	# where the last of what's been written ends
+	[Written: : i64]
+		if whole is not 0 return length;
+		i64 last: 0;
+		while each one in pieces
+			if one.place + one.count > last
+				last is one.place + one.count;
+			;;
+		;;
+	[end: last]
+
 	# into a file, from here on: every byte, or only what's been written (the rest reads as zeros)
 	[WriteTo: ptr<u8> into_: 0; i64 from: 0; : bln]
 		if whole is not 0 return (OwnSystem.WriteAt: into_ from whole length as int);

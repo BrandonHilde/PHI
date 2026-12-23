@@ -29,6 +29,7 @@ struct.AddressMap
 	int column;                     # the source text starts in the same column on every line: where the header comment is
 	u32 org;
 	bln library;
+	bln variables;                  # in a program's section for them, whose offsets start again at 0
 	bln labelled;                   # the comment just read named the code, so its label doesn't
 	bln begun;
 
@@ -71,6 +72,11 @@ struct.AddressMap
 		while (Strings.IsBlank: line:0)
 			line is line + 1;
 		;;
+		if (Strings.Same: line '; ---- data') return false;
+		if (Strings.Starts: line 'section .')
+			variables is not (Strings.Starts: line 'section .text');
+		;;
+		if variables return true;
 		if line:0 is ';'
 			return (Comment: line);
 		;;
@@ -158,9 +164,8 @@ struct.AddressMap
 		now.text is (Words.Of: '');
 	[end]
 
-	# what a comment says of the code after it
+	# what a comment says of the code after it: true, as there's more to read
 	[Comment: ptr<u8> line: ''; : bln]
-		if (Strings.Same: line '; ---- data') return false;
 		if line:1 is not ' ' return true;
 		ptr<u8> said: line + 2;
 		# a name, and the file in brackets at the end

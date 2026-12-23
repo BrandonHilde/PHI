@@ -32,7 +32,8 @@ struct.Built
 	str errors[];
 	new str executable;             # the program, and with --app the app it's in
 	new str app;
-	new str image;                  # a disk image
+	new str image;                  # a disk image,
+	i64 written;                    # and where the last of what's written in it ends: the rest of a big one is sparse
 	new str program;                # a program for PHI OS (.bin)
 	bln is_program;
 	ptr<u8> bytes;                  # the bytes last assembled

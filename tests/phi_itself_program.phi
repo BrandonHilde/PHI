@@ -1,7 +1,7 @@
 # runs phi: this asks the phi whose tests these are what it makes of the cases in phi_itself/. What it says of a program
 # (messages.cases, by phi check), what it makes of one (builds.cases, by phi build), how it lays out a file (layout.cases, by
-# phi fmt), what it answers an editor (server.cases, conversations with phi lsp), and which programs its fuzzers make for a
-# seed (phi fuzz).
+# phi fmt), what it answers an editor (server.cases, conversations with phi lsp), which programs its fuzzers make for a
+# seed (phi fuzz), where it says a program's time went (phi profile, on Linux), and the disks it makes of a kernel's folder.
 #
 # takes up to 180 seconds: the C# phi takes a fifth of a second to start, and there are 700 cases
 use data.buffer;
@@ -89,6 +89,91 @@ struct.Talk
 	str messages[];
 }
 
+# a FAT16 disk image that phi build made, read here apart from phi's own reading
+struct.DiskRead
+{
+	Buffer all;
+	int start;                      # where its partition is, in bytes, and in it
+	int table;                      # its first table,
+	int root;                       # its root folder,
+	int roots;                      # with room for so many entries,
+	int data;                       # and its clusters
+	int step_;                      # the bytes in one of those
+	int sectors;
+	int found;                      # Find's: where the entry is
+
+	[Load: str path; : bln]
+		if not (Files.Read: path all) return false;
+		start is (Number: 454 4) * 512;
+		int reserved: (Number: (start + 14) 2);
+		int tables: all.bytes:(start + 16);
+		roots is (Number: (start + 17) 2);
+		int each_: (Number: (start + 22) 2);
+		step_ is (all.bytes:(start + 13) as int) * 512;
+		sectors is (Number: (start + 19) 2);
+		if sectors is 0
+			sectors is (Number: (start + 32) 4);
+		;;
+		table is start + reserved * 512;
+		root is table + tables * each_ * 512;
+		data is root + roots * 32;
+	[end: true]
+
+	[Number: int place: 0; int bytes: 0; : int]
+		int value: 0;
+		while int i: bytes - 1; i >= 0; i--;
+			value is value << 8 | all.bytes:(place + i);
+		;;
+	[end: value]
+
+	[Clusters: : int]
+	[end: (sectors - (data - start) / 512) / (step_ / 512)]
+
+	# the entry of a name of 11 letters among those from a place on: true if it's there, and found is where
+	[Entry: int place: 0; int most: 0; str name; : bln]
+		while int i: 0; i < most; i++;
+			int e: place + i * 32;
+			if all.bytes:e is 0 return false;
+			int k: 0;
+			while k < 11 and all.bytes:(e + k) is name:k
+				k++;
+			;;
+			if k is 11
+				found is e;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# whether there's a file or folder NAME, or FOLDER/NAME, each name in its 11 letters: found is its entry
+	[Find: str path; : bln]
+		new Pieces names;
+		call names.Split: path '/';
+		if not (Entry: root roots names.parts:0) return false;
+		while int i: 1; i < names.parts.len; i++;
+			int inside: data + ((Number: (found + 26) 2) - 2) * step_;
+			if not (Entry: inside (step_ / 32) names.parts:i) return false;
+		;;
+	[end: true]
+
+	# what's in that file: '(none)' when it isn't there
+	[Text: str path; : str]
+		if not (Find: path) return '(none)';
+		int left: (Number: (found + 28) 4);
+		int cluster: (Number: (found + 26) 2);
+		new Buffer text;
+		while left > 0 and cluster >= 2 and cluster < 0xFFF8
+			int n: left;
+			if n > step_
+				n is step_;
+			;;
+			call text.AddBytes: addr all.bytes:(data + (cluster - 2) * step_) n;
+			left is left - n;
+			cluster is (Number: (table + cluster * 2) 2);
+		;;
+	[end: ('' (text.Text))]
+}
+
 phi.PhiItself:Program
 {
 	str phi_: '';
@@ -118,6 +203,8 @@ phi.PhiItself:Program
 		call Layout;
 		call Conversations;
 		call Fuzzers;
+		call Profiles;
+		call Disks;
 		if not (Files.DeleteAll: folder)
 			log 'can\'t delete ' folder '\n';
 		;;
@@ -740,5 +827,205 @@ phi.PhiItself:Program
 			;;
 			log '\n';
 		;;
+	[end]
+
+	# ---------------------------------------------------------------- where a program's time went
+
+	# A Linux program that's nearly always in one method, whose line and name have to come first. Only Linux can say (the
+	# others say that).
+	[Profiles]
+		str where: (Paths.Join: folder 'profile');
+		str source: 'phi.Hot:Program\n{\n\tu32 total: (Work: 300000000);\n\tlog total \'\\n\';\n\n\t[Work: int n: 0; : u32]\n';
+		source++ '\t\tu32 sum: 1;\n\t\twhile int i: 0; i < n; i++;\n\t\t\tsum is sum * 31 + i as u32;\n\t\t;;\n\t[end: sum]\n}\n';
+		call Write: (Paths.Join: where 'hot.phi') source;
+		str systems: 'linux64' 'linux';
+		while each system_ in systems
+			new Command c;
+			c.program is phi_;
+			c.folder is where;
+			c.keep is true;
+			c.together is true;
+			c.quiet is true;
+			c.arguments++ 'profile' 'hot.phi' '--target' system_ '--top' '1';
+			if call c.Run throws err
+				log 'can\'t start ' phi_ ': ' err.text '\n';
+				exit 1;
+			;;
+			str said: (c.output.Text);
+			if (Strings.Contains: said 'profiles a Linux program on Linux') continue;
+			new Pieces lines;
+			call lines.Lines: said;
+			int right: 0;
+			while each line in lines.parts
+				if (Strings.Contains: line '  hot.phi:9 ') or (Strings.Contains: line '%  Hot.Work ')
+					right++;
+				;;
+			;;
+			if right is not 2
+				call Wrong: ('profile ' system_) 'hot.phi:9 and Hot.Work' said;
+			;;
+		;;
+		call Told: 'profiles' 2;
+	[end]
+
+	# ---------------------------------------------------------------- the disks it makes
+
+	int disk_cases: 0;
+
+	[Is: str what; str wanted; str got;]
+		disk_cases++;
+		if not (Strings.Same: wanted got) call Wrong: ('disks: ' what) (Strings.Part: wanted 0 300) (Strings.Part: got 0 300);
+	[end]
+
+	# phi build os.phi in a folder, with a disk of so many MB (0: as many as it likes): what it says
+	[Kernel: str where; int megabytes: 0; bln keeps: false; str said;]
+		new Command c;
+		c.program is phi_;
+		c.folder is where;
+		c.keep is true;
+		c.together is true;
+		c.quiet is true;
+		c.arguments++ 'build' 'os.phi';
+		if megabytes > 0
+			c.arguments++ '--disk-mb' ('' megabytes);
+		;;
+		if keeps
+			c.arguments++ '--keep-disk';
+		;;
+		if call c.Run throws err
+			log 'can\'t start ' phi_ ': ' err.text '\n';
+			exit 1;
+		;;
+		said is (c.output.Text);
+		if c.code is not 0
+			said++ '(and it ended with ' c.code ')';
+		;;
+	[end]
+
+	[Disks]
+		str where: (Paths.Join: folder 'disks');
+		str its: (Paths.Join: where 'os.rootfs');
+		str image: (Paths.Join: where 'build/os/os.img');
+		str kept: (Paths.Join: where 'build/os/os.kept.img');
+		str said: '';
+		call Write: (Paths.Join: where 'os.phi') 'phi.Os:Kernel\n{\n\tlog 1;\n}\n';
+
+		# what's in the folder is on the disk, whatever its size
+		new Buffer big;
+		while int i: 0; big.bytes.len < 300000; i++;
+			call big.Add: ('' i ' ');
+		;;
+		call Write: (Paths.Join: its 'readme.txt') 'hello';
+		call Write: (Paths.Join: its 'docs/notes.txt') 'in a folder';
+		call Write: (Paths.Join: its 'docs/big.dat') (big.Text);
+		call Write: (Paths.Join: its '.gitkeep') '';
+		call Write: (Paths.Join: its 'hello.phi') 'phi.Hello:Program\n{\n\texit 0;\n}\n';
+		int sizes: 0 64 160;
+		int megabytes: 16 64 160;
+		int steps: 4 4 8;                       # (2 KB clusters would be too many for FAT16 in 160 MB)
+		int kinds: 4 6 6;
+		while int s: 0; s < sizes.len; s++;
+			call Kernel: where sizes:s false said;
+			new DiskRead disk;
+			if not (disk.Load: image)
+				call Wrong: 'disks: no image' image said;
+				continue;
+			;;
+			call Is: 'sectors' ('' megabytes:s * 2048) ('' disk.sectors);
+			call Is: 'sectors in the partition table' ('' megabytes:s * 2048) ('' (disk.Number: 458 4));
+			call Is: 'sectors in a cluster' ('' steps:s) ('' disk.step_ / 512);
+			call Is: 'the partition\'s kind' ('' kinds:s) ('' (disk.Number: 450 1));
+			int clusters: (disk.Clusters);
+			call Is: 'as many clusters as FAT16 has' '1' ('' (clusters >= 4085 and clusters <= 65524));
+			call Is: 'a file' 'hello' (disk.Text: 'README  TXT');
+			call Is: 'a file in a folder' 'in a folder' (disk.Text: 'DOCS       /NOTES   TXT');
+			call Is: 'a big file' (big.Text) (disk.Text: 'DOCS       /BIG     DAT');
+			bln there: (disk.Find: 'HELLO   BIN');
+			call Is: 'a program, made from its source' '1' ('' there);
+			if there
+				# (it was dated as a file that isn't there is)
+				int year: 1980 + ((disk.Number: (disk.found + 24) 2) >> 9);
+				call Is: 'and dated when it was' '1' ('' (year >= 2026));
+			;;
+		;;
+
+		# a disk that's kept has what the kernel saved, and the new build's programs
+		if not (Files.DeleteAll: its)
+			log 'can\'t delete ' its '\n';
+		;;
+		call Write: (Paths.Join: its 'notes.txt') 'saved by the kernel';
+		call Write: (Paths.Join: its 'apps/paint.bin') 'paint 1';
+		call Write: (Paths.Join: its 'apps/mine.bin') 'made in the OS';
+		call Kernel: where 64 true said;
+		if not (Files.DeleteAll: its)
+			log 'can\'t delete ' its '\n';
+		;;
+		call Write: (Paths.Join: its 'notes.txt') 'the original';
+		call Write: (Paths.Join: its 'extra.txt') 'new data file';
+		call Write: (Paths.Join: its 'apps/paint.bin') 'paint 2';
+		call Write: (Paths.Join: its 'apps/calc.bin') 'calc 1';
+		call Write: (Paths.Join: its 'games/tetris.bin') 'tetris 1';
+		call Kernel: where 0 true said;
+		str brought: 'APPS/CALC.BIN' 'APPS/PAINT.BIN' 'GAMES/TETRIS.BIN';
+		while each name in brought
+			call Is: ('it says ' name) '1' ('' (Strings.Contains: said name));
+		;;
+		new DiskRead after;
+		if not (after.Load: kept)
+			call Wrong: 'disks: no kept image' kept said;
+			return;
+		;;
+		call Is: 'a kept disk\'s size' ('' 64 * 2048) ('' after.sectors);
+		call Is: 'what the kernel saved' 'saved by the kernel' (after.Text: 'NOTES   TXT');
+		call Is: 'a new file that\'s no program' '(none)' (after.Text: 'EXTRA   TXT');
+		call Is: 'a changed program' 'paint 2' (after.Text: 'APPS       /PAINT   BIN');
+		call Is: 'a new program' 'calc 1' (after.Text: 'APPS       /CALC    BIN');
+		call Is: 'a program of the kernel\'s' 'made in the OS' (after.Text: 'APPS       /MINE    BIN');
+		call Is: 'a program in a new folder' 'tetris 1' (after.Text: 'GAMES      /TETRIS  BIN');
+		call Kernel: where 0 true said;
+		call Is: 'nothing to bring up to date' '0' ('' (Strings.Contains: said 'PAINT.BIN'));
+
+		# one the kernel spoiled: a folder that's inside itself, and a file whose clusters go round
+		new DiskRead spoiled;
+		if not (spoiled.Load: kept) return;
+		if not (spoiled.Find: 'APPS       ') return;
+		int apps: spoiled.found;
+		int place: spoiled.data + ((spoiled.Number: (apps + 26) 2) - 2) * spoiled.step_;
+		while spoiled.all.bytes:place is not 0
+			place is place + 32;
+		;;
+		while int b: 0; b < 32; b++;
+			spoiled.all.bytes:(place + b) is spoiled.all.bytes:(apps + b);
+		;;
+		spoiled.all.bytes:place is 'Z';
+		if (spoiled.Find: 'NOTES   TXT')
+			int first: (spoiled.Number: (spoiled.found + 26) 2);
+			spoiled.all.bytes:(spoiled.table + first * 2) is first as u8;
+			spoiled.all.bytes:(spoiled.table + first * 2 + 1) is (first >> 8) as u8;
+		;;
+		if call Files.Write: kept spoiled.all throws err
+			log 'can\'t write ' kept ': ' err.text '\n';
+		;;
+		call Write: (Paths.Join: its 'apps/paint.bin') 'paint 3';
+		call Kernel: where 0 true said;
+		call Is: 'a spoiled disk is brought up to date' '1' ('' (Strings.Contains: said 'APPS/PAINT.BIN'));
+		new DiskRead mended;
+		if not (mended.Load: kept) return;
+		call Is: 'its programs' 'paint 3' (mended.Text: 'APPS       /PAINT   BIN');
+		call Is: 'its files' 'saved by the kernel' (mended.Text: 'NOTES   TXT');
+		call Is: 'the folder in itself' '1' ('' (mended.Find: 'APPS       /ZPPS       '));
+		call Is: 'which is empty' '0' ('' (mended.Find: 'APPS       /ZPPS       /PAINT   BIN'));
+
+		# one past FAT16's 2 GB, too big to hold: copied, and brought up to date where it is
+		if not (Files.DeleteAll: (Paths.Join: where 'build'))
+			log 'can\'t delete ' where '/build\n';
+		;;
+		call Kernel: where 2100 true said;
+		call Is: 'a kept disk of 2100 MB' '1' ('' (Strings.Contains: said 'made a disk that keeps its files'));
+		call Is: 'and its size' '1' ('' ((OS.FileSize: kept) is (OS.FileSize: image) and (OS.FileSize: kept) > 2202009600));
+		call Write: (Paths.Join: its 'apps/paint.bin') 'paint 4';
+		call Kernel: where 2100 true said;
+		call Is: 'a big disk is brought up to date' '1' ('' (Strings.Contains: said 'updated programs on it: APPS/PAINT.BIN'));
+		call Told: 'disks' disk_cases;
 	[end]
 }

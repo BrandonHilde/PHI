@@ -52,6 +52,9 @@ struct.FatReader
 	ref FatSpace space;
 	ptr<u32> fat;
 	int count;
+	ptr<u32> met;                   # by cluster: the last chain it was met in, so that one coming round to itself ends
+	u32 chains;
+	ptr<u8> been;                   # and 1 for a folder's first: on a disk a kernel spoiled, one can be inside itself
 
 	# its shape and its table; or why it isn't one PHI reads
 	[Start: ref FatSpace its; : str]
@@ -67,6 +70,8 @@ struct.FatReader
 		ptr<u8> table: new u8[size];
 		if not (space.Read: ((shape.reserved as i64) * 512) table size) return 'its table can\'t be read';
 		fat is new u32[count];
+		met is new u32[count];
+		been is new u8[count];
 		while int i: 0; i < count; i++;
 			if shape.fat32
 				fat:i is ((Fat.Get32: table (i * 4)) & 0x0FFFFFFF) as u32;
@@ -93,7 +98,11 @@ struct.FatReader
 		free entries;
 	[end]
 
+	# what's in a folder: nothing when it has been gone into before
 	[Folder: int cluster: 0; ref FatItem into_;]
+		if cluster < 2 or cluster >= count return;
+		if been:cluster is not 0 return;
+		been:cluster is 1;
 		int size: 0;
 		ptr<u8> entries: (Chain: cluster 0x7FFFFFFF addr size);
 		call Entries: entries size into_;
@@ -130,12 +139,20 @@ struct.FatReader
 		;;
 	[end: first]
 
+	# whether a cluster is one, and is met for the first time in this chain (chains is a number up for each)
+	[Fresh: int cluster: 0; : bln]
+		if cluster < 2 or cluster >= count return false;
+		if met:cluster is chains return false;
+		met:cluster is chains;
+	[end: true]
+
 	# A chain's bytes, up to most of them, and how many there are (one that comes round to itself, or leaves the disk, ends).
 	[Chain: int first: 0; int most: 0; ptr<int> size: 0; : ptr<u8>]
 		int step_: (shape.ClusterBytes);
 		int clusters: 0;
 		int cluster: first;
-		while cluster >= 2 and cluster < count and clusters < count and (clusters as i64) * step_ < most
+		chains++;
+		while (clusters as i64) * step_ < most and (Fresh: cluster)
 			clusters++;
 			cluster is fat:cluster as int;
 		;;
@@ -387,9 +404,9 @@ struct.KeptDisk
 	[Find: int cluster: 0; ref FatItem item; FatFound found;]
 		found.place is -1;
 		u8 sector[512];
-		int most: old.count;
 		int c: cluster;
-		while c >= 2 and c < old.count and most > 0
+		old.chains++;
+		while (old.Fresh: c)
 			i64 start: (maker.shape.PlaceOf: c);
 			while int s: 0; s < maker.shape.per_cluster; s++;
 				if not (maker.space.Read: (start + s * 512) addr sector 512) return;
@@ -405,7 +422,6 @@ struct.KeptDisk
 				;;
 			;;
 			c is maker.fat:c as int;
-			most--;
 		;;
 	[end]
 
@@ -414,10 +430,10 @@ struct.KeptDisk
 		new Buffer entry;
 		call Entry: item first entry;
 		u8 sector[512];
-		int most: old.count;
 		int last: cluster;
 		int c: cluster;
-		while c >= 2 and c < old.count and most > 0
+		old.chains++;
+		while (old.Fresh: c)
 			last is c;
 			i64 start: (maker.shape.PlaceOf: c);
 			while int s: 0; s < maker.shape.per_cluster; s++;
@@ -428,7 +444,6 @@ struct.KeptDisk
 				;;
 			;;
 			c is maker.fat:c as int;
-			most--;
 		;;
 		int more: (TakeFree: 1 path);
 		if more is 0 return false;

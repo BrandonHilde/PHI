@@ -254,6 +254,15 @@ namespace Phi.Compiler.Tests
             Assert.Matches(@"20\.0%\s+Hot \(class body\)", report);
             Assert.Contains("20.0% of the samples were outside the program's code", report);
 
+            // every place is found, though the library's variables are in a section whose offsets start again at 0
+            // (one had halved a list out of order: a program's own code could be said to be phi_arguments)
+            foreach (string label in new[] { "; ---- library: system.asm", "; ---- library: console.asm", "; ---- library: threads.asm" })
+            {
+                CodePlace? found = maps[0].Find(FirstCodeAfter(lines, label) - KernelStart + 0x400000);
+                Assert.Equal(label[16..], found?.File);
+            }
+            for (int i = 1; i < maps[0].Starts.Count; i++) Assert.True(maps[0].Starts[i - 1] < maps[0].Starts[i]);
+
             Assert.Contains("no samples", Profiler.HostReport(Array.Empty<ulong>(), maps, 5, 2.0));
             // a program that mostly waited says so
             Assert.Contains("busy for about 0.0 s", Profiler.HostReport(new ulong[] { loop }, maps, 5, 3.0));

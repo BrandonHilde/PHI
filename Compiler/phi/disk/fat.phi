@@ -11,24 +11,6 @@ use user.files;
 use user.paths;
 use user.strings;
 
-# clusters gone through, so a chain that comes round to itself ends
-struct.FatSeen
-{
-	ptr<u8> marks;
-
-	# room for as many as this
-	[Room: int count: 0;]
-		marks is new u8[count];
-		call Mem.Fill: marks 0 count as u32;
-	[end]
-
-	# whether it's the first time this one's met
-	[First: int cluster: 0; : bln]
-		if marks:cluster is not 0 return false;
-		marks:cluster is 1;
-	[end: true]
-}
-
 struct.FatMaker
 {
 	FatLayout shape;

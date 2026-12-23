@@ -43,6 +43,9 @@ namespace Phi.Cli
 
         readonly List<(uint Address, CodePlace Place)> starts = new();
 
+        /// <summary>Where each stretch of code starts, lowest first.</summary>
+        public IReadOnlyList<uint> Starts => starts.ConvertAll(s => s.Address);
+
         // the address right after each call instruction: where its call returns to
         readonly HashSet<uint> returns = new();
 
@@ -62,6 +65,7 @@ namespace Phi.Cli
             var place = new CodePlace("(start)", "", 0, "");
             bool library = false;
             bool labelled = false;  // the comment just read named the code, so its label doesn't
+            bool variables = false; // in a program's section for them, whose offsets start again at 0
             uint end = 0;
             var callers = new Stack<CodePlace>(); // where each method written out in place was written
 
@@ -72,6 +76,8 @@ namespace Phi.Cli
                 Match at = Offset.Match(raw.Length > column ? raw[..column] : raw);
 
                 if (trimmed == "; ---- data") break; // the variables: no more code
+                if (trimmed.StartsWith("section .")) variables = !trimmed.StartsWith("section .text");
+                if (variables) continue;
 
                 Match m;
                 if ((m = Org.Match(trimmed)).Success)

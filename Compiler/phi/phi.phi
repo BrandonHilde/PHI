@@ -558,7 +558,7 @@ phi.Phi:Program
 			new KeptDisk disk;
 			bln new_: false;
 			str kept: '';
-			bln good: (Images.Keep: built.image disk addr new_ kept);
+			bln good: (Images.Keep: built.image built.written disk addr new_ kept);
 			if not good
 				while each one in disk.errors
 					call Say.Error: one;

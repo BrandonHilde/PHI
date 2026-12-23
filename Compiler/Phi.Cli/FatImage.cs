@@ -398,10 +398,14 @@ namespace Phi.Cli
         static int EntryCluster(byte[] dir, int at, Layout l) =>
             BitConverter.ToUInt16(dir, at + 26) | (l.Fat32 ? BitConverter.ToUInt16(dir, at + 20) << 16 : 0);
 
-        /// <summary>The items in a directory's entries (dir), whose data is in the partition p.</summary>
-        static List<Item> ReadDirectory(Space p, Layout l, byte[] dir, uint[]? fat = null)
+        /// <summary>
+        /// The items in a directory's entries (dir), whose data is in the partition p. A folder is gone into
+        /// once: on a disk a kernel spoiled, one can be inside itself, and is empty there.
+        /// </summary>
+        static List<Item> ReadDirectory(Space p, Layout l, byte[] dir, uint[]? fat = null, HashSet<int>? been = null)
         {
             fat ??= ReadFat(p, l);
+            been ??= l.Fat32 ? new HashSet<int> { l.RootCluster } : new HashSet<int>();
             var items = new List<Item>();
             for (int at = 0; at + EntrySize <= dir.Length; at += EntrySize)
             {
@@ -412,7 +416,7 @@ namespace Phi.Cli
                 var item = new Item { Entry = dir.AsSpan(at, EntrySize).ToArray() };
                 int first = EntryCluster(dir, at, l);
                 if ((attributes & AttrDirectory) != 0)
-                    item.Children = ReadDirectory(p, l, ReadChain(p, l, fat, first, int.MaxValue), fat);
+                    item.Children = been.Add(first) ? ReadDirectory(p, l, ReadChain(p, l, fat, first, int.MaxValue), fat, been) : new List<Item>();
                 else if ((attributes & AttrVolumeLabel) == 0)
                     item.Data = ReadChain(p, l, fat, first, (int)Math.Min(BitConverter.ToUInt32(dir, at + 28), int.MaxValue));
                 items.Add(item);

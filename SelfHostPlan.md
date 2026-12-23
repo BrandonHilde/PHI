@@ -184,7 +184,10 @@ After **a** it's plain what the rest will be like. If it went badly, that's the 
 | **b** | 2026-12-23 | what every name, call and expression in a program is, where everything is kept, and each error and warning word for word: 936 programs for each of the six systems, 1,709 more of the other projects, and made at random 31,000 that bind with something in them changed, 9,000 of expressions, 3,000 of declarations and 6,000 broken ones: all the same | 3.8 s for 938 programs, 2.5 times faster than the C#. For the port's own source, the largest, 0.34 s and 92 MB; the C#'s 1.94 s and 173 MB |
 | **c** | 2026-12-23 | each method's intermediate form after each step over it (23,700 methods), and then the whole assembly, byte for byte: 303 of 303 macOS programs, 960 of 974 of PHI's own files and 1,560 of 1,709 of the other projects' (the rest use compiled libraries), 300 of 300 programs made at random, and 76 of 76 with `--debug` | the port's own source, 2.1 million lines of assembly: 6.1 s and 711 MB, 4.6 times faster than the C# (28.0 s and 1,320 MB) |
 | **d** | 2026-12-23 | the finished programs: the macOS suite with every program built by both, 261 of 269 the same and passing (the 8 others use compiled libraries); `phi check` of 936 files and 2,758 broken ones, `phi fmt` of files as they are and with their layout spoiled, and 150 command lines with all they write, make and exit with. **It builds itself:** three builds, one from the next, are the same file, and so is one made by a `phi` with the optimiser off | building itself: 19.9 s and 754 MB, of which 13.5 s is clang's; the C# takes 38.3 s and 793 MB |
+| **e** | 2026-12-23 | the assembly of every test and sample for all five x86 systems, then the finished files, assembled by the port itself against the C#'s with NASM: 718 of 718 for each system, disk images and all (what can't be the same is put aside: the time a file was made, on its disk). With `--debug`, the Windows programs and their `.pdb` files, 718 of 718. PHI OS whole, with its browser and 11 other programs, the same. Compiled libraries for all seven kinds of system, the tests' and the code library's | PHI OS, 1.2 million lines of assembly: 4.3 s; the C# with NASM takes 24 min 48 s. Each system's 718 builds: 11 to 22 s of work, where the C#'s are 267 to 575 s |
 | **f** | 2026-12-23 | the assembler: 1.6 million instructions made at random, each spelled four ways, and 203 whole object files, byte for byte clang's. The linker: 182 programs byte for byte what Apple's makes, then the macOS suite with every program assembled and linked by both, 269 of 269 (what can't be the same is put aside: the UUID, and the version of a system library, which Apple's takes from its SDK), and 28 programs with C libraries (raylib, SDL3, SQLite, Lua, Vulkan and others). Apps signed as `codesign` signs them, byte for byte. 10,000 damaged object files: an error or a program, never a crash. The suite passes with no tool of Apple's to be found | building itself: 7.0 s, where the same `phi` with clang takes 22.8 s and the C# 44.7 s; weblib 5.4 s, 8 times faster than the C#; hello, 5 ms |
+| **g** | 2026-12-23 | the suites run by the port's own `phi test`: macOS 271 of 271, and PHI OS, in QEMU; what it says of failures, listings, `--bench`, input scripts and screenshots, against the C#'s. The editor's server: 13,000 questions answered the same. The fuzzers: the same programs from the same seeds, on Linux and macOS, and what they say line for line. What only the unit tests checked is a test of any `phi` now: 547 programs and their messages, 99 and the assembly made of them, 23 layouts, 57 conversations with an editor, and the disks (`tests/phi_itself_program.phi`) | the macOS suite 62 s; the editor's server 132 MB where the C#'s has 1,585 MB; the fuzzers 7 to 50 times faster than the C#'s |
+| **h** | so far on macOS and Linux | PHI's compiler, built by itself on the Mac three times over, is one file, and so is the one made by a `phi` with the optimiser off. The 64-bit Linux `phi`, in Linux, makes the compiler for all five systems byte for byte as the Mac does. **Windows waits for a real computer** | the compiler (121,000 lines) on the M1 Mac: for macOS 10.4 s and 1.39 GB, 64-bit Linux 7.7 s and 1.07 GB, 32-bit Linux 3.9 s and 0.72 GB; the C# takes 75.6 s for macOS |
 
 **Compiled libraries (`.philib`), of step e, for macOS: 2026-12-23.** The port uses them and builds them (`phi build x.phi --library
 --target macos`). The same byte for byte: the tests' 10 libraries, and the code library's 10 (weblib's 21.8 MB in 17.4 s, 2.6
@@ -264,6 +267,10 @@ programs made at random that bind, `--broken 8000 --seed 5` for broken files, `-
   on PHI OS's disk had its kernel's modules in its listing by their whole path when `phi` was run from another folder;
 - `phi lsp` gave a folder named `ü%41` the address of one named `üA`, said a closed file's error once for each open program
   that has it, and ended badly at a `Content-Length` that's no number;
+- `phi profile` of a 64-bit Linux program, and where a stopped program's threads were, could be another place: the library's
+  variables were taken for code;
+- a kept disk (`--keep-disk`) with a folder that's inside itself, as a kernel under development can leave one, ended `phi`
+  with a stack overflow;
 - `phi load` of a kernel's own program (`server.rootfs/world.phi`) put what it built inside the kernel's folder, and the kernel
   couldn't be built any more;
 - `phi fuzz` took a program that prints what it must and then ends badly as right; `phi serve --https` didn't work on a Mac.
@@ -275,8 +282,12 @@ At each gate, time and memory are no more than the C#'s on the same work (today:
 before it's called 1.5. The C# is tagged, stays in the repository, and is compared with until 1.6. **It's released when**
 the four promises pass on three real computers, one of each system, that have had nothing installed.
 
-**Left as it is, for 1.6:** the least `i64` divided by -1 is itself when it's worked out while building, and stops the
-program when it runs.
+**Left as it is, for 1.6:**
+
+- the least `i64` divided by -1 is itself when it's worked out while building, and stops the program when it runs;
+- a method of a Mac program can have more variables than the stack holds (over 8 MB): the others say so when it's built, and
+  it ends as "memory that is not there";
+- `if x is Struct name` in a method leaves the whole method to the plain generator on x86.
 
 ## Building itself
 

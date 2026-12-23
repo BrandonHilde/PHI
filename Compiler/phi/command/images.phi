@@ -330,6 +330,7 @@ phi.Images:Library
 		;;
 		call OwnSystem.Close: file;
 		if not good call Say.Fail: ('can\'t write ' built.image);
+		built.written is head_size + (partition.Written);
 		if partition.whole is not 0
 			free partition.whole;
 		;;
@@ -363,18 +364,45 @@ phi.Images:Library
 
 	# ---------------------------------------------------------------- a disk that's kept
 
+	# a disk image copied a piece at a time, for it can be gigabytes, and as sparse as it is
+	[CopyImage: ptr<u8> image: ''; i64 size: 0; i64 written: 0; ptr<u8> to: ''; : bln]
+		ptr<u8> file: (OwnSystem.Open: to);
+		if file is (-1) as ptr<u8> return false;
+		u8 zero: 0;
+		bln good: true;
+		if size > written
+			good is (OwnSystem.WriteAt: file (size - 1) addr zero 1);
+		;;
+		const int PIECE: 0x100000;
+		ptr<u8> piece: new u8[PIECE];
+		i64 place: 0;
+		while good and place < written
+			int n: PIECE;
+			if written - place < n
+				n is (written - place) as int;
+			;;
+			good is (OS.ReadFileAt: image place piece n) is n;
+			if good
+				good is (OwnSystem.WriteAt: file place piece n);
+			;;
+			place is place + n;
+		;;
+		free piece;
+		call OwnSystem.Close: file;
+	[end: good]
+
 	# A copy of a kernel's disk image that keeps what the kernel saved, next to the new one as NAME.kept.img: the first time it
 	# is the new image; after that the boot sectors and kernel (everything before the partition) are replaced, and so are the
 	# programs (NAME.BIN) that changed or are new. Every other file in the partition is still there. A kept disk keeps its size:
 	# one made with another --disk-mb, or bigger by another tool, is brought up to date as it is.
-	# False: disk.errors say why.
-	[Keep: ptr<u8> image: ''; KeptDisk disk; ptr<bln> new_: 0; str kept; : bln]
+	# written is where the last of what's written in the new image ends. False: disk.errors say why.
+	[Keep: ptr<u8> image: ''; i64 written: 0; KeptDisk disk; ptr<bln> new_: 0; str kept; : bln]
 		kept is (Paths.WithExtension: image '.kept.img');
 		int head_size: Fat.START * SECTOR;
 		i64 image_size: (OS.FileSize: image);
 		new_:0 is (not (Files.IsFile: kept)) or image_size <= head_size;
 		if new_:0
-			if not (Files.Copy: image kept) call Say.Fail: ('can\'t write ' kept);
+			if not (CopyImage: image image_size written kept) call Say.Fail: ('can\'t write ' kept);
 			return true;
 		;;
 		i64 kept_size: (OS.FileSize: kept);
