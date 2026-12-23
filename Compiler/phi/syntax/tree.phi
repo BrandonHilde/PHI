@@ -5,6 +5,8 @@
 # What a program's code is made of is never freed on its own: it's there until the compiler ends.
 use words;
 use source;
+use semantics.types;
+use semantics.symbols;
 
 struct.StmtHead
 {
@@ -16,6 +18,7 @@ struct.ExprHead
 {
 	int start;
 	int stop;
+	ptr<PhiType> type;          # what the binder found it is; 0 until then (Binder.TypeOf reads that as an error's)
 }
 
 interface.Stmt
@@ -116,7 +119,7 @@ struct.ClassDecl
 }
 
 # asm.Name { raw }, x64.Name { raw } or arm.Name { raw }
-struct.RawBlockDecl
+struct.RawBlockDecl has Callee
 {
 	int start;
 	int stop;
@@ -125,6 +128,9 @@ struct.RawBlockDecl
 	Word name;
 	int text_start;                  # what's between the braces
 	int text_stop;
+
+	[CalleeName: : Word]
+	[end: name]
 }
 
 # what a system call or an outside function takes
@@ -137,7 +143,7 @@ struct.OutsideParameter
 }
 
 # sys.Name: number  type name  type name ...: type;
-struct.SysCallDecl
+struct.SysCallDecl has Callee
 {
 	int start;
 	int stop;
@@ -146,6 +152,11 @@ struct.SysCallDecl
 	i64 number;
 	ref OutsideParameter parameters[];
 	ref TypeRef result;              # what it gives, or none when it doesn't say (an int)
+	ptr<PhiType> result_type;        # what it gives, as the binder found it (an int when it doesn't say)
+	ptr<PhiType> parameter_types[];
+
+	[CalleeName: : Word]
+	[end: name]
 }
 
 # use 'SDL3.dll' 'libSDL3.dylib' sdl_phi as SDL;
@@ -155,6 +166,7 @@ struct.LibraryUseDecl
 	int stop;
 	ref SourceFile file;
 	Word path;                       # the file for the system being built (the first, as it's read)
+	bln is_portable;                 # named in a module that isn't one system's own: any program's classes call it, on a system it names a file for
 	Word paths[];                    # each file named, as written
 	Word name;
 	Word phi_library;                # the PHI library named beside the files, for a system with none of them; or NONE
@@ -164,8 +176,23 @@ struct.LibraryUseDecl
 	ref SourceFile phi_file;         # and the file that loaded
 }
 
+# Part of a struct that goes to a C function in the parameter's place: what's at offset, as a type.
+struct.StructPiece
+{
+	int parameter;
+	int offset;
+	ptr<PhiType> type;
+}
+
+struct.RegisterPart
+{
+	int offset;
+	int size;
+	bln in_float;                    # xmm0, xmm1; otherwise rax, rdx
+}
+
 # Kernel32.CreateThread: type name ...: result;
-struct.OutsideFunctionDecl
+struct.OutsideFunctionDecl has Callee
 {
 	int start;
 	int stop;
@@ -177,6 +204,42 @@ struct.OutsideFunctionDecl
 	bln has_symbol;                  # its name in its library is another (LibC.Write = 'write'): this one
 	Word symbol;
 	int variadic_from;               # the first parameter of C's variadic part (after ...), or -1
+
+	# Set by the binder: the library's file, what the function gives, and what's really passed. A struct C
+	# takes or gives by value goes as the system's convention has it (LowerOutside): a struct's pieces, or
+	# its address; first of all, where a struct that's given back is to go, when the convention hands that
+	# over. The rest says how.
+	Word library_path;
+	ptr<PhiType> result_type;
+	ptr<PhiType> parameter_types[];
+	bln in_pieces[];                 # for each parameter as declared: a struct that goes as the pieces with its number, none meaning its address
+	StructPiece pieces[];
+	ptr<PhiType> struct_result;      # the struct it gives back by value, or 0
+	bln result_address_first;        # the first value passed is where the struct given back goes (Windows: a hidden first parameter)
+
+	# on ARM, how the struct comes back: 1 in x0 (and x1), arm_struct_size bytes; 2 arm_struct_size f32s in
+	# s0 on; 3 f64s in d0 on; 4 written where x8 says
+	int arm_struct_kind;
+	int arm_struct_size;
+
+	# 64-bit Linux's own (System V): for each value passed, 0 as its type has it, 1 a whole 8 bytes that
+	# goes in a float register (two f32s of a struct), 2 on the stack whatever registers are free (a struct
+	# of more than 16 bytes, by value)
+	int piece_where[];
+
+	# For each value passed: the bytes of a struct whose address goes in its place (ARM, 64-bit Windows: one
+	# too big for registers), else 0. C's function is given a copy of those bytes, which the call makes: the
+	# struct it's by value of is the caller's
+	int copied[];
+	RegisterPart register_parts[];   # a struct given back in registers there: each part's place in it, its bytes, and which kind of register
+
+	[CalleeName: : Word]
+	[end: name]
+
+	# the function's name in its library
+	[CName: : Word]
+		if not has_symbol return name;
+	[end: symbol]
 }
 
 # an interface a struct has, by name
@@ -197,6 +260,7 @@ struct.StructDecl
 	ref FieldDecl fields[];
 	StructHas has_interfaces[];
 	bln is_foreign;                  # laid out as C lays a struct out
+	ref StructSymbol symbol;
 	bln is_row;                      # made by the binder: a row of an array of more than one size
 	bln is_interface;
 	ref MethodDecl methods[];        # an interface's: only their headers
@@ -229,6 +293,7 @@ struct.EnumDecl
 	ref SourceFile file;
 	Word name;
 	ref EnumMember members[];
+	ref EnumSymbol symbol;
 }
 
 # a field of a struct
@@ -274,6 +339,7 @@ struct.MethodDecl
 	int declared_room;               # and the room a caller gives a str result
 	Word writes[];                   # and the str parameters it writes into
 	ref ClassDecl owner;
+	ref MethodSymbol symbol;
 	ref SourceFile own_file;         # made from one that takes types: the copy of the file it was read from
 	int finish;                      # where its [end] ends
 	ref HeldError held_errors[];     # what's wrong with the types a call on an object gave it, said only if this is the method called
@@ -287,6 +353,9 @@ struct.FailTest
 	BinaryOp op;
 	ref Expr value;
 	Word words;                      # as it's written after throws
+	bln bound;                       # the binder has worked the value out: it's known unless there was an error
+	bln known;
+	i64 constant;
 }
 
 # struct.Stack<Item> { ... }: written once for any type, and read again for each use
@@ -405,6 +474,14 @@ struct.VarDecl has Stmt
 	int text_start;
 	int text_stop;
 
+	# set by the binder
+	ref VariableSymbol symbol;
+	Word each_of_text;               # for the x of while each x in text (a str): str, int, u8 or chr
+	Stmts field_values;              # new T name: v1 v2;  one assignment for each field
+	ref ObjectAssignStmt source;     # new T name: other;  the object is filled from one value
+	ref Stmt then;                   # Sound own: other; (a struct from another): own is other; which goes after the declaration
+	bln is_loop_counter;
+
 	[Head: : ptr<StmtHead>]
 	[end: addr head]
 }
@@ -418,6 +495,12 @@ struct.ConstDecl has Stmt
 	int name_start;
 	int name_stop;
 	ref Expr value;
+
+	# set by the binder: its value, or that of one with a point (const f64 HALF: 0.5;)
+	bln has_known_value;
+	i64 known_value;
+	bln has_known_float;
+	f64 known_float;
 
 	[Head: : ptr<StmtHead>]
 	[end: addr head]
@@ -459,6 +542,8 @@ struct.ThrowStmt has Stmt
 {
 	StmtHead head;
 	Exprs values;
+	int kind;                        # the ErrorKind the error has: THROWN (0), but for the throw a guard makes of a failing answer (11)
+	ref Expr text;                   # the values as one text (the binder makes it)
 
 	[Head: : ptr<StmtHead>]
 	[end: addr head]
@@ -481,6 +566,8 @@ struct.FreeStmt has Stmt
 {
 	StmtHead head;
 	ref Expr pointer;
+	ref MethodSymbol releaser;       # set by the binder, and:
+	ref StructSymbol of;             # for a ptr to a struct that owns objects (they're freed with it), or to one that has an interface or is one (its block starts before it)
 
 	[Head: : ptr<StmtHead>]
 	[end: addr head]
@@ -530,6 +617,7 @@ struct.CallStmt has Stmt
 	int callee_stop;
 	ref Expr callee_target;          # a method variable reached through an index or a field: call handlers:i: key;
 	Exprs arguments;
+	ref Callee resolved;             # what the binder found it calls
 
 	[Head: : ptr<StmtHead>]
 	[end: addr head]
@@ -598,6 +686,8 @@ struct.WhileEachStmt has Stmt
 	ref Expr array;
 	Stmts body;
 	bln finds;                       # made for if list has x when ...: it stops at the first, and x is in sight after it
+	ref Expr current;                # set by the binder: the element at the index (list:i),
+	ref Stmt fetch;                  # and what copies it into the element, for anything but objects
 
 	[Head: : ptr<StmtHead>]
 	[end: addr head]
@@ -609,6 +699,11 @@ struct.TakesStmt has Stmt
 	StmtHead head;
 	ref Expr target;
 	ref Expr source;
+	ref StructSymbol of;             # set by the binder, and:
+
+	# when the target is inside the source if their indexes come to the same element (nodes:a.left takes
+	# nodes:b): the part of the target that's the source's place then, and it's an error when it runs if it is
+	ref Expr inside;
 
 	[Head: : ptr<StmtHead>]
 	[end: addr head]
@@ -637,6 +732,13 @@ struct.WhenBranch
 	int stop;
 	Exprs values;
 	Stmts body;
+
+	# a when on an interface value: is Player p picks the branch when it holds a Player. Set by the
+	# binder (the parser can't tell is Player p from is LEFT RIGHT)
+	Word type_name;
+	int type_start;
+	int type_stop;
+	ref StructSymbol of;
 }
 
 # when x  /  is a b ... ;;  /  else ... ;;  /  ;;
@@ -737,6 +839,8 @@ struct.NameExpr has Expr
 	ExprHead head;
 	Word name;
 	bln in_parens;                   # (OS.GetTicks): it may be a call with no arguments
+	ref Symbol symbol;               # what the binder found it names,
+	ref CallExpr call_;              # or, for a name in parentheses that's a method, the call of it
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
@@ -751,6 +855,7 @@ struct.CallExpr has Expr
 	int callee_stop;
 	ref Expr callee_target;
 	Exprs arguments;
+	ref Callee resolved;             # what the binder found it calls
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
@@ -763,6 +868,9 @@ struct.IndexExpr has Expr
 	ref Expr target;
 	ref Expr index;
 	bln in_parens;
+	bln checked;                     # set by the binder when the index must be checked against this many elements:
+	int check_limit;
+	bln proved;                      # every value the index can have is in range, so the check isn't made
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
@@ -777,6 +885,15 @@ struct.MemberExpr has Expr
 	int member_start;
 	int member_stop;
 	bln in_parens;
+	bln of_ref;                      # made by the binder on a ref: (parent.Live), where the object it refers to is, or call parent.To: ...;
+
+	# set by the binder
+	ref FieldSymbol field;
+	ref CallExpr call_;              # the member is the struct's method, not a field
+	bln has_count;                   # .len or .max of an array field: the element count
+	int count;
+	bln filled_length;               # .len of an [atmost N] field: its count is read when it runs
+	bln text_length;                 # .len of a str field: its text is measured when it runs
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
@@ -788,6 +905,10 @@ struct.AddrExpr has Expr
 	ExprHead head;
 	ref Expr operand;
 	bln foreign_call;                # addr foreign Name: where outside code calls the method
+	bln borrows;                     # the binder's own, for a struct where a parameter borrows one: not written, so not judged as if it were
+	Word code_label;                 # when the operand names a method or an asm block
+	ref MethodSymbol of_method;
+	bln of_object;                   # the operand is an object, whose address is the value it holds
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
@@ -811,6 +932,7 @@ struct.PointerViewExpr has Expr
 	ref Expr pointer;
 	ref TypeRef element_type;
 	ref Expr count;
+	bln passed;                      # it went to an array parameter, the one place it can go
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
@@ -823,6 +945,7 @@ struct.SizeofExpr has Expr
 	ref TypeRef type_name;
 	ref Expr operand;
 	bln lanes;                       # vec<f32>.len: how many lanes, rather than bytes
+	i64 value;                       # set by the binder
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
@@ -834,6 +957,14 @@ struct.NewExpr has Expr
 	ExprHead head;
 	ref TypeRef element_type;
 	ref Expr count;
+
+	# set by the binder: how many bytes to ask for, and the method that allocates them
+	ref Expr bytes;
+	ref MethodSymbol allocator;
+
+	# a struct that has an interface: what's made says which struct it is, in the word before it, as an
+	# object PHI makes does, so an interface's ref can hold it and free finds its block
+	ref StructSymbol typed;
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
@@ -882,6 +1013,11 @@ struct.ThrowsExpr has Expr
 	int name_stop;
 	ref VarDecl answer;              # a variable for the call's answer, used if the method says which answers mean it failed
 
+	# What runs after the call, still inside the guard, for such a method (the binder makes it): the answer
+	# goes where the call said, and one that means it failed is thrown, which this guard catches as it does
+	# any error
+	Stmts after;
+
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
 }
@@ -900,12 +1036,24 @@ struct.HasWhenExpr has Expr
 	[end: addr head]
 }
 
+# what a has compares
+enum.HasKind
+{
+	NUMBERS
+	TEXTS
+	OBJECTS
+	STRUCTS
+	TEXT
+	CHARACTER
+}
+
 # list has x;  text has 'abc'
 struct.HasExpr has Expr
 {
 	ExprHead head;
 	ref Expr collection;
 	ref Expr value;
+	HasKind kind;                    # set by the binder: what it compares
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
@@ -923,6 +1071,7 @@ struct.IsTypeExpr has Expr
 	int name_start;
 	int name_stop;
 	bln declares;                    # the if declares the name (it's the whole condition)
+	ref StructSymbol of;
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
@@ -945,6 +1094,120 @@ struct.BinaryExpr has Expr
 	ref Expr left;
 	ref Expr right;
 	bln exists_test;                 # written `x exists`
+	ref StructSymbol object_compare; # set by the binder when two objects (or an object and empty) are compared,
+	bln array_compare;               # and when two whole arrays are, element by element
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# ---------------------------------------------------------------- made by the binder
+
+enum.ObjectAssignKind
+{
+	COPY                             # a is b: b's values are copied into a's memory
+	MOVE                             # a is (Make: 1): the call's new object is handed to a
+	CLEAR                            # a.next is empty: the object is freed
+}
+
+# from x is value, when x is an object or a struct
+struct.ObjectAssignStmt has Stmt
+{
+	StmtHead head;
+	ref Expr target;
+	ref Expr value;
+	ObjectAssignKind kind;
+	ref StructSymbol of;
+	bln target_owned;                # the target holds an object PHI owns (a new variable or field), so it can be allocated or freed
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# From list++ a b; when list is [atmost N] or grows: each value is added at the end. With no values
+# (list++;) one element of zeros is added, to fill in by its fields.
+struct.AppendStmt has Stmt
+{
+	StmtHead head;
+	ref Expr target;
+	Exprs values;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# For list++ other; when the elements are copied as their bytes (numbers, pointers, method values,
+# structs): count of source's elements, from its start, added to target's end in one copy, after making
+# room once (an atmost target: an index error unless they fit). count is the variable the binder kept
+# source's count in before anything was added, so list++ list; copies what it had.
+struct.AppendArrayStmt has Stmt
+{
+	StmtHead head;
+	ref Expr target;
+	ref Expr source;
+	ref Expr count;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# From b is a; when both are arrays: every element is copied (objects and strs too), and an atmost
+# target takes the source's count.
+struct.ArrayAssignStmt has Stmt
+{
+	StmtHead head;
+	ref Expr target;
+	ref Expr source;
+	bln overlaps;                    # one may be inside the other, or be the other (tree.kids:0.kids is tree.kids): the whole copy is made before the target changes
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# From list.len is n; when list is [atmost N] or grows: keeps the first n elements. It only shrinks, so
+# elements dropped earlier can't come back.
+struct.SetLengthStmt has Stmt
+{
+	StmtHead head;
+	ref Expr array;
+	ref Expr value;
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# For shape.Area, where shape is an interface: the address of the method of whichever struct the object
+# is, from the type table kept just before it.
+struct.InterfaceMethodExpr has Expr
+{
+	ExprHead head;
+	ref Expr receiver;
+	ref StructSymbol of;             # the interface, whose methods have their place in every type table
+	int index;                       # which of its methods
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# A vec from what it's given: no lanes (zeros), one (that value in every lane) or one for each lane, in
+# order. Each is a lane's type already.
+struct.VecExpr has Expr
+{
+	ExprHead head;
+	Exprs lanes;
+
+	[Head: : ptr<ExprHead>]
+	[end: addr head]
+}
+
+# A number going to a variable, field, parameter or result of the other kind: a negative number to a
+# u32, or a u32 of 2 billion or more to an int, is an error when it runs. (as makes a CastExpr, which
+# keeps the bits and checks nothing.)
+struct.CheckedNumberExpr has Expr
+{
+	ExprHead head;
+	ref Expr operand;
+	Word what;                       # where the number goes ('parameter h of Edge'), for the error when it can't
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]
