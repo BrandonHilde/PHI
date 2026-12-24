@@ -9,7 +9,7 @@ use proc.cores;
 phi.ThreadsTest:Kernel
 {
 	const int SIZE: 4000;
-	const int WORK: 3000000;
+	const int WORK: 12000000;
 
 	u32 data[4000];
 	u32 sums[4];
@@ -25,7 +25,7 @@ phi.ThreadsTest:Kernel
 
 	call Four: addr Part;
 	log 'one core: sums ' sums:0 ' ' sums:1 ' ' sums:2 ' ' sums:3 ', total ' total ', blocks ' blocks
-	    ', heap back: ' (Heap.used_blocks is used_before) '\n';
+		', heap back: ' (Heap.used_blocks is used_before) '\n';
 
 	log 'sharing: ' (Cores.SharePrograms) '\n';
 	used_before is Heap.used_blocks;              # (starting the other cores gave them stacks from the heap)
@@ -39,19 +39,25 @@ phi.ThreadsTest:Kernel
 	call Threads.Wait: sized;
 	log 'sized: ' (sized > 0) ', too small: ' (Threads.Start: addr Busy 0 (100 as StackSize)) '\n';
 
-	int start: (OS.GetTicks);
-	call Threads.Wait: (Threads.Start: addr Busy 0);
-	int one: (OS.GetTicks) - start;
-	start is (OS.GetTicks);
-	call Four: addr Busy;
-	int four: (OS.GetTicks) - start;
+	# (as many as three goes: a computer that's busy with something else can slow one down, but four that took turns would
+	# take four times as long in each)
+	bln faster: false;
+	while int go: 0; go < 3 and not faster; go++;
+		int start: (OS.GetTicks);
+		call Threads.Wait: (Threads.Start: addr Busy 0);
+		int one: (OS.GetTicks) - start;
+		start is (OS.GetTicks);
+		call Four: addr Busy;
+		int four: (OS.GetTicks) - start;
+		faster is four < one * 3;
+	;;
 	int cores: 0;
 	while int c: 0; c < 8; c++;
 		if (cores_seen & (1 << c)) is not 0
 			cores++;
 		;;
 	;;
-	log 'on several cores: ' (cores >= 2) ', faster: ' (four < one * 3) '\n';
+	log 'on several cores: ' (cores >= 2) ', faster: ' faster '\n';
 	exit 0;
 
 	# four threads of work, and back when all have finished
