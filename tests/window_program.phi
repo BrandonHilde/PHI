@@ -88,6 +88,8 @@ phi.WindowProgram:Program
 	log 'a program in a window of its own: ' (App.OpenWindow: 'X.BIN' '') '\n';
 	log 'still shown once it cannot be resized: ' (WindowTest.ShownWhenMadeFixed) '\n';
 
+	log 'told when it has to be drawn again: ' (WindowTest.ToldToRepaint) '\n';
+
 	# closing it asks the program
 	call WindowTest.CloseIt;
 	call App.WaitEvent;

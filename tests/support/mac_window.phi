@@ -133,6 +133,10 @@ phi.WindowTest:MacOS
 	[CanResize]
 	[end: ((ObjC.SendInt: HostWindow.window (Sel: 'styleMask') 0) & 8) is not 0]
 
+	# (the system tells every window when it has to be drawn again)
+	[ToldToRepaint: : bln]
+	[end: true]
+
 	# whether a window that's showing still is once it can't be resized (shown see-through and
 	# without taking the keys, and hidden again)
 	[ShownWhenMadeFixed]

@@ -91,6 +91,10 @@ phi.WindowTest:Windows
 	[CanResize]
 	[end: ((User32.GetWindowLongW: HostWindow.window (-16)) & 0x40000) is not 0]
 
+	# (the system tells every window when it has to be drawn again)
+	[ToldToRepaint: : bln]
+	[end: true]
+
 	# whether a window that's showing still is once it can't be resized: the two are in one
 	# word of Windows', and a game that asked for this vanished. (The window is shown off the
 	# screen and without taking the keys, and hidden again.)

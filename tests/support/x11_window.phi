@@ -149,6 +149,17 @@ phi.WindowTest:Linux
 		call HostWindow.Done;
 	[end: (flags & 0x30) is 0]
 
+	# whether the server tells the program when part of the window has to be drawn again (it doesn't keep what's covered, nor
+	# what's drawn before a window manager has shown the window). It's asked, as this window is never shown
+	[ToldToRepaint: : bln]
+		call HostWindow.Start: 3 0;       # GetWindowAttributes
+		call HostWindow.Put32: HostWindow.window;
+		call HostWindow.Send;
+		if not (HostWindow.WaitReply) return false;
+		u32 events: (HostWindow.Get32: 36);
+		call HostWindow.Done;
+	[end: (events & 0x8000) is not 0]     # Exposure
+
 	# whether a window that's showing still is once it can't be resized (here its hints are
 	# all that changes: nothing that says whether it's showing)
 	[ShownWhenMadeFixed]

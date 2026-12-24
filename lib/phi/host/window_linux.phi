@@ -86,7 +86,7 @@ phi.HostWindow:Linux
 	const int ATOM_NORMAL_HINTS: 40;
 	const int ATOM_SIZE_HINTS: 41;
 
-	const int EVENT_MASK: 0x220A4F;       # keys, buttons, motion, exposure, structure, focus
+	const int EVENT_MASK: 0x22804F;       # keys, buttons, motion, exposure, structure, focus
 	const int DOUBLE_MS: 400;             # X has no double click: two presses this close are one
 	const int DOUBLE_PIXELS: 4;
 	const int BIT_LEFT: 1;
