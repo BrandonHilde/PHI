@@ -118,7 +118,14 @@ is a `Buffer` (it can have a zero in it), and a file that isn't UTF-8 is mended 
 **Left for real computers, before the release** (the user, 2026-12-22: "We can test on an actual linux and windows machine
 later", "Just focus on macos first"):
 
-- [ ] the whole suite on real Windows and Linux computers, and on PHI OS again
+- [x] the whole suite on a real Linux computer, and on PHI OS there: 2026-12-23 at f670996, on Fedora 42 (Core Ultra 9 185H),
+      by the PHI `phi`: 270 of 270 for 64 bits, 265 of 265 for 32, 458 of 458 for PHI OS (one, `kernel32_threads`, at the
+      second try: its speed check was too tight, with any compiler). 14,773 runs of 15 programs with threads: none wrong.
+      The compiler for all five systems, made there by the 64-bit `phi` and by the 32-bit one, is the Mac's byte for byte.
+      `compare.py`: 1,141 files on four systems, none differ. The ten libraries, and PHI OS's own tests and start.
+      Building the compiler for 64-bit Linux: 9.7 s and 1,040 MB, where the C# takes 33.5 s (with `NASMENV=-O1`)
+- [ ] windows on a Linux desktop, and sound that's heard
+- [ ] the whole suite on a real Windows computer
 - [ ] **Windows Defender takes `tests/web_program` (32 bits) for malware** and won't start it: a guess by machine learning
       (`Trojan:Win32/Wacatac`, `Program:Win32/Cayunamer`, each `!ml`). It flags 1.2.1's build of it too
 
@@ -208,6 +215,10 @@ phi run Compiler/phi/embed.phi --target macos                          # the lib
 phi build Compiler/phi/phi.phi --target macos -o build/port/self       # the phi command, build/port/self/phi
 PHI_COMPILER=both PHI_SELF=build/port/self/phi phi test --target macos # the C# phi, with every program built by both and compared
 ```
+
+On Linux and Windows it's the same with `--target linux64` or `windows64`, and with `NASMENV=-O1` set for the C# `phi`: NASM
+takes more than ten minutes over a program of this size without it, and 10 s with it. The `phi` that's made needs no NASM.
+(NASM before 3 writes some prefixes in the other order, `F3 66` for `rep movsw`: PHI's assembler does as NASM 3.02.)
 
 `PHI_COMPILER` is `cs` (as it is without it), `phi` (the port builds) or `both`. The port is found by `PHI_SELF`, or as
 `phi-self` beside `phi`.
