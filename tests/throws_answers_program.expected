@@ -36,6 +36,6 @@ the outer call worked
 the outer guard caught what the inner call answered: ThrowsAnswersProgram.Passes answered -1
 --- a struct's method
 put: room 2
-caught: Shelf.Put answered -1, room 2
+caught: Larder.Put answered -1, room 2
 --- in a loop, and after it
 3 of 5 caught

@@ -22,7 +22,7 @@ enum.Written
 	WROTE: 0
 }
 
-struct.Shelf
+struct.Larder
 {
 	int room;
 
@@ -148,16 +148,16 @@ phi.ThrowsAnswersProgram:Program
 	;;
 
 	log '--- a struct\'s method\n';
-	Shelf shelf;
-	shelf.room is 5;
-	if call shelf.Put: 3 throws err
+	Larder larder;
+	larder.room is 5;
+	if call larder.Put: 3 throws err
 		log 'not reached\n';
 	;;
 	else
-		log 'put: room ' shelf.room '\n';
+		log 'put: room ' larder.room '\n';
 	;;
-	if call shelf.Put: 3 throws err
-		log 'caught: ' err.text ', room ' shelf.room '\n';
+	if call larder.Put: 3 throws err
+		log 'caught: ' err.text ', room ' larder.room '\n';
 	;;
 
 	log '--- in a loop, and after it\n';
