@@ -205,13 +205,29 @@ phi.Building:Library
 		str name: (Paths.Stem: file);
 		built.executable is (Paths.Join: out_ (name '.philib'));
 		call Say.MakeFolder: out_;
-		ref CompiledTarget targets[];
+		# (What the compiler knows of a program it keeps until it ends, and a library is a program for each system: weblib's
+		# came to 3.3 GB together, where the largest needs 1. So each is built by a phi of its own.)
+		str own: '';
+		str work: '';
+		bln apart: (not given or only is Host.PHI_OS) and (Environment.Program: own);
+		if apart
+			work is (LibraryWork: out_);
+		;;
+		int count: 0;
+		new Buffer targets;
 		str first_errors[];
 		while int system: 0; system < LibrarySystems.COUNT; system++;
 			if given and (LibrarySystems.HostOf: system) is not only continue;
 			new Built its;
-			ref CompiledTarget target;
-			bln good: (LibraryFor: file name out_ system target its);
+			bln good: false;
+			if apart
+				good is (LibraryApart: own file work system targets its);
+			;;
+			else
+				ref CompiledTarget target;
+				good is (LibraryFor: file name out_ system target its);
+				if good call Libraries.PutTarget: targets target;
+			;;
 			while each w in its.warnings
 				if not (Images.Holds: built.warnings w)
 					built.warnings++ w;
@@ -219,7 +235,7 @@ phi.Building:Library
 			;;
 			str description: LibrarySystems.descriptions:system;
 			if good
-				targets++ target;
+				count++;
 				made_.parts++ description;
 				continue;
 			;;
@@ -232,7 +248,10 @@ phi.Building:Library
 			;;
 			not_.parts++ (description ': ' why);
 		;;
-		if targets.len is 0
+		if apart
+			bln gone: (Files.DeleteAll: work);
+		;;
+		if count is 0
 			built.errors++ first_errors;
 			if built.errors.len is 0
 				built.errors++ 'nothing to build';
@@ -240,11 +259,91 @@ phi.Building:Library
 			return;
 		;;
 		new Buffer bytes;
-		call Libraries.Write: name targets bytes;
+		call Libraries.Start: name count bytes;
+		call bytes.AddBytes: (targets.Text) targets.bytes.len;
 		if call Files.Write: built.executable bytes throws err
 			call Say.Fail: ('can\'t write ' built.executable ': ' err.text);
 		;;
 	[end]
+
+	# a library's version for one system, as another phi makes it (phi build NAME.phi --library --part SYSTEM -o work): what
+	# goes in the .philib is added to targets, and what it said to built
+	[LibraryApart: ptr<u8> own: ''; ptr<u8> file: ''; ptr<u8> work: ''; int system: 0; Buffer targets; Built built; : bln]
+		new Command phi_;
+		phi_.program is own;
+		phi_.arguments++ 'build' file '--library' '--part' LibrarySystems.keys:system '-o' work;
+		if Tools.chosen.len > 0
+			phi_.arguments++ '--assembler' Tools.chosen;
+		;;
+		if call phi_.Run throws err
+			call Say.Fail: ('can\'t start ' own ': ' err.text);
+		;;
+		str path: (PartFile: work system);
+		LibraryBytes from;
+		from.bytes is (Files.Load: path addr from.size);
+		if from.bytes is 0
+			bln cleared: (Files.DeleteAll: work);
+			# (it has said why)
+			if phi_.code is not 0 exit phi_.code;
+			call Say.Fail: ('can\'t read ' path);
+		;;
+		bln good: (from.Number) is 1;
+		while int kind: 0; kind < 2; kind++;
+			int lines: (from.Number);
+			while int i: 0; i < lines and not from.over; i++;
+				int length: (from.Number);
+				ptr<u8> text: from.bytes + from.place;
+				call from.Skip: length;
+				if from.over break;
+				if kind is 0
+					built.warnings++ (Strings.Part: text 0 length);
+				;;
+				else
+					built.errors++ (Strings.Part: text 0 length);
+				;;
+			;;
+		;;
+		if from.over call Say.Fail: (path ' is damaged');
+		call targets.AddBytes: (from.bytes + from.place) (from.size - from.place);
+		free from.bytes;
+		call Files.Delete: path;
+	[end: good]
+
+	# what that phi does: the version, and what's said of it, into a file for the one that asked
+	[Part: ptr<u8> file: ''; ptr<u8> out_: ''; ptr<u8> key: '';]
+		int system: 0;
+		while system < LibrarySystems.COUNT and not (Strings.Same: LibrarySystems.keys:system key)
+			system++;
+		;;
+		if system is LibrarySystems.COUNT call Say.Fail: ('no system is called ' key);
+		new Built its;
+		ref CompiledTarget target;
+		bln good: (LibraryFor: file (Paths.Stem: file) out_ system target its);
+		new Buffer bytes;
+		int right: 0;
+		if good
+			right is 1;
+		;;
+		call Libraries.PutNumber: bytes right;
+		call Libraries.PutNumber: bytes its.warnings.len;
+		while each w in its.warnings
+			call Libraries.PutNumber: bytes w.len;
+			call bytes.Add: w;
+		;;
+		call Libraries.PutNumber: bytes its.errors.len;
+		while each e in its.errors
+			call Libraries.PutNumber: bytes e.len;
+			call bytes.Add: e;
+		;;
+		if good call Libraries.PutTarget: bytes target;
+		str path: (PartFile: out_ system);
+		if call Files.Write: path bytes throws err
+			call Say.Fail: ('can\'t write ' path ': ' err.text);
+		;;
+	[end]
+
+	[PartFile: ptr<u8> work: ''; int system: 0; : str]
+	[end: (Paths.Join: work (LibrarySystems.keys:system '.part'))]
 
 	# a library's version for one system, into target
 	[LibraryFor: ptr<u8> file: ''; ptr<u8> name: ''; ptr<u8> out_: ''; int system: 0; ref CompiledTarget target; Built built; : bln]
@@ -574,7 +673,7 @@ phi.Building:Library
 			if bytes is 0 call Say.Fail: ('can\'t read ' library);
 			if not (MacSeal.Library: bytes size one) call Say.Fail: ('can\'t sign ' bundle ': ' library ' isn\'t a signed library for a Mac (codesign --sign - signs one)');
 			new Buffer part;
-			call part.AddBytes: bytes + one.from one.long_;
+			call part.AddBytes: (bytes + one.from) one.long_;
 			free bytes;
 			if not (Files.MakeFolders: folder) or not (Files.Write: (Paths.Join: folder one.name) part) call Say.Fail: ('can\'t write ' (Paths.Join: folder one.name));
 			# (in the order of their names)

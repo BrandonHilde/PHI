@@ -655,6 +655,8 @@ phi.Phi:Program
 		bln debugs: (options.Flag: '--debug');
 		bln keeps: (options.Flag: '--keep-disk');
 		bln library: (options.Flag: '--library');
+		str part: '';                           # (and one system's version of it, for the phi that's building them all)
+		bln parted: (options.Value: '--part' part);
 		Host host: Host.PHI_OS;
 		bln given: (options.Target: addr host);
 		call Stack: host;
@@ -696,6 +698,10 @@ phi.Phi:Program
 		if library
 			if not has_out
 				out_ is (Paths.Folder: file);
+			;;
+			if part.len > 0
+				call Building.Part: file out_ part;
+				return;
 			;;
 			new Built its;
 			new Pieces made_;

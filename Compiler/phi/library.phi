@@ -378,67 +378,70 @@ phi.Libraries:Library
 		;;
 	[end]
 
-	# a library's file, with a version for each system it was built for
-	[Write: ptr<u8> name: ''; ref CompiledTarget targets[]; Buffer out_;]
+	# a library's file, with a version for each system it was built for: how it starts, before the versions, of which there
+	# are count
+	[Start: ptr<u8> name: ''; int count: 0; Buffer out_;]
 		call out_.Add: MAGIC;
 		call PutText: out_ (Words.Of: ('abi ' VERSION));
 		call PutText: out_ (Words.Of: name);
-		call PutNumber: out_ targets.len;
-		while each t in targets
-			call PutText: out_ (Words.Of: LibrarySystems.keys:(t.system));
-			call PutNumber: out_ t.files.len;
-			while each f in t.files
-				call PutText: out_ f.name;
-				call PutText: out_ f.text;
+		call PutNumber: out_ count;
+	[end]
+
+	# one system's version
+	[PutTarget: Buffer out_; ref CompiledTarget t;]
+		call PutText: out_ (Words.Of: LibrarySystems.keys:(t.system));
+		call PutNumber: out_ t.files.len;
+		while each f in t.files
+			call PutText: out_ f.name;
+			call PutText: out_ f.text;
+		;;
+		call PutList: out_ t.modules;
+		call PutList: out_ t.module_marks;
+		call PutList: out_ t.runtime_symbols;
+		call PutList: out_ t.raw_blocks;
+		call PutList: out_ t.outside_functions;
+		call PutList: out_ t.type_tables;
+		call PutList: out_ t.interface_slots;
+		call PutList: out_ t.made_methods;
+		u8 objects: 0;
+		if t.uses_objects
+			objects is 1;
+		;;
+		call out_.AddByte: objects;
+		call PutNumber: out_ t.sections.len;
+		while each s in t.sections
+			call PutNumber: out_ s.align;
+			call PutNumber: out_ s.size;
+			call out_.AddBytes: s.bytes s.size;
+		;;
+		# (for macOS neither of these: the object file has them)
+		call PutNumber: out_ t.addresses.len;
+		while each a in t.addresses
+			call PutNumber: out_ a.section;
+			call PutNumber: out_ a.offset;
+			call PutNumber: out_ a.width;
+			u8 relative: 0;
+			if a.relative
+				relative is 1;
 			;;
-			call PutList: out_ t.modules;
-			call PutList: out_ t.module_marks;
-			call PutList: out_ t.runtime_symbols;
-			call PutList: out_ t.raw_blocks;
-			call PutList: out_ t.outside_functions;
-			call PutList: out_ t.type_tables;
-			call PutList: out_ t.interface_slots;
-			call PutList: out_ t.made_methods;
-			u8 objects: 0;
-			if t.uses_objects
-				objects is 1;
-			;;
-			call out_.AddByte: objects;
-			call PutNumber: out_ t.sections.len;
-			while each s in t.sections
-				call PutNumber: out_ s.align;
-				call PutNumber: out_ s.size;
-				call out_.AddBytes: s.bytes s.size;
-			;;
-			# (for macOS neither of these: the object file has them)
-			call PutNumber: out_ t.addresses.len;
-			while each a in t.addresses
-				call PutNumber: out_ a.section;
-				call PutNumber: out_ a.offset;
-				call PutNumber: out_ a.width;
-				u8 relative: 0;
-				if a.relative
-					relative is 1;
-				;;
-				call out_.AddByte: relative;
-				call PutText: out_ a.symbol;
-				call PutNumber: out_ a.target;
-				call PutNumber: out_ a.add as int;
-				call PutNumber: out_ (a.add >> 32) as int;
-			;;
-			call PutNumber: out_ t.labels.len;
-			while each l in t.labels
-				call PutText: out_ l.name;
-				call PutNumber: out_ l.section;
-				call PutNumber: out_ l.offset;
-			;;
-			call PutNumber: out_ t.lines.len;
-			while each l in t.lines
-				call PutNumber: out_ l.section;
-				call PutNumber: out_ l.offset;
-				call PutNumber: out_ l.line;
-				call PutText: out_ l.file;
-			;;
+			call out_.AddByte: relative;
+			call PutText: out_ a.symbol;
+			call PutNumber: out_ a.target;
+			call PutNumber: out_ a.add as int;
+			call PutNumber: out_ (a.add >> 32) as int;
+		;;
+		call PutNumber: out_ t.labels.len;
+		while each l in t.labels
+			call PutText: out_ l.name;
+			call PutNumber: out_ l.section;
+			call PutNumber: out_ l.offset;
+		;;
+		call PutNumber: out_ t.lines.len;
+		while each l in t.lines
+			call PutNumber: out_ l.section;
+			call PutNumber: out_ l.offset;
+			call PutNumber: out_ l.line;
+			call PutText: out_ l.file;
 		;;
 	[end]
 }

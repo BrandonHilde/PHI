@@ -124,6 +124,9 @@ later", "Just focus on macos first"):
       The compiler for all five systems, made there by the 64-bit `phi` and by the 32-bit one, is the Mac's byte for byte.
       `compare.py`: 1,141 files on four systems, none differ. The ten libraries, and PHI OS's own tests and start.
       Building the compiler for 64-bit Linux: 9.7 s and 1,040 MB, where the C# takes 33.5 s (with `NASMENV=-O1`)
+      That computer found that a library took more memory than with the C# `phi` (weblib 3.2 GB, the C# 2.0): the versions for
+      all its systems were in memory together. Each is built by a `phi` of its own now, and it's 1.0 GB on the Mac, in the
+      same time, for the same file. (On Linux the C#'s has no version for macOS, which it needs a Mac for: the PHI one has.)
 - [ ] windows on a Linux desktop, and sound that's heard
 - [ ] the whole suite on a real Windows computer
 - [ ] **Windows Defender takes `tests/web_program` (32 bits) for malware** and won't start it: a guess by machine learning
