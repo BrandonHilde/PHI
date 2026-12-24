@@ -127,7 +127,10 @@ later", "Just focus on macos first"):
       That computer found that a library took more memory than with the C# `phi` (weblib 3.2 GB, the C# 2.0): the versions for
       all its systems were in memory together. Each is built by a `phi` of its own now, and it's 1.0 GB on the Mac, in the
       same time, for the same file. (On Linux the C#'s has no version for macOS, which it needs a Mac for: the PHI one has.)
-- [ ] windows on a Linux desktop, and sound that's heard
+- [x] windows on a Linux desktop (GNOME on Wayland), and sound that's heard: 2026-12-23, f670996. The window tests with their
+      windows shown, a song, PHI Media with an MP4 and a WebM at 1080p30 (no picture skipped, 29 ms behind the sound at most),
+      and PHI-IDE's four examples in QEMU. It found that a window was never told to draw itself again (fixed: a mistake
+      from 1.0). Not tried: a scaled screen, and a long video
 - [ ] the whole suite on a real Windows computer
 - [ ] **Windows Defender takes `tests/web_program` (32 bits) for malware** and won't start it: a guess by machine learning
       (`Trojan:Win32/Wacatac`, `Program:Win32/Cayunamer`, each `!ml`). It flags 1.2.1's build of it too
