@@ -1,0 +1,189 @@
+# More of user.programs and OS.Run: a program named from this one's folder that runs in another, one
+# that's ended by a thread while another waits for it, and more sent to one than its pipe holds
+# while it writes as much back. This starts itself as the other programs. The files go in the folder
+# phi test runs from, and are deleted again.
+use user.programs;
+use user.environment;
+use user.console;
+use user.threads;
+use user.files;
+use user.paths;
+use data.numbers;
+
+phi.CommandEdges:Program
+{
+	const int MUCH: 1000000;
+	str own: '';
+	int sleeper: 0;
+	int codes[2];
+
+	call Main;
+
+	[Main]
+		if (Environment.Count) > 0
+			call Child: (Environment.Argument: 0);
+			return;
+		;;
+		call Environment.Program: own;
+		call Placed;
+		call Ended;
+		call Sent;
+	[end]
+
+	[Placed]
+		str top: 'phi-command-test';
+		str tool: (top '/tool' (Paths.Extension: own));
+		bln gone: (Files.DeleteAll: top);
+		if not (Files.MakeFolders: (top '/inner/one')) or not (Files.Copy: own tool)
+			log 'the files couldn\'t be made\n';
+			return;
+		;;
+		new Command c;
+		c.program is tool;
+		c.arguments++ 'where';
+		c.keep is true;
+		c.quiet is true;
+		call Say: 'in this folder' c;
+		c.folder is (top '/inner');
+		call Say: 'in one of its own' c;
+		c.folder is (Paths.Full: (top '/inner/one'));
+		call Say: 'given whole' c;
+		c.program is (Paths.Full: tool);
+		call Say: 'both whole' c;
+		c.program is (top '/no-such-tool');
+		call Say: 'one that isn\'t there' c;
+		c.program is tool;
+		c.folder is (top '/no-such-folder');
+		call Say: 'nor its folder' c;
+		log 'gone: ' (Files.DeleteAll: top) '\n';
+	[end]
+
+	[Say: str what; Command c;]
+		if call c.Run throws err
+			log what ': it couldn\'t be started\n';
+			return;
+		;;
+		log what ': ' (c.output.Text);
+	[end]
+
+	[Ended]
+		sleeper is (OS.Run: own 'sleep');
+		int first: (Threads.Start: addr Waiter 0);
+		call OS.Sleep: 500;
+		int second: (Threads.Start: addr Waiter 1);
+		call OS.Sleep: 200;
+		int begun: (OS.GetTicks);
+		log 'ended while a thread waits: ' (OS.Kill: sleeper);
+		call Threads.Wait: first;
+		call Threads.Wait: second;
+		log ' ' (codes:0 >= 128) ' at once: ' ((OS.GetTicks) - begun < 5000) ', another that waits: ' codes:1 ', and then: ' (OS.Kill: sleeper) ' ' (OS.Wait: sleeper) '\n';
+		# several of them, each waited for by the number it has
+		int numbers[5];
+		while int i: 0; i < 5; i++;
+			numbers:i is (OS.Run: own ('code ' (10 + i)));
+		;;
+		while int k: 4; k >= 0; k--;
+			log (OS.Wait: numbers:k) ' ';
+		;;
+		log (OS.Wait: numbers:0) '\n';
+	[end]
+
+	[Waiter: int which: 0;]
+		codes:which is (OS.Wait: sleeper);
+	[end]
+
+	[Sent]
+		ptr<u8> data: new u8[MUCH];
+		while int i: 0; i < MUCH; i++;
+			data:i is (i % 251) as u8;
+		;;
+		new Command c;
+		c.program is own;
+		c.arguments++ 'back';
+		c.keep is true;
+		c.sends is true;
+		if call c.Start throws err
+			log 'it couldn\'t be started\n';
+			return;
+		;;
+		bln sent: (c.Send: data MUCH);
+		bln more: (c.Read: 10000);
+		call c.Finish;
+		int wrong: 0;
+		while int k: 0; k < c.output.bytes.len; k++;
+			if c.output.bytes:k is not k % 251
+				wrong++;
+			;;
+		;;
+		log 'sent: ' sent ', there\'s something to read: ' more ', all of it back: ' c.output.bytes.len ', wrong: ' wrong ', and its errors: ' c.errors.bytes.len ', code ' c.code '\n';
+
+		# one that ends before it has read it all
+		new Command short;
+		short.program is own;
+		short.arguments++ 'code' '3';
+		short.keep is true;
+		short.sends is true;
+		if call short.Start throws err
+			log 'it couldn\'t be started\n';
+			return;
+		;;
+		sent is (short.Send: data MUCH);
+		call short.Finish;
+		log 'to one that ends: ' sent ', code ' short.code '\n';
+
+		# and one whose output isn't kept
+		new Command shown;
+		shown.program is own;
+		shown.arguments++ 'count';
+		shown.sends is true;
+		if call shown.Start throws err
+			log 'it couldn\'t be started\n';
+			return;
+		;;
+		sent is (shown.Send: data MUCH);
+		call shown.Finish;
+		log 'sent: ' sent ', code ' shown.code '\n';
+		free data;
+	[end]
+
+	[Child: str what;]
+		u8 bytes[8192];
+		if what is 'where'
+			str folder: '';
+			call Environment.Folder: folder;
+			str name: (Paths.Name: folder);
+			if not (Files.Exists: 'phi-command-test')
+				log 'in ' name '\n';
+				return;
+			;;
+			log 'where it was started\n';
+		;;
+		elif what is 'sleep'
+			call OS.Sleep: 20000;
+		;;
+		elif what is 'code'
+			u64 n: 0;
+			int used: (Numbers.Whole: (Environment.Argument: 1) 10 addr n);
+			exit n as int;
+		;;
+		elif what is 'back'
+			int got: (Console.Read: addr bytes 8192);
+			while got > 0
+				call Console.Write: addr bytes got;
+				call Console.WriteError: addr bytes got;
+				got is (Console.Read: addr bytes 8192);
+			;;
+			exit 4;
+		;;
+		elif what is 'count'
+			int all: 0;
+			int some: (Console.Read: addr bytes 8192);
+			while some > 0
+				all++ some;
+				some is (Console.Read: addr bytes 8192);
+			;;
+			log 'it has read ' all '\n';
+			exit 5;
+		;;
+	[end]
+}

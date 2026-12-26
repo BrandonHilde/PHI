@@ -81,12 +81,20 @@ phi.HostRun:Program
 		;;
 	[end: p.number]
 
-	# OS.Wait: until a program OS.Run started has ended; its exit code (-1 if it isn't one)
+	# OS.Wait: until a program OS.Run started has ended; its exit code (-1 if it isn't one, or
+	# another thread waits for it already)
 	[Wait: int number: 0;]
 		new HostProcess p;
-		if not (Taken: number p) return -1;
-		bln ended: (HostPrograms.Ended: p (-1));
-		call HostPrograms.Forget: p;
+		if not (Claimed: number p) return -1;
+		# (it's on the list meanwhile, for another thread's Kill. The system keeps its number for it
+		# until Ended has asked how it ended, which is done with the lock, as Kill is: so Kill never
+		# ends a program that has got the number since.)
+		call HostPrograms.Await: p;
+		locked list
+			bln ended: (HostPrograms.Ended: p (-1));
+			call HostPrograms.Forget: p;
+			call Drop: number;
+		;;
 	[end: p.code]
 
 	# OS.Kill: a program OS.Run started, and any it started, ended at once; 1, or 0 if it isn't one.
@@ -101,25 +109,38 @@ phi.HostRun:Program
 					is_one is true;
 				;;
 			;;
+			if is_one
+				call HostPrograms.Kill: p;
+			;;
 		;;
 		if not is_one return 0;
-		call HostPrograms.Kill: p;
 	[end: 1]
 
-	# the one with that number, taken off the list
-	[Taken: int number: 0; HostProcess p; : bln]
+	# the one with that number, for the first thread that waits for it
+	[Claimed: int number: 0; HostProcess p; : bln]
 		bln found: false;
 		locked list
 			while int i: 0; i < started.len and not found; i++;
-				if started:i.number is number
+				if started:i.number is number and not started:i.waited
+					started:i.waited is true;
 					p is started:i;
-					started:i is started:(started.len - 1);
-					started.len--;
 					found is true;
 				;;
 			;;
 		;;
 	[end: found]
+
+	# (holding the lock) that one off the list
+	[Drop: int number: 0;]
+		bln found: false;
+		while int i: 0; i < started.len and not found; i++;
+			if started:i.number is number
+				started:i is started:(started.len - 1);
+				started.len--;
+				found is true;
+			;;
+		;;
+	[end]
 
 	# where a program called name is: in the folders PATH names, in their order, for a name with
 	# no folder in it (any other name is where it is). Its path, into target; false if there's none.

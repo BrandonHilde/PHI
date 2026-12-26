@@ -11,7 +11,13 @@ phi.HostPrograms:Linux
 {
 	const int CLOSE_ON_EXEC: 0x80000;     # O_CLOEXEC
 	const int NOW: 1;                     # WNOHANG: don't wait
+	const int ONE: 1;                     # P_PID, with WEXITED: one process that has ended,
+	const int HAS_ENDED: 4;
+	const int STILL_THERE: 0x1000000;     # and WNOWAIT: it's left as it is
 	const int INTERRUPTED: -4;            # EINTR
+	const int FULL: -11;                  # EAGAIN
+	const int NO_WAITING: 0x800;          # O_NONBLOCK, and F_SETFL, which says it of a file that's open
+	const int SET_HOW: 4;
 	const int PIPE_SIGNAL: 13;            # SIGPIPE
 	const int KILL: 9;                    # SIGKILL
 
@@ -108,6 +114,8 @@ phi.HostPrograms:Linux
 		call sys.Close: ends:6;
 		if ends:0 >= 0
 			call sys.Close: ends:0;
+			# (a write to it when it's full comes back, for Send to see to what the other one writes)
+			call sys.FileControl: ends:1 SET_HOW NO_WAITING;
 			p.input is ends:1 as ptr<u8>;
 		;;
 		if ends:3 >= 0
@@ -130,6 +138,14 @@ phi.HostPrograms:Linux
 		;;
 		action:0 is how as u32;
 		call sys.SignalAction: number addr action 0 8;
+	[end]
+
+	# until it has ended, however long that takes; Ended is still to be asked how it did, and till
+	# then its number is its own
+	[Await: HostProcess p;]
+		u64 info[32];
+		while (sys.WaitId: ONE p.number addr info HAS_ENDED | STILL_THERE 0) is INTERRUPTED
+		;;
 	[end]
 
 	# true once it has ended, waiting up to ms for that (-1: as long as it takes)
@@ -163,18 +179,27 @@ phi.HostPrograms:Linux
 		;;
 	[end: false]
 
-	# which of its pipes have something to read, or have ended: HostPipe.OUTPUT, HostPipe.ERRORS, both, or 0 after ms
-	[Ready: HostProcess p; int ms: 0; : int]
-		int asked[4];                     # two pollfds: the pipe, then what's asked (1: input) and answered
+	# which of its pipes have something to read, or have ended: HostPipe.OUTPUT, HostPipe.ERRORS, both, or 0 after ms.
+	# With writing, HostPipe.INPUT too, when it takes more (or has ended, which Write then says)
+	[Ready: HostProcess p; int ms: 0; bln writing: false; : int]
+		int asked[6];                     # pollfds: the pipe, then what's asked (1: to read, 4: to write) and answered
 		asked:0 is p.output as int;
 		asked:1 is 1;
 		asked:2 is p.errors as int;
 		asked:3 is 1;
-		int got: (sys.Poll: addr asked 2 ms);
+		asked:4 is -1;
+		asked:5 is 4;
+		if writing
+			asked:4 is p.input as int;
+		;;
+		int got: (sys.Poll: addr asked 3 ms);
 		if got <= 0 return 0;
 		int ready: 0;
+		if asked:4 >= 0 and ((asked:5 as u32) >> 16) is not 0
+			ready is HostPipe.INPUT;
+		;;
 		if asked:0 >= 0 and ((asked:1 as u32) >> 16) is not 0
-			ready is HostPipe.OUTPUT;
+			ready is ready | HostPipe.OUTPUT;
 		;;
 		if asked:2 >= 0 and ((asked:3 as u32) >> 16) is not 0
 			ready is ready | HostPipe.ERRORS;
@@ -190,16 +215,16 @@ phi.HostPrograms:Linux
 		if got < 0 return -1;
 	[end: got]
 
-	# all of data to its standard input; false if it isn't reading any more
-	[Write: ptr<u8> pipe: 0; ptr<u8> data: 0; int length: 0; : bln]
-		int done: 0;
-		while done < length
-			int n: (sys.Write: pipe as int data + done (length - done) as u32);
-			if n is INTERRUPTED continue;
-			if n <= 0 return false;
-			done++ n;
+	# data to its standard input, as much as there's room for: how many bytes, or -1 if it isn't
+	# reading any more
+	[Write: ptr<u8> pipe: 0; ptr<u8> data: 0; int length: 0; : int]
+		int n: (sys.Write: pipe as int data length as u32);
+		while n is INTERRUPTED
+			n is (sys.Write: pipe as int data length as u32);
 		;;
-	[end: true]
+		if n is FULL return 0;
+		if n < 0 return -1;
+	[end: n]
 
 	[Close: ptr<u8> pipe: 0;]
 		call sys.Close: pipe as int;

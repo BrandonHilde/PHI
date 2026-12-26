@@ -8,7 +8,13 @@ use host.startup_macos;
 phi.HostPrograms:MacOS
 {
 	const int NOW: 1;                     # WNOHANG: don't wait
+	const int ONE: 1;                     # P_PID, with WEXITED: one process that has ended,
+	const int HAS_ENDED: 4;
+	const int STILL_THERE: 0x20;          # and WNOWAIT: it's left as it is
 	const int INTERRUPTED: 4;             # EINTR
+	const int FULL: 35;                   # EAGAIN
+	const int NO_WAITING: 4;              # O_NONBLOCK, and F_SETFL, which says it of a file that's open
+	const int SET_HOW: 4;
 	const int PIPE_SIGNAL: 13;            # SIGPIPE
 	const int KILL: 9;                    # SIGKILL
 	const int STOP: 17;                   # SIGSTOP
@@ -82,6 +88,8 @@ phi.HostPrograms:MacOS
 		;;
 		# (only the pipes there are: -1 as a pointer isn't NONE, it has only its low 32 bits)
 		if ends:1 >= 0
+			# (a write to it when it's full comes back, for Send to see to what the other one writes)
+			call LibC.fcntl: ends:1 SET_HOW NO_WAITING;
 			p.input is ends:1 as ptr<u8>;
 		;;
 		if ends:2 >= 0
@@ -114,6 +122,20 @@ phi.HostPrograms:MacOS
 	[CloseEnd: int fd: 0;]
 		if fd >= 0
 			call LibC.close: fd;
+		;;
+	[end]
+
+	# until it has ended, however long that takes; Ended is still to be asked how it did, and till
+	# then its number is its own
+	[Await: HostProcess p;]
+		u64 info[32];
+		int no: 0;
+		while no is 0
+			no is (LibC.waitid: ONE p.number as u32 addr info HAS_ENDED | STILL_THERE);
+			if no is 0 return;
+			if (Failure) is INTERRUPTED
+				no is 0;
+			;;
 		;;
 	[end]
 
@@ -153,18 +175,27 @@ phi.HostPrograms:MacOS
 		ptr<int> place: (LibC.ErrorPlace);
 	[end: place:0]
 
-	# which of its pipes have something to read, or have ended: OUTPUT, ERRORS, both, or 0 after ms
-	[Ready: HostProcess p; int ms: 0; : int]
-		int asked[4];                     # two pollfds: the pipe, then what's asked (1: input) and answered
+	# which of its pipes have something to read, or have ended: OUTPUT, ERRORS, both, or 0 after ms.
+	# With writing, INPUT too, when it takes more (or has ended, which Write then says)
+	[Ready: HostProcess p; int ms: 0; bln writing: false; : int]
+		int asked[6];                     # pollfds: the pipe, then what's asked (1: to read, 4: to write) and answered
 		asked:0 is p.output as int;
 		asked:1 is 1;
 		asked:2 is p.errors as int;
 		asked:3 is 1;
-		int got: (LibC.poll: addr asked 2 ms);
+		asked:4 is -1;
+		asked:5 is 4;
+		if writing
+			asked:4 is p.input as int;
+		;;
+		int got: (LibC.poll: addr asked 3 ms);
 		if got <= 0 return 0;
 		int ready: 0;
+		if asked:4 >= 0 and ((asked:5 as u32) >> 16) is not 0
+			ready is HostPipe.INPUT;
+		;;
 		if asked:0 >= 0 and ((asked:1 as u32) >> 16) is not 0
-			ready is HostPipe.OUTPUT;
+			ready is ready | HostPipe.OUTPUT;
 		;;
 		if asked:2 >= 0 and ((asked:3 as u32) >> 16) is not 0
 			ready is ready | HostPipe.ERRORS;
@@ -179,16 +210,15 @@ phi.HostPrograms:MacOS
 		;;
 	[end: got as int]
 
-	# all of data to its standard input; false if it isn't reading any more
-	[Write: ptr<u8> pipe: 0; ptr<u8> data: 0; int length: 0; : bln]
-		int done: 0;
-		while done < length
-			i64 n: (LibC.write: pipe as int data + done (length - done) as u64);
-			if n < 0 and (Failure) is INTERRUPTED continue;
-			if n <= 0 return false;
-			done++ n as int;
+	# data to its standard input, as much as there's room for: how many bytes, or -1 if it isn't
+	# reading any more
+	[Write: ptr<u8> pipe: 0; ptr<u8> data: 0; int length: 0; : int]
+		i64 n: (LibC.write: pipe as int data length as u64);
+		while n < 0 and (Failure) is INTERRUPTED
+			n is (LibC.write: pipe as int data length as u64);
 		;;
-	[end: true]
+		if n < 0 and (Failure) is FULL return 0;
+	[end: n as int]
 
 	[Close: ptr<u8> pipe: 0;]
 		call LibC.close: pipe as int;
@@ -230,6 +260,7 @@ LibC.fcntl: int fd int what ... int value;
 LibC.signal: int number ptr<u8> how: ptr<u8>;
 LibC.kill: int process int signal;
 LibC.waitpid: int process ptr<int> state int how;
+LibC.waitid: int which u32 process ptr<u64> info int how;
 LibC.poll: ptr<int> files u32 count int milliseconds;
 LibC.access: ptr<u8> path int how;
 LibC.ErrorPlace = '__error': : ptr<int>;

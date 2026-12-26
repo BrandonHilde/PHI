@@ -11,6 +11,7 @@ struct.HostProcess
 	ptr<u8> errors;             # one that isn't there
 	bln ended;
 	int code;                   # its exit code, once it has ended
+	bln waited;                 # (one OS.Run started) a thread is in OS.Wait for it
 }
 
 phi.HostPipe:Program

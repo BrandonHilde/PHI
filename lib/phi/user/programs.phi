@@ -49,6 +49,7 @@ struct.Command
 	int code;                   # its exit code, once it has ended (128 and more: a signal stopped it)
 	bln timed_out;              # it was stopped at its limit
 	bln going;                  # it's been started, and hasn't been seen to end
+	bln more;                   # Send took some of what it writes, which Read is still to tell of
 
 	HostProcess its;            # (the system's side of it)
 
@@ -65,8 +66,19 @@ struct.Command
 		code is -1;
 		timed_out is false;
 		going is false;
+		more is false;
 		u8 path[4096];
 		if not (HostRun.Search: program addr path 4096) return false;
+		# (it's from this program's folder that a path is found, and the other one is in its own by the
+		# time it's run, but on Windows)
+		new Buffer whole;
+		if folder.len > 0 and path:0 is not '/' and not HostStartup.ANY_CASE
+			u8 here[4096];
+			if not (HostStartup.Folder: addr here 4096) return false;
+			call whole.Add: addr here;
+			call whole.AddByte: '/';
+		;;
+		call whole.Add: addr path;
 
 		new Buffer texts;                 # its name and arguments, each ended by a zero
 		call texts.Add: program;
@@ -115,7 +127,7 @@ struct.Command
 		if folder.len > 0
 			where is folder;
 		;;
-		going is (HostPrograms.Start: its addr path table set where pipes);
+		going is (HostPrograms.Start: its (whole.Text) table set where pipes);
 		free table;
 		if set is not 0
 			free set;
@@ -136,10 +148,23 @@ struct.Command
 		;;
 	[end: false]
 
-	# more for it to read; false if it isn't reading any more
+	# more for it to read; false if it isn't reading any more. While its pipe is full, what it writes
+	# is taken into output and errors, as it may read no more until that is
 	[Send: ptr<u8> data: 0; int length: 0; : bln]
 		if (its.input as isz) is HostPipe.NONE return false;
-	[end: (HostPrograms.Write: its.input data length)]
+		int done: 0;
+		while done < length
+			int n: (HostPrograms.Write: its.input data + done length - done);
+			if n < 0 return false;
+			done++ n;
+			if done < length
+				int ready: (HostPrograms.Ready: its 1000 true);
+				if (Taken: ready)
+					more is true;
+				;;
+			;;
+		;;
+	[end: true]
 
 	# that was all of it: it reads the end
 	[EndInput]
@@ -159,16 +184,23 @@ struct.Command
 
 	# more of what it writes, into output and errors, waiting up to ms for some: true if there was
 	[Read: int ms: 0; : bln]
+		if more
+			more is false;
+			return true;
+		;;
 		if not (Open) return false;
-		int ready: (HostPrograms.Ready: its ms);
-		bln more: false;
+	[end: (Taken: (HostPrograms.Ready: its ms))]
+
+	# what's in the pipes that are ready, into output and errors: true if there was anything
+	[Taken: int ready: 0; : bln]
+		bln some: false;
 		if (ready & HostPipe.OUTPUT) is not 0
-			more is (Take: addr its.output output);
+			some is (Take: addr its.output output);
 		;;
 		if (ready & HostPipe.ERRORS) is not 0
-			more is (Take: addr its.errors errors) or more;
+			some is (Take: addr its.errors errors) or some;
 		;;
-	[end: more]
+	[end: some]
 
 	# what a pipe has, into place; false at its end, which closes it
 	[Take: ptr<ptr<u8>> pipe: 0; Buffer place; : bln]

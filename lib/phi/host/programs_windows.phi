@@ -44,6 +44,7 @@ phi.HostPrograms:Windows
 	const u32 WIDE_SETTINGS: 0x400;       # CREATE_UNICODE_ENVIRONMENT
 	const u32 INHERITED: 1;               # HANDLE_FLAG_INHERIT
 	const u32 FOREVER: 0xFFFFFFFF;
+	const u32 NO_WAITING: 1;              # PIPE_NOWAIT
 	const u32 NO_FILE: 0xFFFFFFFF;
 	const u32 FOLDER: 0x10;
 	const u32 KILLED: 137;                # what ending one gives as its code, as on the other systems
@@ -108,6 +109,9 @@ phi.HostPrograms:Windows
 			startup.input is input;
 			if made
 				call Kernel32.SetHandleInformation: p.input INHERITED 0;
+				# (a write to it when it's full comes back, for Send to see to what the other one writes)
+				u32 how: NO_WAITING;
+				call Kernel32.SetNamedPipeHandleState: p.input addr how 0 0;
 			;;
 		;;
 		if made and (pipes & HostPipe.OUTPUT) is not 0
@@ -254,6 +258,12 @@ phi.HostPrograms:Windows
 		block:(all + 1) is 0;
 	[end: block]
 
+	# until it has ended, however long that takes; Ended is still to be asked how it did, and till
+	# then its number is its own
+	[Await: HostProcess p;]
+		call Kernel32.WaitForSingleObject: p.process FOREVER;
+	[end]
+
 	# true once it has ended, waiting up to ms for that (-1: as long as it takes)
 	[Ended: HostProcess p; int ms: 0; : bln]
 		if p.ended return true;
@@ -264,8 +274,10 @@ phi.HostPrograms:Windows
 		p.ended is true;
 	[end: true]
 
-	# which of its pipes have something to read, or have ended: OUTPUT, ERRORS, both, or 0 after ms
-	[Ready: HostProcess p; int ms: 0; : int]
+	# which of its pipes have something to read, or have ended: OUTPUT, ERRORS, both, or 0 after ms.
+	# With writing, INPUT once there's been time for it to read some: Windows doesn't say if it takes
+	# more, so it's to be tried
+	[Ready: HostProcess p; int ms: 0; bln writing: false; : int]
 		int begun: (OS.GetTicks);
 		while true
 			int ready: 0;
@@ -278,6 +290,7 @@ phi.HostPrograms:Windows
 			if ready is not 0 return ready;
 			if (OS.GetTicks) - begun >= ms return 0;
 			call OS.Sleep: 1;
+			if writing return HostPipe.INPUT;
 		;;
 	[end: 0]
 
@@ -293,15 +306,12 @@ phi.HostPrograms:Windows
 		if (Kernel32.ReadFile: pipe to max as u32 addr count 0) is 0 return 0;
 	[end: count as int]
 
-	# all of data to its standard input; false if it isn't reading any more
-	[Write: ptr<u8> pipe: 0; ptr<u8> data: 0; int length: 0; : bln]
-		int done: 0;
-		while done < length
-			u32 count: 0;
-			if (Kernel32.WriteFile: pipe data + done (length - done) as u32 addr count 0) is 0 or count is 0 return false;
-			done++ count as int;
-		;;
-	[end: true]
+	# data to its standard input, as much as there's room for: how many bytes, or -1 if it isn't
+	# reading any more
+	[Write: ptr<u8> pipe: 0; ptr<u8> data: 0; int length: 0; : int]
+		u32 count: 0;
+		if (Kernel32.WriteFile: pipe data length as u32 addr count 0) is 0 return -1;
+	[end: count as int]
 
 	[Close: ptr<u8> pipe: 0;]
 		call Kernel32.CloseHandle: pipe;
@@ -352,6 +362,7 @@ Kernel32.MultiByteToWideChar: u32 page  u32 flags  ptr<u8> text  int length  ptr
 Kernel32.GetStdHandle: int which: ptr<u8>;
 Kernel32.CreatePipe: ptr<ptr<u8>> reading  ptr<ptr<u8>> writing  ptr<WinShared> shared  u32 size;
 Kernel32.SetHandleInformation: ptr<u8> handle  u32 which  u32 how;
+Kernel32.SetNamedPipeHandleState: ptr<u8> pipe  ptr<u32> how  ptr<u32> most  ptr<u32> wait;
 Kernel32.CreateProcessW: ptr<u16> file  ptr<u16> line  ptr<u8> process  ptr<u8> thread  int inherit  u32 flags  ptr<u16> settings  ptr<u16> folder  ptr<WinStartup> startup  ptr<WinStarted> started;
 Kernel32.CreateJobObjectW: ptr<u8> security  ptr<u16> name: ptr<u8>;
 Kernel32.AssignProcessToJobObject: ptr<u8> job  ptr<u8> process;

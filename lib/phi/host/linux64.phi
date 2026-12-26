@@ -96,6 +96,8 @@ sys.Dup2: 33  int from  int to;
 sys.Fork: 57;
 sys.Execve: 59  ptr<u8> path  ptr<ptr<u8>> arguments  ptr<ptr<u8>> settings;
 sys.ExitNow: 231  int code;
+sys.FileControl: 72  int fd  int what  int value;
+sys.WaitId: 247  int which  int process  ptr<u64> info  int how  ptr<u8> usage;
 sys.Wait4: 61  int process  ptr<int> state  int how  ptr<u8> usage;
 sys.Kill: 62  int process  int signal;
 sys.SignalAction: 13  int signal  ptr<u32> action  ptr<u32> before  int masksize;
