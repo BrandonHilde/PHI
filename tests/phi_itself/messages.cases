@@ -4148,8 +4148,8 @@ exit 0;
 }
 
 ---- says
-lib/phi/data/list.phi:170:29: error: objects can only be compared with is / == and is not / != (in List<Player>, which line 8 of test.phi uses)
-lib/phi/data/list.phi:173:12: error: objects can only be compared with is / == and is not / != (in List<Player>, which line 8 of test.phi uses)
+lib/phi/data/list.phi:183:29: error: objects can only be compared with is / == and is not / != (in List<Player>, which line 8 of test.phi uses)
+lib/phi/data/list.phi:186:12: error: objects can only be compared with is / == and is not / != (in List<Player>, which line 8 of test.phi uses)
 ==== OnlyAProgramRunsOnAnotherSystem (windows test.phi)
 phi.K:Kernel
 {
