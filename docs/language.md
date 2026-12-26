@@ -2528,6 +2528,9 @@ u8 kind[64];
 int n: (Web.Header: posted 'Content-Type' addr kind 64);   # its length; -1 if there's none
 ```
 
+A redirect to another scheme, host or port isn't given the request's `Authorization`, `Cookie` or
+`Proxy-Authorization` headers.
+
 A certificate must check out for an `https://` URL, against the roots in `crypto.roots` unless a
 program has trusted its own with `X509.Trust`. Those are only a few, so a site that goes back to
 another root fails with `no trusted root`: which roots to trust is up to the project, which brings

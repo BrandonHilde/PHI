@@ -1,0 +1,34 @@
+the server: 1
+--- redirected with secrets
+/to/SAME/301: 200 GET
+/to/HOST/301: 200 GET
+/to/SCHEME/301: 200 GET
+/to/SAME/302: 200 GET
+/to/HOST/302: 200 GET
+/to/SCHEME/302: 200 GET
+/to/SAME/303: 200 GET
+/to/HOST/303: 200 GET
+/to/SCHEME/303: 200 GET
+/to/SAME/307: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
+/to/HOST/307: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SCHEME/307: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SAME/308: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
+/to/HOST/308: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SCHEME/308: 200 GET [X-Custom: yes] [X-Cookie: kept]
+--- and from https
+/to/SAME/301: 200 GET
+/to/HOST/301: 200 GET
+/to/SCHEME/301: 200 GET
+/to/SAME/302: 200 GET
+/to/HOST/302: 200 GET
+/to/SCHEME/302: 200 GET
+/to/SAME/303: 200 GET
+/to/HOST/303: 200 GET
+/to/SCHEME/303: 200 GET
+/to/SAME/307: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
+/to/HOST/307: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SCHEME/307: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SAME/308: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
+/to/HOST/308: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SCHEME/308: 200 GET [X-Custom: yes] [X-Cookie: kept]
+stopped

@@ -15,8 +15,9 @@
 #   int n: (Web.Header: posted 'Content-Type' addr kind 64); # its length; -1 if there's none
 #
 # A certificate must check out for an https:// URL, against the roots in crypto.roots unless a
-# program has trusted its own (X509.Trust). Redirects are followed, up to 5 of them; a chunked
-# answer reads the same as any other. net.webstream puts this behind Stream.Open. Threads may each
+# program has trusted its own (X509.Trust). Redirects are followed, up to 5 of them, and one to
+# another scheme, host or port isn't given the request's Authorization, Cookie or
+# Proxy-Authorization headers; a chunked answer reads the same as any other. net.webstream puts this behind Stream.Open. Threads may each
 # use their own requests at once; Web.error is the last error of any of them.
 #
 # A connection is kept when its answer has been read to the end, and the next request to the same
@@ -255,8 +256,8 @@ phi.Web:Library
 			return -1;
 		;;
 		w.url is url;
-		bln posting: true;
 		int redirects: 0;
+		str own: '';                          # extra, without what's only for the first server
 		while true
 			if not (Ask: w verb extra data length position)
 				call Close: r;
@@ -275,8 +276,15 @@ phi.Web:Library
 			redirects++;
 			call Drain: w;
 			call Release: w;
+			bln from_secure: w.secure;
+			u32 from_port: w.port;
+			str from_host: w.host;
 			if not (Follow: w addr location)
 				error is 'a redirect to somewhere that can\'t be asked';
+				call Close: r;
+				return -1;
+			;;
+			if not (ParseUrl: w)
 				call Close: r;
 				return -1;
 			;;
@@ -287,8 +295,31 @@ phi.Web:Library
 				length is 0;
 				extra is 0;
 			;;
+			# (another server than the one they were meant for mustn't see these)
+			if extra is not 0 and (w.secure is not from_secure or w.port is not from_port or not (Same: addr w.host:0 addr from_host:0))
+				own is (WithoutSecrets: extra);
+				extra is own;
+			;;
 		;;
 	[end: r]
+
+	# header lines without the ones that say who's asking
+	[WithoutSecrets: ptr<u8> lines: 0; : str]
+		str kept_lines: '';
+		int i: 0;
+		while lines:i is not 0
+			ptr<u8> line: lines + i;
+			bln secret: (StartsWith: line 'Authorization:') or (StartsWith: line 'Cookie:') or (StartsWith: line 'Proxy-Authorization:');
+			bln more: true;
+			while more
+				if not secret
+					kept_lines++ lines:i as chr;
+				;;
+				more is lines:i is not 10 and lines:(i + 1) is not 0;
+				i++;
+			;;
+		;;
+	[end: kept_lines]
 
 	# a free slot, or -1
 	[Slot]

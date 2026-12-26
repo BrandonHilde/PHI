@@ -12,10 +12,16 @@
 # the next request on that connection gets no answer, only the connection closed, which is what a
 # client sees when a server closes a kept connection just as it's asked again. connections counts
 # the connections it has taken.
+#
+# /to/SAME/307, /to/HOST/307 and /to/SCHEME/307 (and any other status) are redirects to /sent, which
+# answers with what it was sent, on this server, by another of its names, or by http when it was
+# asked by https and the other way round. On https, what ends in -torn closes its connection without
+# TLS's close_notify, as an attacker who cuts it would.
 
 use net.tlslink;
 use user.threads;
 use user.text;
+use user.strings;
 
 phi.WebTestServer:Program
 {
@@ -234,7 +240,12 @@ phi.WebTestServer:Program
 	[end]
 
 	[Hang]
-		if secure
+		if secure and (Text.EndsWith: path '-torn')
+			call Tcp.Close: link.connection;
+			link.connection is -1;
+			call Secure.Close: addr link;
+		;;
+		elif secure
 			# (what's left goes, then close_notify)
 			int start: (OS.GetTicks);
 			while not gave_up and (Tls13.Pending: addr link.session) > 0 and (OS.GetTicks) - start < 5000
@@ -415,6 +426,53 @@ phi.WebTestServer:Program
 			is '/echo'
 				call Echo;
 			;;
+			is '/sent'
+				call Sent;
+			;;
+			is '/early'
+				call Say: 'HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\nHTTP/1.1 102 Processing\r\n\r\n';
+				call Say: 'HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nafter\n';
+			;;
+			is '/dir/no-scheme'
+				str whole: ('HTTP/1.1 302 Found\r\nContent-Length: 0\r\nLocation: //a.games.phi.test:' (MyPort) '/sent\r\n\r\n');
+				call Say: whole;
+			;;
+			is '/dir/query?a=1/2'
+				call Say: 'HTTP/1.1 302 Found\r\nLocation: ?q=1\r\nContent-Length: 0\r\n\r\n';
+			;;
+			is '/dir/query?q=1'
+				call Say: 'HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nquery\n';
+			;;
+			is '/to-ftp'
+				call Say: 'HTTP/1.1 302 Found\r\nLocation: ftp://phi.test/hello\r\nContent-Length: 0\r\n\r\n';
+			;;
+			is '/to-bad'
+				call Say: 'HTTP/1.1 302 Found\r\nLocation: /hello HTTP/1.1\tX-Custom: no\r\nContent-Length: 0\r\n\r\n';
+			;;
+			is '/until'
+				call Say: 'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nall there is';
+			;;
+			is '/until-torn'
+				call Say: 'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nthe first half,';
+			;;
+			is '/length-torn'
+				call Say: 'HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nwhole';
+			;;
+			is '/short-torn'
+				call Say: 'HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nshort';
+			;;
+			is '/chunked-torn'
+				call Say: 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nwhole\r\n0\r\n\r\n';
+			;;
+			is '/no-last-chunk'
+				call Say: 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nshort\r\n';
+			;;
+			is '/no-last-chunk-torn'
+				call Say: 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nshort\r\n';
+			;;
+			is '/huge-chunk'
+				call Say: 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n8000000000000000\r\nshort\r\n';
+			;;
 			is '/big'
 				call Big: true;
 			;;
@@ -466,7 +524,10 @@ phi.WebTestServer:Program
 				call Say: 'HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nkept\n';
 			;;
 			else
-				if (Text.StartsWith: addr path:0 '/keep/')
+				if (Text.StartsWith: addr path:0 '/to/')
+					call SendTo;
+				;;
+				elif (Text.StartsWith: addr path:0 '/keep/')
 					call Say: 'HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nkept\n';
 				;;
 				else
@@ -495,6 +556,64 @@ phi.WebTestServer:Program
 				body++ asked:(body_at + i) as chr;
 			;;
 			body++ '\n';
+		;;
+		str head: ('HTTP/1.1 200 OK\r\nContent-Length: ' body.len '\r\n\r\n');
+		call Say: head;
+		call Say: body;
+	[end]
+
+	# /to/WHERE/STATUS
+	[SendTo]
+		int slash: 4;
+		while path:slash is not '/'
+			slash++;
+		;;
+		str status: (Strings.Part: path slash + 1);
+		str base: '';
+		if (Text.StartsWith: path '/to/HOST')
+			base is ('http' (Letter: secure) '://a.games.phi.test:' (MyPort));
+		;;
+		elif (Text.StartsWith: path '/to/SCHEME')
+			u32 port: https_port;
+			if secure
+				port is http_port;
+			;;
+			base is ('http' (Letter: not secure) '://phi.test:' port);
+		;;
+		str head: ('HTTP/1.1 ' status ' Elsewhere\r\nContent-Length: 0\r\nLocation: ' base '/sent\r\n\r\n');
+		call Say: head;
+	[end]
+
+	[Letter: bln on_tls: false; : str]
+		if on_tls return 's';
+	[end: '']
+
+	[MyPort]
+		if secure return https_port;
+	[end: http_port]
+
+	# the verb, the headers that aren't net.web's own, and the body
+	[Sent]
+		str body: verb;
+		int i: 0;
+		while i < body_at - 2
+			int line: i;
+			while asked:i is not 10
+				i++;
+			;;
+			i++;
+			ptr<u8> text: addr asked:line;
+			bln own: line is 0 or (Text.StartsWith: text 'Host:') or (Text.StartsWith: text 'User-Agent:') or (Text.StartsWith: text 'Accept-Encoding:') or (Text.StartsWith: text 'Connection:');
+			if not own
+				body++ ' [';
+				while int k: line; k < i - 2; k++;
+					body++ asked:k as chr;
+				;;
+				body++ ']';
+			;;
+		;;
+		while int k: body_at; k < asked_length; k++;
+			body++ asked:k as chr;
 		;;
 		str head: ('HTTP/1.1 200 OK\r\nContent-Length: ' body.len '\r\n\r\n');
 		call Say: head;

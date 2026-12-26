@@ -1,0 +1,78 @@
+# net.web's rules for what a server or a URL can't be trusted with, over http and https, against
+# support/web_test_server: what a redirect to another server isn't told.
+use net.sockets;
+use net.web;
+use support.web_test_server;
+
+phi.WebRulesProgram:Program
+{
+	u8 buffer[1024];
+
+	X509.now is 1793923200;                  # 2026-11-05: the test certificates are from 2026-11-02
+	Web.timeout is 4000;
+	call WebTestServer.Start;
+	call WebTestServer.TrustRoot;
+	Dns.server is (Net.ParseIp: '127.0.0.1');
+	Dns.server_port is WebTestServer.dns_port;
+	Dns.wait is 500;
+
+	str plain: ('http://phi.test:' WebTestServer.http_port);
+	str secure: ('https://phi.test:' WebTestServer.https_port);
+
+	log '--- redirected with secrets\n';
+	call Secrets: plain;
+	log '--- and from https\n';
+	call Secrets: secure;
+
+	call WebTestServer.Stop;
+	log 'stopped\n';
+
+	# to the same server, which gets everything, to another of its names, and to its other scheme and port
+	[Secrets: str base;]
+		call SecretBy: base 301;
+		call SecretBy: base 302;
+		call SecretBy: base 303;
+		call SecretBy: base 307;
+		call SecretBy: base 308;
+	[end]
+
+	[SecretBy: str base; int status: 0;]
+		call Secret: (base '/to/SAME/' status);
+		call Secret: (base '/to/HOST/' status);
+		call Secret: (base '/to/SCHEME/' status);
+	[end]
+
+	[Secret: str url;]
+		call Show: (Web.Send: 'GET' url 'Authorization: Bearer x\r\nX-Custom: yes\r\ncookie: id=1\r\nPROXY-AUTHORIZATION: y\r\nX-Cookie: kept\r\n') (WithoutPorts: url);
+	[end]
+
+	# a URL without the server's ports, which differ from run to run
+	[WithoutPorts: str url; : str]
+		int i: 8;
+		while url:i is not '/'
+			i++;
+		;;
+	[end: (Strings.Part: url i)]
+
+	# an answer: its status and what's read of it, or why there's none
+	[Show: int r: -1; str what;]
+		log what ': ';
+		if r < 0
+			log 'failed: ' Web.error '\n';
+			return;
+		;;
+		log (Web.Status: r) ' ';
+		int got: (Web.Read: r addr buffer 1023);
+		while got > 0
+			buffer:got is 0;
+			ptr<u8> text: addr buffer;
+			log text;
+			got is (Web.Read: r addr buffer 1023);
+		;;
+		if got < 0
+			log ', then failed: ' Web.error;
+		;;
+		log '\n';
+		call Web.Close: r;
+	[end]
+}
