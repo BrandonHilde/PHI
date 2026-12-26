@@ -44,10 +44,10 @@ phi.NetHttpRules:Kernel
 			int got: 0;
 			if on_tls
 				bln going: (Secure.Pump: addr link);
-				got is (Secure.Read: addr link addr asked + length (2047 - length) as u32);
+				got is (Secure.Read: addr link (addr asked + length) (2047 - length) as u32);
 			;;
 			elif (Tcp.Waiting: c) > 0
-				got is (Tcp.Read: c addr asked + length (2047 - length) as u32);
+				got is (Tcp.Read: c (addr asked + length) (2047 - length) as u32);
 			;;
 			if got > 0
 				length++ got;

@@ -45,7 +45,7 @@ phi.Dns:Kernel
 		if length is 0 return 0 as u32;
 
 		# (ports 49152 to 65535; Open's own are given out in order)
-		int s: (Udp.Open: 0xC000 | (Net.Get16: addr random + 2) 8);
+		int s: (Udp.Open: (0xC000 | (Net.Get16: addr random + 2)) 8);
 		if s < 0
 			s is (Udp.Open: 0 8);
 		;;
