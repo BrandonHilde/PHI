@@ -990,15 +990,15 @@ phi.X86Statements:Library
 
 	[BuildText: StringBuildStmt b;]
 		if b.aside_when.list.len > 0
-			# texts:i++ texts:j; when i is j as it runs, the values are built into a text of their own first, so each is read as
-			# it was; otherwise straight into it
+			# texts:i++ texts:j; when i is j as it runs (both texts are in the same place), the values are built into a text of
+			# their own first, so each is read as it was; otherwise straight into it
 			Word aside: (X86.NewLabel: 'aside');
 			Word built: (X86.NewLabel: 'built');
 			while each one in b.aside_when.list
 				ref Expr place: one;
-				call X86Values.Address: place;
+				call X86Values.Of: place;
 				call X86.E: 'push eax';
-				call X86Values.Address: b.target;
+				call X86Values.Of: b.target;
 				call X86.E: 'pop edx';
 				call X86.E: ('cmp ' X86.ax ', ' X86.dx);
 				call X86.To: 'je' aside;

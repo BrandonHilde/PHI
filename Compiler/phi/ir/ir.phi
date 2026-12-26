@@ -596,7 +596,8 @@ struct.StopI has Instr
 }
 
 # The generator's routine for an array's elements (phi_array_clone_..., phi_array_free_...): rax the view, rdx
-# where a clone goes.
+# where a clone goes. For ARM also lend and take_back, for a str array's element given to a method that writes
+# in it: view is where the call's slot for it is (FormText.RefArg).
 struct.ArrayRoutineI has Instr
 {
 	Word kind;

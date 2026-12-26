@@ -128,22 +128,18 @@ namespace Phi.Compiler.CodeGen.Ir
         /// <summary>Each build from its own elements: all of its values as one text, built aside when they're the same element.</summary>
         readonly Dictionary<StringBuildStmt, TextExpr> asides = new();
 
-        /// <summary>Where a text is kept, as the generator's EmitPlaceAddress has it: an element's slot, or where it is.</summary>
-        VReg TextPlaceAddress(Expr e) => e is IndexExpr ix && TextTableElement(ix) ? TextSlotOf(ix) : AddressOf(e);
-
-        bool CanTextPlace(Expr e) => e is IndexExpr ix && TextTableElement(ix) || CanAddress(e);
-
         void BuildText(StringBuildStmt build)
         {
             if (build.AsideWhen.Count > 0)
             {
-                // texts:i++ texts:j; when i is j as it runs, the values are built into a text of
-                // their own first, so each is read as it was; otherwise straight into it (the generator's)
-                Need(CanTextPlace(build.Target) && build.AsideWhen.All(CanTextPlace), "text built from its own elements");
+                // texts:i++ texts:j; when i is j as it runs (both texts are in the same place), the values
+                // are built into a text of their own first, so each is read as it was; otherwise straight
+                // into it (the generator's)
+                Need(CanText(build.Target) && build.AsideWhen.All(CanText), "text built from its own elements");
                 Block aside = fn.NewBlock(), done = fn.NewBlock();
                 foreach (Expr place in build.AsideWhen)
                 {
-                    VReg one = TextPlaceAddress(place), into = TextPlaceAddress(build.Target);
+                    VReg one = (VReg)TextValue(place).Reg!, into = (VReg)TextValue(build.Target).Reg!;
                     Block next = fn.NewBlock();
                     if (current.End != null) Enter(fn.NewBlock());
                     current.End = new BranchT { Cond = Cond.Eq, A = one, B = into, Then = aside, Else = next };
@@ -460,29 +456,36 @@ namespace Phi.Compiler.CodeGen.Ir
             if (CanSlot(value)) return SlotOf(value);
             if (arm && value is IndexExpr element && TableSlot(element))
             {
-                // (for ARM, as the generator's PushTextRef: the element's text and room in a slot of
-                // this call's, put back after it: WriteBackTexts)
-                var (elementSlot, roomOffset, rooms) = TableSlotOf(element);
-                VReg roomAt = fn.NewAddress();
-                if (rooms == null) Emit(new BinI { Op = BinOp.Add, Dst = roomAt, A = elementSlot, B = Opnd.Const(roomOffset) });
-                else
-                {
-                    VReg most = fn.NewValue(false), mostWide = fn.NewAddress(), across = fn.NewAddress();
-                    Emit(new LoadI { Dst = most, Place = rooms, Kind = MemKind.D32 });
-                    Emit(new ExtendI { Dst = mostWide, Src = most, Signed = false });
-                    Emit(new BinI { Op = BinOp.Shl, Dst = across, A = mostWide, B = Opnd.Const(3) });
-                    Emit(new BinI { Op = BinOp.Add, Dst = roomAt, A = elementSlot, B = across });
-                }
-                fn.NewHome();
-                fn.NewHome();
+                // (for ARM, as the generator's PushTextRef: lent through a slot of this call's, and
+                // taken back after it: TakeBackTexts. How the slot is laid out: X86Generator's lent,
+                // and after it the slot to give, which phi_lend_text puts there)
+                VReg? array = element.Target.Type.Open ? ViewOf(element.Target) : null;
+                VReg elementSlot = TextSlotOf(element);
+                for (int k = 0; k < 9; k++) fn.NewHome();
                 string temp = $"rbp - {8 * fn.Homes}";
-                VReg itsText = LoadAt(elementSlot, 0, PhiType.PointerTo(PhiType.U8));
-                Emit(new StoreI { Place = temp, Src = itsText, Kind = Ptr });
-                VReg itsRoom = LoadAt(roomAt, 0, PhiType.U32);
-                Emit(new StoreI { Place = $"{temp} + {PhiType.AddressSize}", Src = itsRoom, Kind = MemKind.D32 });
-                textWriteBacks.Add((temp, elementSlot, roomAt));
+                Emit(new StoreI { Place = $"{temp} + 16", Src = elementSlot, Kind = Ptr });
+                Emit(new StoreI { Place = $"{temp} + 32", Src = array is VReg itsArray ? itsArray : Opnd.Const(0), Kind = Ptr });
+                if (array == null)
+                {
+                    VReg roomAt = fn.NewAddress();
+                    int across = PhiType.AddressSize * ((VariableSymbol)((NameExpr)element.Target).Symbol!).Count;
+                    Emit(new BinI { Op = BinOp.Add, Dst = roomAt, A = elementSlot, B = Opnd.Const(across) });
+                    Emit(new StoreI { Place = $"{temp} + 40", Src = roomAt, Kind = Ptr });
+                }
+                Opnd before = Opnd.Const(0);
+                if (lentTexts.Count > 0)
+                {
+                    VReg last = fn.NewAddress();
+                    Emit(new AddrI { Dst = last, Label = lentTexts[^1] });
+                    before = last;
+                }
+                Emit(new StoreI { Place = $"{temp} + 56", Src = before, Kind = Ptr });
+                VReg at = fn.NewAddress();
+                Emit(new AddrI { Dst = at, Label = temp });
+                Emit(new ArrayRoutineI { Kind = "lend", Element = PhiType.Str, View = at });
+                lentTexts.Add(temp);
                 VReg given = fn.NewAddress();
-                Emit(new AddrI { Dst = given, Label = temp });
+                Emit(new LoadI { Dst = given, Place = $"{temp} + 64", Kind = Ptr });
                 return given;
             }
             Need(value is not IndexExpr { Type.IsString: true }, "an element of a str array given for a str to write");

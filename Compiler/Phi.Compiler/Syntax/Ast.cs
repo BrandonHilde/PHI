@@ -775,9 +775,11 @@ namespace Phi.Compiler.Syntax
         public bool Append { get; init; }
 
         /// <summary>
-        /// Set by the binder: places among the values that are the target itself if their indexes
-        /// come to the same element (texts:i++ texts:j). When one is, as it runs, the values are
-        /// built into a text of their own first and that is stored, so each is read as it was.
+        /// Set by the binder: strs among the values that can be the target itself, by indexes that
+        /// come to the same element (texts:i++ texts:j) or by another name for it (two parameters
+        /// given one str, one object's field through two refs). When one is, as it runs (their text
+        /// is in the same place), the values are built into a text of their own first and that is
+        /// stored, so each is read as it was.
         /// (When the binder can tell that one is, Parts is already that one text: a TextExpr.)
         /// </summary>
         public List<Expr> AsideWhen { get; } = new();

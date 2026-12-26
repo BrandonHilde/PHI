@@ -1,0 +1,16 @@
+# An object can't take what it's inside of, reached through a ref as well: it would own itself.
+struct.Node
+{
+	new Node next;
+	int number;
+}
+
+phi.TakesRef:Program
+{
+	ref Node a: new Node;
+	new Node b;
+	a.next takes b;
+	a.next takes a.next.next;
+	a.next.next takes a.next;
+	exit 0;
+}

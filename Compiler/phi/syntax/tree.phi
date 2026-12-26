@@ -1185,10 +1185,11 @@ struct.StringBuildStmt has Stmt
 	Exprs parts;
 	bln append;                      # add to the end of what s holds (s++ ...), instead of starting it again
 
-	# Places among the values that are the target itself if their indexes come to the same element
-	# (texts:i++ texts:j). When one is, as it runs, the values are built into a text of their own first and
-	# that is stored, so each is read as it was. (When the binder can tell that one is, parts is already
-	# that one text: a TextExpr.)
+	# Strs among the values that can be the target itself, by indexes that come to the same element
+	# (texts:i++ texts:j) or by another name for it (two parameters given one str, one object's field through
+	# two refs). When one is, as it runs (their text is in the same place), the values are built into a text of
+	# their own first and that is stored, so each is read as it was. (When the binder can tell that one is,
+	# parts is already that one text: a TextExpr.)
 	Exprs aside_when;
 	ref TextExpr aside;         # all of its values as one text, for when they're the same element (made by FormText)
 

@@ -1207,7 +1207,8 @@ phi.X86Arrays:Library
 			call SameView;
 			call X86.E: ('imul ecx, ecx, ' (2 * w) '    ; a text and a room for each');
 			call AllocView: other;
-			# every slot up to the room: one in the data stays as it is, one on the heap is copied
+			# every slot up to the room: an empty one in the data is the empty one, any other is copied (one that's lent to a
+			# method says it's in the data as well)
 			call X86.Label: '.next';
 			call X86.E: ('mov ecx, ' which);
 			call X86Objects.Get: 'eax' array;
@@ -1219,7 +1220,16 @@ phi.X86Arrays:Library
 			call X86.E: ('mov ' X86.ax ', ' X86.q ' [eax + ecx * ' w ']   ; the text');
 			call X86.E: ('mov edx, [edx + ecx * ' w ']   ; its room');
 			call X86.E: ('test edx, ' X86Texts.IN_DATA);
-			call X86.E: 'jnz .keep';
+			call X86.E: 'jz .copy';
+			call X86.E: ('test ' X86.ax ', ' X86.ax);
+			call X86.E: 'jz .empty';
+			call X86.E: 'cmp byte [eax], 0';
+			call X86.E: 'jne .copy';
+			call X86.Label: '.empty';
+			call X86.Address: 'eax' (X86.EmptyText);
+			call X86.E: ('mov edx, ' X86Texts.IN_DATA);
+			call X86.E: 'jmp .keep';
+			call X86.Label: '.copy';
 			call X86Objects.Call: 'clone' Structs.text;
 			call X86.E: 'push eax';
 			call X86Objects.Get: 'esi' X86.ax;

@@ -68,7 +68,7 @@ namespace Phi.Compiler.CodeGen.A64
         void EmitHeapEntries(System.Text.StringBuilder output)
         {
             // (objects.s calls both, whichever of its routines the program has)
-            if (needed.Overlaps(new[] { "phi_str_room", "phi_grow_store", "phi_array_grow", "phi_text_array_grow", "phi_ask_grows" }))
+            if (needed.Overlaps(new[] { "phi_str_room", "phi_grow_store", "phi_array_grow", "phi_text_array_grow", "phi_ask_grows", "phi_take_text_back" }))
             {
                 needed.Add("phi_heap_alloc");
                 needed.Add("phi_heap_free");
@@ -768,7 +768,8 @@ namespace Phi.Compiler.CodeGen.A64
                     r.Store(copy, 0, made);
                     if (texts)
                     {
-                        // every slot up to the room: one in the data stays as it is, one on the heap is copied
+                        // every slot up to the room: an empty one in the data is the empty one, any other is copied
+                        // (one that's lent to a method says it's in the data as well)
                         Each(array, 12, k =>
                         {
                             VReg rooms = r.Op(BinOp.Shl, maxWide, Opnd.Const(3), true);
@@ -777,8 +778,16 @@ namespace Phi.Compiler.CodeGen.A64
                             r.Instr(new LoadIdxI { Dst = room, Base = r.Add(r.Load(array, 0), rooms), Index = k, Scale = 8, Kind = MemKind.D32 });
                             VReg copyText = r.Address();
                             r.Set(copyText, text);
-                            Block heap = r.Block(), keep = r.Block();
-                            r.Current.End = new BranchT { A = room, Cond = Cond.Eq, B = Opnd.Const(0), TestMask = 0x80000000, Then = heap, Else = keep };
+                            Block heap = r.Block(), data = r.Block(), some = r.Block(), empty = r.Block(), keep = r.Block();
+                            r.Current.End = new BranchT { A = room, Cond = Cond.Eq, B = Opnd.Const(0), TestMask = 0x80000000, Then = heap, Else = data };
+                            r.Enter(data);
+                            r.If(text, Cond.Eq, Opnd.Const(0), empty, some);
+                            r.Enter(some);
+                            r.If(r.Load(text, 0, MemKind.U8), Cond.Eq, Opnd.Const(0), empty, heap);
+                            r.Enter(empty);
+                            r.Instr(new TextI { Op = TextOp.Literal, Dst = copyText, Literal = "" });
+                            r.Set(room, Opnd.Const(unchecked((int)0x80000000)));
+                            r.Jump(keep);
                             r.Enter(heap);
                             VReg cloned = r.Call(ObjectRoutine("clone", StructSymbol.Text), CallResult.Rax, text)!;
                             r.Set(copyText, cloned);

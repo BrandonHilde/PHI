@@ -1,4 +1,4 @@
-; provides: phi_str_room phi_grow_store phi_text_reserve phi_array_grow phi_text_array_grow phi_ask_grows
+; provides: phi_str_room phi_grow_store phi_text_reserve phi_array_grow phi_text_array_grow phi_ask_grows phi_lend_text phi_take_text_back
 ; requires: phi_out_of_memory phi_strlen phi_read_line phi_strcpy phi_strcpy_n phi_int_to_str phi_uint_to_str phi_copy_bytes
 ;
 ; What PHI allocates itself, for macOS programs, as the x86 generator's routines have it
@@ -360,6 +360,114 @@ phi_ask_grows:
 	add sp, sp, #16
 1:	ldr x19, [sp, #16]
 	ldp x29, x30, [sp], #32
+	ret
+
+; An element of a str array lent to a method that writes in it, and taken back after the call (the generator's lent
+; says why and how): x0 = the call's slot for it: the text, its room (+8), where the element's slot is (+16: 0 for one
+; given again), the text it was lent with (+24), its array's view (+32: 0 for an array with a size), its index (+40: or
+; where its room is, for one with a size), the room it was lent with (+48), the slot lent before it (+56), and the slot
+; to give (+64).
+phi_lend_text:
+	ldr x9, [x0, #16]
+	ldr x10, [x0, #56]
+Lobj_lend_before:
+	cbz x10, Lobj_lend_own
+	ldr x11, [x10, #16]
+	cmp x11, x9
+	b.eq Lobj_lend_already
+	ldr x10, [x10, #56]
+	b Lobj_lend_before
+Lobj_lend_already:
+	str xzr, [x0, #16]          ; lent already: that slot, and nothing to take back for this one
+	str x10, [x0, #64]
+	ret
+Lobj_lend_own:
+	ldr x12, [x0, #40]
+	ldr x11, [x0, #32]
+	cbz x11, Lobj_lend_room
+	ldr x12, [x11]
+	sub x12, x9, x12
+	lsr x12, x12, #3
+	str x12, [x0, #40]          ; its index
+	ldr w12, [x11, #12]
+	add x12, x9, x12, lsl #3
+Lobj_lend_room:
+	ldr x13, [x9]
+	str x13, [x0]
+	str x13, [x0, #24]
+	ldr w13, [x12]
+	str w13, [x0, #48]
+	orr w13, w13, #0x80000000   ; nobody's to free while it's lent
+	str w13, [x12]
+	str w13, [x0, #8]
+	str x0, [x0, #64]
+	ret
+
+phi_take_text_back:
+	stp x29, x30, [sp, #-32]!
+	mov x29, sp
+	str x19, [sp, #16]
+	mov x19, x0
+	ldr x9, [x19, #16]
+	cbz x9, Lobj_back_done
+	ldr x10, [x19, #24]
+	ldr x11, [x19]
+	ldr x12, [x19, #40]
+	ldr x14, [x19, #32]
+	cbz x14, Lobj_back_there
+	ldr w13, [x14, #8]          ; the array may have moved, or got shorter
+	cmp w12, w13
+	b.hs Lobj_back_gone
+	ldr x9, [x14]
+	add x9, x9, w12, uxtw #3
+	ldr w13, [x14, #12]
+	add x12, x9, x13, lsl #3
+Lobj_back_there:
+	ldr x0, [x9]
+	cmp x0, x10
+	b.ne Lobj_back_changed
+	mov x0, #0
+	cmp x11, x10
+	b.ne Lobj_back_put
+	ldr w13, [x19, #48]         ; where it was, as nearly always: its room as it was
+	str w13, [x12]
+	b Lobj_back_done
+Lobj_back_changed:
+	cmp x11, x10
+	b.eq Lobj_back_first        ; written by its array's name only: that stays
+	ldr w13, [x12]
+	tst w13, #0x80000000
+	csel x0, xzr, x0, ne
+Lobj_back_put:
+	str x11, [x9]
+	ldr w13, [x19, #8]
+	str w13, [x12]
+	bl Lobj_back_free
+	b Lobj_back_first
+Lobj_back_gone:
+	cmp x11, x10
+	b.eq Lobj_back_first
+	mov x0, x11
+	bl Lobj_back_free
+Lobj_back_first:
+	ldr w13, [x19, #48]
+	tbnz w13, #31, Lobj_back_done
+	ldr x0, [x19, #24]          ; the text it was lent with, which nothing has now
+	bl Lobj_back_free
+Lobj_back_done:
+	ldr x19, [sp, #16]
+	ldp x29, x30, [sp], #32
+	ret
+Lobj_back_free:
+	cbz x0, Lobj_back_freed
+	stp x29, x30, [sp, #-16]!
+	mov x29, sp
+	sub sp, sp, #16
+	str x0, [sp]
+	bl phi_heap_free
+	add sp, sp, #16
+	ldp x29, x30, [sp], #16
+Lobj_back_freed:
 	ret
 
 	.section __DATA,__data

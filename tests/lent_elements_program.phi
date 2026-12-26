@@ -1,0 +1,181 @@
+# An element of a str array given to a method that writes in it, when the method also reaches the element another way: twice
+# in one call, by its array's name, or while the array grows, gets shorter or is copied. (A text was freed twice, or used
+# after it was freed, or lost.)
+struct.Shelf
+{
+	str books[];
+	int number;
+}
+
+phi.LentElements:Program
+{
+	str names[];
+	str few[3];
+	str line[atmost 4];
+	int depth: 0;
+
+	names++ 'ann' 'bob' 'cat';
+
+	# given twice: one text by two names
+	call Both: names:0 names:0;
+	call Show;
+	int one: 1;
+	call Both: names:one names:(one + 0);
+	call Show;
+	names.len is 0;
+	names++ 'ann' 'bob' 'cat';
+
+	# the array grows, and what was written goes to the element where it is now
+	call Grows: names:0;
+	log names.len ' ' names:0 ' ' names:3 ' ' names:11 '\n';
+
+	# the array gets shorter than the element
+	names.len is 3;
+	call Shrinks: names:2;
+	names++ 'again';
+	call Show;
+
+	# the element written by its name, and then the text given
+	call Direct: names:1;
+	call Show;
+	names:1 is 'bob';
+	call Direct_only: names:1;
+	call Show;
+
+	# lent on, by its name and by the parameter
+	names:0 is 'a';
+	call Deeper: names:0;
+	log names:0:0 (names:0.len > 1) '\n';
+
+	# an argument that lends it as well
+	names:0 is 'n';
+	call Count: names:0 (Longer: names:0);
+	log names:0 '\n';
+
+	# emptied and written again while the text given is still read, and nothing written at all
+	call Again: names:0;
+	names++ '';
+	call Nothing: names:1;
+	log names:0 ' ' names.len '\n';
+
+	# arrays with a size, whose texts start in the program's data
+	few:0 is 'x';
+	few:1 is 'y';
+	call Both: few:0 few:0;
+	call Both: few:0 few:1;
+	log few:0 '|' few:1 '|' few:2 '\n';
+	line++ 'l' 'm';
+	call Longer_in: line:1;
+	log line:0 ' ' line:1 ' ' line.len '\n';
+
+	# a struct's, copied while one is lent
+	new Shelf shelf;
+	shelf.books++ 'first' '' 'third';
+	call Copied: shelf shelf.books:0 shelf.books:1;
+	log shelf.books:0 '|' shelf.books:1 '|' shelf.books:2 '\n';
+
+	# and an error thrown out of the call: the element is as good as before
+	int caught: 0;
+	while int i: 0; i < 50; i++;
+		if call Fails: names:0 throws err
+			caught++;
+		;;
+		names:0 is 'after an error, with more in it than there was before ' i;
+	;;
+	log caught ' ' names:0 '\n';
+
+	# many times over, for the heap to say if a text is freed twice
+	while int k: 0; k < 2000; k++;
+		int at_: k % names.len;
+		call Both: names:at_ names:(k % 2);
+		call Direct: names:at_;
+		names:at_ is k;
+		if k % 50 is 0
+			call Grows: names:at_;
+			names.len is 4;
+		;;
+	;;
+	call Show;
+	exit 0;
+
+	[Show]
+		log names.len;
+		while each n in names
+			log ' ' n;
+		;;
+		log '\n';
+	[end]
+
+	[Both: str a; str b;]
+		a++ ' first, made longer than it was before';
+		b++ ' second, made longer than it was before';
+	[end]
+
+	[Grows: str a;]
+		names++ 'one' 'two' 'three' 'four' 'five' 'six' 'seven' 'eight' 'nine';
+		a++ ' grown to be longer than it was before';
+	[end]
+
+	[Direct: str a;]
+		names:1 is 'set by name, to something longer than it was';
+		a++ ' and then the text given, longer than it was too';
+	[end]
+
+	[Direct_only: str a;]
+		if a.len > 1000
+			a is '';
+		;;
+		names:1 is 'set by its name only, to something longer than it was';
+	[end]
+
+	[Shrinks: str a;]
+		names.len is 2;
+		a++ ' put on the end of one that is gone';
+	[end]
+
+	[Deeper: str a;]
+		depth++;
+		if depth > 3 return;
+		names:0++ '(' depth ')';
+		call Deeper: names:0;
+		a++ '<' depth ' and out again>';
+	[end]
+
+	[Count: str a; int n: 0;]
+		a++ ' ' n;
+	[end]
+
+	[Longer: str a; : int]
+		a++ ', longer than it ever was before';
+	[end: a.len]
+
+	[Longer_in: str a;]
+		a++ ', longer than it ever was before';
+	[end]
+
+	[Again: str a;]
+		names.len is 0;
+		names++ 'new one';
+		log a '\n';
+	[end]
+
+	[Nothing: str a;]
+		if a.len is 0
+			log 'empty\n';
+		;;
+	[end]
+
+	[Copied: Shelf of; str a; str b;]
+		new Shelf other;
+		other is of;
+		a++ ' and more than there was room for in it';
+		b++ 'something in the empty one, longer than before';
+		other.books:1++ 'its own';
+		log other.books:0 '|' other.books:1 '|' other.books:2 '|' other.books.len '\n';
+	[end]
+
+	[Fails: str a;]
+		a++ ' and it goes on for longer than it did, and then';
+		throw 'no';
+	[end]
+}

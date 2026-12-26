@@ -877,7 +877,7 @@ There's nothing to copy by hand first, and no order of values to keep to.
 > |---|---|---|
 > | `s is 'Ln ' n;`, `s++ name;` | each value is written into `s` | nothing extra |
 > | `s++ s;`, `s is 'x' s;`, a value that names `s` or a part of it | the values are built into a text of their own, which is then stored in `s` (as if written `s is ('x' s);`) | one more copy of the new text |
-> | `texts:i++ texts:j;` | the two places are compared as it runs: straight in when they differ, the line above when they're one | a comparison |
+> | `texts:i++ texts:j;`, `a is 'x' b b;` with two parameters that are the caller's own, `p.name is 'x' q.name;` | the two may be one `str`, so where their texts are is compared as it runs: straight in when they differ, the line above when they're one | a comparison |
 > | a later value calls a method, and `s` is a class's variable, a field or a parameter | as the second line, since the method may read `s` | one more copy |
 >
 > The text built on the side belongs to the method: it's reused each time the statement
@@ -4101,7 +4101,10 @@ if (IsReady: port)
   method reads it, or fills it in: what it writes goes into the caller's `str`, which grows
   if it can, and what doesn't fit one with a size is an error. Any text can be passed to one the method only
   reads, a literal, a `ptr<u8>` or a number. One the method writes needs a `str` variable,
-  field or element to write into, and passing anything else is an error.
+  field or element to write into, and passing anything else is an error. An element of a `str`
+  array that grows is lent to the method and goes back in the array after the call, wherever it is by
+  then: write it through the parameter only, as what's written to it by the array's name
+  meanwhile (`names:0 is 'x';` in the method) is replaced when the parameter's text has moved.
 
   ```phi
   [TaskName: int pid: 0; str target;]

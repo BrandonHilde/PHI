@@ -1,0 +1,1 @@
+14:2: error: 'a.next.next' is inside 'a.next', so it can't take it (it would own itself)

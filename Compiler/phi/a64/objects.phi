@@ -1090,7 +1090,8 @@ phi.Objects:Library
 		ref Block none;
 		EachLoop loop;
 		if texts
-			# every slot up to the room: one in the data stays as it is, one on the heap is copied
+			# every slot up to the room: an empty one in the data is the empty one, any other is copied (one that's lent to a
+			# method says it's in the data as well)
 			call Each: loop array 12 none;
 			VReg rooms: (Op: BinOp.SHL (Ir.Of: most_wide) (Ir.Const: 3) true);
 			VReg text: (Element: array loop.k);
@@ -1101,10 +1102,29 @@ phi.Objects:Library
 			VReg copied: (fn.NewValue: true);
 			call SetTo: copied (Ir.Of: text);
 			ref Block heap;
+			ref Block data;
+			ref Block some;
+			ref Block empty_;
 			ref Block keep;
 			call fn.NewBlock: heap;
+			call fn.NewBlock: data;
+			call fn.NewBlock: some;
+			call fn.NewBlock: empty_;
 			call fn.NewBlock: keep;
-			call OnHeap: room heap keep;
+			call OnHeap: room heap data;
+			call Enter: data;
+			call Branch: text Cond.EQ Opnd.ZERO empty_ some;
+			call Enter: some;
+			call Branch: (Load: text 0 MemKind.U8) Cond.EQ Opnd.ZERO empty_ heap;
+			call Enter: empty_;
+			ref TextI none_: new TextI;
+			none_.op is TextOp.LITERAL;
+			none_.dst is copied;
+			none_.has_literal is true;
+			none_.literal is (Words.Of: '');
+			call Put: none_;
+			call SetTo: room (Ir.Const: 0x80000000 as int);
+			call Jump: keep;
 			call Enter: heap;
 			VReg cloned: (Calls: (Named: 'clone' Structs.text) CallResult.RAX text VReg.NONE);
 			call SetTo: copied (Ir.Of: cloned);

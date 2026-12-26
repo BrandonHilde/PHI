@@ -169,7 +169,7 @@ phi.FormCalls:Library
 	# A call through a method value (handler: x;): the arguments pushed as for a call by name, then the address the
 	# value holds worked out, and called (the generator's order).
 	[Through: PointerCall through; Exprs arguments; bln want: false; : VReg]
-		int pending: FormText.write_backs.len;
+		int lent: FormText.lent.len;
 		ref MethodSignature s: through.signature;
 		# (an object is given as its address, as the generator pushes it)
 		while each p in s.parameters
@@ -209,12 +209,12 @@ phi.FormCalls:Library
 			one.dst is (Put.Address);
 			one.result is CallResult.RAX;
 			call Form.Emit: one;
-			call FormText.WriteBackTexts: pending;
+			call FormText.TakeBack: lent;
 			call Put.Free: s.result.struct_ one.dst;
 			return VReg.NONE;
 		;;
 		call Form.Emit: one;
-		call FormText.WriteBackTexts: pending;
+		call FormText.TakeBack: lent;
 	[end: one.dst]
 
 	# a slot of this method's that grows for a text a call gives, empty to start with and freed at its end
@@ -281,7 +281,7 @@ phi.FormCalls:Library
 	[end: (Strings.Same: (Words.Text: m.decl.owner.file.path) 'lib/phi/memory/mem.phi')]
 
 	[Call: ref MethodSymbol callee; Exprs arguments; bln want: false; : VReg]
-		int pending: FormText.write_backs.len;
+		int lent: FormText.lent.len;
 		ptr<u8> name: (Words.Text: callee.name);
 		if callee.is_hook or callee.is_interrupt_handler call Form.Refuse: 'a call of an event';
 		while each p in callee.parameters
@@ -336,12 +336,12 @@ phi.FormCalls:Library
 			one.dst is (Put.Address);
 			one.result is CallResult.RAX;
 			call Form.Emit: one;
-			call FormText.WriteBackTexts: pending;
+			call FormText.TakeBack: lent;
 			call Put.Free: gives.struct_ one.dst;
 			return VReg.NONE;
 		;;
 		call Form.Emit: one;
-		call FormText.WriteBackTexts: pending;
+		call FormText.TakeBack: lent;
 	[end: one.dst]
 
 	# one of a call's arguments (none given: the parameter's zero)

@@ -3197,7 +3197,7 @@ namespace Phi.Compiler.CodeGen.Ir
         /// </summary>
         VReg? CallThrough(PointerCall through, List<Expr> arguments, bool wantResult)
         {
-            int pendingBefore = textWriteBacks.Count;
+            int lentBefore = lentTexts.Count;
             MethodSignature s = through.Signature;
             // (an object is given as its address, as the generator pushes it)
             Need(s.Parameters.All(p => Supported(p) || p.IsString && !p.IsArray), "a call through a method value that takes what this form doesn't");
@@ -3236,12 +3236,12 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 // a new object nothing takes: it goes back at once
                 Emit(call);
-                WriteBackTexts(pendingBefore);
+                TakeBackTexts(lentBefore);
                 Emit(new ObjCallI { Kind = "free", Struct = s.Result.Struct!, Arg = call.Dst });
                 return null;
             }
             Emit(call);
-            WriteBackTexts(pendingBefore);
+            TakeBackTexts(lentBefore);
             return call.Dst;
         }
 
@@ -3287,7 +3287,7 @@ namespace Phi.Compiler.CodeGen.Ir
 
         VReg? Call(MethodSymbol callee, List<Expr> arguments, bool wantResult)
         {
-            int pendingBefore = textWriteBacks.Count;
+            int lentBefore = lentTexts.Count;
             Need(!callee.IsHook && !callee.IsInterruptHandler, "a call of an event");
             Need(callee.Parameters.All(p => p.Type.IsString && !p.Type.IsArray || ArrayParameter(p)
                                            || Supported(p.Type) && !p.Grows && !p.TextRef && !(p.Type.IsObject && p.Ownership == Ownership.Owned)),
@@ -3388,34 +3388,27 @@ namespace Phi.Compiler.CodeGen.Ir
                 keep.Args.AddRange(call.Args);
                 keep.ArgKinds.AddRange(call.ArgKinds);
                 Emit(keep);
-                WriteBackTexts(pendingBefore);
+                TakeBackTexts(lentBefore);
                 Emit(new ObjCallI { Kind = "free", Struct = callee.ReturnType.Struct!, Arg = made });
                 return null;
             }
             Emit(call);
-            WriteBackTexts(pendingBefore);
+            TakeBackTexts(lentBefore);
             return call.Dst;
         }
 
-        /// <summary>
-        /// For ARM: the str array elements given to a call's writable strs (TextRefArg), each a slot
-        /// of this method's for the call (the element's text and room together, as the callee
-        /// wants them), with where the element's text and room are, to put back after it.
-        /// </summary>
-        readonly List<(string Temp, VReg Slot, VReg Room)> textWriteBacks = new();
+        /// <summary>For ARM: the slots of the str array elements lent to the calls being made (TextRefArg).</summary>
+        readonly List<string> lentTexts = new();
 
-        /// <summary>After a call: each element given since count, its text and room as the call left them.</summary>
-        void WriteBackTexts(int count)
+        /// <summary>After a call: the elements lent since there were this many, taken back.</summary>
+        void TakeBackTexts(int before)
         {
-            while (textWriteBacks.Count > count)
+            while (lentTexts.Count > before)
             {
-                var (temp, slot, room) = textWriteBacks[^1];
-                textWriteBacks.RemoveAt(textWriteBacks.Count - 1);
-                VReg text = fn.NewAddress(), roomNow = fn.NewValue(false);
-                Emit(new LoadI { Dst = text, Place = temp, Kind = Ptr });
-                Emit(new StoreIdxI { Base = slot, Index = Opnd.Const(0), Scale = 1, Src = text, Kind = Ptr });
-                Emit(new LoadI { Dst = roomNow, Place = $"{temp} + {PhiType.AddressSize}", Kind = MemKind.D32 });
-                Emit(new StoreIdxI { Base = room, Index = Opnd.Const(0), Scale = 1, Src = roomNow, Kind = MemKind.D32 });
+                VReg at = fn.NewAddress();
+                Emit(new AddrI { Dst = at, Label = lentTexts[^1] });
+                Emit(new ArrayRoutineI { Kind = "take_back", Element = PhiType.Str, View = at });
+                lentTexts.RemoveAt(lentTexts.Count - 1);
             }
         }
     }

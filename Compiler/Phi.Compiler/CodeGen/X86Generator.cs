@@ -720,6 +720,7 @@ namespace Phi.Compiler.CodeGen
             foreach (RawBlockDecl raw in unit.RawBlocks.Where(r => r.File.Compiled == null)) EmitRawBlock(raw);
             EmitObjectRoutines();
             EmitStrRoomRoutine();
+            EmitLendRoutines();
             EmitArrayGrowRoutine();
             EmitTextArrayGrowRoutine();
             if (debugInfo != null && Host.IsWindows()) EmitWindowsDebugTables();
@@ -984,6 +985,7 @@ namespace Phi.Compiler.CodeGen
             foreach (RawBlockDecl raw in unit.RawBlocks.Where(r => !program.IsOutside(r.File))) EmitRawBlock(raw);
             EmitObjectRoutines();
             EmitStrRoomRoutine();
+            EmitLendRoutines();
             EmitArrayGrowRoutine();
             EmitTextArrayGrowRoutine();
 
@@ -3659,14 +3661,15 @@ namespace Phi.Compiler.CodeGen
                 case StringBuildStmt build:
                     if (build.AsideWhen.Count > 0)
                     {
-                        // texts:i++ texts:j; when i is j as it runs, the values are built into a text
-                        // of their own first, so each is read as it was; otherwise straight into it
+                        // texts:i++ texts:j; when i is j as it runs (both texts are in the same place), the
+                        // values are built into a text of their own first, so each is read as it was;
+                        // otherwise straight into it
                         string aside = NewLabel("aside"), built = NewLabel("built");
                         foreach (Expr place in build.AsideWhen)
                         {
-                            EmitPlaceAddress(place);
+                            EmitExpr(place);
                             Emit("push eax");
-                            EmitPlaceAddress(build.Target);
+                            EmitExpr(build.Target);
                             Emit("pop edx");
                             Emit($"cmp {R("eax")}, {R("edx")}");
                             Emit($"je {aside}");
@@ -3933,7 +3936,7 @@ namespace Phi.Compiler.CodeGen
                     // a str parameter gets the address of the text, and a 64-bit one takes two slots
                     int count = method.Parameters.Count;
                     int pushedBytes = 0;
-                    var writeBacks = new List<string>();
+                    int lentBefore = lent.Count;
                     for (int i = 0; i < count; i++)
                     {
                         VariableSymbol p = method.Parameters[i];
@@ -3951,7 +3954,7 @@ namespace Phi.Compiler.CodeGen
                         }
                         if (p.TextRef)
                         {
-                            PushTextRef(value!, writeBacks);
+                            PushTextRef(value!);
                             pushedBytes += Slot;
                             continue;
                         }
@@ -3999,7 +4002,7 @@ namespace Phi.Compiler.CodeGen
                     if (bits32 && arguments.Count == count && TakesAMemCount(method)) EmitMemCountCheck(method, arguments[^1]);
                     Emit($"call {method.Label}");
                     if (pushedBytes > 0) Emit($"add {(bits32 ? "esp" : "sp")}, {pushedBytes}");
-                    EmitTextWriteBacks(writeBacks);
+                    TakeBackTexts(lentBefore);
                     break;
                 }
 
@@ -4037,14 +4040,14 @@ namespace Phi.Compiler.CodeGen
                     // the same as calling the method by name, through the address the variable holds
                     IReadOnlyList<PhiType> types = pointer.Signature.Parameters;
                     int pushed = 0;
-                    var textWriteBacks = new List<string>();
+                    int lentBefore = lent.Count;
                     for (int i = 0; i < types.Count; i++)
                     {
                         Expr value = arguments[i];
                         if (pointer.Signature.Into[i])
                         {
                             // str into: the caller's text and its room, as a call by name passes it
-                            PushTextRef(value, textWriteBacks);
+                            PushTextRef(value);
                             pushed += Slot;
                             continue;
                         }
@@ -4079,7 +4082,7 @@ namespace Phi.Compiler.CodeGen
                     EmitExpr(pointer.Target);
                     Emit(bits64 ? "call rax" : bits32 ? "call eax" : "call ax");
                     if (pushed > 0) Emit($"add {(bits32 ? "esp" : "sp")}, {pushed}");
-                    EmitTextWriteBacks(textWriteBacks);
+                    TakeBackTexts(lentBefore);
                     break;
                 }
             }
@@ -4681,32 +4684,165 @@ namespace Phi.Compiler.CodeGen
         }
 
         /// <summary>
-        /// After a call: each element of a str array that grows that was passed as a caller's text
-        /// (PushTextRef) gets back where its text went, and its room. Keeps eax (the result).
+        /// The elements of str arrays that are lent to the calls being made, each to a parameter that's the
+        /// caller's text: a slot of the call's for each, taken back after it (TakeBackTexts).
+        ///
+        /// An element's text and its room aren't side by side, as a str's are, so the method is given the slot,
+        /// which has both. The array and the slot then name one text, and either can be written (the array by
+        /// its name), so while it's lent neither may free it: both rooms say it isn't the heap's (InData), and
+        /// what's done with the text is settled when it's taken back. The same element lent again meanwhile is
+        /// given the slot it's in already.
+        ///
+        /// The slot: the text, its room, then where the element's slot is (0 for one given again), the text it
+        /// was lent with, its array's view (0 for an array with a size), its index (or, for one with a size,
+        /// where its room is), the room it was lent with, and the slot lent before it.
         /// </summary>
-        void EmitTextWriteBacks(List<string> writeBacks)
+        readonly List<string> lent = new();
+        bool usesLending;
+
+        int LentSlot => TextSlot;
+        int LentText => TextSlot + Word;
+        int LentView => TextSlot + 2 * Word;
+        int LentPlace => TextSlot + 3 * Word;
+        int LentRoom => TextSlot + 4 * Word;
+        int LentBefore => TextSlot + 5 * Word;
+        int LentSize => TextSlot + 6 * Word;
+
+        /// <summary>An element of a str array that grows, or of one without a size.</summary>
+        static bool LendsElement(IndexExpr e) => e.Target.Type is { Open: true, TextTable: true } && Binder.IsFieldView(e.Target)
+            || e.Target is NameExpr { Symbol: VariableSymbol array } && (array.GrowingElements || array.Type is { Open: true, TextTable: true });
+
+        /// <summary>After a call: the elements lent since there were this many, taken back. Keeps the result.</summary>
+        void TakeBackTexts(int before)
         {
-            foreach (string slots in writeBacks)
+            while (lent.Count > before)
             {
-                Emit("push eax");
-                Emit($"mov {R("esi")}, {Q} [{slots} + {TextSlot}]");
-                Emit($"mov {R("eax")}, {Q} [{slots}]");
-                Emit($"mov {Q} [esi], {R("eax")}");
-                Emit($"mov {R("esi")}, {Q} [{slots} + {TextSlot + Word}]");
-                Emit($"mov eax, [{slots} + {RoomAt}]");
-                Emit("mov [esi], eax");
-                Emit("pop eax");
+                LoadAddress("esi", lent[^1]);
+                Emit("call phi_take_text_back");
+                lent.RemoveAt(lent.Count - 1);
             }
+        }
+
+        /// <summary>phi_lend_text and phi_take_text_back (see lent).</summary>
+        void EmitLendRoutines()
+        {
+            if (!usesLending) return;
+            string eax = R("eax"), ecx = R("ecx"), edx = R("edx"), esi = R("esi"), edi = R("edi");
+            Line("");
+            Comment("an element of a str array lent to a method: esi = the call's slot for it; eax = the slot to give");
+            Label("phi_lend_text");
+            Emit($"mov {eax}, {Q} [esi + {LentSlot}]");
+            Emit($"mov {edi}, {Q} [esi + {LentBefore}]");
+            Label(".before");
+            Emit($"test {edi}, {edi}");
+            Emit("jz .own");
+            Emit($"cmp {Q} [edi + {LentSlot}], {eax}");
+            Emit("je .already");
+            Emit($"mov {edi}, {Q} [edi + {LentBefore}]");
+            Emit("jmp .before");
+            Label(".already");
+            Emit($"mov {Q} [esi + {LentSlot}], 0     ; lent already: that slot, and nothing to take back for this one");
+            Emit($"mov {eax}, {edi}");
+            Emit("ret");
+            Label(".own");
+            Emit($"mov {edx}, {Q} [esi + {LentView}]");
+            Emit($"mov {ecx}, {Q} [esi + {LentPlace}]");
+            Emit($"test {edx}, {edx}");
+            Emit("jz .room");
+            Emit($"mov {edi}, {eax}");
+            Emit($"sub {edi}, {Q} [edx]");
+            Emit($"shr {edi}, {(Word == 8 ? 3 : 2)}");
+            Emit($"mov {Q} [esi + {LentPlace}], {edi}    ; its index");
+            Emit($"mov ecx, [edx + {ViewMax}]");
+            Emit($"lea {ecx}, [eax + ecx*{Word}]");
+            Label(".room");
+            Emit($"mov {edx}, {Q} [eax]");
+            Emit($"mov {Q} [esi], {edx}");
+            Emit($"mov {Q} [esi + {LentText}], {edx}");
+            Emit("mov edx, [ecx]");
+            Emit($"mov [esi + {LentRoom}], edx");
+            Emit($"or edx, {InData}          ; nobody's to free while it's lent");
+            Emit("mov [ecx], edx");
+            Emit($"mov [esi + {RoomAt}], edx");
+            Emit($"mov {eax}, {esi}");
+            Emit("ret");
+
+            Line("");
+            Comment("and taken back after the call: esi = its slot (eax and edx, the call's result, are kept)");
+            Label("phi_take_text_back");
+            Emit("push eax");
+            Emit("push edx");
+            Emit($"mov {eax}, {Q} [esi + {LentSlot}]");
+            Emit($"test {eax}, {eax}");
+            Emit("jz .done");
+            Emit($"mov {ecx}, {Q} [esi + {LentPlace}]");
+            Emit($"mov {edx}, {Q} [esi + {LentView}]");
+            Emit($"test {edx}, {edx}");
+            Emit("jz .there");
+            Emit($"cmp ecx, [edx + {ViewCount}]        ; the array may have moved, or got shorter");
+            Emit("jae .gone");
+            Emit($"mov {eax}, {Q} [edx]");
+            Emit($"lea {eax}, [eax + ecx*{Word}]");
+            Emit($"mov ecx, [edx + {ViewMax}]");
+            Emit($"lea {ecx}, [eax + ecx*{Word}]");
+            Label(".there");
+            Emit($"mov {edi}, {Q} [eax]");
+            Emit($"mov {edx}, {Q} [esi + {LentText}]");
+            Emit($"cmp {edi}, {edx}");
+            Emit("jne .changed");
+            Emit($"xor edi, edi");
+            Emit($"cmp {Q} [esi], {edx}");
+            Emit("jne .put");
+            Emit($"mov edx, [esi + {LentRoom}]        ; where it was, as nearly always: its room as it was");
+            Emit("mov [ecx], edx");
+            Emit("jmp .done");
+            Label(".changed");
+            Emit($"cmp {Q} [esi], {edx}");
+            Emit("je .first              ; written by its array's name only: that stays");
+            Emit($"test dword [ecx], {InData}");
+            Emit("jz .put");
+            Emit("xor edi, edi");
+            Label(".put");
+            Emit($"mov {edx}, {Q} [esi]");
+            Emit($"mov {Q} [eax], {edx}");
+            Emit($"mov edx, [esi + {RoomAt}]");
+            Emit("mov [ecx], edx");
+            Emit("call .free");
+            Emit("jmp .first");
+            Label(".gone");
+            Emit($"mov {edi}, {Q} [esi]");
+            Emit($"cmp {edi}, {Q} [esi + {LentText}]");
+            Emit("je .first");
+            Emit("call .free");
+            Label(".first");
+            Emit($"test dword [esi + {LentRoom}], {InData}");
+            Emit("jnz .done");
+            Emit($"mov {edi}, {Q} [esi + {LentText}]     ; the text it was lent with, which nothing has now");
+            Emit("call .free");
+            Label(".done");
+            Emit("pop edx");
+            Emit("pop eax");
+            Emit("ret");
+            Label(".free");
+            Emit($"test {edi}, {edi}");
+            Emit("jz .freed");
+            Emit("push esi");
+            Emit("push edi");
+            Emit($"call {HeapMethodLabel("Heap.Free")}");
+            Emit($"add esp, {Slot}");
+            Emit("pop esi");
+            Label(".freed");
+            Emit("ret");
         }
 
         /// <summary>
         /// Pushes the address of a str for a str parameter with no default (str into;): two u32s,
         /// where its text is and its room. A str that grows passes its own (so the method can make
-        /// it bigger); an element of a str array that grows passes a copy that's written back after
+        /// it bigger); an element of a str array that grows is lent (see lent) and taken back after
         /// the call; text with a fixed size passes its room with the Fixed bit; and anything else
         /// (a literal, a ptr&lt;u8&gt;, a number), which the method only reads, passes no room.
         /// </summary>
-        void PushTextRef(Expr value, List<string> writeBacks)
+        void PushTextRef(Expr value)
         {
             switch (value)
             {
@@ -4724,48 +4860,35 @@ namespace Phi.Compiler.CodeGen
                     Emit("push eax");
                     return;
 
-                case IndexExpr { Target.Type: { Open: true, TextTable: true } } fieldText when Binder.IsFieldView(fieldText.Target):
+                case IndexExpr element when LendsElement(element):
                 {
-                    // an element of a struct's str array without a size: its text, and its room
-                    // .max slots on
-                    string slots = AllocTemp(TextSlot + 2 * Word);
-                    string rooms = RoomsOf(fieldText.Target);
+                    // lent through a slot of this call's (phi_lend_text), and taken back after it
+                    usesLending = true;
+                    string slots = AllocTemp(LentSize);
+                    bool view = element.Target.Type.Open;
+                    if (view)
+                    {
+                        EmitViewAddress(element.Target);
+                        Emit($"mov {Q} [{slots} + {LentView}], {R("eax")}   ; its array");
+                    }
+                    else Emit($"mov {Q} [{slots} + {LentView}], 0");
                     EmitPlaceAddress(value);
-                    Emit($"mov {Q} [{slots} + {TextSlot}], {R("eax")}   ; the element's text slot");
-                    Emit($"mov {R("esi")}, {R("eax")}");
-                    Emit($"mov {R("ecx")}, {Q} [esi]");
-                    Emit($"mov {Q} [{slots}], {R("ecx")}");
-                    Emit($"mov ecx, {rooms}");
-                    Emit($"lea esi, [esi + ecx*{Word}]");
-                    Emit("mov ecx, [esi]");
-                    Emit($"mov [{slots} + {RoomAt}], ecx");
-                    Emit($"mov {Q} [{slots} + {TextSlot + Word}], {R("esi")}   ; and its room");
-                    LoadAddress("eax", slots);
-                    Emit("push eax");
-                    writeBacks.Add(slots);
-                    return;
-                }
-
-                case IndexExpr { Target: NameExpr { Symbol: VariableSymbol array } } when array.GrowingElements || array.Type is { Open: true, TextTable: true }:
-                {
-                    string slots = AllocTemp(TextSlot + 2 * Word);
-                    EmitPlaceAddress(value);
-                    Emit($"mov {Q} [{slots} + {TextSlot}], {R("eax")}   ; the element's text slot");
-                    Emit($"mov {R("esi")}, {R("eax")}");
-                    Emit($"mov {R("ecx")}, {Q} [esi]");
-                    Emit($"mov {Q} [{slots}], {R("ecx")}");
-                    if (array.GrowingElements) Emit($"lea esi, [esi + {Word * array.Count}]");
+                    Emit($"mov {Q} [{slots} + {LentSlot}], {R("eax")}   ; the element's text slot");
+                    if (!view)
+                    {
+                        Emit($"lea {R("ecx")}, [eax + {Word * ((VariableSymbol)((NameExpr)element.Target).Symbol!).Count}]");
+                        Emit($"mov {Q} [{slots} + {LentPlace}], {R("ecx")}   ; and its room");
+                    }
+                    if (lent.Count == 0) Emit($"mov {Q} [{slots} + {LentBefore}], 0");
                     else
                     {
-                        Emit($"mov ecx, [{array.Label} + {ViewMax}]");
-                        Emit($"lea esi, [esi + ecx*{Word}]");
+                        LoadAddress("eax", lent[^1]);
+                        Emit($"mov {Q} [{slots} + {LentBefore}], {R("eax")}   ; the one lent before it");
                     }
-                    Emit("mov ecx, [esi]");
-                    Emit($"mov [{slots} + {RoomAt}], ecx");
-                    Emit($"mov {Q} [{slots} + {TextSlot + Word}], {R("esi")}   ; and its room");
-                    LoadAddress("eax", slots);
+                    LoadAddress("esi", slots);
+                    Emit("call phi_lend_text");
                     Emit("push eax");
-                    writeBacks.Add(slots);
+                    lent.Add(slots);
                     return;
                 }
             }
@@ -8742,7 +8865,7 @@ namespace Phi.Compiler.CodeGen
         /// <summary>
         /// The routines for a struct's str array without a size (eax = where it's kept, and edx the
         /// copy's or the other's): its texts after the room, then each one's room. A text in the
-        /// program's data (the InData bit: an empty one) is never freed or copied.
+        /// program's data (the InData bit: an empty one, or one that's lent) is never freed.
         /// </summary>
         void EmitTextArrayRoutine(string kind)
         {
@@ -8801,7 +8924,8 @@ namespace Phi.Compiler.CodeGen
                     Emit("jz phi_out_of_memory");
                     Emit($"mov {R("edx")}, {other}");
                     Emit($"mov {Q} [edx], {R("eax")}");
-                    // every slot up to the room: one in the data stays as it is, one on the heap is copied
+                    // every slot up to the room: an empty one in the data is the empty one, any other is copied
+                    // (one that's lent to a method says it's in the data as well)
                     Label(".next");
                     Emit($"mov ecx, {which}");
                     Emit($"mov {R("eax")}, {array}");
@@ -8813,7 +8937,16 @@ namespace Phi.Compiler.CodeGen
                     Emit($"mov {R("eax")}, {Q} [eax + ecx * {Word}]   ; the text");
                     Emit($"mov edx, [edx + ecx * {Word}]   ; its room");
                     Emit($"test edx, {InData}");
-                    Emit("jnz .keep");
+                    Emit("jz .copy");
+                    Emit($"test {R("eax")}, {R("eax")}");
+                    Emit("jz .empty");
+                    Emit("cmp byte [eax], 0");
+                    Emit("jne .copy");
+                    Label(".empty");
+                    LoadAddress("eax", StringLabel(""));
+                    Emit($"mov edx, {InData}");
+                    Emit("jmp .keep");
+                    Label(".copy");
                     Emit($"call {ObjectRoutine("clone", StructSymbol.Text)}");
                     Emit("push eax");
                     Emit($"mov {R("esi")}, {R("eax")}");

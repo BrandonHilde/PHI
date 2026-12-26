@@ -5366,6 +5366,9 @@ namespace Phi.Compiler.Semantics
         /// The first value is read before anything is written, so it only counts when it's
         /// added straight to the str's end (s++ s; reads s while it grows). A method called for
         /// a later value counts as naming the str when it could read it.
+        ///
+        /// Two names can be one str as well (a caller's own given to two parameters, a field of one
+        /// object through two refs): that's decided as it runs too, by where their texts are.
         /// </summary>
         void ReadAsItWas(StringBuildStmt build)
         {
@@ -5373,21 +5376,28 @@ namespace Phi.Compiler.Semantics
             bool aside = false;
             var when = new List<Expr>();
 
-            // a method called for a later value can read the str too, by a class variable or the
-            // caller's own name for it, unless the str is this method's own variable
-            bool reachable = RootVariable(build.Target) is not { IsLocal: true, IsParameter: false };
+            // a method called for a later value can read the str too, by a class variable, the caller's
+            // own name for it or another way to its object, unless it's this method's own str
+            bool reachable = Within(build.Target) is not { IsLocal: true, Type.Kind: TypeKind.Str };
 
             for (int i = 0; i < build.Parts.Count; i++)
             {
                 Expr part = build.Parts[i];
                 if (i == 0 && !(build.Append && Steps(part) != null)) continue;
-                if (reachable && HasCall(part)) aside = true;
+                if (reachable && HasWrittenCall(part)) aside = true;
                 foreach (Expr place in Places(part))
                 {
                     List<object> steps = Steps(place)!;
                     Same same = SameStart(steps, target);
-                    if (same == Same.No) continue;
-                    if (same == Same.Maybe && steps.Count == target.Count && !HasCall(place) && !HasCall(build.Target)) when.Add(place);
+                    if (same == Same.No)
+                    {
+                        // (one that's only read on some runs, after an and or an or, can't be asked for ahead)
+                        if (TextIn(place) is not Expr text || !CouldBeOne(text, build.Target)) continue;
+                        if (HasWrittenCall(text) || HasWrittenCall(build.Target) || HasEither(part)) aside = true;
+                        else when.Add(text);
+                        continue;
+                    }
+                    if (same == Same.Maybe && steps.Count == target.Count && !HasWrittenCall(place) && !HasWrittenCall(build.Target)) when.Add(place);
                     else aside = true;
                 }
             }
@@ -5400,6 +5410,82 @@ namespace Phi.Compiler.Semantics
                 build.Parts.Add(text);
             }
             else build.AsideWhen.AddRange(when);
+        }
+
+        /// <summary>The str that a place is or is in: b, for b:0 and b.len. Null when it's in none.</summary>
+        static Expr? TextIn(Expr e)
+        {
+            while (true)
+                switch (e)
+                {
+                    case { Type.IsString: true }:
+                        return e;
+                    case NameExpr { Symbol: LengthSymbol { Text: Expr text } }:
+                        return text;
+                    case NameExpr { Symbol: LengthSymbol { Str: VariableSymbol str } }:
+                        return new NameExpr { Name = str.Name, Symbol = str, Type = str.Type, Span = e.Span };
+                    case IndexExpr index:
+                        e = index.Target;
+                        break;
+                    case MemberExpr { Call: null } member:
+                        e = member.Target;
+                        break;
+                    default:
+                        return null;
+                }
+        }
+
+        static bool HasEither(Expr e) => SyntaxWalker.Nodes(e).Any(n => n is BinaryExpr { Op: BinaryOp.And or BinaryOp.Or });
+
+        /// <summary>
+        /// The variable whose own storage a place is in. Null for one reached through an object, a
+        /// pointer or a parameter that's the caller's own, which others can reach as well.
+        /// </summary>
+        static VariableSymbol? Within(Expr e)
+        {
+            while (true)
+                switch (e)
+                {
+                    case NameExpr { Symbol: VariableSymbol v }:
+                        return v.TextRef || v.IsParameter && (v.Type.IsArray || v.Type.IsStruct) ? null : v;
+                    case NameExpr { Symbol: FieldPathSymbol f }:
+                        return f.Root.IsParameter ? null : f.Root;
+                    case IndexExpr index when index.Target.Type.IsArray:
+                        e = index.Target;
+                        break;
+                    case MemberExpr { Call: null } member when member.Target.Type.IsStruct:
+                        e = member.Target;
+                        break;
+                    default:
+                        return null;
+                }
+        }
+
+        /// <summary>A field's own name, for a place that is one: name, for p.name and list:i.name.</summary>
+        static string? FieldName(Expr e) => e switch
+        {
+            MemberExpr { Call: null } member => member.Member,
+            NameExpr { Symbol: FieldPathSymbol or SelfFieldSymbol or PathSymbol } name => name.Name[(name.Name.LastIndexOf('.') + 1)..],
+            _ => null,
+        };
+
+        /// <summary>
+        /// Whether two strs (or arrays of them) that aren't written the same way could be one all the
+        /// same: a caller's own (str into;) is any but this method's own, a field is that field of
+        /// another object, which can be the same object, and an element is one of the same array.
+        /// </summary>
+        static bool CouldBeOne(Expr a, Expr b)
+        {
+            VariableSymbol? x = Within(a), y = Within(b);
+            // (one variable by two names: list, and Class.list)
+            if (x != null && y != null) return x == y && !Equals(Steps(a)?[0], Steps(b)?[0]);
+
+            static bool Lent(Expr e) => e is NameExpr { Symbol: VariableSymbol { IsParameter: true } };
+            if (Lent(a) && x == null || Lent(b) && y == null) return x is not { IsLocal: true } && y is not { IsLocal: true };
+
+            if (a is IndexExpr i && b is IndexExpr j)
+                return !(ConstantFolder.Evaluate(i.Index) is long p && ConstantFolder.Evaluate(j.Index) is long q && p != q) && CouldBeOne(i.Target, j.Target);
+            return FieldName(a) is string field && field == FieldName(b);
         }
 
         /// <summary>The variable a place starts from: nodes for nodes:i.left.name.</summary>
@@ -5637,6 +5723,8 @@ namespace Phi.Compiler.Semantics
                 case MemberExpr { Call: null } member when AddSteps(member.Target, steps):
                     steps.Add(member.Member);
                     return true;
+                case MemberExpr { OfRef: true } live:           // (r.Live, which nobody wrote: it's r)
+                    return AddSteps(live.Target, steps);
                 default:
                     return false;
             }
@@ -5696,6 +5784,8 @@ namespace Phi.Compiler.Semantics
                     if (index.Index is not (NameExpr or NumberExpr) && !text.StartsWith('(')) text = "(" + text;
                     if (text.Count(c => c == '(') > text.Count(c => c == ')')) text += ")";
                     return PlaceText(index.Target) + ":" + text;
+                case MemberExpr { OfRef: true } live:
+                    return PlaceText(live.Target);
                 case MemberExpr member:
                     return PlaceText(member.Target) + "." + member.Member;
                 default:

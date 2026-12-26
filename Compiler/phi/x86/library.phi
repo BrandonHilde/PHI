@@ -20,6 +20,7 @@ use x86.data;
 use x86.methods;
 use x86.objects;
 use x86.statements;
+use x86.lending;
 use x86.texts;
 use x86.write;
 
@@ -79,6 +80,7 @@ phi.X86Library:Library
 		;;
 		call X86Objects.Write;
 		call X86Texts.RoomRoutine;
+		call X86Lending.Routines;
 		call X86Arrays.GrowRoutine;
 		call X86Arrays.TextGrowRoutine;
 		if (said.HasErrors) return false;

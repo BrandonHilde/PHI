@@ -19,6 +19,7 @@ use syntax.tree;
 use x86.arrays;
 use x86.floats;
 use x86.held;
+use x86.lending;
 use x86.objects;
 use x86.places;
 use x86.statements;
@@ -132,7 +133,7 @@ phi.X86Calls:Library
 	[Method: ref MethodSymbol m; Exprs arguments;]
 		int count: m.parameters.len;
 		int pushed: 0;
-		new Words_ backs;
+		int lent: X86Lending.lent.len;
 		while int i: 0; i < count; i++;
 			ref VariableSymbol p: m.parameters:i;
 			ref Expr value;
@@ -153,7 +154,7 @@ phi.X86Calls:Library
 				continue;
 			;;
 			if p.text_ref
-				call TextRef: value backs;
+				call TextRef: value;
 				pushed++ X86.slot;
 				continue;
 			;;
@@ -170,7 +171,7 @@ phi.X86Calls:Library
 		;;
 		call X86.To: 'call' m.label;
 		call Drop: pushed;
-		call WriteBack: backs;
+		call X86Lending.TakeBack: lent;
 	[end]
 
 	# a number, a text's address, an object or a pointer, for a parameter of that type
@@ -265,13 +266,13 @@ phi.X86Calls:Library
 	# the same as calling the method by name, through the address the variable holds
 	[Through: PointerCall p; Exprs arguments;]
 		int pushed: 0;
-		new Words_ backs;
+		int lent: X86Lending.lent.len;
 		while int i: 0; i < p.signature.parameters.len; i++;
 			ref Expr value: arguments.list:i;
 			ptr<PhiType> t: p.signature.parameters:i;
 			if p.signature.lent:i
 				# str into: the caller's text and its room, as a call by name passes it
-				call TextRef: value backs;
+				call TextRef: value;
 				pushed++ X86.slot;
 				continue;
 			;;
@@ -305,7 +306,7 @@ phi.X86Calls:Library
 		if X86.bits32 and not X86.bits64 call X86.E: 'call eax';
 		if not X86.bits32 call X86.E: 'call ax';
 		call Drop: pushed;
-		call WriteBack: backs;
+		call X86Lending.TakeBack: lent;
 	[end]
 
 	# a call as a statement, and where its result goes
@@ -524,27 +525,11 @@ phi.X86Calls:Library
 		call X86.E: 'push rax                ; its elements';
 	[end: 16]
 
-	# After a call: each element of a str array that grows that was passed as a caller's text gets back where its text went,
-	# and its room. Keeps eax (the result).
-	[WriteBack: Words_ backs;]
-		while each slots in backs.list
-			str at_: (X86.T: slots);
-			call X86.E: 'push eax';
-			call X86.E: ('mov ' X86.si ', ' X86.q ' [' at_ ' + ' X86.text_slot ']');
-			call X86.E: ('mov ' X86.ax ', ' X86.q ' [' at_ ']');
-			call X86.E: ('mov ' X86.q ' [esi], ' X86.ax);
-			call X86.E: ('mov ' X86.si ', ' X86.q ' [' at_ ' + ' (X86.text_slot + X86.word) ']');
-			call X86.E: ('mov eax, [' at_ ' + ' X86.room_at ']');
-			call X86.E: 'mov [esi], eax';
-			call X86.E: 'pop eax';
-		;;
-	[end]
-
 	# Pushes the address of a str for a str parameter with no default (str into;): two u32s, where its text is and its room.
-	# A str that grows passes its own (so the method can make it bigger); an element of a str array that grows passes a copy
-	# that's written back after the call; text with a fixed size passes its room with the FIXED bit; and anything else (a
-	# literal, a ptr<u8>, a number), which the method only reads, passes no room.
-	[TextRef: ref Expr value; Words_ backs;]
+	# A str that grows passes its own (so the method can make it bigger); an element of a str array that grows is lent (see
+	# X86Lending) and taken back after the call; text with a fixed size passes its room with the FIXED bit; and anything else
+	# (a literal, a ptr<u8>, a number), which the method only reads, passes no room.
+	[TextRef: ref Expr value;]
 		ref VariableSymbol v;
 		ptr<PhiType> t: (Binder.TypeOf: value);
 		bln named: (X86Places.IsNamed: value v);
@@ -563,7 +548,10 @@ phi.X86Calls:Library
 			return;
 		;;
 		if value is IndexExpr ix
-			if (ElementRef: value ix backs) return;
+			if (X86Lending.Lends: ix)
+				call X86Lending.Give: value ix;
+				return;
+			;;
 		;;
 		int room: (RoomGiven: value v named);
 		Word slot: (X86.Temp: X86.text_slot);
@@ -604,47 +592,6 @@ phi.X86Calls:Library
 			if (X86Places.IsNamed: ix.target table) and (table.type.IsArray) and (t.IsString) return table.capacity;
 		;;
 	[end: 0]
-
-	# an element of a str array that grows, or of an array of strs without a size: false for any other
-	[ElementRef: ref Expr value; IndexExpr ix; Words_ backs; : bln]
-		ptr<PhiType> array: (Binder.TypeOf: ix.target);
-		ref VariableSymbol v;
-		bln open_texts: array.open and (array.IsTextTable);
-		bln of_field: open_texts and (FormArrays.FieldView: ix.target);
-		if not of_field
-			if not (X86Places.IsNamed: ix.target v) return false;
-			if not v.growing_elements and not (v.type.open and (v.type.IsTextTable)) return false;
-		;;
-		Word slots: (X86.Temp: X86.text_slot + 2 * X86.word);
-		str at_: (X86.T: slots);
-		str rooms: '';
-		if of_field
-			# (its text, and its room .max slots on)
-			rooms is (X86Values.RoomsOf: ix.target);
-		;;
-		call X86Values.Address: value;
-		call X86.E: ('mov ' X86.q ' [' at_ ' + ' X86.text_slot '], ' X86.ax '   ; the element\'s text slot');
-		call X86.E: ('mov ' X86.si ', ' X86.ax);
-		call X86.E: ('mov ' X86.cx ', ' X86.q ' [esi]');
-		call X86.E: ('mov ' X86.q ' [' at_ '], ' X86.cx);
-		if of_field
-			call X86.E: ('mov ecx, ' rooms);
-			call X86.E: ('lea esi, [esi + ecx*' X86.word ']');
-		;;
-		elif v.growing_elements
-			call X86.E: ('lea esi, [esi + ' (X86.word * (v.Count)) ']');
-		;;
-		else
-			call X86.E: ('mov ecx, [' (X86.T: v.label) ' + ' X86.view_max ']');
-			call X86.E: ('lea esi, [esi + ecx*' X86.word ']');
-		;;
-		call X86.E: 'mov ecx, [esi]';
-		call X86.E: ('mov [' at_ ' + ' X86.room_at '], ecx');
-		call X86.E: ('mov ' X86.q ' [' at_ ' + ' (X86.text_slot + X86.word) '], ' X86.si '   ; and its room');
-		call X86.Address: 'eax' slots;
-		call X86.E: 'push eax';
-		backs.list++ slots;
-	[end: true]
 
 	# ---------------------------------------------------------------- errors a program stops with
 

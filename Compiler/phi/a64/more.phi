@@ -179,6 +179,20 @@ phi.ArmMore:Library
 				if o.dst is not VReg.NONE call A64.Result: o.dst;
 			;;
 			is ArrayRoutineI r
+				# (objects.s: a str array's element lent to a method, and taken back)
+				ptr<u8> lending: 0;
+				if r.kind is (Words.Of: 'lend')
+					lending is 'phi_lend_text';
+				;;
+				if r.kind is (Words.Of: 'take_back')
+					lending is 'phi_take_text_back';
+				;;
+				if lending is not 0
+					call A64.Need: lending;
+					call A64.IntoV: 0 r.view true;
+					call A64.To: 'bl' lending;
+					return;
+				;;
 				call Arguments: r.view r.made;
 				call A64.To: 'bl' (Words.Text: (Objects.ArrayRoutine: r.kind r.element));
 			;;

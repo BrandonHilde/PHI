@@ -1,0 +1,142 @@
+# A str's values are read as they were before the statement, also when a value is the str by another name: a caller's own
+# given to two parameters, a class's str lent to a method that names it, one object's field through two refs.
+struct.Note
+{
+	new str name;
+	str short: [20];
+	str title: [20];
+}
+
+struct.Plain
+{
+	str name: [20];
+	int number;
+}
+
+phi.SameText:Program
+{
+	str s: 'abc';
+	str g: 'glob';
+	str other: 'other';
+	str names[];
+	Plain first;
+	ref Note kept: new Note;
+	ref Note notes[];
+
+	call Both: s s;
+	log s '\n';
+	s is 'abc';
+	call Both: s other;
+	log s '\n';
+	s is 'abc';
+	call Add: s s;
+	log s '\n';
+	call Around: g;
+	log g '\n';
+	call Around: other;
+	log other '\n';
+	s is 'abc';
+	call Letters: s s;
+	log s '\n';
+
+	# a str with a size, and one of the method's own
+	str sized: [12];
+	sized is 'four';
+	call Both: sized sized;
+	log sized '\n';
+	call Own;
+
+	# an element of an array, lent and by its name
+	names++ 'one' 'two' 'three';
+	call Named: names:1 1;
+	log names:0 ' ' names:1 ' ' names:2 '\n';
+	call Named: names:1 2;
+	log names:0 ' ' names:1 ' ' names:2 '\n';
+	call Elements: names 0 0;
+	call Elements: names 0 2;
+	log names:0 ' ' names:2 '\n';
+
+	# fields: of one object through two refs, of a struct through a pointer, of two objects
+	kept.name is 'k';
+	kept.short is 's';
+	kept.title is 't';
+	call Fields: kept kept;
+	log kept.name ' ' kept.short ' ' kept.title '\n';
+	ref Note apart: new Note;
+	apart.name is 'a';
+	apart.short is 'b';
+	call Fields: kept apart;
+	log kept.name ' ' kept.short ' ' kept.title '\n';
+	first.name is 'f';
+	ptr<Plain> p: addr first;
+	first.name is '<' p.name '>' p.name;
+	log first.name '\n';
+	first.name is 'v';
+	first.name is '(' (NameOf: p) ')' (NameOf: p);
+	log first.name '\n';
+	notes++ kept kept;
+	kept.name is 'n';
+	notes:0.name is '1' notes:1.name '2' notes:1.name;
+	log kept.name '\n';
+
+	# read only when there's a note to read
+	ref Note none;
+	call Maybe: kept none;
+	log kept.name '\n';
+	kept.name is 'm';
+	call Maybe: kept kept;
+	log kept.name '\n';
+
+	# a method that reads the same object another way
+	ref Note again: kept;
+	kept.name is 'w';
+	again.name is '[' (KeptName) ']' (KeptName);
+	log kept.name '\n';
+	exit 0;
+
+	[Both: str a; str b;]
+		a is 'x' b b;
+	[end]
+
+	[Add: str a; str b;]
+		a++ '-' b '+' b;
+	[end]
+
+	[Around: str a;]
+		a is '<' g '>' g;
+	[end]
+
+	[Letters: str a; str b;]
+		a is b:2 b:1 b:0 b.len;
+	[end]
+
+	[Own]
+		str mine: 'mine';
+		call Both: mine mine;
+		log mine '\n';
+	[end]
+
+	[Named: str a; int i: 0;]
+		a is '/' names:i '/' names:i;
+	[end]
+
+	[Elements: str list[]; int i: 0; int j: 0;]
+		names:i is '.' list:j '.' list:j;
+	[end]
+
+	[Fields: ref Note a; ref Note b;]
+		a.name is 'n' b.name b.name;
+		a.short is 's' b.short b.short;
+		a.title is a.name b.name:0;
+	[end]
+
+	[Maybe: ref Note a; ref Note b;]
+		a.name is '?' (b exists and b.name is 'm');
+	[end]
+
+	[NameOf: ptr<Plain> plain: 0; : str]
+	[end: plain.name]
+
+	[KeptName: : str]
+	[end: kept.name]
+}

@@ -28,6 +28,7 @@ use x86.methods;
 use x86.objects;
 use x86.places;
 use x86.statements;
+use x86.lending;
 use x86.texts;
 use x86.write;
 
@@ -51,6 +52,7 @@ phi.X86Build:Library
 		call X86Objects.Start;
 		call X86Arrays.Start;
 		call X86Texts.Start;
+		call X86Lending.Start;
 		call X86Statements.Start;
 		call X86Headers.Start;
 		call X86Ir.Start;
@@ -144,6 +146,7 @@ phi.X86Build:Library
 		;;
 		call X86Objects.Write;
 		call X86Texts.RoomRoutine;
+		call X86Lending.Routines;
 		call X86Arrays.GrowRoutine;
 		call X86Arrays.TextGrowRoutine;
 		call X86Debug.WindowsTables;

@@ -62,22 +62,12 @@ struct.OneGo
 	VReg more;
 }
 
-# For ARM: a str array element given to a call's writable str (RefArg): a slot of this method's for the call
-# (the element's text and room together, as the callee wants them), and where the element's text and room are,
-# to put back after it.
-struct.WriteBack
-{
-	Word temp;
-	VReg slot;
-	VReg room;
-}
-
 phi.FormText:Library
 {
 	const int FIXED: 0x40000000;            # the bit of a room that says the str has a size
 	const int ROOM: 0x3FFFFFFF;             # and the rest of it
 
-	WriteBack write_backs[];
+	Word lent[];                            # for ARM: the slots of the str array elements lent to the calls being made (RefArg)
 
 	# ---------------------------------------------------------------- where a str is kept
 
@@ -260,19 +250,6 @@ phi.FormText:Library
 		;;
 	[end: ((Binder.TypeOf: target).IsHeapText) and (FormPlaces.CanAddress: target)]
 
-	# where a text is kept, as the generator's EmitPlaceAddress has it: an element's slot, or where it is
-	[PlaceAddress: ref Expr e; : VReg]
-		if e is IndexExpr ix
-			if (TableElement: ix) return (ElementSlot: ix);
-		;;
-	[end: (FormPlaces.AddressOf: e)]
-
-	[CanPlace: ref Expr e; : bln]
-		if e is IndexExpr ix
-			if (TableElement: ix) return true;
-		;;
-	[end: (FormPlaces.CanAddress: e)]
-
 	# An element of an array of str without a size (a table of where each text is, 0 for none): of a view (a
 	# struct's, a class's that grows, a parameter), or a class's table.
 	[TableElement: IndexExpr e; : bln]
@@ -360,11 +337,11 @@ phi.FormText:Library
 	[Build: StringBuildStmt build;]
 		ref Expr target: build.target;
 		if build.aside_when.list.len > 0
-			# texts:i++ texts:j; when i is j as it runs, the values are built into a text of their own first, so
-			# each is read as it was; otherwise straight into it (the generator's)
-			bln can: (CanPlace: target);
+			# texts:i++ texts:j; when i is j as it runs (both texts are in the same place), the values are built
+			# into a text of their own first, so each is read as it was; otherwise straight into it (the generator's)
+			bln can: (CanText: target);
 			while each a in build.aside_when.list
-				if not (CanPlace: a)
+				if not (CanText: a)
 					can is false;
 				;;
 			;;
@@ -374,8 +351,8 @@ phi.FormText:Library
 			call Put.Block: aside;
 			call Put.Block: done;
 			while each place in build.aside_when.list
-				VReg one: (PlaceAddress: place);
-				VReg its: (PlaceAddress: target);
+				VReg one: (Address: place);
+				VReg its: (Address: target);
 				ref Block next;
 				call Put.Block: next;
 				call Form.Reach;
@@ -791,32 +768,40 @@ phi.FormText:Library
 		ptr<PhiType> its_type: (Binder.TypeOf: value);
 		if value is IndexExpr element
 			if Form.on_arm and (IsTableSlot: value)
-				# (for ARM, as the generator's PushTextRef: the element's text and room in a slot of this call's,
-				# put back after it: WriteBackTexts)
-				TableSlot there;
-				call TableSlotOf: element there;
-				WriteBack back;
-				back.slot is there.slot;
-				back.room is (Put.Address);
-				if there.rooms is Word.NONE
-					call Put.Add: back.room there.slot there.room_offset;
+				# (for ARM, as the generator's PushTextRef: lent through a slot of this call's, and taken back after
+				# it: TakeBack. How the slot is laid out: X86Lending, and after it the slot to give, which
+				# phi_lend_text puts there)
+				bln view: (Binder.TypeOf: element.target).open;
+				VReg array;
+				if view
+					array is (FormArrays.ViewOf: element.target);
+				;;
+				VReg its_slot: (ElementSlot: element);
+				Word temp: (Form.Homes: 9);
+				call Put.Store: (Form.Within: temp 16) (Ir.Of: its_slot) Form.ptr_kind;
+				if view
+					call Put.Store: (Form.Within: temp 32) (Ir.Of: array) Form.ptr_kind;
 				;;
 				else
-					VReg most: (Put.Number);
-					VReg most_wide: (Put.Address);
-					VReg across: (Put.Address);
-					call Put.Load: most there.rooms MemKind.D32;
-					call Put.Extend: most_wide most;
-					call Put.By: BinOp.SHL across most_wide 3;
-					call Put.Two: BinOp.ADD back.room there.slot across;
+					call Put.Store: (Form.Within: temp 32) Opnd.ZERO Form.ptr_kind;
+					ref VariableSymbol table;
+					call TableOf: element table;
+					VReg room_at: (Put.Address);
+					call Put.Add: room_at its_slot (Form.word * (table.Count));
+					call Put.Store: (Form.Within: temp 40) (Ir.Of: room_at) Form.ptr_kind;
 				;;
-				back.temp is (Form.Homes: 2);
-				VReg its_text: (Put.LoadAt: there.slot 0 (Types.PointerTo: Types.u8_));
-				call Put.Store: back.temp (Ir.Of: its_text) Form.ptr_kind;
-				VReg its_room: (Put.LoadAt: back.room 0 Types.u32_);
-				call Put.Store: (Form.Within: back.temp Form.word) (Ir.Of: its_room) MemKind.D32;
-				write_backs++ back;
-				return (Put.AddressOf: back.temp);
+				if lent.len > 0
+					VReg before: (Put.AddressOf: lent:(lent.len - 1));
+					call Put.Store: (Form.Within: temp 56) (Ir.Of: before) Form.ptr_kind;
+				;;
+				else
+					call Put.Store: (Form.Within: temp 56) Opnd.ZERO Form.ptr_kind;
+				;;
+				call Put.ArrayRoutine: 'lend' Types.str_ (Put.AddressOf: temp) VReg.NONE;
+				lent++ temp;
+				VReg given: (Put.Address);
+				call Put.Load: given (Form.Within: temp 64) Form.ptr_kind;
+				return given;
 			;;
 			if (its_type.IsString) call Form.Refuse: 'an element of a str array given for a str to write';
 		;;
@@ -866,17 +851,11 @@ phi.FormText:Library
 		;;
 	[end: (Put.AddressOf: slot)]
 
-	# after a call: each element given since there were this many, its text and room as the call left them
-	[WriteBackTexts: int count: 0;]
-		while write_backs.len > count
-			WriteBack back: write_backs:(write_backs.len - 1);
-			write_backs.len is write_backs.len - 1;
-			VReg text: (Put.Address);
-			VReg room_now: (Put.Number);
-			call Put.Load: text back.temp Form.ptr_kind;
-			call Put.StoreOffset: back.slot 0 (Ir.Of: text) Form.ptr_kind;
-			call Put.Load: room_now (Form.Within: back.temp Form.word) MemKind.D32;
-			call Put.StoreOffset: back.room 0 (Ir.Of: room_now) MemKind.D32;
+	# after a call: the elements lent since there were this many, taken back
+	[TakeBack: int before: 0;]
+		while lent.len > before
+			call Put.ArrayRoutine: 'take_back' Types.str_ (Put.AddressOf: lent:(lent.len - 1)) VReg.NONE;
+			lent.len is lent.len - 1;
 		;;
 	[end]
 

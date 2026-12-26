@@ -51,6 +51,7 @@ phi.Places:Library
 				return true;
 			;;
 			is MemberExpr m
+				if m.of_ref return (Of: m.target steps);        # (r.Live, which nobody wrote: it's r)
 				if m.call_ exists return false;
 				if not (Of: m.target steps) return false;
 				Step one;
@@ -185,6 +186,7 @@ phi.Places:Library
 				return ((Text: i.target) ':' index);
 			;;
 			is MemberExpr m
+				if m.of_ref return (Text: m.target);
 				return ((Text: m.target) '.' (Words.Text: m.member));
 			;;
 			else
@@ -213,6 +215,155 @@ phi.Places:Library
 			;;
 		;;
 	[end: text]
+
+	# the str that a place is or is in: b, for b:0 and b.len (false when it's in none)
+	[TextIn: ref Expr e; ref Expr found; : bln]
+		if ((Binder.TypeOf: e).IsString)
+			found is e;
+			return true;
+		;;
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				if n.symbol is LengthSymbol length
+					if length.text exists
+						found is length.text;
+						return true;
+					;;
+					if length.text_of exists
+						ref NameExpr whole: new NameExpr;
+						whole.head.start is n.head.start;
+						whole.head.stop is n.head.stop;
+						whole.name is length.text_of.name;
+						whole.symbol is length.text_of;
+						whole.head.type is length.text_of.type;
+						found is whole;
+						return true;
+					;;
+				;;
+			;;
+			is IndexExpr i
+				return (TextIn: i.target found);
+			;;
+			is MemberExpr m
+				if m.call_ exists return false;
+				return (TextIn: m.target found);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[HasEither: ref Expr e; : bln]
+		new Nodes nodes;
+		call nodes.Expression: e;
+		while (nodes.Next)
+			if nodes.expression is empty continue;
+			if nodes.expression is BinaryExpr b
+				if b.op is BinaryOp.AND or b.op is BinaryOp.OR return true;
+			;;
+		;;
+	[end: false]
+
+	# The variable whose own storage a place is in. False for one reached through an object, a pointer or a
+	# parameter that's the caller's own, which others can reach as well.
+	[Within: ref Expr e; ref VariableSymbol found; : bln]
+		when e
+			is NameExpr n
+				if n.symbol is empty return false;
+				if n.symbol is VariableSymbol v
+					if v.text_ref or v.is_parameter and ((v.type.IsArray) or (v.type.IsStruct)) return false;
+					found is v as ref;
+					return true;
+				;;
+				if n.symbol is FieldPathSymbol f
+					if f.root.is_parameter return false;
+					found is f.root;
+					return true;
+				;;
+			;;
+			is IndexExpr i
+				if ((Binder.TypeOf: i.target).IsArray) return (Within: i.target found);
+			;;
+			is MemberExpr m
+				if m.call_ is empty and ((Binder.TypeOf: m.target).IsStruct) return (Within: m.target found);
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# a field's own name, for a place that is one: name, for p.name and list:i.name
+	[FieldName: ref Expr e; : Word]
+		when e
+			is MemberExpr m
+				if m.call_ is empty return m.member;
+			;;
+			is NameExpr n
+				if n.symbol is empty return Word.NONE;
+				bln field: false;
+				when n.symbol
+					is FieldPathSymbol f
+						field is true;
+					;;
+					is SelfFieldSymbol f
+						field is true;
+					;;
+					is PathSymbol f
+						field is true;
+					;;
+					else
+					;;
+				;;
+				if not field return Word.NONE;
+				new Steps steps;
+				call Names: n.name steps;
+				return steps.list:(steps.list.len - 1).name;
+			;;
+			else
+			;;
+		;;
+	[end: Word.NONE]
+
+	# a parameter that's the caller's own
+	[IsLent: ref Expr e; : bln]
+		if e is NameExpr n
+			if n.symbol is empty return false;
+			if n.symbol is VariableSymbol v return v.is_parameter;
+		;;
+	[end: false]
+
+	# Whether two strs (or arrays of them) that aren't written the same way could be one all the same: a
+	# caller's own (str into;) is any but this method's own, a field is that field of another object, which can
+	# be the same object, and an element is one of the same array.
+	[CouldBeOne: ref Expr a; ref Expr b; : bln]
+		ref VariableSymbol x;
+		ref VariableSymbol y;
+		bln own_x: (Within: a x);
+		bln own_y: (Within: b y);
+		if own_x and own_y
+			# (one variable by two names: list, and Class.list)
+			if x is not y return false;
+			new Steps first;
+			new Steps second;
+			if not (Of: a first) or not (Of: b second) return true;
+			return first.list:0.name is not second.list:0.name;
+		;;
+		if not own_x and (IsLent: a) or not own_y and (IsLent: b)
+			if own_x return not x.is_local;
+			if own_y return not y.is_local;
+			return true;
+		;;
+		if a is IndexExpr i
+			if b is IndexExpr j
+				i64 p: 0;
+				i64 q: 0;
+				if (Folding.Evaluate: i.index addr p) and (Folding.Evaluate: j.index addr q) and p is not q return false;
+				return (CouldBeOne: i.target j.target);
+			;;
+		;;
+		Word field: (FieldName: a);
+	[end: field is not Word.NONE and field is (FieldName: b)]
 
 	# the variable a place starts from: nodes for nodes:i.left.name
 	[Root: ref Expr e; ref VariableSymbol found; : bln]

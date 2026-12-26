@@ -418,7 +418,11 @@ namespace Phi.Compiler.CodeGen.Ir
         public List<StoreI> Held { get; init; } = new();
     }
 
-    /// <summary>The generator's routine for an array's elements (phi_array_clone_..., phi_array_free_...): rax the view, rdx where a clone goes.</summary>
+    /// <summary>
+    /// The generator's routine for an array's elements (phi_array_clone_..., phi_array_free_...): rax the view, rdx where a clone goes.
+    /// For ARM also lend and take_back, for a str array's element given to a method that writes in it: View is
+    /// where the call's slot for it is (IrBuilder.TextRefArg).
+    /// </summary>
     public sealed class ArrayRoutineI : Instr
     {
         public string Kind { get; init; } = "";

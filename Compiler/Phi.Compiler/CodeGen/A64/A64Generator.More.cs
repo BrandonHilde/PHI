@@ -64,6 +64,15 @@ namespace Phi.Compiler.CodeGen.A64
                         if (oc.Dst != null) Result(oc.Dst);
                         return true;
                     }
+                    case ArrayRoutineI { Kind: "lend" or "take_back" } lending:
+                    {
+                        // (objects.s: a str array's element lent to a method, and taken back)
+                        string routine = lending.Kind == "lend" ? "phi_lend_text" : "phi_take_text_back";
+                        g.Need(routine);
+                        Into("x0", lending.View, true);
+                        E($"bl {routine}");
+                        return true;
+                    }
                     case ArrayRoutineI ar:
                     {
                         var args = new List<Opnd> { ar.View };

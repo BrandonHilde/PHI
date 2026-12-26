@@ -1146,6 +1146,9 @@ phi.Assigning:Library
 	# The first value is read before anything is written, so it only counts when it's added straight to the
 	# str's end (s++ s; reads s while it grows). A method called for a later value counts as naming the str
 	# when it could read it.
+	#
+	# Two names can be one str as well (a caller's own given to two parameters, a field of one object through
+	# two refs): that's decided as it runs too, by where their texts are.
 	[ReadAsItWas: ref StringBuildStmt build;]
 		int count: build.parts.list.len;
 		if count is 0 or count is 1 and not build.append return;
@@ -1154,12 +1157,12 @@ phi.Assigning:Library
 		bln aside: false;
 		new Exprs perhaps;
 
-		# a method called for a later value can read the str too, by a class variable or the caller's own name
-		# for it, unless the str is this method's own variable
+		# a method called for a later value can read the str too, by a class variable, the caller's own name for
+		# it or another way to its object, unless it's this method's own str
 		bln reachable: true;
 		ref VariableSymbol root;
-		if (Places.Root: build.target root)
-			reachable is not root.is_local or root.is_parameter;
+		if (Places.Within: build.target root)
+			reachable is not root.is_local or root.type.kind is not TypeKind.STR;
 		;;
 		while int i: 0; i < count; i++;
 			if i is 0
@@ -1168,7 +1171,7 @@ phi.Assigning:Library
 				if not (Places.Of: build.parts.list:0 first) continue;
 			;;
 			if reachable
-				if (Places.HasCall: build.parts.list:i false)
+				if (Places.HasCall: build.parts.list:i true)
 					aside is true;
 				;;
 			;;
@@ -1178,9 +1181,20 @@ phi.Assigning:Library
 				new Steps steps;
 				if not (Places.Of: place steps) continue;
 				Likeness same: (Places.SameStart: steps target);
-				if same is Likeness.APART continue;
+				if same is Likeness.APART
+					# (one that's only read on some runs, after an and or an or, can't be asked for ahead)
+					ref Expr text_;
+					if not (Places.TextIn: place text_) continue;
+					if not (Places.CouldBeOne: text_ build.target) continue;
+					if (Places.HasCall: text_ true) or (Places.HasCall: build.target true) or (Places.HasEither: build.parts.list:i)
+						aside is true;
+						continue;
+					;;
+					perhaps.list++ text_;
+					continue;
+				;;
 				if same is Likeness.PERHAPS and steps.list.len is target.list.len
-					if not (Places.HasCall: place false) and not (Places.HasCall: build.target false)
+					if not (Places.HasCall: place true) and not (Places.HasCall: build.target true)
 						perhaps.list++ place;
 						continue;
 					;;

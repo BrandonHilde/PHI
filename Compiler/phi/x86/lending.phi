@@ -1,0 +1,219 @@
+# An element of a str array given to a method that writes in it (str into;): lent to it, and taken back after the call
+# (Compiler/Phi.Compiler/CodeGen/X86Generator.cs: lent, EmitLendRoutines).
+#
+# An element's text and its room aren't side by side, as a str's are, so the method is given a slot of the call's, which has
+# both. The array and the slot then name one text, and either can be written (the array by its name), so while it's lent
+# neither may free it: both rooms say it isn't the heap's (IN_DATA), and what's done with the text is settled when it's taken
+# back. The same element lent again meanwhile is given the slot it's in already.
+#
+# The slot: the text, its room, then where the element's slot is (0 for one given again), the text it was lent with, its
+# array's view (0 for an array with a size), its index (or, for one with a size, where its room is), the room it was lent
+# with, and the slot lent before it.
+use words;
+use ir.arrays;
+use semantics.binder;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use x86.places;
+use x86.texts;
+use x86.values;
+use x86.write;
+
+phi.X86Lending:Library
+{
+	Word lent[];                    # the slots of the elements lent to the calls being made
+	bln uses;                       # the program needs phi_lend_text and phi_take_text_back
+
+	[Start]
+		lent.len is 0;
+		uses is false;
+	[end]
+
+	# where a slot has each of them, after its text and room
+	[Slot: : int]
+	[end: X86.text_slot]
+	[Text: : int]
+	[end: X86.text_slot + X86.word]
+	[View: : int]
+	[end: X86.text_slot + 2 * X86.word]
+	[Place: : int]
+	[end: X86.text_slot + 3 * X86.word]
+	[Room: : int]
+	[end: X86.text_slot + 4 * X86.word]
+	[Before: : int]
+	[end: X86.text_slot + 5 * X86.word]
+	[Size: : int]
+	[end: X86.text_slot + 6 * X86.word]
+
+	# an element of a str array that grows, or of one without a size
+	[Lends: IndexExpr e; : bln]
+		ptr<PhiType> array: (Binder.TypeOf: e.target);
+		bln open_texts: array.open and (array.IsTextTable);
+		if open_texts and (FormArrays.FieldView: e.target) return true;
+		ref VariableSymbol v;
+		if not (X86Places.IsNamed: e.target v) return false;
+	[end: v.growing_elements or v.type.open and (v.type.IsTextTable)]
+
+	# pushes the slot for one (value, which e is)
+	[Give: ref Expr value; IndexExpr e;]
+		uses is true;
+		Word slots: (X86.Temp: (Size));
+		str at_: (X86.T: slots);
+		str q: X86.q;
+		bln view: (Binder.TypeOf: e.target).open;
+		if view
+			call X86Values.ViewAddress: e.target;
+			call X86.E: ('mov ' q ' [' at_ ' + ' (View) '], ' X86.ax '   ; its array');
+		;;
+		else
+			call X86.E: ('mov ' q ' [' at_ ' + ' (View) '], 0');
+		;;
+		call X86Values.Address: value;
+		call X86.E: ('mov ' q ' [' at_ ' + ' (Slot) '], ' X86.ax '   ; the element\'s text slot');
+		if not view
+			ref VariableSymbol v;
+			if (X86Places.IsNamed: e.target v)
+				call X86.E: ('lea ' X86.cx ', [eax + ' (X86.word * (v.Count)) ']');
+				call X86.E: ('mov ' q ' [' at_ ' + ' (Place) '], ' X86.cx '   ; and its room');
+			;;
+		;;
+		if lent.len is 0
+			call X86.E: ('mov ' q ' [' at_ ' + ' (Before) '], 0');
+		;;
+		else
+			call X86.Address: 'eax' lent:(lent.len - 1);
+			call X86.E: ('mov ' q ' [' at_ ' + ' (Before) '], ' X86.ax '   ; the one lent before it');
+		;;
+		call X86.Address: 'esi' slots;
+		call X86.E: 'call phi_lend_text';
+		call X86.E: 'push eax';
+		lent++ slots;
+	[end]
+
+	# After a call: the elements lent since there were this many, taken back. Keeps the result.
+	[TakeBack: int before: 0;]
+		while lent.len > before
+			call X86.Address: 'esi' lent:(lent.len - 1);
+			call X86.E: 'call phi_take_text_back';
+			lent.len is lent.len - 1;
+		;;
+	[end]
+
+	[Routines]
+		if not uses return;
+		ptr<u8> eax: X86.ax;
+		ptr<u8> ecx: X86.cx;
+		ptr<u8> edx: X86.dx;
+		ptr<u8> esi: X86.si;
+		ptr<u8> edi: X86.di;
+		str q: X86.q;
+		int w: X86.word;
+		call X86.Line: '';
+		call X86.Comment: 'an element of a str array lent to a method: esi = the call\'s slot for it; eax = the slot to give';
+		call X86.Label: 'phi_lend_text';
+		call X86.E: ('mov ' eax ', ' q ' [esi + ' (Slot) ']');
+		call X86.E: ('mov ' edi ', ' q ' [esi + ' (Before) ']');
+		call X86.Label: '.before';
+		call X86.E: ('test ' edi ', ' edi);
+		call X86.E: 'jz .own';
+		call X86.E: ('cmp ' q ' [edi + ' (Slot) '], ' eax);
+		call X86.E: 'je .already';
+		call X86.E: ('mov ' edi ', ' q ' [edi + ' (Before) ']');
+		call X86.E: 'jmp .before';
+		call X86.Label: '.already';
+		call X86.E: ('mov ' q ' [esi + ' (Slot) '], 0     ; lent already: that slot, and nothing to take back for this one');
+		call X86.E: ('mov ' eax ', ' edi);
+		call X86.E: 'ret';
+		call X86.Label: '.own';
+		call X86.E: ('mov ' edx ', ' q ' [esi + ' (View) ']');
+		call X86.E: ('mov ' ecx ', ' q ' [esi + ' (Place) ']');
+		call X86.E: ('test ' edx ', ' edx);
+		call X86.E: 'jz .room';
+		call X86.E: ('mov ' edi ', ' eax);
+		call X86.E: ('sub ' edi ', ' q ' [edx]');
+		if w is 8 call X86.E: ('shr ' edi ', 3');
+		if w is not 8 call X86.E: ('shr ' edi ', 2');
+		call X86.E: ('mov ' q ' [esi + ' (Place) '], ' edi '    ; its index');
+		call X86.E: ('mov ecx, [edx + ' X86.view_max ']');
+		call X86.E: ('lea ' ecx ', [eax + ecx*' w ']');
+		call X86.Label: '.room';
+		call X86.E: ('mov ' edx ', ' q ' [eax]');
+		call X86.E: ('mov ' q ' [esi], ' edx);
+		call X86.E: ('mov ' q ' [esi + ' (Text) '], ' edx);
+		call X86.E: 'mov edx, [ecx]';
+		call X86.E: ('mov [esi + ' (Room) '], edx');
+		call X86.E: ('or edx, ' X86Texts.IN_DATA '          ; nobody\'s to free while it\'s lent');
+		call X86.E: 'mov [ecx], edx';
+		call X86.E: ('mov [esi + ' X86.room_at '], edx');
+		call X86.E: ('mov ' eax ', ' esi);
+		call X86.E: 'ret';
+
+		call X86.Line: '';
+		call X86.Comment: 'and taken back after the call: esi = its slot (eax and edx, the call\'s result, are kept)';
+		call X86.Label: 'phi_take_text_back';
+		call X86.E: 'push eax';
+		call X86.E: 'push edx';
+		call X86.E: ('mov ' eax ', ' q ' [esi + ' (Slot) ']');
+		call X86.E: ('test ' eax ', ' eax);
+		call X86.E: 'jz .done';
+		call X86.E: ('mov ' ecx ', ' q ' [esi + ' (Place) ']');
+		call X86.E: ('mov ' edx ', ' q ' [esi + ' (View) ']');
+		call X86.E: ('test ' edx ', ' edx);
+		call X86.E: 'jz .there';
+		call X86.E: ('cmp ecx, [edx + ' X86.view_count ']        ; the array may have moved, or got shorter');
+		call X86.E: 'jae .gone';
+		call X86.E: ('mov ' eax ', ' q ' [edx]');
+		call X86.E: ('lea ' eax ', [eax + ecx*' w ']');
+		call X86.E: ('mov ecx, [edx + ' X86.view_max ']');
+		call X86.E: ('lea ' ecx ', [eax + ecx*' w ']');
+		call X86.Label: '.there';
+		call X86.E: ('mov ' edi ', ' q ' [eax]');
+		call X86.E: ('mov ' edx ', ' q ' [esi + ' (Text) ']');
+		call X86.E: ('cmp ' edi ', ' edx);
+		call X86.E: 'jne .changed';
+		call X86.E: 'xor edi, edi';
+		call X86.E: ('cmp ' q ' [esi], ' edx);
+		call X86.E: 'jne .put';
+		call X86.E: ('mov edx, [esi + ' (Room) ']        ; where it was, as nearly always: its room as it was');
+		call X86.E: 'mov [ecx], edx';
+		call X86.E: 'jmp .done';
+		call X86.Label: '.changed';
+		call X86.E: ('cmp ' q ' [esi], ' edx);
+		call X86.E: 'je .first              ; written by its array\'s name only: that stays';
+		call X86.E: ('test dword [ecx], ' X86Texts.IN_DATA);
+		call X86.E: 'jz .put';
+		call X86.E: 'xor edi, edi';
+		call X86.Label: '.put';
+		call X86.E: ('mov ' edx ', ' q ' [esi]');
+		call X86.E: ('mov ' q ' [eax], ' edx);
+		call X86.E: ('mov edx, [esi + ' X86.room_at ']');
+		call X86.E: 'mov [ecx], edx';
+		call X86.E: 'call .free';
+		call X86.E: 'jmp .first';
+		call X86.Label: '.gone';
+		call X86.E: ('mov ' edi ', ' q ' [esi]');
+		call X86.E: ('cmp ' edi ', ' q ' [esi + ' (Text) ']');
+		call X86.E: 'je .first';
+		call X86.E: 'call .free';
+		call X86.Label: '.first';
+		call X86.E: ('test dword [esi + ' (Room) '], ' X86Texts.IN_DATA);
+		call X86.E: 'jnz .done';
+		call X86.E: ('mov ' edi ', ' q ' [esi + ' (Text) ']     ; the text it was lent with, which nothing has now');
+		call X86.E: 'call .free';
+		call X86.Label: '.done';
+		call X86.E: 'pop edx';
+		call X86.E: 'pop eax';
+		call X86.E: 'ret';
+		call X86.Label: '.free';
+		call X86.E: ('test ' edi ', ' edi);
+		call X86.E: 'jz .freed';
+		call X86.E: 'push esi';
+		call X86.E: 'push edi';
+		call X86.E: ('call ' (X86.HeapMethod: 'Heap.Free'));
+		call X86.E: ('add esp, ' X86.slot);
+		call X86.E: 'pop esi';
+		call X86.Label: '.freed';
+		call X86.E: 'ret';
+	[end]
+}

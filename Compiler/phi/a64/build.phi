@@ -515,7 +515,7 @@ phi.ArmBuild:Library
 	# phi_heap_alloc and phi_heap_free, as the runtime calls them: the program's Heap's methods
 	[HeapEntries]
 		# (objects.s calls both, whichever of its routines the program has)
-		str callers: 'phi_str_room' 'phi_grow_store' 'phi_array_grow' 'phi_text_array_grow' 'phi_ask_grows';
+		str callers: 'phi_str_room' 'phi_grow_store' 'phi_array_grow' 'phi_text_array_grow' 'phi_ask_grows' 'phi_take_text_back';
 		while each caller in callers
 			if (A64.is_needed.Get: (Words.Of: caller)) is not 0 call Objects.NeedHeap;
 		;;
