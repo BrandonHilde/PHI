@@ -7,7 +7,8 @@
 #   int sent: 0;
 #   call sent is Tls.Write: request length;
 #   int got: 0;
-#   call got is Tls.Read: buffer max;    # bytes; 0 once the server has closed; -1 on an error
+#   call got is Tls.Read: buffer max;    # bytes; 0 once the server has said that's all; -1 on an
+#                                        # error, or if the connection closed without its saying so
 #   call Tls.Close;
 #
 # Connect can name the protocols to speak over TLS (ALPN), the one wanted most first:
@@ -82,8 +83,9 @@ phi.Tls:Kernel
 		;;
 	[end: length as int]
 
-	# read what the server sent: the number of bytes, 0 once it has closed the
-	# connection, or -1 on an error (error says what) or a timeout
+	# read what the server sent: the number of bytes, 0 once it has said that's all
+	# (close_notify), or -1 on an error (error says what), a timeout, or a connection that closed
+	# without that, which anyone between here and the server can do to one
 	[Read: ptr<u8> buffer: 0; u32 max: 0;]
 		if not tls_open return -1;
 		while true
@@ -139,7 +141,6 @@ phi.Tls:Kernel
 		int got: (Tcp.Read: tls_connection (Tls13.Room: addr tls_session) tls_session.room);
 		if got <= 0
 			if got is 0
-				tls_session.closed is true;
 				error is 'the server closed the connection';
 			;;
 			else

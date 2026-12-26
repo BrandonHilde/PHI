@@ -1,0 +1,22 @@
+client: 1
+http://phi.test/whole: 200 whole
+https://phi.test/whole: 200 whole
+http://phi.test/short: failed: the answer was cut short
+https://phi.test/short: failed: the answer was cut short
+http://phi.test/until: 200 all there is
+https://phi.test/until: 200 all there is
+http://phi.test/torn/until: 200 the first half,
+https://phi.test/torn/until: failed: the answer was cut short
+http://phi.test/torn/whole: 200 whole
+https://phi.test/torn/whole: 200 whole
+http://phi.test/x HTTP/1.0: failed: the URL has a space or a control character in it
+https://phi.test/x HTTP/1.0: failed: the URL has a space or a control character in it
+http://phi.test/a: failed: the URL has a space or a control character in it
+https://phi.test/a: failed: the URL has a space or a control character in it
+http://phi.test: failed: the URL has a bad port
+http://phi.test/whole and more: failed: the URL has a space or a control character in it
+https://phi.test/whole and more: failed: the URL has a space or a control character in it
+http://phi.test/whole  : 200 whole
+https://phi.test/whole  : 200 whole
+-1 the URL is too long
+-1 the URL's host is too long
