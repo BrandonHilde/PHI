@@ -58,11 +58,15 @@ phi.HostFolders:Linux
 		call whole.Add: folder;
 		call whole.AddByte: '/';
 		call whole.Add: name;
+	[end: (Itself: (whole.Text))]
+
+	# what's at path, and a link is one (HostEntry's LINK or FOLDER_LINK), not what it leads to
+	[Itself: ptr<u8> path: 0; : int]
 		u64 size: 0;
 		i64 written: 0;
-		int kind: (Kind: (LinuxLayout.Look: (whole.Text) true addr size addr written));
+		int kind: (Kind: (LinuxLayout.Look: path true addr size addr written));
 		if kind is not HostEntry.LINK return kind;
-		if (Look: (whole.Text) addr size addr written) is HostEntry.FOLDER return HostEntry.FOLDER_LINK;
+		if (Look: path addr size addr written) is HostEntry.FOLDER return HostEntry.FOLDER_LINK;
 	[end: HostEntry.LINK]
 
 	# a link taken away, and not what it leads to

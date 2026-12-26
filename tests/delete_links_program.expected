@@ -1,0 +1,21 @@
+before: 111
+a link: 1, still there: 0
+    what it leads to: 111
+with a slash: 1, still there: 0
+    what it leads to: 111
+with two: 1, still there: 0
+    what it leads to: 111
+a folder with links in it: 1, still there: 0
+    what it leads to: 111
+to nothing: 1, still there: 0
+    in the folder: 0
+at the end: 111
+a file and a slash: 1, still there: 0
+    what it leads to: 111
+    in the folder: 1
+a file: 1, still there: 0
+    what it leads to: 111
+    in the folder: 0
+a folder and a slash: 1, still there: 0
+    what it leads to: 100
+all of it: 1 0

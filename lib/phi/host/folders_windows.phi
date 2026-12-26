@@ -29,6 +29,27 @@ phi.HostFolders:Windows
 		if (info:0 & FOLDER) is not 0 return HostEntry.FOLDER;
 	[end: HostEntry.FILE]
 
+	# what's at path, and a link or a junction is one (HostEntry's LINK or FOLDER_LINK), not what it
+	# leads to
+	[Itself: ptr<u8> path: 0; : int]
+		u16 wide[4096];
+		if not (Wide: path addr wide) return HostEntry.NOTHING;
+		u32 info[9];
+		if (Kernel32.GetFileAttributesExW: addr wide 0 addr info) is 0 return HostEntry.NOTHING;
+		int kind: HostEntry.FILE;
+		if (info:0 & FOLDER) is not 0
+			kind is HostEntry.FOLDER;
+		;;
+		if (info:0 & LINK) is 0 return kind;
+		# (which kind of one only a search says; a file OneDrive keeps elsewhere has that attribute too)
+		u32 found[148];
+		ptr<u8> search: (Kernel32.FindFirstFileW: addr wide addr found as ptr<u8>);
+		if (search as isz) is -1 return kind;
+		call Kernel32.FindClose: search;
+		if found:9 is not IS_LINK and found:9 is not IS_JUNCTION return kind;
+		if kind is HostEntry.FOLDER return HostEntry.FOLDER_LINK;
+	[end: HostEntry.LINK]
+
 	# everything in a folder, however many, into entries: each a byte for its kind, its name and a
 	# zero, in the order Windows gives them. false if it isn't a folder.
 	[List: ptr<u8> path: 0; Buffer entries; : bln]

@@ -128,11 +128,34 @@ phi.Files:Program
 		;;
 	[end: (IsFolder: path) throws false]
 
-	# a file, or a folder and everything in it (a link in it goes, and not what it leads to); true if
-	# it's gone, or was never there
+	# a file, or a folder and everything in it; true if it's gone, or was never there. A link goes, and
+	# not what it leads to, whether it's what path names or in the folder.
 	[DeleteAll: ptr<u8> path: 0; : bln]
-		int kind: (Kind: path);
-		if kind is HostEntry.FOLDER
+		if path:0 is 0 return true;
+		# (to the system link/ is the folder a link leads to, so the slash goes, but not from / or C:\.
+		# There's no such thing as a file's name and a slash.)
+		new Buffer plain;
+		call plain.Add: path;
+		int n: plain.bytes.len;
+		while n > 1 and (IsSlash: path:(n - 1)) and path:(n - 2) is not ':'
+			n--;
+		;;
+		if n < plain.bytes.len
+			plain.bytes.len is n;
+			int kind: (HostFolders.Itself: (plain.Text));
+			if kind is not HostEntry.FOLDER and kind is not HostEntry.FOLDER_LINK return true;
+		;;
+	[end: (DeleteIt: (plain.Text)) throws false]
+
+	[IsSlash: u8 c: 0; : bln]
+	[end: c is '/' or (c is '\\' and HostStartup.ANY_CASE)]
+
+	[DeleteIt: ptr<u8> path: 0; : bln]
+		int kind: (HostFolders.Itself: path);
+		if kind is HostEntry.LINK or kind is HostEntry.FOLDER_LINK
+			call HostFolders.DeleteLink: path kind;
+		;;
+		elif kind is HostEntry.FOLDER
 			new Buffer entries;
 			if (HostFolders.List: path entries)
 				int i: 0;
@@ -144,7 +167,7 @@ phi.Files:Program
 					call whole.AddByte: '/';
 					call whole.Add: name;
 					if what is HostEntry.FOLDER
-						bln gone: (DeleteAll: (whole.Text));
+						bln gone: (DeleteIt: (whole.Text));
 					;;
 					elif what is HostEntry.LINK or what is HostEntry.FOLDER_LINK
 						call HostFolders.DeleteLink: (whole.Text) what;
@@ -164,7 +187,7 @@ phi.Files:Program
 		elif kind is not HostEntry.NOTHING
 			call Delete: path;
 		;;
-	[end: not (Exists: path) throws false]
+	[end: (HostFolders.Itself: path) is HostEntry.NOTHING]
 
 	[Delete: ptr<u8> path: 0;]
 		if (OS.DeleteFile: path) is not 1

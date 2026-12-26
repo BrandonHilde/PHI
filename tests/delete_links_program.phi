@@ -1,0 +1,105 @@
+# Files.DeleteAll and links (on Windows a junction, which anyone may make): the link goes, whether
+# it's what is named, with a slash after it or not, or in a folder that's deleted, and what it leads
+# to stays as it was. The files go in the folder phi test runs from, and are deleted again.
+use user.programs;
+use user.files;
+use user.environment;
+use user.strings;
+
+phi.DeleteLinks:Program
+{
+	str top: 'phi-link-test';
+	bln windows: false;
+
+	call Main;
+
+	[Main]
+		windows is (Files.Exists: 'C:\\Windows');
+		bln gone: (Files.DeleteAll: (top '/links'));
+		gone is (Files.DeleteAll: top);
+		if not (Files.MakeFolders: (top '/kept/deep/er')) or not (Files.MakeFolders: (top '/links/in/side'))
+			log 'the folders couldn\'t be made\n';
+			return;
+		;;
+		call Put: 'kept/one.txt';
+		call Put: 'kept/deep/two.txt';
+		call Put: 'kept/deep/er/three.txt';
+		call Put: 'links/in/side/four.txt';
+		call Kept: 'before';
+
+		call Link: 'links/a';
+		call Delete: 'a link' 'links/a';
+		call Link: 'links/a';
+		call Delete: 'with a slash' 'links/a/';
+		call Link: 'links/a';
+		call Delete: 'with two' 'links/a//';
+		call Link: 'links/in/side/b';
+		call Link: 'links/in/c';
+		call Delete: 'a folder with links in it' 'links/in';
+
+		# one that leads nowhere
+		call Link: 'links/a';
+		bln moved: (Files.Replace: (top '/kept') (top '/moved'));
+		call Delete: 'to nothing' 'links/a';
+		log '    in the folder: ' (Left) '\n';
+		moved is (Files.Replace: (top '/moved') (top '/kept'));
+		call Kept: 'at the end';
+
+		# what isn't a link goes as before
+		call Put: 'links/file.txt';
+		call Delete: 'a file and a slash' 'links/file.txt/';
+		log '    in the folder: ' (Left) '\n';
+		call Delete: 'a file' 'links/file.txt';
+		log '    in the folder: ' (Left) '\n';
+		call Delete: 'a folder and a slash' 'kept/deep/';
+		log 'all of it: ' (Files.DeleteAll: top) ' ' (Files.Exists: top) '\n';
+	[end]
+
+	[Put: str name;]
+		if not (Files.WriteText: (top '/' name) 'x')
+			log name ' couldn\'t be written\n';
+		;;
+	[end]
+
+	# how many things are in links
+	[Left: : int]
+		new Listing here;
+		if not (here.Read: (top '/links')) return -1;
+	[end: (here.Count)]
+
+	# a link at name to kept
+	[Link: str name;]
+		str at_: (top '/' name);
+		str to: '';
+		call Environment.Folder: to;
+		to is (to '/' top '/kept');
+		new Command c;
+		c.keep is true;
+		c.quiet is true;
+		c.program is 'ln';
+		c.arguments++ '-s' to at_;
+		if windows
+			c.program is 'cmd.exe';
+			c.arguments.len is 0;
+			c.arguments++ '/c' 'mklink' '/J' (Strings.Replace: at_ '/' '\\') (Strings.Replace: to '/' '\\');
+		;;
+		if call c.Run throws err
+			log 'no link: ' err.text '\n';
+			return;
+		;;
+		if c.code is not 0 or not (Files.IsFile: (at_ '/one.txt'))
+			log 'the link couldn\'t be made: ' (c.errors.Text) '\n';
+		;;
+	[end]
+
+	[Delete: str what; str name;]
+		log what ': ' (Files.DeleteAll: (top '/' name)) ', still there: ' (Files.Exists: (top '/' name)) '\n';
+		if (Files.Exists: (top '/kept'))
+			call Kept: '    what it leads to';
+		;;
+	[end]
+
+	[Kept: str when_;]
+		log when_ ': ' (Files.Exists: (top '/kept/one.txt')) (Files.Exists: (top '/kept/deep/two.txt')) (Files.Exists: (top '/kept/deep/er/three.txt')) '\n';
+	[end]
+}
