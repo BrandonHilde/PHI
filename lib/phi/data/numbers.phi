@@ -1,6 +1,7 @@
 # Numbers as text, and text as numbers, exactly: an f64 is the one nearest to what's written, and is
 # written in the fewest digits that read back as the same f64, as .NET does both. Worked out in whole
-# numbers, so the answer is the same to the bit on every system (32-bit kernels and programs).
+# numbers, or in one step that's exact, so the answer is the same to the bit on every system (32-bit
+# kernels and programs).
 #
 #   use data.numbers;
 #   f64 x: 0.0;
@@ -174,6 +175,9 @@ struct.NumberBits
 
 phi.Numbers:Library
 {
+	# the powers of ten that an f64 holds exactly
+	f64 exact_tens: 1.0 1e1 1e2 1e3 1e4 1e5 1e6 1e7 1e8 1e9 1e10 1e11 1e12 1e13 1e14 1e15 1e16 1e17 1e18 1e19 1e20 1e21 1e22;
+
 	# the digits at text, in a base from 2 to 36, as a number: how many there were, 0 for none, and
 	# -1 for more than a u64 holds
 	[Whole: ptr<u8> text: 0; u32 base: 10; ptr<u64> value: 0; : int]
@@ -206,6 +210,8 @@ phi.Numbers:Library
 	# the number at text, [-]digits[.digits][e[-]digits], as the f64 nearest to it (of two as near, the
 	# even one): how many characters it took, or 0 for none. One too big for an f64 is infinity.
 	[F64: ptr<u8> text: 0; ptr<f64> value: 0; : int]
+		int short: (Quick: text value);
+		if short > 0 return short;
 		int i: 0;
 		bln minus: text:0 is '-';
 		if minus or text:0 is '+'
@@ -227,7 +233,7 @@ phi.Numbers:Library
 			if c < '0' or c > '9' break;
 			digits is true;
 			if kept < 800
-				call top.MultiplyAdd: 10 c - '0';
+				call top.MultiplyAdd: 10 (c - '0');
 				if top.count > 0
 					kept++;
 				;;
@@ -246,27 +252,7 @@ phi.Numbers:Library
 			i++;
 		;;
 		if not digits return 0;
-		if text:i is 'e' or text:i is 'E'
-			int k: i + 1;
-			bln less: text:k is '-';
-			if less or text:k is '+'
-				k++;
-			;;
-			if text:k >= '0' and text:k <= '9'
-				int power: 0;
-				while text:k >= '0' and text:k <= '9'
-					if power < 100000
-						power is power * 10 + (text:k - '0');
-					;;
-					k++;
-				;;
-				if less
-					power is 0 - power;
-				;;
-				tens++ power;
-				i is k;
-			;;
-		;;
+		i++ (Exponent: (text + i) addr tens);
 		u64 bits: 0;
 		if top.count > 0 and kept + tens > 310
 			bits is 0x7FF0000000000000;
@@ -284,6 +270,79 @@ phi.Numbers:Library
 		ptr<u64> place: value as ptr<u64>;
 		place:0 is bits;
 	[end: i]
+
+	# The same for most of what's written: when its digits, as a whole number, and the power of ten they're times or
+	# divided by are both exactly an f64, that one step gives the nearest there is. 0 for any other.
+	[Quick: ptr<u8> text: 0; ptr<f64> value: 0; : int]
+		int i: 0;
+		bln minus: text:0 is '-';
+		if minus or text:0 is '+'
+			i++;
+		;;
+		i64 n: 0;
+		int tens: 0;
+		int kept: 0;                      # digits, from the first that isn't 0
+		bln digits: false;
+		bln point: false;
+		while true
+			u8 c: text:i;
+			if c is '.' and not point and (digits or (Digit: text:(i + 1)) < 10)
+				point is true;
+				i++;
+				continue;
+			;;
+			if c < '0' or c > '9' break;
+			digits is true;
+			if kept > 0 or c is not '0'
+				kept++;
+				if kept > 18 return 0;
+				n is n * 10 + (c - '0');
+			;;
+			if point
+				tens--;
+			;;
+			i++;
+		;;
+		if not digits return 0;
+		i++ (Exponent: (text + i) addr tens);
+		f64 x: n as f64;
+		if n is not 0
+			if n > 0x20000000000000 or tens < -22 or tens > 22 return 0;
+			if tens < 0
+				x is x / exact_tens:(0 - tens);
+			;;
+			else
+				x is x * exact_tens:tens;
+			;;
+		;;
+		value:0 is x;
+		if minus
+			ptr<u64> bits: value as ptr<u64>;
+			bits:0 is bits:0 | 0x8000000000000000;
+		;;
+	[end: i]
+
+	# an exponent (e-7) at text, added to tens: how many characters it took, or 0 when there's none
+	[Exponent: ptr<u8> text: 0; ptr<int> tens: 0; : int]
+		if text:0 is not 'e' and text:0 is not 'E' return 0;
+		int k: 1;
+		bln less: text:k is '-';
+		if less or text:k is '+'
+			k++;
+		;;
+		if text:k < '0' or text:k > '9' return 0;
+		int power: 0;
+		while text:k >= '0' and text:k <= '9'
+			if power < 100000
+				power is power * 10 + (text:k - '0');
+			;;
+			k++;
+		;;
+		if less
+			power is 0 - power;
+		;;
+		tens:0 is tens:0 + power;
+	[end: k]
 
 	# the bits of the f64 nearest to top times 10 to the tens
 	[Nearest: NumberBits top; int tens: 0; : u64]
@@ -368,7 +427,7 @@ phi.Numbers:Library
 			call target.AddByte: digits:0;
 			if count > 1
 				call target.AddByte: '.';
-				call target.AddBytes: addr digits:1 count - 1;
+				call target.AddBytes: addr digits:1 (count - 1);
 			;;
 			call target.AddByte: 'E';
 			int power: point - 1;
@@ -387,18 +446,18 @@ phi.Numbers:Library
 		;;
 		if point <= 0
 			call target.Add: '0.';
-			call target.AddRepeated: '0' 0 - point;
+			call target.AddRepeated: '0' (0 - point);
 			call target.AddBytes: addr digits count;
 			return;
 		;;
 		if count <= point
 			call target.AddBytes: addr digits count;
-			call target.AddRepeated: '0' point - count;
+			call target.AddRepeated: '0' (point - count);
 			return;
 		;;
 		call target.AddBytes: addr digits point;
 		call target.AddByte: '.';
-		call target.AddBytes: addr digits:point count - point;
+		call target.AddBytes: addr digits:point (count - point);
 	[end]
 
 	# the fewest digits that say which f64 it is, the nearest of those to it: where its point goes,
@@ -586,6 +645,6 @@ phi.Numbers:Library
 			left is left / 10;
 			count++;
 		;;
-		call target.AddBytes: addr digits:from 28 - from;
+		call target.AddBytes: addr digits:from (28 - from);
 	[end]
 }

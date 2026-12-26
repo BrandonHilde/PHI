@@ -7,138 +7,203 @@
 #   call Poly1305.Update: message length;      # as many times as needed
 #   call Poly1305.Finish: addr tag;
 #
-# The math is modulo 2^130 - 5, on numbers kept as 17 bytes (one per u32), as in
-# TweetNaCl: every product and sum then fits in 32 bits, which is all PHI has.
+# The math is modulo 2^130 - 5, on numbers kept as ten parts of 13 bits (one per u32), as in
+# poly1305-donna-16: the products and their sums then fit in 32 bits, which is all a 16-bit
+# program has. Nothing it does, or how long it takes, depends on what's in the key or the message.
 
 use crypto.bytes;
 
 phi.Poly1305:Library
 {
-	u32 poly_r[17];
-	u32 poly_h[17];
-	u32 poly_c[17];
-	u32 poly_x[17];
-	u32 poly_g[17];
-	u8 poly_s[16];                        # the second half of the key, added at the end
+	const u32 LOW: 0x1FFF;                # a part's 13 bits
+
+	u32 poly_r[19];                       # five times r's parts 1 to 9, then its parts 0 to 9
+	u32 poly_h[10];
+	u32 poly_g[10];                       # what's being worked out
+	u32 poly_s[4];                        # the second half of the key, added at the end
 	u8 poly_buffer[16];
 	u32 poly_used: 0;
-	u32 poly_minus_p: 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 252;
 
 	[Start: ptr<u8> key: 0;]
-		while u32 i: 0; i < 17; i++;
-			poly_r:i is 0;
+		while u32 i: 0; i < 10; i++;
 			poly_h:i is 0;
 		;;
-		while u32 i: 0; i < 16; i++;
-			poly_r:i is key:i;
-			poly_s:i is key:(16 + i);
+		# (without the bits the algorithm says r doesn't have)
+		ptr<u32> words: key as ptr<u32>;
+		u32 a: words:0;
+		u32 b: words:1;
+		u32 c: words:2;
+		u32 d: words:3;
+		poly_r:9 is a & 0x1FFF;
+		poly_r:10 is (a >> 13) & 0x1FFF;
+		poly_r:11 is ((a >> 26) | (b << 6)) & 0x1F03;
+		poly_r:12 is (b >> 7) & 0x1FFF;
+		poly_r:13 is ((b >> 20) | (c << 12)) & 0xFF;
+		poly_r:14 is (c >> 1) & 0x1FFE;
+		poly_r:15 is (c >> 14) & 0x1FFF;
+		poly_r:16 is ((c >> 27) | (d << 5)) & 0x1F81;
+		poly_r:17 is (d >> 8) & 0x1FFF;
+		poly_r:18 is (d >> 21) & 0x7F;
+		# (2^130 is 5 modulo 2^130 - 5: what's past the last part comes back in five times)
+		while u32 i: 0; i < 9; i++;
+			poly_r:i is poly_r:(10 + i) * 5;
 		;;
-		# clear the bits the algorithm says r doesn't have
-		poly_r:3 is poly_r:3 & 15;
-		poly_r:4 is poly_r:4 & 252;
-		poly_r:7 is poly_r:7 & 15;
-		poly_r:8 is poly_r:8 & 252;
-		poly_r:11 is poly_r:11 & 15;
-		poly_r:12 is poly_r:12 & 252;
-		poly_r:15 is poly_r:15 & 15;
+		while u32 i: 0; i < 4; i++;
+			poly_s:i is words:(4 + i);
+		;;
 		poly_used is 0;
 	[end]
 
 	[Update: ptr<u8> data: 0; u32 length: 0;]
 		u32 i: 0;
+		# what's left of a block begun before
+		while i < length and poly_used > 0
+			poly_buffer:poly_used is data:i;
+			poly_used++;
+			i++;
+			if poly_used is 16
+				call Blocks: addr poly_buffer 1 (1 << 11);
+				poly_used is 0;
+			;;
+		;;
+		u32 whole: (length - i) >> 4;
+		if whole > 0
+			call Blocks: (data + i) whole (1 << 11);
+			i++ whole << 4;
+		;;
 		while i < length
-			if poly_used is 0 and length - i >= 16
-				call Block: data + i 16;
-				i++ 16;
-			;;
-			else
-				poly_buffer:poly_used is data:i;
-				poly_used++;
-				i++;
-				if poly_used is 16
-					call Block: addr poly_buffer 16;
-					poly_used is 0;
-				;;
-			;;
+			poly_buffer:poly_used is data:i;
+			poly_used++;
+			i++;
 		;;
 	[end]
 
 	# the tag (16 bytes) to tag
 	[Finish: ptr<u8> tag: 0;]
 		if poly_used > 0
-			call Block: addr poly_buffer poly_used;
+			# (a block that isn't whole: a 1 after it, and zeros)
+			poly_buffer:poly_used is 1;
+			while u32 i: poly_used + 1; i < 16; i++;
+				poly_buffer:i is 0;
+			;;
+			call Blocks: addr poly_buffer 1 0;
 			poly_used is 0;
 		;;
 
-		# subtract p if h is at least p (without a branch that depends on h)
-		while u32 j: 0; j < 17; j++;
-			poly_g:j is poly_h:j;
+		# every part back to 13 bits
+		u32 carry: 0;
+		while u32 i: 1; i < 10; i++;
+			carry is carry + poly_h:i;
+			poly_h:i is carry & LOW;
+			carry is carry >> 13;
 		;;
-		call Add: addr poly_h addr poly_minus_p;
-		u32 mask: (-(poly_h:16 >> 7)) as u32;
-		while u32 j: 0; j < 17; j++;
-			poly_h:j is poly_h:j ^ (mask & (poly_g:j ^ poly_h:j));
+		carry is carry * 5;
+		while u32 i: 0; i < 3; i++;
+			carry is carry + poly_h:i;
+			poly_h:i is carry & LOW;
+			carry is carry >> 13;
+		;;
+		poly_h:3 is poly_h:3 + carry;
+
+		# subtract p if h is at least p (without a branch that depends on h): h + 5, when that's 2^130 or more
+		carry is 5;
+		while u32 i: 0; i < 10; i++;
+			carry is carry + poly_h:i;
+			poly_g:i is carry & LOW;
+			carry is carry >> 13;
+		;;
+		u32 mask: 0 - carry;
+		while u32 i: 0; i < 10; i++;
+			poly_h:i is poly_h:i ^ (mask & (poly_g:i ^ poly_h:i));
 		;;
 
-		while u32 j: 0; j < 16; j++;
-			poly_c:j is poly_s:j;
+		# in 32 bits again, and the key's second half added
+		poly_g:0 is poly_h:0 | (poly_h:1 << 13) | (poly_h:2 << 26);
+		poly_g:1 is (poly_h:2 >> 6) | (poly_h:3 << 7) | (poly_h:4 << 20);
+		poly_g:2 is (poly_h:4 >> 12) | (poly_h:5 << 1) | (poly_h:6 << 14) | (poly_h:7 << 27);
+		poly_g:3 is (poly_h:7 >> 5) | (poly_h:8 << 8) | (poly_h:9 << 21);
+		carry is 0;
+		while u32 i: 0; i < 4; i++;
+			u32 one: poly_g:i;
+			u32 two: poly_s:i;
+			u32 sum: one + two + carry;
+			carry is ((one & two) | ((one | two) & (sum ^ 0xFFFFFFFF))) >> 31;
+			while u32 k: 0; k < 4; k++;
+				tag:(i * 4 + k) is (sum >> (k * 8)) as u8;
+			;;
 		;;
-		poly_c:16 is 0;
-		call Add: addr poly_h addr poly_c;
-		while u32 j: 0; j < 16; j++;
-			tag:j is poly_h:j as u8;
-		;;
-		call Bytes.Zero: addr poly_s 16;
+		call Bytes.Zero: addr poly_s as ptr<u8> 16;
+		call Bytes.Zero: addr poly_r as ptr<u8> 76;
+		call Bytes.Zero: addr poly_h as ptr<u8> 40;
+		call Bytes.Zero: addr poly_g as ptr<u8> 40;
 	[end]
 
-	# h = (h + block with a 1 after it) * r, modulo 2^130 - 5
-	[Block: ptr<u8> m: 0; u32 n: 0;]
+	# for each block: h = (h + the block, with a 1 after it) * r, modulo 2^130 - 5. top is that 1, in the last part (0 for a
+	# block that isn't whole, which has its own).
+	[Blocks: ptr<u8> data: 0; u32 count: 0; u32 top: 0;]
 		unsafe
-			while u32 j: 0; j < 17; j++;
-				poly_c:j is 0;
-			;;
-			while u32 j: 0; j < n; j++;
-				poly_c:j is m:j;
-			;;
-			poly_c:n is 1;
-			call Add: addr poly_h addr poly_c;
+			u32 h0: poly_h:0;
+			u32 h1: poly_h:1;
+			u32 h2: poly_h:2;
+			u32 h3: poly_h:3;
+			u32 h4: poly_h:4;
+			u32 h5: poly_h:5;
+			u32 h6: poly_h:6;
+			u32 h7: poly_h:7;
+			u32 h8: poly_h:8;
+			u32 h9: poly_h:9;
+			ptr<u32> words: data as ptr<u32>;
+			while u32 n: 0; n < count; n++;
+				u32 a: words:0;
+				u32 b: words:1;
+				u32 c: words:2;
+				u32 d: words:3;
+				words++ 16;
+				h0 is h0 + (a & LOW);
+				h1 is h1 + ((a >> 13) & LOW);
+				h2 is h2 + (((a >> 26) | (b << 6)) & LOW);
+				h3 is h3 + ((b >> 7) & LOW);
+				h4 is h4 + (((b >> 20) | (c << 12)) & LOW);
+				h5 is h5 + ((c >> 1) & LOW);
+				h6 is h6 + ((c >> 14) & LOW);
+				h7 is h7 + (((c >> 27) | (d << 5)) & LOW);
+				h8 is h8 + ((d >> 8) & LOW);
+				h9 is h9 + ((d >> 21) | top);
 
-			# 2^136 is 320 modulo 2^130 - 5, which is where 320 comes from
-			while u32 i: 0; i < 17; i++;
-				u32 sum: 0;
-				while u32 j: 0; j <= i; j++;
-					sum is sum + poly_h:j * poly_r:(i - j);
+				# Each part of the product in two halves, with what's past 13 bits taken off between them: all ten
+				# products could come to more than 32 bits. (What the part before leaves over is added last, for the
+				# products not to wait for it.) The next part's are the same ones with r one place further on.
+				ptr<u32> r: addr poly_r;
+				u32 over: 0;
+				while u32 i: 0; i < 10; i++;
+					u32 t: h0 * r:9 + h1 * r:8 + h2 * r:7 + h3 * r:6 + h4 * r:5 + over;
+					u32 u: h5 * r:4 + h6 * r:3 + h7 * r:2 + h8 * r:1 + h9 * r:0 + (t & LOW);
+					over is (t >> 13) + (u >> 13);
+					poly_g:i is u & LOW;
+					r++ 4;
 				;;
-				while u32 j: i + 1; j < 17; j++;
-					sum is sum + poly_h:j * 320 * poly_r:(i + 17 - j);
-				;;
-				poly_x:i is sum;
+				over is over * 5 + poly_g:0;
+				h0 is over & LOW;
+				h1 is poly_g:1 + (over >> 13);
+				h2 is poly_g:2;
+				h3 is poly_g:3;
+				h4 is poly_g:4;
+				h5 is poly_g:5;
+				h6 is poly_g:6;
+				h7 is poly_g:7;
+				h8 is poly_g:8;
+				h9 is poly_g:9;
 			;;
-
-			u32 u: 0;
-			while u32 j: 0; j < 16; j++;
-				u is u + poly_x:j;
-				poly_h:j is u & 255;
-				u is u >> 8;
-			;;
-			u is u + poly_x:16;
-			poly_h:16 is u & 3;
-			u is 5 * (u >> 2);
-			while u32 j: 0; j < 16; j++;
-				u is u + poly_h:j;
-				poly_h:j is u & 255;
-				u is u >> 8;
-			;;
-			poly_h:16 is poly_h:16 + u;
-		;;
-	[end]
-
-	[Add: ptr<u32> h: 0; ptr<u32> c: 0;]
-		u32 u: 0;
-		while u32 j: 0; j < 17; j++;
-			u is u + h:j + c:j;
-			h:j is u & 255;
-			u is u >> 8;
+			poly_h:0 is h0;
+			poly_h:1 is h1;
+			poly_h:2 is h2;
+			poly_h:3 is h3;
+			poly_h:4 is h4;
+			poly_h:5 is h5;
+			poly_h:6 is h6;
+			poly_h:7 is h7;
+			poly_h:8 is h8;
+			poly_h:9 is h9;
 		;;
 	[end]
 }

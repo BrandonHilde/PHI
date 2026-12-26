@@ -1,0 +1,65 @@
+# Poly1305 in every kind of program: RFC 8439's awkward cases (A.3's 7 to 11: sums just at and past 2^130 - 5, and carries
+# all the way along), keys and messages of all ones, and other lengths, each whole and in pieces. The tags are worked out by
+# Python's own whole numbers.
+use crypto.poly1305;
+
+phi.CryptoPoly1305:Library
+{
+	u8 key[32];
+	u8 data[80];
+	u8 tag[16];
+	u8 right[16];
+	int tried: 0;
+	int wrong: 0;
+
+	call Try: '0000000000000000000000000000000000000000000000000000000000000000' '00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' '00000000000000000000000000000000';
+	call Try: '0200000000000000000000000000000000000000000000000000000000000000' 'ffffffffffffffffffffffffffffffff' '03000000000000000000000000000000';
+	call Try: '02000000000000000000000000000000ffffffffffffffffffffffffffffffff' '02000000000000000000000000000000' '03000000000000000000000000000000';
+	call Try: '0100000000000000000000000000000000000000000000000000000000000000' 'fffffffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffff11000000000000000000000000000000' '05000000000000000000000000000000';
+	call Try: '0100000000000000000000000000000000000000000000000000000000000000' 'fffffffffffffffffffffffffffffffffbfefefefefefefefefefefefefefefe01010101010101010101010101010101' '00000000000000000000000000000000';
+	call Try: '0200000000000000000000000000000000000000000000000000000000000000' 'fdffffffffffffffffffffffffffffff' 'faffffffffffffffffffffffffffffff';
+	call Try: '0100000000000000040000000000000000000000000000000000000000000000' 'e33594d7505e43b900000000000000003394d7505e4379cd01000000000000000000000000000000000000000000000001000000000000000000000000000000' '14000000000000005500000000000000';
+	call Try: '0100000000000000040000000000000000000000000000000000000000000000' 'e33594d7505e43b900000000000000003394d7505e4379cd010000000000000000000000000000000000000000000000' '13000000000000000000000000000000';
+	call Try: 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' '900fe32bc15fa8d7bca8efe4c7e37eb1';
+	call Try: 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' '900f0bfaca5fd0a5c6a817b3d1e3a687';
+	call Try: 'ffffffffffffffffffffffffffffffff00000000000000000000000000000000' 'ffffffffffffffffffffffffffffffffff' '7dfe7ff768f81f2763f8bf565df85f86';
+	call Try: '00000000000000000000000000000000ffffffffffffffffffffffffffffffff' '01' 'ffffffffffffffffffffffffffffffff';
+	call Try: 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' '' 'ffffffffffffffffffffffffffffffff';
+	call Try: '4cfcb02bd39d4d78c3c944650d504bed3219ff4032ec71d0eacee56b6722f479' '96' 'd339afcb24348afb77c5fdc67715658f';
+	call Try: 'a8c434c1cbf66edee0657a6603f4c75a26097deb6051951a63f156c5d09b8e16' '999f3b452c9c9023a3a4c820c5b222' 'a330f7a990147e3e07b56a2cbd835911';
+	call Try: 'cdb891bf179f14903127b4903725fcbced833fdbaf22bff523e41a8d5649b69c' '96d209c707c60ea23ffa05cf8d4ef904' '91c532744830e9cd6595b49073172c24';
+	call Try: '858be1d4571232689e5e63e644133e73093a4e88030da6c0cd2f6e46841352bf' '0a855451a902335739f93a7517350d4793' '7193b6241144b08f78b5821991b8dabd';
+	call Try: '7d6ffefcd4005896da63db6446d08d5bc652b3e3f451a7d3c71e550fcfc689a9' 'bdc876974f39872a085389f30eddc8836c51a0802674ee53f2564be5acdb54' '052399733ba433d7932ea6304d876415';
+	call Try: '9b7149dfb56d8c78fd10af76e4a65763ae642f8f20d18f69623cbb9192ccc1e4' '5fb47babdfeb4832046c742d5d36897e91a2e573aede94109c63351ceca9517d' '4742fc2ea0c75b5c808ebc742ca2d878';
+	call Try: 'f2364f2a5f85dddf8945ef51823609b86715920937219bb5f89b87bcd85fe7d4' '99809f21c87f6be145f5e061bcaa1863baa8c0f10a2412a9cccd11e15bdb35e6cf' '6721ef71a642f3b6315876f628571b85';
+	call Try: 'c47a9cceb8bf68640b9d1352d04ac5c987af29cbabf40b053a8f5bf40d849686' '10b6a7b433cc660bbdab788dbd401887aff568503c3c5322431ee576e5acadb6bdc39251746e1c6bfccd171412002b' '221a3db00c578734fe306cdc1d6625e6';
+	call Try: '268389e6b080a3b6c9e3cb951cfe151f745a879b29c9d822642a12085d345391' '4555db8bbbeb6a1fe4986a512f06c7be4161fca33c2d9b41cc124eb4bfca75c2f18aefda0ac80dad76fc324c08f25b6d57' '3302ed3a5c482676bb4f768c9490e0ec';
+	call Try: 'd0391c0803b80ab48c81305f8a34df524ac621335bd53cfeaa11e11c7579c1eb' '4d4d7fc1cd8da3768ad237bced294443f3513fcb10b15b0c1465ecb1e80767007c7f6888ee9092a0958fd20f20984fc5646c51eaef3ce8d11d3c4b4b099f6bdb' 'dd0aa823a7b13638f8a5aa8afe0950b1';
+	log tried ' tags, ' wrong ' wrong\n';
+
+	[Try: ptr<u8> with: 0; ptr<u8> message: 0; ptr<u8> answer: 0;]
+		int n: (Bytes.FromHex: with addr key 32);
+		int length: (Bytes.FromHex: message addr data 80);
+		n is (Bytes.FromHex: answer addr right 16);
+		# whole, then in pieces of 1, 7 and 16 bytes and more
+		int sizes: 80 1 7 16 23;
+		while int k: 0; k < sizes.len; k++;
+			call Poly1305.Start: addr key;
+			int at_: 0;
+			while at_ < length
+				int some: sizes:k;
+				if some > length - at_
+					some is length - at_;
+				;;
+				call Poly1305.Update: addr data:at_ some;
+				at_ is at_ + some;
+			;;
+			call Poly1305.Finish: addr tag;
+			tried++;
+			if not (Bytes.Equal: addr tag addr right 16)
+				wrong++;
+				log 'wrong: ' message ' in pieces of ' sizes:k '\n';
+			;;
+		;;
+	[end]
+}
