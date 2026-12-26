@@ -1,0 +1,102 @@
+# The heap of a 64-bit program past 4 GB: a block's size is a u32, so free blocks beside each other
+# merge only as far as one holds, none of them is lost, and Heap.Limit still counts. It takes 5 GB of
+# addresses, but nothing is written there: the heap's own steps are called (Carve, More and
+# GiveBack, what new and free do) without the zeroing that new does. A 32-bit program, whose heap
+# can't get there, does the same with 1 MB blocks; and so does one on Windows, which counts memory as
+# taken when it's asked for.
+use user.files;
+
+phi.HeapPast4GB:Program
+{
+	ptr<HeapBlock> mine[8];
+	u32 size: 1048576;
+
+	call Main;
+
+	[Main]
+		ptr<u8> first: new u8[8];
+		if sizeof ptr<u8> is 8 and not (Files.Exists: 'C:\\Windows')
+			size is 0x40000000;
+		;;
+
+		# five blocks taken and given back, again and again: the heap needs no more than the first time
+		u64 had: 0;
+		int lost: 0;
+		while int round: 0; round < 6; round++;
+			while int i: 0; i < 5; i++;
+				mine:i is (Get: size);
+				if mine:i is 0
+					log 'no more memory\n';
+					return;
+				;;
+			;;
+			# (given back in another order each time, so they merge with what's before and after)
+			while int i: 0; i < 5; i++;
+				call Heap.GiveBack: mine:((i * (round % 4 + 1)) % 5);
+			;;
+			if round is 0
+				had is (Whole);
+			;;
+			elif (Whole) is not had
+				lost++;
+			;;
+			call Check;
+		;;
+		log 'rounds that took more: ' lost '\n';
+		log 'the largest block that\'s free is one a new can have: ' ((Heap.LargestFree) >= size) '\n';
+
+		# the limit: what the heap has already, two blocks more, and not the third
+		call Heap.Limit: (Whole) + 2 * (size as u64) + 65536;
+		int more: 0;
+		while more < 5 and (Heap.More: size)
+			Heap.heap_last:0.used is 1;
+			more++;
+		;;
+		log 'blocks more, with room for two: ' more '\n';
+		# one that's bigger than any can be, with its header
+		call Heap.Limit: 1;
+		ptr<HeapBlock> last: Heap.heap_last;
+		last:0.used is 0;
+		call Heap.AddFree: last;
+		ptr<u8> none: new u8[0xFFFFFFD8];
+		log 'past the limit: ' (none is 0) '\n';
+
+		# and a block that's nearly 4 GB isn't cut in two for one just as big (only its size says so)
+		u32 most: 0xFFFFFFD8;
+		call Heap.RemoveFree: last;
+		last:0.size is most;
+		call Heap.AddFree: last;
+		ptr<HeapBlock> cut: (Heap.Carve: most - 8);
+		log 'cut from one 8 bytes bigger: ' (cut is last) ', its size ' (cut:0.size is most) ', still the last ' (Heap.heap_last is last) '\n';
+		exit 0;
+	[end]
+
+	# a block of the heap's, in use, as Take has it but for the zeroing
+	[Get: u32 wanted: 0; : ptr<HeapBlock>]
+		ptr<HeapBlock> b: (Heap.Carve: wanted);
+		if b is 0 and (Heap.More: wanted)
+			b is (Heap.Carve: wanted);
+		;;
+		if b is not 0
+			b:0.used is 1;
+		;;
+	[end: b]
+
+	[Whole: : u64]
+	[end: (Heap.heap_end as u64) - (Heap.heap_start as u64)]
+
+	# each block's size is what's between it and the next: nothing of the heap is lost
+	[Check]
+		ptr<HeapBlock> b: Heap.heap_first;
+		while b is not 0
+			u64 after: Heap.heap_end as u64;
+			if b:0.next is not 0
+				after is b:0.next as u64;
+			;;
+			if after - (b as u64) is not (b:0.size as u64) + sizeof HeapBlock
+				log 'a block of ' b:0.size ' bytes has ' after - (b as u64) - sizeof HeapBlock '\n';
+			;;
+			b is b:0.next;
+		;;
+	[end]
+}

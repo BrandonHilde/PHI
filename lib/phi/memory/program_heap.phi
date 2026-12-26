@@ -39,7 +39,7 @@ use memory.threaded;
 struct.HeapBlock
 {
 	u32 magic;                  # HEAP_MAGIC while this is a block of the heap
-	u32 size;                   # bytes after the header
+	u32 size;                   # bytes after the header (a u32 in 64-bit code too: see MOST_BLOCK)
 	u32 used;                   # 1 while handed out
 	ptr<HeapBlock> next;        # the block after this one in memory
 	ptr<HeapBlock> previous;
@@ -68,10 +68,14 @@ struct.ThreadHeap
 phi.Heap:Program
 {
 	const u32 HEAP_MAGIC: 0x48454150;        # 'HEAP'
-	const u32 HEADER: sizeof HeapBlock;      # (24 bytes, or 32 in 64-bit code)
+	const u32 HEADER: sizeof HeapBlock;      # (24 bytes, or 40 in 64-bit code)
 	const u32 SMALLEST: sizeof HeapFreeLinks; # a free block keeps its list's links in it
 	const u32 GROW_MIN: 65536;               # asked of the kernel at a time, at least
 	const u32 PAGE_SIZE: 4096;
+	# the most bytes one new can have: with its header, and in whole pages, it's still less than 4 GB
+	# (0xFFFFF000 less 40). The heap of a 64-bit program can be far bigger, in blocks that are each
+	# less than that: free ones beside each other that would come to more stay two (GiveBack).
+	const u32 MOST_BLOCK: 0xFFFFEFD8;
 	const u32 BINS: 28;                      # 8-15 bytes, 16-31, ... doubling; the last takes the rest
 	const u32 FIRST_LOOKS: 8;                # blocks of its own list a new looks at before a bigger list's
 	const u32 MOST_32: 134217728;            # 128 MB: a 32-bit program's heap, unless it says otherwise
@@ -100,7 +104,7 @@ phi.Heap:Program
 	ptr<HeapBlock> heap_last: 0;
 	ptr<u8> heap_start: 0;
 	ptr<u8> heap_end: 0;
-	u32 used_bytes: 0;          # handed out right now (not counting headers)
+	u32 used_bytes: 0;          # handed out right now (not counting headers; past 4 GB, its low 32 bits)
 	u32 used_blocks: 0;
 	u32 handed: 0;              # how many blocks have been handed out: each one's count (see Count)
 	ptr<HeapBlock> heap_bins[BINS];
@@ -125,7 +129,7 @@ phi.Heap:Program
 	# size bytes of zeroed memory, or 0 if the kernel has no more to give
 	[Alloc: u32 size: 0;]
 		# (a size this near 4 GB would round up past it to a small one: no block is that big)
-		if size > 0xFFFFFFF0 return 0;
+		if size > MOST_BLOCK return 0;
 		u32 wanted: (size + 7) & ~7;
 		if wanted < SMALLEST
 			wanted is SMALLEST;
@@ -209,7 +213,8 @@ phi.Heap:Program
 		call RemoveFree: b;
 
 		# split off the rest when it's big enough to be a block of its own
-		if b:0.size >= wanted + HEADER + SMALLEST
+		# (b's size is at least wanted; wanted + HEADER can be more than a u32 holds)
+		if b:0.size - wanted >= HEADER + SMALLEST
 			ptr<HeapBlock> rest: b + HEADER + wanted;
 			rest:0.magic is HEAP_MAGIC;
 			rest:0.size is b:0.size - wanted - HEADER;
@@ -238,7 +243,7 @@ phi.Heap:Program
 		if heap_last is not 0 and heap_last:0.used is FREE and heap_last:0.size < wanted
 			bytes is wanted - heap_last:0.size;
 		;;
-		if bytes < GROW_MIN
+		if bytes < GROW_MIN and wanted < MOST_BLOCK - GROW_MIN
 			bytes is GROW_MIN;
 		;;
 		u64 most: most_bytes;
@@ -248,7 +253,8 @@ phi.Heap:Program
 		if most is not 0
 			u64 size: 0;
 			if heap_start is not 0
-				size is (heap_end - heap_start) as u64;
+				# (what's between two addresses is a u32, whatever they are)
+				size is (heap_end as u64) - (heap_start as u64);
 			;;
 			if size + bytes > most return false;
 		;;
@@ -608,11 +614,12 @@ phi.Heap:Program
 	[end]
 
 	# a block that's no longer used or waiting, made free: merged with the next block and the
-	# previous one, if they are free, and put on its size's list
+	# previous one, if they are free, and put on its size's list. In a 64-bit program the two can come
+	# to more than a u32 holds (their sum then wraps to less than either): they stay two.
 	[GiveBack: ptr<HeapBlock> b: 0;]
 		b:0.used is FREE;
 		ptr<HeapBlock> next: b:0.next;
-		if next is not 0 and next:0.used is FREE
+		if next is not 0 and next:0.used is FREE and (sizeof ptr<u8> is 4 or b:0.size + HEADER + next:0.size > b:0.size)
 			call RemoveFree: next;
 			b:0.size++ HEADER + next:0.size;
 			b:0.next is next:0.next;
@@ -627,7 +634,7 @@ phi.Heap:Program
 		;;
 		ptr<HeapBlock> merged: b;
 		ptr<HeapBlock> previous: b:0.previous;
-		if previous is not 0 and previous:0.used is FREE
+		if previous is not 0 and previous:0.used is FREE and (sizeof ptr<u8> is 4 or previous:0.size + HEADER + b:0.size > b:0.size)
 			call RemoveFree: previous;
 			previous:0.size++ HEADER + b:0.size;
 			previous:0.next is b:0.next;
