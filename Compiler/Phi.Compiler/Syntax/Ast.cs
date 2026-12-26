@@ -523,6 +523,9 @@ namespace Phi.Compiler.Syntax
         /// <summary>Its value, once the binder has worked it out.</summary>
         public long? KnownValue { get; set; }
 
+        /// <summary>That value is a u64's, kept in a long's bits (so one of 2^63 or more is below 0 here).</summary>
+        public bool KnownUnsigned { get; set; }
+
         /// <summary>The same for a constant with a point (const f64 HALF: 0.5;).</summary>
         public double? KnownFloat { get; set; }
     }
@@ -1150,6 +1153,9 @@ namespace Phi.Compiler.Syntax
     {
         public Expr Operand { get; set; } = null!;
         public TypeRef TargetType { get; init; } = null!;
+
+        /// <summary>The binder's own, into a type that holds every value the operand has: a number that's known still is.</summary>
+        public bool SameValue { get; init; }
     }
 
     /// <summary>

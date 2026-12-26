@@ -1,0 +1,11 @@
+phi.TruthErrors:Kernel
+{
+	f64 real: 0.5;
+	i64 wide: 0x100000000;
+	bln a: real;
+	bln b: wide;
+	bln c: real as bln;
+	bln d: wide as bln;
+	a is wide;
+	b is 2.5;
+}

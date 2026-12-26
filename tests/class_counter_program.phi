@@ -1,0 +1,72 @@
+# A class's own counter can be set by a method that its loop calls: then it isn't known to stay in range, and its index is
+# checked. (It was taken as in range, and the number went outside the array.) With no method that does, it's known.
+phi.ClassCounter:Program
+{
+	int before: 11;
+	int list: 1 2 3 4;
+	int after: 22;
+	int total: 0;
+
+	if call Checked throws err
+		log 'caught ' err.text '\n';
+	;;
+	while int i: 0; i < 4; i++;
+		total++ list:i;
+	;;
+	log 'added ' total '\n';
+	u8 small[4];
+	while u32 m: 0; m < 4; m++;
+		small:m is m;
+		call Own: 3;
+	;;
+	log 'small ' small:3 '\n';
+	while int k: 0; k < 4; k++;
+		if (Jump) is 5
+			log 'jumped to ' k '\n';
+		;;
+		if k < 4
+			list:k is 7;
+		;;
+	;;
+	log 'list ' list:0 list:1 list:2 list:3 ' ' before ' ' after '\n';
+	while int j: 0; j < 4; j++;
+		call Far;
+		list:j is 99;
+	;;
+	log 'not reached\n';
+	exit 0;
+
+	# (an m of its own, and another)
+	[Own: int n: 0;]
+		while int m: 0; m < n; m++;
+			total++ m;
+		;;
+		if total > 1000000
+			int m: 5;
+			m is 6;
+			total is m;
+		;;
+	[end]
+
+	[Jump]
+		if k is 1
+			k is 5;
+		;;
+	[end: k]
+
+	[Far]
+		j is 4;
+	[end]
+
+	# (a method's own counter, set where it's asked about)
+	[Checked]
+		while int i: 0; i < 4; i++;
+			bln was: atomic i is 6 when 1;
+			total++ list:i;
+			if was
+				log 'not reached\n';
+			;;
+		;;
+		total is 0;
+	[end]
+}

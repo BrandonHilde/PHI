@@ -1,0 +1,37 @@
+# What an asm block leaves, kept in another kind of variable: a bln is true when it isn't 0 (its low byte was kept).
+phi.AsmAnswers:Library
+{
+	bln kept: false;
+	int n: 0;
+
+	call kept is asm.High;
+	log 'body ' kept (kept is true);
+	call kept is asm.None;
+	log kept '\n';
+	call Method;
+	exit 0;
+
+	[Method]
+		bln b: false;
+		call b is asm.High;
+		log 'method ' b (b is true);
+		call b is asm.None;
+		log b ' ';
+		call kept is asm.High;
+		log kept (kept is true) ' ';
+		call n is asm.High;
+		log n '\n';
+	[end]
+}
+
+asm.High
+{
+	mov eax, 0x100
+	ret
+}
+
+asm.None
+{
+	xor eax, eax
+	ret
+}

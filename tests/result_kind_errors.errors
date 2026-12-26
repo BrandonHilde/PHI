@@ -1,0 +1,2 @@
+10:2: error: 'n' is an int, and this is an f64; write `as int` to keep its whole part
+17:8: error: the returned value is a Colour, which takes Colour's values (like Colour.RED), but this is an int; write `as Colour` if that's meant

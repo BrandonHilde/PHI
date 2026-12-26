@@ -1411,6 +1411,11 @@ namespace Phi.Compiler.Semantics
                         }
                         next = value.Value;
                     }
+                    if (next < int.MinValue || next > int.MaxValue)
+                    {
+                        Error(m.Value?.Span ?? m.Span, $"{d.Name}.{m.Name} would be {next}, and an enum's values are ints ({int.MinValue} to {int.MaxValue})");
+                        next = 0;
+                    }
                     if (symbol.Members.Any(x => x.Name == m.Name))
                         Error(m.Span, $"{d.Name} already has a value named {m.Name}");
                     else
@@ -3106,8 +3111,12 @@ namespace Phi.Compiler.Semantics
                 return;
             }
 
-            Expr value = Convert(c.Value, type, $"constant '{c.Name}'");
-            long? known = ConstantFolder.Evaluate(value);
+            // (a number that's known is held to what any other value going in is: const u8 C: -1 was 255;
+            // a character, ':', is a number once it's converted)
+            Expr value = ConstantFolder.Evaluate(c.Value, casts: true) != null
+                ? ConvertChecked(c.Value, type, $"constant '{c.Name}'")
+                : Convert(c.Value, type, $"constant '{c.Name}'");
+            long? known = ConstantFolder.Evaluate(value, casts: true);
             if (known == null)
             {
                 Error(c.Value.Span, $"the value of constant '{c.Name}' must be known when the program is built");
@@ -3115,6 +3124,7 @@ namespace Phi.Compiler.Semantics
             }
 
             c.KnownValue = known.Value;
+            c.KnownUnsigned = type.Kind == TypeKind.U64;
             scope.Names[c.Name] = new ConstantSymbol { Name = c.Name, Value = known.Value, Type = type };
         }
 
@@ -3132,9 +3142,12 @@ namespace Phi.Compiler.Semantics
                     return b.Op switch { BinaryOp.Add => l + r, BinaryOp.Subtract => l - r, BinaryOp.Multiply => l * r, _ => l / r };
                 }
                 default:
-                    return e.Type.IsFloat ? null : ConstantFolder.Evaluate(e);
+                    return e.Type.IsFloat || ConstantFolder.Evaluate(e, casts: true) is not long whole ? null : AsFloat(whole, e.Type);
             }
         }
+
+        /// <summary>A whole number that's known, as a float: a u64 is kept in a long's bits, so one of 2^63 or more is below 0 there.</summary>
+        static double AsFloat(long whole, PhiType type) => type.Kind == TypeKind.U64 ? (double)(ulong)whole : whole;
 
         static string ScopeName(Scope scope) =>
             scope.Method != null ? $"method {scope.Method.Name}" : $"class {scope.Class.Name}";
@@ -3171,7 +3184,7 @@ namespace Phi.Compiler.Semantics
 
             UnitKind unit = classScope.Unit;
             string fullName = dotted ? name : $"{classScope.Class.Name}.{name}";
-            string label = hook?.Label ?? $"M_{Templates.Label(classScope.Class.Name)}_{Templates.Label(name)}";
+            string label = hook?.Label ?? $"M_{Templates.LabelOwner(classScope.Class.Name)}_{Templates.LabelEnd(name)}";
 
             var symbol = new MethodSymbol
             {
@@ -3711,7 +3724,7 @@ namespace Phi.Compiler.Semantics
                     {
                         if (symbol is not VariableSymbol v) continue;
                         // by the name it's under: one declared again in a separate block is name#1, ...
-                        v.Label = $"VALUE_{Templates.Label(cls.Name)}_{key.Replace('#', '_')}";
+                        v.Label = Templates.LabelVariable(cls.Name, key);
                     }
 
                 foreach (var (method, scope) in methodScopes.Where(p => p.Value.Unit == unit.Kind))
@@ -3719,7 +3732,7 @@ namespace Phi.Compiler.Semantics
                     {
                         if (symbol is not VariableSymbol v) continue;
                         // the code generator gives it a place in the method's stack frame
-                        v.Label = $"VALUE_{method.Symbol!.Label}_{key.Replace('#', '_')}";
+                        v.Label = Templates.LabelLocal(method.Symbol!.Label, key);
                         v.IsLocal = true;
                         if (!v.IsParameter) method.Symbol.Locals.Add(v);
                     }
@@ -4326,7 +4339,7 @@ namespace Phi.Compiler.Semantics
                     BindCondition(loop.Condition, scope);
                     if (loop.Step != null) loop.Step = BindStatement(loop.Step, scope, classLevel: false);
                     loopDepth++;
-                    var counted = CountedRange(loop);
+                    var counted = CountedRange(loop, scope);
                     if (counted != null) counterRanges.Add(counted.Value);
                     VariableSymbol? measured = counted is var (counter, least, _) && least >= 0 ? BelowLength(loop, counter) : null;
                     if (measured != null) counterBelowLengths.Add((counted!.Value.Item1, measured));
@@ -4492,7 +4505,11 @@ namespace Phi.Compiler.Semantics
             // text for a ptr<u8> is the address of the string, which only the generated code knows
             // and a float or 64-bit number in a str is written out as text by code, too
             var constants = decl.Values.Select(e => e.Type.IsString && !v.Type.Element.IsString
-                                                    || v.Type.Element.IsString && (e.Type.IsFloat || e.Type.IsWide) ? null : ConstantValue(e)).ToList();
+                                                    || v.Type.Element.IsString && (e.Type.IsFloat || e.Type.IsWide) ? null
+                                                    : v.Type.Element.IsFloat && ConstantValue(e) is long whole ? AsFloat(whole, e.Type)
+                                                    // (a chr's is its character, not its number)
+                                                    : v.Type.Element.IsString && e.Type.IsChar && ConstantValue(e) is long code ? code == 0 ? "" : ((char)(byte)code).ToString()
+                                                    : ConstantValue(e)).ToList();
             bool allConstant = constants.All(c => c != null);
 
             if (allConstant)
@@ -5268,14 +5285,13 @@ namespace Phi.Compiler.Semantics
         {
             DeclareNames(scope, new Stmt[] { decl }, isParameter: false);
             if (decl.Symbol is not VariableSymbol v) return;
-            string key = decl.Name.Replace('#', '_');
             if (scope.Method is MethodSymbol method)
             {
-                v.Label = $"VALUE_{method.Label}_{key}";
+                v.Label = Templates.LabelLocal(method.Label, decl.Name);
                 v.IsLocal = true;
                 method.Locals.Add(v);
             }
-            else v.Label = $"VALUE_{Templates.Label(scope.Class.Name)}_{key}";
+            else v.Label = Templates.LabelVariable(scope.Class.Name, decl.Name);
         }
 
         /// <summary>list.len is n; keeps the first n elements (it can only shrink).</summary>
@@ -5778,6 +5794,12 @@ namespace Phi.Compiler.Semantics
                                   $"write `as {result}` for its low {WholeBits(result)} bits, or say what {name} gives back in its header ([{name}: ... : {value.Type}])");
                 return value;
             }
+            // (a bln is true or false, whatever number it's worked out from, and a chr one byte: one
+            // that's written there and doesn't fit is an error, and any other is cut to it)
+            if (result == PhiType.Bool || result.IsChar && Known(value) != null) return ConvertChecked(value, result, "the returned value");
+            if (result.IsChar && WholeNumber(value.Type) && ValueRange(value) is var (least, most) && (least < 0 || most > 255))
+                return new CastExpr { Operand = value, TargetType = new TypeRef { Name = "chr", Span = value.Span }, Span = value.Span, Type = result };
+            if (result.IsEnum) return Convert(value, result, "the returned value");
             // (a whole number given back is held to the same rule as any other value going in: an
             // i64 or u64 too, so -1 never comes out of a u64 method as 18446744073709551615)
             return result == PhiType.Int || result == PhiType.U32 || result.IsWide && WholeNumber(result) || SmallWhole(result)
@@ -5827,28 +5849,40 @@ namespace Phi.Compiler.Semantics
             _ => null,
         };
 
-        /// <summary>A whole number answered into a whole-number target that doesn't hold every value of its type.</summary>
+        /// <summary>
+        /// An answer that isn't what the target holds as it is: a whole number for one that doesn't
+        /// hold every value of its type, or a number of another kind (into a float or a bln, into
+        /// text, or a float into a whole number, which `as` has to say).
+        /// </summary>
         static bool Converts(Expr target, PhiType result)
         {
-            if (target.Type.IsError || !WholeNumber(target.Type) || !WholeNumber(result) || target.Type == result) return false;
+            if (target.Type.IsError || target.Type == result) return false;
+            bool number = WholeNumber(result) || result.IsFloat || result == PhiType.Bool;
+            if (target.Type.IsString && !target.Type.IsArray || target.Type == PhiType.Bool) return number;
+            if (target.Type.IsFloat || result.IsFloat) return number && (WholeNumber(target.Type) || target.Type.IsFloat) && !(target.Type.IsFloat && result.IsFloat);
+            if (!WholeNumber(target.Type) || !WholeNumber(result)) return false;
             var (low, high) = WholeRange(result);
             var (tl, th) = WholeRange(target.Type);
             return low < tl || high > th;
         }
 
         /// <summary>
-        /// call x is Name: args; where the answer is a whole number of a type x doesn't hold all of:
-        /// it goes in as x is (Name: args); would (refused when building if x is narrower, checked
-        /// as it runs if only the sign could change it). A method's or a built-in's call becomes that
-        /// assignment; another callee's (an asm block, a sys call, C's) only has the narrower one refused.
+        /// call x is Name: args; where the answer isn't what x holds as it is (see Converts): it goes in as
+        /// x is (Name: args); would (refused when building if x is narrower, checked as it runs if only the
+        /// sign could change it). A method's, a method value's or a built-in's call becomes that
+        /// assignment, and a sys call's or C's into a str, a float or a bln; another's (an asm block's, or
+        /// theirs into a whole number) only has the narrower one refused.
         /// </summary>
         Stmt? AnswerConverted(CallStmt call)
         {
             if (call.ResultTarget is not Expr target || CallAnswerType(call) is not PhiType result || !Converts(target, result)) return null;
             var value = new CallExpr { Callee = call.Callee, CalleeSpan = call.CalleeSpan, CalleeTarget = call.CalleeTarget, Resolved = call.Resolved, Type = result, Span = call.Span };
             value.Arguments.AddRange(call.Arguments);
-            Expr converted = ConvertChecked(value, target.Type, $"'{Describe(target)}'");
-            if (call.Resolved is not (MethodSymbol or BuiltinFunction) || result.IsObject) return null;
+            // (a str takes any number: storing it writes it out)
+            Expr converted = target.Type.IsString ? value : ConvertChecked(value, target.Type, $"'{Describe(target)}'");
+            // (a sys call's or C function's too where it's another kind of number)
+            bool another = target.Type.IsString || target.Type.IsFloat || target.Type == PhiType.Bool;
+            if (!(call.Resolved is MethodSymbol or PointerCall or BuiltinFunction || another && call.Resolved is SysCallDecl or OutsideFunctionDecl) || result.IsObject) return null;
             return new AssignStmt { Target = target, Op = AssignOp.Set, Value = converted, Span = call.Span };
         }
 
@@ -6985,7 +7019,7 @@ namespace Phi.Compiler.Semantics
             if (ValueRange(unsigned).high <= WholeRange(signedType).high)
             {
                 // never past the signed type's top: as the signed type, with nothing to check
-                Expr made = Recast(unsigned, signedType);
+                Expr made = Recast(unsigned, signedType, sameValue: true);
                 if (leftUnsigned) b.Left = made; else b.Right = made;
                 return width == 64 ? PhiType.I64 : null;
             }
@@ -7001,8 +7035,8 @@ namespace Phi.Compiler.Semantics
 
 
         /// <summary>A whole number as another type, explicitly, its value kept (the caller knows it fits).</summary>
-        static Expr Recast(Expr e, PhiType target) => e.Type == target ? e
-            : new CastExpr { Operand = e, TargetType = new TypeRef { Name = target.ToString(), Span = e.Span }, Span = e.Span, Type = target };
+        static Expr Recast(Expr e, PhiType target, bool sameValue = false) => e.Type == target ? e
+            : new CastExpr { Operand = e, TargetType = new TypeRef { Name = target.ToString(), Span = e.Span }, Span = e.Span, Type = target, SameValue = sameValue };
 
         /// <summary>
         /// Numbers written in place, worked out when building: a sum, difference or product that its
@@ -7393,6 +7427,7 @@ namespace Phi.Compiler.Semantics
                         break;
                     }
                     cast.Type = to;
+                    if (to == PhiType.Bool) cast.Operand = Truth(cast.Operand);
                     break;
                 }
 
@@ -7979,8 +8014,8 @@ namespace Phi.Compiler.Semantics
             if (!b.IsLogical && b.Op is not (BinaryOp.ShiftLeft or BinaryOp.ShiftRight) && MixedSigns(b, 32, scope) is PhiType wider)
             {
                 // an int and a u32 that the compiler can't see share a type: both as i64s, which hold either
-                b.Left = Recast(b.Left, wider);
-                b.Right = Recast(b.Right, wider);
+                b.Left = Recast(b.Left, wider, sameValue: true);
+                b.Right = Recast(b.Right, wider, sameValue: true);
                 b.Type = b.IsComparison ? PhiType.Bool : wider;
                 if (!b.IsComparison) mixedSums.Add(b);
                 ConstantFits(b, wider);
@@ -8059,7 +8094,8 @@ namespace Phi.Compiler.Semantics
             bool fromPointer = from.IsPointer || PointerMath(e);
             if (fromPointer == to.IsPointer) return;
             if (fromPointer)
-                Error(e.Span, $"{what} is {A(to)}, which keeps only 32 bits of this pointer in 64-bit code; write `as {to}` if that's meant");
+                Error(e.Span, to == PhiType.Bool ? $"{what} is {A(to)}, and this is a pointer; write `as bln` for whether it isn't 0"
+                    : $"{what} is {A(to)}, which keeps only 32 bits of this pointer in 64-bit code; write `as {to}` if that's meant");
             else if (ConstantFolder.Evaluate(e) == null)
                 diagnostics.Warning(file, e.Span, $"{what} is a {to}, 64 bits in 64-bit code, and this is {A(from)}, so its top half is lost; write `as {to}` if that's meant");
         }
@@ -8117,6 +8153,7 @@ namespace Phi.Compiler.Semantics
         /// </summary>
         Expr ConvertChecked(Expr e, PhiType target, string what)
         {
+            if (target == PhiType.Bool) return Truth(Convert(e, target, what));
             PhiType from = e.Type;
             if (from.IsError || target.IsError || !WholeNumber(from) || !WholeNumber(target) || PointerMath(e) || from == target)
                 return Convert(e, target, what);
@@ -8159,6 +8196,21 @@ namespace Phi.Compiler.Semantics
         /// <summary>The counters of the counted loops around the code being bound, with the values each has in its body.</summary>
         readonly List<(VariableSymbol Counter, Int128 Low, Int128 High)> counterRanges = new();
 
+        /// <summary>
+        /// A number that becomes a bln is true when it isn't 0, as it is in an if. (Its low byte was
+        /// kept, all a bln has room for: flags &amp; 0x100 was false, and a 2 was true in an if, but
+        /// not equal to true.) One that can only be 0 or 1 goes in as it is.
+        /// </summary>
+        Expr Truth(Expr e)
+        {
+            PhiType t = e.Type;
+            if (t == PhiType.Bool || !(t.IsNumeric || t.IsWide || t.IsMethod || t.IsFloat)) return e;
+            if (t.IsFloat)
+                return new BinaryExpr { Op = BinaryOp.NotEqual, Left = e, Right = new DecimalExpr { Value = 0, Span = e.Span, Type = PhiType.F64 }, Span = e.Span, Type = PhiType.Bool };
+            if (Known(e) is Int128 known ? known == 0 || known == 1 : WholeNumber(t) && ValueRange(e) is var (low, high) && low >= 0 && high <= 1) return e;
+            return new BinaryExpr { Op = BinaryOp.NotEqual, Left = e, Right = new NumberExpr { Value = 0, Span = e.Span, Type = PhiType.Int }, Span = e.Span, Type = PhiType.Bool };
+        }
+
         /// <summary>Counters of loops around the code being bound that stay below a str's length (BelowLength), with the str.</summary>
         readonly List<(VariableSymbol Counter, VariableSymbol Of)> counterBelowLengths = new();
 
@@ -8198,9 +8250,10 @@ namespace Phi.Compiler.Semantics
         /// A loop that counts up from a start to a limit, by a number written in place
         /// (while u32 i: 1; i <= 3; i++;  while int i: 0; i < count; i++;), with nothing in its body
         /// that sets the counter or takes its address: in the body, the counter is between the least
-        /// the start can be and the most the limit can be (0 up to an int's greatest, for count).
+        /// the start can be and the most the limit can be (0 up to an int's greatest, for count). A
+        /// class's own counter is any method's to set too: one that does, and a call in the loop, and nothing is known.
         /// </summary>
-        (VariableSymbol, Int128, Int128)? CountedRange(WhileStmt loop)
+        (VariableSymbol, Int128, Int128)? CountedRange(WhileStmt loop, Scope scope)
         {
             if (loop.Init?.Symbol is not VariableSymbol i || !WholeNumber(i.Type) || i.Decl.Volatile) return null;
             Int128? start = loop.Init.Values.Count == 0 ? 0 : ValueRange(loop.Init.Values[0]).low;
@@ -8217,20 +8270,74 @@ namespace Phi.Compiler.Semantics
             // (going up by more than one could pass the limit and wrap, past the type's greatest)
             if (high + by.Value > WholeRange(i.Type).high) return null;
 
-            // nothing in the body (not yet bound: by name) sets it, or takes its address
-            bool Names(Expr? e) => e is NameExpr n && n.Name == i.Name;
-            bool sets = loop.Body.SelectMany(SyntaxWalker.Nodes).Any(n => n switch
-            {
-                AssignStmt a => Names(a.Target),
-                CallStmt { ResultTarget: Expr target } => Names(target),
-                AskStmt a => Names(a.Target),
-                StringBuildStmt b => Names(b.Target),
-                AtomicStmt a => Names(a.Target),
-                AddrExpr a => Names(a.Operand),
-                VarDecl d => d.Name == i.Name,
-                _ => false,
-            });
-            return sets ? null : (i, start.Value, high);
+            // nothing in the body (not yet bound: by name) or the test sets it, or takes its address
+            var nodes = loop.Body.SelectMany(SyntaxWalker.Nodes).Concat(SyntaxWalker.Nodes(loop.Condition)).ToList();
+            if (nodes.Any(n => Names(SetBy(n), i.Name) || n is VarDecl d && d.Name == i.Name)) return null;
+            // (a class's own: nor does a method, if any is called. (Name) is a call with nothing given)
+            if (!i.IsLocal && nodes.Any(n => n is CallStmt or CallExpr or NameExpr { InParens: true } or MemberExpr { InParens: true })
+                && SetByAMethod(i, scope.Class)) return null;
+            return (i, start.Value, high);
+        }
+
+        static bool Names(Expr? e, string name) => e is NameExpr n && n.Name == name;
+
+        /// <summary>What a statement or an expression sets, or takes the address of.</summary>
+        static Expr? SetBy(Node n) => n switch
+        {
+            AssignStmt a => a.Target,
+            CallStmt c => c.ResultTarget,
+            AskStmt a => a.Target,
+            StringBuildStmt b => b.Target,
+            AtomicStmt a => a.Target,
+            AtomicExpr a => a.Target,
+            AddrExpr a => a.Operand,
+            _ => null,
+        };
+
+        /// <summary>The names with a class before them (Class.name) that anything in the program sets, once they're asked for.</summary>
+        HashSet<string>? setByWholeName;
+
+        /// <summary>Whether a method of the class sets one of its variables, by its name, or anything does by Class.name.</summary>
+        bool SetByAMethod(VariableSymbol v, ClassDecl owner)
+        {
+            setByWholeName ??= SyntaxWalker.Nodes(syntax).Select(n => (SetBy(n) as NameExpr)?.Name ?? "").Where(n => n.Contains('.')).ToHashSet();
+            return setByWholeName.Contains($"{owner.Name}.{v.Name}")
+                || owner.Methods.Any(m => m.Parameters.All(p => p.Name != v.Name)
+                                          && (SetIn(m.Body, v.Name) || m.Result != null && SyntaxWalker.Nodes(m.Result).Any(n => Names(SetBy(n), v.Name))));
+        }
+
+        /// <summary>
+        /// Whether statements set a name that isn't one they declare: a variable declared in a block (or a
+        /// loop's counter) is another one of that name, to the block's end.
+        /// </summary>
+        static bool SetIn(List<Stmt> body, string name)
+        {
+            bool Set(Node? n) => n != null && (n is Stmt s ? SyntaxWalker.Nodes(s) : SyntaxWalker.Nodes((Expr)n)).Any(x => Names(SetBy(x), name));
+            foreach (Stmt s in body)
+                switch (s)
+                {
+                    case VarDecl d when d.Name == name:
+                        return Set(d);
+                    case WhileStmt w when w.Init?.Name == name:
+                        if (Set(w.Init)) return true;
+                        break;
+                    case WhileStmt w:
+                        if (Set(w.Init) || Set(w.Condition) || Set(w.Step) || SetIn(w.Body, name)) return true;
+                        break;
+                    case IfStmt i:
+                        if (Set(i.Condition) || SetIn(i.Then, name) || i.Else != null && SetIn(i.Else, name)) return true;
+                        break;
+                    case UnsafeStmt u:
+                        if (SetIn(u.Body, name)) return true;
+                        break;
+                    case LockedStmt l:
+                        if (SetIn(l.Body, name)) return true;
+                        break;
+                    default:
+                        if (Set(s)) return true;
+                        break;
+                }
+            return false;
         }
 
         /// <summary>A value known to fit where it goes: a 64-bit one made narrower keeps its value, so it's what `as` gives.</summary>
@@ -8478,7 +8585,7 @@ namespace Phi.Compiler.Semantics
             }
             if (e.Type.IsFloat && (target.IsNumeric || target.IsWide || target.IsMethod))
             {
-                Error(e.Span, $"{what} is {A(target)}, and this is {A(e.Type)}; write `as {target}` to keep its whole part");
+                Error(e.Span, $"{what} is {A(target)}, and this is {A(e.Type)}; write `as {target}` {(target == PhiType.Bool ? "for whether it isn't 0" : "to keep its whole part")}");
                 return e;
             }
 
@@ -8493,7 +8600,8 @@ namespace Phi.Compiler.Semantics
             }
             if (e.Type.IsWide && (target.IsNumeric || target.IsMethod))
             {
-                Error(e.Span, $"{what} is {A(target)}, and this is {A(e.Type)}, which may not fit; write `as {target}` to keep its low 32 bits");
+                Error(e.Span, target == PhiType.Bool ? $"{what} is {A(target)}, and this is {A(e.Type)}; write `as bln` for whether it isn't 0"
+                    : $"{what} is {A(target)}, and this is {A(e.Type)}, which may not fit; write `as {target}` to keep its low 32 bits");
                 return e;
             }
 
@@ -8563,7 +8671,9 @@ namespace Phi.Compiler.Semantics
     /// <summary>Evaluates expressions whose value is known at compile time, with 32-bit wraparound.</summary>
     public static class ConstantFolder
     {
-        public static long? Evaluate(Expr e)
+        /// <param name="casts">Through `as` too, for a constant's own value. Anywhere else a number with an `as` isn't
+        /// known: it says a sum that wraps, or a sign that changes, is meant, and the checks of known numbers leave it be.</param>
+        public static long? Evaluate(Expr e, bool casts = false)
         {
             switch (e)
             {
@@ -8576,20 +8686,35 @@ namespace Phi.Compiler.Semantics
                 case SizeofExpr s: return s.Value;
                 case UnaryExpr u:
                 {
-                    long? v = Evaluate(u.Operand);
+                    long? v = Evaluate(u.Operand, casts);
                     if (v == null) return null;
                     if (u.Type.IsWide)
                         return u.Op switch { UnaryOp.Negate => -v.Value, UnaryOp.BitNot => ~v.Value, _ => v.Value == 0 ? 1 : 0 };
+                    bool plain = u.Operand.Type.IsUnsigned32;
                     return u.Op switch
                     {
-                        UnaryOp.Negate => Wrap(-v.Value),
-                        UnaryOp.BitNot => Wrap(~v.Value),
+                        UnaryOp.Negate => Wrap(-v.Value, plain),
+                        UnaryOp.BitNot => Wrap(~v.Value, plain),
                         _ => v.Value == 0 ? 1 : 0,
                     };
                 }
+                // (n as u8): what the type keeps of it
+                case CastExpr c when (casts || c.SameValue) && !c.Type.IsArray && Evaluate(c.Operand, casts) is long given:
+                    return c.Type.Kind switch
+                    {
+                        TypeKind.I8 => (sbyte)given,
+                        TypeKind.U8 or TypeKind.Chr => (byte)given,
+                        TypeKind.I16 => (short)given,
+                        TypeKind.U16 => (ushort)given,
+                        TypeKind.I32 or TypeKind.Enum => (int)given,
+                        TypeKind.U32 => (uint)given,
+                        TypeKind.I64 or TypeKind.U64 => given,
+                        TypeKind.Bool => given != 0 ? 1 : 0,
+                        _ => null,
+                    };
                 case BinaryExpr b when !b.Left.Type.IsString:
                 {
-                    long? l = Evaluate(b.Left), r = Evaluate(b.Right);
+                    long? l = Evaluate(b.Left, casts), r = Evaluate(b.Right, casts);
                     if (l == null || r == null) return null;
                     if (b.Left.Type.IsWide || b.Right.Type.IsWide) return EvaluateWide(b, l.Value, r.Value);
 
@@ -8599,18 +8724,18 @@ namespace Phi.Compiler.Semantics
 
                     return b.Op switch
                     {
-                        BinaryOp.Add => Wrap((long)x + y),
-                        BinaryOp.Subtract => Wrap((long)x - y),
-                        BinaryOp.Multiply => Wrap((long)x * y),
+                        BinaryOp.Add => Wrap((long)x + y, unsigned),
+                        BinaryOp.Subtract => Wrap((long)x - y, unsigned),
+                        BinaryOp.Multiply => Wrap((long)x * y, unsigned),
                         // (the least int by -1 has no answer in an int: the code stops there, as at a division by 0)
-                        BinaryOp.Divide => y == 0 || !unsigned && x == int.MinValue && y == -1 ? null : unsigned ? Wrap(ux / uy) : Wrap(x / y),
-                        BinaryOp.Modulo => y == 0 || !unsigned && x == int.MinValue && y == -1 ? null : unsigned ? Wrap(ux % uy) : Wrap(x % y),
-                        BinaryOp.Power => Power(x, y),
-                        BinaryOp.BitAnd => x & y,
-                        BinaryOp.BitOr => x | y,
-                        BinaryOp.BitXor => x ^ y,
-                        BinaryOp.ShiftLeft => Wrap((long)x << (y & 31)),
-                        BinaryOp.ShiftRight => unsigned ? Wrap(ux >> (y & 31)) : x >> (y & 31),
+                        BinaryOp.Divide => y == 0 || !unsigned && x == int.MinValue && y == -1 ? null : unsigned ? ux / uy : Wrap(x / y),
+                        BinaryOp.Modulo => y == 0 || !unsigned && x == int.MinValue && y == -1 ? null : unsigned ? ux % uy : Wrap(x % y),
+                        BinaryOp.Power => Wrap(Power(x, y), unsigned),
+                        BinaryOp.BitAnd => Wrap(x & y, unsigned),
+                        BinaryOp.BitOr => Wrap(x | y, unsigned),
+                        BinaryOp.BitXor => Wrap(x ^ y, unsigned),
+                        BinaryOp.ShiftLeft => Wrap((long)x << (y & 31), unsigned),
+                        BinaryOp.ShiftRight => unsigned ? ux >> (y & 31) : x >> (y & 31),
                         BinaryOp.Equal => x == y ? 1 : 0,
                         BinaryOp.NotEqual => x != y ? 1 : 0,
                         BinaryOp.Less => (unsigned ? ux < uy : x < y) ? 1 : 0,
@@ -8626,8 +8751,8 @@ namespace Phi.Compiler.Semantics
             return null;
         }
 
-        /// <summary>32-bit two's complement, like the CPU.</summary>
-        static long Wrap(long v) => (int)v;
+        /// <summary>32 bits of it, like the CPU: an int's (two's complement), or a u32's, which is never below 0.</summary>
+        static long Wrap(long v, bool unsigned = false) => unsigned ? (uint)v : (int)v;
 
         /// <summary>x to the power y in 32 bits, as the code does it: a power below 0 is 0.</summary>
         static long Power(int x, int y)

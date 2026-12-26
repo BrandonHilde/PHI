@@ -225,13 +225,13 @@ phi.X86Data:Library
 		;;
 		Word text: (ArmData.AsText: v.static_values:0);
 		int room: (Words.Size: text) + 1;
-		call Text: (label '__text') text room;
+		call Text: ('TEXT_' label) text room;
 		str end_: '   ; a str that grows: its text, its room';
 		if X86.bits64
-			call Line: (label ': dq ' label '__text\n    dd ' room ' | 0x80000000, 0' end_);
+			call Line: (label ': dq TEXT_' label '\n    dd ' room ' | 0x80000000, 0' end_);
 		;;
 		else
-			call Line: (label ': dd ' label '__text, ' room ' | 0x80000000' end_);
+			call Line: (label ': dd TEXT_' label ', ' room ' | 0x80000000' end_);
 		;;
 	[end]
 
@@ -294,14 +294,14 @@ phi.X86Data:Library
 			if k < v.static_values.len
 				text is (ArmData.AsText: v.static_values:k);
 			;;
-			call Text: (label '__' k) text v.capacity;
+			call Text: ('ITEM' k '_' label) text v.capacity;
 		;;
 		call A: label;
 		if X86.bits64 call A: ': dq ';
 		if not X86.bits64 call A: ': dd ';
 		while int k: 0; k < count; k++;
 			if k > 0 call A: ', ';
-			call A: (label '__' k);
+			call A: ('ITEM' k '_' label);
 		;;
 		call out_.AddByte: '\n';
 		if v.growing_elements

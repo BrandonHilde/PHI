@@ -38,6 +38,7 @@ phi.Statements:Library
 		loop_depth is 0;
 		made_count is 0;
 		at_class_level is false;
+		whole_names_known is false;
 	[end]
 
 	[Body: Stmts body; ref Scope scope; bln class_level: false;]
@@ -104,12 +105,12 @@ phi.Statements:Library
 		if decl.symbol is empty return;
 		ref VariableSymbol v: decl.symbol;
 		if scope.method_ exists
-			v.label is (Declaring.LabelOf: scope.method_.label decl.name);
+			v.label is (Naming.LabelLocal: scope.method_.label decl.name);
 			v.is_local is true;
 			scope.method_.locals++ v;
 			return;
 		;;
-		v.label is (Declaring.LabelOf: (Naming.Label: scope.class_.name) decl.name);
+		v.label is (Naming.LabelVariable: scope.class_.name decl.name);
 	[end]
 
 	# another of the binder's own, by its number: ref#held#3
@@ -435,7 +436,7 @@ phi.Statements:Library
 		int counters: Ranges.counters.len;
 		int measured: Ranges.below_lengths.len;
 		CounterRange counted;
-		if (Counted: loop counted)
+		if (Counted: loop scope counted)
 			Ranges.counters++ counted;
 			ref VariableSymbol text;
 			if (counted.range.NeverNegative)
@@ -467,8 +468,9 @@ phi.Statements:Library
 	# A loop that counts up from a start to a limit, by a number written in place (while u32 i: 1; i <= 3; i++;
 	# while int i: 0; i < count; i++;), with nothing in its body that sets the counter or takes its address:
 	# in the body, the counter is between the least the start can be and the most the limit can be (0 up to
-	# an int's greatest, for count).
-	[Counted: ref WhileStmt loop; CounterRange counted; : bln]
+	# an int's greatest, for count). A class's own counter is any method's to set too: one that does, and a call in
+	# the loop, and nothing is known.
+	[Counted: ref WhileStmt loop; ref Scope scope; CounterRange counted; : bln]
 		if loop.init is empty or loop.step is empty return false;
 		ref VariableSymbol i: loop.init.symbol;
 		if i is empty return false;
@@ -533,7 +535,7 @@ phi.Statements:Library
 		past is high;
 		call past.Add: by;
 		if (past.Compare: whole.high) > 0 return false;
-		if (Sets: loop.body i.name) return false;
+		if (Sets: loop i scope) return false;
 		counted.counter is i;
 		counted.range.low is start.low;
 		counted.range.high is high;
@@ -546,37 +548,170 @@ phi.Statements:Library
 		;;
 	[end: false]
 
-	# whether something in a body that isn't bound yet (so by name) sets a variable, or takes its address
-	[Sets: Stmts body; Word name: Word.NONE; : bln]
+	# what a statement or an expression sets, or takes the address of (none for the rest)
+	[SetBy: ref Stmt one; ref Expr value; ref Expr target;]
+		if value exists
+			when value
+				is AddrExpr a
+					target is a.operand;
+				;;
+				is AtomicExpr a
+					target is a.target;
+				;;
+				else
+				;;
+			;;
+			return;
+		;;
+		when one
+			is AssignStmt a
+				target is a.target;
+			;;
+			is CallStmt c
+				target is c.result_target;
+			;;
+			is AskStmt a
+				target is a.target;
+			;;
+			is StringBuildStmt b
+				target is b.target;
+			;;
+			is AtomicStmt a
+				target is a.target;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# Whether something in a loop's body, which isn't bound yet (so by name), or its test sets its counter, or takes its
+	# address. A class's own can be set by a method, too, if any is called.
+	[Sets: ref WhileStmt loop; ref VariableSymbol i; ref Scope scope; : bln]
 		new Nodes all;
-		call all.Body: body;
+		call all.Body: loop.body;
+		call all.Add: loop.condition;
+		bln calls: false;
 		while (all.Next)
+			ref Expr target;
+			call SetBy: all.statement all.expression target;
+			if (Names: target i.name) return true;
 			if all.expression exists
-				if all.expression is AddrExpr a
-					if (Names: a.operand name) return true;
+				when all.expression
+					is CallExpr c
+						calls is true;
+					;;
+					# ((Name) is a call with nothing given)
+					is NameExpr n
+						if n.in_parens
+							calls is true;
+						;;
+					;;
+					is MemberExpr m
+						if m.in_parens
+							calls is true;
+						;;
+					;;
+					else
+					;;
 				;;
 				continue;
 			;;
 			when all.statement
-				is AssignStmt a
-					if (Names: a.target name) return true;
+				is VarDecl d
+					if d.name is i.name return true;
 				;;
 				is CallStmt c
-					if (Names: c.result_target name) return true;
-				;;
-				is AskStmt a
-					if a.target.name is name return true;
-				;;
-				is StringBuildStmt b
-					if (Names: b.target name) return true;
-				;;
-				is AtomicStmt a
-					if (Names: a.target name) return true;
-				;;
-				is VarDecl d
-					if d.name is name return true;
+					calls is true;
 				;;
 				else
+				;;
+			;;
+		;;
+		if i.is_local or not calls return false;
+	[end: (SetByAMethod: i scope.class_)]
+
+	# the names with a class before them (Class.name) that anything in the program sets, once they're asked for
+	new ByWord set_by_whole_name;
+	bln whole_names_known: false;
+
+	# whether a method of the class sets one of its variables, by its name, or anything does by Class.name
+	[SetByAMethod: ref VariableSymbol v; ref ClassDecl owner; : bln]
+		if not whole_names_known
+			whole_names_known is true;
+			call set_by_whole_name.Clear;
+			new Nodes all;
+			call all.Program: Binder.syntax_;
+			while (all.Next)
+				ref Expr target;
+				call SetBy: all.statement all.expression target;
+				if target is empty continue;
+				if target is NameExpr n
+					if (Naming.HasDot: n.name) call set_by_whole_name.Set: n.name 1;
+				;;
+			;;
+		;;
+		if (set_by_whole_name.Get: (Naming.Joined: owner.name v.name)) is not 0 return true;
+		while each m in owner.methods
+			bln own: false;
+			while each p in m.parameters
+				if p.name is v.name
+					own is true;
+				;;
+			;;
+			if own continue;
+			if (SetIn: m.body v.name) return true;
+			ref Stmt none;
+			ref Expr result: m.result;
+			if (SetUnder: none result v.name) return true;
+		;;
+	[end: false]
+
+	# whether a statement, or an expression, or anything in it sets a name
+	[SetUnder: ref Stmt one; ref Expr value; Word name: Word.NONE; : bln]
+		new Nodes all;
+		if one exists call all.Statement: one;
+		if value exists call all.Expression: value;
+		while (all.Next)
+			ref Expr target;
+			call SetBy: all.statement all.expression target;
+			if (Names: target name) return true;
+		;;
+	[end: false]
+
+	# Whether statements set a name that isn't one they declare: a variable declared in a block (or a loop's counter) is
+	# another one of that name, to the block's end.
+	[SetIn: Stmts body; Word name: Word.NONE; : bln]
+		ref Stmt nothing;
+		ref Expr none;
+		while each s in body.list
+			when s
+				is VarDecl d
+					if (SetUnder: s none name) return true;
+					if d.name is name return false;
+				;;
+				is WhileStmt w
+					if w.init exists
+						ref Stmt init: w.init;
+						if (SetUnder: init none name) return true;
+						if w.init.name is name continue;
+					;;
+					if (SetUnder: nothing w.condition name) return true;
+					if (SetUnder: w.step none name) return true;
+					if (SetIn: w.body name) return true;
+				;;
+				is IfStmt i
+					if (SetUnder: nothing i.condition name) return true;
+					if (SetIn: i.then name) return true;
+					if i.has_else and (SetIn: i.otherwise name) return true;
+				;;
+				is UnsafeStmt u
+					if (SetIn: u.body name) return true;
+				;;
+				is LockedStmt l
+					if (SetIn: l.body name) return true;
+				;;
+				else
+					if (SetUnder: s none name) return true;
 				;;
 			;;
 		;;
@@ -1059,7 +1194,7 @@ phi.Statements:Library
 	# ---------------------------------------------------------------- variables
 
 	# a value that's known when the program is built, and goes in its data
-	[Constant: ref Expr e; StaticValue value; : bln]
+	[Constant: ref Expr e; StaticValue value; ptr<PhiType> goes_in: 0; : bln]
 		value.is_text is false;
 		value.is_float is false;
 		value.text is Word.NONE;
@@ -1094,6 +1229,27 @@ phi.Statements:Library
 		i64 number: 0;
 		if not (Folding.Evaluate: e addr number) return false;
 		value.number is number;
+		if (type.IsChar) and (goes_in.IsString)
+			# (a chr's is its character, not its number)
+			str letter: '';
+			if number is not 0
+				letter is number as chr;
+			;;
+			value.is_text is true;
+			value.text is (Words.Of: letter);
+			return true;
+		;;
+		bln float: type.kind is TypeKind.U64 and number < 0;
+		if float
+			float is (goes_in.IsFloat);
+		;;
+		if float
+			# (kept in an i64's bits, where one of 2^63 or more is below 0)
+			f64 whole: number as u64 as f64;
+			ptr<i64> bits: (addr whole) as ptr<i64>;
+			value.is_float is true;
+			value.number is bits:0;
+		;;
 	[end: true]
 
 	[Variable: ref VarDecl decl; ref Scope scope; bln class_level: false;]
@@ -1155,7 +1311,7 @@ phi.Statements:Library
 				break;
 			;;
 			known++;
-			if not (Constant: decl.values.list:i known:(known.len - 1))
+			if not (Constant: decl.values.list:i known:(known.len - 1) element)
 				constant is false;
 				break;
 			;;

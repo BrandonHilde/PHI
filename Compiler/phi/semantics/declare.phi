@@ -396,12 +396,11 @@ phi.Declaring:Library
 	# apart (a library) can use them by that name; asm blocks use {name}. Method variables are qualified too.
 	[Labels]
 		while each scope in Binder.scopes
-			Word its: (Naming.Label: scope.class_.name);
 			while int i: 0; i < scope.names.words.len; i++;
 				ref Symbol symbol: scope.names.symbols:i;
 				if symbol is VariableSymbol v
 					# by the name it's under: one declared again in a separate block is name#1, ...
-					v.label is (LabelOf: its scope.names.words:i);
+					v.label is (Naming.LabelVariable: scope.class_.name scope.names.words:i);
 				;;
 			;;
 		;;
@@ -416,7 +415,7 @@ phi.Declaring:Library
 		while int i: 0; i < scope.names.words.len; i++;
 			ref Symbol symbol: scope.names.symbols:i;
 			if symbol is VariableSymbol v
-				v.label is (LabelOf: m.label scope.names.words:i);
+				v.label is (Naming.LabelLocal: m.label scope.names.words:i);
 				v.is_local is true;
 				if not v.is_parameter
 					ref VariableSymbol own: v as ref;
@@ -425,19 +424,6 @@ phi.Declaring:Library
 			;;
 		;;
 	[end]
-
-	[LabelOf: Word owner: Word.NONE; Word key: Word.NONE; : Word]
-		str label: ('VALUE_' (Words.Text: owner) '_');
-		ptr<u8> text: (Words.Text: key);
-		while int i: 0; i < (Words.Size: key); i++;
-			if text:i is '#'
-				label++ '_';
-			;;
-			else
-				label++ text:i as chr;
-			;;
-		;;
-	[end: (Words.Of: label)]
 
 	# A method by its whole name. While the classes are being declared, one that's still to come is
 	# declared here, when it's asked for: the x of while each x in r.list (r a ref) and in
@@ -851,14 +837,22 @@ phi.Declaring:Library
 
 		str what: ('constant \'' name '\'');
 		ref Expr value: c.value;
-		call Converting.Convert: value type what;
 		i64 known: 0;
-		if not (Folding.Evaluate: value addr known)
+		# (a number that's known is held to what any other value going in is: const u8 C: -1 was 255; a character, ':', is a
+		# number once it's converted)
+		if (Folding.OfConstant: value addr known)
+			call Ranges.ConvertChecked: value type what;
+		;;
+		else
+			call Converting.Convert: value type what;
+		;;
+		if not (Folding.OfConstant: value addr known)
 			call WrongIn: c.value ('the value of constant \'' name '\' must be known when the program is built');
 			return;
 		;;
 		c.has_known_value is true;
 		c.known_value is known;
+		c.known_unsigned is (type.kind is TypeKind.U64);
 		ref Symbol whole;
 		call Lookup.Constant: c.name known type whole;
 		call scope.names.Set: c.name whole;
@@ -921,9 +915,14 @@ phi.Declaring:Library
 		ptr<PhiType> type: (Binder.TypeOf: e);
 		if (type.IsFloat) return false;
 		i64 whole: 0;
-		if not (Folding.Evaluate: e addr whole) return false;
-		value:0 is whole as f64;
+		if not (Folding.OfConstant: e addr whole) return false;
+		value:0 is (AsFloat: whole type);
 	[end: true]
+
+	# a whole number that's known, as a float: a u64 is kept in an i64's bits, so one of 2^63 or more is below 0 there
+	[AsFloat: i64 whole: 0; ptr<PhiType> type: 0; : f64]
+		if type.kind is TypeKind.U64 return whole as u64 as f64;
+	[end: whole as f64]
 
 	# ---------------------------------------------------------------- methods
 
@@ -981,7 +980,7 @@ phi.Declaring:Library
 		;;
 		else
 			symbol.name is (Naming.Joined: class_scope.class_.name name);
-			str label: ('M_' (Words.Text: (Naming.Label: class_scope.class_.name)) '_' (Words.Text: (Naming.Label: name)));
+			str label: ('M_' (Words.Text: (Naming.LabelOwner: class_scope.class_.name)) '_' (Words.Text: (Naming.LabelEnd: name)));
 			symbol.label is (Words.Of: label);
 		;;
 

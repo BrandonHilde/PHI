@@ -543,6 +543,7 @@ struct.ConstDecl has Stmt
 	# set by the binder: its value, or that of one with a point (const f64 HALF: 0.5;)
 	bln has_known_value;
 	i64 known_value;
+	bln known_unsigned;              # that value is a u64's, kept in an i64's bits (so one of 2^63 or more is below 0 here)
 	bln has_known_float;
 	f64 known_float;
 
@@ -964,6 +965,7 @@ struct.CastExpr has Expr
 	ExprHead head;
 	ref Expr operand;
 	ref TypeRef target_type;
+	bln same_value;                  # the binder's own, into a type that holds every value the operand has: a number that's known still is
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]

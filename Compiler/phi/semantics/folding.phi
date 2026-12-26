@@ -9,6 +9,16 @@ phi.Folding:Library
 {
 	const int LEAST: -2147483648;
 
+	# Through `as` too, for a constant's own value. Anywhere else a number with an `as` isn't known: it says a sum that
+	# wraps, or a sign that changes, is meant, and the checks of known numbers leave it be.
+	bln casts: false;
+
+	[OfConstant: ref Expr e; ptr<i64> value: 0; : bln]
+		casts is true;
+		bln known: (Evaluate: e value);
+		casts is false;
+	[end: known]
+
 	# whether it's known, with the value put at an address
 	[Evaluate: ref Expr e; ptr<i64> value: 0; : bln]
 		when e
@@ -67,9 +77,20 @@ phi.Folding:Library
 					wide is (u.head.type.IsWide);
 				;;
 				if not wide
-					value:0 is (Wrap: value:0);
+					ref Expr of: u.operand;
+					bln unsigned: (of.Head).type is not 0;
+					if unsigned
+						unsigned is ((of.Head).type.IsUnsigned32);
+					;;
+					value:0 is (Wrap: value:0 unsigned);
 				;;
 				return true;
+			;;
+			is CastExpr c
+				# (n as u8): what the type keeps of it
+				if not casts and not c.same_value or c.head.type is 0 return false;
+				if (c.head.type.IsArray) or not (Evaluate: c.operand value) return false;
+				return (Kept: c.head.type value);
 			;;
 			is BinaryExpr b
 				return (Binary: b value);
@@ -79,9 +100,43 @@ phi.Folding:Library
 		;;
 	[end: false]
 
-	# 32-bit two's complement, like the CPU
-	[Wrap: i64 v: 0; : i64]
+	# 32 bits of it, like the CPU: an int's (two's complement), or a u32's, which is never below 0
+	[Wrap: i64 v: 0; bln unsigned: false; : i64]
+		if unsigned return v & 0xFFFFFFFF;
 	[end: v as int]
+
+	# what a type keeps of a number, for `as`; false for a type that isn't a number's
+	[Kept: ptr<PhiType> t: 0; ptr<i64> value: 0; : bln]
+		i64 v: value:0;
+		when t.kind
+			is TypeKind.I8
+				value:0 is v as i8;
+			;;
+			is TypeKind.U8 TypeKind.CHR
+				value:0 is v & 0xFF;
+			;;
+			is TypeKind.I16
+				value:0 is v as i16;
+			;;
+			is TypeKind.U16
+				value:0 is v & 0xFFFF;
+			;;
+			is TypeKind.I32 TypeKind.ENUM
+				value:0 is v as int;
+			;;
+			is TypeKind.U32
+				value:0 is v & 0xFFFFFFFF;
+			;;
+			is TypeKind.I64 TypeKind.U64
+			;;
+			is TypeKind.BOOL
+				value:0 is (v is not 0) as i64;
+			;;
+			else
+				return false;
+			;;
+		;;
+	[end: true]
 
 	[Binary: BinaryExpr b; ptr<i64> value: 0; : bln]
 		ptr<PhiType> left: ((b.left).Head).type;
@@ -107,19 +162,19 @@ phi.Folding:Library
 		int by: (y & 31) as int;
 		when b.op
 			is BinaryOp.ADD
-				value:0 is (Wrap: x + y);
+				value:0 is (Wrap: (x + y) unsigned);
 			;;
 			is BinaryOp.SUBTRACT
-				value:0 is (Wrap: x - y);
+				value:0 is (Wrap: (x - y) unsigned);
 			;;
 			is BinaryOp.MULTIPLY
-				value:0 is (Wrap: x * y);
+				value:0 is (Wrap: (x * y) unsigned);
 			;;
 			# (the least int by -1 has no answer in an int: the code stops there, as at a division by 0)
 			is BinaryOp.DIVIDE
 				if y is 0 or (not unsigned and y is -1 and x is LEAST) return false;
 				if unsigned
-					value:0 is (Wrap: ux / uy);
+					value:0 is ux / uy;
 				;;
 				else
 					value:0 is (Wrap: x / y);
@@ -128,30 +183,30 @@ phi.Folding:Library
 			is BinaryOp.MODULO
 				if y is 0 or (not unsigned and y is -1 and x is LEAST) return false;
 				if unsigned
-					value:0 is (Wrap: ux % uy);
+					value:0 is ux % uy;
 				;;
 				else
 					value:0 is (Wrap: x % y);
 				;;
 			;;
 			is BinaryOp.POWER
-				value:0 is (Power: x y);
+				value:0 is (Wrap: (Power: x y) unsigned);
 			;;
 			is BinaryOp.BIT_AND
-				value:0 is x & y;
+				value:0 is (Wrap: (x & y) unsigned);
 			;;
 			is BinaryOp.BIT_OR
-				value:0 is x | y;
+				value:0 is (Wrap: (x | y) unsigned);
 			;;
 			is BinaryOp.BIT_XOR
-				value:0 is x ^ y;
+				value:0 is (Wrap: (x ^ y) unsigned);
 			;;
 			is BinaryOp.SHIFT_LEFT
-				value:0 is (Wrap: x << by);
+				value:0 is (Wrap: (x << by) unsigned);
 			;;
 			is BinaryOp.SHIFT_RIGHT
 				if unsigned
-					value:0 is (Wrap: ux >> by);
+					value:0 is ux >> by;
 				;;
 				else
 					value:0 is x >> by;

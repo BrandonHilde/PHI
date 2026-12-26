@@ -1,0 +1,7 @@
+caught index out of range
+added 11
+small 3
+jumped to 5
+list 7234 11 22
+
+PHI: index out of range on line 34 in class_counter_program.phi

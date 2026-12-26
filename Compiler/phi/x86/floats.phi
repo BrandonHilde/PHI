@@ -203,6 +203,9 @@ phi.X86Floats:Library
 				k is k & 0xFFFFFFFF;
 			;;
 			f64 value: k as f64;
+			if t.kind is TypeKind.U64
+				value is k as u64 as f64;
+			;;
 			call Constant: value (k is 0) (k is 1);
 			return;
 		;;

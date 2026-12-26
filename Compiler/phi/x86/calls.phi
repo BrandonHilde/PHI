@@ -285,8 +285,14 @@ phi.X86Calls:Library
 				pushed++ one;
 				continue;
 			;;
-			call X86Values.Of: value;
-			if (t.IsString) and not (IsText: (Binder.TypeOf: value)) call WrittenOut: (Binder.TypeOf: value);
+			ptr<PhiType> its: (Binder.TypeOf: value);
+			if (t.IsString) and (IsWritten: its)
+				call X86Texts.NumberText: value;
+			;;
+			else
+				call X86Values.Of: value;
+				if (t.IsString) and not (IsText: its) call WrittenOut: its;
+			;;
 			call X86.E: 'push eax';
 			pushed++ X86.slot;
 		;;
@@ -357,6 +363,10 @@ phi.X86Calls:Library
 			if (result.IsWide)
 				call X86Floats.PushAndLoad: 'qword' 'edx' 'eax';
 			;;
+			elif (result.IsUnsigned32)
+				call X86.E: 'xor edx, edx            ; (a u32: 0 or more)';
+				call X86Floats.PushAndLoad: 'qword' 'edx' 'eax';
+			;;
 			elif not (result.IsFloat)
 				call X86Floats.PushAndLoad: 'dword' 'eax';
 			;;
@@ -370,6 +380,12 @@ phi.X86Calls:Library
 			;;
 			call X86Wide.Store: target;
 			return;
+		;;
+		if t is Types.bln_ and result is not Types.bln_
+			# (true when it isn't 0: a bln has room for its low byte only)
+			call X86.E: 'test eax, eax';
+			call X86.E: 'setnz al';
+			call X86.E: 'movzx eax, al';
 		;;
 		if (t.IsString)
 			call X86Texts.Store: target (IsText: result) false (result.IsUnsigned32);
@@ -868,11 +884,15 @@ phi.X86Calls:Library
 		return_used is false;
 		X86Held.result_type is m.return_type;
 
+		# (unsafe is the caller's: the method's own indexes are checked, as when it's called)
+		int outer_unsafe: X86Places.unsafe_depth;
+		X86Places.unsafe_depth is 0;
 		call X86Statements.All: m.decl.body;
 		if m.decl.result exists
 			call X86.Source: (m.decl.result.Head).start;
 			call X86Values.Of: m.decl.result;
 		;;
+		X86Places.unsafe_depth is outer_unsafe;
 		if return_used call X86.Here: return_label;
 		call X86.Comment: (name ', written out up to here');
 

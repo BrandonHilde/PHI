@@ -123,6 +123,7 @@ phi.Arithmetic:Library
 			return;
 		;;
 		c.head.type is to;
+		if to is Types.bln_ call Ranges.Truth: c.operand;
 	[end]
 
 	[CanCast: ptr<PhiType> t: 0; : bln]
@@ -370,8 +371,8 @@ phi.Arithmetic:Library
 			ptr<PhiType> wider: (MixedSigns: b 32 scope);
 			if wider is not 0
 				# an int and a u32 that the compiler can't see share a type: both as i64s, which hold either
-				call Ranges.Recast: b.left wider;
-				call Ranges.Recast: b.right wider;
+				call Ranges.Recast: b.left wider true;
+				call Ranges.Recast: b.right wider true;
 				call AnswerIs: b wider;
 				b.mixed_sum is not comparison;
 				call ConstantFits: b wider;
@@ -573,10 +574,10 @@ phi.Arithmetic:Library
 		if (unsigned_range.high.Compare: holds.high) <= 0
 			# never past the signed type's top: as the signed type, with nothing to check
 			if left_unsigned
-				call Ranges.Recast: b.left signed_type;
+				call Ranges.Recast: b.left signed_type true;
 			;;
 			else
-				call Ranges.Recast: b.right signed_type;
+				call Ranges.Recast: b.right signed_type true;
 			;;
 			if width is 64 return Types.i64_;
 			return 0;

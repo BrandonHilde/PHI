@@ -147,7 +147,13 @@ struct.InterfaceWriter
 			while each s in c.body.list
 				when s
 					is ConstDecl k
-						if k.has_known_value call T: ('\tconst ' (Words.Text: (parser.Written: k.type)) ' ' (Words.Text: k.name) ': ' k.known_value ';\n');
+						if k.has_known_value
+							str number: k.known_value;
+							if k.known_unsigned
+								number is k.known_value as u64;
+							;;
+							call T: ('\tconst ' (Words.Text: (parser.Written: k.type)) ' ' (Words.Text: k.name) ': ' number ';\n');
+						;;
 						if k.has_known_value or not k.has_known_float continue;
 						call T: ('\tconst ' (Words.Text: (parser.Written: k.type)) ' ' (Words.Text: k.name) ': ');
 						call Float: k.known_float;

@@ -225,40 +225,108 @@ phi.Naming:Library
 		str whole: ((Words.Text: before) '.' (Words.Text: after));
 	[end: (Words.Of: whole)]
 
-	# A struct's (or its methods' class's) name as part of an assembly label: Stack<int> is Stack_of_int,
-	# and Map<str ptr<u8>> is Map_of_str_ptr_of_u8 (Templates.Label). A name with none of that in it is itself.
-	[Label: Word name: Word.NONE; : Word]
+	# ---------------------------------------------------------------- names in assembly labels
+	#
+	# No two things in a program have the same label. No name starts with a digit, so a digit says what comes after it isn't
+	# the name as it's written: with the names just joined by _, a class A's b_c and a class A_b's c were one variable, and
+	# Stack<int>'s methods Stack_of_int's (Templates.LabelEnd and the rest).
+
+	[Plain: Word name: Word.NONE; : bln]
 		ptr<u8> text: (Words.Text: name);
-		bln plain: true;
 		while int i: 0; i < (Words.Size: name); i++;
-			if text:i is '<' or text:i is '['
-				plain is false;
-				break;
-			;;
+			u8 c: text:i;
+			if not (c >= 'a' and c <= 'z') and not (c >= 'A' and c <= 'Z') and not (c >= '0' and c <= '9') and c is not '_' return false;
 		;;
-		if plain return name;
-		str label: '';
+	[end: true]
+
+	# A name that a label can't have in it (Stack<int>, x#1, one with an accent), in letters, digits and _ after a 0:
+	# Stack<int> is 0Stack_of_int_end, x#1 is 0x_h1. Each _ after it is the start of what one of its characters became, and a
+	# _ of the name's own is two.
+	[Coded: Word name: Word.NONE; str first: '0'; : str]
+		str label: first;
+		ptr<u8> text: (Words.Text: name);
+		ptr<u8> digits: '0123456789abcdef';
 		while int i: 0; i < (Words.Size: name); i++;
-			when text:i
+			u8 c: text:i;
+			when c
+				is '_'
+					label++ '__';
+				;;
 				is '<'
 					label++ '_of_';
 				;;
-				is '>' ']'
+				is '>'
+					label++ '_end';
 				;;
 				is ' '
-					label++ '_';
+					label++ '_and_';
 				;;
 				is ':'
-					label++ '_to';
+					label++ '_to_';
 				;;
+				# (int[4], a row, is int_by_4_row)
 				is '['
 					label++ '_by_';
 				;;
+				is ']'
+					label++ '_row';
+				;;
+				is '#'
+					label++ '_h';
+				;;
 				else
-					label++ text:i as chr;
+					if (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9')
+						label++ c as chr;
+					;;
+					else
+						label++ '_x' (digits:(c >> 4) as chr) (digits:(c & 15) as chr);
+					;;
 				;;
 			;;
 		;;
+	[end: label]
+
+	# a name that ends a label, or is all of it after what kind it is: a method's or a variable's
+	[LabelEnd: Word name: Word.NONE; : Word]
+		if (Plain: name) return name;
+	[end: (Words.Of: (Coded: name))]
+
+	# A class's name at the start of a label, before a _ and one of its own names: as it is with no _ in it, or with its
+	# length before it, which says where it ends (a class A_b is 3A_b).
+	[LabelOwner: Word name: Word.NONE; : Word]
+		str label: '';
+		if (Plain: name)
+			ptr<u8> text: (Words.Text: name);
+			bln whole: true;
+			while int i: 0; i < (Words.Size: name); i++;
+				if text:i is '_'
+					whole is false;
+				;;
+			;;
+			if whole return name;
+			label is ((Words.Size: name) (Words.Text: name));
+			return (Words.Of: label);
+		;;
+		str coded: (Coded: name '');
+		label is ('0' coded.len coded);
+	[end: (Words.Of: label)]
+
+	# A struct's name at the end of one of the generator's own labels (phi_free_Node): with a 0 if it doesn't start with a
+	# capital, as the runtime's own endings don't (phi_array_free_b4).
+	[LabelStruct: ref StructSymbol s; : Word]
+		if s is Structs.text return s.name;
+		ptr<u8> text: (Words.Text: s.name);
+		if text:0 >= 'A' and text:0 <= 'Z' and (Plain: s.name) return s.name;
+	[end: (Words.Of: (Coded: s.name))]
+
+	# a class's variable's label: VALUE_Class_name
+	[LabelVariable: Word owner: Word.NONE; Word name: Word.NONE; : Word]
+		str label: ('VALUE_' (Words.Text: (LabelOwner: owner)) '_' (Words.Text: (LabelEnd: name)));
+	[end: (Words.Of: label)]
+
+	# a method's own variable's, by the method's label: with 00 and its length first, which no class's name has
+	[LabelLocal: Word method_: Word.NONE; Word name: Word.NONE; : Word]
+		str label: ('VALUE_00' (Words.Size: method_) (Words.Text: method_) '_' (Words.Text: (LabelEnd: name)));
 	[end: (Words.Of: label)]
 }
 

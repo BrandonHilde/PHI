@@ -401,7 +401,7 @@ phi.Ranges:Library
 	[end: false]
 
 	# a whole number as another type, explicitly, its value kept (the caller knows it fits)
-	[Recast: ref Expr e; ptr<PhiType> target: 0;]
+	[Recast: ref Expr e; ptr<PhiType> target: 0; bln same_value: false;]
 		if (Binder.TypeOf: e) is target return;
 		ptr<ExprHead> head: (e.Head);
 		ref TypeRef written: new TypeRef;
@@ -414,6 +414,51 @@ phi.Ranges:Library
 		made_.head.start is head.start;
 		made_.head.stop is head.stop;
 		made_.head.type is target;
+		made_.same_value is same_value;
+		e is made_;
+	[end]
+
+	# A number that becomes a bln is true when it isn't 0, as it is in an if. (Its low byte was kept, all a bln has room for:
+	# flags & 0x100 was false, and a 2 was true in an if, but not equal to true.) One that can only be 0 or 1 goes in as it is.
+	[Truth: ref Expr e;]
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if t is Types.bln_ or not (t.IsNumeric) and not (t.IsWide) and not (t.IsMethod) and not (t.IsFloat) return;
+		Range one;
+		call one.Set: 0 1;
+		Wide known;
+		if (t.IsFloat)
+			# (never put in as it is: it's compared with 0.0)
+		;;
+		elif (Known: e known)
+			if (one.Has: known) return;
+		;;
+		elif (WholeNumber: t)
+			Range can;
+			call Of: e can;
+			if (can.Within: one) return;
+		;;
+		ptr<ExprHead> head: (e.Head);
+		int start: head.start;
+		int stop: head.stop;
+		ref Expr none;
+		if (t.IsFloat)
+			ref DecimalExpr nothing: new DecimalExpr;
+			nothing.head.start is start;
+			nothing.head.stop is stop;
+			none is nothing;
+		;;
+		else
+			call Making.Number: 0 as i64 start stop none;
+		;;
+		ptr<ExprHead> its: (none.Head);
+		its.type is Types.int_;
+		if (t.IsFloat)
+			its.type is Types.f64_;
+		;;
+		ref Expr made_;
+		call Making.Two: BinaryOp.NOT_EQUAL e none start stop made_;
+		ptr<ExprHead> now: (made_.Head);
+		now.type is Types.bln_;
 		e is made_;
 	[end]
 
@@ -434,6 +479,11 @@ phi.Ranges:Library
 	# purpose). A change of sign alone (u32 and int, u64 and i64, i8 into u8) is checked as the program
 	# runs, except in `unsafe`, as indexes are.
 	[ConvertChecked: ref Expr e; ptr<PhiType> target: 0; ptr<u8> what: 0;]
+		if target is Types.bln_
+			call Converting.Convert: e target what;
+			call Truth: e;
+			return;
+		;;
 		ptr<PhiType> from: (Binder.TypeOf: e);
 		if from is target or not (WholeNumber: from) or not (WholeNumber: target)
 			call Converting.Convert: e target what;

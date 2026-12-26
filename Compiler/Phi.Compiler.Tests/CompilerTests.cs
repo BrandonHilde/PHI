@@ -525,7 +525,7 @@ namespace Phi.Compiler.Tests
             Assert.Contains("push ebp", asm);
             Assert.Contains("[ebp + 6]", asm);   // b, the last argument (16-bit: 2-byte return address)
             Assert.Contains("[ebp - 4]", asm);   // sum
-            Assert.DoesNotContain("VALUE_M_Test_Add_a:", asm);
+            Assert.DoesNotContain("M_Test_Add_a:", asm);
         }
 
         [Fact]

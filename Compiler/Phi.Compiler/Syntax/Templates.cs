@@ -268,18 +268,57 @@ namespace Phi.Compiler.Syntax
 
         static string Count(int n) => n == 1 ? "1 type" : $"{n} types";
 
+        // ---------------------------------------------------------------- names in assembly labels
+        //
+        // No two things in a program have the same label. No name starts with a digit, so a digit says
+        // what comes after it isn't the name as it's written: with the names just joined by _, a class
+        // A's b_c and a class A_b's c were one variable, and Stack<int>'s methods Stack_of_int's.
+
         /// <summary>
-        /// A struct's (or its methods' class's) name as part of an assembly label: Stack&lt;int&gt; is
-        /// Stack_of_int, and Map&lt;str ptr&lt;u8&gt;&gt; is Map_of_str_ptr_of_u8. A name with none of
-        /// that in it is itself.
+        /// A name that a label can't have in it (Stack&lt;int&gt;, x#1, one with an accent), in letters,
+        /// digits and _ after a 0: Stack&lt;int&gt; is 0Stack_of_int_end, x#1 is 0x_h1. Each _ after it is
+        /// the start of what one of its characters became, and a _ of the name's own is two.
         /// </summary>
-        public static string Label(string name)
+        static string Coded(string name)
         {
-            if (name.IndexOfAny(new[] { '<', '[' }) < 0) return name;
-            var label = new System.Text.StringBuilder();
-            foreach (char c in name)
-                label.Append(c switch { '<' => "_of_", '>' => "", ' ' => "_", ':' => "_to", '[' => "_by_", ']' => "", _ => c.ToString() });   // (int[4], a row, is int_by_4)
+            var label = new System.Text.StringBuilder("0");
+            foreach (byte b in System.Text.Encoding.UTF8.GetBytes(name))
+                label.Append((char)b switch
+                {
+                    '_' => "__", '<' => "_of_", '>' => "_end", ' ' => "_and_", ':' => "_to_", '[' => "_by_", ']' => "_row", '#' => "_h",   // (int[4], a row, is int_by_4_row)
+                    char c when char.IsAsciiLetterOrDigit(c) => c.ToString(),
+                    _ => $"_x{b:x2}",
+                });
             return label.ToString();
         }
+
+        static bool Plain(string name) => name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+
+        /// <summary>A name that ends a label, or is all of it after what kind it is: a method's or a variable's.</summary>
+        public static string LabelEnd(string name) => Plain(name) ? name : Coded(name);
+
+        /// <summary>
+        /// A class's name at the start of a label, before a _ and one of its own names: as it is with no _
+        /// in it, or with its length before it, which says where it ends (a class A_b is 3A_b).
+        /// </summary>
+        public static string LabelOwner(string name)
+        {
+            if (Plain(name)) return name.Contains('_') ? $"{name.Length}{name}" : name;
+            string coded = Coded(name)[1..];
+            return $"0{coded.Length}{coded}";
+        }
+
+        /// <summary>
+        /// A struct's name at the end of one of the generator's own labels (phi_free_Node): with a 0 if it
+        /// doesn't start with a capital, as the runtime's own endings don't (phi_array_free_b4).
+        /// </summary>
+        public static string LabelStruct(StructSymbol s) =>
+            s == StructSymbol.Text ? s.Name : Plain(s.Name) && char.IsAsciiLetterUpper(s.Name[0]) ? s.Name : Coded(s.Name);
+
+        /// <summary>A class's variable's label: VALUE_Class_name.</summary>
+        public static string LabelVariable(string owner, string name) => $"VALUE_{LabelOwner(owner)}_{LabelEnd(name)}";
+
+        /// <summary>A method's own variable's, by the method's label: with 00 and its length first, which no class's name has.</summary>
+        public static string LabelLocal(string method, string name) => $"VALUE_00{method.Length}{method}_{LabelEnd(name)}";
     }
 }

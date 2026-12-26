@@ -1,0 +1,43 @@
+# What a C function answers with, kept in another kind of variable: a bln is true when it isn't 0 (its low byte was kept),
+# a float gets the number, a str the digits.
+use 'msvcrt.dll' '/usr/lib/libSystem.B.dylib' 'libm.so.6' as C;
+
+phi.CAnswers:Program
+{
+	bln b: false;
+	f64 f: 0.0;
+	str s: [20];
+	i64 w: 0;
+
+	call b is C.abs: -256;
+	log 'body ' b (b is true);
+	b is (C.abs: 512);
+	log b (b is true);
+	call b is C.abs: 0;
+	log b ' ';
+	call f is C.atoi: '-7';
+	log f ' ';
+	call s is C.atoi: '-12';
+	log s ' ';
+	call w is C.atoi: '-13';
+	log w '\n';
+	call Method;
+	exit 0;
+
+	[Method]
+		bln b: false;
+		call b is C.abs: -256;
+		log 'method ' b (b is true);
+		call b is C.abs: 0;
+		log b ' ';
+		f64 f: 0.0;
+		call f is C.atoi: '-7';
+		log f ' ';
+		str s: [20];
+		call s is C.atoi: '-12';
+		log s '\n';
+	[end]
+}
+
+C.abs: int n;
+C.atoi: ptr<u8> text;

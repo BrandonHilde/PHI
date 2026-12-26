@@ -20,7 +20,7 @@ namespace Phi.Compiler.CodeGen.A64
         /// <summary>A type table's methods start after its free, clone and equal.</summary>
         const int TypeTableMethods = 24;
 
-        static string Struct(StructSymbol s) => Sym(Syntax.Templates.Label(s.Name));
+        static string Struct(StructSymbol s) => Sym(Syntax.Templates.LabelStruct(s));
 
         string ObjectRoutine(string kind, StructSymbol s)
         {

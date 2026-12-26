@@ -1,0 +1,53 @@
+# Sums of numbers that are known when the program is built give what the program would work out: a u32's stays 0 or more.
+phi.Known:Program
+{
+	const u32 BIG: 3000000000;
+	const u32 ONE: 1;
+	const u32 ALL: ~ONE;
+	const u32 TOP: ONE << 31;
+	const i64 WIDE: BIG;
+	const f64 REAL: BIG;
+	const u8 CUT: 0x1FF as u8;
+	const i8 LOW: 200 as i8;
+	const u64 MOST: -1 as u64;
+	const bln SET: 0x100 as bln;
+	const u8 COLON: ':';
+	const f64 HALF: 1.0 / 2;
+
+	const chr LETTER: 'q';
+	const chr NOTHING: 0;
+
+	i64 wide: BIG + ONE;
+	f64 real: TOP;
+	str s: TOP;
+	str letter: LETTER;
+	str nothing: NOTHING;
+	str high: 0xFFFFFFFF;
+	str low: -1;
+
+	log 'sums ' (BIG + ONE) ' ' (ALL - ONE) ' ' (BIG ^ ONE) ' ' (BIG | ONE) ' ' (BIG & ALL) ' ' (TOP >> 1) ' ' (BIG * ONE) '\n';
+	log 'kept ' wide ' ' real ' ' s ' ' WIDE ' ' REAL ' ' ((BIG + ONE) as i64) '\n';
+	log 'cut ' CUT ' ' LOW ' ' MOST ' ' SET ' ' COLON ' ' HALF ' ' (300 as u8) ' ' (-1 as u16) ' ' (0xFFFFFFFF as int) '\n';
+	log 'texts ' s ' ' letter ' ' nothing.len ' ' high ' ' low '\n';
+	call Texts;
+	call Same: BIG ONE;
+	exit 0;
+
+	# (the same made in a method: a class's own were -2147483648, 113 and -1)
+	[Texts]
+		str s: TOP;
+		str letter: LETTER;
+		str nothing: NOTHING;
+		str high: 0xFFFFFFFF;
+		str low: -1;
+		log 'texts ' s ' ' letter ' ' nothing.len ' ' high ' ' low '\n';
+	[end]
+
+	[Same: u32 big: 0; u32 one: 0;]
+		i64 a: big + one;
+		i64 b: BIG + ONE;
+		f64 c: ~one;
+		f64 d: ~ONE;
+		log 'same ' (a is b) (c is d) ((one << 31) is TOP) (((one << 31) as i64) is (TOP as i64)) '\n';
+	[end]
+}

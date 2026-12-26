@@ -45,7 +45,7 @@ phi.ArmData:Library
 	[AsText: StaticValue v; : Word]
 		if v.is_text return v.text;
 		if v.is_float return Word.NONE;
-		str digits: v.number as int;
+		str digits: v.number;
 	[end: (Words.Of: digits)]
 
 	# 0x and big letters, as each number's bits are written
@@ -103,7 +103,7 @@ phi.ArmData:Library
 			;;
 			Word text: (AsText: v.static_values:0);
 			int room: (Words.Size: text) + 1;
-			str buffer: (label '__text');
+			str buffer: ('TEXT_' label);
 			call Text: buffer text room;
 			call A64.Line: '\t.p2align 3';
 			call LabelLine: label;
@@ -228,7 +228,7 @@ phi.ArmData:Library
 			if k < v.static_values.len
 				text is (AsText: v.static_values:k);
 			;;
-			call Text: (label '__' k) text v.capacity;
+			call Text: ('ITEM' k '_' label) text v.capacity;
 		;;
 		call A64.Line: '\t.p2align 3';
 		call LabelLine: label;
@@ -236,7 +236,7 @@ phi.ArmData:Library
 			call A64.T: '\t.quad ';
 			while int k: 0; k < count; k++;
 				if k > 0 call A64.Comma;
-				call A64.T: (label '__' k);
+				call A64.T: ('ITEM' k '_' label);
 			;;
 			call A64.Stop;
 		;;

@@ -382,8 +382,9 @@ phi.X86Places:Library
 			p.computed is true;
 			return;
 		;;
-		# (an address reached through a register variable goes into ebx first, which the index is then added to)
-		if p.linear and (p.index is not 0 or not (Strings.Same: p.base 'ebx'))
+		# (an address reached through a register variable goes into ebx first, which the index is then added to: a row's, as
+		# rows:i with i in a register, or a linear one)
+		if p.index is not 0 or p.linear and not (Strings.Same: p.base 'ebx')
 			call X86.E: ('lea ebx, ' (Operand: p));
 			call p.At_: 0;
 		;;
@@ -807,6 +808,11 @@ phi.X86Places:Library
 		new Nodes all;
 		call all.Body: body;
 		while (all.Next)
+			if all.expression exists
+				if all.expression is AtomicExpr swap
+					if (Names: swap.target v) return true;
+				;;
+			;;
 			if all.statement is empty continue;
 			ref Stmt s: all.statement;
 			ref Expr target;
@@ -818,6 +824,9 @@ phi.X86Places:Library
 					target is c.result_target;
 				;;
 				is AskStmt a
+					target is a.target;
+				;;
+				is AtomicStmt a
 					target is a.target;
 				;;
 				is StringBuildStmt b

@@ -1,0 +1,5 @@
+read index out of range
+counted 3 index out of range
+fine 3 20
+
+PHI: index out of range on line 27 in unsafe_inline_program.phi

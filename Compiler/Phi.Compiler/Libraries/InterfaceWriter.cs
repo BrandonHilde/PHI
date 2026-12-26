@@ -86,7 +86,7 @@ namespace Phi.Compiler.Libraries
                 foreach (Stmt statement in c.Body)
                 {
                     if (statement is ConstDecl { KnownValue: long value } k)
-                        sb.AppendLine($"\tconst {k.Type} {k.Name}: {value};");
+                        sb.AppendLine($"\tconst {k.Type} {k.Name}: {(k.KnownUnsigned ? ((ulong)value).ToString() : value.ToString())};");
                     else if (statement is ConstDecl { KnownFloat: double number } f)
                         sb.AppendLine($"\tconst {f.Type} {f.Name}: {Float(number)};");
                     else if (statement is VarDecl { Symbol: not null, Text: Span text })

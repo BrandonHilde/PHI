@@ -1,0 +1,8 @@
+3:5: error: Big.A would be 5000000000, and an enum's values are ints (-2147483648 to 2147483647)
+6:2: error: Big.D would be 2147483648, and an enum's values are ints (-2147483648 to 2147483647)
+11:14: error: -1 doesn't fit a u8, which holds 0 to 255; for its low 8 bits, write `as u8`
+12:14: error: 200 doesn't fit an i8, which holds -128 to 127; for its low 8 bits, write `as i8`
+13:15: error: constant 'E' is a u32, and -5 can't be one; write `as u32` for the same bits, or take an int
+14:15: error: 40000 doesn't fit an i16, which holds -32768 to 32767; for its low 16 bits, write `as i16`
+15:15: error: constant 'G' is an int, and 3000000000 is too big for one; write `as int` for the same bits, or take a u32
+20:13: error: LOW - SOME is -2147549182, which an int can't hold, and that's what this is worked out in: write (LOW as i64) - SOME to work it out in an i64, or `as int` around it for its low 32 bits

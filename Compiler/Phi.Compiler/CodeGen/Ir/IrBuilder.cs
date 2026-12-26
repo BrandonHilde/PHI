@@ -1482,8 +1482,9 @@ namespace Phi.Compiler.CodeGen.Ir
                         Emit(new RawCallI { Label = raw.Name });
                         return;
                     }
-                    // what it leaves in eax, an int, kept as a call's result is
-                    Need(rc.ResultTarget is NameExpr { Symbol: VariableSymbol { Type.IsObject: false } rawKept } && Supported(rawKept.Type) && (Ours(rawKept) || Global(rawKept) != null),
+                    // what it leaves in eax, an int, kept as a call's result is (into a bln, which is true when it
+                    // isn't 0, by the generator)
+                    Need(rc.ResultTarget is NameExpr { Symbol: VariableSymbol { Type.IsObject: false } rawKept } && Supported(rawKept.Type) && rawKept.Type != PhiType.Bool && (Ours(rawKept) || Global(rawKept) != null),
                          "an assembly block's result kept somewhere it doesn't take");
                     var into = (VariableSymbol)((NameExpr)rc.ResultTarget).Symbol!;
                     VReg rawGave = fn.NewValue(false);
@@ -1882,7 +1883,7 @@ namespace Phi.Compiler.CodeGen.Ir
         VReg TypeTableOf(StructSymbol s)
         {
             VReg table = fn.NewAddress();
-            Emit(new AddrI { Dst = table, Label = $"phi_type_{Templates.Label(s.Name)}" });
+            Emit(new AddrI { Dst = table, Label = $"phi_type_{Templates.LabelStruct(s)}" });
             if (!fn.TypeTables.Contains(s)) fn.TypeTables.Add(s);
             return table;
         }
@@ -3003,7 +3004,8 @@ namespace Phi.Compiler.CodeGen.Ir
                 return to.IsWide ? whole : Convert(Cast(whole, PhiType.I64, PhiType.I32), PhiType.I32, to);
             }
             if (IsF(to)) return Convert(v, from, to);
-            Need(to.Kind != TypeKind.Bool || from.Kind == TypeKind.Bool, "a cast to bln");
+            // (the checker made it "isn't 0", unless it can only be 0 or 1 already)
+            if (to.Kind == TypeKind.Bool && v.IsImm) return Opnd.Const(v.Imm != 0 ? 1 : 0);
             if (Is64(from) && !Is64(to))
             {
                 if (v.IsImm) return Opnd.Const(Fit(v.Imm, to));

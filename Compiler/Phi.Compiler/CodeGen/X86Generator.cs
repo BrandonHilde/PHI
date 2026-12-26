@@ -764,7 +764,7 @@ namespace Phi.Compiler.CodeGen
             if (DataSection) output.AppendLine("section .text");
             output.AppendLine("%endmacro");
             foreach (StructSymbol iface in interfaceSlots)
-                output.AppendLine($"phi_slot_{Templates.Label(iface.Name)} equ {TypeTableMethods + 4 * iface.TableStart}");
+                output.AppendLine($"phi_slot_{Templates.LabelStruct(iface)} equ {TypeTableMethods + 4 * iface.TableStart}");
 
             switch (unit.Kind)
             {
@@ -1018,8 +1018,8 @@ namespace Phi.Compiler.CodeGen
             outside.UnionWith(unit.Variables.Where(v => v.IsOutside && !v.IsLocal).Select(v => v.Label));
             outside.UnionWith(unit.RawBlocks.Where(r => program.IsOutside(r.File)).Select(r => r.Name));
             outside.UnionWith(unit.OutsideFunctions.Select(OutsideLabel));
-            outside.UnionWith(typeTables.Select(s => $"phi_type_{Templates.Label(s.Name)}"));
-            outside.UnionWith(interfaceSlots.Select(s => $"phi_slot_{Templates.Label(s.Name)}"));
+            outside.UnionWith(typeTables.Select(s => $"phi_type_{Templates.LabelStruct(s)}"));
+            outside.UnionWith(interfaceSlots.Select(s => $"phi_slot_{Templates.LabelStruct(s)}"));
             outside.Add("phi_halt");
             outside.Add("phi_object_line");
             var constants = new Dictionary<string, string>();
@@ -4058,10 +4058,11 @@ namespace Phi.Compiler.CodeGen
                             pushed += PushArrayView(value);
                             continue;
                         }
-                        EmitExpr(value);
-                        if (types[i].IsString && !IsText(value.Type))
+                        if (types[i].IsString && (value.Type.IsWide || value.Type.IsFloat || value.Type.IsChar)) EmitNumberText(value);
+                        else
                         {
-                            EmitWrittenOut(value.Type);
+                            EmitExpr(value);
+                            if (types[i].IsString && !IsText(value.Type)) EmitWrittenOut(value.Type);
                         }
                         Emit("push eax");
                         pushed += Slot;
@@ -4125,6 +4126,8 @@ namespace Phi.Compiler.CodeGen
                 AssignStmt a => Names(a.Target, i),
                 CallStmt { ResultTarget: Expr target } => Names(target, i),
                 AskStmt a => Names(a.Target, i),
+                AtomicStmt a => Names(a.Target, i),
+                AtomicExpr a => Names(a.Target, i),
                 StringBuildStmt b => Names(b.Target, i),
                 VarDecl d => d.Symbol == i,
                 _ => false,
@@ -4480,6 +4483,8 @@ namespace Phi.Compiler.CodeGen
             int bytes = StorageType(atomic.Target.Type).ElementSize;
             string size = bytes switch { 1 => "byte", 2 => "word", 8 => "qword", _ => "dword" };
             EmitExpr(atomic.Value);
+            // (an address moved by a number, in 64-bit code: the number in 64 bits, as its type says)
+            if (bits64 && bytes == 8 && !IsAddress(atomic.Value)) Emit(atomic.Value.Type.IsSigned ? "movsxd rax, eax" : "mov eax, eax");
             Emit("push eax");
             Place p = EmitPlace(atomic.Target);
             Emit("pop eax");
@@ -4655,12 +4660,16 @@ namespace Phi.Compiler.CodeGen
             returnUsed = false;
             resultType = m.ReturnType;
 
+            // (unsafe is the caller's: the method's own indexes are checked, as when it's called)
+            int outerUnsafe = unsafeDepth;
+            unsafeDepth = 0;
             foreach (Stmt s in m.Decl.Body) EmitStatement(s);
             if (m.Decl.Result != null)
             {
                 SourceComment(m.Decl.Result);
                 EmitExpr(m.Decl.Result);
             }
+            unsafeDepth = outerUnsafe;
             if (returnUsed) Label(returnLabel);
             Comment($"{m.Name}, written out up to here");
 
@@ -4939,6 +4948,11 @@ namespace Phi.Compiler.CodeGen
             if (target.Type.IsFloat)
             {
                 if (resultType.IsWide) PushAndLoad("qword", "edx", "eax");
+                else if (resultType.IsUnsigned32)
+                {
+                    Emit("xor edx, edx            ; (a u32: 0 or more)");
+                    PushAndLoad("qword", "edx", "eax");
+                }
                 else if (!resultType.IsFloat) PushAndLoad("dword", "eax");
                 EmitFloatStore(target);
                 return;
@@ -4948,6 +4962,13 @@ namespace Phi.Compiler.CodeGen
                 if (!resultType.IsWide) Emit(resultType.IsSigned ? "cdq" : "xor edx, edx");
                 EmitWideStore(target);
                 return;
+            }
+            if (target.Type == PhiType.Bool && resultType != PhiType.Bool)
+            {
+                // (true when it isn't 0: a bln has room for its low byte only)
+                Emit("test eax, eax");
+                Emit("setnz al");
+                Emit("movzx eax, al");
             }
             if (target.Type.IsString) EmitStringStore(target, sourceIsString: IsText(resultType), unsigned: resultType.IsUnsigned32);
             else EmitStoreEax(target);
@@ -5350,8 +5371,8 @@ namespace Phi.Compiler.CodeGen
             if (p.Computed)
             {
                 // (an address reached through a register variable goes into ebx first, which the
-                // index is then added to)
-                if (p.Linear && (p.Base != "ebx" || p.Index != null))
+                // index is then added to: a row's, as rows:i with i in a register, or a linear one)
+                if (p.Index != null || p.Linear && p.Base != "ebx")
                 {
                     Emit($"lea ebx, {Operand(p)}");
                     p = new Place { Computed = true, Linear = true };
@@ -5975,6 +5996,12 @@ namespace Phi.Compiler.CodeGen
                         BinaryOp.Add => "add", BinaryOp.Subtract => "sub", BinaryOp.BitAnd => "and", BinaryOp.BitOr => "or", _ => "xor",
                     };
                     string? amount = ConstantFolder.Evaluate(step.Right) is long k ? ((int)k).ToString() : bytes == 4 ? HeldIn(step.Right) : null;
+                    if (bytes == 8 && ConstantFolder.Evaluate(step.Right) is long far && far != (int)far)
+                    {
+                        // (an address moved further than the 32 bits an instruction holds)
+                        Emit($"mov rax, {far}");
+                        amount = "rax";
+                    }
                     if (amount == null)
                     {
                         EmitExpr(step.Right);
@@ -7634,7 +7661,7 @@ namespace Phi.Compiler.CodeGen
                     if (!e.Type.IsWide && !e.Type.IsSigned) k = (uint)k;
                     if (k == 0) Emit("fldz");
                     else if (k == 1) Emit("fld1");
-                    else Emit($"fld qword [{FloatLabel(k)}]");
+                    else Emit($"fld qword [{FloatLabel(e.Type.Kind == TypeKind.U64 ? (double)(ulong)k : k)}]");
                 }
                 else if (e.Type.IsWide)
                 {
@@ -8707,7 +8734,7 @@ namespace Phi.Compiler.CodeGen
         string ArrayRoutine(string kind, PhiType element)
         {
             usesObjects = true;
-            string label = $"phi_array_{kind}_{(element.IsObject ? Templates.Label(element.Struct!.Name) : element.Kind == TypeKind.Str ? "text" : $"b{element.ElementSize}")}";
+            string label = $"phi_array_{kind}_{(element.IsObject ? Templates.LabelStruct(element.Struct!) : element.Kind == TypeKind.Str ? "text" : $"b{element.ElementSize}")}";
             arrayRoutines.TryAdd(label, (kind, element));
             return label;
         }
@@ -8987,7 +9014,7 @@ namespace Phi.Compiler.CodeGen
         {
             usesObjects = true;
             objectRoutines.Add((kind, s));
-            return $"phi_{kind}_{Templates.Label(s.Name)}";
+            return $"phi_{kind}_{Templates.LabelStruct(s)}";
         }
 
         /// <summary>Remembers the source line, for the message if the heap runs out.</summary>
@@ -9942,7 +9969,7 @@ namespace Phi.Compiler.CodeGen
                 done.Add(next);
                 Line("");
                 Comment($"{next.Kind} for {next.Struct.Name} objects");
-                Label($"phi_{next.Kind}_{Templates.Label(next.Struct.Name)}");
+                Label($"phi_{next.Kind}_{Templates.LabelStruct(next.Struct)}");
                 if (next.Struct == StructSymbol.Text)
                 {
                     EmitTextRoutine(next.Kind);
@@ -10320,12 +10347,12 @@ namespace Phi.Compiler.CodeGen
             {
                 typeTables.Add(s);
                 // (there's one table of each in a program, which the final build writes)
-                if (program.Library != null) return $"phi_type_{Templates.Label(s.Name)}";
+                if (program.Library != null) return $"phi_type_{Templates.LabelStruct(s)}";
                 ObjectRoutine("free", s);
                 ObjectRoutine("clone", s);
                 ObjectRoutine("equal", s);
             }
-            return $"phi_type_{Templates.Label(s.Name)}";
+            return $"phi_type_{Templates.LabelStruct(s)}";
         }
 
         /// <summary>The interfaces whose methods this code calls, each with a slot label.</summary>
@@ -10338,7 +10365,7 @@ namespace Phi.Compiler.CodeGen
         string InterfaceSlot(StructSymbol iface)
         {
             if (!interfaceSlots.Contains(iface)) interfaceSlots.Add(iface);
-            return $"phi_slot_{Templates.Label(iface.Name)}";
+            return $"phi_slot_{Templates.LabelStruct(iface)}";
         }
 
         /// <summary>
@@ -10358,7 +10385,7 @@ namespace Phi.Compiler.CodeGen
                         MethodSymbol? m = unit.Methods.FirstOrDefault(m => m.Decl.Owner.ForStruct?.Symbol == s && m.Decl.Name == wanted);
                         if (m != null) methods[iface.TableStart + i] = m.Label;
                     }
-                output.AppendLine($"phi_type_{Templates.Label(s.Name)}: dd phi_free_{Templates.Label(s.Name)}, phi_clone_{Templates.Label(s.Name)}, phi_equal_{Templates.Label(s.Name)}" +
+                output.AppendLine($"phi_type_{Templates.LabelStruct(s)}: dd phi_free_{Templates.LabelStruct(s)}, phi_clone_{Templates.LabelStruct(s)}, phi_equal_{Templates.LabelStruct(s)}" +
                                   (count > 0 ? ", " + string.Join(", ", methods) : ""));
             }
         }
@@ -11024,10 +11051,10 @@ namespace Phi.Compiler.CodeGen
                 {
                     // its first text is here, until it needs more room than that
                     string text = AsText(first);
-                    AppendString(sb, $"{v.Label}__text", text, text.Length + 1);
+                    AppendString(sb, $"TEXT_{v.Label}", text, text.Length + 1);
                     sb.AppendLine(bits64
-                        ? $"{v.Label}: dq {v.Label}__text\n    dd {text.Length + 1} | {InData}, 0   ; a str that grows: its text, its room"
-                        : $"{v.Label}: dd {v.Label}__text, {text.Length + 1} | {InData}   ; a str that grows: its text, its room");
+                        ? $"{v.Label}: dq TEXT_{v.Label}\n    dd {text.Length + 1} | {InData}, 0   ; a str that grows: its text, its room"
+                        : $"{v.Label}: dd TEXT_{v.Label}, {text.Length + 1} | {InData}   ; a str that grows: its text, its room");
                 }
                 else sb.AppendLine(bits64
                     ? $"{v.Label}: dq 0\n    dd 0, 0   ; a str that grows: its text (on the heap), its room"
@@ -11053,7 +11080,7 @@ namespace Phi.Compiler.CodeGen
                 var pointers = new List<string>();
                 for (int i = 0; i < v.Count; i++)
                 {
-                    string element = $"{v.Label}__{i}";
+                    string element = $"ITEM{i}_{v.Label}";
                     pointers.Add(element);
                     string text = values != null && i < values.Count ? AsText(values[i]) : "";
                     AppendString(sb, element, text, v.Capacity);
@@ -11091,7 +11118,7 @@ namespace Phi.Compiler.CodeGen
         static string AsText(object value) => value switch
         {
             string s => s,
-            long n => ((int)n).ToString(),
+            long n => n.ToString(),
             _ => "",
         };
 

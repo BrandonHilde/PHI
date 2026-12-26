@@ -324,6 +324,33 @@ phi.Results:Library
 				;;
 			;;
 		;;
+		# (a bln is true or false, whatever number it's worked out from, and a chr one byte: one that's written there and
+		# doesn't fit is an error, and any other is cut to it)
+		if result is Types.bln_
+			call Ranges.ConvertChecked: value result back;
+			return;
+		;;
+		if (result.IsChar)
+			Wide written;
+			if (Ranges.Known: value written)
+				call Ranges.ConvertChecked: value result back;
+				return;
+			;;
+			if (Ranges.WholeNumber: type)
+				Range gives;
+				Range byte;
+				call Ranges.Of: value gives;
+				call byte.Set: 0 255;
+				if not (gives.Within: byte)
+					call Ranges.Recast: value result;
+					return;
+				;;
+			;;
+		;;
+		if (result.IsEnum)
+			call Converting.Convert: value result back;
+			return;
+		;;
 		# (a whole number given back is held to the same rule as any other value going in: an i64 or u64 too,
 		# so -1 never comes out of a u64 method as 18446744073709551615)
 		if result is Types.int_ or result is Types.u32_ or (result.IsWide) or small

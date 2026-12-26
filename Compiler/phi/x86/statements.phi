@@ -1239,6 +1239,11 @@ phi.X86Statements:Library
 		elif bytes is 4 and (X86Held.In: b.right) is not 0
 			amount is (X86Held.In: b.right);
 		;;
+		if bytes is 8 and (Folding.Evaluate: b.right addr k) and k is not (k as int)
+			# (an address moved further than the 32 bits an instruction holds)
+			call X86.E: ('mov rax, ' k);
+			amount is 'rax';
+		;;
 		if amount:0 is 0
 			call X86Values.Of: b.right;
 			# an address moved by a number, in 64-bit code: the number in 64 bits, as its type says
@@ -1404,6 +1409,15 @@ phi.X86Statements:Library
 		;;
 		int bytes: (X86.Kept: (Binder.TypeOf: a.target));
 		call X86Values.Of: a.value;
+		# (an address moved by a number, in 64-bit code: the number in 64 bits, as its type says)
+		if X86.bits64 and bytes is 8 and not (X86Values.IsAddress: a.value)
+			if ((Binder.TypeOf: a.value).IsSigned)
+				call X86.E: 'movsxd rax, eax';
+			;;
+			else
+				call X86.E: 'mov eax, eax';
+			;;
+		;;
 		call X86.E: 'push eax';
 		Place p;
 		call X86Places.Of: a.target p;

@@ -1,0 +1,137 @@
+# Each kind of number a method answers with, into each kind of variable: `call x is Method` gives what `x is (Method)`
+# gives. (A u32 above 2^31 was below 0 in a float, a u64 above 2^63 too, an i64 in a str was an address, a float in an int
+# was 0 in some code, and a method value's answers had the same holes.)
+phi.Results:Program
+{
+	const u64 MOST: 18446744073709551615;
+	const u32 HIGH: 3000000000;
+	f64 table: 18446744073709551615 9223372036854775808 1 2.5;
+	str s: [40];
+	f64 f: 0.0;
+	i64 w: 0;
+	bln b: false;
+	int n: 0;
+	f32 half: 0.0;
+
+	call Straight;
+	call Values;
+	call Known;
+	exit 0;
+
+	[High: : u32]
+		u32 v: 3000000000;
+	[end: v]
+
+	[Most: : u64]
+		u64 v: 18446744073709551615;
+	[end: v]
+
+	[Wide: : i64]
+		i64 v: -5000000000;
+	[end: v]
+
+	[Far: : i64]
+		i64 v: 0x100000000;
+	[end: v]
+
+	[Real: : f64]
+		f64 v: 2.5;
+	[end: v]
+
+	[Quarter: : f64]
+		f64 v: 0.25;
+	[end: v]
+
+	[None: : f64]
+	[end: 0.0]
+
+	[Letter: : chr]
+		chr c: 'q';
+	[end: c]
+
+	[Minus]
+		i8 v: -3;
+	[end: v]
+
+	[Handle: : ptr<u8>]
+	[end: 0x1200 as ptr<u8>]
+
+	[Straight]
+		call f is High;
+		log 'float ' f ' ';
+		call f is Most;
+		log f ' ';
+		call f is Wide;
+		log f ' ';
+		call f is Minus;
+		log f ' ';
+		call half is Minus;
+		log half '\n';
+		call s is High;
+		log 'str ' s ' ';
+		call s is Most;
+		log s ' ';
+		call s is Wide;
+		log s ' ';
+		call s is Real;
+		log s ' ';
+		call s is Letter;
+		log s s.len ' ';
+		call s is Minus;
+		log s '\n';
+		call w is High;
+		log 'wide ' w ' ';
+		call w is Minus;
+		log w '\n';
+		b is (Far) as bln;
+		log 'truth ' b (b is true);
+		b is (Real) as bln;
+		log b (b is true);
+		b is (Quarter) as bln;
+		log b (b is true);
+		b is (None) as bln;
+		log b;
+		b is (Handle) as bln;
+		log b (b is true);
+		call b is High;
+		log b (b is true) '\n';
+	[end]
+
+	[Shown: str t: '';]
+		log '[' t ']';
+	[end]
+
+	[Values]
+		method<: u32> high: addr High;
+		method<: i64> wide: addr Wide;
+		method<: i64> far: addr Far;
+		method<: f64> real: addr Real;
+		method<str> show: addr Shown;
+		call f is high;
+		log 'values ' f ' ';
+		call f is wide;
+		log f ' ';
+		call s is wide;
+		log s ' ';
+		call s is real;
+		log s ' ';
+		b is (far) as bln;
+		log b (b is true) '\n';
+		chr c: 'z';
+		int i: -7;
+		u32 u: 3000000000;
+		call show: c;
+		call show: i;
+		call show: u;
+		call show: 'text';
+		log '\n';
+	[end]
+
+	[Known]
+		f64 local: MOST;
+		f64 also: HIGH;
+		u64 v: 18446744073709551615;
+		f64 worked: v;
+		log 'known ' (local is worked) ' ' also ' ' table:0 ' ' table:1 ' ' table:2 ' ' table:3 ' ' (table:0 is worked) '\n';
+	[end]
+}

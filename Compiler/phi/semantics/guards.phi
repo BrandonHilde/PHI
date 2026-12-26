@@ -288,10 +288,17 @@ phi.Guards:Library
 		;;
 	[end: 0]
 
-	# a whole number answered into a whole-number target that doesn't hold every value of its type
+	# An answer that isn't what the target holds as it is: a whole number for one that doesn't hold every value of its type,
+	# or a number of another kind (into a float or a bln, into text, or a float into a whole number, which `as` has to say).
 	[Converts: ref Expr target; ptr<PhiType> result: 0; : bln]
 		ptr<PhiType> type: (Binder.TypeOf: target);
 		if (type.IsError) or type is result return false;
+		bln number: (Ranges.WholeNumber: result) or (result.IsFloat) or result is Types.bln_;
+		if (type.IsString) or type is Types.bln_ return number;
+		if (type.IsFloat) or (result.IsFloat)
+			if (type.IsFloat) and (result.IsFloat) return false;
+			return number and ((Ranges.WholeNumber: type) or (type.IsFloat));
+		;;
 		if not (Ranges.WholeNumber: type) or not (Ranges.WholeNumber: result) return false;
 		Range given;
 		Range holds;
@@ -299,10 +306,10 @@ phi.Guards:Library
 		call Ranges.WholeRange: type holds;
 	[end: not (given.Within: holds)]
 
-	# call x is Name: args; where the answer is a whole number of a type x doesn't hold all of: it goes in as
+	# call x is Name: args; where the answer isn't what x holds as it is (see Converts): it goes in as
 	# x is (Name: args); would (refused when building if x is narrower, checked as it runs if only the sign
-	# could change it). A method's or a built-in's call becomes that assignment; another callee's (an asm
-	# block, a sys call, C's) only has the narrower one refused.
+	# could change it). A method's, a method value's or a built-in's call becomes that assignment, and a sys call's or C's
+	# into a str, a float or a bln; another's (an asm block's, or theirs into a whole number) only has the narrower one refused.
 	[AnswerConverted: ref CallStmt c; ref Stmt now; : bln]
 		if c.result_target is empty return false;
 		ptr<PhiType> result: (AnswerType: c);
@@ -322,14 +329,27 @@ phi.Guards:Library
 			value.arguments.list++ a;
 		;;
 		ref Expr converted: value;
-		call Ranges.ConvertChecked: converted (Binder.TypeOf: target) ('\'' (Wording.Describe: target) '\'');
+		# (a str takes any number: storing it writes it out)
+		if not ((Binder.TypeOf: target).IsString) call Ranges.ConvertChecked: converted (Binder.TypeOf: target) ('\'' (Wording.Describe: target) '\'');
+		ptr<PhiType> type: (Binder.TypeOf: target);
+		bln another: (type.IsString) or (type.IsFloat) or type is Types.bln_;
 		bln own: false;
 		when c.resolved
 			is MethodSymbol m
 				own is true;
 			;;
+			is PointerCall p
+				own is true;
+			;;
 			is BuiltinCallee b
 				own is true;
+			;;
+			# (another kind of number: a sys call's or C function's too)
+			is SysCallDecl s
+				own is another;
+			;;
+			is OutsideFunctionDecl f
+				own is another;
 			;;
 			else
 			;;

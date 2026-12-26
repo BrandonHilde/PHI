@@ -819,10 +819,10 @@ namespace Phi.Compiler.CodeGen.A64
                 if (values is [var first])
                 {
                     string text = AsText(first);
-                    Text(sb, $"{label}__text", text, text.Length + 1);
+                    Text(sb, $"TEXT_{label}", text, text.Length + 1);
                     sb.AppendLine("\t.p2align 3");
                     sb.AppendLine($"{label}:");
-                    sb.AppendLine($"\t.quad {label}__text");
+                    sb.AppendLine($"\t.quad TEXT_{label}");
                     sb.AppendLine($"\t.long {(text.Length + 1) | unchecked((int)0x80000000)}, 0");
                 }
                 else
@@ -855,7 +855,7 @@ namespace Phi.Compiler.CodeGen.A64
                 var pointers = new List<string>();
                 for (int i = 0; i < v.Count; i++)
                 {
-                    string element = $"{label}__{i}";
+                    string element = $"ITEM{i}_{label}";
                     pointers.Add(element);
                     Text(sb, element, values != null && i < values.Count ? AsText(values[i]) : "", v.Capacity);
                 }
@@ -898,7 +898,7 @@ namespace Phi.Compiler.CodeGen.A64
         static string AsText(object value) => value switch
         {
             string s => s,
-            long n => ((int)n).ToString(),
+            long n => n.ToString(),
             _ => "",
         };
 

@@ -629,7 +629,7 @@ phi.FormValues:Library
 
 	# where a struct's type table is, which an object of it has the address of before it
 	[TypeTableOf: ref StructSymbol s; : VReg]
-		VReg table: (Put.AddressOf: (Words.Of: ('phi_type_' (Words.Text: (Naming.Label: s.name)))));
+		VReg table: (Put.AddressOf: (Words.Of: ('phi_type_' (Words.Text: (Naming.LabelStruct: s)))));
 		while each t in Form.fn.type_tables
 			if t is s return table;
 		;;
@@ -1222,7 +1222,8 @@ phi.FormValues:Library
 			if (to.IsWide) return (Ir.Of: whole);
 			return (Convert: (Cast: (Ir.Of: whole) Types.i64_ Types.int_) Types.int_ to);
 		;;
-		if to.kind is TypeKind.BOOL and from.kind is not TypeKind.BOOL call Form.Refuse: 'a cast to bln';
+		# (the checker made it "isn't 0", unless it can only be 0 or 1 already)
+		if to.kind is TypeKind.BOOL and (Ir.IsImm: v) return (Ir.Const: ((Ir.Imm: v) is not 0) as i64);
 		if (Form.Is64: from) and not (Form.Is64: to)
 			if (Ir.IsImm: v) return (Ir.Const: (Fit: (Ir.Imm: v) to));
 			VReg low: (Put.Number);

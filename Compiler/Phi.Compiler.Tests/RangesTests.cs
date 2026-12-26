@@ -43,8 +43,8 @@ namespace Phi.Compiler.Tests
         [InlineData("\t\twhile int j: 99; j >= -1; j--;\n\t\t\ttotal++ bytes:j;\n\t\t;;\n", 1)]
         // arithmetic that can wrap is anything
         [InlineData("\t\twhile int i: 0; i < 3; i++;\n\t\t\tint pos: i * 2147483647 + i;\n\t\t\ttotal++ bytes:pos;\n\t\t;;\n", 1)]
-        // reached through its address: never known
-        [InlineData("\t\tint pos: 3;\n\t\tptr<int> p: addr pos;\n\t\tp:0 is n;\n\t\tif pos >= 0 and pos < 100\n\t\t\tp:0 is n + 1;\n\t\t\ttotal is bytes:pos;\n\t\t;;\n", 1)]
+        // reached through its address: never known (and <= 99 again)
+        [InlineData("\t\tint pos: 3;\n\t\tptr<int> p: addr pos;\n\t\tp:0 is n;\n\t\tif pos >= 0 and pos <= 99\n\t\t\tp:0 is n + 1;\n\t\t\ttotal is bytes:pos;\n\t\t;;\n", 1)]
         public void LeavesOutOnlyWhatCantFail(string run, int left)
         {
             Assert.Equal(left, Checks(run));

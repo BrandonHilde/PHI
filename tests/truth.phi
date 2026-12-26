@@ -1,0 +1,88 @@
+# A number that becomes a bln is true when it isn't 0, as it is in an if. Its low byte was kept: 0x100 was false, and a 2
+# was true in an if but not equal to true.
+enum.Colour
+{
+	RED;
+	GREEN;
+	BLUE;
+}
+
+struct.Switches
+{
+	bln on;
+	bln off;
+}
+
+phi.Truth:Library
+{
+	int flags: 0x1F00;
+	u8 two: 2;
+	bln kept[3];
+	Switches both_of;
+
+	bln high: flags & 0x100;
+	bln low: flags & 0xFF;
+	bln both: two;
+	log 'given ' high ' ' low ' ' both ' ' (both is true) '\n';
+	call Set;
+	call Results;
+	call Casts;
+	exit 0;
+
+	[Set]
+		bln b: false;
+		b is flags;
+		log 'set ' b ' ' (b is true);
+		kept:1 is flags & 0x1000;
+		kept:2 is two;
+		both_of.on is 0x7F00;
+		both_of.off is flags & 7;
+		log ' ' kept:0 kept:1 kept:2 ' ' both_of.on both_of.off '\n';
+	[end]
+
+	[Flags: int mask: 0;]
+	[end: flags & mask]
+
+	[Is: int mask: 0; : bln]
+	[end: flags & mask]
+
+	[IsEarly: int mask: 0; : bln]
+		if mask is 0 return two;
+		return flags & mask;
+	[end: false]
+
+	[Takes: bln b: false;]
+		log b (b is true) ' ';
+	[end]
+
+	[Letter: : chr]
+	[end: 'k']
+
+	[Of: int n: 0; : Colour]
+		if n is 2 return Colour.BLUE;
+	[end: Colour.GREEN]
+
+	[Results]
+		bln b: false;
+		call b is Flags: 0x100;
+		log 'results ' b (b is true);
+		call b is Flags: 0xFF;
+		log b;
+		b is (Is: 0x800);
+		log b (b is true) (IsEarly: 0) (IsEarly: 0x200) (IsEarly: 1) ' ';
+		call Takes: (Flags: 0x400);
+		call Takes: two;
+		call Takes: flags & 1;
+		call kept:0 is Flags: 0x1000;
+		call both_of.off is Flags: 0x1000;
+		log kept:0 both_of.off ' ' (Letter) ' ';
+		Colour c: Colour.RED;
+		call c is Of: 2;
+		log (c is Colour.BLUE) ((Of: 1) is Colour.GREEN) '\n';
+	[end]
+
+	[Casts]
+		int none: 0;
+		log 'casts ' (flags as bln) (none as bln) (two as bln) ((two as bln) is true) (256 as bln) (0 as bln) ' ' ((flags as bln) as int) ' ' ((two as bln) as int + 1) '\n';
+	[end]
+}

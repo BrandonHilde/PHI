@@ -1,0 +1,43 @@
+# An address moved by more than an instruction's 32 bits hold, and by a number below 0 in one step no other thread can
+# split: in 64-bit code the first moved the wrong way, and the second 4 GB too far. (No address here is read or written.)
+phi.MovedAddresses:Program
+{
+	ptr<u8> low: 0x10000000 as ptr<u8>;
+	ptr<u8> high: 0xF0000000 as ptr<u8>;
+	ptr<u8> p: 0;
+	int minus: -4;
+	u32 plus: 3000000000;
+
+	p is low;
+	p++ 3000000000;
+	log 'body ' (p as i64) ' ';
+	p is high;
+	p-- 3000000000;
+	log (p as i64) ' ';
+	p is low;
+	p is p + 3000000000;
+	log (p as i64) '\n';
+	p is low;
+	atomic p++ minus;
+	log 'atomic ' (p as i64) ' ';
+	atomic p-- minus;
+	log (p as i64) ' ';
+	atomic p++ plus;
+	log (p as i64) ' ';
+	atomic p++ 8;
+	log (p as i64) '\n';
+	call InMethod;
+	exit 0;
+
+	[InMethod]
+		ptr<u8> a: low;
+		a++ 3000000000;
+		log 'method ' (a as i64) ' ';
+		a-- 3000000000;
+		log (a as i64) ' ';
+		atomic a++ minus;
+		log (a as i64) ' ';
+		atomic a++ plus;
+		log (a as i64) '\n';
+	[end]
+}

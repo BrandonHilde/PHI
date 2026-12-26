@@ -393,7 +393,7 @@ phi.X86Build:Library
 		if apart call X86Headers.L: 'section .text';
 		call X86Headers.L: '%endmacro';
 		while each of in X86Objects.slots
-			call X86Headers.L: ('phi_slot_' (X86.T: (Naming.Label: of.name)) ' equ ' (X86.TYPE_TABLE_METHODS + 4 * of.table_start));
+			call X86Headers.L: ('phi_slot_' (X86.T: (Naming.LabelStruct: of)) ' equ ' (X86.TYPE_TABLE_METHODS + 4 * of.table_start));
 		;;
 		call Beginning: debugs;
 		while each f in used.list

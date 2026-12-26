@@ -51,8 +51,7 @@ phi.X86Objects:Library
 	[end]
 
 	[NameOf: ref StructSymbol s; : ptr<u8>]
-		if s is Structs.text return '_text';
-	[end: (Words.Text: (Naming.Label: s.name))]
+	[end: (Words.Text: (Naming.LabelStruct: s))]
 
 	[Routine: ptr<u8> kind: ''; ref StructSymbol s; : ptr<u8>]
 		used is true;

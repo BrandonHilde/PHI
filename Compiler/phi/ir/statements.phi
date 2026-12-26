@@ -1532,7 +1532,8 @@ phi.FormStatements:Library
 		ref VariableSymbol v;
 		bln taken: (Form.IsVariable: c.result_target v);
 		if taken
-			taken is (Form.Supported: v.type) and not (v.type.IsObject) and ((Form.Ours: v) or (Form.Global: v));
+			# (into a bln, which is true when it isn't 0, by the generator)
+			taken is (Form.Supported: v.type) and not (v.type.IsObject) and v.type is not Types.bln_ and ((Form.Ours: v) or (Form.Global: v));
 		;;
 		if not taken call Form.Refuse: 'an assembly block\'s result kept somewhere it doesn\'t take';
 		one.dst is (Put.Number);

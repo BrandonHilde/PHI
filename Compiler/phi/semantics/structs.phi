@@ -85,6 +85,16 @@ phi.Structs:Library
 				;;
 				next is value;
 			;;
+			if next < -2147483648 or next > 2147483647
+				str words: ((Words.Text: d.name) '.' (Words.Text: m.name) ' would be ' next ', and an enum\'s values are ints (-2147483648 to 2147483647)');
+				if m.value exists
+					call WrongIn: m.value words;
+				;;
+				else
+					call Binder.Wrong: m.start m.stop words;
+				;;
+				next is 0;
+			;;
 			bln already: false;
 			while each one in symbol.members
 				if one.name is m.name

@@ -1,0 +1,39 @@
+# Arrays of rows, at a place in a class's own body, in a method, and with a row or a column that's worked out: the
+# column was left out of the address in some code when the row was in a register (every column was the first).
+phi.Rows:Library
+{
+	int pairs[3][2];
+	u8 cells[4][8];
+	i16 small[2][5];
+
+	while int i: 0; i < 3; i++;
+		while int j: 0; j < 2; j++;
+			pairs:i:j is i * 10 + j;
+		;;
+	;;
+	log 'body ' pairs:0:0 ' ' pairs:0:1 ' ' pairs:1:0 ' ' pairs:1:1 ' ' pairs:2:0 ' ' pairs:2:1 '\n';
+	pairs:2:1++ 100;
+	pairs:((One) + 1):(One) is pairs:2:1 + pairs:1:0;
+	log 'changed ' pairs:2:0 ' ' pairs:2:1 '\n';
+	call Work;
+	exit 0;
+
+	[One]
+	[end: 1]
+
+	[Work]
+		while int y: 0; y < 4; y++;
+			while int x: 0; x < 8; x++;
+				cells:y:x is (y * 10 + x) as u8;
+			;;
+		;;
+		log 'method ' cells:0:1 ' ' cells:1:0 ' ' cells:2:3 ' ' cells:3:7 '\n';
+		int column: 4;
+		while int row: 0; row < 2; row++;
+			small:row:column is (row - 5) as i16;
+			small:row:0 is 7;
+			small:row:column++ small:row:0;
+		;;
+		log 'negative ' small:0:4 ' ' small:1:4 ' ' small:1:0 ' ' small:1:1 '\n';
+	[end]
+}

@@ -34,11 +34,19 @@ namespace Phi.Compiler.Tests
         }
 
         [Theory]
-        [InlineData("Stack<int>", "Stack_of_int")]
-        [InlineData("Map<str ptr<u8>>", "Map_of_str_ptr_of_u8")]
-        [InlineData("Pair<int Stack<u8>>", "Pair_of_int_Stack_of_u8")]
-        [InlineData("Player", "Player")]
-        public void ItsNameInALabelHasOnlyWhatALabelMay(string name, string label) => Assert.Equal(label, Templates.Label(name));
+        [InlineData("Stack<int>", "0Stack_of_int_end", "016Stack_of_int_end")]
+        [InlineData("Stack_of_int_end", "Stack_of_int_end", "16Stack_of_int_end")]
+        [InlineData("Map<str ptr<u8>>", "0Map_of_str_and_ptr_of_u8_end_end", "032Map_of_str_and_ptr_of_u8_end_end")]
+        [InlineData("Pair<int Stack<u8>>", "0Pair_of_int_and_Stack_of_u8_end_end", "035Pair_of_int_and_Stack_of_u8_end_end")]
+        [InlineData("Player", "Player", "Player")]
+        [InlineData("My_Player", "My_Player", "9My_Player")]
+        [InlineData("x_y#1", "0x__y_h1", "07x__y_h1")]
+        [InlineData("caf\u00e9", "0caf_xc3_xa9", "011caf_xc3_xa9")]
+        public void ItsNameInALabelHasOnlyWhatALabelMay(string name, string end, string owner)
+        {
+            Assert.Equal(end, Templates.LabelEnd(name));
+            Assert.Equal(owner, Templates.LabelOwner(name));
+        }
 
         [Theory]
         // less than and shifts, where a name is followed by '<', stay what they were
@@ -178,8 +186,8 @@ namespace Phi.Compiler.Tests
             // and what the library's own code calls, which a program must make too
             Assert.Contains("ptr<Stack<int>> made0;", text);
             // the library holds none of a made struct's code: it's the program's
-            Assert.DoesNotContain("M_Stack_of_int_Push:", result.Units.Single().Text);
-            Assert.Contains("M_Stack_of_int_Push", result.Units.Single().Text);
+            Assert.DoesNotContain("M_016Stack_of_int_end_Push:", result.Units.Single().Text);
+            Assert.Contains("M_016Stack_of_int_end_Push", result.Units.Single().Text);
         }
 
         [Theory]

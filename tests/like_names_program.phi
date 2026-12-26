@@ -1,0 +1,123 @@
+# Names that differ only in where their _ is, or in what a label can't be written with, are different things: in the
+# assembly a class A's b_c and a class A_b's c had one label, so they were one variable, and so with the rest here.
+struct.Stack<Item>
+{
+	Item one;
+
+	[Get]
+	[end: one]
+}
+
+struct.Stack_of_int
+{
+	int one;
+
+	[Get]
+	[end: 99]
+}
+
+struct.b4
+{
+	int held[];
+}
+
+struct.text
+{
+	new str said;
+	new b4 inner;
+}
+
+struct.Holder
+{
+	int numbers[];
+	str words[];
+	new b4 fours[];
+	new text texts[];
+}
+
+phi.A:Library
+{
+	int b_c: 1;
+	int _d: 2;
+
+	[Do_It: : int]
+	[end: 10]
+}
+
+phi.A_b:Library
+{
+	int c: 3;
+
+	[Bump]
+		c++ 100;
+	[end]
+}
+
+phi.A_:Library
+{
+	int d: 4;
+}
+
+phi.A_Do:Library
+{
+	[It: : int]
+	[end: 20]
+}
+
+phi.LikeNames:Program
+{
+	str list: 'one' 'two';
+	str list__1: 'other';
+	str grown: 'short';
+	str grown__text: 'long enough to be seen';
+	int café: 5;
+	int cafè: 6;
+
+	call A_b.Bump;
+	log 'classes ' A.b_c ' ' A_b.c ' ' A._d ' ' A_.d ' ' (A.Do_It) ' ' (A_Do.It) '\n';
+	list:1 is 'TWO';
+	grown++ ' and more';
+	log 'texts ' list:0 list:1 ' ' list__1 ' ' grown ' ' grown__text '\n';
+	café++ 10;
+	log 'accents ' café ' ' cafè '\n';
+	Stack<int> a;
+	Stack_of_int b;
+	a.one is 5;
+	log 'templates ' (a.Get) ' ' (b.Get) '\n';
+	call Again;
+	call Objects;
+	exit 0;
+
+	[Again]
+		int x_1: 5;
+		if x_1 is 5
+			str x: 'a';
+			log 'again ' x;
+		;;
+		if x_1 is 5
+			str x: 'b';
+			x++ 'c';
+			log ' ' x;
+		;;
+		log ' ' x_1 '\n';
+	[end]
+
+	[Objects]
+		new Holder h;
+		h.numbers++ 1 2 3;
+		h.words++ 'p' 'q';
+		new b4 one;
+		one.held++ 7 8;
+		h.fours++ one;
+		new text said;
+		said.said is 'hello';
+		new b4 nine;
+		nine.held++ 9;
+		said.inner is nine;
+		h.texts++ said;
+		new Holder copy: h;
+		h.fours:0.held:0 is 70;
+		h.texts:0.said is 'changed';
+		log 'objects ' copy.numbers.len copy.words:1 ' ' copy.fours:0.held:0 copy.fours:0.held:1 ' ' copy.texts:0.said copy.texts:0.inner.held:0 '\n';
+	[end]
+}

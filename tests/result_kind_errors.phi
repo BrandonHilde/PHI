@@ -1,0 +1,18 @@
+enum.Colour
+{
+	RED;
+	GREEN;
+}
+
+phi.ResultKind:Kernel
+{
+	int n: 0;
+	call n is Real;
+	call n is Pick;
+
+	[Real: : f64]
+	[end: 2.5]
+
+	[Pick: : Colour]
+	[end: 7]
+}

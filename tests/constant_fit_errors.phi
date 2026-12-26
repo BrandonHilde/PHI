@@ -1,0 +1,21 @@
+enum.Big
+{
+	A: 5000000000
+	B
+	C: 2147483647
+	D
+}
+
+phi.ConstantFit:Kernel
+{
+	const u8 C: -1;
+	const i8 D: 200;
+	const u32 E: -5;
+	const i16 F: 40000;
+	const int G: 3000000000;
+	const u8 FINE: 0xFF;
+	const u32 ALL: ~0 as u32;
+	const int LOW: -2147483647;
+	const u32 SOME: 65535;
+	int lower: LOW - SOME;
+}

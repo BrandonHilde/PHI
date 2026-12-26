@@ -257,6 +257,10 @@ phi.Converting:Library
 		if from_pointer is to_pointer return;
 		ptr<u8> its: (Types.Show: to);
 		if from_pointer
+			if to is Types.bln_
+				call WrongIn: e (what ' is ' (Binder.An: to) ', and this is a pointer; write `as bln` for whether it isn\'t 0');
+				return;
+			;;
 			call WrongIn: e (what ' is ' (Binder.An: to) ', which keeps only 32 bits of this pointer in 64-bit code; write `as ' its '` if that\'s meant');
 			return;
 		;;
@@ -434,7 +438,11 @@ phi.Converting:Library
 			;;
 			if (type.IsFloat)
 				if (target.IsFloat) return;
-				call WrongIn: e (what ' is ' (Binder.An: target) ', and this is ' an '; write `as ' wanted '` to keep its whole part');
+				str keeps: 'to keep its whole part';
+				if target is Types.bln_
+					keeps is 'for whether it isn\'t 0';
+				;;
+				call WrongIn: e (what ' is ' (Binder.An: target) ', and this is ' an '; write `as ' wanted '` ' keeps);
 				return;
 			;;
 			int character: (CharacterOf: e);
@@ -446,11 +454,19 @@ phi.Converting:Library
 			return;
 		;;
 		if (type.IsFloat) and (target.IsNumeric)
-			call WrongIn: e (what ' is ' (Binder.An: target) ', and this is ' an '; write `as ' wanted '` to keep its whole part');
+			str keeps: 'to keep its whole part';
+			if target is Types.bln_
+				keeps is 'for whether it isn\'t 0';
+			;;
+			call WrongIn: e (what ' is ' (Binder.An: target) ', and this is ' an '; write `as ' wanted '` ' keeps);
 			return;
 		;;
 		# 64 bits to 32 bits only with `as`, so nothing is cut quietly
 		if (type.IsWide) and (target.IsNumeric)
+			if target is Types.bln_
+				call WrongIn: e (what ' is ' (Binder.An: target) ', and this is ' an '; write `as bln` for whether it isn\'t 0');
+				return;
+			;;
 			call WrongIn: e (what ' is ' (Binder.An: target) ', and this is ' an ', which may not fit; write `as ' wanted '` to keep its low 32 bits');
 			return;
 		;;

@@ -76,7 +76,7 @@ phi.Objects:Library
 
 	# a struct's name as part of a label
 	[NameOf: ref StructSymbol s; : ptr<u8>]
-	[end: (A64.Symbol: (Naming.Label: s.name))]
+	[end: (A64.Symbol: (Naming.LabelStruct: s))]
 
 	[Routine: Word kind: Word.NONE; ref StructSymbol s; : Word]
 		Word label: (Words.Of: ('phi_' (Words.Text: kind) '_' (NameOf: s)));

@@ -1,0 +1,49 @@
+# A small method is written out where it's called. Called from an unsafe block, its own indexes are still checked, as when
+# it's called: unsafe is a promise about the indexes written in the block. (The block's was used for the method's too.)
+phi.UnsafeInline:Program
+{
+	int list: 1 2 3 4;
+	int n: 0;
+	int far: 9;
+
+	if call Reads throws err
+		log 'read ' err.text '\n';
+	;;
+	if call Counts throws err
+		log 'counted ' n ' ' err.text '\n';
+	;;
+	unsafe
+		n is (At: 2);
+		call Put: 1 20;
+	;;
+	log 'fine ' n ' ' list:1 '\n';
+	unsafe
+		n is (At: far);
+	;;
+	log 'not reached\n';
+	exit 0;
+
+	[At: int i: 0;]
+	[end: list:i]
+
+	[Put: int i: 0; int v: 0;]
+		list:i is v;
+	[end]
+
+	[Reads]
+		unsafe
+			n is (At: far);
+		;;
+		log 'not reached\n';
+	[end]
+
+	# a counter that's changed in the loop by `atomic` isn't known to stay in range
+	[Counts]
+		n is 0;
+		while int i: 0; i < 4; i++;
+			atomic i++ 2;
+			n++ list:i;
+		;;
+		log 'not reached\n';
+	[end]
+}

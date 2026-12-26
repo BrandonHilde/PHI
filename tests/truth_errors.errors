@@ -1,0 +1,4 @@
+5:9: error: 'a' is a bln, and this is an f64; write `as bln` for whether it isn't 0
+6:9: error: 'b' is a bln, and this is an i64; write `as bln` for whether it isn't 0
+9:7: error: 'a' is a bln, and this is an i64; write `as bln` for whether it isn't 0
+10:7: error: 'b' is a bln, and this is an f64; write `as bln` for whether it isn't 0
