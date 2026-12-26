@@ -17,7 +17,9 @@ namespace Phi.Compiler.CodeGen.Ir
     ///    (i &lt; n's true way: at most n's greatest less 1), and widened where ways meet;
     ///  - any other: everything any of its instructions can give it, wherever it's read. Not one
     ///    read before it's set (alive as the method starts), which could be anything.
-    /// A variable whose address is taken is never known. Worked out by going over the blocks
+    /// A variable whose address is taken is never known. Only what an index check can depend on is
+    /// worked out: its index and its limit, what those are made from, and what a test of one is
+    /// against. Worked out by going over the blocks
     /// until nothing changes; where ways meet again and a bound has grown, it goes straight to
     /// the nearest bound a test of that variable has given (a counter under i &lt; 100000 goes to
     /// 99999, not up one at a time), or to the width's own. A method it doesn't settle for in
@@ -80,6 +82,27 @@ namespace Phi.Compiler.CodeGen.Ir
             readonly HashSet<Block> caught = new();
             bool changed;
 
+            /// <summary>An index check's answer can depend on it (the rest could be anything, here).</summary>
+            readonly HashSet<VReg> matters = new();
+
+            /// <summary>What an index check can depend on: what it reads, what makes that, and what a test of it is against.</summary>
+            void Matter()
+            {
+                for (bool more = true; more;)
+                {
+                    int had = matters.Count;
+                    for (int k = fn.Blocks.Count - 1; k >= 0; k--)
+                    {
+                        Block b = fn.Blocks[k];
+                        if (b.End is BranchT br && matters.Contains(br.A)) matters.UnionWith(RegisterAllocator.Uses(b.End));
+                        for (int n = b.Instrs.Count - 1; n >= 0; n--)
+                            if (RegisterAllocator.Def(b.Instrs[n]) is VReg d ? matters.Contains(d) : b.Instrs[n] is CheckI)
+                                matters.UnionWith(RegisterAllocator.Uses(b.Instrs[n]));
+                    }
+                    more = matters.Count > had;
+                }
+            }
+
             public Pass(IrFunction fn) => this.fn = fn;
 
             static bool Whole(VReg v) => !v.Float && !v.Vec;
@@ -87,6 +110,7 @@ namespace Phi.Compiler.CodeGen.Ir
             public int Run()
             {
                 foreach (VReg v in Liveness.Of(fn).In[fn.Blocks[0]]) unknown.Add(v);
+                Matter();
                 foreach (Block b in fn.Blocks)
                 {
                     starts[b] = null;
@@ -98,7 +122,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     if (b.End is TryT t) caught.Add(t.Caught);
                     foreach (Instr i in b.Instrs)
                         if (i is CatchI c) caught.Add(c.Caught);
-                    if (b.End is BranchT { Float: false, TestMask: null } br && Whole(br.A) && !br.A.Pinned && !tested.ContainsKey(br.A))
+                    if (b.End is BranchT { Float: false, TestMask: null } br && matters.Contains(br.A) && Whole(br.A) && !br.A.Pinned && !tested.ContainsKey(br.A))
                     {
                         tested[br.A] = tested.Count;
                         marks.Add(new SortedSet<long>());
@@ -192,7 +216,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     if (leave != null && i is CheckI check && Of(check.Index, now) is { None: false } index
                         && index.Lo >= 0 && index.Hi < Limit(check, now))
                         leave.Add(i);
-                    if (RegisterAllocator.Def(i) is not VReg d || !Whole(d)) continue;
+                    if (RegisterAllocator.Def(i) is not VReg d || !matters.Contains(d) || !Whole(d)) continue;
                     Range gives = Gives(i, now).And(Range.All(d.Wide));
                     if (tested.TryGetValue(d, out int at)) now[at] = gives;
                     else if (!gives.None && !d.Pinned && !unknown.Contains(d))
@@ -242,7 +266,7 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 if (!Whole(v)) return Range.Nothing;
                 if (tested.TryGetValue(v, out int at)) return now[at];
-                if (v.Pinned || unknown.Contains(v)) return Range.All(v.Wide);
+                if (v.Pinned || unknown.Contains(v) || !matters.Contains(v)) return Range.All(v.Wide);
                 // (not made yet, in the order the blocks are gone over: nothing, until the next time round)
                 return anywhere.GetValueOrDefault(v, Range.Nothing);
             }

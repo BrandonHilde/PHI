@@ -489,7 +489,7 @@ struct.SyntaxErrors
 		;;
 		# what it's in: the nearest heading above it at the start of a line
 		while int upper: line - 1; upper >= 1; upper--;
-			str heading: (LineText: file upper);
+			ptr<u8> heading: file.text + file.line_starts:(upper - 1);
 			if (Strings.Starts: heading 'phi.') return true;
 			if (Strings.Starts: heading 'struct.') or (Strings.Starts: heading 'enum.') or (Strings.Starts: heading 'interface.') return false;
 			if (Strings.Starts: heading 'asm.') or (Strings.Starts: heading 'x64.') return false;
@@ -517,7 +517,10 @@ struct.SyntaxErrors
 		while to < file.size and file.text:to is not '\n'
 			to++;
 		;;
-	[end: (Strings.Part: (file.text + from) 0 (to - from))]
+		new Buffer part;
+		call part.AddBytes: (file.text + from) (to - from);
+		str text: (part.Text);
+	[end: text]
 
 	# the next name in a text from at_ on (letters, digits and _, from a letter on), and how long it is
 	[NextName: ptr<u8> text: ''; ptr<int> at_: 0; ptr<int> size: 0; : bln]

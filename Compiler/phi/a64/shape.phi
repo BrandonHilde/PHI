@@ -269,16 +269,20 @@ phi.Shape:Library
 		call defs.Makes: fn;
 		while each one in fn.blocks
 			ref Block b: one;
+			int left: 0;
 			while int k: 0; k < b.instrs.len; k++;
 				ref Instr i: b.instrs:k;
 				if i is ExtendI e
-					if fn.values:(e.dst as int).pinned or (uses.Get: e.dst) is not 1 or (defs.Get: e.dst) is not 1 continue;
-					if (FoldExtend: b k e)
-						call b.Remove: k;
-						k--;
+					if not fn.values:(e.dst as int).pinned and (uses.Get: e.dst) is 1 and (defs.Get: e.dst) is 1
+						if (FoldExtend: b k e) continue;
 					;;
 				;;
+				if left is not k
+					b.instrs:left is i;
+				;;
+				left++;
 			;;
+			b.instrs.len is left;
 		;;
 	[end]
 

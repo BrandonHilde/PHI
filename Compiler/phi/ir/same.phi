@@ -21,8 +21,16 @@ struct.Known
 	bln memory;                     # it reads memory, so a write between two of them parts them
 	ref Instr source;               # the instruction in this block that worked it out; none when it came from the blocks before
 
+	int born;                       # when it was put in the table (IrSame.clock)
+	int next;                       # the next in the table with the same place in heads, or -1
+
 	[MadeFrom: VReg v; : bln]
 	[end: one is v or two is v]
+
+	# is it still so, in the block being gone over: nothing it's made from, and not its holder, has changed since
+	[Holds: : bln]
+		if memory and IrSame.memory_at > born return false;
+	[end: (IrSame.ChangedAt: holder) < born and (IrSame.ChangedAt: one) < born and (IrSame.ChangedAt: two) < born]
 }
 
 struct.SameValue
@@ -31,44 +39,99 @@ struct.SameValue
 	VReg to;
 }
 
+# Which value each of some is, as a block ends. (In the block being gone over it's kept by value: Following.)
 struct.SameValues
 {
 	SameValue list[];
+	int heads[];                    # by a value's low bits, the first with those, and the next of each: for more than a few
+	int next[];
 
 	[Find: VReg v; : VReg]
-		while each s in list
-			if s.from is v return s.to;
+		if heads.len is 0
+			while each s in list
+				if s.from is v return s.to;
+			;;
+			return v;
+		;;
+		int k: heads:(v as int & (heads.len - 1));
+		while k >= 0
+			if list:k.from is v return list:k.to;
+			k is next:k;
 		;;
 	[end: v]
 
-	[Set: VReg v; VReg to;]
-		while int k: 0; k < list.len; k++;
-			if list:k.from is v
-				list:k.to is to;
-				return;
-			;;
+	[Index]
+		if list.len <= IrSame.FEW return;
+		int size: IrSame.FEW;
+		while size < list.len
+			size is size * 2;
 		;;
-		SameValue one;
-		one.from is v;
-		one.to is to;
-		list++ one;
+		while int k: 0; k < size; k++;
+			heads++ -1;
+		;;
+		while int k: 0; k < list.len; k++;
+			int at_: list:k.from as int & (size - 1);
+			next++ heads:at_;
+			heads:at_ is k;
+		;;
+	[end]
+}
+
+# The same in the block being gone over: by value, which one it is and since when. It's so while neither has changed since.
+struct.Following
+{
+	VReg to[];
+	int born[];
+	VReg set[];                     # those there have been
+
+	[Find: VReg v; : VReg]
+		int n: v as int;
+		if n < 0 or n >= to.len return v;
+		if born:n is 0 or (IrSame.ChangedAt: v) >= born:n or (IrSame.ChangedAt: to:n) >= born:n return v;
+	[end: to:n]
+
+	[Set: VReg v; VReg other;]
+		int n: v as int;
+		while to.len <= n
+			to++ VReg.NONE;
+			born++ 0;
+		;;
+		if born:n is 0
+			set++ v;
+		;;
+		to:n is other;
+		IrSame.clock++;
+		born:n is IrSame.clock;
 	[end]
 
-	# v is another value now
-	[Changed: VReg v;]
-		int left: 0;
-		while int k: 0; k < list.len; k++;
-			if list:k.from is v or list:k.to is v continue;
-			list:left is list:k;
-			left++;
+	[Clear]
+		while each v in set
+			born:(v as int) is 0;
 		;;
-		list.len is left;
+		set.len is 0;
+	[end]
+
+	# the block has ended: what's so there, and none of it any more here
+	[Settle: SameValues target;]
+		while each v in set
+			VReg other: (Find: v);
+			if other is v continue;
+			SameValue one;
+			one.from is v;
+			one.to is other;
+			target.list++ one;
+		;;
+		call target.Index;
+		call Clear;
 	[end]
 }
 
 struct.KnownState
 {
+	# (each key once; in the block being gone over, some that don't hold any more too: see Known.Holds)
 	new Known table[];
+	int heads[];                    # by a key's hash, the first in the table with that: when there are more than FEW
+	bln settled;                    # the block has ended: all that's here holds
 
 	# from holds what to holds (it was copied from it, and neither has changed): what reads from reads to
 	SameValues leader;
@@ -79,57 +142,107 @@ struct.KnownState
 	SameValues alike;
 
 	[Read: VReg v; : VReg]
+		if not settled return (IrSame.leader.Find: v);
 	[end: (leader.Find: v)]
 
 	[L: VReg v; : VReg]
+		if not settled return (IrSame.alike.Find: (IrSame.leader.Find: v));
 	[end: (alike.Find: (leader.Find: v))]
 
-	# where a key is in the table, or -1
-	[Find: Known key; : int]
-		while int k: 0; k < table.len; k++;
+	[Slot: Known key; : int]
+		u32 h: key.what as u32;
+		h is (h ^ (key.x as u32)) * 0x9E3779B1;
+		h is (h ^ (h >> 15) ^ (key.y as u32)) * 0x85EBCA77;
+		h is (h ^ (h >> 13) ^ (key.z as u32)) * 0xC2B2AE3D;
+		h is h ^ (h >> 16);
+	[end: h as int & (heads.len - 1)]
+
+	# where a key is in the table, whether it holds or not, or -1
+	[Place: Known key; : int]
+		if heads.len is 0
+			while int k: 0; k < table.len; k++;
+				if table:k.what is key.what and table:k.x is key.x and table:k.y is key.y and table:k.z is key.z return k;
+			;;
+			return -1;
+		;;
+		int k: heads:(Slot: key);
+		while k >= 0
 			if table:k.what is key.what and table:k.x is key.x and table:k.y is key.y and table:k.z is key.z return k;
+			k is table:k.next;
 		;;
 	[end: -1]
 
+	# where a key that holds is, or -1
+	[Find: Known key; : int]
+		int at_: (Place: key);
+		if at_ >= 0 and not settled
+			if not (table:at_.Holds) return -1;
+		;;
+	[end: at_]
+
 	[Put: Known key;]
-		int at_: (Find: key);
+		int at_: (Place: key);
+		IrSame.clock++;
 		if at_ >= 0
+			int next: table:at_.next;
 			table:at_ is key;
+			table:at_.next is next;
+			table:at_.born is IrSame.clock;
 			return;
 		;;
+		at_ is table.len;
 		table++ key;
+		table:at_.born is IrSame.clock;
+		if table.len > heads.len and table.len > IrSame.FEW
+			call Index;
+		;;
+		elif heads.len > 0
+			int slot: (Slot: key);
+			table:at_.next is heads:slot;
+			heads:slot is at_;
+		;;
 	[end]
 
-	[Changed: VReg d;]
-		int left: 0;
-		while int k: 0; k < table.len; k++;
-			if table:k.holder is d or table:k.one is d or table:k.two is d continue;
-			if left is not k
-				table:left is table:k;
-			;;
-			left++;
+	[Index]
+		heads.len is 0;
+		if table.len <= IrSame.FEW return;
+		int size: IrSame.FEW * 2;
+		while size < table.len
+			size is size * 2;
 		;;
-		table.len is left;
-		call leader.Changed: d;
-		call alike.Changed: d;
-	[end]
-
-	[MemoryChanged]
-		int left: 0;
-		while int k: 0; k < table.len; k++;
-			if table:k.memory continue;
-			if left is not k
-				table:left is table:k;
-			;;
-			left++;
+		size is size * 2;
+		while int k: 0; k < size; k++;
+			heads++ -1;
 		;;
-		table.len is left;
+		while int k: 0; k < table.len; k++;
+			int slot: (Slot: table:k);
+			table:k.next is heads:slot;
+			heads:slot is k;
+		;;
 	[end]
 
 	[Clear]
 		table.len is 0;
-		leader.list.len is 0;
-		alike.list.len is 0;
+		heads.len is 0;
+		call IrSame.leader.Clear;
+		call IrSame.alike.Clear;
+	[end]
+
+	# the block has ended: what doesn't hold goes
+	[Settle]
+		int left: 0;
+		while int k: 0; k < table.len; k++;
+			if not (table:k.Holds) continue;
+			if left is not k
+				table:left is table:k;
+			;;
+			left++;
+		;;
+		table.len is left;
+		call Index;
+		call IrSame.leader.Settle: leader;
+		call IrSame.alike.Settle: alike;
+		settled is true;
 	[end]
 }
 
@@ -142,6 +255,8 @@ struct.Gives
 
 phi.IrSame:Library
 {
+	const int FEW: 8;               # as many as are looked through one by one
+
 	ref IrFunction fn;
 	bln loads;
 	bln on_arm;
@@ -151,9 +266,15 @@ phi.IrSame:Library
 	ref Instr kept[];
 	new Gives gives[];
 
+	# When things happened, in the order they do: each thing that's learned or changes is one more on the clock.
+	int clock;
+	int changed[];                  # by value: when it last changed
+	int memory_at;                  # and when memory did
+	new Following leader;               # KnownState's two, of the block being gone over
+	new Following alike;
+
 	# what's happened in this block so far, which parts it from what the blocks before know
-	int changed[];                  # by value: turn, when it's changed in this one
-	int turn;
+	int began;                      # when it was begun
 	bln wrote;
 	bln called;
 	# a value made for what the blocks before know: what each of them calls it (each block's, from where joined says)
@@ -207,7 +328,10 @@ phi.IrSame:Library
 		kept.len is 0;
 		gives.len is 0;
 		changed.len is 0;
-		turn is 0;
+		clock is 0;
+		memory_at is 0;
+		call leader.Clear;
+		call alike.Clear;
 		ref Block none[];
 		while int k: 0; k < count; k++;
 			ref Block b: fn.blocks:k;
@@ -616,11 +740,11 @@ phi.IrSame:Library
 	# d is made: what was known of it isn't so now
 	[Made: VReg d;]
 		int n: d as int;
-		call s.Changed: d;
 		while changed.len <= n
 			changed++ 0;
 		;;
-		changed:n is turn;
+		clock++;
+		changed:n is clock;
 		while int k: 0; k < joined.len; k++;
 			if joined:k.from is d
 				joined:k is joined:(joined.len - 1);
@@ -629,15 +753,25 @@ phi.IrSame:Library
 			;;
 		;;
 		# (a variable whose address is taken is memory too)
-		if fn.values:n.pinned
-			call s.MemoryChanged;
-			wrote is true;
-		;;
+		if fn.values:n.pinned call MemoryChanged;
 	[end]
 
+	# memory was written: what was read from it may not be there now
+	[MemoryChanged]
+		clock++;
+		memory_at is clock;
+		wrote is true;
+	[end]
+
+	# when a value last changed (0 for one that hasn't, and for none)
+	[ChangedAt: VReg v; : int]
+		int n: v as int;
+		if n < 0 or n >= changed.len return 0;
+	[end: changed:n]
+
+	# has it changed in this block?
 	[HasChanged: VReg v; : bln]
-		if v as int >= changed.len return false;
-	[end: changed:(v as int) is turn]
+	[end: (ChangedAt: v) > began]
 
 	# where a joined value's names start in each_, or -1
 	[Joined: VReg v; : int]
@@ -723,7 +857,7 @@ phi.IrSame:Library
 	# they end is known here too, in a value each of them gives (h = its own, where they differ) as it ends.
 	[Block: ref Block b; bln from: false;]
 		s is ends:(b.place);
-		turn++;
+		began is clock;
 		wrote is false;
 		called is false;
 		joined.len is 0;
@@ -731,168 +865,172 @@ phi.IrSame:Library
 		if not from
 			before.list.len is 0;
 		;;
-		ref Instr none;
+		int left: 0;
 		while int k: 0; k < b.instrs.len; k++;
-			ref Instr i: b.instrs:k;
-			VReg def: (IrWalk.Def: i);
-			call IrWalk.Reads: i;
-			while each place in IrWalk.reads.list
-				if place:0 is not def as int
-					place:0 is (s.Read: place:0 as VReg) as int;
-				;;
+			if not (Stays: b k) continue;
+			if left is not k
+				b.instrs:left is b.instrs:k;
 			;;
-			if not (Quiet: i)
-				when i
-					is StoreI st
-						call s.MemoryChanged;
-						wrote is true;
-						# (a class's variable just written holds what was written: reading it again in this block is that value; not
-						# where blocks meet, so a loop's test that reads it still reads it each time round)
-						if loads and not (Ir.IsImm: st.src) and (st.kind is MemKind.D32 or st.kind is MemKind.Q64) and not (IrPeephole.InFrame: st.place)
-							VReg written: (s.Read: (Ir.Reg: st.src));
-							int w: written as int;
-							if (st.kind is MemKind.Q64) is fn.values:w.wide and not fn.values:w.is_float and not fn.values:w.is_vec and not fn.values:w.pinned
-								call What: 3 st.kind as int written;
-								key.x is st.place as int;
-								key.y is 0;
-								key.z is 0;
-								key.one is written;
-								key.two is VReg.NONE;
-								key.memory is true;
-								call Know: written none;
-							;;
-						;;
-					;;
-					is StoreIdxI st
-						call s.MemoryChanged;
-						wrote is true;
-					;;
-					else
-						call s.Clear;
-						called is true;
-					;;
-				;;
-				if def is not VReg.NONE call Made: def;
-				continue;
-			;;
-			if i is CopyI copy
-				VReg src: (Ir.Reg: copy.src);
-				if src is not VReg.NONE and not fn.values:(def as int).pinned and not fn.values:(src as int).pinned
-					if (IrPeephole.Alike: fn def src)
-						# (the program's own copy, i is t: what reads i still reads i, or t would have to be kept as long as i is; but what's
-						# worked out from i is what's worked out from t)
-						VReg l: (s.L: src);
-						if l is def
-							# (it holds that already)
-							call b.Remove: k;
-							k--;
-							continue;
-						;;
-						call Made: def;
-						call s.alike.Set: def l;
-						continue;
-					;;
-				;;
-			;;
-			bln has_key: (KeyOf: i);
-			bln memory: key.memory;
-			if not has_key or (IsKept: i)
-				if def is not VReg.NONE call Made: def;
-				if has_key and not (key.MadeFrom: def) call Know: def i;
-				continue;
-			;;
-			int known: (s.Find: key);
-			if def is VReg.NONE
-				# a check: one that's been made, of the same index against the same size, isn't made again
-				if known >= 0
-					call b.Remove: k;
-					k--;
-				;;
-				elif (Before: i false)
-					call Know: VReg.NONE none;
-					call b.Remove: k;
-					k--;
-				;;
-				else
-					call Know: VReg.NONE i;
-				;;
-				continue;
-			;;
-			if (Small: i)
-				if known >= 0
-					VReg same: s.table:known.holder;
-					if same is def continue;
-					call Made: def;
-					call s.alike.Set: def same;
-					continue;
-				;;
-				bln told: (Before: i false);
-				call Made: def;
-				if not (key.MadeFrom: def) call Know: def i;
-				if told call Join: def;
-				continue;
-			;;
-			VReg holder: VReg.NONE;
-			if known >= 0
-				holder is s.table:known.holder;
-			;;
-			elif (Before: i memory)
-				if memory
-					while each t in theirs
-						kept++ t.source;
-					;;
-				;;
-				holder is theirs:0.holder;
-				bln all: not (HasChanged: holder);
-				while each t in theirs
-					if t.holder is not holder
-						all is false;
-					;;
-				;;
-				if not all
-					int d: def as int;
-					holder is (fn.Made: fn.values:d.wide fn.values:d.is_float fn.values:d.is_vec Word.NONE);
-					while int p: 0; p < before.list.len; p++;
-						ref CopyI give: new CopyI;
-						give.dst is holder;
-						give.src is (Ir.Of: theirs:p.holder);
-						ref Block its: before.list:p;
-						its.instrs++ give;
-						Gives one;
-						one.from is its;
-						one.copy is give;
-						gives++ one;
-					;;
-					call Join: holder;
-				;;
-			;;
-			if holder is VReg.NONE
-				call Made: def;
-				if not (key.MadeFrom: def) call Know: def i;
-				continue;
-			;;
-			if known < 0
-				call Know: holder none;
-				known is (s.Find: key);
-			;;
-			if holder is def
-				call b.Remove: k;
-				k--;
-				continue;
-			;;
-			ref CopyI held: new CopyI;
-			held.dst is def;
-			held.src is (Ir.Of: holder);
-			b.instrs:k is held;
-			key is s.table:known;
-			call Made: def;
-			# (what's known of the holder is still so, unless it was made from def itself)
-			if not (key.MadeFrom: def) call s.Put: key;
-			call s.leader.Set: def holder;
+			left++;
 		;;
+		b.instrs.len is left;
 		call IrWalk.EndReads: b.finish;
 		while each place in IrWalk.reads.list
 			place:0 is (s.Read: place:0 as VReg) as int;
 		;;
+		call s.Settle;
 	[end]
+
+	# One instruction of the block, the k'th: false when it isn't needed (what it works out is known).
+	[Stays: ref Block b; int k: 0; : bln]
+		ref Instr none;
+		ref Instr i: b.instrs:k;
+		VReg def: (IrWalk.Def: i);
+		call IrWalk.Reads: i;
+		while each place in IrWalk.reads.list
+			if place:0 is not def as int
+				place:0 is (s.Read: place:0 as VReg) as int;
+			;;
+		;;
+		if not (Quiet: i)
+			when i
+				is StoreI st
+					call MemoryChanged;
+					# (a class's variable just written holds what was written: reading it again in this block is that value; not
+					# where blocks meet, so a loop's test that reads it still reads it each time round)
+					if loads and not (Ir.IsImm: st.src) and (st.kind is MemKind.D32 or st.kind is MemKind.Q64) and not (IrPeephole.InFrame: st.place)
+						VReg written: (s.Read: (Ir.Reg: st.src));
+						int w: written as int;
+						if (st.kind is MemKind.Q64) is fn.values:w.wide and not fn.values:w.is_float and not fn.values:w.is_vec and not fn.values:w.pinned
+							call What: 3 st.kind as int written;
+							key.x is st.place as int;
+							key.y is 0;
+							key.z is 0;
+							key.one is written;
+							key.two is VReg.NONE;
+							key.memory is true;
+							call Know: written none;
+						;;
+					;;
+				;;
+				is StoreIdxI st
+					call MemoryChanged;
+				;;
+				else
+					call s.Clear;
+					called is true;
+				;;
+			;;
+			if def is not VReg.NONE call Made: def;
+			return true;
+		;;
+		if i is CopyI copy
+			VReg src: (Ir.Reg: copy.src);
+			if src is not VReg.NONE and not fn.values:(def as int).pinned and not fn.values:(src as int).pinned
+				if (IrPeephole.Alike: fn def src)
+					# (the program's own copy, i is t: what reads i still reads i, or t would have to be kept as long as i is; but what's
+					# worked out from i is what's worked out from t)
+					VReg l: (s.L: src);
+					if l is def
+						# (it holds that already)
+						return false;
+					;;
+					call Made: def;
+					call alike.Set: def l;
+					return true;
+				;;
+			;;
+		;;
+		bln has_key: (KeyOf: i);
+		bln memory: key.memory;
+		if not has_key or (IsKept: i)
+			if def is not VReg.NONE call Made: def;
+			if has_key and not (key.MadeFrom: def) call Know: def i;
+			return true;
+		;;
+		int known: (s.Find: key);
+		if def is VReg.NONE
+			# a check: one that's been made, of the same index against the same size, isn't made again
+			if known >= 0
+				return false;
+			;;
+			elif (Before: i false)
+				call Know: VReg.NONE none;
+				return false;
+			;;
+			else
+				call Know: VReg.NONE i;
+			;;
+			return true;
+		;;
+		if (Small: i)
+			if known >= 0
+				VReg same: s.table:known.holder;
+				if same is def return true;
+				call Made: def;
+				call alike.Set: def same;
+				return true;
+			;;
+			bln told: (Before: i false);
+			call Made: def;
+			if not (key.MadeFrom: def) call Know: def i;
+			if told call Join: def;
+			return true;
+		;;
+		VReg holder: VReg.NONE;
+		if known >= 0
+			holder is s.table:known.holder;
+		;;
+		elif (Before: i memory)
+			if memory
+				while each t in theirs
+					kept++ t.source;
+				;;
+			;;
+			holder is theirs:0.holder;
+			bln all: not (HasChanged: holder);
+			while each t in theirs
+				if t.holder is not holder
+					all is false;
+				;;
+			;;
+			if not all
+				int d: def as int;
+				holder is (fn.Made: fn.values:d.wide fn.values:d.is_float fn.values:d.is_vec Word.NONE);
+				while int p: 0; p < before.list.len; p++;
+					ref CopyI give: new CopyI;
+					give.dst is holder;
+					give.src is (Ir.Of: theirs:p.holder);
+					ref Block its: before.list:p;
+					its.instrs++ give;
+					Gives one;
+					one.from is its;
+					one.copy is give;
+					gives++ one;
+				;;
+				call Join: holder;
+			;;
+		;;
+		if holder is VReg.NONE
+			call Made: def;
+			if not (key.MadeFrom: def) call Know: def i;
+			return true;
+		;;
+		if known < 0
+			call Know: holder none;
+			known is (s.Find: key);
+		;;
+		if holder is def
+			return false;
+		;;
+		ref CopyI held: new CopyI;
+		held.dst is def;
+		held.src is (Ir.Of: holder);
+		b.instrs:k is held;
+		key is s.table:known;
+		call Made: def;
+		# (what's known of the holder is still so, unless it was made from def itself)
+		if not (key.MadeFrom: def) call s.Put: key;
+		call leader.Set: def holder;
+	[end: true]
 }

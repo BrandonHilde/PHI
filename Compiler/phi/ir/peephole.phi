@@ -359,14 +359,18 @@ phi.IrPeephole:Library
 		call reads.Reads: fn;
 		while each one in fn.blocks
 			ref Block b: one;
+			int left: 0;
 			while int k: 0; k < b.instrs.len; k++;
 				ref Instr i: b.instrs:k;
 				if i is BinI add
-					if (FoldOffset: fn b k add)
-						k--;
-					;;
+					if (FoldOffset: fn b k add) continue;
 				;;
+				if left is not k
+					b.instrs:left is i;
+				;;
+				left++;
 			;;
+			b.instrs.len is left;
 		;;
 	[end]
 
@@ -387,7 +391,6 @@ phi.IrPeephole:Library
 					l.index is (Ir.Const: offset);
 					l.scale is 1;
 					l.has_index_signed is false;
-					call b.Remove: k;
 					return true;
 				;;
 			;;
@@ -399,7 +402,6 @@ phi.IrPeephole:Library
 					s.index is (Ir.Const: offset);
 					s.scale is 1;
 					s.has_index_signed is false;
-					call b.Remove: k;
 					return true;
 				;;
 			;;
@@ -737,20 +739,35 @@ phi.IrPeephole:Library
 		call made_.Makes: fn;
 		while each one in fn.blocks
 			ref Block b: one;
-			while int k: 0; k + 1 < b.instrs.len; k++;
-				ref Instr next: b.instrs:(k + 1);
-				if next is CopyI copy
-					if (Ir.IsImm: copy.src) continue;
-					VReg temp: (Ir.Reg: copy.src);
-					if (reads.Get: temp) is not 1 or (made_.Get: temp) is not 1 continue;
-					if not (Alike: fn copy.dst temp) continue;
-					ref Instr i: b.instrs:k;
-					if not (Retarget: i temp copy.dst) continue;
-					call b.Remove: k + 1;
+			# (what stays is moved up as it goes: taking each copy out by itself would move all that's after it each time)
+			int left: 0;
+			while int k: 0; k < b.instrs.len; k++;
+				if left is not k
+					b.instrs:left is b.instrs:k;
+				;;
+				left++;
+				if k + 1 < b.instrs.len
+					if (Folds: fn b k)
+						k++;
+					;;
 				;;
 			;;
+			b.instrs.len is left;
 		;;
 	[end]
+
+	# the k'th's value is only copied by the one after it: it's made where that puts it, and the copy isn't needed
+	[Folds: ref IrFunction fn; ref Block b; int k: 0; : bln]
+		ref Instr next: b.instrs:(k + 1);
+		if next is CopyI copy
+			if (Ir.IsImm: copy.src) return false;
+			VReg temp: (Ir.Reg: copy.src);
+			if (reads.Get: temp) is not 1 or (made_.Get: temp) is not 1 return false;
+			if not (Alike: fn copy.dst temp) return false;
+			ref Instr i: b.instrs:k;
+			return (Retarget: i temp copy.dst);
+		;;
+	[end: false]
 
 	# two values of one width and kind
 	[Alike: ref IrFunction fn; VReg a; VReg b; : bln]

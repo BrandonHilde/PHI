@@ -10,7 +10,8 @@
 #    method, narrowed along each way out of a test of it, and widened where ways meet;
 #  - any other: everything any of its instructions can give it, wherever it's read. Not one read before it's set (alive as
 #    the method starts), which could be anything.
-# A variable whose address is taken is never known. Worked out by going over the blocks until nothing changes; where ways
+# A variable whose address is taken is never known. Only what an index check can depend on is worked out: its index and its
+# limit, what those are made from, and what a test of one is against. Worked out by going over the blocks until nothing changes; where ways
 # meet again and a bound has grown, it goes straight to the nearest bound a test of that variable has given, or to the
 # width's own. A method it doesn't settle for in PASSES goes is left as it was.
 use ir.ir;
@@ -105,6 +106,7 @@ phi.IrRanges:Library
 	ref IrFunction fn;
 	int tested[];                   # by value: a variable a branch tests, its place in a block's state and 1; else 0
 	VReg variables[];               # and those
+	bln matters[];                  # by value: an index check's answer can depend on it (the rest could be anything, here)
 	Bounds anywhere[];               # by value, the others': everything their instructions have given them so far,
 	int grew[];                     # and how often that grew
 	bln unknown[];                  # by value: read before it's set, or reached through an address: never known
@@ -161,10 +163,64 @@ phi.IrRanges:Library
 		int n: v as int;
 	[end: not fn.values:n.is_float and not fn.values:n.is_vec]
 
+	# What an index check can depend on: what it reads, what makes that, and what a test of it is against.
+	[Matter]
+		matters.len is 0;
+		while int v: 0; v < fn.values.len; v++;
+			matters++ false;
+		;;
+		bln more: true;
+		while more
+			more is false;
+			while int k: fn.blocks.len - 1; k >= 0; k--;
+				ref Block b: fn.blocks:k;
+				if b.finish exists
+					ref Terminator last: b.finish;
+					if last is BranchT br
+						if matters:(br.a as int)
+							call IrWalk.EndReads: b.finish;
+							if (AlsoMatter)
+								more is true;
+							;;
+						;;
+					;;
+				;;
+				while int n: b.instrs.len - 1; n >= 0; n--;
+					ref Instr i: b.instrs:n;
+					VReg d: (IrWalk.Def: i);
+					bln wanted: false;
+					if d is not VReg.NONE
+						wanted is matters:(d as int);
+					;;
+					elif i is CheckI c
+						wanted is true;
+					;;
+					if not wanted continue;
+					call IrWalk.Reads: i;
+					if (AlsoMatter)
+						more is true;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	# what's just been read matters; true when some of it didn't yet
+	[AlsoMatter: : bln]
+		bln more: false;
+		while each place in IrWalk.reads.list
+			int v: place:0;
+			if matters:v continue;
+			matters:v is true;
+			more is true;
+		;;
+	[end: more]
+
 	[Settle: : int]
 		new Liveness live;
 		call live.Of: fn;               # (and numbers the blocks)
 		int count: fn.values.len;
+		call Matter;
 		tested.len is 0;
 		anywhere.len is 0;
 		grew.len is 0;
@@ -230,7 +286,7 @@ phi.IrRanges:Library
 				;;
 				is BranchT br
 					int a: br.a as int;
-					if not br.is_float and not br.has_test_mask and (Whole: br.a) and not fn.values:a.pinned and tested:a is 0
+					if not br.is_float and not br.has_test_mask and matters:a and (Whole: br.a) and not fn.values:a.pinned and tested:a is 0
 						variables++ br.a;
 						tested:a is variables.len;
 						marks++;
@@ -323,7 +379,7 @@ phi.IrRanges:Library
 	[Reads: int block_: 0;]
 		while each place in IrWalk.reads.list
 			int v: place:0;
-			if tested:v > 0 or read_by:v is block_ + 1 continue;
+			if tested:v > 0 or not matters:v or read_by:v is block_ + 1 continue;
 			read_by:v is block_ + 1;
 			reads++ v;
 		;;
@@ -365,8 +421,8 @@ phi.IrRanges:Library
 			;;
 			VReg d: (IrWalk.Def: i);
 			if d is VReg.NONE continue;
-			if not (Whole: d) continue;
 			int v: d as int;
+			if not matters:v or not (Whole: d) continue;
 			Bounds gives;
 			Bounds all;
 			call all.All: fn.values:v.wide;
