@@ -302,7 +302,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 {
                     // an array: a view of it where the caller pushed it (its elements, how many, the most)
                     paramViews[p] = $"rbp + {above}";
-                    above += word == 8 ? 16 : 12;     // (its elements' address, how many, the most)
+                    above += word == 8 ? 24 : 16;     // (its elements' address, how many, the most, where the array keeps them)
                     continue;
                 }
                 if (CallersText(p))
@@ -645,6 +645,14 @@ namespace Phi.Compiler.CodeGen.Ir
 
         void Statement(Stmt s)
         {
+            int around = going.Count;
+            Build(s);
+            // (the struct an if list has x when found is x for the rest of the if)
+            if (s is not WhileEachStmt { Finds: true }) going.RemoveRange(around, going.Count - around);
+        }
+
+        void Build(Stmt s)
+        {
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             // a call, a return or a division that may stop, in a loop holding class variables in
             // registers: they're written back first and read again after (the generator's fence)
@@ -686,6 +694,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     Emit(new ObjectLineI { At = given });
                     VReg source = given.Kind == ObjectAssignKind.Copy ? ObjectAddress(given.Value) : InReg(Value(given.Value), Addr);
                     TakeObject(given.Target, given.Struct, source, given.Kind == ObjectAssignKind.Move);
+                    LookAgain(Moves.By(given));
                     return;
                 }
 
@@ -1113,6 +1122,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     if (current.End == null) current.End = new JumpT { Target = otherwise };
                     Enter(caught);
                     Emit(new CaughtI { Place = errPlace });
+                    LookAgain(Moves.In(throws.Before.Append(throws.Call).Concat(throws.After).SelectMany(SyntaxWalker.Nodes)));
                     Statements(tried.Then.Skip(1).ToList());
                     if (current.End == null) current.End = new JumpT { Target = after };
                     if (tried.Else != null)
@@ -1219,6 +1229,7 @@ namespace Phi.Compiler.CodeGen.Ir
                         SetVariable(Variable(element), each.Current.Type.IsObject ? Value(each.Current) : AddressOf(each.Current), element.Type);
                     }
                     loops.Add((step, after));
+                    GoThrough(each);
                     Statements(each.Body);
                     loops.RemoveAt(loops.Count - 1);
                     StartBlock(step);
@@ -1410,7 +1421,9 @@ namespace Phi.Compiler.CodeGen.Ir
                     return;
 
                 case AppendStmt append:
+                    // (its method's array parameters look again as it moves: MakeRoom)
                     Add(append);
+                    LookAgain(Moves.By(append), parameters: false);
                     return;
 
                 case StringBuildStmt build:
@@ -1420,10 +1433,12 @@ namespace Phi.Compiler.CodeGen.Ir
 
                 case AppendArrayStmt addArray:
                     AddArray(addArray);
+                    LookAgain(Moves.By(addArray), parameters: false);
                     return;
 
                 case ArrayAssignStmt arrays:
                     AssignArrays(arrays);
+                    LookAgain(Moves.By(arrays));
                     return;
 
                 case ExitStmt exit:
@@ -3169,6 +3184,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 call.Args.Add(Value(arguments[k], t.IsString ? t : Supported(t) ? t : Real(arguments[k])));
             }
             Emit(call);
+            LookAgain(Moves.Any);
             return call.Dst;
         }
 
@@ -3210,6 +3226,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 call.ArgCopies.Add(i < f.Copied.Count ? f.Copied[i] : 0);
             }
             Emit(call);
+            LookAgain(Moves.Any);
             return call.Dst;
         }
 
@@ -3271,11 +3288,13 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 // a new object nothing takes: it goes back at once
                 Emit(call);
+                LookAgain(Moves.Any);
                 TakeBackTexts(lentBefore);
                 Emit(new ObjCallI { Kind = "free", Struct = s.Result.Struct!, Arg = call.Dst });
                 return null;
             }
             Emit(call);
+            LookAgain(Moves.Any);
             TakeBackTexts(lentBefore);
             return call.Dst;
         }
@@ -3317,6 +3336,7 @@ namespace Phi.Compiler.CodeGen.Ir
             }
             Need(!wantResult || call.Dst != null, $"{b.Name} gives nothing to use");
             Emit(call);
+            LookAgain(Moves.Of(b));
             return call.Dst;
         }
 
@@ -3338,30 +3358,38 @@ namespace Phi.Compiler.CodeGen.Ir
                     : IsF(callee.ReturnType) ? CallResult.St0 : Is64(callee.ReturnType) ? CallResult.Rax : CallResult.Eax,
             };
             // (one left out is the parameter's default, worked out here, or zero, as the generator does)
+            var kept = new List<(int At, string Home)>();
             for (int i = 0; i < callee.Parameters.Count; i++)
             {
                 PhiType pt = callee.Parameters[i].Type;
                 Expr? given = i < arguments.Count ? arguments[i] : callee.Parameters[i].Decl.Values.FirstOrDefault();
                 if (ArrayParameter(callee.Parameters[i]))
                 {
+                    bool again = given != null && (Moves.After(arguments, i) & Moves.Bit(pt)) != 0;
                     if (!Addr)
                     {
-                        // 32-bit code's view, as the generator pushes it: the most, how many, its elements
-                        var (most32, count32, elements32) = ArrayArg32(given);
+                        // 32-bit code's view, as the generator pushes it: where the array keeps them, the most, how many, its elements
+                        var (source32, most32, count32, elements32) = ArrayArg32(given);
+                        call.Args.Add(source32);
+                        call.ArgKinds.Add(MemKind.D32);
                         call.Args.Add(most32);
                         call.ArgKinds.Add(MemKind.D32);
                         call.Args.Add(count32);
                         call.ArgKinds.Add(MemKind.D32);
                         call.Args.Add(elements32);
                         call.ArgKinds.Add(MemKind.D32);
+                        if (again) KeepGiven(call, kept);
                         continue;
                     }
-                    // a view of the array: how many and the most together (pushed first), then its elements
-                    var (both, elements) = ArrayArg(given);
+                    // a view of the array: where the array keeps it (pushed first), how many and the most together, then its elements
+                    var (source, both, elements) = ArrayArg(given);
+                    call.Args.Add(source);
+                    call.ArgKinds.Add(Ptr);
                     call.Args.Add(both);
                     call.ArgKinds.Add(Ptr);
                     call.Args.Add(elements);
                     call.ArgKinds.Add(Ptr);
+                    if (again) KeepGiven(call, kept);
                     continue;
                 }
                 if (callee.Parameters[i].TextRef)
@@ -3376,6 +3404,7 @@ namespace Phi.Compiler.CodeGen.Ir
                               : pt.IsVec ? ZeroVec() : IsF(pt) ? FloatConst(0.0) : Opnd.Const(0));
                 call.ArgKinds.Add(pt.IsString ? Ptr : KindOf(pt));
             }
+            GiveAgain(call, kept);
             if (arguments.Count == callee.Parameters.Count && TakesAMemCount(callee)
                 && !(call.Args[^1].IsImm && call.Args[^1].Imm >= 0 && call.Args[^1].Imm <= int.MaxValue))
             {
@@ -3423,11 +3452,13 @@ namespace Phi.Compiler.CodeGen.Ir
                 keep.Args.AddRange(call.Args);
                 keep.ArgKinds.AddRange(call.ArgKinds);
                 Emit(keep);
+                LookAgain(callee.Moves);
                 TakeBackTexts(lentBefore);
                 Emit(new ObjCallI { Kind = "free", Struct = callee.ReturnType.Struct!, Arg = made });
                 return null;
             }
             Emit(call);
+            LookAgain(callee.Moves);
             TakeBackTexts(lentBefore);
             return call.Dst;
         }

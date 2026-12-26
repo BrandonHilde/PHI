@@ -1,0 +1,336 @@
+# Which arrays may move while a method runs (Compiler/Phi.Compiler/Semantics/Moves.cs).
+#
+# An array that grows is moved to a bigger place when it's full, and one that's given another (tree.kids is other;) has
+# the copy's elements from then on. A method that was given the array as a parameter, or is going through its structs with
+# while each, has where the elements were: after anything that may have moved them, it looks again (X86Again and
+# FormAgain).
+#
+# Only the kinds of array that some parameter or while each has matter, so each of those has a bit, and a method's moves
+# has the bits of what it, and all it calls, may move. What isn't the program's own code here (a compiled library's,
+# assembly, the system, a method called through its address) may move any. An array of a method's own can't be moved by
+# what the method calls, which can't name it.
+use syntax.tree;
+use syntax.nodes;
+use semantics.types;
+use semantics.symbols;
+use semantics.builtins;
+use semantics.callees;
+use semantics.assigning;
+use semantics.state;
+
+# a kind of array: what its elements are, and whether they're texts in a table
+struct.ArrayKind
+{
+	ptr<PhiType> element;
+	bln texts;
+}
+
+# what the arrays inside a struct's objects are, once that's asked
+struct.InsideStruct
+{
+	ref StructSymbol of;
+	u64 moves;
+}
+
+phi.Moves:Library
+{
+	const u64 ANY: 0xFFFFFFFFFFFFFFFF;
+	const int MOST: 63;             # (the last bit is every kind after the first 63)
+
+	ArrayKind kinds[];
+	InsideStruct known[];
+
+	[Start]
+		kinds.len is 0;
+		known.len is 0;
+	[end]
+
+	# the bit of an array's kind; 0 when nothing holds on to one
+	[Bit: ptr<PhiType> array: 0; : u64]
+		if not array.open return 0;
+		ptr<PhiType> element: (Types.Element: array);
+		bln texts: (array.IsTextTable);
+		while int k: 0; k < kinds.len; k++;
+			if kinds:k.element is not element or kinds:k.texts is not texts continue;
+			int at_: k;
+			if at_ > MOST
+				at_ is MOST;
+			;;
+			return (1 as u64) << at_;
+		;;
+	[end: 0]
+
+	# one a parameter or a while each has
+	[Held: ptr<PhiType> array: 0;]
+		if not array.open or (Bit: array) is not 0 return;
+		ArrayKind one;
+		one.element is (Types.Element: array);
+		one.texts is (array.IsTextTable);
+		kinds++ one;
+	[end]
+
+	# what a call of it may move
+	[Of: ref Callee callee; : u64]
+		if callee is empty return 0;
+		when callee
+			is MethodSymbol m
+				ref MethodSymbol own: m as ref;
+				return (OfMethod: own);
+			;;
+			is VecMethod v
+				return 0;
+			;;
+			is BuiltinCallee b
+				if Builtins.all:(b.place).x87 is not Word.NONE return 0;
+			;;
+			else
+			;;
+		;;
+	[end: ANY]
+
+	[OfMethod: ref MethodSymbol m; : u64]
+		if m.moves_known return m.moves;
+	[end: ANY]
+
+	# what the arguments after one may move
+	[After: Exprs arguments; int argument: 0; : u64]
+		u64 moves: 0;
+		while int k: argument + 1; k < arguments.list.len; k++;
+			moves is moves | (InExpression: arguments.list:k);
+		;;
+	[end: moves]
+
+	# what a node calls: a call by its name, or by nothing but it in parentheses, (Next) and (list.Count)
+	[CalledBy: Nodes all; ref Callee callee;]
+		callee is empty;
+		if all.expression is empty
+			if all.statement is CallStmt c
+				callee is c.resolved;
+			;;
+			return;
+		;;
+		when all.expression
+			is CallExpr c
+				callee is c.resolved;
+			;;
+			is NameExpr n
+				if n.call_ exists
+					callee is n.call_.resolved;
+				;;
+			;;
+			is MemberExpr m
+				if m.call_ exists
+					callee is m.call_.resolved;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	# what a node may move: by what it calls, or a statement itself
+	[At: Nodes all; : u64]
+		ref Callee callee;
+		call CalledBy: all callee;
+		u64 moves: (Of: callee);
+		if all.statement exists
+			moves is moves | (By: all.statement);
+		;;
+	[end: moves]
+
+	# what the calls and statements in an expression, or in some statements, may move
+	[InExpression: ref Expr e; : u64]
+		if e is empty return 0;
+		new Nodes all;
+		call all.Expression: e;
+		u64 moves: 0;
+		while (all.Next)
+			moves is moves | (At: all);
+		;;
+	[end: moves]
+
+	[InStatement: ref Stmt s; : u64]
+		if s is empty return 0;
+		new Nodes all;
+		call all.Statement: s;
+		u64 moves: 0;
+		while (all.Next)
+			moves is moves | (At: all);
+		;;
+	[end: moves]
+
+	[InBody: Stmts body; : u64]
+		new Nodes all;
+		call all.Body: body;
+		u64 moves: 0;
+		while (all.Next)
+			moves is moves | (At: all);
+		;;
+	[end: moves]
+
+	# whether By may have anything to say of it
+	[Mover: ref Stmt s; : bln]
+		when s
+			is AppendStmt a
+				return true;
+			;;
+			is AppendArrayStmt a
+				return true;
+			;;
+			is ArrayAssignStmt a
+				return true;
+			;;
+			is ObjectAssignStmt a
+				return true;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	[By: ref Stmt s; : u64]
+		when s
+			is AppendStmt a
+				return (Growing: a.target);
+			;;
+			is AppendArrayStmt a
+				return (Growing: a.target);
+			;;
+			is ArrayAssignStmt a
+				u64 moves: (Growing: a.target);
+				ptr<PhiType> element: (Types.Element: (Binder.TypeOf: a.target));
+				if (element.IsObject)
+					moves is moves | (Inside: element.struct_);
+				;;
+				return moves;
+			;;
+			is ObjectAssignStmt o
+				if o.kind is not ObjectAssignKind.CLEAR return (Inside: o.of);
+			;;
+			else
+			;;
+		;;
+	[end: 0]
+
+	[Growing: ref Expr array; : u64]
+		if not (Assigning.IsGrowingArray: array) return 0;
+	[end: (Bit: (Binder.TypeOf: array))]
+
+	# the arrays inside a struct's objects, which are given copies when an object is given another
+	[Inside: ref StructSymbol of; : u64]
+		if of is empty return ANY;
+		while each k in known
+			if k.of is of return k.moves;
+		;;
+		u64 moves: 0;
+		ref StructSymbol seen[];
+		seen++ of;
+		while int at_: 0; at_ < seen.len; at_++;
+			ref StructSymbol s: seen:at_;
+			if s.is_interface
+				moves is ANY;
+			;;
+			while each f in s.fields
+				moves is moves | (Bit: f.type);
+				ptr<PhiType> t: (Types.Element: f.type);
+				if (t.IsPointer) or t.struct_ is empty continue;
+				if not (t.IsObject) and not (t.IsStruct) continue;
+				ref StructSymbol inner: t.struct_;
+				bln had: false;
+				while each other in seen
+					if other is inner
+						had is true;
+					;;
+				;;
+				if not had
+					seen++ inner;
+				;;
+			;;
+		;;
+		InsideStruct one;
+		one.of is of;
+		one.moves is moves;
+		known++ one;
+	[end: moves]
+
+	# The array that grows whose elements a place is among, which moves with them (the c of while each c in rows:i.cells:
+	# cells), or 0 when it's in none: then root is the variable it's in, if it is in one, which can be another while
+	# each's struct (row.fixed).
+	[Among: ref Expr place; ref VariableSymbol root; : ptr<PhiType>]
+		root is empty;
+		ptr<PhiType> none: 0;
+		ref Expr at_: place;
+		while at_ exists
+			ref Expr target;
+			bln index: false;
+			if at_ is IndexExpr ix
+				target is ix.target;
+				index is true;
+			;;
+			elif at_ is MemberExpr m
+				target is m.target;
+			;;
+			if target is empty break;
+			ptr<PhiType> of: (Binder.TypeOf: target);
+			if index and of.open return of;
+			if (of.IsPointer) return none;
+			at_ is target;
+		;;
+		if at_ is NameExpr n
+			if n.symbol is empty return none;
+			when n.symbol
+				is VariableSymbol v
+					root is v as ref;
+				;;
+				is FieldPathSymbol f
+					root is f.root;
+				;;
+				is PathSymbol p
+					root is p.root;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: none]
+
+	# what moving moves a while each's struct, and the variable it's in when that's what moves it (see Among)
+	[Through: ref Expr place; ref VariableSymbol root; : u64]
+		ptr<PhiType> array: (Among: place root);
+		if array is 0 return 0;
+	[end: (Bit: array)]
+
+	# that of a while each over structs where they are
+	[HeldBy: ref WhileEachStmt e;]
+		if e.fetch exists or e.current is empty return;
+		if ((Binder.TypeOf: e.current).IsObject) return;
+		ref VariableSymbol root;
+		ptr<PhiType> array: (Among: e.current root);
+		if array is not 0
+			call Held: array;
+		;;
+	[end]
+
+	# an array of the method's own: nothing it was called by has it
+	[OfItsOwn: ref Stmt s; : bln]
+		ref Expr target;
+		when s
+			is AppendStmt a
+				target is a.target;
+			;;
+			is AppendArrayStmt a
+				target is a.target;
+			;;
+			is ArrayAssignStmt a
+				target is a.target;
+			;;
+			else
+				return false;
+			;;
+		;;
+		if target is NameExpr n
+			if n.symbol is empty return false;
+			if n.symbol is VariableSymbol v return v.is_local and not v.is_parameter and v.growing_array;
+		;;
+	[end: false]
+}

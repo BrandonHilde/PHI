@@ -1302,11 +1302,17 @@ phi.X86Held:Library
 			if from is 0 or line:(from - 1) is not X86.HELD
 				if (IsHeldRegister: name long) or (UsesBoth: name long) return not (StopsHere: line size);
 			;;
-			if call_ and long > 4 and name:0 is 'p' and name:1 is 'h' and name:2 is 'i' and name:3 is '_' return not (StopsHere: line size);
+			if call_ and long > 4 and name:0 is 'p' and name:1 is 'h' and name:2 is 'i' and name:3 is '_'
+				return not (LooksAgain: name long) and not (StopsHere: line size);
+			;;
 			call_ is (long is 4 and name:0 is 'c' and name:1 is 'a' and name:2 is 'l' and name:3 is 'l');
 			from is stop;
 		;;
 	[end: false]
+
+	# phi_look_again (X86Again), which changes ecx alone
+	[LooksAgain: ptr<u8> name: 0; int long: 0; : bln]
+	[end: long is 14 and name:4 is 'l' and (Strings.Same: (Words.Text: (Words.OfBytes: name long)) 'phi_look_again')]
 
 	# code that ends the program there may use any register
 	[StopsHere: ptr<u8> line: 0; int size: 0; : bln]
@@ -1341,7 +1347,7 @@ phi.X86Held:Library
 
 	# Which of the registers a method's code may change, a bit each: it names it, uses an instruction that changes it by
 	# itself, or calls something other than a method (a runtime routine, an assembly block, an address), which may change
-	# any.
+	# any (but phi_look_again).
 	[Changes: Buffer code; int start: 0; : int]
 		int changed: 0;
 		int all: 3;
@@ -1370,7 +1376,13 @@ phi.X86Held:Library
 			int long: stop - i;
 			i is stop;
 			if long is 4 and name:0 is 'c' and name:1 is 'a' and name:2 is 'l' and name:3 is 'l' and name:4 is ' '
-				if name:5 is not 'M' or name:6 is not '_' return all;
+				if name:5 is 'M' and name:6 is '_' continue;
+				stop is i + 1;
+				while stop < size and (X86.InName: text:stop)
+					stop++;
+				;;
+				if not (LooksAgain: (text + i + 1) (stop - i - 1)) return all;
+				i is stop;
 				continue;
 			;;
 			if X86.bits64

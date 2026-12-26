@@ -521,11 +521,12 @@ namespace Phi.Compiler.CodeGen.Ir
 
         /// <summary>
         /// An array given for an array parameter, as the generator's PushArrayView64: how many it
-        /// has and the most it holds as one 64-bit value (the most above), and its elements' address.
+        /// has and the most it holds as one 64-bit value (the most above), and its elements' address;
+        /// and before them where the array keeps those itself (see SourceOf).
         /// </summary>
-        (Opnd Both, Opnd Elements) ArrayArg(Expr? array)
+        (Opnd Source, Opnd Both, Opnd Elements) ArrayArg(Expr? array)
         {
-            if (array == null) return (Opnd.Const(0), Opnd.Const(0));
+            if (array == null) return (Opnd.Const(0), Opnd.Const(0), Opnd.Const(0));
             First(array);
             if (array is PointerViewExpr pv)
             {
@@ -534,14 +535,14 @@ namespace Phi.Compiler.CodeGen.Ir
                 Emit(new ExtendI { Dst = wide, Src = n, Signed = false });
                 Emit(new BinI { Op = BinOp.Shl, Dst = high, A = wide, B = Opnd.Const(32) });
                 Emit(new BinI { Op = BinOp.Or, Dst = both, A = wide, B = high });
-                return (both, InReg(Value(pv.Pointer), Addr));
+                return (Opnd.Const(0), both, InReg(Value(pv.Pointer), Addr));
             }
             if (array.Type.Open)
             {
                 Need(array.Type.Open && (Binder.IsFieldView(array) && CanAddress(array) || CanAddress(array) && array is NameExpr { Symbol: VariableSymbol p } && paramViews.ContainsKey(p)
                      || array is NameExpr { Symbol: VariableSymbol g } && GrowingView(g)), $"{Unknown(array)} given as an array");
                 VReg view = ViewOf(array);
-                return (LoadAt(view, ViewCount, PhiType.U64), LoadAt(view, 0, PhiType.PointerTo(array.Type.Element)));
+                return (SourceOf(array, view), LoadAt(view, ViewCount, PhiType.U64), LoadAt(view, 0, PhiType.PointerTo(array.Type.Element)));
             }
             Need(!array.Type.TextTable || array is NameExpr { Symbol: VariableSymbol { GrowingArray: false } t } && (!Ours(t) && SimpleLabel(t.Label) || localTables.ContainsKey(t)),
                  $"{Unknown(array)} given as an array of text");
@@ -552,7 +553,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 VReg at = fn.NewAddress(), full = fn.NewAddress();
                 Emit(new AddrI { Dst = at, Label = localTables.TryGetValue(table, out string? mine) ? mine : table.Label });
                 Emit(new ConstI { Dst = full, Value = ((long)array.Type.Length << 32) | (uint)array.Type.Length });
-                return (full, at);
+                return (Opnd.Const(0), full, at);
             }
             Need(CanCount(array) && CanAddress(array), $"{Unknown(array)} given as an array");
             VReg count = InReg(ArrayCount(array), false);
@@ -560,25 +561,25 @@ namespace Phi.Compiler.CodeGen.Ir
             Emit(new ExtendI { Dst = low, Src = count, Signed = false });
             Emit(new ConstI { Dst = size, Value = (long)array.Type.Length << 32 });
             Emit(new BinI { Op = BinOp.Or, Dst = most, A = low, B = size });
-            return (most, AddressOf(array));
+            return (Opnd.Const(0), most, AddressOf(array));
         }
 
-        /// <summary>An array given for an array parameter in 32-bit code (PushArrayView's): the most it holds, how many it has, its elements.</summary>
-        (Opnd Most, Opnd Count, Opnd Elements) ArrayArg32(Expr? array)
+        /// <summary>An array given for an array parameter in 32-bit code (PushArrayView's): where it keeps them, the most it holds, how many it has, its elements.</summary>
+        (Opnd Source, Opnd Most, Opnd Count, Opnd Elements) ArrayArg32(Expr? array)
         {
-            if (array == null) return (Opnd.Const(0), Opnd.Const(0), Opnd.Const(0));
+            if (array == null) return (Opnd.Const(0), Opnd.Const(0), Opnd.Const(0), Opnd.Const(0));
             First(array);
             if (array is PointerViewExpr pv)
             {
                 VReg n = InReg(Value(pv.Count, PhiType.U32), false);
-                return (n, n, InReg(Value(pv.Pointer), Addr));
+                return (Opnd.Const(0), n, n, InReg(Value(pv.Pointer), Addr));
             }
             if (array.Type.Open)
             {
                 Need(Binder.IsFieldView(array) && CanAddress(array) || CanAddress(array) && array is NameExpr { Symbol: VariableSymbol p } && paramViews.ContainsKey(p)
                      || array is NameExpr { Symbol: VariableSymbol g } && GrowingView(g), $"{Unknown(array)} given as an array");
                 VReg view = ViewOf(array);
-                return (LoadAt(view, ViewMax, PhiType.U32), LoadAt(view, ViewCount, PhiType.U32), LoadAt(view, 0, PhiType.PointerTo(array.Type.Element)));
+                return (SourceOf(array, view), LoadAt(view, ViewMax, PhiType.U32), LoadAt(view, ViewCount, PhiType.U32), LoadAt(view, 0, PhiType.PointerTo(array.Type.Element)));
             }
             Need(!array.Type.TextTable || array is NameExpr { Symbol: VariableSymbol { GrowingArray: false } t } && (!Ours(t) && SimpleLabel(t.Label) || localTables.ContainsKey(t)),
                  $"{Unknown(array)} given as an array of text");
@@ -587,11 +588,11 @@ namespace Phi.Compiler.CodeGen.Ir
                 var table = (VariableSymbol)((NameExpr)array).Symbol!;
                 VReg at = fn.NewAddress();
                 Emit(new AddrI { Dst = at, Label = localTables.TryGetValue(table, out string? mine) ? mine : table.Label });
-                return (Opnd.Const(array.Type.Length), Opnd.Const(array.Type.Length), at);
+                return (Opnd.Const(0), Opnd.Const(array.Type.Length), Opnd.Const(array.Type.Length), at);
             }
             Need(CanCount(array) && CanAddress(array), $"{Unknown(array)} given as an array");
             Opnd count = ArrayCount(array);
-            return (Opnd.Const(array.Type.Length), count, AddressOf(array));
+            return (Opnd.Const(0), Opnd.Const(array.Type.Length), count, AddressOf(array));
         }
 
         /// <summary>Where an array that grows keeps its elements' address, count and room.</summary>
@@ -623,6 +624,7 @@ namespace Phi.Compiler.CodeGen.Ir
             var values = append.Values.Count == 0 ? new List<Expr?> { null } : append.Values.Cast<Expr?>().ToList();
             foreach (Expr? value in values)
             {
+                if (value != values[0]) LookAgain(Moves.By(append), parameters: false);
                 var part = value != null ? PartValue(value) : default;
                 Emit(new ObjectLineI { At = append });
                 VReg view = ViewOf(array);
@@ -730,6 +732,7 @@ namespace Phi.Compiler.CodeGen.Ir
             Mark(append);
             foreach (Expr? value in values)
             {
+                if (grows && value != values[0]) LookAgain(Moves.By(append), parameters: false);
                 // the value first, as the generator works it out
                 Opnd v = default;
                 VReg? from = null;      // a struct's address, or the object that goes in

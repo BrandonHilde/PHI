@@ -1,0 +1,186 @@
+# Arrays that move while a method has them (Compiler/Phi.Compiler/CodeGen/X86Generator.Again.cs).
+#
+# An array parameter is a view the caller pushed: where the elements are, how many, the most, and (in 32- and 64-bit
+# code) where the array itself keeps those, or 0 for one that can't move while the method runs. After what may have moved
+# it (see semantics/moves.phi), the method looks again at where its elements are. How many it has stays what it was when
+# the method was called, unless the array was given another that has fewer. The struct a while each is at, which is where
+# it is in its array, is looked for again at the same places.
+use words;
+use semantics.binder;
+use semantics.moves;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+use x86.calls;
+use x86.places;
+use x86.values;
+use x86.write;
+
+# a while each over structs in place, and what moving moves its struct
+struct.GoingThrough
+{
+	ref WhileEachStmt loop;
+	u64 moves;
+}
+
+# an array given to a call: which argument it is, how much was pushed with it, and its type
+struct.GivenView
+{
+	int argument;
+	int pushed;
+	ptr<PhiType> type;
+}
+
+phi.X86Again:Library
+{
+	GoingThrough going[];           # those around the code being written
+	bln uses;                       # the program needs phi_look_again
+
+	[Start]
+		going.len is 0;
+		uses is false;
+	[end]
+
+	# where a view keeps the address of the array's own, or 0
+	[Source: : int]
+		if X86.bits64 return 16;
+	[end: 12]
+
+	# after something that may have moved arrays of these kinds; keeps a call's result
+	[Look: u64 moves; bln parameters: true;]
+		if moves is 0 or not X86.bits32 return;
+		if parameters and X86Calls.current exists
+			while each p in X86Calls.current.parameters
+				if (Moves.Bit: p.type) & moves is 0 continue;
+				call X86.Address: 'ecx' p.label;
+				call Called: (Words.Text: p.name);
+			;;
+		;;
+		while int k: 0; k < going.len; k++;
+			if going:k.moves & moves is 0 continue;
+			ref WhileEachStmt loop: going:k.loop;
+			call Element: loop;
+		;;
+	[end]
+
+	[Called: ptr<u8> name: '';]
+		uses is true;
+		call X86.E: ('call phi_look_again     ; ' name ' may have moved');
+	[end]
+
+	# before a call, with everything pushed: an array given to it that a later argument may have moved
+	# (call Sum: list (Grown);)
+	[Given: GivenView views[]; Exprs arguments; int pushed: 0; ref Expr target;]
+		if not X86.bits32 return;
+		while each v in views
+			if ((Moves.After: arguments v.argument) | (Moves.InExpression: target)) & (Moves.Bit: v.type) is 0 continue;
+			call X86.E: ('lea ' X86.cx ', [esp + ' pushed - v.pushed ']');
+			call Called: 'it';
+		;;
+	[end]
+
+	# a while each is entered: over structs in place, its struct moves with its array, and with what that's in
+	[Through: ref WhileEachStmt loop;]
+		if loop.fetch exists or ((Binder.TypeOf: loop.current).IsObject) return;
+		ref VariableSymbol root;
+		GoingThrough one;
+		one.moves is (Moves.Through: loop.current root);
+		while each around in going
+			if root exists and around.loop.element.symbol is root
+				one.moves is one.moves | around.moves;
+			;;
+		;;
+		one.loop is loop;
+		going++ one;
+	[end]
+
+	# The struct a while each is at, where it is now. (One past the room of what the array was given instead is nowhere:
+	# using it is an error.)
+	[Element: ref WhileEachStmt loop;]
+		call X86.E: 'push eax';
+		call X86.E: 'push edx';
+		bln view: false;
+		if loop.current is IndexExpr element
+			ptr<PhiType> of: (Binder.TypeOf: element.target);
+			view is of.open;
+			if view
+				Word there: (X86.NewLabel: 'there');
+				Word on: (X86.NewLabel: 'on');
+				int size: ((Types.Element: of).ElementSize);
+				call X86Values.ViewAddress: element.target;
+				call X86.E: ('mov ecx, [' (X86.T: loop.index.symbol.label) ']');
+				call X86.E: ('cmp ecx, [eax + ' X86.view_max ']');
+				call X86.To: 'jb' there;
+				call X86.E: 'xor eax, eax';
+				call X86.To: 'jmp' on;
+				call X86.Here: there;
+				if size is not 1 call X86.E: ('imul ' X86.cx ', ' X86.cx ', ' size);
+				call X86.E: ('add ' X86.cx ', ' X86.q ' [eax]');
+				call X86.E: ('mov ' X86.ax ', ' X86.cx);
+				call X86.Here: on;
+			;;
+		;;
+		if not view call X86Values.Address: loop.current;
+		call X86.E: ('mov ' X86.q ' [' (X86.T: loop.element.symbol.label) '], ' X86.ax '   ; where ' (X86.T: loop.element.name) ' is now');
+		call X86.E: 'pop edx';
+		call X86.E: 'pop eax';
+	[end]
+
+	# phi_look_again: ecx = a view; eax and edx, a call's result, are kept
+	[Routine]
+		if not uses return;
+		ptr<u8> eax: X86.ax;
+		ptr<u8> ecx: X86.cx;
+		ptr<u8> edx: X86.dx;
+		str q: X86.q;
+		call X86.Line: '';
+		call X86.Comment: 'where an array parameter\'s elements are now: ecx = its view';
+		call X86.Label: 'phi_look_again';
+		call X86.E: 'push eax';
+		call X86.E: 'push edx';
+		call X86.E: ('mov ' eax ', ' q ' [ecx + ' (Source) ']   ; the array it\'s of');
+		call X86.E: ('test ' eax ', ' eax);
+		call X86.E: 'jz .done                ; (one that can\'t move)';
+		call X86.E: ('mov ' edx ', ' q ' [eax]');
+		call X86.E: ('cmp ' edx ', ' q ' [ecx]');
+		call X86.E: 'jne .moved';
+		call X86.E: ('mov edx, [eax + ' X86.view_max ']');
+		call X86.E: ('cmp edx, [ecx + ' X86.view_max ']');
+		call X86.E: 'je .done                ; where they were';
+		call X86.E: ('mov ' edx ', ' q ' [eax]');
+		call X86.Label: '.moved';
+		call X86.E: ('mov ' q ' [ecx], ' edx);
+		call X86.E: ('mov edx, [eax + ' X86.view_max ']');
+		call X86.E: ('mov [ecx + ' X86.view_max '], edx');
+		call X86.E: ('mov edx, [eax + ' X86.view_count ']');
+		call X86.E: ('cmp edx, [ecx + ' X86.view_count ']');
+		call X86.E: 'jae .done               ; it only grew: the method has as many as it was given';
+		call X86.E: ('mov [ecx + ' X86.view_count '], edx');
+		call X86.Label: '.done';
+		call X86.E: 'pop edx';
+		call X86.E: 'pop eax';
+		call X86.E: 'ret';
+	[end]
+
+	# Pushes where an array given to a method keeps its elements' address, how many and the most (whose address is in eax,
+	# and stays there), for the method to look there again: what a parameter was given for one passed on, and 0 for one of
+	# the method's own, which nothing it calls can add to.
+	[PushSource: ref Expr array;]
+		if not X86.bits32 return;
+		ref VariableSymbol v;
+		bln named: (X86Places.IsNamed: array v);
+		if named and v.is_parameter
+			call X86.E: ('push ' X86.q ' [eax + ' (Source) ']');
+		;;
+		elif named and v.is_local
+			call X86.E: ('push ' X86.q ' 0');
+		;;
+		else
+			call X86.E: 'push eax                ; where it says where they are';
+		;;
+	[end]
+
+	[PushNone]
+		if X86.bits32 call X86.E: ('push ' X86.q ' 0             ; (it can\'t move)');
+	[end]
+}

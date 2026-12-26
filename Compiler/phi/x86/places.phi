@@ -8,6 +8,7 @@ use semantics.binder;
 use semantics.folding;
 use semantics.lookup;
 use semantics.making;
+use semantics.moves;
 use semantics.settling;
 use semantics.state;
 use semantics.symbols;
@@ -802,6 +803,8 @@ phi.X86Places:Library
 		if (Sets: loop.body i) return false;
 		# (an array parameter the body only indexes: adding to it, or passing it on, could change how many it has)
 		if not known and not (OnlyIndexed: loop.body array) return false;
+		# (and nothing in it can have the array given a shorter one)
+		if not known and X86.bits32 and (Moves.InBody: loop.body) & (Moves.Bit: array.type) is not 0 return false;
 
 		ptr<PhiType> left: (Binder.TypeOf: cmp.left);
 		ptr<PhiType> right: (Binder.TypeOf: cmp.right);

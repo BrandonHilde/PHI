@@ -9,6 +9,7 @@ use ir.objects;
 use ir.calls;
 use ir.text;
 use ir.arrays;
+use ir.again;
 use ir.vecs;
 use ir.loops;
 use ir.order;
@@ -20,6 +21,7 @@ use semantics.builtins;
 use semantics.callees;
 use semantics.convert;
 use semantics.folding;
+use semantics.moves;
 use semantics.results;
 use semantics.types;
 use semantics.symbols;
@@ -59,6 +61,18 @@ phi.FormStatements:Library
 	[end]
 
 	[One: ref Stmt s;]
+		int around: FormAgain.going.len;
+		call Build: s;
+		# (the struct an if list has x when found is x for the rest of the if)
+		if s is WhileEachStmt loop
+			if loop.finds return;
+		;;
+		if FormAgain.going.len > around
+			FormAgain.going.len is around;
+		;;
+	[end]
+
+	[Build: ref Stmt s;]
 		# a call, a return or a division that may stop, in a loop holding class variables in registers: they're
 		# written back first and read again after (the generator's fence)
 		if Form.held.len > 0 and not Form.held_in_memory
@@ -76,6 +90,7 @@ phi.FormStatements:Library
 			;;
 			is ObjectAssignStmt o
 				call ObjectGiven: o;
+				if o.kind is not ObjectAssignKind.CLEAR call FormAgain.Look: (Moves.By: s);
 			;;
 			is TakesStmt t
 				call Takes: t;
@@ -87,7 +102,8 @@ phi.FormStatements:Library
 				call While: w s;
 			;;
 			is WhileEachStmt w
-				call Each: w;
+				ref WhileEachStmt own: w as ref;
+				call Each: own;
 			;;
 			is WhenStmt w
 				call When: w;
@@ -124,7 +140,9 @@ phi.FormStatements:Library
 				call FormVecs.Log: l;
 			;;
 			is AppendStmt a
+				# (its method's array parameters look again as it moves: FormArrays.MakeRoom)
 				call FormArrays.Add: a;
+				call FormAgain.Look: (Moves.By: s) false;
 			;;
 			is StringBuildStmt b
 				call Form.Mark: b.head.start;
@@ -132,9 +150,11 @@ phi.FormStatements:Library
 			;;
 			is AppendArrayStmt a
 				call FormArrays.AddArray: a;
+				call FormAgain.Look: (Moves.By: s) false;
 			;;
 			is ArrayAssignStmt a
 				call FormArrays.Assign: a;
+				call FormAgain.Look: (Moves.By: s);
 			;;
 			is SetLengthStmt l
 				call FormArrays.SetLength: l;
@@ -871,6 +891,7 @@ phi.FormStatements:Library
 		ref CaughtI error: new CaughtI;
 		error.place is place;
 		call Form.Emit: error;
+		call FormAgain.Look: ((Moves.InBody: throws_.before) | (Moves.InStatement: guarded) | (Moves.InBody: throws_.after));
 		call AllFrom: tried.then 1;
 		call Put.JumpOn: after;
 		if tried.has_else
@@ -1187,7 +1208,7 @@ phi.FormStatements:Library
 
 	# the generator's: the index from 0, while it's under how many the array has now (read each time: the body may
 	# add to it), the element fetched each time round
-	[Each: WhileEachStmt each_;]
+	[Each: ref WhileEachStmt each_;]
 		if each_.current is empty call Form.Refuse: 'a WhileEachStmt';
 		ptr<PhiType> gives: (Binder.TypeOf: each_.current);
 		bln object: (gives.IsObject);
@@ -1225,6 +1246,7 @@ phi.FormStatements:Library
 			;;
 			call Form.SetVariable: its value element.type;
 		;;
+		call FormAgain.Through: each_;
 		call Inside: each_.body step after;
 		call Form.StartBlock: step;
 		call Put.Add: i i 1;

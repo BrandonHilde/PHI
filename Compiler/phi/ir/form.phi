@@ -12,6 +12,7 @@ use ir.statements;
 use ir.values;
 use ir.text;
 use ir.arrays;
+use ir.again;
 use ir.objects;
 use syntax.tree;
 use syntax.nodes;
@@ -425,6 +426,7 @@ phi.Form:Library
 		facts.len is 0;
 		facts++;
 		loops.len is 0;
+		call FormAgain.Start;
 		locks.len is 0;
 		locks_made is 0;
 		held.len is 0;
@@ -722,13 +724,13 @@ phi.Form:Library
 				continue;
 			;;
 			if (FormArrays.ArrayParameter: p)
-				# an array: a view of it where the caller pushed it (its elements, how many, the most)
+				# an array: a view of it where the caller pushed it (its elements, how many, the most, where the array keeps them)
 				facts:at_.param_view is from;
 				if word is 8
-					above_++ 16;
+					above_++ 24;
 				;;
 				else
-					above_++ 12;
+					above_++ 16;
 				;;
 				continue;
 			;;

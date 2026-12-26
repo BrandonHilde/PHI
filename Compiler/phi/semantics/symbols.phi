@@ -323,6 +323,8 @@ struct.MethodSymbol has Callee
 	bln interrupts;                 # an interrupt handler calls it (or it's one)
 	int inlines;                    # 1 when it's small enough to write out where x86 code calls it, 2 when it isn't, 0 until that's asked (x86/calls.phi)
 	int vec_use;                    # 1 when it uses a vec, 2 when it doesn't, 0 until that's asked (x86/about.phi)
+	u64 moves;                      # the kinds of array that may move while it runs (semantics/moves.phi),
+	bln moves_known;                # once that's worked out: any, until then
 
 	[CalleeName: : Word]
 	[end: name]

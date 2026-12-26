@@ -17,6 +17,7 @@ use semantics.places;
 use semantics.convert;
 use semantics.callees;
 use semantics.results;
+use semantics.moves;
 
 # A method's code, or a class's own (which no method is the caller in).
 struct.CheckedBody
@@ -27,6 +28,10 @@ struct.CheckedBody
 	int sites;                  # where its calls start in Checks.sites, and the next one's do
 	int sites_end;
 	ref LentTake lent_takes[];       # what its parameters take from each other
+	ref Stmt movers[];               # the statements that may move an array (Moves.By),
+	ref WhileEachStmt loops[];       # the while eachs that go through one,
+	ref MethodSymbol also[];         # what it calls that sites hasn't: with no arguments, (Next), or in its [end: value],
+	bln calls_out;                   # and whether it calls code that isn't here
 }
 
 # A call of one of the program's methods: a statement, or a value.
@@ -454,9 +459,18 @@ phi.Checks:Library
 							one.value is c as ref;
 							sites++ one;
 						;;
+						elif not made_.calls_out
+							made_.calls_out is ((Moves.Of: c.resolved) is not 0);
+						;;
 					;;
 				;;
+				else
+					call AlsoCalls: made_ all;
+				;;
 				continue;
+			;;
+			if (Moves.Mover: all.statement)
+				made_.movers++ all.statement;
 			;;
 			when all.statement
 				is CallStmt c
@@ -467,7 +481,14 @@ phi.Checks:Library
 							one.statement is c as ref;
 							sites++ one;
 						;;
+						elif not made_.calls_out
+							made_.calls_out is ((Moves.Of: c.resolved) is not 0);
+						;;
 					;;
+				;;
+				is WhileEachStmt w
+					ref WhileEachStmt loop: w as ref;
+					made_.loops++ loop;
 				;;
 				is AssignStmt a
 					call Written: a.target;
@@ -501,7 +522,102 @@ phi.Checks:Library
 			;;
 		;;
 		made_.sites_end is sites.len;
+		if m exists
+			call ResultMoves: made_ m.decl.result;
+		;;
 	[end]
+
+	# the same of its [end: value], as far as what may move goes
+	[ResultMoves: ref CheckedBody b; ref Expr value;]
+		if value is empty return;
+		new Nodes all;
+		call all.Expression: value;
+		while (all.Next)
+			call AlsoCalls: b all;
+			if all.statement is empty continue;
+			if (Moves.Mover: all.statement)
+				b.movers++ all.statement;
+			;;
+			if all.statement is WhileEachStmt w
+				ref WhileEachStmt loop: w as ref;
+				b.loops++ loop;
+			;;
+		;;
+	[end]
+
+	[AlsoCalls: ref CheckedBody b; Nodes all;]
+		ref Callee callee;
+		call Moves.CalledBy: all callee;
+		if callee is empty return;
+		if callee is MethodSymbol m
+			ref MethodSymbol its: m as ref;
+			b.also++ its;
+		;;
+		elif (Moves.Of: callee) is not 0
+			b.calls_out is true;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- arrays that may move
+
+	# Which kinds of array each method may move, itself or by what it calls (see semantics/moves.phi).
+	[WhatMoves]
+		call Moves.Start;
+		while each b in bodies
+			if b.method_ is empty continue;
+			while each p in b.method_.parameters
+				call Moves.Held: p.type;
+			;;
+		;;
+		while each b in bodies
+			while each w in b.loops
+				call Moves.HeldBy: w;
+			;;
+		;;
+		while each b in bodies
+			if b.method_ is empty continue;
+			ref MethodSymbol m: b.method_;
+			m.moves is 0;
+			if b.calls_out or m.is_outside or m.decl.is_compiled
+				m.moves is Moves.ANY;
+				continue;
+			;;
+			while each s in b.movers
+				if not (Moves.OfItsOwn: s)
+					m.moves is m.moves | (Moves.By: s);
+				;;
+			;;
+		;;
+		bln more: true;
+		while more
+			more is false;
+			while each b in bodies
+				if b.method_ is empty continue;
+				u64 now: b.method_.moves;
+				if now is Moves.ANY continue;
+				while int k: b.sites; k < b.sites_end; k++;
+					now is now | (MovedBy: sites:k.callee);
+				;;
+				while each callee in b.also
+					now is now | (MovedBy: callee);
+				;;
+				if now is not b.method_.moves
+					b.method_.moves is now;
+					more is true;
+				;;
+			;;
+		;;
+		while each b in bodies
+			if b.method_ exists
+				b.method_.moves_known is true;
+			;;
+		;;
+	[end]
+
+	# (one whose code isn't here has none of it in bodies)
+	[MovedBy: ref MethodSymbol m; : u64]
+		if m.body_place is 0 return Moves.ANY;
+	[end: m.moves]
 
 	[UnderLock: Stmts body;]
 		new Nodes all;
@@ -1279,6 +1395,7 @@ phi.Checks:Library
 		call Refs.CheckWidened;
 		call PointerViews: program;
 		call LentTwice;
+		call WhatMoves;
 
 		while each s in Binder.scopes
 			ref BoundUnit unit: Binder.units:(s.unit as int);

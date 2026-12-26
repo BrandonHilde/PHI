@@ -9,9 +9,11 @@ use ir.objects;
 use ir.text;
 use ir.vecs;
 use ir.calls;
+use ir.again;
 use syntax.tree;
 use semantics.binder;
 use semantics.convert;
+use semantics.moves;
 use semantics.types;
 use semantics.symbols;
 use ir.statements;
@@ -807,7 +809,7 @@ phi.FormArrays:Library
 
 	# An array given for an array parameter: in 64-bit code how many it has and the most it holds as one value (the
 	# most above), and its elements' address, as the generator's PushArrayView64; in 32-bit code the most, how many,
-	# and its elements.
+	# and its elements. Before them, where the array keeps those itself (FormAgain.SourceOf).
 	[Pass: CallI call_; ref Expr array;]
 		if array exists call FormStatements.First: array;
 		if Form.word is 4
@@ -816,6 +818,7 @@ phi.FormArrays:Library
 		;;
 		MemKind kind: Form.ptr_kind;
 		if array is empty
+			call FormCalls.Argument: call_ Opnd.ZERO kind;
 			call FormCalls.Argument: call_ Opnd.ZERO kind;
 			call FormCalls.Argument: call_ Opnd.ZERO kind;
 			return;
@@ -828,6 +831,7 @@ phi.FormArrays:Library
 			call Put.Extend: wide n;
 			call Put.By: BinOp.SHL high wide 32;
 			call Put.Two: BinOp.OR both wide high;
+			call FormCalls.Argument: call_ Opnd.ZERO kind;
 			call FormCalls.Argument: call_ (Ir.Of: both) kind;
 			call FormCalls.Argument: call_ (Ir.Of: (FormValues.InReg: (FormValues.Value: view.pointer) true)) kind;
 			return;
@@ -836,6 +840,7 @@ phi.FormArrays:Library
 		if of.open
 			call NeedsView: array;
 			VReg view: (ViewOf: array);
+			call FormCalls.Argument: call_ (FormAgain.SourceOf: array view) kind;
 			call FormCalls.Argument: call_ (Ir.Of: (Put.LoadAt: view Form.view_count Types.u64_)) kind;
 			call FormCalls.Argument: call_ (Ir.Of: (Put.LoadAt: view 0 (Types.PointerTo: (Types.Element: of)))) kind;
 			return;
@@ -848,6 +853,7 @@ phi.FormArrays:Library
 			VReg full: (Put.Address);
 			call Put.Addr: at_ table;
 			call Put.Const: full (length << 32 | length);
+			call FormCalls.Argument: call_ Opnd.ZERO kind;
 			call FormCalls.Argument: call_ (Ir.Of: full) kind;
 			call FormCalls.Argument: call_ (Ir.Of: at_) kind;
 			return;
@@ -860,6 +866,7 @@ phi.FormArrays:Library
 		call Put.Extend: low count;
 		call Put.Const: size (length << 32);
 		call Put.Two: BinOp.OR most low size;
+		call FormCalls.Argument: call_ Opnd.ZERO kind;
 		call FormCalls.Argument: call_ (Ir.Of: most) kind;
 		call FormCalls.Argument: call_ (Ir.Of: (FormPlaces.AddressOf: array)) kind;
 	[end]
@@ -867,13 +874,14 @@ phi.FormArrays:Library
 	[Pass32: CallI call_; ref Expr array;]
 		MemKind kind: MemKind.D32;
 		if array is empty
-			while int k: 0; k < 3; k++;
+			while int k: 0; k < 4; k++;
 				call FormCalls.Argument: call_ Opnd.ZERO kind;
 			;;
 			return;
 		;;
 		if array is PointerViewExpr view
 			VReg n: (FormValues.InReg: (FormValues.Into: view.count Types.u32_) false);
+			call FormCalls.Argument: call_ Opnd.ZERO kind;
 			call FormCalls.Argument: call_ (Ir.Of: n) kind;
 			call FormCalls.Argument: call_ (Ir.Of: n) kind;
 			call FormCalls.Argument: call_ (Ir.Of: (FormValues.InReg: (FormValues.Value: view.pointer) false)) kind;
@@ -883,6 +891,7 @@ phi.FormArrays:Library
 		if of.open
 			call NeedsView: array;
 			VReg view: (ViewOf: array);
+			call FormCalls.Argument: call_ (FormAgain.SourceOf: array view) kind;
 			call FormCalls.Argument: call_ (Ir.Of: (Put.LoadAt: view Form.view_max Types.u32_)) kind;
 			call FormCalls.Argument: call_ (Ir.Of: (Put.LoadAt: view Form.view_count Types.u32_)) kind;
 			call FormCalls.Argument: call_ (Ir.Of: (Put.LoadAt: view 0 (Types.PointerTo: (Types.Element: of)))) kind;
@@ -891,6 +900,7 @@ phi.FormArrays:Library
 		Opnd most: (Ir.Const: of.length);
 		if (of.IsTextTable)
 			VReg at_: (Put.AddressOf: (TableGiven: array));
+			call FormCalls.Argument: call_ Opnd.ZERO kind;
 			call FormCalls.Argument: call_ most kind;
 			call FormCalls.Argument: call_ most kind;
 			call FormCalls.Argument: call_ (Ir.Of: at_) kind;
@@ -898,6 +908,7 @@ phi.FormArrays:Library
 		;;
 		call NeedsPlace: array;
 		Opnd count: (FormPlaces.ArrayCount: array);
+		call FormCalls.Argument: call_ Opnd.ZERO kind;
 		call FormCalls.Argument: call_ most kind;
 		call FormCalls.Argument: call_ count kind;
 		call FormCalls.Argument: call_ (Ir.Of: (FormPlaces.AddressOf: array)) kind;
@@ -955,6 +966,8 @@ phi.FormArrays:Library
 		;;
 		call Form.Mark: append.head.start;
 		while int k: 0; k < many; k++;
+			# (a while each around it, over the same array: the next value can be from its struct)
+			if k > 0 call FormAgain.Look: (Moves.Growing: array) false;
 			ref Expr value;
 			if k < append.values.list.len
 				value is append.values.list:k;

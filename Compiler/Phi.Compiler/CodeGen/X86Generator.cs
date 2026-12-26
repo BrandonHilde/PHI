@@ -725,6 +725,7 @@ namespace Phi.Compiler.CodeGen
             EmitObjectRoutines();
             EmitStrRoomRoutine();
             EmitLendRoutines();
+            EmitLookAgainRoutine();
             EmitArrayGrowRoutine();
             EmitTextArrayGrowRoutine();
             if (debugInfo != null && Host.IsWindows()) EmitWindowsDebugTables();
@@ -990,6 +991,7 @@ namespace Phi.Compiler.CodeGen
             EmitObjectRoutines();
             EmitStrRoomRoutine();
             EmitLendRoutines();
+            EmitLookAgainRoutine();
             EmitArrayGrowRoutine();
             EmitTextArrayGrowRoutine();
 
@@ -2362,19 +2364,19 @@ namespace Phi.Compiler.CodeGen
         /// <summary>
         /// True when a method's code may change the register: it names it, uses an instruction
         /// that changes it by itself, or calls something other than a method (a library routine,
-        /// an asm block, an address), which may change any register.
+        /// an asm block, an address), which may change any register (phi_look_again changes ecx alone).
         /// </summary>
         static bool MayChange(string code, string register)
         {
             // (nothing uses r12 to r15 by itself)
             string itself = register == "esi" ? "movs|lods|cmps" : register == "edi" ? "movs|stos|cmps|scas" : "(?!)";
             string named = register.StartsWith('r') ? register.TrimEnd('d') + "[dwb]?" : register;
-            var pattern = new System.Text.RegularExpressions.Regex($@"\b{named}\b|\b({itself})[bwd]\b|\bcall (?!M_)");
+            var pattern = new System.Text.RegularExpressions.Regex($@"\b{named}\b|\b({itself})[bwd]\b|\bcall (?!M_|phi_look_again\b)");
             return code.Split('\n').Any(line => pattern.IsMatch(WithoutComment(line)));
         }
 
         /// <summary>esi or edi named outside a ‹›, an instruction that uses them itself, or a library routine.</summary>
-        const string StrayRegister = @"(?<!\uE001)\b(esi|edi|r1[2-5][dwb]?)\b|\b(rep|repe|repne|movs[bwd]|stos[bwd]|lods[bwd]|cmps[bwd]|scas[bwd]|pushad|popad)\b|\bcall phi_";
+        const string StrayRegister = @"(?<!\uE001)\b(esi|edi|r1[2-5][dwb]?)\b|\b(rep|repe|repne|movs[bwd]|stos[bwd]|lods[bwd]|cmps[bwd]|scas[bwd]|pushad|popad)\b|\bcall phi_(?!look_again\b)";
 
         sealed class Frame
         {
@@ -3144,9 +3146,12 @@ namespace Phi.Compiler.CodeGen
         void EmitStatement(Stmt stmt)
         {
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+            int around = going.Count;
             if (stmt is WhileStmt loop && EmitLoopHolding(loop)) return;
             if (registersLive && (!RunsInRegisters(stmt) || loopHeld.Count > 0 && NeedsMemory(stmt))) Fenced(() => EmitStatementCode(stmt));
             else EmitStatementCode(stmt);
+            // (the struct an if list has x when found is x for the rest of the if)
+            if (stmt is not WhileEachStmt { Finds: true }) going.RemoveRange(around, going.Count - around);
         }
 
         // ---------------------------------------------------------------- a method's loops
@@ -3356,6 +3361,7 @@ namespace Phi.Compiler.CodeGen
 
                 case ObjectAssignStmt assign:
                     EmitObjectAssign(assign);
+                    EmitLookAgain(Moves.By(assign));
                     break;
 
                 case TakesStmt takes:
@@ -3558,6 +3564,7 @@ namespace Phi.Compiler.CodeGen
                         Emit($"mov {Q} [{each.Element.Symbol!.Label}], {R("eax")}");
                     }
                     loops.Add(labels);
+                    GoThrough(each);
                     foreach (Stmt s in each.Body) EmitStatement(s);
                     loops.RemoveAt(loops.Count - 1);
                     if (labels.NextUsed) Label(labels.Next);
@@ -3600,8 +3607,14 @@ namespace Phi.Compiler.CodeGen
                     break;
 
                 case AppendStmt append:
+                    // (its method's array parameters look again as it moves: EmitMakeRoom)
                     if (append.Values.Count == 0) EmitAppend(append, null);
-                    foreach (Expr value in append.Values) EmitAppend(append, value);
+                    foreach (Expr value in append.Values)
+                    {
+                        EmitAppend(append, value);
+                        EmitLookAgain(Moves.By(append), parameters: false);
+                    }
+                    if (append.Values.Count == 0) EmitLookAgain(Moves.By(append), parameters: false);
                     break;
 
                 case SetLengthStmt { Array: NameExpr { Symbol: VariableSymbol { GrowingArray: true } growing } } shrink:
@@ -3657,10 +3670,12 @@ namespace Phi.Compiler.CodeGen
 
                 case AppendArrayStmt bytes:
                     EmitAppendArray(bytes);
+                    EmitLookAgain(Moves.By(bytes), parameters: false);
                     break;
 
                 case ArrayAssignStmt copy:
                     EmitArrayAssign(copy);
+                    EmitLookAgain(Moves.By(copy));
                     break;
 
                 case StringBuildStmt build:
@@ -3942,6 +3957,7 @@ namespace Phi.Compiler.CodeGen
                     int count = method.Parameters.Count;
                     int pushedBytes = 0;
                     int lentBefore = lent.Count;
+                    var views = new List<(int, int, PhiType)>();
                     for (int i = 0; i < count; i++)
                     {
                         VariableSymbol p = method.Parameters[i];
@@ -3955,6 +3971,7 @@ namespace Phi.Compiler.CodeGen
                         if (p.Type.Open)
                         {
                             pushedBytes += PushArrayView(value);
+                            views.Add((i, pushedBytes, p.Type));
                             continue;
                         }
                         if (p.TextRef)
@@ -4005,8 +4022,10 @@ namespace Phi.Compiler.CodeGen
                     }
 
                     if (bits32 && arguments.Count == count && TakesAMemCount(method)) EmitMemCountCheck(method, arguments[^1]);
+                    EmitGivenAgain(views, arguments, pushedBytes);
                     Emit($"call {method.Label}");
                     if (pushedBytes > 0) Emit($"add {(bits32 ? "esp" : "sp")}, {pushedBytes}");
+                    EmitLookAgain(Moves.Of(method));
                     TakeBackTexts(lentBefore);
                     break;
                 }
@@ -4025,19 +4044,23 @@ namespace Phi.Compiler.CodeGen
                     Need(builtin.Label);
                     Emit($"call {builtin.Label}");
                     if (arguments.Count > 0) Emit($"add {(bits32 ? "esp" : "sp")}, {arguments.Count * Slot}");
+                    EmitLookAgain(Moves.Of(builtin));
                     break;
                 }
 
                 case RawBlockDecl raw:
                     Emit($"call {raw.Name}");
+                    EmitLookAgain(Moves.Of(raw));
                     break;
 
                 case SysCallDecl sys:
                     EmitSystemCall(sys, arguments);
+                    EmitLookAgain(Moves.Of(sys));
                     break;
 
                 case OutsideFunctionDecl outside:
                     EmitOutsideCall(outside, arguments);
+                    EmitLookAgain(Moves.Of(outside));
                     break;
 
                 case PointerCall pointer:
@@ -4046,6 +4069,7 @@ namespace Phi.Compiler.CodeGen
                     IReadOnlyList<PhiType> types = pointer.Signature.Parameters;
                     int pushed = 0;
                     int lentBefore = lent.Count;
+                    var views = new List<(int, int, PhiType)>();
                     for (int i = 0; i < types.Count; i++)
                     {
                         Expr value = arguments[i];
@@ -4064,6 +4088,7 @@ namespace Phi.Compiler.CodeGen
                         if (types[i].Open)
                         {
                             pushed += PushArrayView(value);
+                            views.Add((i, pushed, types[i]));
                             continue;
                         }
                         if (types[i].IsString && (value.Type.IsWide || value.Type.IsFloat || value.Type.IsChar)) EmitNumberText(value);
@@ -4085,8 +4110,10 @@ namespace Phi.Compiler.CodeGen
                         pushed += Slot;
                     }
                     EmitExpr(pointer.Target);
+                    EmitGivenAgain(views, arguments, pushed, pointer.Target);
                     Emit(bits64 ? "call rax" : bits32 ? "call eax" : "call ax");
                     if (pushed > 0) Emit($"add {(bits32 ? "esp" : "sp")}, {pushed}");
+                    EmitLookAgain(Moves.Of(pointer));
                     TakeBackTexts(lentBefore);
                     break;
                 }
@@ -4150,6 +4177,8 @@ namespace Phi.Compiler.CodeGen
                 int named = nodes.Count(n => n is NameExpr { Symbol: VariableSymbol v } && v == array);
                 int indexed = nodes.Count(n => n is IndexExpr { Target: NameExpr { Symbol: VariableSymbol v } } && v == array);
                 if (named != indexed) return null;
+                // (and nothing in it can have the array given a shorter one)
+                if (bits32 && (Moves.In(nodes) & Moves.Bit(array.Type)) != 0) return null;
             }
 
             bool unsigned = cmp.Left.Type.IsUnsigned32 || cmp.Right.Type.IsUnsigned32;
@@ -4431,6 +4460,7 @@ namespace Phi.Compiler.CodeGen
                 Emit("push dword [fs:PHI_CORE_FLAGS]");
                 Emit("popfd");
             }
+            EmitLookAgain(Moves.In(throws.Before.Append(throws.Call).Concat(throws.After).SelectMany(SyntaxWalker.Nodes)));
             foreach (Stmt s in ifs.Then.Skip(1)) EmitStatement(s);
             Emit($"jmp {endLabel}");
 
@@ -4934,61 +4964,71 @@ namespace Phi.Compiler.CodeGen
         }
 
         /// <summary>The bytes a parameter takes on the stack.</summary>
-        int ParameterBytes(PhiType t) => bits64 ? (t.Open ? 16 : Slot) : t.Open ? 12 : t.ElementSize == 8 ? 8 : 4;
+        int ParameterBytes(PhiType t) => bits64 ? (t.Open ? 24 : Slot) : t.Open ? ViewBytes : t.ElementSize == 8 ? 8 : 4;
+
+        /// <summary>The bytes of a view pushed in 16- or 32-bit code (16-bit code has no arrays that grow, so nothing to look at again).</summary>
+        int ViewBytes => bits32 ? 16 : 12;
 
         /// <summary>
         /// Pushes an array for an array parameter: the most it holds, how many it has, and where its
-        /// elements are (so they're at [slot], [slot + 4] and [slot + 8] in the method).
+        /// elements are (so they're at [slot], [slot + 4] and [slot + 8] in the method). Before those, in 32- and
+        /// 64-bit code, where the array keeps them itself (see EmitLookAgain).
         /// </summary>
         int PushArrayView(Expr? array)
         {
-            // in 64-bit code a view is laid out as in memory, 16 bytes: its elements' address,
-            // then how many it has and the most it holds (pushed as one 8-byte value)
+            // in 64-bit code a view is laid out as in memory: its elements' address, then how many
+            // it has and the most it holds (pushed as one 8-byte value)
             EmitFirst(array);
             if (bits64) return PushArrayView64(array);
             if (array == null)
             {
+                PushNoSource();
                 Emit("push dword 0");
                 Emit("push dword 0");
                 Emit("push dword 0            ; no array: none");
-                return 12;
+                return ViewBytes;
             }
             if (array is PointerViewExpr pointerView)
             {
+                PushNoSource();
                 EmitExpr(pointerView.Count);
                 Emit("push eax                ; the most it holds");
                 Emit("push eax                ; how many it has");
                 EmitExpr(pointerView.Pointer);
                 Emit("push eax                ; its elements");
-                return 12;
+                return ViewBytes;
             }
             PhiType t = array.Type;
             if (t.Open)
             {
                 EmitViewAddress(array);
+                PushViewSource(array);
                 Emit("push dword [eax + 8]");
                 Emit("push dword [eax + 4]");
                 Emit("push dword [eax]");
-                return 12;
+                return ViewBytes;
             }
+            PushNoSource();
             Emit($"push dword {t.Length}     ; the most it holds");
             EmitArrayCount(array);
             Emit("push eax                ; how many it has");
             EmitPlaceAddress(array);
             Emit("push eax                ; its elements");
-            return 12;
+            return ViewBytes;
         }
 
         int PushArrayView64(Expr? array)
         {
             if (array == null)
             {
+                PushNoSource();
                 Emit("push qword 0");
                 Emit("push qword 0            ; no array: none");
-                return 16;
+                return 24;
             }
             if (array is PointerViewExpr pointerView)
             {
+                PushNoSource();
                 EmitExpr(pointerView.Count);
                 Emit("mov eax, eax");
                 Emit("mov rdx, rax");
@@ -4997,15 +5037,17 @@ namespace Phi.Compiler.CodeGen
                 Emit("push rax");
                 EmitExpr(pointerView.Pointer);
                 Emit("push rax                ; its elements");
-                return 16;
+                return 24;
             }
             if (array.Type.Open)
             {
                 EmitViewAddress(array);
+                PushViewSource(array);
                 Emit($"push qword [rax + {ViewCount}]   ; how many and the most, together");
                 Emit("push qword [rax]");
-                return 16;
+                return 24;
             }
+            PushNoSource();
             EmitArrayCount(array);
             Emit($"mov edx, {array.Type.Length}     ; the most it holds");
             Emit("shl rdx, 32");
@@ -5013,7 +5055,7 @@ namespace Phi.Compiler.CodeGen
             Emit("push rax");
             EmitPlaceAddress(array);
             Emit("push rax                ; its elements");
-            return 16;
+            return 24;
         }
 
         /// <summary>Where a view of an array (a parameter, or one kept in memory) keeps how many it has, and the most it holds.</summary>
@@ -9122,17 +9164,22 @@ namespace Phi.Compiler.CodeGen
                     Emit("rep movsb");
                     if (objects)
                     {
-                        // each object copied too, so the copy has its own
+                        // each object copied too, so the copy has its own (and the room after them is empty: a
+                        // method given the array when it had more may still have as many)
                         string which = $"dword [ebp - {3 * Slot}]";
                         Emit($"push dword 0            ; {which} which element");
                         Label(".next");
                         Emit($"mov ecx, {which}");
                         Emit($"mov {R("edx")}, {other}");
-                        Emit($"cmp ecx, [edx + {ViewCount}]");
+                        Emit($"cmp ecx, [edx + {ViewMax}]");
                         Emit("jae .done");
+                        Emit("xor eax, eax");
+                        Emit($"cmp ecx, [edx + {ViewCount}]");
+                        Emit("jae .put");
                         Emit($"mov {R("edx")}, {Q} [edx]");
                         Emit($"mov {R("eax")}, {Q} [edx + ecx * {Word}]");
                         Emit($"call {ObjectRoutine("clone", element.Struct!)}");
+                        Label(".put");
                         Emit($"mov {R("edx")}, {other}");
                         Emit($"mov {R("edx")}, {Q} [edx]");
                         Emit($"mov ecx, {which}");

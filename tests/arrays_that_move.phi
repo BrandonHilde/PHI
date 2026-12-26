@@ -1,0 +1,553 @@
+# An array that a method was given, or that a while each is going through, moved by something the method calls: it grew, its
+# struct was given another, or it was. Whatever looks at it after sees it where it is now, with as many elements as it was
+# given (fewer only when the array was given a shorter one).
+# runs only in 32 and 64 bits: 16-bit code has no arrays that grow
+
+struct.Spot
+{
+	int x;
+	int y;
+}
+
+# (a struct kept in place, with an array in place in it)
+struct.Row
+{
+	Spot cells[3];
+	int n;
+}
+
+struct.Named
+{
+	new str name;
+	int n;
+}
+
+struct.Held
+{
+	int numbers[];
+	str words[];
+	Spot spots[];
+	new Named people[];
+}
+
+phi.ArraysThatMove:Library
+{
+	int numbers[];
+	str words[];
+	Spot spots[];
+	new Named people[];
+	Row rows[];
+	new Held h;
+	bln own;                        # whether what's moved is the class's own arrays, or h's
+	int tried: 0;
+	int wrong: 0;
+
+	call Numbers;
+	call Texts;
+	call Structs;
+	call Objects;
+	call Arguments;
+	call Values;
+	call Loops;
+	call Errors;
+	call Replaced;
+	call AsBefore;
+	log tried ' tried, ' wrong ' wrong\n';
+
+	[Is: str what; bln right: false;]
+		tried++;
+		if right return;
+		wrong++;
+		log 'wrong: ' what '\n';
+	[end]
+
+	# four of each, 1 to 4 (h's in rooms of just that many)
+	[Fill: bln its_own: false;]
+		own is its_own;
+		new Held fresh;
+		h is fresh;
+		numbers.len is 0;
+		words.len is 0;
+		spots.len is 0;
+		people.len is 0;
+		rows.len is 0;
+		while int i: 1; i <= 4; i++;
+			numbers++ i;
+			h.numbers++ i;
+			words++ ('word ' i);
+			h.words++ ('word ' i);
+			spots++;
+			spots:(i - 1).x is i;
+			h.spots++;
+			h.spots:(i - 1).x is i;
+			people++;
+			people:(i - 1).name is ('someone ' i);
+			people:(i - 1).n is i;
+			h.people++;
+			h.people:(i - 1).name is ('someone ' i);
+			h.people:(i - 1).n is i;
+			rows++;
+			rows:(i - 1).n is i;
+			rows:(i - 1).cells:0.x is i * 10;
+			rows:(i - 1).cells:2.x is i * 10 + 2;
+		;;
+	[end]
+
+	# each moved, and something else put where it was
+	[MoveNumbers]
+		int n;
+		if own
+			n is numbers.max + 1 - numbers.len;
+			while n > 0
+				numbers++ 99;
+				n--;
+			;;
+			call Over: numbers.max;
+			return;
+		;;
+		n is h.numbers.max + 1 - h.numbers.len;
+		while n > 0
+			h.numbers++ 99;
+			n--;
+		;;
+		call Over: h.numbers.max;
+	[end]
+	[MoveWords]
+		int n;
+		if own
+			n is words.max + 1 - words.len;
+			while n > 0
+				words++ 'another';
+				n--;
+			;;
+			call Over: words.max * 2;
+			return;
+		;;
+		n is h.words.max + 1 - h.words.len;
+		while n > 0
+			h.words++ 'another';
+			n--;
+		;;
+		call Over: h.words.max * 4;
+	[end]
+	[MoveSpots]
+		int n;
+		if own
+			n is spots.max + 1 - spots.len;
+			while n > 0
+				spots++;
+				n--;
+			;;
+			call Over: spots.max * 2;
+			return;
+		;;
+		n is h.spots.max + 1 - h.spots.len;
+		while n > 0
+			h.spots++;
+			n--;
+		;;
+		call Over: h.spots.max * 2;
+	[end]
+	[MovePeople]
+		int n;
+		if own
+			n is people.max + 1 - people.len;
+			while n > 0
+				people++;
+				n--;
+			;;
+			call Over: people.max;
+			return;
+		;;
+		n is h.people.max + 1 - h.people.len;
+		while n > 0
+			h.people++;
+			n--;
+		;;
+		call Over: h.people.max * 2;
+	[end]
+	[MoveRows]
+		int n: rows.max + 1 - rows.len;
+		while n > 0
+			rows++;
+			n--;
+		;;
+		call Over: rows.max * 7;
+	[end]
+	# (the room it had, which was half of what it has: taken, written over, and given back)
+	[Over: int size: 0;]
+		int a[];
+		int b[];
+		int c[];
+		while int i: 0; i < size / 2; i++;
+			a++ 77;
+			b++ 77;
+			c++ 77;
+		;;
+	[end]
+	[Moved: : int]
+		call MoveNumbers;
+	[end: 1]
+
+	# ---------------------------------------------------------------- a parameter
+
+	[Numbers]
+		call Fill: true;
+		call Given: 'a class\'s' numbers;
+		call Fill;
+		call Given: 'a struct\'s' h.numbers;
+		call Fill: true;
+		call PassedOn: numbers;
+		call Fill;
+		call Deep: h.numbers 4;
+		call Fill;
+		call Twice: h.numbers h.numbers;
+		call Fill;
+		new Held mine;
+		mine.numbers++ 1 2;
+		call WithItsStruct: mine.numbers mine;
+	[end]
+	[Given: str what; int a[];]
+		call MoveNumbers;
+		call Is: what (a:0 is 1 and a:3 is 4 and a.len is 4);
+		a:1 is 50;
+		call Is: (what ', written') (numbers:1 is 50 or h.numbers:1 is 50);
+	[end]
+	[PassedOn: int a[];]
+		call Given: 'passed on' a;
+		call Is: 'passed on, after' (a:0 is 1 and a:1 is 50 and a:3 is 4);
+		call MoveNumbers;
+		call Is: 'and once more' (a:1 is 50 and a:3 is 4);
+	[end]
+	[Deep: int a[]; int left: 0;]
+		if left is 0
+			call MoveNumbers;
+		;;
+		else
+			call Deep: a (left - 1);
+		;;
+		call Is: ('deep, ' left) (a:0 is 1 and a:3 is 4 and a.len is 4);
+	[end]
+	[Twice: int a[]; int b[];]
+		call MoveNumbers;
+		a:2 is 30;
+		call Is: 'given twice' (a:0 is 1 and b:2 is 30 and b:3 is 4);
+	[end]
+	[WithItsStruct: int a[]; Held its;]
+		call Longer: its;
+		call Is: 'given with its struct' (a:0 is 1 and a:1 is 2 and a.len is 2);
+	[end]
+	[Longer: Held its;]
+		int n: its.numbers.max + 1 - its.numbers.len;
+		while n > 0
+			its.numbers++ 99;
+			n--;
+		;;
+		call Over: its.numbers.max;
+	[end]
+
+	[Texts]
+		call Fill: true;
+		call GivenTexts: words;
+		call Is: 'texts, written' (words:1 is 'written, and longer than it was');
+		call Fill;
+		call GivenTexts: h.words;
+		call Is: 'a struct\'s texts, written' (h.words:1 is 'written, and longer than it was');
+		call Fill: true;
+		call Lent: words;
+		call Is: 'a text lent' (words:2 is 'word 3 and more' and words:3 is 'word 4');
+	[end]
+	[GivenTexts: str a[];]
+		call MoveWords;
+		call Is: 'texts' (a:0 is 'word 1' and a:3 is 'word 4' and a.len is 4);
+		a:1 is 'written, and longer than it was';
+	[end]
+	# (one of a parameter's texts, for the method to write, while the array it's in moves)
+	[Lent: str a[];]
+		call Added: a:2;
+		call Is: 'a text lent, after' (a:2 is 'word 3 and more');
+	[end]
+	[Added: str s;]
+		call MoveWords;
+		s++ ' and more';
+	[end]
+
+	[Structs]
+		call Fill: true;
+		call GivenSpots: spots;
+		call Is: 'structs, written' (spots:1.y is 8);
+		call Fill;
+		call GivenSpots: h.spots;
+		call Is: 'a struct\'s structs, written' (h.spots:1.y is 8);
+	[end]
+	[GivenSpots: Spot a[];]
+		call MoveSpots;
+		call Is: 'structs' (a:0.x is 1 and a:3.x is 4 and a.len is 4);
+		a:1.y is 8;
+	[end]
+
+	[Objects]
+		call Fill: true;
+		call GivenPeople: people;
+		call Is: 'objects, written' (people:1.name is 'renamed');
+		call Fill;
+		call GivenPeople: h.people;
+		call Is: 'a struct\'s objects, written' (h.people:1.name is 'renamed');
+	[end]
+	[GivenPeople: new Named a[];]
+		call MovePeople;
+		call Is: 'objects' (a:0.name is 'someone 1' and a:3.n is 4 and a.len is 4);
+		a:1.name is 'renamed';
+	[end]
+
+	# ---------------------------------------------------------------- moved by an argument, or a part of a value
+
+	[Arguments]
+		call Fill: true;
+		call After: numbers (Moved);
+		call Fill;
+		call After: h.numbers (Moved);
+		call Fill;
+		call AfterTexts: h.words (MovedWords);
+		call Fill;
+		call Three: h.numbers (Moved) h.numbers;
+	[end]
+	[After: int a[]; int by: 0;]
+		call Is: 'given before what moves it' (a:0 is 1 and a:3 is 4 and a.len is 4 and by is 1);
+	[end]
+	[AfterTexts: str a[]; int by: 0;]
+		call Is: 'texts given before what moves them' (a:0 is 'word 1' and a:3 is 'word 4' and by is 1);
+	[end]
+	[MovedWords: : int]
+		call MoveWords;
+	[end: 1]
+	# (how many: as it was before, and as it was after)
+	[Three: int a[]; int by: 0; int b[];]
+		call Is: 'given before and after' (a:3 is 4 and b:3 is 4 and a.len is 4 and b.len > 4);
+	[end]
+	[Values]
+		call Fill;
+		call InValues: h.numbers;
+		call Fill;
+		call Is: 'in a result' ((Second: h.numbers) is 3);
+		call Fill;
+		call Places: h.numbers;
+	[end]
+	[Second: int a[]; : int]
+	[end: (Moved) + a:1]
+	[InValues: int a[];]
+		int n: a:1 + (Moved) + a:2;
+		call Is: 'a sum' (n is 6);
+		n is a:3 + a:(Moved);
+		call Is: 'a sum, at what moves it' (n is 6);
+		bln all: a:0 is 1 and (Moved) is 1 and a:3 is 4;
+		call Is: 'a condition' all;
+	[end]
+	[Places: int a[];]
+		a:0++ (Moved);
+		call Is: 'added to' (a:0 is 2 and h.numbers:0 is 2);
+		a:2 is (Moved);
+		call Is: 'set' (a:2 is 1 and h.numbers:2 is 1);
+		a:(Moved) is 60;
+		call Is: 'set, at what moves it' (a:1 is 60 and h.numbers:1 is 60);
+	[end]
+
+	# ---------------------------------------------------------------- while each
+
+	[Loops]
+		call Fill;
+		call EachNumber: h.numbers;
+		call Fill;
+		call EachSpot: h.spots;
+		call Fill;
+		call EachText: h.words;
+		call Fill: true;
+		# the array by its name, moved by what the loop calls
+		while each s in spots
+			int was: s.x;
+			call MoveSpots;
+			call Is: 'each struct of a class\'s' (s.x is was);
+			s.y is was;
+			if was is 4 break;
+		;;
+		call Is: 'each struct of a class\'s, written' (spots:0.y is 1 and spots:3.y is 4);
+		# and by the loop itself
+		call Fill;
+		while each s in h.spots
+			int was: s.x;
+			while int i: 0; i < 20; i++;
+				h.spots++ s s;
+			;;
+			call Is: 'each struct, added to its array' (s.x is was and h.spots:(h.spots.len - 1).x is was);
+			if was is 4 break;
+		;;
+		call EachInner;
+		call Finds: h.spots;
+	[end]
+	[EachNumber: int a[];]
+		int n: 0;
+		while each x in a
+			n++;
+			call Is: 'each number' (x is n);
+			call MoveNumbers;
+			a:(n - 1) is 20 + n;
+		;;
+		call Is: 'each number, all' (n is 4 and h.numbers:3 is 24);
+	[end]
+	[EachSpot: Spot a[];]
+		int n: 0;
+		while each s in a
+			n++;
+			s.y++ (MovedSpots);
+			call Is: 'each struct' (s.x is n and s.y is 1);
+		;;
+		call Is: 'each struct, all' (n is 4 and h.spots:3.y is 1);
+	[end]
+	[MovedSpots: : int]
+		call MoveSpots;
+	[end: 1]
+	[EachText: str a[];]
+		int n: 0;
+		while each s in a
+			n++;
+			call MoveWords;
+			call Is: 'each text' (s is ('word ' n) and a:(n - 1) is s);
+		;;
+		call Is: 'each text, all' (n is 4);
+	[end]
+	# a loop over an array in place in a struct that's in the array that moves
+	[EachInner]
+		call Fill;
+		int n: 0;
+		while each r in rows
+			n++;
+			if n > 4 break;
+			int k: 0;
+			while each c in r.cells
+				if k is 0 call MoveRows;
+				call Is: 'a loop in a loop' (k is 1 or c.x is n * 10 + k);
+				c.y is k;
+				k++;
+			;;
+			call Is: 'a loop in a loop, after' (r.n is n and r.cells:2.y is 2);
+		;;
+		call Is: 'a loop in a loop, all' (rows:3.cells:2.y is 2);
+	[end]
+	# (the one found is in sight after the loop that found it)
+	[Finds: Spot a[];]
+		call Fill;
+		if h.spots has s when s.x is 3
+			call MoveSpots;
+			s.y is 12;
+			call Is: 'found' (s.x is 3 and h.spots:2.y is 12);
+		;;
+		if h.spots has s when s.x is 300
+			call Is: 'found what isn\'t there' false;
+		;;
+		call MoveSpots;
+	[end]
+
+	# ---------------------------------------------------------------- an error on the way
+
+	[Errors]
+		call Fill;
+		call Caught: h.numbers;
+	[end]
+	[Caught: int a[];]
+		if call Fails throws err
+			call Is: 'after an error' (a:0 is 1 and a:3 is 4);
+		;;
+		call Is: 'after an error, on' (a:0 is 1 and a:3 is 4);
+	[end]
+	[Fails]
+		call MoveNumbers;
+		throw 'no';
+	[end]
+
+	# ---------------------------------------------------------------- given another
+
+	[Replaced]
+		call Fill;
+		call Another: h.numbers;
+		call Fill;
+		call Fewer: h.people;
+		call Fill;
+		call Shorter: h.people;
+	[end]
+	[Another: int a[];]
+		call Other: 5;
+		call Is: 'its struct given another' (a:0 is 5 and a:3 is 8);
+	[end]
+	[Other: int first: 0;]
+		new Held other;
+		other.numbers++ first first + 1 first + 2 first + 3;
+		h is other;
+		call Over: 8;
+	[end]
+	[OnePerson]
+		new Held other;
+		other.people++;
+		other.people:0.name is 'the only one';
+		h is other;
+		call Over: 16;
+	[end]
+	# past the end of a shorter one is an error, and not someone else's memory
+	[Fewer: new Named a[];]
+		call OnePerson;
+		call Is: 'given a shorter one' (a:0.name is 'the only one');
+		if call Third: a throws err
+			call Is: 'past the end of it' (err.kind is ErrorKind.INDEX or err.kind is ErrorKind.MEMORY);
+			return;
+		;;
+		call Is: 'past the end of it, read' false;
+	[end]
+	[Third: new Named a[];]
+		log a:3.name '\n';
+	[end]
+	# (a loop to .len doesn't check its index)
+	[Shorter: new Named a[];]
+		if call Round: a throws err
+			call Is: 'a loop past the end' (err.kind is ErrorKind.INDEX or err.kind is ErrorKind.MEMORY);
+		;;
+	[end]
+	[Round: new Named a[];]
+		while int i: 0; i < a.len; i++;
+			if i is 2 call OnePerson;
+			if a:i.name is not ('someone ' (i + 1)) and a:i.name is not 'the only one'
+				throw 'read past it';
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what a parameter's length was for already
+
+	[AsBefore]
+		call Fill: true;
+		call Mirror: numbers;
+		call Is: 'added to itself' (numbers.len is 8 and numbers:7 is 4);
+		call Fill: true;
+		call Keep: numbers;
+		call Is: 'kept in place' (numbers.len is 3 and numbers:0 is 1 and numbers:2 is 4);
+		int size: 3 4 5;
+		call Sized: size;
+	[end]
+	[Mirror: int from[];]
+		while int i: 0; i < from.len; i++;
+			numbers++ from:i;
+		;;
+	[end]
+	[Clear]
+		numbers.len is 0;
+	[end]
+	[Keep: int from[];]
+		call Clear;
+		while int i: 0; i < from.len; i++;
+			if from:i is 2 continue;
+			numbers++ from:i;
+		;;
+	[end]
+	[Sized: int a[];]
+		call MoveNumbers;
+		call Is: 'one with a size' (a:0 is 3 and a:2 is 5 and a.len is 3);
+	[end]
+}

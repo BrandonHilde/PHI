@@ -1238,12 +1238,24 @@ phi.Objects:Library
 		VReg taken: (Op: BinOp.MUL (Ir.Of: count_wide) (Ir.Const: size) true);
 		call CopyBytes: made_ from taken;
 		if (element.IsObject)
-			# each object copied too, so the copy has its own
-			call Each: loop copy 8 none;
+			# each object copied too, so the copy has its own (and the room after them is empty: a method given the array
+			# when it had more may still have as many)
+			call Each: loop copy 12 none;
+			VReg its: (fn.NewValue: true);
+			call SetTo: its Opnd.ZERO;
+			ref Block some;
+			ref Block put_;
+			call fn.NewBlock: some;
+			call fn.NewBlock: put_;
+			call Branch: loop.k Cond.LT_U (Ir.Of: count_wide) some put_;
+			call Enter: some;
 			Word clones: (Named: 'clone' element.struct_);
 			VReg cloned: (Calls: clones CallResult.RAX (Element: copy loop.k) VReg.NONE);
+			call SetTo: its (Ir.Of: cloned);
+			call Jump: put_;
+			call Enter: put_;
 			VReg into_: (LoadQ: copy 0);
-			call StoreAt: into_ (Ir.Of: loop.k) 8 (Ir.Of: cloned) MemKind.Q64;
+			call StoreAt: into_ (Ir.Of: loop.k) 8 (Ir.Of: its) MemKind.Q64;
 			call Round: loop;
 		;;
 		call Return;

@@ -11,11 +11,13 @@ use ir.order;
 use ir.values;
 use semantics.callees;
 use semantics.folding;
+use semantics.moves;
 use semantics.state;
 use semantics.symbols;
 use semantics.types;
 use syntax.nodes;
 use syntax.tree;
+use x86.again;
 use x86.arrays;
 use x86.floats;
 use x86.held;
@@ -101,16 +103,20 @@ phi.X86Calls:Library
 			;;
 			is BuiltinCallee b
 				call BuiltIn: b arguments;
+				call X86Again.Look: (Moves.Of: callee);
 			;;
 			is RawBlockDecl raw
 				call X86.To: 'call' raw.name;
+				call X86Again.Look: Moves.ANY;
 			;;
 			is SysCallDecl s
 				call System: s arguments;
+				call X86Again.Look: Moves.ANY;
 			;;
 			is OutsideFunctionDecl f
 				ref OutsideFunctionDecl own: f as ref;
 				call Outside: own arguments;
+				call X86Again.Look: Moves.ANY;
 			;;
 			is PointerCall p
 				call Through: p arguments;
@@ -134,6 +140,7 @@ phi.X86Calls:Library
 		int count: m.parameters.len;
 		int pushed: 0;
 		int lent: X86Lending.lent.len;
+		GivenView views[];
 		while int i: 0; i < count; i++;
 			ref VariableSymbol p: m.parameters:i;
 			ref Expr value;
@@ -151,6 +158,11 @@ phi.X86Calls:Library
 			if p.type.open
 				int one: (View: value);
 				pushed++ one;
+				GivenView given;
+				given.argument is i;
+				given.pushed is pushed;
+				given.type is p.type;
+				views++ given;
 				continue;
 			;;
 			if p.text_ref
@@ -169,8 +181,11 @@ phi.X86Calls:Library
 			ref Expr last: arguments.list:(count - 1);
 			call CountCheck: m last;
 		;;
+		ref Expr none;
+		call X86Again.Given: views arguments pushed none;
 		call X86.To: 'call' m.label;
 		call Drop: pushed;
+		call X86Again.Look: (Moves.OfMethod: m);
 		call X86Lending.TakeBack: lent;
 	[end]
 
@@ -267,6 +282,7 @@ phi.X86Calls:Library
 	[Through: PointerCall p; Exprs arguments;]
 		int pushed: 0;
 		int lent: X86Lending.lent.len;
+		GivenView views[];
 		while int i: 0; i < p.signature.parameters.len; i++;
 			ref Expr value: arguments.list:i;
 			ptr<PhiType> t: p.signature.parameters:i;
@@ -284,6 +300,11 @@ phi.X86Calls:Library
 			if t.open
 				int one: (View: value);
 				pushed++ one;
+				GivenView given;
+				given.argument is i;
+				given.pushed is pushed;
+				given.type is t;
+				views++ given;
 				continue;
 			;;
 			ptr<PhiType> its: (Binder.TypeOf: value);
@@ -302,10 +323,12 @@ phi.X86Calls:Library
 			pushed++ X86.slot;
 		;;
 		call X86Values.Of: p.target;
+		call X86Again.Given: views arguments pushed p.target;
 		if X86.bits64 call X86.E: 'call rax';
 		if X86.bits32 and not X86.bits64 call X86.E: 'call eax';
 		if not X86.bits32 call X86.E: 'call ax';
 		call Drop: pushed;
+		call X86Again.Look: Moves.ANY;
 		call X86Lending.TakeBack: lent;
 	[end]
 
@@ -452,55 +475,67 @@ phi.X86Calls:Library
 
 	# the bytes a parameter takes on the stack
 	[ParameterBytes: ptr<PhiType> t: 0; : int]
-		if X86.bits64 and t.open return 16;
+		if X86.bits64 and t.open return 24;
 		if X86.bits64 return X86.slot;
-		if t.open return 12;
+		if t.open return (ViewBytes);
 		if (t.ElementSize) is 8 return 8;
 	[end: 4]
 
+	# the bytes of a view pushed in 16- or 32-bit code (16-bit code has no arrays that grow, so nothing to look at again)
+	[ViewBytes: : int]
+		if X86.bits32 return 16;
+	[end: 12]
+
 	# Pushes an array for an array parameter: the most it holds, how many it has, and where its elements are (so they're at
-	# [slot], [slot + 4] and [slot + 8] in the method). In 64-bit code a view is laid out as in memory, 16 bytes: its
-	# elements' address, then how many it has and the most it holds (pushed as one 8-byte value).
+	# [slot], [slot + 4] and [slot + 8] in the method). In 64-bit code a view is laid out as in memory: its elements'
+	# address, then how many it has and the most it holds (pushed as one 8-byte value). Before those, in 32- and 64-bit
+	# code, where the array keeps them itself (see X86Again).
 	[View: ref Expr array; : int]
 		if X86.bits64 return (View64: array);
 		if array is empty
+			call X86Again.PushNone;
 			call X86.E: 'push dword 0';
 			call X86.E: 'push dword 0';
 			call X86.E: 'push dword 0            ; no array: none';
-			return 12;
+			return (ViewBytes);
 		;;
 		call X86Statements.First: array;
 		if array is PointerViewExpr view
+			call X86Again.PushNone;
 			call X86Values.Of: view.count;
 			call X86.E: 'push eax                ; the most it holds';
 			call X86.E: 'push eax                ; how many it has';
 			call X86Values.Of: view.pointer;
 			call X86.E: 'push eax                ; its elements';
-			return 12;
+			return (ViewBytes);
 		;;
 		ptr<PhiType> t: (Binder.TypeOf: array);
 		if t.open
 			call X86Values.ViewAddress: array;
+			call X86Again.PushSource: array;
 			call X86.E: 'push dword [eax + 8]';
 			call X86.E: 'push dword [eax + 4]';
 			call X86.E: 'push dword [eax]';
-			return 12;
+			return (ViewBytes);
 		;;
+		call X86Again.PushNone;
 		call X86.E: ('push dword ' t.length '     ; the most it holds');
 		call X86Arrays.Count: array;
 		call X86.E: 'push eax                ; how many it has';
 		call X86Values.Address: array;
 		call X86.E: 'push eax                ; its elements';
-	[end: 12]
+	[end: (ViewBytes)]
 
 	[View64: ref Expr array; : int]
 		if array is empty
+			call X86Again.PushNone;
 			call X86.E: 'push qword 0';
 			call X86.E: 'push qword 0            ; no array: none';
-			return 16;
+			return 24;
 		;;
 		call X86Statements.First: array;
 		if array is PointerViewExpr view
+			call X86Again.PushNone;
 			call X86Values.Of: view.count;
 			call X86.E: 'mov eax, eax';
 			call X86.E: 'mov rdx, rax';
@@ -509,15 +544,17 @@ phi.X86Calls:Library
 			call X86.E: 'push rax';
 			call X86Values.Of: view.pointer;
 			call X86.E: 'push rax                ; its elements';
-			return 16;
+			return 24;
 		;;
 		ptr<PhiType> t: (Binder.TypeOf: array);
 		if t.open
 			call X86Values.ViewAddress: array;
+			call X86Again.PushSource: array;
 			call X86.E: ('push qword [rax + ' X86.view_count ']   ; how many and the most, together');
 			call X86.E: 'push qword [rax]';
-			return 16;
+			return 24;
 		;;
+		call X86Again.PushNone;
 		call X86Arrays.Count: array;
 		call X86.E: ('mov edx, ' t.length '     ; the most it holds');
 		call X86.E: 'shl rdx, 32';
@@ -525,7 +562,7 @@ phi.X86Calls:Library
 		call X86.E: 'push rax';
 		call X86Values.Address: array;
 		call X86.E: 'push rax                ; its elements';
-	[end: 16]
+	[end: 24]
 
 	# Pushes the address of a str for a str parameter with no default (str into;): two u32s, where its text is and its room.
 	# A str that grows passes its own (so the method can make it bigger); an element of a str array that grows is lent (see

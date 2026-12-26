@@ -4258,6 +4258,13 @@ A parameter written with empty brackets takes an array of any length, and knows 
 caller's array holds. Its elements are the caller's, so changing one changes theirs; its
 length can't change.
 
+That holds while the array grows, too. When something the method calls adds to the array it
+was given, the method goes on with the array's own elements, wherever they are now, and `.len`
+stays what it was: the elements added are the array's, and not the parameter's. (`.len` can be
+less after the array itself was given a shorter one, `list is other;`.) `while each x in spots`
+over an array of structs is the same when `spots` grows in the loop, or in what the loop calls:
+`x` is still the array's own element.
+
 ```phi
 [Sum: int numbers[];]
     int total: 0;

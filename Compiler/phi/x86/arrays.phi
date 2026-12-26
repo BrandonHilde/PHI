@@ -3,11 +3,13 @@
 use words;
 use ir.arrays;
 use semantics.convert;
+use semantics.moves;
 use semantics.state;
 use semantics.structs;
 use semantics.symbols;
 use semantics.types;
 use syntax.tree;
+use x86.again;
 use x86.calls;
 use x86.floats;
 use x86.held;
@@ -326,14 +328,17 @@ phi.X86Arrays:Library
 
 	# list++ a b c;
 	[Append: AppendStmt a;]
+		u64 moves: (Moves.Growing: a.target);
 		if a.values.list.len is 0
 			ref Expr none;
 			call AppendOne: a none;
+			call X86Again.Look: moves false;
 			return;
 		;;
 		while int i: 0; i < a.values.list.len; i++;
 			ref Expr one: a.values.list:i;
 			call AppendOne: a one;
+			call X86Again.Look: moves false;
 		;;
 	[end]
 
@@ -1373,18 +1378,23 @@ phi.X86Arrays:Library
 			if size > 1 call X86.E: ('imul ecx, ecx, ' size);
 			call X86.E: 'rep movsb';
 			if objects
-				# each object copied too, so the copy has its own
+				# each object copied too, so the copy has its own (and the room after them is empty: a method given the
+				# array when it had more may still have as many)
 				str which: (Which: 3);
 				str place: (X86.q ' [edx + ecx * ' X86.word ']');
 				call X86.E: ('push dword 0            ; ' which ' which element');
 				call X86.Label: '.next';
 				call X86.E: ('mov ecx, ' which);
 				call X86Objects.Get: 'edx' other;
-				call X86.E: ('cmp ecx, [edx + ' X86.view_count ']');
+				call X86.E: ('cmp ecx, [edx + ' X86.view_max ']');
 				call X86.E: 'jae .done';
+				call X86.E: 'xor eax, eax';
+				call X86.E: ('cmp ecx, [edx + ' X86.view_count ']');
+				call X86.E: 'jae .put';
 				call X86Objects.Get: 'edx' (X86.q ' [edx]');
 				call X86Objects.Get: 'eax' place;
 				call X86Objects.Call: 'clone' element.struct_;
+				call X86.Label: '.put';
 				call X86Objects.Get: 'edx' other;
 				call X86Objects.Get: 'edx' (X86.q ' [edx]');
 				call X86.E: ('mov ecx, ' which);

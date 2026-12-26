@@ -47,11 +47,29 @@ struct.Best has Scorer
 	[end]
 }
 
+# (the arrays move while it has them: what it calls adds to them)
+struct.Mover has Scorer
+{
+	int unused;
+
+	[Score: int points[];]
+		call InterfaceArrayParams.More;
+	[end: points:0 * 100 + points:1 * 10 + points:2]
+
+	[Label: str rows[];]
+		call InterfaceArrayParams.More;
+		rows:2 is (rows:0 ' and ' rows:1);
+	[end]
+}
+
 phi.InterfaceArrayParams:Kernel
 {
+	int more[];
+	str more_names[];
 	u32 before: Heap.used_blocks;
 	call Run;
 	debug 'blocks back: ' (Heap.used_blocks is before) '\n';
+	call Moving;
 	exit 0;
 
 	[Run]
@@ -66,6 +84,32 @@ phi.InterfaceArrayParams:Kernel
 		while each scorer in scorers
 			call scorer.Label: names;
 			debug (scorer.Score: points) ': ' names:0 ' / ' names:1 ' / ' names:2 '\n';
+		;;
+	[end]
+
+	# the class's own arrays, which grow while an interface's method has them
+	[Moving]
+		more++ 3 9 4;
+		more_names++ 'one' 'two' 'three';
+		new Scorer movers[atmost 1];
+		new Mover mover;
+		movers++ mover;
+		debug (movers:0.Score: more) '\n';
+		call movers:0.Label: more_names;
+		debug more_names:2 '\n';
+	[end]
+
+	# more room for each, and something else where they were
+	[More]
+		while int i: 0; i < 40; i++;
+			more++ 77;
+			more_names++ 'another';
+		;;
+		int over[];
+		str over_names[];
+		while int i: 0; i < 8; i++;
+			over++ 77;
+			over_names++ 'junk';
 		;;
 	[end]
 }

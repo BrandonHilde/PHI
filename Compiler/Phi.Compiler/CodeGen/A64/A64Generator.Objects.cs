@@ -868,11 +868,19 @@ namespace Phi.Compiler.CodeGen.A64
                     r.Instr(new ExtendI { Dst = countWide, Src = count, Signed = false });
                     r.Instr(new CopyBytesI { Dst = made, Src = r.Load(array, 0), Count = r.Op(BinOp.Mul, countWide, Opnd.Const(size), true) });
                     if (objects)
-                        // each object copied too, so the copy has its own
-                        Each(copy, 8, k =>
+                        // each object copied too, so the copy has its own (and the room after them is empty: a
+                        // method given the array when it had more may still have as many)
+                        Each(copy, 12, k =>
                         {
-                            VReg cloned = r.Call(ObjectRoutine("clone", element.Struct!), CallResult.Rax, Element(copy, k))!;
-                            r.Instr(new StoreIdxI { Base = r.Load(copy, 0), Index = k, Scale = 8, Src = cloned, Kind = MemKind.Q64 });
+                            VReg its = r.Address();
+                            r.Set(its, Opnd.Const(0));
+                            Block some = r.Block(), put = r.Block();
+                            r.If(k, Cond.LtU, countWide, some, put);
+                            r.Enter(some);
+                            r.Set(its, r.Call(ObjectRoutine("clone", element.Struct!), CallResult.Rax, Element(copy, k))!);
+                            r.Jump(put);
+                            r.Enter(put);
+                            r.Instr(new StoreIdxI { Base = r.Load(copy, 0), Index = k, Scale = 8, Src = its, Kind = MemKind.Q64 });
                         });
                     r.Return();
                     break;

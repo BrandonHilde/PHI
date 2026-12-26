@@ -1,0 +1,209 @@
+# Arrays that move while a method has them (Compiler/Phi.Compiler/CodeGen/Ir/IrBuilder.Again.cs), as the generator has it
+# (x86/again.phi): after what may have moved them, an array parameter's elements are looked for again where the array
+# itself keeps their address (the view's last part, 0 for one that can't move), and the struct a while each is at where
+# it is in its array now.
+use words;
+use ir.ir;
+use ir.put;
+use ir.form;
+use ir.arrays;
+use ir.calls;
+use ir.places;
+use ir.values;
+use semantics.binder;
+use semantics.moves;
+use semantics.symbols;
+use semantics.types;
+use syntax.tree;
+
+# a while each over structs in place, and what moving moves its struct
+struct.EachGoing
+{
+	ref WhileEachStmt loop;
+	u64 moves;
+}
+
+# an array given to a call that a later argument may move: which of the call's arguments its first part is, and where in
+# the frame it's kept until they're all worked out
+struct.GivenKept
+{
+	int argument;
+	Word home;
+}
+
+phi.FormAgain:Library
+{
+	EachGoing going[];              # those around what's being built
+
+	[Start]
+		going.len is 0;
+	[end]
+
+	# where a view keeps the address of the array's own, or 0
+	[Source: : int]
+		if (Form.Addr) return 16;
+	[end: 12]
+
+	[Look: u64 moves; bln parameters: true;]
+		if moves is 0 return;
+		if parameters
+			while each p in Form.method_.parameters
+				if (Moves.Bit: p.type) & moves is 0 continue;
+				Word home: Form.facts:(Form.FactsOf: p).param_view;
+				if home is not Word.NONE call LookAt: home;
+			;;
+		;;
+		while int k: 0; k < going.len; k++;
+			if going:k.moves & moves is 0 continue;
+			ref WhileEachStmt loop: going:k.loop;
+			call Element: loop;
+		;;
+	[end]
+
+	# a view in the frame: its elements' address and the most, and how many if the array was given one with fewer
+	[LookAt: Word home;]
+		ptr<PhiType> place: (Types.PointerTo: Types.u8_);
+		ref Block some;
+		ref Block same;
+		ref Block moved;
+		ref Block fewer;
+		ref Block on;
+		call Put.Block: some;
+		call Put.Block: same;
+		call Put.Block: moved;
+		call Put.Block: fewer;
+		call Put.Block: on;
+		VReg its: (Put.AddressOf: home);
+		VReg array: (Put.LoadAt: its (Source) place);
+		call Form.Reach;
+		call Put.Branch: Cond.EQ array Opnd.ZERO on some;
+		call Form.Enter: some;
+		VReg now: (Put.LoadAt: array 0 place);
+		VReg had: (Put.LoadAt: its 0 place);
+		call Put.Branch: Cond.NE now (Ir.Of: had) moved same;
+		call Form.Enter: same;
+		VReg most: (Put.LoadAt: array Form.view_max Types.u32_);
+		VReg most_had: (Put.LoadAt: its Form.view_max Types.u32_);
+		call Put.Branch: Cond.EQ most (Ir.Of: most_had) on moved;
+		call Form.Enter: moved;
+		call Put.StoreOffset: its 0 (Ir.Of: now) Form.ptr_kind;
+		VReg room: (Put.LoadAt: array Form.view_max Types.u32_);
+		call Put.StoreOffset: its Form.view_max (Ir.Of: room) MemKind.D32;
+		VReg count: (Put.LoadAt: array Form.view_count Types.u32_);
+		VReg given: (Put.LoadAt: its Form.view_count Types.u32_);
+		call Put.Branch: Cond.LT_U count (Ir.Of: given) fewer on;
+		call Form.Enter: fewer;
+		call Put.StoreOffset: its Form.view_count (Ir.Of: count) MemKind.D32;
+		call Put.Jump: on;
+		call Form.Enter: on;
+	[end]
+
+	# A while each is entered: over structs in place, its struct moves with its array, or with the while each's struct
+	# that's in.
+	[Through: ref WhileEachStmt loop;]
+		if loop.fetch exists or ((Binder.TypeOf: loop.current).IsObject) return;
+		ref VariableSymbol root;
+		EachGoing one;
+		one.moves is (Moves.Through: loop.current root);
+		while each around in going
+			if root exists and around.loop.element.symbol is root
+				one.moves is one.moves | around.moves;
+			;;
+		;;
+		one.loop is loop;
+		going++ one;
+	[end]
+
+	# The struct a while each is at, where it is now. (One past the room of what the array was given instead is nowhere:
+	# using it is an error.)
+	[Element: ref WhileEachStmt loop;]
+		ref VariableSymbol element: loop.element.symbol;
+		VReg place: (Form.Variable: element);
+		ref Expr array;
+		if loop.current is IndexExpr ix
+			if (Binder.TypeOf: ix.target).open
+				array is ix.target;
+			;;
+		;;
+		if array is empty
+			call Form.SetVariable: place (Ir.Of: (FormPlaces.AddressOf: loop.current)) element.type;
+			return;
+		;;
+		VReg view: (FormArrays.ViewOf: array);
+		VReg most: (Put.LoadAt: view Form.view_max Types.u32_);
+		ref VariableSymbol counter: loop.index.symbol;
+		VReg i: (Form.Variable: counter);
+		ref Block there;
+		ref Block nowhere;
+		ref Block on;
+		call Put.Block: there;
+		call Put.Block: nowhere;
+		call Put.Block: on;
+		call Form.Reach;
+		call Put.Branch: Cond.LT_U i (Ir.Of: most) there nowhere;
+		call Form.Enter: there;
+		VReg at_: (Put.Address);
+		call Put.Extend: at_ i;
+		int size: ((Types.Element: (Binder.TypeOf: array)).ElementSize);
+		VReg elements: (Put.LoadAt: view 0 (Types.PointerTo: Types.u8_));
+		call Form.SetVariable: place (Ir.Of: (FormPlaces.Offset: elements (Ir.Of: at_) size (Put.Address))) element.type;
+		call Put.Jump: on;
+		call Form.Enter: nowhere;
+		call Form.SetVariable: place Opnd.ZERO element.type;
+		call Put.Jump: on;
+		call Form.Enter: on;
+	[end]
+
+	# Where an array given to a method keeps its elements' address, for the method to look there again: what a parameter
+	# was given for one passed on, and 0 for one of the method's own, which nothing it calls can add to. (A struct with an
+	# array that grows is an object, which stays where it is.)
+	[SourceOf: ref Expr array; VReg view; : Opnd]
+		ref VariableSymbol v;
+		if (Form.IsVariable: array v)
+			if Form.facts:(Form.FactsOf: v).param_view is not Word.NONE return (Ir.Of: (Put.LoadAt: view (Source) (Types.PointerTo: Types.u8_)));
+			if v.is_local return Opnd.ZERO;
+		;;
+	[end: (Ir.Of: view)]
+
+	# ---------------------------------------------------------------- arguments worked out after an array that's given
+
+	# how many of a call's arguments a view is: where the array keeps it, how many and the most (together, or the most
+	# and then how many), and its elements
+	[Parts: : int]
+		if (Form.Addr) return 3;
+	[end: 4]
+
+	# where the kth of them is in a view: the last first
+	[OffsetOf: int k: 0; : int]
+		if (Form.Addr) return 16 - 8 * k;
+	[end: 12 - 4 * k]
+
+	# the view just given to a call, put in the frame: where
+	[Keep: CallI one; : Word]
+		int parts: (Parts);
+		int at_: one.args.len - parts;
+		int homes: 2;
+		if (Form.Addr)
+			homes is 3;
+		;;
+		Word home: (Form.Homes: homes);
+		while int k: 0; k < parts; k++;
+			call Put.Store: (Part: home k) (FormValues.Small: one.args:(at_ + k) (Form.Addr)) one.arg_kinds:(at_ + k);
+		;;
+	[end: home]
+
+	[Part: Word home; int k: 0; : Word]
+	[end: (Words.Of: ((Words.Text: home) ' + ' (OffsetOf: k)))]
+
+	# just before the call: those looked at again, and given as they are now
+	[Give: CallI one; GivenKept kept[];]
+		while each given in kept
+			call LookAt: given.home;
+			while int k: 0; k < (Parts); k++;
+				VReg v: (Put.Address);
+				call Put.Load: v (Part: given.home k) one.arg_kinds:(given.argument + k);
+				one.args:(given.argument + k) is (Ir.Of: v);
+			;;
+		;;
+	[end]
+}

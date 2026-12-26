@@ -617,5 +617,8 @@ namespace Phi.Compiler.Semantics
 
         /// <summary>Its code is elsewhere: in a compiled library, or one the final build compiles.</summary>
         public bool IsOutside { get; init; }
+
+        /// <summary>The kinds of array that may move while it runs (see <see cref="Moves"/>): any, until that's worked out.</summary>
+        public ulong Moves { get; set; } = Semantics.Moves.Any;
     }
 }

@@ -6,6 +6,7 @@ use ir.arrays;
 use ir.lengths;
 use ir.order;
 use semantics.folding;
+use semantics.moves;
 use semantics.state;
 use semantics.structs;
 use semantics.symbols;
@@ -14,6 +15,7 @@ use source;
 use syntax.nodes;
 use syntax.tree;
 use x86.about;
+use x86.again;
 use x86.arrays;
 use x86.calls;
 use x86.floats;
@@ -85,6 +87,7 @@ phi.X86Statements:Library
 		if s is WhileStmt loop
 			if (HoldingLoop: s loop) return;
 		;;
+		int around: X86Again.going.len;
 		bln was: false;
 		if X86Held.live
 			if not (X86Held.Runs: s) or X86Held.loop_holds and (Order.NeedsMemory: s)
@@ -93,6 +96,13 @@ phi.X86Statements:Library
 		;;
 		call Code: s;
 		call X86Held.Close: was;
+		# (the struct an if list has x when found is x for the rest of the if)
+		if s is WhileEachStmt loop
+			if loop.finds return;
+		;;
+		if X86Again.going.len > around
+			X86Again.going.len is around;
+		;;
 	[end]
 
 	# ---------------------------------------------------------------- a method's loops
@@ -287,6 +297,7 @@ phi.X86Statements:Library
 			is ObjectAssignStmt a
 				ref ObjectAssignStmt own: a as ref;
 				call X86Objects.Assign: own;
+				call X86Again.Look: (Moves.By: s);
 			;;
 			is TakesStmt t
 				call X86Objects.Takes: t;
@@ -335,7 +346,9 @@ phi.X86Statements:Library
 				call While: w;
 			;;
 			is WhileEachStmt e
-				if e.current exists call Each: e;           # (or an error was reported)
+				if e.current is empty return;               # (an error was reported)
+				ref WhileEachStmt own: e as ref;
+				call Each: own;
 			;;
 			is BreakStmt b
 				call Leave: false;
@@ -351,6 +364,7 @@ phi.X86Statements:Library
 				call Assign: own.target own.value;
 			;;
 			is AppendStmt a
+				# (its method's array parameters look again as it moves: X86Arrays.MakeRoom)
 				call X86Arrays.Append: a;
 			;;
 			is SetLengthStmt l
@@ -359,9 +373,11 @@ phi.X86Statements:Library
 			;;
 			is AppendArrayStmt a
 				call X86Arrays.AppendAll: a;
+				call X86Again.Look: (Moves.By: s) false;
 			;;
 			is ArrayAssignStmt a
 				call X86Arrays.Assign: a;
+				call X86Again.Look: (Moves.By: s);
 			;;
 			is StringBuildStmt b
 				call BuildText: b;
@@ -667,7 +683,7 @@ phi.X86Statements:Library
 		call X86.Here: finish;
 	[end]
 
-	[Each: WhileEachStmt e;]
+	[Each: ref WhileEachStmt e;]
 		# the count from 0, while it's under how many the array has now
 		str count: (X86.T: e.index.symbol.label);
 		Word top: (X86.NewLabel: 'each');
@@ -693,6 +709,7 @@ phi.X86Statements:Library
 			;;
 			call X86.E: ('mov ' X86.q ' [' (X86.T: e.element.symbol.label) '], ' X86.ax);
 		;;
+		call X86Again.Through: e;
 		call Body: e.body next finish live;
 		call X86.E: ('inc dword [' count ']');
 		call X86Arrays.Count: e.array;
@@ -1498,6 +1515,7 @@ phi.X86Statements:Library
 			call X86.E: 'push dword [fs:PHI_CORE_FLAGS]';
 			call X86.E: 'popfd';
 		;;
+		call X86Again.Look: ((Moves.InBody: t.before) | (Moves.InStatement: guarded) | (Moves.InBody: t.after));
 		while int k: 1; k < i.then.list.len; k++;
 			ref Stmt one: i.then.list:k;
 			call One: one;

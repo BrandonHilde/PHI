@@ -8,11 +8,13 @@ use ir.form;
 use ir.values;
 use ir.text;
 use ir.arrays;
+use ir.again;
 use ir.vecs;
 use syntax.tree;
 use semantics.binder;
 use semantics.builtins;
 use semantics.callees;
+use semantics.moves;
 use semantics.results;
 use semantics.types;
 use semantics.symbols;
@@ -99,6 +101,7 @@ phi.FormCalls:Library
 			one.args++ (FormValues.Into: a t);
 		;;
 		call Form.Emit: one;
+		call FormAgain.Look: Moves.ANY;
 	[end: one.dst]
 
 	# what an outside function or a system call gives: an int when it doesn't say
@@ -162,6 +165,7 @@ phi.FormCalls:Library
 			one.arg_copies++ copied;
 		;;
 		call Form.Emit: one;
+		call FormAgain.Look: Moves.ANY;
 	[end: one.dst]
 
 	# ---------------------------------------------------------------- a method value, and a built-in
@@ -209,11 +213,13 @@ phi.FormCalls:Library
 			one.dst is (Put.Address);
 			one.result is CallResult.RAX;
 			call Form.Emit: one;
+			call FormAgain.Look: Moves.ANY;
 			call FormText.TakeBack: lent;
 			call Put.Free: s.result.struct_ one.dst;
 			return VReg.NONE;
 		;;
 		call Form.Emit: one;
+		call FormAgain.Look: Moves.ANY;
 		call FormText.TakeBack: lent;
 	[end: one.dst]
 
@@ -265,6 +271,7 @@ phi.FormCalls:Library
 		;;
 		if want and one.dst is VReg.NONE call Form.Refuse: (name ' gives nothing to use');
 		call Form.Emit: one;
+		if b.x87 is Word.NONE call FormAgain.Look: Moves.ANY;
 	[end: one.dst]
 
 	# ---------------------------------------------------------------- a method
@@ -301,6 +308,7 @@ phi.FormCalls:Library
 			one.dst is (Form.New: gives);
 		;;
 		one.result is (ResultIn: gives);
+		GivenKept kept[];
 		# (one left out is the parameter's default, worked out here, or zero, as the generator does)
 		while int i: 0; i < callee.parameters.len; i++;
 			ref VariableSymbol p: callee.parameters:i;
@@ -312,7 +320,16 @@ phi.FormCalls:Library
 				given is p.decl.values.list:0;
 			;;
 			call Pass: one p given name;
+			if given exists and (FormArrays.ArrayParameter: p)
+				if (Moves.After: arguments i) & (Moves.Bit: p.type) is not 0
+					GivenKept view;
+					view.home is (FormAgain.Keep: one);
+					view.argument is one.args.len - (FormAgain.Parts);
+					kept++ view;
+				;;
+			;;
 		;;
+		call FormAgain.Give: one kept;
 		if given_count > 0 and given_count is callee.parameters.len
 			if (TakesACount: callee)
 				call CheckCount: one callee.decl.name arguments.list:(given_count - 1);
@@ -336,11 +353,13 @@ phi.FormCalls:Library
 			one.dst is (Put.Address);
 			one.result is CallResult.RAX;
 			call Form.Emit: one;
+			call FormAgain.Look: (Moves.OfMethod: callee);
 			call FormText.TakeBack: lent;
 			call Put.Free: gives.struct_ one.dst;
 			return VReg.NONE;
 		;;
 		call Form.Emit: one;
+		call FormAgain.Look: (Moves.OfMethod: callee);
 		call FormText.TakeBack: lent;
 	[end: one.dst]
 
