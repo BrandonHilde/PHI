@@ -645,6 +645,7 @@ namespace Phi.Compiler.CodeGen.Ir
 
         void Statement(Stmt s)
         {
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             // a call, a return or a division that may stop, in a loop holding class variables in
             // registers: they're written back first and read again after (the generator's fence)
             if (held.Count > 0 && !heldInMemory && X86Generator.NeedsMemory(s))
@@ -2070,6 +2071,7 @@ namespace Phi.Compiler.CodeGen.Ir
         /// <summary>e's value made the type it goes into (a variable's, a parameter's, a result's).</summary>
         Opnd Value(Expr e, PhiType into)
         {
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             if (into.IsString && !into.IsArray)
             {
                 // (for ARM: a ptr<u8>, the text it points at)
@@ -2097,6 +2099,7 @@ namespace Phi.Compiler.CodeGen.Ir
         /// <summary>e's value as its own type has it.</summary>
         Opnd Value(Expr e)
         {
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             if (e.Type.IsString && !e.Type.IsArray && e is not (CallExpr or NameExpr { Call: not null } or MemberExpr { Call: not null })) return TextValue(e);
             switch (e)
             {
@@ -2889,7 +2892,8 @@ namespace Phi.Compiler.CodeGen.Ir
             Emit(right.IsImm ? new ConstI { Dst = power, Value = right.Imm } : new CopyI { Dst = power, Src = right });
             Emit(new ConstI { Dst = result, Value = 1 });
             Block negative = fn.NewBlock(), next = fn.NewBlock(), bit = fn.NewBlock(), multiply = fn.NewBlock(), square = fn.NewBlock(), done = fn.NewBlock();
-            current.End = new BranchT { A = power, Cond = Cond.LtS, B = Opnd.Const(0), Then = negative, Else = next };
+            // (one that's a u32 is never below 0)
+            current.End = b.Right.Type.IsUnsigned32 ? new JumpT { Target = next } : new BranchT { A = power, Cond = Cond.LtS, B = Opnd.Const(0), Then = negative, Else = next };
             Enter(negative);
             Emit(new ConstI { Dst = result, Value = 0 });
             current.End = new JumpT { Target = done };

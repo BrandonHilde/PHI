@@ -80,6 +80,20 @@ namespace Phi.Compiler
         public static CompileResult Compile(SourceFile file, bool generate = true, string? kernel = null, Host host = Host.PhiOS, bool debug = false,
                                             IReadOnlyDictionary<string, string>? open = null, bool bindAnyway = false, bool wholeHost = false)
         {
+            try { return CompileWhole(file, generate, kernel, host, debug, open, bindAnyway, wholeHost); }
+            catch (InsufficientExecutionStackException) { return TooDeep(file); }
+        }
+
+        static CompileResult TooDeep(SourceFile file)
+        {
+            var said = new DiagnosticBag();
+            said.Error(file, new Span(0, 0), "something in this program is nested too deeply for phi to compile (thousands of terms in one sum, or of blocks or elifs inside each other): put part of it in a method, or in a variable, of its own");
+            return new CompileResult { Diagnostics = said.Items };
+        }
+
+        static CompileResult CompileWhole(SourceFile file, bool generate, string? kernel, Host host, bool debug,
+                                          IReadOnlyDictionary<string, string>? open, bool bindAnyway, bool wholeHost)
+        {
             var diagnostics = new DiagnosticBag();
             var usedBy = new Dictionary<string, (SourceFile From, UseDecl Use)>(StringComparer.OrdinalIgnoreCase);
             var uses = new Dictionary<UseDecl, (SourceFile From, SourceFile Target)>();
@@ -297,6 +311,12 @@ namespace Phi.Compiler
         /// outside its code.
         /// </summary>
         public static CompileResult CompileLibrary(SourceFile file, LibraryPlatform platform, string name)
+        {
+            try { return CompileWholeLibrary(file, platform, name); }
+            catch (InsufficientExecutionStackException) { return TooDeep(file); }
+        }
+
+        static CompileResult CompileWholeLibrary(SourceFile file, LibraryPlatform platform, string name)
         {
             var diagnostics = new DiagnosticBag();
             var usedBy = new Dictionary<string, (SourceFile From, UseDecl Use)>(StringComparer.OrdinalIgnoreCase);
@@ -556,6 +576,7 @@ namespace Phi.Compiler
                 into.MethodTemplateUses.AddRange(node.MethodTemplateUses);
                 into.Enums.AddRange(node.Enums);
                 into.Uses.AddRange(node.Uses);
+                into.TemplatesGaveUp |= node.TemplatesGaveUp;
             }
 
             // a compiled library: the modules its code uses, then each of its own files' interface

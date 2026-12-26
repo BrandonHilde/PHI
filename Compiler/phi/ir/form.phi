@@ -448,6 +448,9 @@ phi.Form:Library
 			ptr_kind is MemKind.Q64;
 		;;
 		if call Body throws err
+			if err.kind is ErrorKind.STACK
+				throw err.message;
+			;;
 			why is err.message;             # (one of the form's own says why; any other, where too)
 			if err.kind is ErrorKind.THROWN
 				why is err.text;

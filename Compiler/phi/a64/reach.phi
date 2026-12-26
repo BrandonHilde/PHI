@@ -1,0 +1,206 @@
+# What a branch reaches (Compiler/Phi.Compiler/CodeGen/A64/A64Generator.Reach.cs). A branch with a condition reaches 1 MB of
+# code, and a test of one bit 32 KB. In a method bigger than that, one whose label is further goes round a plain branch,
+# which reaches 128 MB.
+use a64.write;
+use words;
+use data.buffer;
+use user.strings;
+
+phi.Reach:Library
+{
+	# (in instructions, with room for the ones that are put in: at most one for each that's there)
+	const int FAR: 80000;
+	const int FAR_BIT: 2500;
+
+	ptr<u8> text: 0;
+	int size: 0;
+	new ByWord places;              # each label, and how many instructions are before it and 1
+
+	# a method's code, from started to the end of what's written
+	[Method: int started;]
+		size is A64.code.bytes.len - started;
+		if size < FAR * 5 return;
+		text is new u8[size + 1];
+		call Mem.Copy: text (addr A64.code.bytes:started) size as u32;
+		text:size is 0;
+		int count: 0;
+		call places.Clear;
+		int from: 0;
+		while from < size
+			int to: (LineEnd: from);
+			if text:from is not '\t' and to > from and text:(to - 1) is ':'
+				call places.Set: (Words.OfBytes: (text + from) (to - 1 - from)) (count + 1);
+			;;
+			count++ (Takes: from to);
+			from is to + 1;
+		;;
+		if count >= FAR call Write: started;
+		free text;
+	[end]
+
+	[LineEnd: int from; : int]
+		int to: from;
+		while to < size and text:to is not '\n'
+			to++;
+		;;
+	[end: to]
+
+	# how many instructions a line is, or the room of as many
+	[Takes: int from; int to; : int]
+		if to <= from + 1 or text:from is not '\t' return 0;
+		if text:(from + 1) is not '.' return 1;
+		int values: 1;
+		while int i: from; i < to; i++;
+			if text:i is ','
+				values++;
+			;;
+		;;
+		if text:(from + 2) is 'q' return values * 2;
+	[end: values]
+
+	[Write: int started;]
+		A64.code.bytes.len is started;
+		int barrier: 0;
+		while barrier < A64.barriers.len
+			if A64.barriers:barrier.from >= started break;
+			barrier++;
+		;;
+		int count: 0;
+		int from: 0;
+		while from < size
+			int to: (LineEnd: from);
+			if barrier < A64.barriers.len
+				if A64.barriers:barrier.from is started + from
+					int moved: A64.code.bytes.len - A64.barriers:barrier.from;
+					A64.barriers:barrier.from++ moved;
+					A64.barriers:barrier.to++ moved;
+					barrier++;
+				;;
+			;;
+			if not (Branch: from to count)
+				call A64.code.AddBytes: (text + from) (to - from);
+				call A64.code.AddByte: '\n';
+			;;
+			count++ (Takes: from to);
+			from is to + 1;
+		;;
+	[end]
+
+	# a branch, or an address of something in the method (a jump table, where an error is caught), written so that it gets there; false for a line that does as it is
+	[Branch: int from; int to; int count; : bln]
+		if to <= from + 2 or text:from is not '\t' return false;
+		int stop: from;
+		while stop < to and text:stop is not ';'
+			stop++;
+		;;
+		while stop > from and text:(stop - 1) is ' '
+			stop--;
+		;;
+		int target: stop;
+		while target > from and text:(target - 1) is not ' '
+			target--;
+		;;
+		if target <= from + 1 return false;
+		int op: target - 1;
+		while int i: from + 1; i < stop; i++;
+			if text:i is ' '
+				op is i;
+				break;
+			;;
+		;;
+		Word its: (Words.OfBytes: (text + from + 1) (op - from - 1));
+		bln condition: text:(from + 1) is 'b' and text:(from + 2) is '.';
+		bln zero: (Strings.Same: (Words.Text: its) 'cbz') or (Strings.Same: (Words.Text: its) 'cbnz');
+		bln bit: (Strings.Same: (Words.Text: its) 'tbz') or (Strings.Same: (Words.Text: its) 'tbnz');
+		bln address: (Strings.Same: (Words.Text: its) 'adr');
+		if not condition and not zero and not bit and not address return false;
+		Word label: (Words.OfBytes: (text + target) (stop - target));
+		int there: (places.Get: label) - 1;
+		if there < 0 return false;
+		int distance: there - count;
+		if distance < 0
+			distance is -distance;
+		;;
+		int most: FAR;
+		if bit
+			most is FAR_BIT;
+		;;
+		if distance < most return false;
+
+		if address
+			ptr<u8> register: (Words.Text: (Words.OfBytes: (text + op + 1) (target - op - 3)));
+			call A64.Line: ('\tadrp ' register ', ' (Words.Text: label) '@PAGE');
+			call A64.Line: ('\tadd ' register ', ' register ', ' (Words.Text: label) '@PAGEOFF');
+			return true;
+		;;
+		int round: (A64.NewLabel: 'round');
+		call A64.code.AddByte: '\t';
+		if condition
+			call A64.T: 'b.';
+			call A64.T: (Other: from + 3);
+		;;
+		else
+			call A64.code.AddBytes: (text + from + 1) 2;
+			if text:(from + 3) is 'z' call A64.T: 'nz';
+			if text:(from + 3) is 'n' call A64.T: 'z';
+		;;
+		call A64.code.AddBytes: (text + op) (target - op);
+		call A64.LabelText: round;
+		call A64.Line: '';
+		call A64.T: '\tb ';
+		call A64.Line: (Words.Text: label);
+		call A64.Here: round;
+	[end: true]
+
+	# the condition that holds when the one written there doesn't
+	[Other: int at_; : ptr<u8>]
+		str pairs: 'eq' 'ne' 'hs' 'lo' 'mi' 'pl' 'vs' 'vc' 'hi' 'ls' 'ge' 'lt' 'gt' 'le';
+		while int i: 0; i < pairs.len; i++;
+			if pairs:i:0 is not text:at_ or pairs:i:1 is not text:(at_ + 1) continue;
+			when i ^ 1
+				is 0
+					return 'eq';
+				;;
+				is 1
+					return 'ne';
+				;;
+				is 2
+					return 'hs';
+				;;
+				is 3
+					return 'lo';
+				;;
+				is 4
+					return 'mi';
+				;;
+				is 5
+					return 'pl';
+				;;
+				is 6
+					return 'vs';
+				;;
+				is 7
+					return 'vc';
+				;;
+				is 8
+					return 'hi';
+				;;
+				is 9
+					return 'ls';
+				;;
+				is 10
+					return 'ge';
+				;;
+				is 11
+					return 'lt';
+				;;
+				is 12
+					return 'gt';
+				;;
+				else
+					return 'le';
+				;;
+			;;
+		;;
+	[end: 'al']
+}

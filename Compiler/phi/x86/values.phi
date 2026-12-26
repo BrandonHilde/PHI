@@ -848,7 +848,7 @@ phi.X86Values:Library
 				if not unsigned call X86.E: 'sar eax, cl';
 			;;
 			is BinaryOp.POWER
-				call Power;
+				call Power: ((Binder.TypeOf: b.right).IsUnsigned32);
 			;;
 			else
 				if unsigned
@@ -866,16 +866,18 @@ phi.X86Values:Library
 
 	# eax to the power of ecx: multiplying by the base squared again and again, for each bit of the power; a power below 0
 	# is 0 (in whole numbers)
-	[Power]
+	[Power: bln unsigned;]
 		Word next: (X86.NewLabel: 'power');
 		Word skip: (X86.NewLabel: 'powerbit');
 		Word done: (X86.NewLabel: 'powered');
 		call X86.E: 'mov edx, eax            ; the base';
 		call X86.E: 'mov eax, 1';
-		call X86.E: 'test ecx, ecx';
-		call X86.To: 'jns' next;
-		call X86.E: 'xor eax, eax';
-		call X86.To: 'jmp' done;
+		if not unsigned
+			call X86.E: 'test ecx, ecx';
+			call X86.To: 'jns' next;
+			call X86.E: 'xor eax, eax';
+			call X86.To: 'jmp' done;
+		;;
 		call X86.Here: next;
 		call X86.E: 'test ecx, ecx';
 		call X86.To: 'jz' done;

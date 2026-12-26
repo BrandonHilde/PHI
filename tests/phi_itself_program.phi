@@ -203,6 +203,7 @@ phi.PhiItself:Program
 		call Many: 'builds' true;
 		call Layout;
 		call Kept;
+		call Edges;
 		call Conversations;
 		call Fuzzers;
 		call Profiles;
@@ -624,6 +625,65 @@ phi.PhiItself:Program
 		if code is not 0 call Wrong: 'WhatsBesideStays' 'built' said;
 		call Still: 'WhatsBesideStays' other latin;
 		call Told: 'kept' 4;
+	[end]
+
+	# ---------------------------------------------------------------- what's too big, too deep or damaged
+
+	[Edges]
+		str where: (Paths.Join: folder 'edges');
+		int code: 0;
+
+		# a method of more than 1 MB of ARM code, further than a branch with a condition goes
+		new Buffer long;
+		call long.Add: 'phi.Test:Program\n{\n\tcall Long: 1;\n\texit 0;\n\t[Long: int k;]\n\t\tif k > 5\n';
+		while int i: 0; i < 13000; i++;
+			call long.Add: '\t\t\tlog \'x\';\n';
+		;;
+		call long.Add: '\t\t;;\n\t\tlog \'end\\n\';\n\t[end]\n}\n';
+		call Write: (Paths.Join: where 'long.phi') (long.Text);
+		str said: '';
+		if (Files.IsFolder: '/System/Library/CoreServices')
+			said is (Asked: where 'run long.phi --target macos' addr code);
+			if code is not 0 or not (Strings.Same: said 'end\n') call Wrong: 'ALongMethod' 'end' said;
+		;;
+
+		# more parentheses than there's stack to read them with
+		new Buffer deep;
+		call deep.Add: 'phi.Test:Program\n{\n\tint a: ';
+		call deep.AddRepeated: '(' 100000;
+		call deep.Add: '1';
+		call deep.AddRepeated: ')' 100000;
+		call deep.Add: ';\n\tlog a;\n\texit 0;\n}\n';
+		call Write: (Paths.Join: where 'deep.phi') (deep.Text);
+		said is (Asked: where 'check deep.phi --target linux' addr code);
+		str wanted: 'error: this is nested too deeply for phi to read: put part of it in a method, or in a variable, of its own\n';
+		if code is not 1 or not (Strings.Ends: said wanted) or (Strings.Find: said 'error') is not (Strings.Find: said wanted)
+			call Wrong: 'TooDeep' wanted said;
+		;;
+
+		# a compiled library with one bit another, or its end gone
+		call Write: (Paths.Join: where 'from/shelf.phi') 'phi.Shelf:Library\n{\n\t[Add: int a; int b; : int]\n\t[end: a + b]\n}\n';
+		call Write: (Paths.Join: where 'user.phi') 'use shelf;\nphi.Test:Program\n{\n\tlog (Shelf.Add: 2 3);\n\texit 0;\n}\n';
+		said is (Asked: where 'build from/shelf.phi --library -o .' addr code);
+		str path: (Paths.Join: where 'shelf.philib');
+		new Buffer library;
+		if not (Files.Read: path library)
+			call Wrong: 'ALibrary' 'built' said;
+			return;
+		;;
+		said is (Asked: where 'check user.phi --target linux' addr code);
+		if code is not 0 call Wrong: 'ALibrary' 'no errors' said;
+		int half: library.bytes.len / 2;
+		library.bytes:half is library.bytes:half ^ 16;
+		bln written: (Files.Write: path library);
+		said is (Asked: where 'check user.phi --target linux' addr code);
+		if code is not 1 or not (Strings.Contains: said 'shelf.philib is damaged') call Wrong: 'ADamagedLibrary' 'shelf.philib is damaged' said;
+		library.bytes:half is library.bytes:half ^ 16;
+		library.bytes.len is library.bytes.len - 5;
+		written is (Files.Write: path library);
+		said is (Asked: where 'check user.phi --target linux' addr code);
+		if code is not 1 or not (Strings.Contains: said 'shelf.philib is damaged') call Wrong: 'ALibraryCutShort' 'shelf.philib is damaged' said;
+		call Told: 'edges' 5;
 	[end]
 
 	# ---------------------------------------------------------------- what it answers an editor

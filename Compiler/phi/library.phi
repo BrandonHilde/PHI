@@ -201,7 +201,7 @@ phi.Libraries:Library
 {
 	const int LISTS: 8;
 	str MAGIC: 'PHILIB\n';
-	str VERSION: '1.5';             # what its machine code takes for granted of the code around it
+	str VERSION: '1.6';             # what its machine code takes for granted of the code around it
 	str BUILD_AGAIN: 'build it again from its source (phi build NAME.phi --library)';
 
 	# A library's labels start with its name, which may be any file's.
@@ -243,6 +243,11 @@ phi.Libraries:Library
 			trouble is (shown ' was built by a version of phi whose libraries this one can\'t use: ' BUILD_AGAIN);
 			return;
 		;;
+		if from.over or from.size - from.place < 8 or not (Whole: from.bytes from.size)
+			trouble is (shown ' is damaged: ' BUILD_AGAIN);
+			return;
+		;;
+		from.size is from.size - 8;
 		Word name: (LabelName: (Words.Text: (from.Text)));
 		int count: (from.Number);
 		str systems: '';
@@ -378,7 +383,42 @@ phi.Libraries:Library
 		;;
 	[end]
 
-	# a library's file, with a version for each system it was built for: how it starts, before the versions, of which there
+	# What the file ends with, of everything before it: a copy that went wrong is told from a good one. Eight bytes at a
+	# time, the last filled up with zeros; any one of them being another always makes another checksum.
+	[Checksum: ptr<u8> bytes: 0; int size: 0; : u64]
+		u64 sum: 0xCBF29CE484222325 ^ size as u64;
+		ptr<u64> words: bytes as ptr<u64>;
+		int whole: size / 8;
+		while int i: 0; i < whole; i++;
+			sum is (sum ^ words:i) * 0x100000001B3;
+			sum is sum ^ (sum >> 32);
+		;;
+		if whole * 8 < size
+			u64 next: 0;
+			while int k: whole * 8; k < size; k++;
+				next is next | (bytes:k as u64 << (8 * (k & 7)));
+			;;
+			sum is (sum ^ next) * 0x100000001B3;
+			sum is sum ^ (sum >> 32);
+		;;
+	[end: sum]
+
+	# the file as it was written
+	[Whole: ptr<u8> bytes: 0; int size: 0; : bln]
+		u64 said: 0;
+		while int k: 0; k < 8; k++;
+			said is said | (bytes:(size - 8 + k) as u64 << (8 * k));
+		;;
+	[end: said is (Checksum: bytes size - 8)]
+
+	[Finish: Buffer out_;]
+		u64 sum: (Checksum: (out_.Text) out_.bytes.len);
+		while int k: 0; k < 8; k++;
+			call out_.AddByte: (sum >> (8 * k)) as u8;
+		;;
+	[end]
+
+	# a library's file, with a version for each system it was built for, and Finish after the last: how it starts, before the versions, of which there
 	# are count
 	[Start: ptr<u8> name: ''; int count: 0; Buffer out_;]
 		call out_.Add: MAGIC;

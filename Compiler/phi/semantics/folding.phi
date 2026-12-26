@@ -190,7 +190,11 @@ phi.Folding:Library
 				;;
 			;;
 			is BinaryOp.POWER
-				value:0 is (Wrap: (Power: x y) unsigned);
+				i64 power: y;
+				if ((Binder.TypeOf: b.right).IsUnsigned32)
+					power is uy;
+				;;
+				value:0 is (Wrap: (Power: x power) unsigned);
 			;;
 			is BinaryOp.BIT_AND
 				value:0 is (Wrap: (x & y) unsigned);

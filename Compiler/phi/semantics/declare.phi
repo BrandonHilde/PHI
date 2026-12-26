@@ -793,7 +793,14 @@ phi.Declaring:Library
 		;;
 
 		ptr<PhiType> type: (Structs.Resolve: c.type scope false);
+		int said: Binder.said.items.len;
 		call Expressions.Bind: c.value scope;
+		# (until its value is known: what's wrong with it is said here, and not again wherever it's used)
+		ref VariableSymbol unknown: new VariableSymbol;
+		unknown.name is c.name;
+		unknown.type is Types.error;
+		ref Symbol not_known: unknown;
+		call scope.names.Set: c.name not_known;
 		if (type.IsError) return;
 		ptr<PhiType> given: (Binder.TypeOf: c.value);
 		if (given.IsError) return;
@@ -801,12 +808,18 @@ phi.Declaring:Library
 		# const f64 HALF: 0.5; : where it's used is the number, as if written there
 		if (type.IsFloat)
 			f64 number: 0.0;
+			differs is empty;
 			if not (FloatValue: c.value addr number)
 				call WrongIn: c.value ('the value of constant \'' name '\' must be known when the program is built: numbers, other constants, and + - * / among them');
 				return;
 			;;
 			if not (IsFinite: number)
 				call WrongIn: c.value ('the value of constant \'' name '\' isn\'t a number: is it divided by zero?');
+				return;
+			;;
+			if differs exists
+				# (one that's too big has been said)
+				if Binder.said.items.len is said call WrongIn: differs 'both sides are whole numbers, so this is worked out in whole numbers and loses what doesn\'t fit one (1 / 2 is 0): write one of them with a point, as in 1.0 / 2';
 				return;
 			;;
 			# (kept as exactly what its type holds, so it's the same number wherever it's used)
@@ -863,6 +876,9 @@ phi.Declaring:Library
 		ptr<u64> bits: (addr kept) as ptr<u64>;
 	[end: ((bits:0 >> 52) & 0x7FF) is not 0x7FF]
 
+	# the first sum between whole numbers in a float constant's value that isn't what it would be with a point
+	ref Expr differs;
+
 	# A number with a point that's known when the program is built: for a float constant's value.
 	[FloatValue: ref Expr e; ptr<f64> value: 0; : bln]
 		when e
@@ -906,6 +922,17 @@ phi.Declaring:Library
 							value:0 is left / right;
 						;;
 					;;
+					ptr<PhiType> between: (Binder.TypeOf: e);
+					if (between.IsFloat) return true;
+					i64 its_: 0;
+					if not (Folding.OfConstant: e addr its_) return true;
+					# (between whole numbers: 1 / 2 is 0)
+					f64 exact: value:0;
+					f64 held: (AsFloat: its_ between);
+					if (Float.Abs: held - exact) > (Float.Abs: exact) * 0.000000000001 and differs is empty
+						differs is e;
+					;;
+					value:0 is held;
 					return true;
 				;;
 			;;

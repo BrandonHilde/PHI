@@ -10,6 +10,7 @@ namespace Phi.Compiler.Syntax
 
         public static IEnumerable<Node> Nodes(Stmt stmt)
         {
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             yield return stmt;
 
             IEnumerable<Node> children = stmt switch
@@ -55,6 +56,7 @@ namespace Phi.Compiler.Syntax
 
         public static IEnumerable<Node> Nodes(Expr expr)
         {
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             yield return expr;
             if (expr.First != null)
                 foreach (Stmt s in expr.First)

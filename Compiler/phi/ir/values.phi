@@ -1041,7 +1041,13 @@ phi.FormValues:Library
 		call Put.Block: multiply;
 		call Put.Block: square;
 		call Put.Block: done;
-		call Put.BranchZero: Cond.LT_S power negative next;
+		# (one that's a u32 is never below 0)
+		if ((Binder.TypeOf: b.right).IsUnsigned32)
+			call Put.Jump: next;
+		;;
+		else
+			call Put.BranchZero: Cond.LT_S power negative next;
+		;;
 		call Form.Enter: negative;
 		call Put.Const: result 0;
 		call Put.Jump: done;

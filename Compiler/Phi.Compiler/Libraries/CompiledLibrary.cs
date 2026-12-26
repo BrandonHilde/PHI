@@ -143,7 +143,7 @@ namespace Phi.Compiler.Libraries
         /// Not this version's business: the standard library's modules, which each library
         /// records for itself (CompiledTarget.ModuleMarks), and anything else in the compiler.
         /// </summary>
-        public const string AbiVersion = "1.5";
+        public const string AbiVersion = "1.6";
 
         /// <summary>The file's first value after its name: which <see cref="AbiVersion"/> its code is for.</summary>
         static string Header => $"abi {AbiVersion}";
@@ -194,7 +194,26 @@ namespace Phi.Compiler.Libraries
                 foreach (LibraryLine l in t.Lines) { w.Write(l.Section); w.Write(l.Offset); w.Write(l.Line); w.Write(l.File); }
             }
             w.Flush();
+            w.Write(Checksum(stream.GetBuffer().AsSpan(0, (int)stream.Length)));
             File.WriteAllBytes(path, stream.ToArray());
+        }
+
+        /// <summary>
+        /// What the file ends with, of everything before it: a copy that went wrong is told from a good one. Eight bytes at a
+        /// time, the last filled up with zeros; any one of them being another always makes another checksum.
+        /// </summary>
+        static ulong Checksum(ReadOnlySpan<byte> bytes)
+        {
+            ulong sum = 0xCBF29CE484222325 ^ (ulong)bytes.Length;
+            for (int i = 0; i < bytes.Length; i += 8)
+            {
+                ulong next = 0;
+                if (bytes.Length - i >= 8) next = System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes[i..]);
+                else for (int k = i; k < bytes.Length; k++) next |= (ulong)bytes[k] << (8 * (k - i));
+                sum = unchecked((sum ^ next) * 0x100000001B3);
+                sum ^= sum >> 32;
+            }
+            return sum;
         }
 
         /// <exception cref="LibraryFileException">It isn't a library, or another version of phi built it.</exception>
@@ -209,6 +228,9 @@ namespace Phi.Compiler.Libraries
                 using var r = new BinaryReader(new MemoryStream(bytes, Magic.Length, bytes.Length - Magic.Length), Encoding.UTF8);
                 if (r.ReadString() != Header)
                     throw new LibraryFileException($"{shown} was built by a version of phi whose libraries this one can't use: build it again from its source (phi build NAME.phi --library)");
+                if (r.BaseStream.Length - r.BaseStream.Position < 8
+                    || System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(bytes.Length - 8)) != Checksum(bytes.AsSpan(0, bytes.Length - 8)))
+                    throw new FormatException();
                 var library = new CompiledLibrary { Name = r.ReadString() };
                 int targets = r.ReadInt32();
                 for (int i = 0; i < targets; i++)

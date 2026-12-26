@@ -365,13 +365,14 @@ phi.X86Floats:Library
 		call X86.E: 'add esp, 12';
 	[end]
 
-	# flags as for `cmp`: ZF set when the floating point value is zero
+	# flags as for `cmp`: ZF set when the floating point value is zero (and not when it isn't a number)
 	[IsZero: ref Expr e;]
 		call Of: e;
 		call X86.E: 'ftst';
 		call X86.E: 'fnstsw ax';
 		call X86.E: 'fstp st0';
-		call X86.E: 'sahf';
+		call X86.E: 'and ah, 0x45            ; equal is C3 alone; with C2 and C0 it isn\'t a number';
+		call X86.E: 'cmp ah, 0x40';
 	[end]
 
 	# The CPU's flags as an unsigned comparison of the left with the right would leave them (below, equal, above), and the

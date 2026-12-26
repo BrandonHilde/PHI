@@ -411,7 +411,9 @@ namespace Phi.Compiler.CodeGen.A64
             code.AppendLine($"; ---- {what}");
             code.AppendLine("\t.p2align 2");
             code.AppendLine($"{Sym(m.Label)}:");
+            int started = code.Length;
             new Emitter(this, fn, regs, m.Label).Emit();
+            ReachFar(started);
             if (debug)
             {
                 string end = NewLabel("end");

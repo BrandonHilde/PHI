@@ -630,7 +630,9 @@ A constant can be a number with a point (`const f64`, `const f32`, in 32-bit and
 code): where it's used is the number, as if written there. Its value is numbers and other
 constants with `+ - * /` among them, worked out when the program is built; an `f32`
 constant is exactly what an `f32` holds, so `const f32 TENTH: 0.1;` isn't `0.1` as an
-`f64` is. It isn't an array size or in an `asm.` block.
+`f64` is. It isn't an array size or in an `asm.` block. What's between two whole numbers is
+worked out in whole numbers, as it is everywhere: `const f64 HALF: 1 / 2;` would be 0, so
+it's an error that says to write `1.0 / 2`.
 
 ### volatile
 
@@ -762,7 +764,7 @@ Unlike C, the bitwise operators come before the comparisons, so `flags & 4 is 4`
   32 bits the power is anything, worked out as the program runs too (`x^^ n;`); for an
   `i64`, a `u64` or a floating point number it's a whole number written there, from -64 to
   64, and `x` is multiplied by itself that many times.
-- In a condition, any number counts as true unless it is 0.
+- In a condition, any number counts as true unless it is 0 (so a float that isn't a number is true).
 - **Left to right**: an operator works out its left side before its right, and a method's
   arguments go first to last. It shows when a side calls a method that prints something, or
   changes what the other side reads: with `Bump` adding 1 to `next` and giving it back,

@@ -420,6 +420,7 @@ namespace Phi.Compiler.CodeGen
 
             void Statement(Stmt s)
             {
+                System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
                 switch (s)
                 {
                     case ConstDecl or BreakStmt or ContinueStmt:
@@ -3142,6 +3143,7 @@ namespace Phi.Compiler.CodeGen
 
         void EmitStatement(Stmt stmt)
         {
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             if (stmt is WhileStmt loop && EmitLoopHolding(loop)) return;
             if (registersLive && (!RunsInRegisters(stmt) || loopHeld.Count > 0 && NeedsMemory(stmt))) Fenced(() => EmitStatementCode(stmt));
             else EmitStatementCode(stmt);
@@ -6428,6 +6430,7 @@ namespace Phi.Compiler.CodeGen
         /// <summary>Leaves the value of <paramref name="e"/> in eax (strings: their address).</summary>
         void EmitExpr(Expr e)
         {
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             if (e.Type.IsWide)
             {
                 EmitWide(e);    // the low half is in eax too
@@ -7073,10 +7076,13 @@ namespace Phi.Compiler.CodeGen
                     string next = NewLabel("power"), skip = NewLabel("powerbit"), done = NewLabel("powered");
                     Emit("mov edx, eax            ; the base");
                     Emit("mov eax, 1");
-                    Emit("test ecx, ecx");
-                    Emit($"jns {next}");
-                    Emit("xor eax, eax");
-                    Emit($"jmp {done}");
+                    if (!binary.Right.Type.IsUnsigned32)
+                    {
+                        Emit("test ecx, ecx");
+                        Emit($"jns {next}");
+                        Emit("xor eax, eax");
+                        Emit($"jmp {done}");
+                    }
                     Label(next);
                     Emit("test ecx, ecx");
                     Emit($"jz {done}");
@@ -8009,14 +8015,15 @@ namespace Phi.Compiler.CodeGen
             Emit("add esp, 12");
         }
 
-        /// <summary>Flags as for `cmp`: ZF set when the floating point value is zero.</summary>
+        /// <summary>Flags as for `cmp`: ZF set when the floating point value is zero (and not when it isn't a number).</summary>
         void EmitFloatIsZero(Expr e)
         {
             EmitFloat(e);
             Emit("ftst");
             Emit("fnstsw ax");
             Emit("fstp st0");
-            Emit("sahf");
+            Emit("and ah, 0x45            ; equal is C3 alone; with C2 and C0 it isn't a number");
+            Emit("cmp ah, 0x40");
         }
 
         /// <summary>eax = 1 when a comparison of floating point values holds (never, with not-a-number, except !=).</summary>

@@ -973,7 +973,8 @@ phi.Structs:Library
 		;;
 		i64 value: 0;
 		if not (Folding.Evaluate: e addr value)
-			call WrongIn: e 'a size must be a number or a const known when the program is built';
+			ptr<PhiType> its: (Binder.TypeOf: e);
+			if not (its.IsError) call WrongIn: e 'a size must be a number or a const known when the program is built';
 			return -1;
 		;;
 		if value > most

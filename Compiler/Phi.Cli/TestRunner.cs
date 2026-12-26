@@ -444,8 +444,9 @@ namespace Phi.Cli
                 return Qemu.NetworkCards.Select(card => (Mode?)new Mode(card, "", card));
             }
             string text = File.ReadAllText(phiFile);
-            // a program boots only inside a kernel (from its rootfs), so on its own it's a test for the other systems
-            if (UserProgramClass.IsMatch(text)) return Array.Empty<Mode?>();
+            // a program boots only inside a kernel (from its rootfs), so on its own it's a test for the other systems (one
+            // that must fail to compile is only built, for PHI OS)
+            if (UserProgramClass.IsMatch(text)) return File.Exists(Path.ChangeExtension(phiFile, ".errors")) ? new Mode?[] { null } : Array.Empty<Mode?>();
             bool libraryOnly = LibraryClass.IsMatch(text) && !ProgramClass.IsMatch(text);
             if (libraryOnly && Not16Bit.IsMatch(text)) return new Mode?[] { BothModes[1] };
             if (!libraryOnly && !DiskChosen && UsesDisk.IsMatch(text))

@@ -2,6 +2,7 @@ messages: 547 cases, 0 wrong
 builds: 99 cases, 0 wrong
 layout: 24 cases, 0 wrong
 kept: 4 cases, 0 wrong
+edges: 5 cases, 0 wrong
 conversations: 57 cases, 0 wrong
 fuzz code: 6 files, a415da7ebaf246c9b5a704d9b89308ad56356b634b431ae6eb0294561e512799
 fuzz numbers: 6 files, 99104eca0ef11b45f094814493f9522cb7af3639c7edfc5e1d3940764945045f

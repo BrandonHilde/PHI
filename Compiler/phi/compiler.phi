@@ -61,6 +61,21 @@ struct.Compiled
 	# A program from its first file. With wanted, its assembly; without, everything that would stop a build is still
 	# found. (loader says for what system, and where to look.)
 	[Compile: ref SourceFile file; bln wanted: true; bln debugs: false; : bln]
+		bln good: false;
+		if call good is Whole: file wanted debugs throws err
+			call TooDeep: file err;
+		;;
+	[end: good]
+
+	# what stopped the compile, if it was the stack running out; a mistake of the compiler's own goes on
+	[TooDeep: ref SourceFile file; Error err;]
+		if not (Strings.Contains: err.message 'the stack ran out')
+			throw err.message;
+		;;
+		call said.Error: file 0 0 'something in this program is nested too deeply for phi to compile (thousands of terms in one sum, or of blocks or elifs inside each other): put part of it in a method, or in a variable, of its own';
+	[end]
+
+	[Whole: ref SourceFile file; bln wanted: true; bln debugs: false; : bln]
 		ref DiagnosticBag bag: new DiagnosticBag;
 		said is bag;
 		program is (loader.Program: file bag);
@@ -146,6 +161,13 @@ struct.Compiled
 	# given and those it uses from beside it; the standard library's modules and other compiled libraries stay outside its
 	# code.
 	[Library: ref SourceFile file; int system: 0; ptr<u8> name: ''; ref CompiledTarget target; : bln]
+		bln good: false;
+		if call good is WholeLibrary: file system name target throws err
+			call TooDeep: file err;
+		;;
+	[end: good]
+
+	[WholeLibrary: ref SourceFile file; int system: 0; ptr<u8> name: ''; ref CompiledTarget target; : bln]
 		ref DiagnosticBag bag: new DiagnosticBag;
 		said is bag;
 		loader.host is (LibrarySystems.HostOf: system);

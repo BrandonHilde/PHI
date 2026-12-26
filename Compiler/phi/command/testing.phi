@@ -635,8 +635,14 @@ struct.Tests
 			;;
 			return;
 		;;
-		# a program boots only inside a kernel (from its rootfs), so on its own it's a test for the other systems
-		if (TestFile.HasClass: text 'Program') return;
+		# a program boots only inside a kernel (from its rootfs), so on its own it's a test for the other systems (one that
+		# must fail to compile is only built, for PHI OS)
+		if (TestFile.HasClass: text 'Program')
+			if (Files.IsFile: (Paths.WithExtension: file '.errors'))
+				ref TestRun fails: (Way: file '');
+			;;
+			return;
+		;;
 		bln library: (Tests_.OnlyLibrary: text);
 		if library
 			if not (TestFile.Says: text 'runs only in 32 and 64 bits')

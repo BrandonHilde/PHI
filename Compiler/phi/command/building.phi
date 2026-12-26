@@ -263,6 +263,7 @@ phi.Building:Library
 		new Buffer bytes;
 		call Libraries.Start: name count bytes;
 		call bytes.AddBytes: (targets.Text) targets.bytes.len;
+		call Libraries.Finish: bytes;
 		if call Files.Write: built.executable bytes throws err
 			call Say.Fail: ('can\'t write ' built.executable ': ' err.text);
 		;;

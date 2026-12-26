@@ -1,0 +1,4 @@
+6:18: error: both sides are whole numbers, so this is worked out in whole numbers and loses what doesn't fit one (1 / 2 is 0): write one of them with a point, as in 1.0 / 2
+7:25: error: both sides are whole numbers
+10:18: error: the value of constant 'NONE' must be known when the program is built
+11:22: error: unknown name 'missing'

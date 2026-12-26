@@ -1,0 +1,94 @@
+# Numbers at the edges: one that isn't a number is true (it isn't 0), in a class's own statements as in a method; a power
+# that's a u32 is never below 0, however big; and a type with two names (int and i32, u8 and byt) makes one struct of a
+# struct that takes types.
+struct.Box<T>
+{
+	T v;
+}
+
+phi.OddNumbersProgram:Program
+{
+	f64 zero: 0.0;
+	f64 none: zero / zero;
+	f32 small: none as f32;
+	const u32 MANY: 3000000000;
+
+	if none
+		log 'true ';
+	;;
+	if small
+		log 'true ';
+	;;
+	if not none
+		log 'false ';
+	;;
+	if zero
+		log 'wrong ';
+	;;
+	if -zero
+		log 'wrong ';
+	;;
+	log none as bln (not none) (none is 0.0) '\n';
+	call Truth: none small;
+
+	u32 many: MANY;
+	int one: 1;
+	one^^ many;
+	int three: 3;
+	three^^ many;
+	u32 same: 3;
+	same^^ MANY;
+	int less: -1;
+	int gone: 3;
+	gone^^ less;
+	log one ' ' three ' ' same ' ' gone '\n';
+	call Powers: many less;
+
+	new Box<int> a;
+	a.v is 7;
+	call Shown: a;
+	new Box<ptr<byt>> b;
+	b.v is 'text';
+	call Read: b;
+	log '\n';
+	exit 0;
+
+	[Truth: f64 n; f32 m;]
+		if n
+			log 'true ';
+		;;
+		if m
+			log 'true ';
+		;;
+		if not n
+			log 'false ';
+		;;
+		if zero
+			log 'wrong ';
+		;;
+		if -zero
+			log 'wrong ';
+		;;
+		log n as bln (not n) (n is 0.0) '\n';
+	[end]
+
+	[Powers: u32 n; int below_;]
+		int x: 1;
+		x^^ n;
+		int y: 3;
+		y^^ n;
+		u32 z: 3;
+		z^^ MANY;
+		int gone: 3;
+		gone^^ below_;
+		log x ' ' y ' ' z ' ' gone '\n';
+	[end]
+
+	[Shown: Box<i32> box;]
+		log box.v ' ';
+	[end]
+
+	[Read: Box<ptr<u8>> box;]
+		log box.v;
+	[end]
+}

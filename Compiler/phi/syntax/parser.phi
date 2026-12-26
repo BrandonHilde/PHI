@@ -248,6 +248,17 @@ struct.Parser
 
 	# what a guard caught is what Fail threw, or a mistake of the compiler's own, which goes on
 	[Caught: Error err;]
+		if err.kind is ErrorKind.STACK
+			# (said once, and nothing after it is read)
+			call bag.Error: file tokens:pos.start tokens:pos.stop 'this is nested too deeply for phi to read: put part of it in a method, or in a variable, of its own';
+			ref DiagnosticBag unsaid: new DiagnosticBag;
+			bag is unsaid;
+			if reading exists
+				reading.templates_gave_up is true;     # (what's left out would only be missed)
+			;;
+			pos is count - 1;
+			failing is true;
+		;;
 		if not failing
 			throw err.message;
 		;;
@@ -1316,15 +1327,21 @@ struct.Parser
 		routine.parameters:0 is self_;
 	[end]
 
-	# a type as it's written, all of it: method<int str: int>, ptr<ptr<u8>>
+	# A type as one of those in a use's name, Box<i32>, all of it: method<int str: int>, ptr<ptr<u8>>. One with two names has
+	# one there (int, u8), so it's one struct.
 	[Written: ref TypeRef type; : Word]
-		if type.name is not Word.METHOD and type.pointee is empty return type.name;
+		if type.name is not Word.METHOD and type.pointee is empty return (OneName: type.name);
 		new Buffer whole;
 		call Write: type whole;
 	[end: (Words.Of: (whole.Text))]
 
+	[OneName: Word name; : Word]
+		if name is Word.I32 return Word.INT;
+		if name is Word.BYT return Word.U8;
+	[end: name]
+
 	[Write: ref TypeRef type; Buffer target;]
-		call target.Add: (Words.Text: type.name);
+		call target.Add: (Words.Text: (OneName: type.name));
 		if type.name is Word.METHOD
 			call target.AddByte: '<';
 			while int i: 0; i < type.parameters.len; i++;
@@ -1332,6 +1349,7 @@ struct.Parser
 					call target.AddByte: ' ';
 				;;
 				call Write: type.parameters:i target;
+				if type.parameter_into:i is not 0 call target.Add: ' into';
 			;;
 			if type.result is not empty
 				call target.Add: ': ';

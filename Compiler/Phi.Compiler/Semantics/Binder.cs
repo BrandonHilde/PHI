@@ -2801,7 +2801,7 @@ namespace Phi.Compiler.Semantics
             long? value = ConstantFolder.Evaluate(e);
             if (value == null)
             {
-                Error(e.Span, "a size must be a number or a const known when the program is built");
+                if (!e.Type.IsError) Error(e.Span, "a size must be a number or a const known when the program is built");
                 return null;
             }
             if (value > most)
@@ -3082,12 +3082,16 @@ namespace Phi.Compiler.Semantics
             }
 
             PhiType type = ResolveType(c.Type, scope, allowStr: false);
+            int said = diagnostics.Count;
             BindExpr(c.Value, scope);
+            // (until its value is known: what's wrong with it is said here, and not again wherever it's used)
+            scope.Names[c.Name] = new VariableSymbol { Name = c.Name, Type = PhiType.Error, Label = "" };
             if (type.IsError || c.Value.Type.IsError) return;
 
             // const f64 HALF: 0.5; : where it's used is the number, as if written there
             if (type.IsFloat && !type.IsArray)
             {
+                differs = null;
                 if (FloatValue(c.Value) is not double number)
                 {
                     Error(c.Value.Span, $"the value of constant '{c.Name}' must be known when the program is built: numbers, other constants, and + - * / among them");
@@ -3096,6 +3100,12 @@ namespace Phi.Compiler.Semantics
                 if (!double.IsFinite(number))
                 {
                     Error(c.Value.Span, $"the value of constant '{c.Name}' isn't a number: is it divided by zero?");
+                    return;
+                }
+                if (differs != null)
+                {
+                    // (one that's too big has been said)
+                    if (diagnostics.Count == said) Error(differs.Span, "both sides are whole numbers, so this is worked out in whole numbers and loses what doesn't fit one (1 / 2 is 0): write one of them with a point, as in 1.0 / 2");
                     return;
                 }
                 // (kept as exactly what its type holds, so it's the same number wherever it's used)
@@ -3130,8 +3140,11 @@ namespace Phi.Compiler.Semantics
             scope.Names[c.Name] = new ConstantSymbol { Name = c.Name, Value = known.Value, Type = type };
         }
 
+        /// <summary>The first sum between whole numbers in a float constant's value that isn't what it would be with a point.</summary>
+        Expr? differs;
+
         /// <summary>A number with a point that's known when the program is built, or null: for a float constant's value.</summary>
-        static double? FloatValue(Expr e)
+        double? FloatValue(Expr e)
         {
             switch (e)
             {
@@ -3141,7 +3154,12 @@ namespace Phi.Compiler.Semantics
                 case BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply or BinaryOp.Divide } b:
                 {
                     if (FloatValue(b.Left) is not double l || FloatValue(b.Right) is not double r) return null;
-                    return b.Op switch { BinaryOp.Add => l + r, BinaryOp.Subtract => l - r, BinaryOp.Multiply => l * r, _ => l / r };
+                    double exact = b.Op switch { BinaryOp.Add => l + r, BinaryOp.Subtract => l - r, BinaryOp.Multiply => l * r, _ => l / r };
+                    if (b.Type.IsFloat || ConstantFolder.Evaluate(b, casts: true) is not long its) return exact;
+                    // (between whole numbers: 1 / 2 is 0)
+                    double held = AsFloat(its, b.Type);
+                    if (Math.Abs(held - exact) > Math.Abs(exact) * 1e-12) differs ??= b;
+                    return held;
                 }
                 default:
                     return e.Type.IsFloat || ConstantFolder.Evaluate(e, casts: true) is not long whole ? null : AsFloat(whole, e.Type);
@@ -4290,6 +4308,7 @@ namespace Phi.Compiler.Semantics
 
         Stmt BindOne(Stmt stmt, Scope scope, bool classLevel)
         {
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             statementAtClassLevel = classLevel;
             switch (stmt)
             {
@@ -7281,6 +7300,7 @@ namespace Phi.Compiler.Semantics
 
         void BindExpr(Expr expr, Scope scope)
         {
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             bool allowObject = allowObjectTemp;
             allowObjectTemp = false;
             BindExprKind(expr, scope);
@@ -8898,6 +8918,7 @@ namespace Phi.Compiler.Semantics
         /// known: it says a sum that wraps, or a sign that changes, is meant, and the checks of known numbers leave it be.</param>
         public static long? Evaluate(Expr e, bool casts = false)
         {
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             switch (e)
             {
                 case NumberExpr n: return n.Value;
@@ -8953,7 +8974,7 @@ namespace Phi.Compiler.Semantics
                         // (the least int by -1 has no answer in an int: the code stops there, as at a division by 0)
                         BinaryOp.Divide => y == 0 || !unsigned && x == int.MinValue && y == -1 ? null : unsigned ? ux / uy : Wrap(x / y),
                         BinaryOp.Modulo => y == 0 || !unsigned && x == int.MinValue && y == -1 ? null : unsigned ? ux % uy : Wrap(x % y),
-                        BinaryOp.Power => Wrap(Power(x, y), unsigned),
+                        BinaryOp.Power => Wrap(Power(x, b.Right.Type.IsUnsigned32 ? uy : y), unsigned),
                         BinaryOp.BitAnd => Wrap(x & y, unsigned),
                         BinaryOp.BitOr => Wrap(x | y, unsigned),
                         BinaryOp.BitXor => Wrap(x ^ y, unsigned),
@@ -8978,7 +8999,7 @@ namespace Phi.Compiler.Semantics
         static long Wrap(long v, bool unsigned = false) => unsigned ? (uint)v : (int)v;
 
         /// <summary>x to the power y in 32 bits, as the code does it: a power below 0 is 0.</summary>
-        static long Power(int x, int y)
+        static long Power(int x, long y)
         {
             if (y < 0) return 0;
             int result = 1;

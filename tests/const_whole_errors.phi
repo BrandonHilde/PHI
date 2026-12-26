@@ -1,0 +1,16 @@
+# What's between whole numbers is worked out in whole numbers in a float constant too, so one that loses something says so;
+# and a constant that has something wrong with it is said once, not wherever it's used.
+phi.ConstWholeErrors:Program
+{
+	const int COUNT: 7;
+	const f64 HALF: 1 / 2;
+	const f32 SHARE: 0.5 + COUNT / 2;
+	const f64 FINE: 1.0 / 2;
+	const f64 WHOLE: 8 / 2 * 3;
+	const int NONE: 1 / 0;
+	const int LOST: 5 + missing;
+	int some[LOST];
+	log HALF SHARE FINE WHOLE NONE LOST;
+	some:0 is NONE + LOST;
+	exit 0;
+}

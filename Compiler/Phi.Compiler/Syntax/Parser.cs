@@ -73,7 +73,7 @@ namespace Phi.Compiler.Syntax
         sealed class ParseError : Exception { }
 
         readonly SourceFile file;
-        readonly DiagnosticBag diagnostics;
+        DiagnosticBag diagnostics;
         readonly List<Token> tokens;
         int pos;
 
@@ -188,6 +188,20 @@ namespace Phi.Compiler.Syntax
         {
             diagnostics.Error(file, span, message);
             return new ParseError();
+        }
+
+        /// <summary>
+        /// Before reading what can be inside another of its kind: where there's hardly any stack left that's an error, said
+        /// once, and nothing after it is read. (Nothing can catch a stack that ran out.)
+        /// </summary>
+        void Deeper()
+        {
+            if (System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()) return;
+            ParseError error = Error(Current.Span, "this is nested too deeply for phi to read: put part of it in a method, or in a variable, of its own");
+            diagnostics = new DiagnosticBag();
+            if (reading != null) reading.TemplatesGaveUp = true;     // (what's left out would only be missed)
+            pos = tokens.Count - 1;
+            throw error;
         }
 
         static bool IsName(Token t) => t.Kind == TokenKind.Identifier && !ReservedWords.Contains(t.Text);
@@ -804,7 +818,7 @@ namespace Phi.Compiler.Syntax
             else Advance();
 
             int dot = callee.LastIndexOf('.');
-            string method = callee[(dot + 1)..] + $"<{string.Join(" ", arguments)}>";
+            string method = callee[(dot + 1)..] + $"<{string.Join(" ", arguments.Select(a => a.InUse))}>";
             span = span.To(close.Span);
             // (inside a template read as itself, Largest<Item> is no call of anything yet)
             if (placeholders == null && !header)
@@ -969,6 +983,7 @@ namespace Phi.Compiler.Syntax
         /// <summary>int, u16, Task, ptr&lt;u8&gt;, ptr&lt;ptr&lt;u8&gt;&gt;, vec&lt;f32&gt;</summary>
         TypeRef ParseType()
         {
+            Deeper();
             Token name = ExpectIdentifier("a type");
             if (name.Text == "method") return ParseMethodType(name);
             if (name.Text == "ref")
@@ -1034,7 +1049,7 @@ namespace Phi.Compiler.Syntax
                 tokens[pos] = new Token(TokenKind.Greater, new Span(close.Span.Start + 1, 1), ">", null, false);
             else Advance();
 
-            var type = new TypeRef { Name = $"{name.Text}<{string.Join(" ", arguments)}>", Span = name.Span.To(close.Span) };
+            var type = new TypeRef { Name = $"{name.Text}<{string.Join(" ", arguments.Select(a => a.InUse))}>", Span = name.Span.To(close.Span) };
             // (inside a template read as itself, Stack<Item> is no use of anything yet)
             if (placeholders == null)
                 reading?.TemplateUses.Add(new TemplateUse { File = file, Template = name.Text, Arguments = arguments, FullName = type.Name, Span = type.Span });
@@ -1304,6 +1319,7 @@ namespace Phi.Compiler.Syntax
 
         Stmt ParseStatement()
         {
+            Deeper();
             Token start = Current;
 
             if (AtWord("const")) return ParseConst();
@@ -2417,6 +2433,7 @@ namespace Phi.Compiler.Syntax
         /// <summary>A unary expression, then any number of `as Type`: w:0.data as ptr&lt;Note&gt;, or p as u8[count]</summary>
         Expr ParseUnary()
         {
+            Deeper();
             Expr expr = ParseUnaryOperand();
             while (AtOperatorWord("as"))
             {
@@ -2444,6 +2461,7 @@ namespace Phi.Compiler.Syntax
 
         Expr ParseUnaryOperand()
         {
+            Deeper();
             Token t = Current;
 
             // atomic x is v when old, as a value: true if x was old (a compare and swap)

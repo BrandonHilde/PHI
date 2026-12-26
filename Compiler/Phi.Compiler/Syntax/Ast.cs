@@ -40,7 +40,7 @@ namespace Phi.Compiler.Syntax
         public List<Libraries.CompiledTarget> CompiledLibraries { get; } = new();
 
         /// <summary>
-        /// Templates.Expand stopped at its most (a template that uses or calls itself with a bigger
+        /// Something in it wasn't read, being nested too deeply (Parser.Deeper), or Templates.Expand stopped at its most (a template that uses or calls itself with a bigger
         /// type each time): what it made by then can be a struct in a struct ~2000 deep, which the
         /// binder's layout goes down one call at a time, so nothing should try to bind it.
         /// </summary>
@@ -434,6 +434,12 @@ namespace Phi.Compiler.Syntax
         public override string ToString() =>
             Name == "method" ? $"method<{string.Join(" ", Parameters)}{(Result != null ? ": " + Result : "")}>"
             : Pointee == null ? Name : $"{Name}<{Pointee}>";
+
+        /// <summary>As one of the types in a use's name, Box&lt;i32&gt;: a type with two names has one there (int, u8), so it's one struct.</summary>
+        public string InUse =>
+            Name == "method" ? $"method<{string.Join(" ", Parameters.Select((p, i) => p.InUse + (ParameterInto[i] ? " into" : "")))}{(Result != null ? ": " + Result.InUse : "")}>"
+            : Pointee != null ? $"{Name}<{Pointee.InUse}>"
+            : Name switch { "i32" => "int", "byt" => "u8", _ => Name };
     }
 
     /// <summary>
