@@ -1,0 +1,67 @@
+# A u32 of 2,147,483,648 or more stored in a str that grows, in a class's body (see unsigned_text): a declaration, an
+# assignment, an element, a field, and the three ways a number is given to a str parameter: the caller's own text, a copy
+# with a size, and through a method value.
+struct.Card
+{
+	new str name;
+}
+
+phi.UnsignedTextProgram:Program
+{
+	u32 n: 3000000000;
+	u32 most: 4294967295;
+	int minus: -5;
+	method<str> shows: addr Sized;
+
+	str declared: n;
+	log 'declared ' declared '\n';
+	str s: minus;
+	log 'minus ' s '\n';
+	s is n;
+	log 'assigned ' s '\n';
+	s is (Big);
+	log 'result ' s '\n';
+	s++ n;
+	log 'added ' s '\n';
+
+	str parts[3];
+	parts:0 is n;
+	parts:1 is (Big);
+	parts:2 is minus;
+	log 'elements ' parts:0 ' ' parts:1 ' ' parts:2 '\n';
+	new Card card;
+	card.name is most;
+	log 'field ' card.name '\n';
+
+	call Given: n;
+	call Given: most;
+	call Given: minus;
+	call Given: n + 1;
+	call Sized: n;
+	call Sized: minus;
+	call shows: n;
+	call shows: minus;
+	call Within: n;
+	exit 0;
+
+	[Big: : u32]
+	[end: n]
+
+	[Given: str text;]
+		log 'given ' text ' ' text.len '\n';
+	[end]
+
+	[Sized: str text: [12];]
+		log 'with a size ' text '\n';
+	[end]
+
+	[Within: u32 big: 0;]
+		str t: big;
+		log 'in a method ' t;
+		t is (Big);
+		log ' ' t '\n';
+		call Given: big;
+		call Sized: big;
+		call shows: big;
+	[end]
+}

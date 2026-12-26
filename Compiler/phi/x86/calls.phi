@@ -211,18 +211,22 @@ phi.X86Calls:Library
 		;;
 		else
 			call X86Values.Of: value;
-			if not (IsText: its) call WrittenOut;
+			if not (IsText: its) call WrittenOut: its;
 		;;
 		call X86.E: 'push eax';
 	[end]
 
-	# eax = the text of the number in eax
-	[WrittenOut]
+	# eax = the text of the number in eax, which is a t
+	[WrittenOut: ptr<PhiType> t: 0;]
 		Word text: (X86.Temp: 12);
-		call X86.Need: 'phi_int_to_str';
+		ptr<u8> convert: 'phi_int_to_str';
+		if (t.IsUnsigned32)
+			convert is 'phi_uint_to_str';
+		;;
+		call X86.Need: convert;
 		call X86.Address: 'edi' text;
 		call X86.E: 'mov ecx, 12';
-		call X86.E: 'call phi_int_to_str';
+		call X86.E: ('call ' convert);
 		call X86.Address: 'eax' text;
 	[end]
 
@@ -282,7 +286,7 @@ phi.X86Calls:Library
 				continue;
 			;;
 			call X86Values.Of: value;
-			if (t.IsString) and not (IsText: (Binder.TypeOf: value)) call WrittenOut;
+			if (t.IsString) and not (IsText: (Binder.TypeOf: value)) call WrittenOut: (Binder.TypeOf: value);
 			call X86.E: 'push eax';
 			pushed++ X86.slot;
 		;;
@@ -368,7 +372,7 @@ phi.X86Calls:Library
 			return;
 		;;
 		if (t.IsString)
-			call X86Texts.Store: target (IsText: result);
+			call X86Texts.Store: target (IsText: result) false (result.IsUnsigned32);
 		;;
 		else
 			call X86Values.StoreEax: target;
@@ -555,7 +559,7 @@ phi.X86Calls:Library
 		;;
 		else
 			call X86Values.Of: value;
-			call WrittenOut;
+			call WrittenOut: t;
 		;;
 		call X86.E: ('mov ' X86.q ' [' (X86.T: slot) '], ' X86.ax);
 		if room > 0

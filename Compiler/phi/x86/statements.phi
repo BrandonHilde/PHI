@@ -1081,7 +1081,7 @@ phi.X86Statements:Library
 		;;
 		call X86Values.Of: value;
 		if (t.IsString)
-			call X86Texts.Store: target (X86Calls.IsText: given);
+			call X86Texts.Store: target (X86Calls.IsText: given) false (given.IsUnsigned32);
 			return;
 		;;
 		call X86Values.StoreEax: target;

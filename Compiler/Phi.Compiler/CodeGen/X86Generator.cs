@@ -3975,12 +3975,7 @@ namespace Phi.Compiler.CodeGen
                         if (p.Type.IsString && value != null && !IsText(value.Type) && !value.Type.IsWide && !value.Type.IsFloat && !value.Type.IsChar)
                         {
                             // a number for a str parameter is written out as text first
-                            string text = AllocTemp(12);
-                            Need("phi_int_to_str");
-                            LoadAddress("edi", text);
-                            Emit("mov ecx, 12");
-                            Emit("call phi_int_to_str");
-                            LoadAddress("eax", text);
+                            EmitWrittenOut(value.Type);
                         }
                         Emit("push eax");
                         pushedBytes += Slot;
@@ -4066,12 +4061,7 @@ namespace Phi.Compiler.CodeGen
                         EmitExpr(value);
                         if (types[i].IsString && !IsText(value.Type))
                         {
-                            string text = AllocTemp(12);
-                            Need("phi_int_to_str");
-                            LoadAddress("edi", text);
-                            Emit("mov ecx, 12");
-                            Emit("call phi_int_to_str");
-                            LoadAddress("eax", text);
+                            EmitWrittenOut(value.Type);
                         }
                         Emit("push eax");
                         pushed += Slot;
@@ -4785,12 +4775,7 @@ namespace Phi.Compiler.CodeGen
                 else
                 {
                     EmitExpr(value);
-                    string text = AllocTemp(12);
-                    Need("phi_int_to_str");
-                    LoadAddress("edi", text);
-                    Emit("mov ecx, 12");
-                    Emit("call phi_int_to_str");
-                    LoadAddress("eax", text);
+                    EmitWrittenOut(value.Type);
                 }
             }
             Emit($"mov {Q} [{slot}], {R("eax")}");
@@ -4964,7 +4949,7 @@ namespace Phi.Compiler.CodeGen
                 EmitWideStore(target);
                 return;
             }
-            if (target.Type.IsString) EmitStringStore(target, sourceIsString: IsText(resultType));
+            if (target.Type.IsString) EmitStringStore(target, sourceIsString: IsText(resultType), unsigned: resultType.IsUnsigned32);
             else EmitStoreEax(target);
         }
 
@@ -6046,7 +6031,7 @@ namespace Phi.Compiler.CodeGen
             }
 
             EmitExpr(value);
-            if (target.Type.IsString) EmitStringStore(target, sourceIsString: IsText(value.Type));
+            if (target.Type.IsString) EmitStringStore(target, sourceIsString: IsText(value.Type), unsigned: value.Type.IsUnsigned32);
             else EmitStoreEax(target);
         }
 
@@ -7934,6 +7919,18 @@ namespace Phi.Compiler.CodeGen
             Emit("frndint");
             Emit("fldcw [esp]");
             Emit("add esp, 4");
+        }
+
+        /// <summary>eax = the address of the whole number in eax written out (in a temporary): for a str parameter given a number.</summary>
+        void EmitWrittenOut(PhiType type)
+        {
+            string text = AllocTemp(12);
+            string convert = type.IsUnsigned32 ? "phi_uint_to_str" : "phi_int_to_str";
+            Need(convert);
+            LoadAddress("edi", text);
+            Emit("mov ecx, 12");
+            Emit($"call {convert}");
+            LoadAddress("eax", text);
         }
 
         /// <summary>eax = the address of a 64-bit or floating point value written out, or of a chr's character (in a temporary).</summary>

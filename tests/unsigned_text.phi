@@ -1,0 +1,70 @@
+# A u32 of 2,147,483,648 or more stored in a str as it is, not joined with anything: in a class's body, which the plain
+# generator writes (it took such a number as signed, so 3000000000 was -1294967296), and in a method. Texts with a size, so
+# 16-bit code has them too; unsigned_text_program has those that grow. An int's sign stays.
+struct.Card
+{
+	str name: [12];
+}
+
+phi.UnsignedText:Library
+{
+	u32 n: 3000000000;
+	u32 most: 4294967295;
+	u32 small: 7;
+	int minus: -5;
+
+	str s: [12];
+	s is n;
+	log 'assigned ' s '\n';
+	s is most;
+	log 'most ' s '\n';
+	s is small;
+	log 'small ' s '\n';
+	s is minus;
+	log 'minus ' s '\n';
+	s is n + 1;
+	log 'worked out ' s '\n';
+	s is (Big);
+	log 'result ' s '\n';
+	s is (Least);
+	log 'signed result ' s '\n';
+	s++ small;
+	log 'added ' s '\n';
+
+	str parts[3]: [12];
+	parts:0 is n;
+	parts:1 is (Big);
+	parts:2 is minus;
+	log 'elements ' parts:0 ' ' parts:1 ' ' parts:2 '\n';
+	Card card;
+	card.name is most;
+	log 'field ' card.name '\n';
+
+	call Sized: n;
+	call Sized: most;
+	call Sized: minus;
+	call Sized: n + 1;
+	call Within: n minus;
+	exit 0;
+
+	[Big: : u32]
+	[end: n]
+
+	[Least: : int]
+	[end: minus]
+
+	[Sized: str text: [12];]
+		log 'parameter ' text '\n';
+	[end]
+
+	[Within: u32 big: 0; int least: 0;]
+		str t: [12];
+		t is big;
+		log 'in a method ' t;
+		t is least;
+		log ' ' t;
+		t is (Big);
+		log ' ' t '\n';
+		call Sized: big;
+	[end]
+}

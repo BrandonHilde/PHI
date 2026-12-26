@@ -293,7 +293,10 @@ programs made at random that bind, `--broken 8000 --seed 5` for broken files, `-
 - `phi load` of a kernel's own program (`server.rootfs/world.phi`) put what it built inside the kernel's folder, and the kernel
   couldn't be built any more;
 - `phi fuzz` took a program that prints what it must and then ends badly as right; `phi serve --https` didn't work on a Mac;
-- a Mac app (`--app`) of a program with a vendor library had it only beside the app, not in it, and didn't start.
+- a Mac app (`--app`) of a program with a vendor library had it only beside the app, not in it, and didn't start;
+- a `u32` of 2,147,483,648 or more was written out as a negative number in x86 code that the plain generator writes, when it was
+  stored in a `str` with nothing joined to it (a declaration, an assignment, a call's result) or given to a `str` parameter. In
+  every release from 1.0, and in the port, which had copied it: a card game written in PHI found it.
 
 At each gate, time and memory are no more than the C#'s on the same work. Measured on the M1 Mac, 2026-12-23:
 
