@@ -4,6 +4,7 @@
 use words;
 use syntax.tree;
 use syntax.nodes;
+use semantics.folding;
 use semantics.types;
 use semantics.symbols;
 use semantics.state;
@@ -173,7 +174,8 @@ phi.Settling:Library
 		;;
 	[end]
 
-	[Walk: ref Expr e; ref Scope scope; Moves moves; Stmts before;]
+	# (with an index that calls something, those before it are kept as well: they're worked out first to last)
+	[Walk: ref Expr e; ref Scope scope; Moves moves; Stmts before; bln earlier: false;]
 		when e
 			is IndexExpr i
 				# (a character's, of a text that was settled as a value is)
@@ -183,17 +185,29 @@ phi.Settling:Library
 					;;
 					i.head.first is 0;
 				;;
-				call Walk: i.target scope moves before;
 				ptr<PhiType> type: (Binder.TypeOf: i.index);
+				bln calls_: false;
+				if not (type.IsError)
+					calls_ is (Places.HasCall: i.index true);
+				;;
+				call Walk: i.target scope moves before (earlier or calls_);
 				if (type.IsError) return;
-				if (Places.HasCall: i.index true) or (moves.Could: i.index)
+				bln keeps: calls_;
+				if not keeps
+					keeps is (moves.Could: i.index);
+				;;
+				if not keeps and earlier
+					i64 known: 0;
+					keeps is not (Folding.Evaluate: i.index addr known);
+				;;
+				if keeps
 					call Keep: i.index scope before;
 				;;
 				return;
 			;;
 			is MemberExpr m
 				if m.call_ is empty or m.of_ref
-					call Walk: m.target scope moves before;
+					call Walk: m.target scope moves before earlier;
 					return;
 				;;
 			;;

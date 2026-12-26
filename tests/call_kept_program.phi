@@ -1,0 +1,52 @@
+# call place is Method: ...;  keeps what a call gives wherever a value can be: a class's variable, an element (whose index
+# may be worked out by calls and comparisons of its own) or a field, from a method by name, one a variable holds or one of a
+# table's, and as whatever kind of number the place is.
+struct.Pair
+{
+	int first;
+	int list[4];
+}
+
+phi.CallKeptProgram:Program
+{
+	int gv: 1;
+	int cells[4];
+	f64 half: 0.0;
+	i64 long: 0;
+	Pair duo;
+	method<int: int> table: addr Twice addr Thrice;
+	method<int: int> one: addr Twice;
+
+	call gv is table:1: 5;
+	call cells:2 is table:0: 5;
+	call cells:((Twice: 1) + 1) is Twice: 6;
+	call cells:((gv is 15) as int) is table:((gv is 15) as int): 7;
+	call duo.first is one: 7;
+	call duo.list:1 is Twice: 8;
+	call half is table:(1): 3;
+	call long is one: 0 - 4;
+	log gv ' ' cells:1 ' ' cells:2 ' ' cells:3 ' ' duo.first ' ' duo.list:1 ' ' half / 2.0 ' ' long '\n';
+	call In: 1;
+	exit 0;
+
+	[In: int k;]
+		int x: 0;
+		f64 f: 0.0;
+		call x is table:k: 6;
+		call gv is table:k: 7;
+		call cells:k is table:k: 8;
+		call cells:((Twice: k) + 1) is table:(k - 1): 9;
+		call duo.first is table:k: 9;
+		call duo.list:k is one: 10;
+		call half is table:k: 5;
+		call f is table:k: 11;
+		call long is table:k: 0 - 1;
+		log x ' ' gv ' ' cells:k ' ' cells:3 ' ' duo.first ' ' duo.list:k ' ' half / 2.0 ' ' f / 2.0 ' ' long '\n';
+	[end]
+
+	[Twice: int n; : int]
+	[end: n * 2]
+
+	[Thrice: int n; : int]
+	[end: n * 3]
+}

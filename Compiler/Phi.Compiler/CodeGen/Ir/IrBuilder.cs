@@ -1557,7 +1557,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     return;
                 }
 
-                case CallStmt { ResultTarget: Expr keptIn } kc when arm && kc.CalleeTarget == null
+                case CallStmt { ResultTarget: Expr keptIn } kc when arm && (kc.CalleeTarget == null || kc.Resolved is PointerCall)
                     && !(keptIn is NameExpr { Symbol: VariableSymbol own } && Ours(own))
                     && (kc.Resolved is MethodSymbol { ReturnType.IsObject: false } or BuiltinFunction { FloatInstruction: null } or PointerCall { Signature.Result.IsObject: false }):
                 {
@@ -1569,7 +1569,7 @@ namespace Phi.Compiler.CodeGen.Ir
                         PointerCall pc => pc.Signature.Result,
                         _ => PhiType.Int,
                     };
-                    var given = new CallExpr { Callee = kc.Callee, CalleeSpan = kc.CalleeSpan, Resolved = kc.Resolved, Type = gives, Span = kc.Span };
+                    var given = new CallExpr { Callee = kc.Callee, CalleeSpan = kc.CalleeSpan, CalleeTarget = kc.CalleeTarget, Resolved = kc.Resolved, Type = gives, Span = kc.Span };
                     given.Arguments.AddRange(kc.Arguments);
                     Statement(new AssignStmt { Target = keptIn, Op = AssignOp.Set, Value = given, Span = kc.Span });
                     return;
@@ -1735,7 +1735,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     long size = element.Type.Struct!.Size;
                     PhiType it = Real(element.Index);
                     Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
-                    Opnd index = Convert(Value(element.Index), it, IndexType(it.IsSigned));
+                    Opnd index = Convert(IndexValue(element), it, IndexType(it.IsSigned));
                     VReg p = InReg(Value(element.Target), Addr);
                     if (index.IsImm)
                     {
@@ -1784,6 +1784,29 @@ namespace Phi.Compiler.CodeGen.Ir
             !v.IsLocal && !v.IsParameter && v.Type.IsArray && !v.Type.Open && !v.Type.TextTable && v.Type.Length > 0     // (an [atmost N] one too: its N in place, its count after them)
             && !v.GrowingArray && !v.GrowingElements && Supported(v.Type.Element) && !v.Type.Element.IsObject && SimpleLabel(v.Label) ? v.Label : null;
 
+        /// <summary>Indexes worked out already, for the element they're on the way to (see EvaluationOrder.KeptBefore).</summary>
+        readonly Dictionary<IndexExpr, Opnd> keptIndexes = new();
+
+        /// <summary>An element's index: the ones before it first, which are kept until where they lead is worked out.</summary>
+        Opnd IndexValue(IndexExpr e)
+        {
+            if (keptIndexes.Remove(e, out Opnd worked)) return worked;
+            foreach (IndexExpr i in EvaluationOrder.KeptBefore(e, method))
+            {
+                if (keptIndexes.ContainsKey(i)) continue;
+                Opnd value = Value(i.Index);
+                if (!value.IsImm)
+                {
+                    // (a copy: the value may be a variable's own register, and the next index's call may set it)
+                    VReg copy = fn.NewValue(value.Reg!.Wide);
+                    Emit(new CopyI { Dst = copy, Src = value });
+                    value = copy;
+                }
+                keptIndexes[i] = value;
+            }
+            return Value(e.Index);
+        }
+
         /// <summary>
         /// list:i of a class's array: its address, the index made 64 bits, the element's size,
         /// with the index checked against the array's size as the generator checks it (an index
@@ -1797,7 +1820,7 @@ namespace Phi.Compiler.CodeGen.Ir
             int scale = element.ElementSize;
             PhiType it = Real(e.Index);
             Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
-            Opnd index = Convert(Value(e.Index), it, IndexType(it.IsSigned));
+            Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             VReg bas = fn.NewAddress();
             if (e.Target.Type.Filled && unsafeDepth == 0)
             {
@@ -2612,7 +2635,7 @@ namespace Phi.Compiler.CodeGen.Ir
             int scale = e.Type.ElementSize;
             PhiType it = Real(e.Index);
             Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
-            Opnd index = Convert(Value(e.Index), it, IndexType(it.IsSigned));
+            Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             VReg view = ViewOf(e.Target);
             if (unsafeDepth == 0)
             {
@@ -2636,7 +2659,7 @@ namespace Phi.Compiler.CodeGen.Ir
             int scale = e.Type.ElementSize;
             PhiType it = Real(e.Index);
             Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
-            Opnd index = Convert(Value(e.Index), it, IndexType(it.IsSigned));
+            Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             if (e.Target.Type.Filled && unsafeDepth == 0)
             {
                 VReg filled = AddressOf(e.Target);
@@ -2722,7 +2745,7 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 // (the index first: what it calls could add to the array, which moves its elements)
                 var element = (IndexExpr)c.Target;
-                Opnd listIndex = InReg(Convert(Value(c.Index), it, IndexType(it.IsSigned)), Addr);
+                Opnd listIndex = InReg(Convert(IndexValue(c), it, IndexType(it.IsSigned)), Addr);
                 VReg slot = TextSlotOf(element);
                 if (unsafeDepth == 0)
                 {
@@ -2740,7 +2763,7 @@ namespace Phi.Compiler.CodeGen.Ir
             if (TableCharacter(c))
             {
                 var (tableSlot, roomOffset, _) = TableSlotOf((IndexExpr)c.Target);
-                Opnd tableIndex = InReg(Convert(Value(c.Index), it, IndexType(it.IsSigned)), Addr);
+                Opnd tableIndex = InReg(Convert(IndexValue(c), it, IndexType(it.IsSigned)), Addr);
                 if (unsafeDepth == 0)
                 {
                     VReg room = LoadAt(tableSlot, roomOffset, PhiType.U32);
@@ -2753,7 +2776,7 @@ namespace Phi.Compiler.CodeGen.Ir
             }
             if (CanSlot(c.Target))
             {
-                Opnd grownIndex = InReg(Convert(Value(c.Index), it, IndexType(it.IsSigned)), Addr);
+                Opnd grownIndex = InReg(Convert(IndexValue(c), it, IndexType(it.IsSigned)), Addr);
                 VReg slot = SlotOf(c.Target);
                 if (unsafeDepth == 0 && !c.Proved)
                 {
@@ -2765,7 +2788,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 }
                 return (LoadAt(slot, 0, PhiType.PointerTo(PhiType.U8)), grownIndex);
             }
-            Opnd index = Convert(Value(c.Index), it, IndexType(it.IsSigned));
+            Opnd index = Convert(IndexValue(c), it, IndexType(it.IsSigned));
             if (c.CheckLimit is int limitBytes && !c.Proved && !(index.IsImm && index.Imm >= 0 && index.Imm < limitBytes))
             {
                 VReg checkedIndex = InReg(index, Addr);
@@ -2997,7 +3020,7 @@ namespace Phi.Compiler.CodeGen.Ir
             VReg bas = InReg(Value(e.Target), Addr);
             PhiType it = Real(e.Index);
             Need(Supported(it) && !it.IsPointer, $"an index that's a {it}");
-            Opnd index = Convert(Value(e.Index), it, IndexType(it.IsSigned));
+            Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             // (a number goes in the address itself: it must fit 32 bits there, times the size)
             if (index.IsImm && (index.Imm * scale < int.MinValue || index.Imm * scale > int.MaxValue)) index = InReg(index, Addr);
             return (bas, index, scale);

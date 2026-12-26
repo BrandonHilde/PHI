@@ -2361,15 +2361,27 @@ struct.Parser
 	[end: text:(size - 1) is '>']
 
 	# Looks ahead for `name is` (or `name:index is`) before the callee. A ':' followed by a space
-	# starts the arguments, so the 'is' in `call Show: a is 1;` is a comparison. However long the name
-	# is (`call list:0.next.next.next.next is ...`): the statement's own end stops the search.
+	# starts the arguments, so the 'is' in `call Show: a is 1;` is a comparison. What's in an index's
+	# parentheses is its own (`call list:((At: k) + 1) is ...`). However long the name is
+	# (`call list:0.next.next.next.next is ...`): the statement's own end stops the search.
 	[FindIsBeforeCallee: : bln]
 		int i: 1;
+		int inside: 0;
 		while true
 			int t: (Ahead: i);
-			if tokens:t.word is Word.IS return true;
 			TokenKind kind: tokens:t.kind;
 			if kind is TokenKind.SEMICOLON or kind is TokenKind.END or tokens:t.starts_line return false;
+			if kind is TokenKind.OPEN_PAREN
+				inside++;
+			;;
+			if kind is TokenKind.CLOSE_PAREN
+				inside--;
+			;;
+			if inside > 0
+				i++;
+				continue;
+			;;
+			if tokens:t.word is Word.IS return true;
 			if kind is TokenKind.COLON and tokens:(Ahead: i + 1).start > tokens:t.stop return false;
 			i++;
 		;;

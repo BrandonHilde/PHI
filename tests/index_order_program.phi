@@ -1,0 +1,153 @@
+# The indexes of an element are worked out first to last, and where it is after them all: one that calls something can change
+# what the others read, or make the array it's in move.
+struct.Rows
+{
+	int cells[4][8];
+}
+struct.Row
+{
+	int cells[8];
+}
+
+struct.Held
+{
+	Row rows[];
+}
+
+phi.IndexOrderProgram:Program
+{
+	int at_: 0;
+	int grid[4][8];
+	int flat[8];
+	Rows rows[2];
+	str words[3]: [12];
+	Row list[];
+	new Held held;
+	str names[];
+
+	# every read of at_ and the call are in an order that shows: (Next) adds one to at_ and gives 1
+	call Fill;
+	log 'class  ';
+	at_ is 0;
+	log ' ' grid:at_:(Next);              # 0 1
+	at_ is 0;
+	log ' ' grid:(Next):at_;              # 1 1
+	at_ is 0;
+	grid:at_:(Next) is 7000;
+	at_ is 0;
+	grid:(Next):at_ is 7001;
+	at_ is 0;
+	grid:at_:((Next) + 2)++ 5;
+	at_ is 0;
+	grid:((Next) + 1):at_++ 5;
+	at_ is 0;
+	rows:at_.cells:(Next):at_ is 7002;    # rows:0 cells:1:1
+	at_ is 0;
+	log ' ' rows:at_.cells:(Next):at_;
+	call Show;
+	call Fill;
+	log 'method ';
+	call In: 1;
+	call Show;
+
+	# characters: which text first, then which of its characters
+	words:0 is 'abc';
+	words:1 is 'def';
+	names++ 'ghi' 'jkl';
+	at_ is 0;
+	log words:at_:(Next) words:(Next):at_;                 # b, then text 1's character 2: f
+	at_ is 0;
+	log names:at_:(Next) names:(Next):at_ '\n';            # h, l
+
+	# what the element is in moves meanwhile
+	list++;
+	held.rows++;
+	at_ is 0;
+	list:at_.cells:(Grow) is 5;
+	at_ is 0;
+	held.rows:at_.cells:(Grow) is 6;
+	log list:0.cells:3 ' ' held.rows:0.cells:3 ' ' list:1.cells:3 '\n';
+	call Moves;
+	at_ is 0;
+	names:at_:(More) is 'G';
+	log names:0 ' ' names.len '\n';
+	exit 0;
+
+	[Moves]
+		at_ is 0;
+		list:at_.cells:(Grow)++ 5;
+		at_ is 0;
+		held.rows:at_.cells:(Grow)++ 6;
+		log list:0.cells:3 ' ' held.rows:0.cells:3 ' ' list:1.cells:3;
+		at_ is 0;
+		log ' ' list:at_.cells:(Grow);
+		at_ is 0;
+		log ' ' held.rows:at_.cells:(Grow) ' ' at_ '\n';
+	[end]
+
+	[Grow: : int]
+		at_++;
+		while int i: 0; i < 50; i++;
+			list++;
+			held.rows++;
+		;;
+	[end: 3]
+
+	[More: : int]
+		at_++;
+		while int i: 0; i < 50; i++;
+			names++ 'more';
+		;;
+	[end: 0]
+
+	[In: int k;]
+		at_ is 0;
+		log ' ' grid:at_:(Next);
+		at_ is 0;
+		log ' ' grid:(Next):at_;
+		at_ is 0;
+		grid:at_:(Next) is 7000;
+		at_ is 0;
+		grid:(Next):at_ is 7001;
+		at_ is 0;
+		grid:at_:((Next) + 2)++ 5;
+		at_ is 0;
+		grid:((Next) + 1):at_++ 5;
+		at_ is 0;
+		rows:at_.cells:(Next):at_ is 7002;
+		at_ is 0;
+		log ' ' rows:at_.cells:(Next):at_;
+	[end]
+
+	[Next: : int]
+		at_++;
+	[end: 1]
+
+	[Fill]
+		while int i: 0; i < 4; i++;
+			while int j: 0; j < 8; j++;
+				grid:i:j is i * 10 + j;
+				rows:0.cells:i:j is 100 + i * 10 + j;
+				rows:1.cells:i:j is 200 + i * 10 + j;
+			;;
+		;;
+	[end]
+
+	[Show]
+		log ' |';
+		while int i: 0; i < 4; i++;
+			while int j: 0; j < 8; j++;
+				if grid:i:j is not i * 10 + j
+					log ' ' i ':' j '=' grid:i:j;
+				;;
+				if rows:0.cells:i:j is not 100 + i * 10 + j
+					log ' r0:' i ':' j '=' rows:0.cells:i:j;
+				;;
+				if rows:1.cells:i:j is not 200 + i * 10 + j
+					log ' r1:' i ':' j '=' rows:1.cells:i:j;
+				;;
+			;;
+		;;
+		log '\n';
+	[end]
+}

@@ -87,8 +87,9 @@ everything the generator needs:
   `0x7C00`), `OS` → Os (16-bit, `0x7E00`), `Kernel` → Kernel (32-bit, `0x100000`), `Program` →
   Program (32-bit user mode, `0x40000000`). `Library` classes join whichever unit the program
   has. A program is 16-bit (Boot + Os), a kernel, or a user program; they don't mix.
-- **Names and storage.** Class variables get a fixed label, `VALUE_name` (so `asm.` blocks can
-  use `{name}`). A method's parameters and variables live in its stack frame: the caller
+- **Names and storage.** Class variables get a fixed label, `VALUE_Class_name` (so `asm.` blocks can
+  use `{name}`; a class's name with a `_` in it has its length first, `VALUE_3A_b_name`, so no
+  two names make one label). A method's parameters and variables live in its stack frame: the caller
   pushes the arguments (a `str` argument as the address of its text, which the method copies
   into a buffer of its own), and the method reserves and zeroes room for its variables below
   `ebp`. A method that returns a `str` copies it into a buffer the caller passes, so two

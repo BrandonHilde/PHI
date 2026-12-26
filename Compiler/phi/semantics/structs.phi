@@ -65,10 +65,12 @@ phi.Structs:Library
 
 	# The most elements of an array, or bytes of a str, kept in place: in a 16-bit program, whose memory is
 	# 64 KB, and elsewhere. (A class's variable is in the program's file, zeros and all, so a big one there
-	# makes a big file.) And the most bytes one array or struct takes: sizes are worked out in 32 bits.
+	# makes a big file.) And the most bytes one array takes, as sizes are worked out in 32 bits, and a
+	# struct, all its fields together: 2 GB, less a page for what's kept beside an object.
 	const int MOST_16: 0x4000;
 	const int MOST: 0x1000000;
 	const i64 MOST_BYTES: 0x40000000;
+	const i64 MOST_STRUCT: 0x7FFFF000;
 
 	[Start]
 		if text exists return;
@@ -553,7 +555,8 @@ phi.Structs:Library
 		# (PhiType.Alignment), padding before it if it needs some, and the struct's size a multiple of its
 		# largest, as C lays a struct out; so every struct's shape is known from its declaration, and every
 		# word in it is aligned.
-		int offset: 0;
+		# (in 64 bits: each field fits in 32, and together they may not)
+		i64 offset: 0;
 		while each f in s.decl.fields
 			if f.is_volatile
 				Binder.volatiles is true;
@@ -573,13 +576,21 @@ phi.Structs:Library
 			ref FieldSymbol made: new FieldSymbol;
 			made.name is f.name;
 			made.type is type;
-			made.offset is offset;
+			made.offset is MOST_STRUCT;
+			if offset < MOST_STRUCT
+				made.offset is offset as int;
+			;;
 			s.fields++ made;
 			offset++ (type.ByteSize);
 		;;
 
 		# (so that in an array each one starts on a multiple of its alignment too)
-		s.size is (offset + s.alignment - 1) / s.alignment * s.alignment;
+		offset is (offset + s.alignment - 1) / s.alignment * s.alignment;
+		if offset > MOST_STRUCT
+			call Binder.Wrong: s.decl.start s.decl.stop ('struct ' (Words.Text: s.name) ' is ' offset ' bytes, and a struct holds at most ' MOST_STRUCT ' (2 GB)');
+			offset is 0;
+		;;
+		s.size is offset as int;
 		s.layout_done is true;
 		s.laying_out is false;
 	[end]

@@ -5204,9 +5204,40 @@ namespace Phi.Compiler.CodeGen
             foreach (Stmt s in e.First) EmitStatement(s);
         }
 
+        /// <summary>
+        /// An element with an index that calls something: the indexes are worked out first to last, into temporaries, and
+        /// where the element is after them all, since a call can make what it's in move (see EvaluationOrder.KeptBefore).
+        /// </summary>
+        Place? EmitIndexesFirst(IndexExpr ix)
+        {
+            if (ix.Target is NameExpr { Symbol: VariableSymbol } || ix.Target.Type.IsPointer) return null;
+            List<IndexExpr> kept = EvaluationOrder.KeptBefore(ix, currentMethod);
+            if (kept.Count == 0 && !EvaluationOrder.HasEffect(ix.Index)) return null;
+            var indexes = kept.Append(ix).Select(i => (Of: i, Was: i.Index)).ToList();
+            foreach (var (of, was) in indexes)
+            {
+                PhiType t = was.Type;
+                var temporary = new VariableSymbol { Name = "index", Type = t, Label = AllocTemp(t.IsWide ? 8 : 4), IsLocal = true };
+                Expr Read() => new NameExpr { Name = "index", Symbol = temporary, Type = t, Span = was.Span };
+                EmitStatement(new AssignStmt { Target = Read(), Op = AssignOp.Set, Value = was, Span = was.Span });
+                of.Index = Read();
+            }
+            try { return EmitWorkedOutIndexPlace(ix); }
+            finally
+            {
+                foreach (var (of, was) in indexes) of.Index = was;
+            }
+        }
+
         Place EmitIndexPlace(IndexExpr ix)
         {
+            // (what's worked out before it is what its indexes are made of, so that comes before them)
             if (ix.Target.Type is { IsString: true, IsArray: false }) EmitFirst(ix);
+            return EmitIndexesFirst(ix) ?? EmitWorkedOutIndexPlace(ix);
+        }
+
+        Place EmitWorkedOutIndexPlace(IndexExpr ix)
+        {
             PhiType target = ix.Target.Type;
             int size = target.IsString ? 1 : target.IsPointer ? target.Pointee!.ElementSize : target.ElementSize;
             long? constant = ConstantFolder.Evaluate(ix.Index);

@@ -1438,13 +1438,20 @@ phi.FormStatements:Library
 
 	# (for ARM: call x is F: ...; with x not the method's own, as x is (F: ...); is)
 	[KeptElsewhere: CallStmt c; ptr<PhiType> gives: 0; : bln]
-		if not Form.on_arm or c.result_target is empty or c.callee_target exists or (gives.IsObject) return false;
+		if not Form.on_arm or c.result_target is empty or (gives.IsObject) return false;
+		if c.callee_target exists
+			bln through: false;
+			if c.resolved is PointerCall p
+				through is true;
+			;;
+			if not through return false;
+		;;
 		ref VariableSymbol v;
 		if (Form.IsVariable: c.result_target v)
 			if (Form.Ours: v) return false;
 		;;
 		ref Expr call_;
-		call AsValue: c gives false call_;
+		call AsValue: c gives true call_;
 		call Kept: c call_;
 	[end: true]
 

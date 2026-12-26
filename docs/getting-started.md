@@ -136,7 +136,7 @@ phi run samples/web.phi
 At the `url:` prompt, type an address such as `http://example.com/` and press Enter. The
 kernel prints the raw response: the headers, then the page's HTML. The kernel reaches the
 internet through QEMU, so your computer needs a connection. `https://` works too, over TLS
-1.3, though PHI doesn't check the server's certificate yet.
+1.3, with the server's certificate checked.
 
 ## Play music
 

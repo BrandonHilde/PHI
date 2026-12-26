@@ -1475,7 +1475,8 @@ namespace Phi.Cli
                     var (text, value) = IntSource();
                     return (text, new IntVal { V = value });
                 }
-                Place? from = Find(q => Holds(q, elem.Def!) && !q.Overlaps(apart));
+                bool own = Chance(30);      // now and then part of the Line or Map itself: line.Add: line.items:0
+                Place? from = Find(q => Holds(q, elem.Def!) && (own || !q.Overlaps(apart)));
                 if (from == null) return null;
                 return (from.Text, AsElement(elem, (StructVal)from.Struct!.Copy()));
             }
@@ -1565,8 +1566,12 @@ namespace Phi.Cli
                     int n = rng.Next(0, 24);
                     return (n.ToString(), new IntVal { V = n });
                 }
-                if (Chance(30) && Find(q => q.Ty.Kind == K.Text && !q.Overlaps(apart) && ((TextVal)q.Storage).V.Length is > 1 and < 40) is { } from)
-                    return (from.Text, from.Storage.Copy());
+                if (Chance(30))
+                {
+                    bool own = Chance(30);
+                    if (Find(q => q.Ty.Kind == K.Text && (own || !q.Overlaps(apart)) && ((TextVal)q.Storage).V.Length is > 1 and < 40) is { } from)
+                        return (from.Text, from.Storage.Copy());
+                }
                 string word = "k" + rng.Next(0, 24);
                 return (Quote(word), new TextVal { V = word });
             }

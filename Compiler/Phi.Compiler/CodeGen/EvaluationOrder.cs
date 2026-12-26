@@ -20,6 +20,42 @@ namespace Phi.Compiler.CodeGen
         public static bool LeftFirst(Expr left, Expr right, MethodSymbol? method) =>
             HasEffect(right) && !Steady(left, method) || HasEffect(left) && !Steady(right, method);
 
+        /// <summary>
+        /// The indexes on the way to an element (a and b of rows:a.cells:b:c, first to last), as far as a pointer one of
+        /// them is of: what that holds is a value, worked out before the index after it.
+        /// </summary>
+        public static List<IndexExpr> Before(IndexExpr ix)
+        {
+            var found = new List<IndexExpr>();
+            Expr at = ix;
+            while (true)
+            {
+                Expr? next = at switch
+                {
+                    IndexExpr i => i.Target.Type.IsPointer ? null : i.Target,
+                    MemberExpr { Call: null } or MemberExpr { OfRef: true } => ((MemberExpr)at).Target,
+                    _ => null,
+                };
+                if (next == null) return found;
+                if (next is IndexExpr inner) found.Insert(0, inner);
+                at = next;
+            }
+        }
+
+        /// <summary>
+        /// Indexes are worked out first to last, and where the element is after them all (one that calls something can
+        /// make what it's in move). The ones before ix's own that have to be kept meanwhile for that, or none.
+        /// </summary>
+        public static List<IndexExpr> KeptBefore(IndexExpr ix, MethodSymbol? method)
+        {
+            if (ix.Target is NameExpr) return None;
+            List<IndexExpr> before = Before(ix);
+            if (!before.Any(i => LeftFirst(i.Index, ix.Index, method))) return None;
+            return before.Where(i => !Steady(i.Index, method)).ToList();
+        }
+
+        static readonly List<IndexExpr> None = new();
+
         /// <summary>True when working the expression out may do something: call a method, make an object, swap in one step, or read a port.</summary>
         public static bool HasEffect(Expr e) => SyntaxWalker.Nodes(e).Any(n =>
             n is CallExpr or NewExpr or AtomicExpr or InExpr or NameExpr { Call: not null } or MemberExpr { Call: not null });

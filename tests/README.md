@@ -481,11 +481,14 @@ after add:  1
 after imul: 0          # 1 on a real x86, and in QEMU 11.1.3 (the Mac's, which runs PHI OS)
 ```
 
+Going one instruction at a time, that emulator gets it right:
+`PHI_LINUX_RUN='lima env QEMU_ONE_INSN_PER_TB=1'` (tests take about 1.6 times as long).
+
 The same instructions as a 32-bit kernel pass in the Mac's QEMU 11.1.3, and code that
 compares floats with SSE (what the form writes for Linux and Windows programs) isn't
 touched. So on such a machine: a wrong float comparison in generator-written code is the
-emulator's until it's seen on a real x86 or in a kernel under the Mac's QEMU; `phi fuzz
-numbers` is to be trusted there only for `--target macos`; and `phi fuzz code` and `phi
+emulator's until it's seen on a real x86, in a kernel under the Mac's QEMU, or one
+instruction at a time; `phi fuzz numbers` is to be trusted there only that way; and `phi fuzz code` and `phi
 fuzz objects`, which have no floats, are fine. `lima qemu-x86_64 --version` says which
 QEMU a machine has.
 
@@ -501,7 +504,10 @@ declared in a block, `int ta: ...`, and the same name declared in another block 
 see the first, each a variable of its own; a method's result reading the one at its own
 level; a loop's counter declared again by a later loop, which shares it), and structs that take types:
 a `Box<Item>` with fields, an array and
-methods, used as `Box<int>` and `Box<u32>`), and the fuzzer works out what it prints as it writes it, with 32-bit
+methods, used as `Box<int>` and `Box<u32>`; and, since 2026-12-25, an array of rows, variables
+of 8 bits, one changed through its address in the middle of an expression, one copied into
+another as it is, loops simple enough to be done several elements at a time, and elements
+worked out of others that may be the same ones), and the fuzzer works out what it prints as it writes it, with 32-bit
 math that wraps as PHI's does. It then builds the program for each system this computer runs
 (32- and 64-bit Linux; macOS on a Mac) and compares. A difference is a bug in the compiler, or in the
 fuzzer's idea of the language (`Compiler/Phi.Cli/CodeFuzzer.cs`).
@@ -510,9 +516,9 @@ Each program is built two ways for each system: as PHI builds it, and as the pla
 it writes (the generator alone on x86, as `PHI_IR=0` asks for; the optimiser's steps left out
 on ARM, as `PHI_OPT_OFF=all`). So one run checks the generator, the form and the optimiser,
 and a program wrong only one way says which is at fault. `--one-way` builds it the first
-way only, for a quicker run. On a Mac, set `PHI_LINUX_RUN=lima` for the Linux systems too
-(the programs are then made under `build/` in the folder it's run from, which the Linux
-machine can see).
+way only, for a quicker run. On a Mac, set `PHI_LINUX_RUN` for the Linux systems too, to
+`lima env QEMU_ONE_INSN_PER_TB=1` with the emulator above (the programs are then made under
+`build/` in the folder it's run from, which the Linux machine can see).
 
 ```
 phi fuzz code                          # 100 programs, from a seed it prints
@@ -540,8 +546,8 @@ new code yet, and `CodeFuzzer.Maker` needs to make some that do.
 
 The same, for what a code generator does differently for these numbers: `i64`s, `u64`s and
 `f64`s in class variables, a struct's fields, arrays, parameters and results, math among them
-and with ints and `u32`s, shifts, `as`, comparisons and calls
-(`Compiler/Phi.Cli/NumberFuzzer.cs`). An `f64` is logged two ways: by its 64 bits, so every
+and with ints and `u32`s, shifts, `as`, comparisons and calls, some of them kept where they
+go (`call place is Method: ...;`) (`Compiler/Phi.Cli/NumberFuzzer.cs`). An `f64` is logged two ways: by its 64 bits, so every
 bit of every result is compared, and as `log` writes one (`1e-4`, `2.5`, `inf`), which the
 fuzzer works out by the steps `lib/*/float.asm` takes.
 

@@ -153,7 +153,7 @@ namespace Phi.Compiler.CodeGen.Ir
             fn.NeedScratch();
             PhiType it = Real(e.Index);
             Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
-            Opnd index = Convert(Value(e.Index), it, IndexType(it.IsSigned));
+            Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             if (e.CheckLimit is int limit && !e.Proved && !(index.IsImm && index.Imm >= 0 && index.Imm < limit) && !MaskedBelow(e.Index, limit))
             {
                 VReg checkedIndex = InReg(index, Addr);

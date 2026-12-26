@@ -38,7 +38,7 @@ enum.NumberWhat
 	CALL                            # which: a method; items: arguments
 	CONDITION                       # left op right, then joiner and next
 	BLOCK                           # items: statements
-	ASSIGN                          # left: a READ or an ELEMENT, which is what's set; op; right: the value
+	ASSIGN                          # left: a READ or an ELEMENT, which is what's set; op; right: the value (which: 1 when it's written call x is Method;)
 	CHOICE                          # an if. left: the condition; right: its block; next: the else's
 	LOOP                            # which: the counter; number: times; right: the block
 	SAY                             # a log. items; texts: those written as log writes a float
@@ -490,7 +490,10 @@ struct.NumberMaker
 				if n.op is FuzzOp.SET
 					# (the value first, then where it goes: a change of sign PHI would stop for, a program here never makes)
 					u64 bits: (Value: n.right frame);
-					if given is not target
+					if given is not target and target is NumberKind.F64
+						bits is (NumberTables.Tame: (NumberTables.ToReal: given bits));
+					;;
+					elif given is not target
 						if not (SignKept: given target bits)
 							throw 'a change of sign';
 						;;
@@ -809,6 +812,19 @@ struct.NumberMaker
 		;;
 		int made: (Node: NumberWhat.ASSIGN kind target value);
 		nodes:made.op is op;
+		if op is not FuzzOp.SET return made;
+		if not (dice.Percent: 15) return made;
+		# call x is Method;  with what it gives often of another kind, which goes in as x is (Method); has it
+		NumberKind gives: kind;
+		if (dice.Percent: 60)
+			gives is NumberTables.to_float:(dice.Next: 5);
+			if kind is not NumberKind.F64 and gives is not kind and (NumberTables.IsWide: gives) and (NumberTables.IsNarrow: kind) return made;
+		;;
+		int called: (Called: gives 2);
+		if nodes:called.what is NumberWhat.CALL
+			nodes:made.right is called;
+			nodes:made.which is 1;
+		;;
 	[end: made]
 
 	# somewhere to store: one of the method's own variables, or (when it may) a class variable, a field or an element
@@ -1357,6 +1373,14 @@ struct.NumberMaker
 				;;
 			;;
 			is NumberWhat.ASSIGN
+				if n.which is 1
+					call Tabs: depth 'call ';
+					call Show: n.left;
+					call out_.Add: ' is ';
+					call Named: n.right;
+					call out_.Add: ';\n';
+					return;
+				;;
 				call Tabs: depth '';
 				call Show: n.left;
 				call out_.Add: ((FuzzOps.Text: n.op) ' ');

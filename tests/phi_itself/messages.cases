@@ -6507,6 +6507,25 @@ phi.Test:Kernel
 
 ---- says
 test.phi:7:8: error: 16 of an A is 2048000000 bytes, and an array holds at most 1073741824 (1 GB)
+==== StructPast2GB (phios test.phi)
+struct.A
+{
+	u64 big[16000000];
+}
+struct.B
+{
+	A a[8];
+	A b[8];
+	A c[2];
+	int last;
+}
+phi.Test:Kernel
+{
+
+}
+
+---- says
+test.phi:5:1: error: struct B is 2304000008 bytes, and a struct holds at most 2147479552 (2 GB)
 ==== TextFieldErrors (phios test.phi)
 struct.A
 {

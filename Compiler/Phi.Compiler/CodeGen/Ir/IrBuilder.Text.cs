@@ -560,7 +560,7 @@ namespace Phi.Compiler.CodeGen.Ir
         {
             PhiType it = Real(e.Index);
             Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
-            Opnd index = Convert(Value(e.Index), it, IndexType(it.IsSigned));
+            Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             VReg elements;
             if (e.Target.Type.Open)
             {

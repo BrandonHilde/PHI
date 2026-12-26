@@ -434,6 +434,7 @@ namespace Phi.Cli
             public Place Target = null!;
             public string Op = "is";
             public Expr Value = null!;
+            public bool Called;         // written call x is Method;
             public override void Run(Machine m, ulong[] frame)
             {
                 m.Step();
@@ -442,6 +443,11 @@ namespace Phi.Cli
                     // (the value first, then where it goes: a change of sign PHI would stop for, a
                     // program here never makes)
                     ulong bits = Value.Value(m, frame);
+                    if (Value.Kind != Target.Kind && Target.Kind == K.F64)
+                    {
+                        Target.Set(m, frame, Tame(ToDouble(Value.Kind, bits)));
+                        return;
+                    }
                     if (Value.Kind != Target.Kind && !SignKept(Value.Kind, Target.Kind, bits)) throw new Dropped();
                     ulong value = Convert(Value.Kind, Target.Kind, bits);
                     Target.Set(m, frame, value);
@@ -452,7 +458,7 @@ namespace Phi.Cli
                 Target.Set(m, frame, sum.Value(m, frame));
             }
             public override void Print(StringBuilder sb, int depth) =>
-                sb.Append(Tabs(depth)).Append(Op == "is" ? $"{Target.Print()} is {Value.Print()};\n" : $"{Target.Print()}{Op} {Value.Print()};\n");
+                sb.Append(Tabs(depth)).Append(Called ? $"call {Target.Print()} is {Value.Print()[1..^1]};\n" : Op == "is" ? $"{Target.Print()} is {Value.Print()};\n" : $"{Target.Print()}{Op} {Value.Print()};\n");
         }
 
         /// <summary>What a place holds, for working out x++ v.</summary>
@@ -713,7 +719,21 @@ namespace Phi.Cli
                     if (TakesWithoutAs(from, target.Kind)) value = Typed(from, 2);
                 }
                 // (x** a constant alone is fine; so is x is a constant)
-                return new Assign { Target = target, Op = op, Value = value };
+                var made = new Assign { Target = target, Op = op, Value = value };
+                if (op != "is" || !Chance(15)) return made;
+                // call x is Method;  with what it gives often of another kind, which goes in as x is (Method); has it
+                K gives = target.Kind;
+                if (Chance(60))
+                {
+                    gives = Pick(K.Int, K.U32, K.I64, K.I64, K.U64);
+                    if (target.Kind != K.F64 && gives != target.Kind && !TakesWithoutAs(gives, target.Kind)) return made;
+                }
+                if ((MakeCall(gives, 2) ?? Leaf(gives)) is Call called)
+                {
+                    made.Value = called;
+                    made.Called = true;
+                }
+                return made;
             }
 
             Variable NewCounter()

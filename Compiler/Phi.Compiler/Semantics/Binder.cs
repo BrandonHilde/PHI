@@ -2325,13 +2325,14 @@ namespace Phi.Compiler.Semantics
             // alignment (PhiType.Alignment), padding before it if it needs some, and the struct's
             // size a multiple of its largest, as C lays a struct out; so every struct's shape is
             // known from its declaration, and every word in it is aligned.
-            int offset = 0;
+            // (in 64 bits: each field fits in 32, and together they may not)
+            long offset = 0;
             void Place(string name, PhiType type)
             {
                 int alignment = type.Alignment;
                 offset = (offset + alignment - 1) / alignment * alignment;
                 s.Alignment = Math.Max(s.Alignment, alignment);
-                s.Fields.Add(new FieldSymbol { Name = name, Type = type, Offset = offset });
+                s.Fields.Add(new FieldSymbol { Name = name, Type = type, Offset = (int)Math.Min(offset, MaxStructBytes) });
                 offset += type.ByteSize;
             }
 
@@ -2499,7 +2500,13 @@ namespace Phi.Compiler.Semantics
 
             // (so that in an array each one starts on a multiple of its alignment too)
             offset = (offset + s.Alignment - 1) / s.Alignment * s.Alignment;
-            s.Size = offset;
+            if (offset > MaxStructBytes)
+            {
+                file = s.Decl.File;
+                Error(s.Decl.Span, $"struct {s.Name} is {offset} bytes, and a struct holds at most {MaxStructBytes} (2 GB)");
+                offset = 0;
+            }
+            s.Size = (int)offset;
             s.LayoutDone = true;
             layingOut.Remove(s);
         }
@@ -2779,8 +2786,11 @@ namespace Phi.Compiler.Semantics
         /// </summary>
         const int MaxCount16 = 0x4000, MaxCount = 0x1000000;
 
-        /// <summary>The most bytes one array or struct takes: sizes are worked out in 32 bits.</summary>
+        /// <summary>The most bytes one array takes: sizes are worked out in 32 bits.</summary>
         const long MaxBytes = 0x40000000;
+
+        /// <summary>The most bytes a struct takes, all its fields together: 2 GB, less a page for what's kept beside an object.</summary>
+        const long MaxStructBytes = 0x7FFFF000;
 
         /// <summary>Is count of these a size that can be? (Each fits; together they may not.)</summary>
         bool FitsMemory(PhiType element, int count, Span span)
@@ -4252,7 +4262,8 @@ namespace Phi.Compiler.Semantics
                 first.Add(new AssignStmt { Target = Kept(), Op = AssignOp.Set, Value = value, Span = value.Span });
                 return Kept();
             }
-            Expr Walk(Expr e)
+            // (with one that calls something, those before it are kept as well: they're worked out first to last)
+            Expr Walk(Expr e, bool before = false)
             {
                 switch (e)
                 {
@@ -4260,14 +4271,15 @@ namespace Phi.Compiler.Semantics
                         // (a character's, of a text that was settled as a value is)
                         if (index.First != null) first.AddRange(index.First);
                         index.First = null;
-                        index.Target = Walk(index.Target);
-                        if (!index.Index.Type.IsError && (HasWrittenCall(index.Index) || moves != null && moves(index.Index))) index.Index = Keep(index.Index);
+                        bool calls = !index.Index.Type.IsError && HasWrittenCall(index.Index);
+                        index.Target = Walk(index.Target, before || calls);
+                        if (!index.Index.Type.IsError && (calls || moves != null && moves(index.Index) || before && ConstantFolder.Evaluate(index.Index) == null)) index.Index = Keep(index.Index);
                         return index;
                     case MemberExpr { Call: null } member:
-                        member.Target = Walk(member.Target);
+                        member.Target = Walk(member.Target, before);
                         return member;
                     case MemberExpr { OfRef: true } live:
-                        live.Target = Walk(live.Target);
+                        live.Target = Walk(live.Target, before);
                         return live;
                     default:
                         // (a pointer a call gave)

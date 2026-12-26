@@ -39,12 +39,13 @@ namespace Phi.Compiler.Tests
             foreach (CodeFuzzer.Case made in Cases().Take(12))
             {
                 string[] lines = made.Expected.TrimEnd('\n').Split('\n');
-                Assert.StartsWith("end ", lines[^6]);
-                Assert.StartsWith("numbers ", lines[^5]);     // the Box<int>
-                Assert.StartsWith("counts ", lines[^4]);      // and the Box<u32>
-                Assert.StartsWith("ints ", lines[^3]);
-                Assert.StartsWith("words ", lines[^2]);
-                Assert.StartsWith("bytes ", lines[^1]);
+                Assert.StartsWith("end ", lines[^7]);
+                Assert.StartsWith("numbers ", lines[^6]);     // the Box<int>
+                Assert.StartsWith("counts ", lines[^5]);      // and the Box<u32>
+                Assert.StartsWith("ints ", lines[^4]);
+                Assert.StartsWith("words ", lines[^3]);
+                Assert.StartsWith("bytes ", lines[^2]);
+                Assert.StartsWith("grid ", lines[^1]);        // the array of rows
             }
         }
     }

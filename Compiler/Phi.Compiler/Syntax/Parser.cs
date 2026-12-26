@@ -1784,16 +1784,21 @@ namespace Phi.Compiler.Syntax
         /// <summary>
         /// Looks ahead for `name is` (or `name:index is`) before the callee. A ':' followed by a
         /// space starts the arguments, so the 'is' in `call Show: a is 1;` is a comparison.
-        /// However long the name is (`call list:0.next.next.next.next is ...`): the statement's
-        /// own end stops the search.
+        /// What's in an index's parentheses is its own (`call list:((At: k) + 1) is ...`). However
+        /// long the name is (`call list:0.next.next.next.next is ...`): the statement's own end
+        /// stops the search.
         /// </summary>
         bool FindIsBeforeCallee()
         {
+            int inside = 0;
             for (int i = 1; ; i++)
             {
                 Token t = PeekToken(i);
-                if (t.IsWord("is")) return true;
                 if (t.Kind is TokenKind.Semicolon or TokenKind.EndOfFile || t.StartsLine) return false;
+                if (t.Kind == TokenKind.OpenParen) inside++;
+                if (t.Kind == TokenKind.CloseParen) inside--;
+                if (inside > 0) continue;
+                if (t.IsWord("is")) return true;
                 if (t.Kind == TokenKind.Colon && PeekToken(i + 1).Span.Start > t.Span.End) return false;
             }
         }

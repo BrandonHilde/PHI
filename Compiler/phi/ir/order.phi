@@ -11,6 +11,12 @@ use semantics.folding;
 use semantics.types;
 use semantics.symbols;
 
+# Elements, by the index each is at.
+struct.Indexes
+{
+	ref IndexExpr list[];
+}
+
 phi.Order:Library
 {
 	# True when working out the right side first could be seen: one side calls something (which may print, change
@@ -21,6 +27,50 @@ phi.Order:Library
 		;;
 		if not (HasEffect: left) return false;
 	[end: not (Steady: right m)]
+
+	# Indexes are worked out first to last, and where the element is after them all (one that calls something can make what
+	# it's in move). The ones before ix's own (a and b of rows:a.cells:b:c) that have to be kept meanwhile for that go in
+	# kept, first to last, or none. A pointer one of them is of is as far back as it goes: what that holds is a value, worked
+	# out before the index after it.
+	[KeptBefore: IndexExpr ix; ref MethodSymbol m; Indexes kept;]
+		kept.list.len is 0;
+		if ix.target is NameExpr n return;
+		ref IndexExpr before[];
+		ref Expr at_: ix.target;
+		if ((Binder.TypeOf: at_).IsPointer) return;
+		while at_ exists
+			ref Expr next;
+			when at_
+				is IndexExpr i
+					ref IndexExpr one: i as ref;
+					before++ one;
+					if not ((Binder.TypeOf: i.target).IsPointer)
+						next is i.target;
+					;;
+				;;
+				is MemberExpr member
+					if member.call_ is empty or member.of_ref
+						next is member.target;
+					;;
+				;;
+				else
+				;;
+			;;
+			at_ is next;
+		;;
+		bln shows: false;
+		while each b in before
+			if not shows
+				shows is (LeftFirst: b.index ix.index m);
+			;;
+		;;
+		if not shows return;
+		while int k: before.len - 1; k >= 0; k--;
+			if not (Steady: before:k.index m)
+				kept.list++ before:k;
+			;;
+		;;
+	[end]
 
 	# True when working the expression out may do something: call a method, make an object, swap in one step, or
 	# read a port.

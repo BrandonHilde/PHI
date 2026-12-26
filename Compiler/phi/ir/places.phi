@@ -181,7 +181,45 @@ phi.FormPlaces:Library
 	[IndexValue: IndexExpr e; : Opnd]
 		ptr<PhiType> it: (Form.Real: e.index);
 		if not (Form.Supported: it) or (it.IsPointer) or (Form.IsF: it) call Form.Refuse: ('an index that\'s a ' (Types.Show: it));
-	[end: (FormValues.Convert: (FormValues.Value: e.index) it (Form.IndexType: (it.IsSigned)))]
+	[end: (FormValues.Convert: (IndexOf: e) it (Form.IndexType: (it.IsSigned)))]
+
+	# indexes worked out already, for the element they're on the way to (see Order.KeptBefore): whose, and what they are
+	ptr<ExprHead> kept_of[];
+	Opnd kept_values[];
+
+	# an element's index: the ones before it first, which are kept until where they lead is worked out
+	[IndexOf: IndexExpr e; : Opnd]
+		int had: (KeptAt: addr e.head);
+		if had >= 0
+			Opnd worked: kept_values:had;
+			int last: kept_of.len - 1;
+			kept_of:had is kept_of:last;
+			kept_values:had is kept_values:last;
+			kept_of.len is last;
+			kept_values.len is last;
+			return worked;
+		;;
+		new Indexes kept;
+		call Order.KeptBefore: e Form.method_ kept;
+		while each i in kept.list
+			if (KeptAt: addr i.head) >= 0 continue;
+			Opnd value: (FormValues.Value: i.index);
+			if not (Ir.IsImm: value)
+				# (a copy: the value may be a variable's own register, and the next index's call may set it)
+				VReg copy: (Put.Number: Form.fn.values:((Ir.Reg: value) as int).wide);
+				call Put.Copy: copy value;
+				value is (Ir.Of: copy);
+			;;
+			kept_of++ addr i.head;
+			kept_values++ value;
+		;;
+	[end: (FormValues.Value: e.index)]
+
+	[KeptAt: ptr<ExprHead> head: 0; : int]
+		while int k: 0; k < kept_of.len; k++;
+			if kept_of:k is head return k;
+		;;
+	[end: -1]
 
 	# An index checked against a number of elements, unless it's known to be under it: a number written in, or
 	# (with masks) one that's a mask smaller than the size, as (x & 0xFF) of 256.

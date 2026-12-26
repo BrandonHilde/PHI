@@ -3,9 +3,12 @@
 use words;
 use a64.write;
 use ir.form;
+use ir.order;
 use semantics.binder;
 use semantics.folding;
 use semantics.lookup;
+use semantics.making;
+use semantics.settling;
 use semantics.state;
 use semantics.symbols;
 use semantics.types;
@@ -266,10 +269,54 @@ phi.X86Places:Library
 		;;
 	[end: false]
 
+	# An element with an index that calls something: the indexes are worked out first to last, into temporaries, and where the
+	# element is after them all, since a call can make what it's in move (see Order.KeptBefore). False for any other.
+	[IndexesFirst: ref IndexExpr ix; Place p; : bln]
+		ref VariableSymbol v;
+		if (IsNamed: ix.target v) or ((Binder.TypeOf: ix.target).IsPointer) return false;
+		new Indexes kept;
+		call Order.KeptBefore: ix X86Calls.current kept;
+		if kept.list.len is 0
+			if not (Order.HasEffect: ix.index) return false;
+		;;
+		kept.list++ ix;
+		ref Expr were[];
+		while each i in kept.list
+			ref Expr was: i.index;
+			were++ was;
+			ptr<PhiType> t: (Binder.TypeOf: was);
+			int bytes: 4;
+			if (t.IsWide)
+				bytes is 8;
+			;;
+			ref VariableSymbol temporary: new VariableSymbol;
+			temporary.name is (Words.Of: 'index');
+			temporary.type is t;
+			temporary.label is (X86.Temp: bytes);
+			temporary.is_local is true;
+			ref Expr target;
+			call Settling.Read: temporary (was.Head).start (was.Head).stop target;
+			ref Stmt sets;
+			call Making.Assign: target AssignOp.SET was (was.Head).start (was.Head).stop sets;
+			call X86Statements.One: sets;
+			call Settling.Read: temporary (was.Head).start (was.Head).stop i.index;
+		;;
+		call WorkedOut: ix p;
+		while int k: 0; k < kept.list.len; k++;
+			kept.list:k.index is were:k;
+		;;
+	[end: true]
+
 	[Element: ref IndexExpr ix; Place p;]
+		# (what's worked out before it is what its indexes are made of, so that comes before them)
+		if ((Binder.TypeOf: ix.target).IsString) and ix.head.first is not 0 call X86Statements.All: ix.head.first:0;
+		if (IndexesFirst: ix p) return;
+		call WorkedOut: ix p;
+	[end]
+
+	[WorkedOut: ref IndexExpr ix; Place p;]
 		ref Expr target_: ix.target;
 		ptr<PhiType> target: (Binder.TypeOf: target_);
-		if (target.IsString) and ix.head.first is not 0 call X86Statements.All: ix.head.first:0;
 		int size: (X86Held.ElementBytes: target_);
 		i64 constant: 0;
 		bln fixed: (Folding.Evaluate: ix.index addr constant);

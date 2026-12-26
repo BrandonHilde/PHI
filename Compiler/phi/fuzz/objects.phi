@@ -1043,7 +1043,7 @@ struct.ObjectMaker
 			;;
 			is ObjectWant.ITEM_FOR
 				if not (IsStructLike: x) or struct_ is not a or (IsEmpty: x) return false;
-				return not (Overlaps: x b);
+				return b < 0 or not (Overlaps: x b);
 			;;
 			is ObjectWant.LINE
 				if not (IsStructLike: x) return false;
@@ -1055,7 +1055,9 @@ struct.ObjectMaker
 			;;
 			is ObjectWant.KEY_FOR
 				if kind is not ObjectKind.TEXT return false;
-				if (Overlaps: x a) return false;
+				if a >= 0
+					if (Overlaps: x a) return false;
+				;;
 				int long: values:(places:x.storage).text.len;
 				return long > 1 and long < 40;
 			;;
@@ -1146,13 +1148,17 @@ struct.ObjectMaker
 	new str item_text;
 	int item_copy;
 
-	# Something to give a Line or a Map's method as an item: a number, or a struct that's no part of the Line or Map itself.
+	# Something to give a Line or a Map's method as an item: a number, or a struct, which now and then is part of the Line or
+	# Map itself (line.Add: line.items:0).
 	[ItemSource: int element: 0; int apart: 0; : bln]
 		if types:element.kind is ObjectKind.INT
 			call IntSource;
 			item_text is number_text;
 			item_copy is (Whole: number_value);
 			return true;
+		;;
+		if (dice.Percent: 30)
+			apart is -1;
 		;;
 		int from: (Find: ObjectWant.ITEM_FOR types:element.struct_ apart);
 		if from < 0 return false;
@@ -1188,6 +1194,9 @@ struct.ObjectMaker
 			return;
 		;;
 		if (dice.Percent: 30)
+			if (dice.Percent: 30)
+				apart is -1;
+			;;
 			int from: (Find: ObjectWant.KEY_FOR apart);
 			if from >= 0
 				key_text is (Named: from);

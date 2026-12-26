@@ -625,6 +625,9 @@ const f64 TAU: PI * 2.0;
 A constant's value must be known when the program is built. Constants take no memory and
 can be used as array sizes and inside `asm.` blocks (`{COM1}`). A constant can be an `i64` or
 `u64` too (`const u64 GB: 1073741824;`, `const u64 HEAP: GB * 6;`), worked out in 64 bits.
+A value that doesn't fit the constant's type is an error (`const u8 BIG: 300;`), and so is a sum
+past what it's worked out in; `as` says that the low bits are meant (`const u8 LOW: 300 as u8;`
+is 44).
 
 A constant can be a number with a point (`const f64`, `const f32`, in 32-bit and 64-bit
 code): where it's used is the number, as if written there. Its value is numbers and other
@@ -772,7 +775,8 @@ Unlike C, the bitwise operators come before the comparisons, so `flags & 4 is 4`
   `and` and `or` work out the right side only when it's needed (`ready and (Load)` doesn't
   call `Load` when `ready` is false). A store is the one that goes the other way: it works out
   its value first, then where it goes, so `cells:(Pick) is (Make);` calls `Make` and then
-  `Pick`, and `x++ (Bump);` is `x is x + (Bump);`, reading `x` before `Bump` runs. Two
+  `Pick`. Indexes go first to last too (`grid:(Row):(Column)`), and where the element is comes
+  after them all, so one that makes the array it's in grow is no harm. And `x++ (Bump);` is `x is x + (Bump);`, reading `x` before `Bump` runs. Two
   texts or two objects compared are read where they are: with a variable on the left and a
   call on the right that changes it, what's compared is what the variable holds after the call.
 - A binary operator must be on the same line as its left side. This is how
@@ -1383,6 +1387,7 @@ t.next.id is 3;                 # through a pointer field too
   [Methods as values](#methods-as-values)).
 - **`as`** uses a value as another type: `w:0.data as ptr<Note>`, `count as u8` (a smaller
   number keeps its low bytes, on purpose: without `as`, one that may not fit is an error). Numbers, pointers and methods can become each other this way.
+  `as bln` asks whether it isn't 0, for every kind of number and for a pointer: `256 as bln` and `0.5 as bln` are true.
   An `int` made a pointer is its 32 bits; a negative number written there, as in `(-1) as ptr<u8>`,
   is all of an address's bits, as C's `(void *)-1` is.
   One kind of pointer silently becoming another (`ptr<A>` given where `ptr<B>` goes) is a
@@ -1982,7 +1987,7 @@ struct.Stroke
 
 Only an enum's own values go into it, and it's only compared with them, so a value from
 one set of names can't be mixed up with another (`Wm.MOUSE_DOWN` with `Paint.LINE`): those
-are errors. An enum is 4 bytes and goes anywhere a number does (`names:tool`,
+are errors. An enum is 4 bytes (a value past an `int` is an error) and goes anywhere a number does (`names:tool`,
 `log tool` prints its number), and `as` converts both ways: `n as Tool`, `tool as int`.
 `when` is the usual way to act on one.
 

@@ -19,7 +19,10 @@ namespace Phi.Cli
     /// PHI lets them be: a variable declared in a block (int ta: ...) and the same name declared
     /// in another block that can't see the first, each a variable of its own, a method's result
     /// reading the one at the method's own level; and one loop's counter declared again by a
-    /// later loop, which shares it. They never do what PHI stops
+    /// later loop, which shares it. There are also an array of rows, variables of 8 bits, a
+    /// variable changed through its address in the middle of an expression, one variable copied
+    /// into another as it is, loops simple enough to be done several elements at a time, and
+    /// elements worked out of others that may be the same ones. They never do what PHI stops
     /// for: indexes are in range, nothing divides by zero, and a number only changes type
     /// through `as`.
     /// </summary>
@@ -159,7 +162,9 @@ namespace Phi.Cli
 
         // ================================================================ what a program is
 
-        enum Kind { Int, U32 }
+        enum Kind { Int, U32, U8 }     // (a U8's only a variable's: it's read as an int)
+
+        static string Word(Kind kind) => kind switch { Kind.Int => "int", Kind.U32 => "u32", _ => "u8" };
         enum ArrayKind { Int, U32, U8 }
 
         sealed class TooLong : Exception { }
@@ -182,6 +187,8 @@ namespace Phi.Cli
             public ArrayKind Kind;
             public int Length;          // a power of two, so an index is masked into range
             public int Slot;
+            public string Slides = "";  // what its Slide method does to each element, and with what
+            public uint By;
             public string TypeName => Kind switch { ArrayKind.Int => "int", ArrayKind.U32 => "u32", _ => "u8" };
             public Kind Element => Kind == ArrayKind.U32 ? CodeFuzzer.Kind.U32 : CodeFuzzer.Kind.Int;
         }
@@ -305,8 +312,9 @@ namespace Phi.Cli
                 foreach (Box b in Boxes) sb.Append($"\tBox<{(b.Kind == Kind.Int ? "int" : "u32")}> {b.Name};\n");
                 sb.Append("\tPair<int u32> duo;\n\tPair<u32 int> turned;\n");
                 foreach (Variable v in Globals.Where(g => !g.Name.StartsWith("idx") && !g.Name.Contains('.') && !g.InBlock))
-                    sb.Append($"\t{(v.Kind == Kind.Int ? "int" : "u32")} {v.Name}: {Literal(v.Kind, v.Start, bare: true)};\n");
+                    sb.Append($"\t{Word(v.Kind)} {v.Name}: {Literal(v.Kind, v.Start, bare: true)};\n");
                 foreach (ArrayInfo a in Arrays) sb.Append($"\t{a.TypeName} {a.Name}[{a.Length}];\n");
+                sb.Append($"\tint grid[{Rows}][{Columns}];\n");
                 // methods as values: each held in a variable, tables of them, and one for each array
                 // that gives back a pointer to an element (a pointer's 64 bits through a method value)
                 foreach (MethodValue v in MethodValues)
@@ -321,7 +329,11 @@ namespace Phi.Cli
                     sb.Append($"\n\t[Peek{Title(a.Name)}: int place: 0; : {element}]\n\t\tptr<{a.TypeName}> spot: (at_{a.Name}: place);\n\t[end: spot:0]\n");
                     sb.Append($"\n\t[Poke{Title(a.Name)}: int place: 0; {element} value: 0;]\n\t\tptr<{a.TypeName}> spot: (at_{a.Name}: place);\n");
                     sb.Append(a.Kind == ArrayKind.U8 ? "\t\tspot:0 is (value & 255);\n\t[end]\n" : "\t\tspot:0 is value;\n\t[end]\n");
+                    string moved = $"(from:i {a.Slides} {Literal(a.Element, a.By)})";
+                    if (a.Kind == ArrayKind.U8) moved = $"({moved} & 255)";
+                    sb.Append($"\n\t[Slide{Title(a.Name)}: ptr<{a.TypeName}> to: 0; ptr<{a.TypeName}> from: 0; int count: 0;]\n\t\twhile int i: 0; i < count; i++;\n\t\t\tto:i is {moved};\n\t\t;;\n\t[end]\n");
                 }
+                sb.Append("\n\t[Nudge: ptr<int> spot: 0;]\n\t\tspot:0 is spot:0 + 3;\n\t[end: spot:0]\n");
                 foreach (Method m in Methods)
                 {
                     sb.Append('\n');
@@ -345,7 +357,7 @@ namespace Phi.Cli
         /// <summary>A constant as PHI reads it: a negative int is written (0 - n), since -n after a space is a value of its own.</summary>
         static string Literal(Kind kind, uint value, bool bare = false)
         {
-            if (kind == Kind.U32 || (int)value >= 0) return value.ToString();
+            if (kind != Kind.Int || (int)value >= 0) return value.ToString();
             // (the least int is 0 - 2147483647 - 1: 2147483648 is a u32, and 0 - it isn't one, which PHI 1.2 refuses as C# does)
             string text = value == 0x80000000 ? "0 - 2147483647 - 1" : $"0 - {(uint)(-(long)(int)value)}";
             return bare ? text : $"({text})";
@@ -358,6 +370,7 @@ namespace Phi.Cli
             public readonly uint[] Globals;
             public readonly uint[][] Arrays;
             public readonly uint[][] Boxes;
+            public readonly uint[] Grid = new uint[Rows * Columns];
             public readonly StringBuilder Output = new();
             public int Steps;
 
@@ -374,6 +387,8 @@ namespace Phi.Cli
                 if (++Steps > 400_000) throw new TooLong();
             }
         }
+
+        const int Rows = 4, Columns = 8;    // the grid's
 
         abstract class Expr
         {
@@ -421,8 +436,11 @@ namespace Phi.Cli
             {
                 m.Step();
                 uint a = Left.Value(m, frame), b = Right.Value(m, frame);
-                bool signed = Kind == Kind.Int;
-                return Op switch
+                return Work(Op, Kind == Kind.Int, a, b);
+            }
+            public static uint Work(string op, bool signed, uint a, uint b)
+            {
+                return op switch
                 {
                     "+" => unchecked(a + b),
                     "-" => unchecked(a - b),
@@ -437,6 +455,32 @@ namespace Phi.Cli
                 };
             }
             public override string Print() => $"({Left.Print()} {Op} {Right.Print()})";
+        }
+
+        /// <summary>grid:row:column.</summary>
+        sealed class Cell : Expr
+        {
+            public Expr Row = null!, Column = null!;
+            public override uint Value(Machine m, uint[] frame)
+            {
+                m.Step();
+                uint row = Row.Value(m, frame), column = Column.Value(m, frame);
+                return m.Grid[row * Columns + column];
+            }
+            public override string Print() => $"grid:{Row.Print()}:{Column.Print()}";
+        }
+
+        /// <summary>(Nudge: addr x): a variable a method adds 3 to through its address, and gives back.</summary>
+        sealed class Nudge : Expr
+        {
+            public Variable Variable = null!;
+            public override uint Value(Machine m, uint[] frame)
+            {
+                m.Step();
+                uint[] where = Variable.Global ? m.Globals : frame;
+                return where[Variable.Slot] = unchecked(where[Variable.Slot] + 3);
+            }
+            public override string Print() => $"(Nudge: addr {Variable.Name})";
         }
 
         /// <summary>The same bits as the other kind of number.</summary>
@@ -573,7 +617,7 @@ namespace Phi.Cli
 
         static string PrintArguments(List<Expr> arguments, List<ArrayRef> pointers)
         {
-            var parts = arguments.Select(a => a is Element ? $"({a.Print()})" : a.Print()).Concat(pointers.Select(p => p.Name)).ToList();
+            var parts = arguments.Select(a => a is Element or Cell ? $"({a.Print()})" : a.Print()).Concat(pointers.Select(p => p.Name)).ToList();
             return parts.Count == 0 ? "" : ": " + string.Join(" ", parts);
         }
 
@@ -618,6 +662,7 @@ namespace Phi.Cli
             public Variable Target = null!;
             public string Op = "is";    // is, ++, --
             public Expr Value = null!;
+            public bool Called;         // written call x is Method;
             public override void Run(Machine m, uint[] frame)
             {
                 m.Step();
@@ -625,10 +670,47 @@ namespace Phi.Cli
                 // (x++ v is x is x + v: x is read before v is worked out, the left side first)
                 uint old = where[Target.Slot];
                 uint v = Value.Value(m, frame);
-                where[Target.Slot] = Op switch { "++" => unchecked(old + v), "--" => unchecked(old - v), _ => v };
+                uint made = Op switch { "++" => unchecked(old + v), "--" => unchecked(old - v), _ => v };
+                where[Target.Slot] = Target.Kind == Kind.U8 ? made & 255 : made;
             }
             public override void Print(StringBuilder sb, int depth) =>
-                sb.Append(Tabs(depth)).Append(Op == "is" ? $"{Target.Name} is {Value.Print()};\n" : $"{Target.Name}{Op} {Value.Print()};\n");
+                sb.Append(Called ? $"{Tabs(depth)}call {Target.Name} is {Value.Print()[1..^1]};\n" : "").Append(Called ? "" : Line(depth));
+            string Line(int depth) =>
+                new StringBuilder().Append(Tabs(depth)).Append(Op == "is" ? $"{Target.Name} is {Value.Print()};\n" : $"{Target.Name}{Op} {Value.Print()};\n").ToString();
+        }
+
+        sealed class CellWrite : Stmt
+        {
+            public Cell Cell = null!;
+            public Expr Value = null!;
+            public override void Run(Machine m, uint[] frame)
+            {
+                m.Step();
+                uint v = Value.Value(m, frame), row = Cell.Row.Value(m, frame), column = Cell.Column.Value(m, frame);
+                m.Grid[row * Columns + column] = v;
+            }
+            public override void Print(StringBuilder sb, int depth) => sb.Append(Tabs(depth)).Append($"{Cell.Print()} is {Value.Print()};\n");
+        }
+
+        /// <summary>call SlideInts: addr ints:a addr ints:b 5; elements worked out of others that may be the same ones.</summary>
+        sealed class Slide : Stmt
+        {
+            public ArrayInfo Array = null!;
+            public Expr To = null!, From = null!;
+            public int Count;
+            public override void Run(Machine m, uint[] frame)
+            {
+                m.Step();
+                uint[] cells = m.Arrays[Array.Slot];
+                uint to = To.Value(m, frame), from = From.Value(m, frame);
+                for (uint i = 0; i < Count; i++)
+                {
+                    uint moved = Binary.Work(Array.Slides, Array.Kind != ArrayKind.U32, cells[from + i], Array.By);
+                    cells[to + i] = Array.Kind == ArrayKind.U8 ? moved & 255 : moved;
+                }
+            }
+            public override void Print(StringBuilder sb, int depth) =>
+                sb.Append(Tabs(depth)).Append($"call Slide{Title(Array.Name)}: addr {Array.Name}:{To.Print()} addr {Array.Name}:{From.Print()} {Count};\n");
         }
 
         /// <summary>int ta: value; in a block: a variable from here to the block's end, and set again each time the statement runs.</summary>
@@ -785,7 +867,7 @@ namespace Phi.Cli
             public override void Print(StringBuilder sb, int depth)
             {
                 sb.Append(Tabs(depth)).Append($"log '{Tag}'");
-                foreach (Expr e in Values) sb.Append(" ' ' ").Append(e.Simple ? e.Print() : e is Binary or Call or As or BoxRead ? e.Print() : $"({e.Print()})");
+                foreach (Expr e in Values) sb.Append(" ' ' ").Append(e.Simple ? e.Print() : e is Binary or Call or As or BoxRead or Nudge ? e.Print() : $"({e.Print()})");
                 sb.Append(" '\\n';\n");
             }
         }
@@ -857,6 +939,8 @@ namespace Phi.Cli
 
             public Maker(Random random) => this.random = random;
 
+            static readonly string[] PlainOps = { "+", "+", "-", "*", "&", "|", "^", ">>" };
+
             bool Chance(int percent) => random.Next(100) < percent;
             T Pick<T>(IReadOnlyList<T> from) => from[random.Next(from.Count)];
 
@@ -872,12 +956,19 @@ namespace Phi.Cli
                 tree.Globals.Add(new Variable { Name = "duo.second", Kind = Kind.U32, Global = true });
                 tree.Globals.Add(new Variable { Name = "turned.first", Kind = Kind.U32, Global = true });
                 tree.Globals.Add(new Variable { Name = "turned.second", Kind = Kind.Int, Global = true });
+                // small ones, which hold 8 bits
+                for (int i = 0; i < 2; i++) tree.Globals.Add(new Variable { Name = $"tiny{i}", Kind = Kind.U8, Global = true, Start = (uint)random.Next(256) });
                 for (int i = 0; i < tree.Globals.Count; i++) tree.Globals[i].Slot = i;
                 tree.Boxes.Add(new Box { Name = "numbers", Kind = Kind.Int, Slot = 0 });
                 tree.Boxes.Add(new Box { Name = "counts", Kind = Kind.U32, Slot = 1 });
                 tree.Arrays.Add(new ArrayInfo { Name = "ints", Kind = ArrayKind.Int, Length = 16, Slot = 0 });
                 tree.Arrays.Add(new ArrayInfo { Name = "words", Kind = ArrayKind.U32, Length = 8, Slot = 1 });
                 tree.Arrays.Add(new ArrayInfo { Name = "bytes", Kind = ArrayKind.U8, Length = 32, Slot = 2 });
+                foreach (ArrayInfo a in tree.Arrays)
+                {
+                    a.Slides = Pick(PlainOps);
+                    a.By = a.Slides == ">>" ? (uint)random.Next(0, 32) : SomeNumber(a.Element);
+                }
 
                 // the methods, last first: one calls only those made before it, so none reaches itself
                 // (each is held in a method value as well, and the first of each kind gets a twin that
@@ -921,6 +1012,19 @@ namespace Phi.Cli
                     });
                     tree.Main.Add(new Log { Tag = a.Name, Values = { new Read { Variable = sum, Kind = a.Element } } });
                 }
+
+                // and the grid, a row at a time
+                Variable whole = tree.Globals.First(g => g.Kind == Kind.Int && g.Own && !g.InBlock), row = NewCounter(), column = NewCounter();
+                Expr Reads(Variable v) => new Read { Variable = v, Kind = Kind.Int };
+                Expr Number(int n) => new Constant { Kind = Kind.Int, Number = (uint)n };
+                var adds = new Assign
+                {
+                    Target = whole,
+                    Value = new Binary { Op = "+", Kind = Kind.Int, Left = new Binary { Op = "*", Kind = Kind.Int, Left = Reads(whole), Right = Number(31) },
+                                         Right = new Cell { Kind = Kind.Int, Row = Reads(row), Column = Reads(column) } },
+                };
+                tree.Main.Add(new Loop { Counter = row, Limit = Number(Rows), Body = { new Loop { Counter = column, Limit = Number(Columns), Body = { adds } } } });
+                tree.Main.Add(new Log { Tag = "grid", Values = { Reads(whole) } });
                 return tree;
             }
 
@@ -1069,10 +1173,23 @@ namespace Phi.Cli
                     string what = Pick(new[] { "Get", "Sum", "Load" });
                     return new BoxRead { Box = box, What = what, Kind = kind, Place = what == "Load" ? Expression(Kind.Int, 0) : null };
                 }
+                if (kind == Kind.Int && Chance(8)) return new Cell { Kind = kind, Row = Inside(Rows, 0), Column = Inside(Columns, 0) };
+                if (kind == Kind.Int && Chance(5)) return new Read { Variable = Tiny(), Kind = kind };
                 if (readable.Count > 0) return new Read { Variable = Pick(readable), Kind = kind };
                 if (arrays.Count > 0) return ElementOf(Pick(arrays), 1);
                 // nothing of this kind to read: the other kind's bits
                 return new As { Kind = kind, Operand = Leaf(kind == Kind.Int ? Kind.U32 : Kind.Int) };
+            }
+
+            /// <summary>One of the variables that hold 8 bits.</summary>
+            Variable Tiny() => Pick(tree.Globals.Where(g => g.Kind == Kind.U8).ToList());
+
+            /// <summary>An index below length: a loop's counter that stays there, or anything masked into it.</summary>
+            Expr Inside(int length, int depth)
+            {
+                var inside = loops.Where(l => l.Rounds > 0 && l.Rounds <= length).ToList();
+                if (inside.Count > 0 && Chance(50)) return new Read { Variable = Pick(inside).Counter, Kind = Kind.Int };
+                return new Binary { Op = "&", Kind = Kind.Int, Left = Expression(Kind.Int, depth), Right = new Constant { Kind = Kind.Int, Number = (uint)(length - 1) } };
             }
 
             Expr ElementOf(ArrayRef array, int depth)
@@ -1095,6 +1212,8 @@ namespace Phi.Cli
                     var (through, pick) = HowCalled(callee);
                     return new Call { Kind = Kind.Int, Method = callee, Arguments = Arguments(callee, depth - 1), Pointers = PointersFor(callee), Through = through, Pick = pick };
                 }
+                if (roll >= 18 && roll < 22 && kind == Kind.Int && Writable(kind) is { Count: > 0 } nudged)
+                    return new Nudge { Kind = kind, Variable = Pick(nudged) };
 
                 Expr left = Expression(kind, depth - 1);
                 string op = Pick(new[] { "+", "+", "-", "-", "*", "*", "&", "|", "^", "<<", ">>", "/", "/", "%", "%" });
@@ -1266,6 +1385,22 @@ namespace Phi.Cli
                 }
 
                 Kind kind = Chance(70) ? Kind.Int : Kind.U32;
+                if (roll >= 61 && roll < 67 && Copy(kind) is Stmt copy) return copy;
+                if (roll >= 67 && roll < 72 && !function && depth < 3 && loops.Count < 2) return Plain();
+                if (roll >= 72 && roll < 76 && !function)
+                {
+                    Expr written = Expression(Kind.Int, 2);
+                    Expr row = Inside(Rows, 1), column = Inside(Columns, 1);
+                    return new CellWrite { Cell = new Cell { Kind = Kind.Int, Row = row, Column = column }, Value = written };
+                }
+                if (roll >= 76 && roll < 79 && !function)
+                {
+                    ArrayInfo slid = Pick(tree.Arrays);
+                    int half = slid.Length / 2;
+                    Expr to = Inside(half, 1), from = Inside(half, 1);
+                    return new Slide { Array = slid, To = to, From = from, Count = random.Next(1, half + 1) };
+                }
+                if (roll >= 79 && roll < 83 && !function) return Small();
                 List<Variable> writable = Writable(kind);
                 if (writable.Count == 0)
                 {
@@ -1277,7 +1412,89 @@ namespace Phi.Cli
                     // (a function with nothing of its own to change: a test that does nothing)
                     return new If { Condition = MakeCondition(), Then = new List<Stmt>() };
                 }
-                return new Assign { Target = Pick(writable), Op = Pick(new[] { "is", "is", "is", "++", "--" }), Value = Expression(kind, 3) };
+                var assign = new Assign { Target = Pick(writable), Op = Pick(new[] { "is", "is", "is", "++", "--" }), Value = Expression(kind, 3) };
+                assign.Called = assign.Op == "is" && assign.Value is Call && Chance(50);
+                return assign;
+            }
+
+            /// <summary>x is y; another variable as it is, or null when there's no other.</summary>
+            Stmt? Copy(Kind kind)
+            {
+                List<Variable> writable = Writable(kind);
+                if (writable.Count == 0) return null;
+                Variable target = Pick(writable);
+                List<Variable> readable = Readable(kind);
+                if (readable.Count == 0) return null;
+                Variable from = Pick(readable);
+                return from == target ? null : new Assign { Target = target, Value = new Read { Variable = from, Kind = kind } };
+            }
+
+            /// <summary>A variable of 8 bits: anything cut to them, or an element or the other one added to it, which goes round at 256.</summary>
+            Stmt Small()
+            {
+                Variable target = Tiny();
+                int form = random.Next(3);
+                Expr value = form switch
+                {
+                    0 => new Binary { Op = "&", Kind = Kind.Int, Left = Expression(Kind.Int, 2), Right = new Constant { Kind = Kind.Int, Number = 255 } },
+                    1 => ElementOf(Whole(tree.Arrays[^1]), 1),
+                    _ => new Read { Variable = Tiny(), Kind = Kind.Int },
+                };
+                return new Assign { Target = target, Value = value, Op = form == 0 ? "is" : Chance(30) ? "--" : "++" };
+            }
+
+            /// <summary>
+            /// A loop over an array with one or two statements in it that are each as simple as they can be, which is what's
+            /// done several elements at a time.
+            /// </summary>
+            Stmt Plain()
+            {
+                Variable counter = NewCounter();
+                ArrayRef place = Pick(ArraysHere());
+                int rounds = Chance(50) ? random.Next(1, place.Length + 1) : place.Length;
+                loops.Add((counter, rounds));
+                var body = new List<Stmt>();
+                int count = random.Next(1, 3);
+                for (int i = 0; i < count; i++)
+                {
+                    Expr item = At(place, counter);
+                    int form = random.Next(4);
+                    if (form == 0 && Writable(place.Element) is { Count: > 0 } writable) body.Add(new Assign { Target = Pick(writable), Op = "++", Value = item });
+                    else if (form == 1 && place.Kind == ArrayKind.U8) body.Add(new Assign { Target = Tiny(), Op = "++", Value = item });
+                    else body.Add(Simple(item, place.Element, counter, rounds));
+                }
+                loops.RemoveAt(loops.Count - 1);
+                Expr limit = new Constant { Kind = Kind.Int, Number = (uint)rounds };
+                if (rounds >= 8 && Chance(25))
+                {
+                    // (an element, which the loop itself may change)
+                    var low = new Binary { Op = "&", Kind = Kind.Int, Left = ElementOf(Whole(tree.Arrays[0]), 1), Right = new Constant { Kind = Kind.Int, Number = 7 } };
+                    limit = new Binary { Op = "+", Kind = Kind.Int, Left = low, Right = new Constant { Kind = Kind.Int, Number = 1 } };
+                }
+                return new Loop { Counter = counter, Limit = limit, Body = body };
+            }
+
+            /// <summary>The element a loop's counter is at.</summary>
+            static Expr At(ArrayRef place, Variable counter) =>
+                new Element { Array = place, Kind = place.Element, Index = new Read { Variable = counter, Kind = Kind.Int } };
+
+            /// <summary>An array's element, worked out of another's and one more thing, in a plain loop.</summary>
+            Stmt Simple(Expr item, Kind element, Variable counter, int rounds)
+            {
+                List<ArrayRef> fits = ArraysHere().Where(a => a.Element == element && a.Length >= rounds).ToList();
+                string op = Pick(PlainOps);
+                Expr right;
+                if (op == ">>") right = new Constant { Kind = Kind.Int, Number = (uint)random.Next(0, 32) };
+                else if (Chance(40)) right = At(Pick(fits), counter);
+                else if (Chance(50)) right = new Constant { Kind = element, Number = SomeNumber(element) };
+                else if (Readable(element) is { Count: > 0 } readable) right = new Read { Variable = Pick(readable), Kind = element };
+                else right = new Constant { Kind = element, Number = 3 };
+                return new Store
+                {
+                    Array = Pick(fits),
+                    Index = new Read { Variable = counter, Kind = Kind.Int },
+                    Value = new Binary { Op = op, Kind = element, Left = item, Right = right },
+                };
             }
         }
     }
