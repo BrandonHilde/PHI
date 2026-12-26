@@ -1,0 +1,162 @@
+# The edges of data.list, data.queue, data.wide, data.json and user.dates: a place that isn't there,
+# one of the list's own put in again, a number divided by itself, the lowest i64 and years before 1.
+use data.list;
+use data.queue;
+use data.wide;
+use data.json;
+use user.dates;
+
+struct.Named
+{
+	int a;
+	new str name;
+}
+
+phi.DataEdges:Program
+{
+	call Main;
+
+	[Main]
+		call Lists;
+		call Queues;
+		call Wides;
+		call Jsons;
+		call Dated;
+	[end]
+
+	[Lists]
+		new List<int> a;
+		while int i: 1; i <= 3; i++;
+			call a.Add: i;
+		;;
+		int places: 3 99 -1 -2147483648;
+		while each p in places
+			if call a.RemoveAt: p throws err
+				log 'nothing to take out at ' p ': ' err.text;
+			;;
+			call Show: a;
+		;;
+		int wrong: 4 -1;
+		while each w in wrong
+			if call a.Insert: w 7 throws err
+				log 'nothing goes in at ' w ': ' err.text;
+			;;
+			call Show: a;
+		;;
+		call a.Insert: 3 4;
+		call a.Insert: 0 0;
+		call a.RemoveAt: 4;
+		call a.RemoveAt: 0;
+		log 'and where there is something';
+		call Show: a;
+		call a.Clear;
+		if call a.RemoveAt: 0 throws err
+			log 'an empty one: ' err.text;
+		;;
+		if call a.RemoveAt: -1 throws err
+			log ', ' err.text;
+		;;
+		call a.Add: 5;
+		call Show: a;
+
+		# its own items, from before the place and after it
+		new List<str> names;
+		call names.Add: 'zero, a text long enough for the heap';
+		call names.Add: 'one';
+		call names.Add: 'two, a text long enough for the heap';
+		call names.Insert: 0 names.items:2;
+		call names.Insert: 3 names.items:1;
+		call names.Insert: 2 names.items:2;
+		while each n in names.items
+			log '    ' n '\n';
+		;;
+		new List<Named> people;
+		while int k: 0; k < 3; k++;
+			new Named p;
+			p.a is k;
+			p.name is ('name ' k);
+			call people.Add: p;
+		;;
+		call people.Insert: 0 people.items:2;
+		call people.Insert: 1 people.items:1;
+		while int j: 0; j < people.items.len; j++;
+			log '    ' people.items:j.a ' ' people.items:j.name '\n';
+		;;
+	[end]
+
+	[Show: List<int> a;]
+		log ' ->';
+		while each x in a.items
+			log ' ' x;
+		;;
+		log '\n';
+	[end]
+
+	[Queues]
+		new Queue<int> q;
+		while int round: 0; round < 2; round++;
+			if call q.Take throws err
+				log 'an empty queue: ' err.text '\n';
+			;;
+		;;
+		call q.Add: 7;
+		call q.Add: 8;
+		log 'then two are added: ' (q.Count) ' ' (q.Take);
+		log ' ' (q.Take) ' ' (q.Count) '\n';
+		if call q.Take throws err
+			log 'and it\'s empty again: ' err.text '\n';
+		;;
+		call q.Add: 9;
+		log 'one more: ' (q.Count) ' ' (q.Take) '\n';
+		new Queue<str> t;
+		if call t.Take throws err
+			log 'of texts: ' err.text;
+		;;
+		call t.Add: 'here';
+		log ' ' (t.Count) ' ' (t.Front) '\n';
+	[end]
+
+	[Wides]
+		i64 all: 5 -5 1 -1 9223372036854775807;
+		while each n in all
+			Wide x;
+			Wide rest;
+			str t: '';
+			call x.Set: n;
+			call x.Divide: x rest;
+			call x.Write: t;
+			log n ' by itself: ' t;
+			call rest.Write: t;
+			log ' and ' t ' left\n';
+		;;
+	[end]
+
+	[Jsons]
+		new JsonWriter w;
+		call w.OpenList;
+		call w.Whole: -9223372036854775807 - 1;
+		call w.Whole: 9223372036854775807;
+		call w.CloseList;
+		str t: (w.text.Text);
+		new Json js;
+		bln ok: (js.Parse: t t.len);
+		log t ' read back: ' (js.Whole: (js.First: 0)) ' ' (js.Whole: (js.Next: (js.First: 0))) '\n';
+		t is '[-9223372036854775809, 9223372036854775808, -7.9, 7.9, -0, 1e3, 1.5e3, 15E-1, -9223372036854775808.5]';
+		ok is (js.Parse: t t.len);
+		int v: (js.First: 0);
+		while v >= 0
+			log '    ' (js.Text: v) ': ' (js.Whole: v) '\n';
+			v is (js.Next: v);
+		;;
+	[end]
+
+	[Dated]
+		# (the start of the years 10000, 999, 1, 0, -1, -43 and -1000)
+		i64 days: 2932897 -354650 -719162 -719528 -719893 -735233 -1084770;
+		while each d in days
+			new Date at_;
+			call at_.Set: d * 86400;
+			log at_.year ': ' (at_.Text) ' ' ((at_.Seconds) is d * 86400) '\n';
+		;;
+	[end]
+}

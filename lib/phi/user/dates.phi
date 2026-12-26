@@ -59,7 +59,8 @@ struct.Date
 		new ZoneFile calendar;
 	[end: (calendar.DaysTo: year month day) * 86400 + hour * 3600 + minute * 60 + second]
 
-	# 2026-12-22 20:15:07
+	# 2026-12-22 20:15:07 (a year before 1 has its sign first: -0044-03-15, as ISO 8601 has it, where
+	# 0000 is the year before 1)
 	[Text: : str]
 		new Buffer text;
 		call Padded: text year 4;
@@ -77,6 +78,10 @@ struct.Date
 	[end: whole]
 
 	[Padded: Buffer text; int n: 0; int width: 2;]
+		if n < 0
+			call text.AddByte: '-';
+			n is 0 - n;
+		;;
 		int power: 10;
 		while int i: 1; i < width; i++;
 			if n < power

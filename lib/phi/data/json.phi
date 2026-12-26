@@ -417,7 +417,8 @@ struct.Json
 		if not (Has: value) return 0;
 	[end: values:value.length]
 
-	# a number, as a whole one: what's before its point; 0 for anything else
+	# a number, as a whole one: what's before its point; 0 for anything else, as for one an i64 can't
+	# hold and one with an exponent (1e3, 1.5e3)
 	[Whole: int value: -1; : i64]
 		if not (Is: value JsonKind.NUMBER) return 0;
 		ptr<u8> text: (Text: value);
@@ -427,9 +428,18 @@ struct.Json
 		;;
 		u64 n: 0;
 		int used: (Numbers.Whole: text + i 10 addr n);
-		u8 after: text:(i + used);
-		if used < 0 or n > 0x7FFFFFFFFFFFFFFF or after is 'e' or after is 'E' return 0;
-		if i is 1 return 0 - n as i64;
+		# (there's one more below 0 than above: -9223372036854775808)
+		u64 most: 0x7FFFFFFFFFFFFFFF;
+		if i is 1
+			most++;
+		;;
+		if used < 0 or n > most return 0;
+		int k: i + used;
+		while text:k is not 0
+			if text:k is 'e' or text:k is 'E' return 0;
+			k++;
+		;;
+		if i is 1 return (0 - n) as i64;
 	[end: n as i64]
 
 	[Number: int value: -1; : f64]

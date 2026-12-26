@@ -71,8 +71,11 @@ struct.Queue<Item>
 	[Count]
 	[end: items.len - first]
 
-	# the oldest, which leaves the queue
+	# the oldest, which leaves the queue (nothing leaves an empty one: it's as it was after the error)
 	[Take]
+		if first >= items.len
+			throw 'index out of range';
+		;;
 		first++;
 	[end: items:(first - 1)]
 

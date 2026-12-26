@@ -1,0 +1,47 @@
+nothing to take out at 3: index out of range -> 1 2 3
+nothing to take out at 99: index out of range -> 1 2 3
+nothing to take out at -1: index out of range -> 1 2 3
+nothing to take out at -2147483648: index out of range -> 1 2 3
+nothing goes in at 4: index out of range -> 1 2 3
+nothing goes in at -1: index out of range -> 1 2 3
+and where there is something -> 1 2 3
+an empty one: index out of range, index out of range -> 5
+    two, a text long enough for the heap
+    zero, a text long enough for the heap
+    one
+    one
+    zero, a text long enough for the heap
+    two, a text long enough for the heap
+    2 name 2
+    0 name 0
+    0 name 0
+    1 name 1
+    2 name 2
+an empty queue: index out of range
+an empty queue: index out of range
+then two are added: 2 7 8 0
+and it's empty again: index out of range
+one more: 1 9
+of texts: index out of range 1 here
+5 by itself: 1 and 0 left
+-5 by itself: 1 and 0 left
+1 by itself: 1 and 0 left
+-1 by itself: 1 and 0 left
+9223372036854775807 by itself: 1 and 0 left
+[-9223372036854775808,9223372036854775807] read back: -9223372036854775808 9223372036854775807
+    -9223372036854775809: 0
+    9223372036854775808: 0
+    -7.9: -7
+    7.9: 7
+    -0: 0
+    1e3: 0
+    1.5e3: 0
+    15E-1: 0
+    -9223372036854775808.5: -9223372036854775808
+10000: 10000-01-01 00:00:00 1
+999: 0999-01-01 00:00:00 1
+1: 0001-01-01 00:00:00 1
+0: 0000-01-01 00:00:00 1
+-1: -0001-01-01 00:00:00 1
+-43: -0043-01-01 00:00:00 1
+-1000: -1000-01-01 00:00:00 1

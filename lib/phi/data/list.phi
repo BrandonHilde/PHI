@@ -27,7 +27,8 @@
 #   new List<Player> team;                      # a struct: Add keeps a copy
 #
 # The values are the array items, which is the program's to read, index and walk; the
-# methods are for what takes more than a line. Not every method suits every type: Largest,
+# methods are for what takes more than a line. A place outside the list is an error, as an
+# index past an array's end is, and leaves the list as it was. Not every method suits every type: Largest,
 # Smallest, Sort and Sum are for what can be compared and added (numbers, and
 # text, in the order of its bytes), and First, Last and Pop hand a value back, which a struct is given another way
 # (team.items:0). A method that doesn't suit a list's type is left out of the program
@@ -53,17 +54,29 @@ struct.List<Item>
 	# item goes in at place, and what was there and after moves along; place is from 0 to
 	# Count (which is Add)
 	[Insert: int place; Item item;]
+		if place < 0 or place > items.len
+			throw 'index out of range';
+		;;
+		# a copy of it past the end till the others have moved: item can be one of the list's own, and
+		# then it moves too
 		items++ item;
-		int i: items.len - 1;
+		items++;
+		int kept: items.len - 1;
+		items:kept is items:(kept - 1);
+		int i: kept - 1;
 		while i > place
 			items:i is items:(i - 1);
 			i--;
 		;;
-		items:place is item;
+		items:place is items:kept;
+		items.len is kept;
 	[end]
 
 	# the one at place is taken out, and those after it move back
 	[RemoveAt: int place;]
+		if place < 0 or place >= items.len
+			throw 'index out of range';
+		;;
 		int last: items.len - 1;
 		while int i: place; i < last; i++;
 			items:i is items:(i + 1);

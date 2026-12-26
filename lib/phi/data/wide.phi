@@ -136,10 +136,10 @@ struct.Wide
 		;;
 		bln minus: high < 0;
 		bln other_minus: b.high < 0;
+		Wide by: b;                 # (kept before this changes: b can be this number itself)
 		if minus
 			call Negate;
 		;;
-		Wide by: b;
 		if other_minus
 			call by.Negate;
 		;;
