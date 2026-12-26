@@ -1,0 +1,10 @@
+a file made up as it's read: 1
+an empty one: 0 1
+written 196001010000: -315619200000 1
+written 196912312359.59: -1000 1
+written 203801190314.08: 2147483648000 1
+written 205001010000: 2524608000000 1
+written 202001010000: 1577836800000 1
+all of it: 1 3
+with a folder that can't be read, it says so: 1, and has the rest: 1
+gone: 1

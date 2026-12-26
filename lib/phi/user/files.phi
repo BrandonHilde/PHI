@@ -57,8 +57,20 @@ phi.Files:Program
 		i64 length: (OS.FileSize: path);
 		if length < 0 or length > 0x7FFFFFF0 return 0;
 		int most: length as int;
+		# (Linux says 0 for what it makes up as it's read, as in /proc: so that's read till there's no
+		# more of it)
+		bln unsaid: most is 0;
+		if unsaid
+			most is 4096;
+		;;
 		ptr<u8> bytes: new u8[most + 1];
 		int got: (OS.ReadFile: path bytes most);
+		while unsaid and got is most and most < 0x40000000
+			free bytes;
+			most is most * 2;
+			bytes is new u8[most + 1];
+			got is (OS.ReadFile: path bytes most);
+		;;
 		if got < 0
 			free bytes;
 			return 0;
@@ -212,18 +224,20 @@ struct.Listing
 		call Keep: entries;
 	[end: true throws false]
 
-	# every file in a folder and in the folders in it, however deep (a link to a folder isn't gone into)
+	# every file in a folder and in the folders in it, however deep (a link to a folder isn't gone
+	# into); false if any of them can't be read, and then what's in the others is there all the same
 	[All: ptr<u8> path: 0; : bln]
 		names.len is 0;
 		kinds.len is 0;
 		new Buffer entries;
-		if not (Deep: path '' entries) return false;
+		bln read: (Deep: path '' entries);
 		call Keep: entries;
-	[end: true throws false]
+	[end: read throws false]
 
 	[Deep: ptr<u8> path: 0; ptr<u8> before: 0; Buffer entries; : bln]
 		new Buffer here;
 		if not (HostFolders.List: path here) return false;
+		bln read: true;
 		int i: 0;
 		while i < here.bytes.len
 			u8 kind: here.bytes:i;
@@ -237,7 +251,9 @@ struct.Listing
 				call inside.Add: before;
 				call inside.Add: name;
 				call inside.AddByte: '/';
-				bln read: (Deep: (folder.Text) (inside.Text) entries);
+				if not (Deep: (folder.Text) (inside.Text) entries)
+					read is false;
+				;;
 			;;
 			elif kind is not HostEntry.FOLDER_LINK
 				call entries.AddByte: kind;
@@ -251,7 +267,7 @@ struct.Listing
 			;;
 			i++;
 		;;
-	[end: true]
+	[end: read]
 
 	# entries (each a kind, a name and a zero) by name
 	[Keep: Buffer entries;]

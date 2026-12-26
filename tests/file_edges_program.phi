@@ -1,0 +1,91 @@
+# The edges of user.files: a file that says it's empty and isn't (Linux's /proc), times before 1970
+# and after 2038, and a folder in a folder that can't be read. Windows has none of these to try, nor
+# macOS the first, so there it's said without trying. The files go in the folder phi test runs from,
+# and are deleted again.
+use user.programs;
+use user.files;
+use user.strings;
+use data.buffer;
+
+phi.FileEdges:Program
+{
+	call Main;
+
+	[Main]
+		bln windows: (Files.Exists: 'C:\\Windows');
+		str top: 'phi-edge-test';
+		bln gone: (Files.DeleteAll: top);
+		if not (Files.MakeFolders: (top '/open/shut')) or not (Files.WriteText: (top '/open/a.txt') 'a') or not (Files.WriteText: (top '/open/shut/b.txt') 'b') or not (Files.WriteText: (top '/z.txt') '')
+			log 'the files couldn\'t be made\n';
+			return;
+		;;
+
+		# all of a file whose size is 0 till it's read
+		str made: '/proc/self/status';
+		bln whole: true;
+		if (Files.Exists: made)
+			int size: 0;
+			ptr<u8> text: (Files.Load: made addr size);
+			whole is text is not 0 and size > 100 and (Strings.Find: text 'Name:') is 0 and text:size is 0;
+			free text;
+			bln copied: (Files.Copy: '/proc/version' (top '/copy.txt'));
+			whole is whole and copied and (OS.FileSize: (top '/copy.txt')) > 10;
+			gone is (Files.DeleteAll: (top '/copy.txt'));
+			# (more than is asked for at first)
+			new Buffer symbols;
+			whole is whole and (Files.Read: '/proc/kallsyms' symbols) and symbols.bytes.len > 100000;
+		;;
+		log 'a file made up as it\'s read: ' whole '\n';
+		int none: -1;
+		ptr<u8> blank: (Files.Load: (top '/z.txt') addr none);
+		log 'an empty one: ' none ' ' (blank is not 0 and blank:0 is 0) '\n';
+		free blank;
+
+		# touch's times are local, so in UTC
+		call Time: windows (top '/z.txt') '196001010000' -315619200000;
+		call Time: windows (top '/z.txt') '196912312359.59' -1000;
+		call Time: windows (top '/z.txt') '203801190314.08' 2147483648000;
+		call Time: windows (top '/z.txt') '205001010000' 2524608000000;
+		call Time: windows (top '/z.txt') '202001010000' 1577836800000;
+
+		# (whoever's root can read it anyway)
+		new Listing all;
+		log 'all of it: ' (all.All: top) ' ' (all.Count) '\n';
+		call Run: windows 'chmod' '000' (top '/open/shut');
+		new Listing inside;
+		bln root: windows or (inside.Read: (top '/open/shut'));
+		bln read: (all.All: top);
+		bln there: false;
+		while each n in all.names
+			if n is 'open/a.txt'
+				there is true;
+			;;
+		;;
+		log 'with a folder that can\'t be read, it says so: ' (root or not read) ', and has the rest: ' there '\n';
+		call Run: windows 'chmod' '755' (top '/open/shut');
+		log 'gone: ' (Files.DeleteAll: top) '\n';
+	[end]
+
+	[Time: bln windows; str path; str when_; i64 expected;]
+		call Run: windows 'touch' '-t' when_ path;
+		i64 written: (Files.Written: path);
+		if windows
+			written is expected;
+		;;
+		log 'written ' when_ ': ' written ' ' (written is expected) '\n';
+	[end]
+
+	[Run: bln windows; str program; str a; str b; str c: '';]
+		if windows return;
+		new Command run;
+		run.program is program;
+		run.arguments++ a b;
+		if c.len > 0
+			run.arguments++ c;
+		;;
+		run.settings++ 'TZ=UTC';
+		if call run.Run throws err
+			log program ': ' err.text '\n';
+		;;
+	[end]
+}

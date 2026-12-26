@@ -38,7 +38,7 @@ phi.LinuxLayout:Linux64
 		if no is not 0 return -1;
 		u64 whole: info:13;
 		size:0 is (whole << 32) | info:12;
-		i64 seconds: info:22;
+		i64 seconds: (((info:23 as u64) << 32) | info:22) as i64;     # (below 0 before 1970)
 		written:0 is seconds * 1000 + info:24 / 1000000;
 	[end: info:6 as int]
 

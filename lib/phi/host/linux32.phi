@@ -5,6 +5,9 @@
 phi.LinuxLayout:Linux32
 {
 	const int LARGE_FILE: 0x8000;         # O_LARGEFILE: a file of 2 GB or more can be opened
+	const int FROM_HERE: -100;            # statx: a path as any call takes it,
+	const int LINK_ITSELF: 0x100;         # not what a link leads to,
+	const u32 WRITTEN: 0x40;              # and when it was last written is what's asked for
 
 	# an open file's size, into size; false if it isn't a regular file
 	[SizeOf: int fd: 0; ptr<u64> size: 0;]
@@ -40,6 +43,19 @@ phi.LinuxLayout:Linux32
 		size:0 is (whole << 32) | info:11;
 		i64 seconds: info:18;
 		written:0 is seconds * 1000 + info:19 / 1000000;
+		if info:18 >= 0x80000000
+			# this call has the low 32 bits only: it's before 1970 or after 2038, which statx knows
+			# (the time is at 112 there). A Linux from before 2017 hasn't got it: 2038 on it is.
+			u32 more[64];
+			int how: 0;
+			if itself
+				how is LINK_ITSELF;
+			;;
+			if (sys.StatX: FROM_HERE path how WRITTEN addr more) is 0
+				seconds is (((more:29 as u64) << 32) | more:28) as i64;
+				written:0 is seconds * 1000 + more:30 / 1000000;
+			;;
+		;;
 	[end: info:4 as int]
 
 	# reading goes on from position; false if Linux says no (_llseek takes its two halves)
@@ -107,4 +123,5 @@ sys.ChangeFolder: 12  ptr<u8> path;
 sys.ReadLink: 85  ptr<u8> path  ptr<u8> target  u32 size;
 sys.Access: 33  ptr<u8> path  int how;
 sys.LStat: 196  ptr<u8> path  ptr<u32> info;
+sys.StatX: 383  int folder  ptr<u8> path  int how  u32 wanted  ptr<u32> info;
 sys.ChangeMode: 15  ptr<u8> path  int mode;
