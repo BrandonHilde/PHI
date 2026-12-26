@@ -31,4 +31,19 @@ the server: 1
 /to/SAME/308: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
 /to/HOST/308: 200 GET [X-Custom: yes] [X-Cookie: kept]
 /to/SCHEME/308: 200 GET [X-Custom: yes] [X-Cookie: kept]
+--- answers that end, and that are cut
+until it closes: 200 all there is
+less than its length: 200 short, then failed: the answer was cut short
+without its last chunk: 200 short, then failed: the answer was cut short
+a chunk of 8000000000000000: 200 , then failed: the answer was cut short
+--- over https
+until it closes: 200 all there is
+less than its length: 200 short, then failed: the answer was cut short
+without its last chunk: 200 short, then failed: the answer was cut short
+a chunk of 8000000000000000: 200 , then failed: the answer was cut short
+/until-torn: 200 the first half,, then failed: the answer was cut short
+/length-torn: 200 whole
+/short-torn: 200 short, then failed: the answer was cut short
+/chunked-torn: 200 whole
+/no-last-chunk-torn: 200 short, then failed: the answer was cut short
 stopped

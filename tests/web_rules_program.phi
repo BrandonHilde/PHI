@@ -1,5 +1,6 @@
 # net.web's rules for what a server or a URL can't be trusted with, over http and https, against
-# support/web_test_server: what a redirect to another server isn't told.
+# support/web_test_server: what a redirect to another server isn't told, and
+# where an answer ends.
 use net.sockets;
 use net.web;
 use support.web_test_server;
@@ -24,6 +25,17 @@ phi.WebRulesProgram:Program
 	log '--- and from https\n';
 	call Secrets: secure;
 
+	log '--- answers that end, and that are cut\n';
+	call Ends: plain;
+	log '--- over https\n';
+	call Ends: secure;
+	# (nobody can vouch for a plain one, but a server that ends without saying so on TLS isn't believed)
+	call Torn: '/until-torn';
+	call Torn: '/length-torn';
+	call Torn: '/short-torn';
+	call Torn: '/chunked-torn';
+	call Torn: '/no-last-chunk-torn';
+
 	call WebTestServer.Stop;
 	log 'stopped\n';
 
@@ -44,6 +56,17 @@ phi.WebRulesProgram:Program
 
 	[Secret: str url;]
 		call Show: (Web.Send: 'GET' url 'Authorization: Bearer x\r\nX-Custom: yes\r\ncookie: id=1\r\nPROXY-AUTHORIZATION: y\r\nX-Cookie: kept\r\n') (WithoutPorts: url);
+	[end]
+
+	[Ends: str base;]
+		call Show: (Web.Get: (base '/until')) 'until it closes';
+		call Show: (Web.Get: (base '/cut')) 'less than its length';
+		call Show: (Web.Get: (base '/no-last-chunk')) 'without its last chunk';
+		call Show: (Web.Get: (base '/huge-chunk')) 'a chunk of 8000000000000000';
+	[end]
+
+	[Torn: str path;]
+		call Show: (Web.Get: (secure path)) path;
 	[end]
 
 	# a URL without the server's ports, which differ from run to run

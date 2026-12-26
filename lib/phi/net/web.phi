@@ -787,7 +787,9 @@ phi.Web:Library
 	[end: true]
 
 	# more into w.held, when it's empty: how much came, 0 once the other side has closed, -1 if it
-	# failed or took too long
+	# failed or took too long. Over TLS the other side has closed when it said so (close_notify):
+	# anyone between here and there can end the TCP connection, and what came before that isn't
+	# known to be all there was
 	[Fill: ptr<WebReply> w: 0;]
 		w.held_at is 0;
 		w.held_length is 0;
@@ -812,7 +814,11 @@ phi.Web:Library
 					error is w.link.session.error;
 					return -1;
 				;;
-				if w.link.session.closed or not going return 0;
+				if w.link.session.closed return 0;
+				if not going
+					error is 'the answer was cut short';
+					return -1;
+				;;
 			;;
 			else
 				int ready: (Tcp.Waiting: w.connection);
@@ -896,7 +902,7 @@ phi.Web:Library
 		while b >= 0 and b is not 10
 			b is (Byte: w);
 		;;
-		if b < 0 or digits is 0
+		if b < 0 or digits is 0 or size < 0    # (below 0: a size no answer has)
 			error is 'the answer was cut short';
 			w.failed is true;
 			return false;
