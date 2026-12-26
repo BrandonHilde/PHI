@@ -1,6 +1,7 @@
 # net.web's rules for what a server or a URL can't be trusted with, over http and https, against
 # support/web_test_server: what a redirect to another server isn't told,
-# where an answer ends, and what isn't sent.
+# where an answer ends, what isn't sent, where redirects lead, and how long a server that never
+# answers is waited for.
 use net.sockets;
 use net.web;
 use support.web_test_server;
@@ -62,6 +63,13 @@ phi.WebRulesProgram:Program
 	call Show: (Web.Send: 'GET' (plain '/sent') 'X-Custom: a\tb; c="d"\r\nX-Empty:\r\n') 'good ones';
 	call Show: (Web.Get: (plain '/hello#a b')) 'a space that isn\'t sent anyway';
 
+	log '--- where redirects lead\n';
+	call Leads: plain;
+	call Leads: secure;
+
+	log '--- a server that never answers\n';
+	call Unanswered;
+
 	call WebTestServer.Stop;
 	log 'stopped\n';
 
@@ -93,6 +101,70 @@ phi.WebRulesProgram:Program
 
 	[Torn: str path;]
 		call Show: (Web.Get: (secure path)) path;
+	[end]
+
+	[Leads: str base;]
+		call Show: (Web.Get: (base '/early')) 'other answers before the real one';
+		call Show: (Web.Get: (base '/dir/no-scheme')) '//host/path';
+		call Show: (Web.Get: (base '/dir/query?a=1/2')) '?query';
+		call Show: (Web.Get: (base '/to-ftp')) 'another scheme';
+		call How: base 'HEAD' 301;
+		call How: base 'HEAD' 303;
+		call How: base 'GET' 302;
+		call How: base 'PUT' 302;
+		call How: base 'PUT' 303;
+		call How: base 'POST' 302;
+		call How: base 'POST' 303;
+		call How: base 'POST' 307;
+		call How: base 'DELETE' 301;
+	[end]
+
+	# what a verb with something to send becomes, and whether that goes on
+	[How: str base; str verb; int status: 0;]
+		WebTestServer.verb is '';
+		ptr<u8> body: 'body';
+		u32 length: 4;
+		if verb is 'GET' or verb is 'HEAD'
+			body is 0;
+			length is 0;
+		;;
+		call Show: (Web.Send: verb (base '/to/SAME/' status) 'X-Custom: yes\r\n' body length) ('a ' verb ' and a ' status);
+		log '    asked with a ' WebTestServer.verb '\n';
+	[end]
+
+	# Something that never answers: a listener that doesn't accept, with as many connections waiting
+	# as it lets, where the system then says nothing to the next one (Linux). macOS refuses it, but
+	# says nothing for 127.0.0.2, which isn't an address of its own.
+	[Unanswered]
+		u32 home: (Net.ParseIp: '127.0.0.1');
+		u32 port: WebTestServer.dns_port + 1;
+		int full: -1;
+		while full < 0
+			port++;
+			full is (Tcp.Listen: port 1);
+		;;
+		int waiting[20];
+		int state: 1;
+		int count: 0;
+		while state is 1 and count < 20
+			waiting:count is (OS.TcpBegin: home port);
+			call OS.Sleep: 50;
+			state is (OS.TcpState: waiting:count);
+			count++;
+		;;
+		str address: '127.0.0.1';
+		if state is not 0
+			address is '127.0.0.2';
+		;;
+		Web.timeout is 700;
+		int start: (OS.GetTicks);
+		int r: (Web.Get: ('http://' address ':' port '/'));
+		int took: (OS.GetTicks) - start;
+		log 'not answered: ' r ', ' Web.error ', in the time it was given: ' (took >= 600 and took < 5000) '\n';
+		while int i: 0; i < count; i++;
+			call Tcp.Close: waiting:i;
+		;;
+		call Tcp.StopListening: full;
 	[end]
 
 	[Refused: str url; str what;]

@@ -2532,7 +2532,8 @@ A URL with a space or a control character in it is refused, as are headers that 
 of a name, a colon and a value, each ending `\r\n`: any of those could say something else to the
 server than was meant. Check what a program puts in a header's value from someone else's text, as a
 `\r\n` there makes two good lines of it. A redirect to another scheme, host or port isn't given the request's `Authorization`, `Cookie` or
-`Proxy-Authorization` headers.
+`Proxy-Authorization` headers. A 303, and a 301 or 302 that answers a `POST`, is followed with a
+`GET`, and without the headers and data sent; any other goes on as it was asked.
 
 A certificate must check out for an `https://` URL, against the roots in `crypto.roots` unless a
 program has trusted its own with `X509.Trust`. Those are only a few, so a site that goes back to

@@ -94,7 +94,7 @@ phi.Web:Library
 	const int CHUNKED: 2;
 	const int UNTIL_CLOSE: 3;
 
-	int timeout: 15000;                  # ms a request waits for the server, each time it waits
+	int timeout: 15000;                  # ms a request waits for the server, each time it waits (to connect, too)
 	str error: [127];                    # why the last thing failed
 	WebReply replies[16];
 	lock slots;
@@ -274,8 +274,8 @@ phi.Web:Library
 				call Close: r;
 				return -1;
 			;;
-			u8 location[2048];
-			int found: (HeaderOf: w 'Location' addr location 2048);
+			u8 location[2049];                   # (one more than a URL can be, to tell one that's too long)
+			int found: (HeaderOf: w 'Location' addr location 2049);
 			int status: w.status;
 			bln moved: status is 301 or status is 302 or status is 303 or status is 307 or status is 308;
 			if not moved or found <= 0 break;
@@ -290,7 +290,7 @@ phi.Web:Library
 			bln from_secure: w.secure;
 			u32 from_port: w.port;
 			str from_host: w.host;
-			if not (Follow: w addr location)
+			if found > w.url.max or not (Follow: w addr location)
 				error is 'a redirect to somewhere that can\'t be asked';
 				call Close: r;
 				return -1;
@@ -299,8 +299,10 @@ phi.Web:Library
 				call Close: r;
 				return -1;
 			;;
-			# (what's sent with a POST doesn't go on to where a 301, 302 or 303 goes)
-			if status is 303 or status is 301 or status is 302
+			# A 303 is asked for with a GET, and so is where a 301 or 302 sends a POST; what was
+			# sent with it doesn't go on. Anything else goes on as it was: a HEAD stays one.
+			bln getting: (Same: verb 'GET') or (Same: verb 'HEAD');
+			if (status is 303 and not getting) or ((status is 301 or status is 302) and (Same: verb 'POST'))
 				verb is 'GET';
 				data is 0;
 				length is 0;
@@ -440,11 +442,12 @@ phi.Web:Library
 		if not (Write: w request request_length) return false;
 		if data is not 0 and length > 0 and not (Write: w data length) return false;
 
-		# (a 100 Continue goes before the real answer)
+		# (a 100 Continue, a 103 Early Hints and others like them go before the real answer; a 101,
+		# which a program's own headers would have to ask for, is one)
 		bln more: true;
 		while more
 			if not (ReadHeaders: w) return false;
-			more is (w.status is 100);
+			more is (w.status < 200 and w.status is not 101);
 		;;
 		call Understand: w verb;
 		w.understood is true;
@@ -564,22 +567,41 @@ phi.Web:Library
 		;;
 	[end: true]
 
-	# w.url is where a redirect says: a whole URL, one from the root of this host, or one beside
-	# what was asked
+	# w.url is where a redirect says: a whole URL, one with no scheme (//host/path), one from the
+	# root of this host, one beside what was asked, or what was asked with another ?query; false
+	# for one of another scheme
 	[Follow: ptr<WebReply> w: 0; ptr<u8> location: 0;]
 		if (StartsWith: location 'https://') or (StartsWith: location 'http://')
 			w.url is location;
 			return true;
 		;;
+		int named: 0;                         # past a scheme's letters, if it has one
+		while (location:named >= 'a' and location:named <= 'z') or (location:named >= 'A' and location:named <= 'Z')
+			named++;
+		;;
+		if location:named is ':' return false;
 		str next: 'http';
 		if w.secure
 			next++ 's';
 		;;
-		next++ '://';
+		next++ ':';
+		if location:0 is '/' and location:1 is '/'
+			next++ location;
+			if next.len > w.url.max return false;
+			w.url is addr next:0;
+			return true;
+		;;
+		next++ '//';
 		next++ w.host;
 		next++ ':';
 		next++ w.port;
 		if location:0 is '/'
+			next++ location;
+		;;
+		elif location:0 is '?' or location:0 is '#'
+			while int k: 0; k < w.path.len and (location:0 is '#' or w.path:k is not '?'); k++;
+				next++ w.path:k;
+			;;
 			next++ location;
 		;;
 		else
@@ -613,7 +635,7 @@ phi.Web:Library
 			return false;
 		;;
 		call watch.Restart;
-		w.connection is (Tcp.Connect: address w.port);
+		w.connection is (Tcp.Connect: address w.port timeout);
 		atomic connecting_us++ (watch.Microseconds) as u32;
 		if w.connection < 0
 			error is 'could not connect';

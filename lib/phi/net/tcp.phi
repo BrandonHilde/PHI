@@ -128,21 +128,23 @@ phi.Tcp:Kernel
 
 	# ---------------------------------------------------------------- for clients
 
-	# connect to a port; a connection number, or -1 if nobody answered (or refused)
-	[Connect: u32 to: 0; u32 port: 0;]
+	# connect to a port; a connection number, or -1 if nobody answered (or refused), in wait ms at
+	# most (0: until its SYN has been sent as often as it is)
+	[Connect: u32 to: 0; u32 port: 0; int wait: 0;]
 		call Net.Lock;
-		int result: (ConnectLocked: to port);
+		int result: (ConnectLocked: to port wait);
 		call Net.Unlock;
 	[end: result throws below 0]
 
 	# Connect's work, holding the network's lock
-	[ConnectLocked: u32 to: 0; u32 port: 0;]
+	[ConnectLocked: u32 to: 0; u32 port: 0; int wait: 0;]
+		int start: (OS.GetTicks);
 		int handle: (Begin: to port);
 		if handle < 0 return -1;
-		while (State: handle) is 0
+		while (State: handle) is 0 and (wait <= 0 or (OS.GetTicks) - start < wait)
 			call Net.Wait;
 		;;
-		if (State: handle) < 0
+		if (State: handle) <= 0
 			call Forget: handle;
 			return -1;
 		;;

@@ -252,14 +252,16 @@ phi.Tcp:Program
 
 	int timeout: 10000;                   # how long Read and Write wait, in ms
 
-	# connect to a port; a connection number, or -1 if nobody answered (or refused)
-	[Connect: u32 to: 0; u32 port: 0;]
+	# connect to a port; a connection number, or -1 if nobody answered (or refused), in wait ms at
+	# most (0: for as long as the system tries, which can be over a minute)
+	[Connect: u32 to: 0; u32 port: 0; int wait: 0;]
 		int handle: (OS.TcpBegin: to port);
 		if handle < 0 return -1;
-		while (OS.TcpState: handle) is 0
+		int start: (OS.GetTicks);
+		while (OS.TcpState: handle) is 0 and (wait <= 0 or (OS.GetTicks) - start < wait)
 			call OS.Sleep: 1;
 		;;
-		if (OS.TcpState: handle) < 0
+		if (OS.TcpState: handle) <= 0
 			call OS.TcpClose: handle;
 			return -1;
 		;;

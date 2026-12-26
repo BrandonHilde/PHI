@@ -1,14 +1,14 @@
 the server: 1
 --- redirected with secrets
-/to/SAME/301: 200 GET
-/to/HOST/301: 200 GET
-/to/SCHEME/301: 200 GET
-/to/SAME/302: 200 GET
-/to/HOST/302: 200 GET
-/to/SCHEME/302: 200 GET
-/to/SAME/303: 200 GET
-/to/HOST/303: 200 GET
-/to/SCHEME/303: 200 GET
+/to/SAME/301: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
+/to/HOST/301: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SCHEME/301: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SAME/302: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
+/to/HOST/302: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SCHEME/302: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SAME/303: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
+/to/HOST/303: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SCHEME/303: 200 GET [X-Custom: yes] [X-Cookie: kept]
 /to/SAME/307: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
 /to/HOST/307: 200 GET [X-Custom: yes] [X-Cookie: kept]
 /to/SCHEME/307: 200 GET [X-Custom: yes] [X-Cookie: kept]
@@ -16,15 +16,15 @@ the server: 1
 /to/HOST/308: 200 GET [X-Custom: yes] [X-Cookie: kept]
 /to/SCHEME/308: 200 GET [X-Custom: yes] [X-Cookie: kept]
 --- and from https
-/to/SAME/301: 200 GET
-/to/HOST/301: 200 GET
-/to/SCHEME/301: 200 GET
-/to/SAME/302: 200 GET
-/to/HOST/302: 200 GET
-/to/SCHEME/302: 200 GET
-/to/SAME/303: 200 GET
-/to/HOST/303: 200 GET
-/to/SCHEME/303: 200 GET
+/to/SAME/301: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
+/to/HOST/301: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SCHEME/301: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SAME/302: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
+/to/HOST/302: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SCHEME/302: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SAME/303: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
+/to/HOST/303: 200 GET [X-Custom: yes] [X-Cookie: kept]
+/to/SCHEME/303: 200 GET [X-Custom: yes] [X-Cookie: kept]
 /to/SAME/307: 200 GET [Authorization: Bearer x] [X-Custom: yes] [cookie: id=1] [PROXY-AUTHORIZATION: y] [X-Cookie: kept]
 /to/HOST/307: 200 GET [X-Custom: yes] [X-Cookie: kept]
 /to/SCHEME/307: 200 GET [X-Custom: yes] [X-Cookie: kept]
@@ -71,4 +71,55 @@ a redirect to a URL with those in it: failed: the URL has a space or a control c
 good ones: 200 GET [X-Custom: a	b; c="d"] [X-Empty:]
 a space that isn't sent anyway: 200 hello, web
 
+--- where redirects lead
+other answers before the real one: 200 after
+
+//host/path: 200 GET
+?query: 200 query
+
+another scheme: failed: a redirect to somewhere that can't be asked
+a HEAD and a 301: 200 
+    asked with a HEAD
+a HEAD and a 303: 200 
+    asked with a HEAD
+a GET and a 302: 200 GET [X-Custom: yes]
+    asked with a GET
+a PUT and a 302: 200 PUT [Content-Length: 4] [X-Custom: yes]body
+    asked with a PUT
+a PUT and a 303: 200 GET
+    asked with a GET
+a POST and a 302: 200 GET
+    asked with a GET
+a POST and a 303: 200 GET
+    asked with a GET
+a POST and a 307: 200 POST [Content-Length: 4] [X-Custom: yes]body
+    asked with a POST
+a DELETE and a 301: 200 DELETE [Content-Length: 4] [X-Custom: yes]body
+    asked with a DELETE
+other answers before the real one: 200 after
+
+//host/path: 200 GET
+?query: 200 query
+
+another scheme: failed: a redirect to somewhere that can't be asked
+a HEAD and a 301: 200 
+    asked with a HEAD
+a HEAD and a 303: 200 
+    asked with a HEAD
+a GET and a 302: 200 GET [X-Custom: yes]
+    asked with a GET
+a PUT and a 302: 200 PUT [Content-Length: 4] [X-Custom: yes]body
+    asked with a PUT
+a PUT and a 303: 200 GET
+    asked with a GET
+a POST and a 302: 200 GET
+    asked with a GET
+a POST and a 303: 200 GET
+    asked with a GET
+a POST and a 307: 200 POST [Content-Length: 4] [X-Custom: yes]body
+    asked with a POST
+a DELETE and a 301: 200 DELETE [Content-Length: 4] [X-Custom: yes]body
+    asked with a DELETE
+--- a server that never answers
+not answered: -1, could not connect, in the time it was given: 1
 stopped
