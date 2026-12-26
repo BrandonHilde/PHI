@@ -2528,7 +2528,10 @@ u8 kind[64];
 int n: (Web.Header: posted 'Content-Type' addr kind 64);   # its length; -1 if there's none
 ```
 
-A redirect to another scheme, host or port isn't given the request's `Authorization`, `Cookie` or
+A URL with a space or a control character in it is refused, as are headers that aren't whole lines
+of a name, a colon and a value, each ending `\r\n`: any of those could say something else to the
+server than was meant. Check what a program puts in a header's value from someone else's text, as a
+`\r\n` there makes two good lines of it. A redirect to another scheme, host or port isn't given the request's `Authorization`, `Cookie` or
 `Proxy-Authorization` headers.
 
 A certificate must check out for an `https://` URL, against the roots in `crypto.roots` unless a

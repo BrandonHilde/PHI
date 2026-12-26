@@ -46,4 +46,29 @@ a chunk of 8000000000000000: 200 , then failed: the answer was cut short
 /short-torn: 200 short, then failed: the answer was cut short
 /chunked-torn: 200 whole
 /no-last-chunk-torn: 200 short, then failed: the answer was cut short
+--- what isn't sent
+lines in the path: failed: the URL has a space or a control character in it
+a space in the path: failed: the URL has a space or a control character in it
+an LF: failed: the URL has a space or a control character in it
+a CR: failed: the URL has a space or a control character in it
+a tab: failed: the URL has a space or a control character in it
+a delete character: failed: the URL has a space or a control character in it
+lines in the host: failed: the URL has a space or a control character in it
+a space in the host: failed: the URL has a space or a control character in it
+lines after the port: failed: the URL has a space or a control character in it
+an empty line: failed: the request's verb or headers can't be sent: a header is Name: value and ends \r\n
+an LF alone: failed: the request's verb or headers can't be sent: a header is Name: value and ends \r\n
+a CR alone: failed: the request's verb or headers can't be sent: a header is Name: value and ends \r\n
+no end: failed: the request's verb or headers can't be sent: a header is Name: value and ends \r\n
+no colon: failed: the request's verb or headers can't be sent: a header is Name: value and ends \r\n
+a space first: failed: the request's verb or headers can't be sent: a header is Name: value and ends \r\n
+a space before the colon: failed: the request's verb or headers can't be sent: a header is Name: value and ends \r\n
+a control character: failed: the request's verb or headers can't be sent: a header is Name: value and ends \r\n
+lines in the verb: failed: the request's verb or headers can't be sent: a header is Name: value and ends \r\n
+no verb: failed: the request's verb or headers can't be sent: a header is Name: value and ends \r\n
+the server was asked: 0
+a redirect to a URL with those in it: failed: the URL has a space or a control character in it
+good ones: 200 GET [X-Custom: a	b; c="d"] [X-Empty:]
+a space that isn't sent anyway: 200 hello, web
+
 stopped

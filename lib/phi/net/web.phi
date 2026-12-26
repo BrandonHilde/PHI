@@ -115,8 +115,12 @@ phi.Web:Library
 	[Get: ptr<u8> url: 0;]
 	[end: (Send: 'GET' url)]
 
-	# a request, and its answer's status and headers: its number, or -1 if it failed. headers are
-	# whole lines, each ending \r\n, of what's to be sent besides what this always sends.
+	# a request, and its answer's status and headers: its number, or -1 if it failed. extra is
+	# whole lines, each a name, a colon and a value and ending \r\n, of what's to be sent besides
+	# what this always sends. A URL with a space or a control character in it isn't sent, nor are
+	# lines that aren't like that: they'd say something else to the server than was meant. (What
+	# a program puts in a line it makes from someone else's text is for it to check: a \r\n there
+	# makes two good lines.)
 	[Send: ptr<u8> verb: 0; ptr<u8> url: 0; ptr<u8> extra: 0; ptr<u8> data: 0; u32 length: 0;]
 	[end: (Request: verb url extra data length 0 as u64)]
 
@@ -248,6 +252,13 @@ phi.Web:Library
 			return -1;
 		;;
 		ptr<WebReply> w: addr replies:r;
+		w.held is 0;
+		w.headers is 0;
+		if not (IsWord: verb) or (extra is not 0 and not (AreHeaders: extra))
+			error is 'the request\'s verb or headers can\'t be sent: a header is Name: value and ends \\r\\n';
+			call Close: r;
+			return -1;
+		;;
 		w.held is new u8[HELD_ROOM];
 		w.headers is new u8[HEADERS_ROOM];
 		if (Text.Length: url) > w.url.max
@@ -302,6 +313,31 @@ phi.Web:Library
 			;;
 		;;
 	[end: r]
+
+	# whether it's a word that can go in a request's first line
+	[IsWord: ptr<u8> text: 0;]
+		int i: 0;
+		while text:i > ' ' and text:i is not 127
+			i++;
+		;;
+	[end: i > 0 and text:i is 0]
+
+	# whether it's whole header lines, with nothing in one that could end it early
+	[AreHeaders: ptr<u8> lines: 0;]
+		int i: 0;
+		while lines:i is not 0
+			int start: i;
+			while lines:i > ' ' and lines:i is not ':' and lines:i is not 127
+				i++;
+			;;
+			if i is start or lines:i is not ':' return false;
+			while (lines:i >= ' ' and lines:i is not 127) or lines:i is 9
+				i++;
+			;;
+			if lines:i is not 13 or lines:(i + 1) is not 10 return false;
+			i++ 2;
+		;;
+	[end: true]
 
 	# header lines without the ones that say who's asking
 	[WithoutSecrets: ptr<u8> lines: 0; : str]
@@ -462,7 +498,8 @@ phi.Web:Library
 		;;
 	[end]
 
-	# w.url as scheme, host, port and path; false if it isn't an http:// or https:// one
+	# w.url as scheme, host, port and path; false if it isn't an http:// or https:// one, or has
+	# in it what would end the request's line, or one of its headers, early
 	[ParseUrl: ptr<WebReply> w: 0;]
 		ptr<u8> u: addr w.url:0;
 		int at_host: 0;
@@ -485,6 +522,10 @@ phi.Web:Library
 		while u:i is not 0 and u:i is not '/' and u:i is not ':' and u:i is not '?' and u:i is not '#'
 			if i - at_host >= 255
 				error is 'the URL\'s host is too long';
+				return false;
+			;;
+			if u:i <= ' ' or u:i is 127
+				error is 'the URL has a space or a control character in it';
 				return false;
 			;;
 			w.host++ u:i as chr;
@@ -514,6 +555,10 @@ phi.Web:Library
 			w.path++ '/';
 		;;
 		while u:i is not 0 and u:i is not '#'
+			if u:i <= ' ' or u:i is 127
+				error is 'the URL has a space or a control character in it';
+				return false;
+			;;
 			w.path++ u:i as chr;
 			i++;
 		;;

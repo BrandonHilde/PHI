@@ -1,6 +1,6 @@
 # net.web's rules for what a server or a URL can't be trusted with, over http and https, against
-# support/web_test_server: what a redirect to another server isn't told, and
-# where an answer ends.
+# support/web_test_server: what a redirect to another server isn't told,
+# where an answer ends, and what isn't sent.
 use net.sockets;
 use net.web;
 use support.web_test_server;
@@ -36,6 +36,32 @@ phi.WebRulesProgram:Program
 	call Torn: '/chunked-torn';
 	call Torn: '/no-last-chunk-torn';
 
+	log '--- what isn\'t sent\n';
+	WebTestServer.asks is 0;
+	call Refused: (plain '/sent HTTP/1.1\r\nX-Custom: from the path\r\nX: ') 'lines in the path';
+	call Refused: (plain '/a b') 'a space in the path';
+	call Refused: (plain '/a\nb') 'an LF';
+	call Refused: (plain '/a\rb') 'a CR';
+	call Refused: (plain '/a\tb') 'a tab';
+	call Refused: (plain '/?a=\x7F') 'a delete character';
+	call Refused: 'http://phi.test\r\nX-Custom: from the host/' 'lines in the host';
+	call Refused: 'http://phi test/' 'a space in the host';
+	call Refused: 'http://phi.test:80\r\nX-Custom: from the port' 'lines after the port';
+	call RefusedLines: 'X-Custom: a\r\n\r\nGET /second HTTP/1.1\r\n' 'an empty line';
+	call RefusedLines: 'X-Custom: a\nX-Other: b\r\n' 'an LF alone';
+	call RefusedLines: 'X-Custom: a\rX-Other: b\r\n' 'a CR alone';
+	call RefusedLines: 'X-Custom: a' 'no end';
+	call RefusedLines: 'X-Custom a\r\n' 'no colon';
+	call RefusedLines: ' folded: a\r\n' 'a space first';
+	call RefusedLines: 'X-Custom : a\r\n' 'a space before the colon';
+	call RefusedLines: 'X-Custom: a\x01b\r\n' 'a control character';
+	call Show: (Web.Send: 'GET /sent HTTP/1.1\r\nX-Custom: from the verb\r\nX:' plain) 'lines in the verb';
+	call Show: (Web.Send: '' plain) 'no verb';
+	log 'the server was asked: ' WebTestServer.asks '\n';
+	call Show: (Web.Get: (plain '/to-bad')) 'a redirect to a URL with those in it';
+	call Show: (Web.Send: 'GET' (plain '/sent') 'X-Custom: a\tb; c="d"\r\nX-Empty:\r\n') 'good ones';
+	call Show: (Web.Get: (plain '/hello#a b')) 'a space that isn\'t sent anyway';
+
 	call WebTestServer.Stop;
 	log 'stopped\n';
 
@@ -67,6 +93,14 @@ phi.WebRulesProgram:Program
 
 	[Torn: str path;]
 		call Show: (Web.Get: (secure path)) path;
+	[end]
+
+	[Refused: str url; str what;]
+		call Show: (Web.Get: url) what;
+	[end]
+
+	[RefusedLines: str lines; str what;]
+		call Show: (Web.Send: 'GET' (plain '/sent') lines) what;
 	[end]
 
 	# a URL without the server's ports, which differ from run to run
