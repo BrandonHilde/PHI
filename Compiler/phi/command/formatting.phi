@@ -3,6 +3,7 @@
 # is what says it carries on (Parser.AtEndOfValues); comments stay, at the depth of the code after them; trailing spaces go.
 # In a call with several arguments, one that's an expression gets parentheses, so a reader doesn't have to count:
 # call Add: x (y + h) w; What's between the lines of an asm block, a block comment or a long string isn't touched.
+use command.building;
 use command.say;
 use command.usage;
 use source;
@@ -366,6 +367,13 @@ struct.Layout
 			if lines:i.tabs >= 0
 				call out_.AddRepeated: '\t' lines:i.tabs;
 				call Trim: addr from addr to;
+				# (the spaces a string's first line ends with are the string's, when it goes on below)
+				if lines:i.count > 0
+					int last: lines:i.first + lines:i.count - 1;
+					if file.tokens:last.kind is TokenKind.TEXT and file.tokens:last.stop > lines:i.to
+						to is lines:i.to;
+					;;
+				;;
 			;;
 			if lines:i.tabs > -2
 				call out_.AddBytes: (file.text + from) (to - from);
@@ -497,14 +505,17 @@ phi.Formatting:Library
 			if laid.bytes.len is file.size
 				if (Same: laid file) continue;
 			;;
+			if Reading.spoiled
+				call Say.ToErrors: (path ' isn\'t all UTF-8, and laying it out would lose the bytes that aren\'t: save it as UTF-8 first\n');
+				failed++;
+				continue;
+			;;
 			changed++;
 			if checks
 				log path ' would change\n';
 				continue;
 			;;
-			if call Files.Write: path laid throws err
-				call Say.Fail: ('can\'t write ' path ': ' err.text);
-			;;
+			call Save: path laid;
 			log path ' laid out\n';
 		;;
 		if failed is 1
@@ -523,6 +534,32 @@ phi.Formatting:Library
 		;;
 		if failed > 0 or (checks and changed > 0) return 1;
 	[end: 0]
+
+	# A file's new text in place of what it has. It's written beside it first, so where there's no room for it the file is
+	# still as it was; then over the file itself, which stays the one it is (its rights, and what links to it).
+	[Save: str path; Buffer laid;]
+		int size: 0;
+		ptr<u8> had: (Files.Load: path addr size);
+		str beside: (path '.new');
+		while int n: 2; (Files.Exists: beside); n++;
+			beside is path '.new' n;
+		;;
+		if call Files.Write: beside laid throws err
+			bln gone: (Files.DeleteAll: beside);
+			call Say.Fail: ('can\'t write ' beside ': ' err.text '. ' path ' is as it was');
+		;;
+		if call Files.Write: path laid throws err2
+			int now: 0;
+			ptr<u8> has_: (Files.Load: path addr now);
+			if has_ is not 0 and (Building.Same: has_ now had size)
+				bln gone2: (Files.DeleteAll: beside);
+				call Say.Fail: ('can\'t write ' path ': ' err2.text);
+			;;
+			call Say.Fail: ('can\'t write all of ' path ': ' err2.text '. Its text is in ' beside);
+		;;
+		free had;
+		call Files.Delete: beside;
+	[end]
 
 	[Same: Buffer laid; ref SourceFile file; : bln]
 		while int i: 0; i < file.size; i++;

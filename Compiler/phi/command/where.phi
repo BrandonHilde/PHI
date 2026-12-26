@@ -213,7 +213,7 @@ phi.Where:Library
 	# the maps of what a test built: a kernel's (or a 16-bit program's) units, and the PHI OS programs on its disk
 	# (programs/NAME/program.lst), or an ordinary program's own
 	[MapsIn: ptr<u8> folder: ''; NamedMaps maps;]
-		str units: 'kernel.lst' 'os.lst' 'boot.lst' 'program.lst' 'obj/program.lst';
+		str units: 'kernel.lst' 'os.lst' 'boot.lst' 'obj/program.lst';
 		while each unit in units
 			call Add: (Paths.Join: folder unit) '' false maps;
 		;;

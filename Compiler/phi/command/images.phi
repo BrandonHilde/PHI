@@ -119,7 +119,17 @@ phi.Images:Library
 			built.errors++ ('File not found: ' w.file);
 			return;
 		;;
-		if not w.checks call Say.MakeFolder: w.out_;
+		if not w.checks
+			call Say.MakeFolder: w.out_;
+			str made_: (Paths.Join: w.out_ (Paths.Stem: w.file));
+			if w.host is Host.PHI_OS
+				if (Building.Replaces: (made_ '.img') w.file built) or (Building.Replaces: (made_ '.bin') w.file built) return;
+			;;
+			elif (Hosts.IsWindows: w.host)
+				if (Building.Replaces: (made_ '.exe') w.file built) return;
+			;;
+			elif (Building.Replaces: made_ w.file built) return;
+		;;
 		X86Build.v2 is w.v2;
 		ref SourceFile source: new SourceFile;
 		if call Building.Load: source w.file w.added throws err
@@ -172,7 +182,9 @@ phi.Images:Library
 		;;
 		built.executable is (Paths.Join: w.out_ name);
 		built.is_program is true;
+		i64 before: (Building.SizeOf: built.executable);
 		if not (WriteWhenFree: built.executable built.bytes built.size)
+			call Building.DropCut: built.executable before;
 			call Say.Fail: ('can\'t write ' built.executable);
 		;;
 		if call Files.MakeRunnable: built.executable throws err
@@ -199,7 +211,10 @@ phi.Images:Library
 	[end: ('' (text.Text))]
 
 	[Write: ptr<u8> path: ''; ptr<u8> bytes: 0; int size: 0;]
-		if (OS.WriteFile: path bytes size) is not 1 call Say.Fail: ('can\'t write ' path);
+		i64 before: (Building.SizeOf: path);
+		if (OS.WriteFile: path bytes size) is 1 return;
+		call Building.DropCut: path before;
+		call Say.Fail: ('can\'t write ' path);
 	[end]
 
 	# A program that was just ended can keep its file open a moment longer on Windows: up to 5 seconds are waited for it.

@@ -202,6 +202,7 @@ phi.PhiItself:Program
 		call Many: 'messages' false;
 		call Many: 'builds' true;
 		call Layout;
+		call Kept;
 		call Conversations;
 		call Fuzzers;
 		call Profiles;
@@ -561,6 +562,68 @@ phi.PhiItself:Program
 			log 'phi fmt ended with ' c.code '\n';
 		;;
 		call Told: 'layout' asked.all.len;
+	[end]
+
+	# ---------------------------------------------------------------- the files it's given are still there
+
+	# what phi says of a command given in where, ended with code
+	[Asked: str where; str line; ptr<int> code: 0; : str]
+		new Command c;
+		c.program is (Paths.Full: phi_);
+		c.folder is where;
+		c.keep is true;
+		c.together is true;
+		c.quiet is true;
+		new Pieces words;
+		call words.Split: line ' ';
+		c.arguments++ words.parts;
+		if call c.Run throws err
+			log 'can\'t start ' phi_ ': ' err.text '\n';
+			exit 1;
+		;;
+		code:0 is c.code;
+	[end: ('' (c.output.Text))]
+
+	# a file is still what it was
+	[Still: str name; str path; Buffer was;]
+		new Buffer has_;
+		bln read: (Files.Read: path has_);
+		if not (Strings.Same: (has_.Text) (was.Text)) call Wrong: name (was.Text) (has_.Text);
+	[end]
+
+	[Kept]
+		str where: (Paths.Join: folder 'kept');
+		bln made_: (Files.MakeFolders: where);
+		int code: 0;
+
+		# a file that isn't all UTF-8 can't be laid out without losing what isn't
+		new Buffer latin;
+		call latin.Add: 'phi.Test:Program\n{\n# caf';
+		call latin.AddByte: 0xE9;
+		call latin.Add: '\nlog 1;\n}\n';
+		str path: (Paths.Join: where 'latin.phi');
+		bln written: (Files.Write: path latin);
+		str said: (Asked: where 'fmt latin.phi' addr code);
+		if code is not 1 or not (Strings.Contains: said 'isn\'t all UTF-8') call Wrong: 'NotUtf8' 'isn\'t all UTF-8' said;
+		call Still: 'NotUtf8' path latin;
+
+		# a source with no .phi ending isn't replaced by its program, and what else is in the folder stays
+		new Buffer source;
+		call source.Add: 'phi.Test:Program\n{\n\tlog 1;\n}\n';
+		path is (Paths.Join: where 'source');
+		written is (Files.Write: path source);
+		str other: (Paths.Join: where 'program.s');
+		written is (Files.Write: other latin);
+		said is (Asked: where 'build source -o . --target linux' addr code);
+		if code is not 1 or not (Strings.Contains: said 'is the source itself') call Wrong: 'NoEnding' 'is the source itself' said;
+		call Still: 'NoEnding' path source;
+		said is (Asked: where 'build source -o out --target linux' addr code);
+		if code is not 0 call Wrong: 'AnotherFolder' 'built' said;
+		written is (Files.Write: (Paths.Join: where 'other.phi') source);
+		said is (Asked: where 'build other.phi -o . --target linux' addr code);
+		if code is not 0 call Wrong: 'WhatsBesideStays' 'built' said;
+		call Still: 'WhatsBesideStays' other latin;
+		call Told: 'kept' 4;
 	[end]
 
 	# ---------------------------------------------------------------- what it answers an editor

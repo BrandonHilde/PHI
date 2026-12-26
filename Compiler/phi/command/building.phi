@@ -152,10 +152,11 @@ phi.Building:Library
 			built.errors++ ('File not found: ' file);
 			return;
 		;;
+		str name: (Paths.Stem: file);
 		if not checks
 			call Say.MakeFolder: out_;
+			if (Replaces: (Paths.Join: out_ name) file built) return;
 		;;
-		str name: (Paths.Stem: file);
 		ref SourceFile source: new SourceFile;
 		if call Load: source file added throws err
 			call Say.Fail: ('can\'t read ' file ': ' err.text);
@@ -205,6 +206,7 @@ phi.Building:Library
 		str name: (Paths.Stem: file);
 		built.executable is (Paths.Join: out_ (name '.philib'));
 		call Say.MakeFolder: out_;
+		if (Replaces: built.executable file built) return;
 		# (What the compiler knows of a program it keeps until it ends, and a library is a program for each system: weblib's
 		# came to 3.3 GB together, where the largest needs 1. So each is built by a phi of its own.)
 		str own: '';
@@ -463,15 +465,39 @@ phi.Building:Library
 	[Work: ptr<u8> out_: ''; : str]
 		str work: (Paths.Join: out_ 'obj');
 		call Say.MakeFolder: work;
-		# (what a build before 1.2 left beside the program)
-		str old: 'program.asm' 'program.bin' 'program.lst' 'program.map' 'program.s' 'program.o';
-		while each one in old
-			str path: (Paths.Join: out_ one);
-			if (Files.IsFile: path)
-				call Files.Delete: path;
-			;;
-		;;
 	[end: work]
+
+	# Whether what's to be made would take the source's own place: a source with no .phi ending, built into its own folder.
+	# (It's the source if it has the same text: that's so by any name, and through a link.)
+	[Replaces: str made_; ptr<u8> file: ''; Built built; : bln]
+		i64 most: (SizeOf: file);
+		if most <= 0 or (SizeOf: made_) is not most return false;
+		int size: 0;
+		ptr<u8> there: (Files.Load: made_ addr size);
+		int its: 0;
+		ptr<u8> text: (Files.Load: file addr its);
+		bln same: there is not 0 and text is not 0 and (Same: there size text its);
+		free there;
+		free text;
+		if same
+			built.errors++ (made_ ' is the source itself, which the program would replace: give the source a name that ends in .phi, or build into another folder (-o)');
+		;;
+	[end: same]
+
+	# how many bytes a file has, or -1 where there's none
+	[SizeOf: ptr<u8> path: ''; : i64]
+		if not (Files.IsFile: path) return -1;
+		i64 size: 0;
+		if call size is OS.FileSize: path throws err return -1;
+	[end: size]
+
+	# a file that couldn't all be written (a full disk) isn't left there cut short, as if it had been made; one that couldn't
+	# be opened is still what it was, and stays
+	[DropCut: ptr<u8> path: ''; i64 before: 0;]
+		if (SizeOf: path) is not before
+			bln gone: (Files.DeleteAll: path);
+		;;
+	[end]
 
 	# The program from its ARM code: by phi's own assembler and linker, or Apple's clang when that's asked for (--assembler
 	# clang), for a debugger's lines (--debug), or for what phi's can't do: instructions it doesn't know in an arm. block, a

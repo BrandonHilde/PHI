@@ -143,6 +143,8 @@ struct.SourceFile
 
 phi.Reading:Library
 {
+	bln spoiled: false;             # the file read last had bytes that aren't UTF-8's: what's there for them can't be undone
+
 	# how many UTF-16 units a byte of UTF-8 stands for: a character's first byte has its one or two
 	[Units: u8 byte: 0; : int]
 		if (byte & 0xC0) is 0x80 return 0;
@@ -153,6 +155,7 @@ phi.Reading:Library
 	# UTF-8, and in UTF-8 each run of bytes that isn't a character becomes U+FFFD. False when it's
 	# fine as it is, with nothing in target.
 	[Mend: ptr<u8> bytes: 0; int count: 0; Buffer target; : bln]
+		spoiled is false;
 		int from: 0;
 		if count >= 4 and bytes:0 is 0xFF and bytes:1 is 0xFE and bytes:2 is 0 and bytes:3 is 0
 			call Wide: bytes count 4 false target;
@@ -188,6 +191,7 @@ phi.Reading:Library
 			call target.AddBytes: (bytes + from) (count - from);
 			return true;
 		;;
+		spoiled is true;
 		call target.AddBytes: (bytes + from) (i - from);
 		while i < count
 			int good: 1;

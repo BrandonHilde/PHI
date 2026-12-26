@@ -98,6 +98,8 @@ namespace Phi.Cli
             }
 
             Directory.CreateDirectory(outDir);
+            foreach (string ending in host.IsWindows() ? new[] { ".exe" } : host == Host.PhiOS ? new[] { ".img", ".bin" } : new[] { "" })
+                if (Replaces(Path.Combine(outDir, name + ending), phiFile, result.Errors)) return result;
 
             var source = SourceFile.Load(phiFile);
             // (both named from here, so what the kernel's folder has is called the same in every program of its disk)
@@ -140,7 +142,7 @@ namespace Phi.Cli
                 if (executable == null) return result;
                 result.ExecutablePath = Path.Combine(outDir, name + (host.IsWindows() ? ".exe" : ""));
                 if (unit.Debug != null) Pdb.Write(unit.Debug, outDir, name, host, executable, work);
-                WriteWhenFree(result.ExecutablePath, executable);
+                Put(result.ExecutablePath, path => WriteWhenFree(path, executable));
                 if (!OperatingSystem.IsWindows())
                     File.SetUnixFileMode(result.ExecutablePath, File.GetUnixFileMode(result.ExecutablePath)
                                                                 | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
@@ -159,7 +161,7 @@ namespace Phi.Cli
                                       "Put large arrays on the heap (ptr<u8> buffer: new u8[100000];) or leave out modules it doesn't need");
                     program = null;
                 }
-                if (program != null) File.WriteAllBytes(result.ProgramPath, program);
+                if (program != null) Put(result.ProgramPath, path => File.WriteAllBytes(path, program));
                 result.IsProgram = true;
                 return result;
             }
@@ -167,7 +169,7 @@ namespace Phi.Cli
             if (compiled.Units.Any(u => u.Kind == UnitKind.Kernel))
                 Layout32(compiled, phiFile, outDir, result, FindRootfs(phiFile), diskMegabytes ?? DiskMegabytes)?.WriteTo(result.ImagePath);
             else if (Layout16(compiled, outDir, result) is byte[] image)
-                File.WriteAllBytes(result.ImagePath, image);
+                Put(result.ImagePath, path => File.WriteAllBytes(path, image));
             return result;
         }
 
@@ -187,6 +189,7 @@ namespace Phi.Cli
             }
 
             Directory.CreateDirectory(outDir);
+            if (Replaces(result.LibraryPath, phiFile, result.Errors)) return result;
             string work = Path.Combine(Path.GetTempPath(), "phi-library-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(work);
             var library = new CompiledLibrary { Name = name };
@@ -645,10 +648,34 @@ namespace Phi.Cli
         {
             string work = Path.Combine(outDir, WorkFolderName);
             Directory.CreateDirectory(work);
-            // (what a build before this change left beside the program)
-            foreach (string old in new[] { "program.asm", "program.bin", "program.lst", "program.map", "program.s", "program.o" })
-                try { File.Delete(Path.Combine(outDir, old)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             return work;
+        }
+
+        /// <summary>
+        /// Whether what's to be made would take the source's own place: a source with no .phi ending, built into its own folder.
+        /// (It's the source if it has the same text: that's so by any name, and through a link.)
+        /// </summary>
+        static bool Replaces(string made, string phiFile, List<string> errors)
+        {
+            long size = new FileInfo(phiFile).Length;
+            if (size == 0 || !File.Exists(made) || new FileInfo(made).Length != size || !File.ReadAllBytes(made).AsSpan().SequenceEqual(File.ReadAllBytes(phiFile))) return false;
+            errors.Add($"{made} is the source itself, which the program would replace: give the source a name that ends in .phi, or build into another folder (-o)");
+            return true;
+        }
+
+        /// <summary>
+        /// A file written whole or not at all: one that couldn't all be written (a full disk) isn't left there cut short, as
+        /// if it had been made. One that couldn't be opened is still what it was, and stays.
+        /// </summary>
+        static void Put(string path, Action<string> write)
+        {
+            long before = File.Exists(path) ? new FileInfo(path).Length : -1;
+            try { write(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (File.Exists(path) && new FileInfo(path).Length != before) File.Delete(path);
+                throw;
+            }
         }
 
         static byte[]? Assemble(AsmUnit unit, string outDir, string[] defines, BuildResult result)

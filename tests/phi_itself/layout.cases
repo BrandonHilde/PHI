@@ -578,3 +578,23 @@ phi.Test:Program
 	;;
 }
 
+==== SpacesAtTheEndOfAStringsLineStay
+phi.Test:Program
+{
+log 'one   
+  two  
+three' 'four  
+';   
+  log 2;   
+}
+
+---- laid out
+phi.Test:Program
+{
+	log 'one   
+  two  
+three' 'four  
+';   
+	log 2;
+}
+

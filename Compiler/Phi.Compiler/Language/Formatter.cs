@@ -149,7 +149,8 @@ namespace Phi.Compiler.Language
                         opens = blocks.Count == 0 || blocks.Peek() != Block.Interface;
                 }
 
-                result[i] = new string('\t', tabsHere) + trimmed;
+                // (the spaces a string's first line ends with are the string's, when it goes on below)
+                result[i] = new string('\t', tabsHere) + (onLine[i][^1] is { Kind: TokenKind.String } last && last.Span.End > starts[i] + lines[i].Length ? lines[i].TrimStart() : trimmed);
                 Respond(onLine[i], i);
             }
             Place(0);

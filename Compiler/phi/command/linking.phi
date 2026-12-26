@@ -87,6 +87,7 @@ phi.Linking:Library
 			call Files.Delete: executable;
 		;;
 		if (OS.WriteFile: executable MacLink.bytes MacLink.size) is not 1 or not (Files.MakeRunnable: executable)
+			bln gone: (Files.DeleteAll: executable);
 			why is ('can\'t write ' executable);
 			return false;
 		;;
