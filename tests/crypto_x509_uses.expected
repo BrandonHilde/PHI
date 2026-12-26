@@ -1,0 +1,27 @@
+read: 30 of 30
+trust: 1
+a good one: 1
+for clients only: 0 (the certificate isn't one for a server)
+a key for signing certificates only: 0 (the certificate isn't one for a server)
+a CA whose key isn't for certificates: 0 (a certificate is signed by a CA whose key isn't for that)
+a CA for clients only: 0 (a certificate is signed by a CA that isn't for servers)
+a name it may sign for: 1
+an address it may: 1
+one name it may and one it may not: 0 (a certificate is for a name its CA may not sign for)
+...asked for by the other: 0 (a certificate is for a name its CA may not sign for)
+under a name it may not: 0 (a certificate is for a name its CA may not sign for)
+any name, that one too: 0 (a certificate is for a name its CA may not sign for)
+an address it may not: 0 (a certificate is for a name its CA may not sign for)
+through a CA under it: 1
+...and one it may not: 0 (a certificate is for a name its CA may not sign for)
+...without the CA above: 0 (no trusted root signed the chain)
+critical, a name under .example.com: 1
+...and another: 0 (a certificate is for a name its CA may not sign for)
+a directory name: 1
+...and another: 0 (a certificate is for a name its CA may not sign for)
+an e-mail address: 0 (a CA limits its names in a way PHI doesn't know)
+...and none: 1
+trust: 1
+a name the root may sign for: 1
+...and one it may not: 0 (a certificate is for a name its CA may not sign for)
+twice: 0 (an extension that is there twice)

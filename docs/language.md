@@ -2837,10 +2837,16 @@ X509.Trust: der length;` for its own. Keys can be RSA (up to 4096 bits), P-256 o
 with SHA-256 or SHA-384 (so Let's Encrypt's ECDSA chains check out too). Each certificate
 but the root must be within its dates, now (`OS.Now`), or at `X509.now` when a program
 sets it (seconds since 1970: a test whose certificates were made at a given time does).
+What a certificate says it's for holds as well (RFC 5280): the server's own must be one for
+servers (`extendedKeyUsage`, `keyUsage`), and each CA above it, the root too, must be allowed to
+sign certificates (`keyCertSign`), be one for servers if it says what it's for, and allow every
+name below it (`nameConstraints`, marked critical or not: DNS names, IP addresses and directory
+names; a name of another form under a CA that limits that form is refused).
 A certificate that has chained to a root is remembered by its SHA-256 (the last 32), for
 the dates it and everything above it hold between, so a chain that reaches the same bytes
 again stops there with no signature to check: a second handshake with a server checks
-none, and another server under the same issuer checks one. That also means a certificate
+none, and another server under the same issuer checks one. (A CA with `nameConstraints`
+somewhere above it isn't remembered.) That also means a certificate
 checked once passes when it's later sent without its issuer. The host name is matched and
 the handshake's own signature checked every time, and `X509.Trust` and `X509.Untrust`
 forget what's remembered (`X509.Forget` alone does too).
