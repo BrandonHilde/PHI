@@ -20,6 +20,7 @@
 
 use net.datagram;
 use net.dnsmessage;
+use crypto.random;
 
 phi.Net:Program
 {
@@ -107,6 +108,9 @@ phi.Net:Program
 # the system's hosts file comes next if it has one. Otherwise the system's name server is asked,
 # over UDP, unless it gave the answer a little while ago (net.dnsmessage keeps the last answers for
 # as long as they hold). Only IPv4 addresses. Threads may each ask at once.
+#
+# A question goes out with a random number on it, from a random port, and only an answer to that
+# question, with that number, from the address and port asked, is taken.
 phi.Dns:Program
 {
 	const u32 SERVER_PORT: 53;
@@ -116,7 +120,6 @@ phi.Dns:Program
 	u32 server_port: 53;
 	int tries: 3;
 	int wait: 2000;                       # ms per try
-	u32 next_id: 0;
 
 	[Resolve: ptr<u8> name: 0;]
 		if name:0 is 0 return 0 as u32;
@@ -138,20 +141,34 @@ phi.Dns:Program
 		address is (DnsMessage.Kept: name asked server_port);
 		if address is not 0 return address;
 		u8 query[300];
-		atomic next_id++;
-		u32 id: ((OS.GetTicks) as u32 + next_id * 40503) & 0xFFFF;
+		u8 random[4];
+		call Random.Fill: addr random 4;
+		u32 id: (Net.Get16: addr random) as u32;
 		u32 length: (DnsMessage.Question: addr query 300 id name);
 		if length is 0 return 0 as u32;
 
-		int s: (Udp.Open: 0 8);
+		# (PHI OS gives free ports out in order, so one is asked for: 49152 to 65535)
+		int s: (Udp.Open: 0xC000 | (Net.Get16: addr random + 2) 8);
+		if s < 0
+			s is (Udp.Open: 0 8);
+		;;
 		if s < 0 return 0 as u32;
 		UdpDatagram d;
 		int tried: 0;
 		while address is 0 and tried < tries
-			if (Udp.SendTo: s asked server_port addr query length) and (Udp.Wait: s addr d wait) and d.from is asked
-				u32 lasts: 0;
-				address is (DnsMessage.Answer: addr d.data d.length id addr lasts);
-				call DnsMessage.Keep: name asked server_port address lasts;
+			int start: (OS.GetTicks);
+			int left: wait;
+			if not (Udp.SendTo: s asked server_port addr query length)
+				left is 0;
+			;;
+			while left > 0 and (Udp.Wait: s addr d left)
+				left is wait - ((OS.GetTicks) - start);
+				if d.from is asked and d.from_port is server_port and (DnsMessage.Answers: addr query length addr d.data d.length)
+					u32 lasts: 0;
+					address is (DnsMessage.Answer: addr d.data d.length id addr lasts);
+					call DnsMessage.Keep: name asked server_port address lasts;
+					left is 0;
+				;;
 			;;
 			tried++;
 		;;

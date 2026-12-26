@@ -2,7 +2,9 @@
 # one on a thread here, over 127.0.0.1, gives each answer a name asks for. An address, one behind
 # another name (a CNAME), one that isn't known, a server that says nothing, an answer to some other
 # question, and names that can't be asked. Then answers kept: a name asked again isn't sent for
-# while its answer holds, whatever its case. kernel32_dns_program does it on PHI OS.
+# while its answer holds, whatever its case. Then answers that aren't from who was asked, or to what
+# was asked, which come before the real one, and that the number a question goes with can't be told
+# from the ones before. net_dns does it on PHI OS.
 use net.sockets;
 use user.threads;
 use user.math;
@@ -13,6 +15,9 @@ phi.DnsProgram:Program
 	int server_socket: -1;
 	bln stopping: false;
 	int questions: 0;
+	int forger: (Udp.Open: 0);                # another port, which isn't who's asked
+	u32 ids[64];                              # the numbers of the last questions
+	int asked: 0;
 
 	# a port that can be had, for the server to answer on
 	u32 port: 20000 + (OS.CurrentTask) % 12000;
@@ -74,6 +79,31 @@ phi.DnsProgram:Program
 	u32 first: (Dns.Resolve: 'one.n0.phi.test');
 	log 'for 20 names, the last again, and the first again: ' questions '\n';
 
+	# false answers first, each wrong in one way
+	questions is 0;
+	call Ask: 'forged.phi.test';
+	call Ask: 'forged.phi.test';
+	log 'sent for that, and not again: ' questions '\n';
+	Dns.tries is 1;
+	call Ask: 'onlyforged.phi.test';
+
+	# the numbers of 20 questions: how many come as far after the one before as that did after its own
+	asked is 0;
+	while int i: 0; i < 20; i++;
+		str numbered: ('one.id' i '.phi.test');
+		u32 found: (Dns.Resolve: numbered);
+	;;
+	int followed: 0;
+	while int i: 2; i < 20; i++;
+		u32 step: (ids:i - ids:(i - 1)) & 0xFFFF;
+		u32 before: (ids:(i - 1) - ids:(i - 2)) & 0xFFFF;
+		u32 apart: (step - before) & 0xFFFF;
+		if apart < 3000 or apart > 62536
+			followed++;
+		;;
+	;;
+	log 'numbers that follow from the ones before: ' (followed > 9) '\n';
+
 	# nothing to find: the server says so, or says nothing, and each is asked up to three times
 	Dns.tries is 2;
 	questions is 0;
@@ -104,6 +134,7 @@ phi.DnsProgram:Program
 	atomic stopping is true;
 	call Threads.Wait: t;
 	call Udp.Close: server_socket;
+	call Udp.Close: forger;
 
 	# the system's own: some address, or 0 if there's no network. (What it knows isn't asked: this
 	# test works with no internet.)
@@ -141,6 +172,11 @@ phi.DnsProgram:Program
 		;;
 		question_end++ 5;
 
+		if asked < 64
+			ids:asked is (Net.Get16: q) as u32;
+			asked++;
+		;;
+
 		u8 reply[512];
 		while int i: 0; i < question_end; i++;
 			reply:i is q:i;
@@ -167,6 +203,25 @@ phi.DnsProgram:Program
 		elif first is 'many'
 			pos is (A: addr reply pos 1 9 9 9 1);
 			pos is (A: addr reply pos 2 9 9 9 2);
+		;;
+		elif first is 'forged' or first is 'onlyforged'
+			pos is (A: addr reply pos 1 66 66 66 66);
+			bln told: (Udp.SendTo: forger d.from d.from_port addr reply pos as u32);
+			reply:0 is reply:0 ^ 1;                        # another number
+			told is (Udp.SendTo: server_socket d.from d.from_port addr reply pos as u32);
+			reply:0 is reply:0 ^ 1;
+			reply:14 is reply:14 ^ 1;                      # another name
+			told is (Udp.SendTo: server_socket d.from d.from_port addr reply pos as u32);
+			reply:14 is reply:14 ^ 1;
+			reply:(question_end - 3) is 28;                # another type of address
+			told is (Udp.SendTo: server_socket d.from d.from_port addr reply pos as u32);
+			reply:(question_end - 3) is 1;
+			reply:2 is 0x01;                               # not an answer
+			told is (Udp.SendTo: server_socket d.from d.from_port addr reply pos as u32);
+			reply:2 is 0x81;
+			told is (Udp.SendTo: server_socket d.from d.from_port addr reply 11);
+			if first is 'onlyforged' return;
+			pos is (A: addr reply question_end 1 10 20 30 40);
 		;;
 		elif first is 'nothing'
 			call Net.Put16: (addr reply + 2) 0x8183;       # NXDOMAIN

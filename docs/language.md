@@ -2556,7 +2556,9 @@ are the microseconds spent finding addresses, connecting, and in TLS handshakes
 kernel. A program tries `localhost`, then the system's hosts file, then its name server
 (`OS.NetNameServer`). The last 16 answers are kept, each for as long as the server said it holds, up
 to 5 minutes, so a name just asked isn't asked again (`DnsMessage.keeping is false;` turns that
-off, and `call DnsMessage.Forget;` drops them).
+off, and `call DnsMessage.Forget;` drops them). A question goes out with a random number on it, from a
+random port, and only an answer to that question, with that number, from the address and port asked,
+is taken: anything else is passed over, and the real one waited for.
 
 **Saving as things change.** `fs.savelog` keeps records of one size in a file, each with a
 CRC-32 (`data.crc32`), added with `Fat.Append`. A kernel adds a record whenever something

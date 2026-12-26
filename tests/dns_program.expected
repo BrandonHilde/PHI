@@ -24,6 +24,11 @@ one.phi.test: 10.20.30.40
 one.phi.test: 10.20.30.40
 not keeping, keeping, and with all forgotten: 2
 for 20 names, the last again, and the first again: 21
+forged.phi.test: 10.20.30.40
+forged.phi.test: 10.20.30.40
+sent for that, and not again: 1
+onlyforged.phi.test: 0.0.0.0
+numbers that follow from the ones before: 0
 nothing.phi.test: 0.0.0.0
 tried: 2
 silent.phi.test: 0.0.0.0

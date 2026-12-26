@@ -64,6 +64,18 @@ phi.DnsMessage:Library
 		call Net.Put16: query + pos + 2 CLASS_INTERNET;
 	[end: pos + 4]
 
+	# Whether what came, length bytes at r, answers this query and no other: its id, and its question
+	# word for word (in any case). Anyone can send a datagram that says it's from the server, so what
+	# doesn't match is passed over, and the real answer waited for (RFC 5452).
+	[Answers: ptr<u8> query: 0; u32 query_length: 0; ptr<u8> r: 0; u32 length: 0;]
+		if query_length < HEADER or length < query_length return false;
+		if r:0 is not query:0 or r:1 is not query:1 or (r:2 & 0x80) is 0 return false;
+		if (Net.Get16: r + 4) is not 1 return false;
+		while u32 i: HEADER; i < query_length; i++;
+			if (Lower: r:i) is not (Lower: query:i) return false;
+		;;
+	[end: true]
+
 	# the first address in the answer to question id, of length bytes at r; 0 if it's not there.
 	# lasts, if it's given, gets how many seconds the answer holds: the least of the address's TTL
 	# and those of the other names (CNAMEs) on the way to it.

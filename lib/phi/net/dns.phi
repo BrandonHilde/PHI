@@ -6,9 +6,13 @@
 #
 # Text that already is an address ('10.0.2.2') comes back as one without asking, and so does a
 # name asked a little while ago (net.dnsmessage keeps the last answers for as long as they hold).
+# A question goes out with a random number on it, from a random port, and only an answer to that
+# question, with that number, from the address and port asked, is taken.
 
 use net.net;
+use net.udp;
 use net.dnsmessage;
+use crypto.random;
 
 phi.Dns:Kernel
 {
@@ -17,7 +21,7 @@ phi.Dns:Kernel
 	const int WAIT: 2000;                 # ms per try
 
 	u8 query[300];
-	u32 query_id: 0x1234;
+	UdpDatagram came;
 
 	[Resolve: ptr<u8> name: 0;]
 		u32 address: 0;
@@ -26,31 +30,43 @@ phi.Dns:Kernel
 		if address is 0 and name:0 is not 0
 			address is (DnsMessage.Kept: name Net.dns SERVER_PORT);
 		;;
-		u32 length: 0;
 		if address is 0 and name:0 is not 0
-			query_id++;
-			length is (DnsMessage.Question: addr query query.len query_id name);
-		;;
-
-		if length > 0
-			u32 ticks: 0;
-			call ticks is OS.GetTicks;
-			u32 port: 50000 + (ticks % 10000);
-			int tries: 0;
-			while address is 0 and tries < TRIES
-				call Net.Listen: port;
-				bln sent: false;
-				call sent is Net.SendUdp: Net.dns port SERVER_PORT addr query length;
-				int got: 0;
-				call got is Net.WaitUdp: WAIT;
-				if got > 0
-					u32 lasts: 0;
-					address is (DnsMessage.Answer: addr Net.udp_data got query_id addr lasts);
-					call DnsMessage.Keep: name Net.dns SERVER_PORT address lasts;
-				;;
-				tries++;
-			;;
-			call Net.Listen: 0;
+			address is (Ask: name);
 		;;
 	[end: address throws 0]
+
+	# the name server's answer; 0 if there's none
+	[Ask: ptr<u8> name: 0;]
+		u32 asked: Net.dns;
+		u8 random[4];
+		call Random.Fill: addr random 4;
+		u32 id: (Net.Get16: addr random) as u32;
+		u32 length: (DnsMessage.Question: addr query query.len id name);
+		if length is 0 return 0 as u32;
+
+		# (ports 49152 to 65535; Open's own are given out in order)
+		int s: (Udp.Open: 0xC000 | (Net.Get16: addr random + 2) 8);
+		if s < 0
+			s is (Udp.Open: 0 8);
+		;;
+		if s < 0 return 0 as u32;
+		u32 address: 0;
+		int tries: 0;
+		while address is 0 and tries < TRIES
+			int start: (OS.GetTicks);
+			int left: WAIT;
+			bln sent: (Udp.SendTo: s asked SERVER_PORT addr query length);
+			while left > 0 and (Udp.Wait: s addr came left)
+				left is WAIT - ((OS.GetTicks) - start);
+				if came.from is asked and came.from_port is SERVER_PORT and (DnsMessage.Answers: addr query length addr came.data came.length)
+					u32 lasts: 0;
+					address is (DnsMessage.Answer: addr came.data came.length id addr lasts);
+					call DnsMessage.Keep: name asked SERVER_PORT address lasts;
+					left is 0;
+				;;
+			;;
+			tries++;
+		;;
+		call Udp.Close: s;
+	[end: address]
 }

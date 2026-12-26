@@ -7,6 +7,7 @@ phi.Ask:Program
 	call Show: 'one.phi.test';
 	call Show: 'behind.phi.test';
 	call Show: 'top.phi.test';
+	call Show: 'forged.phi.test';
 	Dns.tries is 1;
 	call Show: 'nothing.phi.test';
 	call Show: '10.9.8.7';

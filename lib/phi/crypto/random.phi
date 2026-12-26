@@ -9,7 +9,7 @@
 # it, answers with the host's random numbers), and the timestamp counter's jitter.
 # RDRAND is mixed in again on every Fill. After each Fill the key is replaced by
 # bytes from the stream itself, so what was handed out earlier can't be worked out
-# from the state later.
+# from the state later. Threads may ask at once: each gets bytes of its own.
 #
 # Without RDRAND (random_hardware is false) the only input is timing, which an
 # emulator makes fairly predictable: fine for testing, weak for real secrets.
@@ -27,29 +27,32 @@ phi.Random:Library
 	u8 random_block[64];
 	u8 random_pool[256];
 	Sha256State random_hash;
+	lock random_lock;
 
 	# set by the asm blocks below
 	u32 random_word: 0;
 	u32 random_ok: 0;
 
 	[Fill: ptr<u8> buffer: 0; u32 length: 0;]
-		if random_ready is false
-			call Seed;
-		;;
-		call MixHardware;
-
-		u32 done: 0;
-		while done < length
-			call NextBlock;
-			# the first half of each block is the next key; the second half is output
-			u32 n: length - done;
-			if n > 32
-				n is 32;
+		locked random_lock
+			if random_ready is false
+				call Seed;
 			;;
-			call Bytes.Copy: buffer + done addr random_block + 32 n;
-			done++ n;
+			call MixHardware;
+
+			u32 done: 0;
+			while done < length
+				call NextBlock;
+				# the first half of each block is the next key; the second half is output
+				u32 n: length - done;
+				if n > 32
+					n is 32;
+				;;
+				call Bytes.Copy: buffer + done addr random_block + 32 n;
+				done++ n;
+			;;
+			call Bytes.Zero: addr random_block 64;
 		;;
-		call Bytes.Zero: addr random_block 64;
 	[end]
 
 	[NextBlock]

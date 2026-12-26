@@ -1,6 +1,8 @@
 # A name server for net_dns_client (see net_dns.machines): names on PHI OS, a kernel's Dns and a
 # program's, over a real (if small) network. It answers until the client says it's done, and
-# knows one.phi.test, behind.phi.test (a CNAME, then its address) and top.phi.test (200.1.2.3).
+# knows one.phi.test, behind.phi.test (a CNAME, then its address), top.phi.test (200.1.2.3) and
+# forged.phi.test, which it sends false answers for before the real one: from another port, with
+# another number, and about another name.
 use net.udp;
 
 phi.NetDns:Kernel
@@ -8,6 +10,7 @@ phi.NetDns:Kernel
 	const u32 PORT: 53;
 	bln ok: (Net.Start: Machine.address);
 	int s: (Udp.Open: PORT);
+	int forger: (Udp.Open);
 	log 'server: ' ok ' ' (s >= 0) '\n';
 	UdpDatagram d;
 	u8 reply[512];
@@ -46,6 +49,17 @@ phi.NetDns:Kernel
 		;;
 		elif first is 't'
 			pos is (A: pos 1 200 1 2 3);
+		;;
+		elif first is 'f'
+			pos is (A: pos 1 66 66 66 66);
+			call Udp.SendTo: forger d.from d.from_port addr reply pos as u32;
+			reply:0 is reply:0 ^ 1;
+			call Udp.SendTo: s d.from d.from_port addr reply pos as u32;
+			reply:0 is reply:0 ^ 1;
+			reply:14 is reply:14 ^ 1;
+			call Udp.SendTo: s d.from d.from_port addr reply pos as u32;
+			reply:14 is reply:14 ^ 1;
+			pos is (A: question_end 1 10 20 30 50);
 		;;
 		elif first is 'b'
 			reply:pos is 0xC0;
