@@ -31,6 +31,9 @@ namespace Phi.Compiler.CodeGen.Ir
 
             /// <summary>Each array or pointer the loop reaches, by its variable: written (true) or only read.</summary>
             public Dictionary<VariableSymbol, bool> Bases = new();
+
+            /// <summary>The bytes one of its elements takes (narrower ones than the lanes are widened).</summary>
+            public Dictionary<VariableSymbol, int> Sizes = new();
         }
 
         /// <summary>
@@ -86,6 +89,7 @@ namespace Phi.Compiler.CodeGen.Ir
                         return $"it adds up {sum.Type}s, whose sum in another order (a lane at a time) is another answer";
                     if (!PhiType.CanBeLane(sum.Type) || owned.ContainsKey(sum) || frameStructs.ContainsKey(sum))
                         return $"it adds up into {A(sum.Type)}";
+                    if (Reached(sum)) return $"'{sum.Name}' has its address taken, so an element could be it";
                     if (v.Lane.IsError) v.Lane = sum.Type;
                     else if (v.Lane.ElementSize != sum.Type.ElementSize || v.Lane.IsFloat) return $"it works on {v.Lane}s and adds up {sum.Type}s";
                     if (Mentions(added.Right, sum) || v.Sums.Any(x => x.Sum == sum)) return $"'{sum.Name}' is used for more than its sum";
@@ -136,12 +140,15 @@ namespace Phi.Compiler.CodeGen.Ir
             _ => false,
         };
 
+        /// <summary>A variable of the method's own whose address it takes: written through a pointer, not only by its name.</summary>
+        bool Reached(VariableSymbol v) => addressed.Contains(v) || floatHomes.ContainsKey(v);
+
         /// <summary>A variable the loop never sets (its own, or a parameter): what it has before, it has all through.</summary>
         bool Unchanging(Expr e, WhileStmt loop, VariableSymbol counter)
         {
             if (ConstantFolder.Evaluate(e) != null) return true;
             if (e is NameExpr { Symbol: ConstantSymbol or FloatConstantSymbol } or DecimalExpr) return true;
-            if (e is not NameExpr { Symbol: VariableSymbol v } || v == counter || !Ours(v) || owned.ContainsKey(v) || frameStructs.ContainsKey(v)) return false;
+            if (e is not NameExpr { Symbol: VariableSymbol v } || v == counter || !Ours(v) || Reached(v) || owned.ContainsKey(v) || frameStructs.ContainsKey(v)) return false;
             return !SyntaxWalker.Nodes(loop).Any(n => n is AssignStmt { Target: NameExpr { Symbol: VariableSymbol set } } && set == v
                                                       || n is VarDecl { Symbol: VariableSymbol declared } && declared == v
                                                       || n is AddrExpr { Operand: NameExpr { Symbol: VariableSymbol taken } } && taken == v);
@@ -158,6 +165,7 @@ namespace Phi.Compiler.CodeGen.Ir
             if (!pointer && GlobalArray(b) == null)
                 return $"'{b.Name}' isn't a pointer the loop leaves as it is, or a class's array";
             v.Bases[b] = v.Bases.GetValueOrDefault(b) || written;
+            v.Sizes[b] = e.Type.ElementSize;
             return null;
         }
 
@@ -329,9 +337,28 @@ namespace Phi.Compiler.CodeGen.Ir
                 {
                     if (!w.Type.IsPointer && !other.Type.IsPointer) continue;   // (two class arrays never overlap)
                     if (written.Contains(other) && written.IndexOf(other) < written.IndexOf(w)) continue;   // (each pair once)
-                    Block apart = fn.NewBlock(), check = fn.NewBlock(), second = fn.NewBlock();
+                    Block apart = fn.NewBlock(), check = v.Sizes[w] == v.Sizes[other] ? fn.NewBlock() : null!, second = fn.NewBlock();
                     VReg a = bases[w], o = bases[other];
                     if (current.End != null) Enter(fn.NewBlock());
+                    if (v.Sizes[w] != v.Sizes[other])
+                    {
+                        // (elements of two sizes are at other places from the same start: each
+                        // one's own first and last, and the same start isn't the same elements)
+                        VReg At(VReg from, VReg index, int each)
+                        {
+                            VReg place = fn.NewAddress();
+                            Emit(new BinI { Op = BinOp.Mul, Dst = place, A = index, B = Opnd.Const(each) });
+                            Emit(new BinI { Op = BinOp.Add, Dst = place, A = place, B = from });
+                            return place;
+                        }
+                        VReg aFrom = At(a, start, v.Sizes[w]), aTo = At(a, end, v.Sizes[w]);
+                        VReg oFrom = At(o, start, v.Sizes[other]), oTo = At(o, end, v.Sizes[other]);
+                        current.End = new BranchT { Cond = Cond.LeU, A = aTo, B = oFrom, Then = apart, Else = second };
+                        Enter(second);
+                        current.End = new BranchT { Cond = Cond.LeU, A = oTo, B = aFrom, Then = apart, Else = scalar };
+                        Enter(apart);
+                        continue;
+                    }
                     current.End = new BranchT { Cond = Cond.Eq, A = a, B = o, Then = apart, Else = check };
                     Enter(check);
                     VReg aEnd = fn.NewAddress(), oEnd = fn.NewAddress();
@@ -402,6 +429,8 @@ namespace Phi.Compiler.CodeGen.Ir
                 Emit(new VecReduceI { Op = VReduce.Sum, Dst = lanesTotal, A = partial[sum], Lane = lane.Kind });
                 VReg total = Variable(sum);
                 Emit(new BinI { Op = BinOp.Add, Dst = total, A = total, B = lanesTotal });
+                // (a u8's or i16's sum, cut to it, as each step's is: there may be no step left to do it)
+                if (sum.Type.ElementSize < 4) Emit(new NarrowI { Dst = total, Src = total, Kind = KindOf(sum.Type) });
             }
 
             // a value's lanes
@@ -443,7 +472,12 @@ namespace Phi.Compiler.CodeGen.Ir
                     case BinaryExpr { Op: BinaryOp.ShiftLeft or BinaryOp.ShiftRight } shift:
                     {
                         Opnd by = counts.TryGetValue(shift, out VReg? count) ? count : Opnd.Const(ConstantFolder.Evaluate(shift.Right)!.Value);
-                        return One(shift.Op == BinaryOp.ShiftLeft ? VOp.Shl : VOp.Shr, Lanes(shift.Left), null, by);
+                        VReg of = Lanes(shift.Left);
+                        // (an i8 or i16 element in u32 lanes is an int as it's shifted: its sign comes in)
+                        bool keeps = shift.Op == BinaryOp.ShiftRight && work.Kind == TypeKind.U32 && shift.Left.Type.Kind is TypeKind.I8 or TypeKind.I16;
+                        VReg moved = fn.NewVec();
+                        Emit(new VecI { Op = shift.Op == BinaryOp.ShiftLeft ? VOp.Shl : VOp.Shr, Dst = moved, A = of, Count = by, Lane = keeps ? TypeKind.I32 : work.Kind });
+                        return moved;
                     }
                     case BinaryExpr b:
                     {

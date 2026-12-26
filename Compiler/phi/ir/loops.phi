@@ -62,6 +62,7 @@ struct.VectorBase
 {
 	ref VariableSymbol of;
 	bln written;
+	int size;                       # the bytes one of its elements takes (narrower ones than the lanes are widened)
 	VReg start;
 }
 
@@ -307,6 +308,7 @@ phi.FormLoops:Library
 		ptr<PhiType> t: sum.type;
 		if (t.IsFloat) return (Why: ('it adds up ' (Types.Show: t) 's, whose sum in another order (a lane at a time) is another answer'));
 		if not (t.CanBeLane) or (KeptWhole: sum) return (Why: ('it adds up into ' (Form.A: t)));
+		if (Reached: sum) return (Why: ('\'' (Named: sum) '\' has its address taken, so an element could be it'));
 		if (v.lane.IsError)
 			v.lane is t;
 		;;
@@ -500,6 +502,11 @@ phi.FormLoops:Library
 		;;
 	[end: 'Or']
 
+	# a variable of the method's own whose address it takes: written through a pointer, not only by its name
+	[Reached: ref VariableSymbol v; : bln]
+		int at_: (Form.FactsOf: v);
+	[end: Form.facts:at_.addressed or Form.facts:at_.float_home is not Word.NONE]
+
 	# a variable the loop never sets (its own, or a parameter): what it has before, it has all through
 	[Unchanging: ref Expr e; ref Stmt loop; ref VariableSymbol counter; : bln]
 		i64 k: 0;
@@ -512,7 +519,7 @@ phi.FormLoops:Library
 			;;
 			return false;
 		;;
-		if v is counter or not (Form.Ours: v) or (KeptWhole: v) return false;
+		if v is counter or not (Form.Ours: v) or (Reached: v) or (KeptWhole: v) return false;
 		new Nodes all;
 		call all.Statement: loop;
 		while (all.Next)
@@ -559,6 +566,7 @@ phi.FormLoops:Library
 		if k < 0
 			VectorBase one;
 			one.of is b;
+			one.size is (e.head.type.ElementSize);
 			one.written is written;
 			v.bases++ one;
 		;;
@@ -824,7 +832,25 @@ phi.FormLoops:Library
 				# (two class arrays never overlap, and each pair once)
 				if not (v.bases:w.of.type.IsPointer) and not (v.bases:o.of.type.IsPointer) continue;
 				if v.bases:o.written and o < w continue;
-				call Apart: v.bases:w.start v.bases:o.start bytes scalar;
+				if v.bases:w.size is v.bases:o.size
+					call Apart: v.bases:w.start v.bases:o.start bytes scalar;
+					continue;
+				;;
+				# (elements of two sizes are at other places from the same start: each one's own first and last, and the
+				# same start isn't the same elements)
+				ref Block apart;
+				ref Block second;
+				call Put.Block: apart;
+				call Put.Block: second;
+				call Form.Reach;
+				VReg a_from: (PlaceAt: v.bases:w.start start v.bases:w.size);
+				VReg a_to: (PlaceAt: v.bases:w.start finish v.bases:w.size);
+				VReg o_from: (PlaceAt: v.bases:o.start start v.bases:o.size);
+				VReg o_to: (PlaceAt: v.bases:o.start finish v.bases:o.size);
+				call Put.Branch: Cond.LE_U a_to (Ir.Of: o_from) apart second;
+				call Form.Enter: second;
+				call Put.Branch: Cond.LE_U o_to (Ir.Of: a_from) apart scalar;
+				call Form.Enter: apart;
 			;;
 		;;
 
@@ -877,8 +903,17 @@ phi.FormLoops:Library
 			call Form.Emit: one;
 			VReg total: (Form.Variable: v.sums:k.sum);
 			call Put.Two: BinOp.ADD total total one.dst;
+			# (a u8's or i16's sum, cut to it, as each step's is: there may be no step left to do it)
+			if (v.sums:k.sum.type.ElementSize) < 4 call Put.Narrow: total total (Form.KindOf: v.sums:k.sum.type);
 		;;
 	[end]
+
+	# where an array or pointer's element is
+	[PlaceAt: VReg from; VReg index; int size: 0; : VReg]
+		VReg place: (Put.Address);
+		call Put.By: BinOp.MUL place index size;
+		call Put.Two: BinOp.ADD place place from;
+	[end: place]
 
 	# two pieces of memory of so many bytes: the very same, or apart, or the loop goes as it's written
 	[Apart: VReg a; VReg o; VReg bytes; ref Block scalar;]
@@ -989,6 +1024,11 @@ phi.FormLoops:Library
 						shift is VOp.SHL;
 					;;
 					VReg of: (Worked: b.left v);
+					# (an i8 or i16 element in u32 lanes is an int as it's shifted: its sign comes in)
+					TypeKind was: (Binder.TypeOf: b.left).kind;
+					if shift is VOp.SHR and lane is TypeKind.U32 and (was is TypeKind.I8 or was is TypeKind.I16)
+						lane is TypeKind.I32;
+					;;
 					return (FormVecs.OneBy: shift of VReg.NONE by lane);
 				;;
 				VReg left: (Worked: b.left v);
@@ -1123,7 +1163,72 @@ phi.FormLoops:Library
 		;;
 		if not fresh return (Why: 'what it sets isn\'t memory the method made with new and doesn\'t change (so nothing it reads could be it)');
 		if (ReadsToo: itself set.target written) return (Why: ('it reads \'' (Named: written) '\' as well as setting it'));
+		if (Shared: written) and (ReadsAny: itself set.target) return (Why: ('\'' (Named: written) '\' is given to something else, and what it reads could be that'));
 	[end: (OuterLanes: v.value itself v)]
+
+	# is there an element in the loop, besides the one it sets, of a pointer that could be to memory the method made? (Not
+	# one it made as well, or a parameter it never sets: that's from before.)
+	[ReadsAny: ref Stmt loop; ref Expr target; : bln]
+		new Nodes all;
+		call all.Statement: loop;
+		while (all.Next)
+			if all.expression is empty continue;
+			if all.expression is target continue;
+			if all.expression is IndexExpr ix
+				ref VariableSymbol r;
+				if (Form.IsVariable: ix.target r)
+					if (Fresh: r) or (r.is_parameter and (NeverSet: r)) continue;
+					return true;
+				;;
+			;;
+		;;
+	[end: false]
+
+	# May something else hold p's address? It's named somewhere for more than an element of it, to free it, or to return it.
+	[Shared: ref VariableSymbol p; : bln]
+		int more: 0;
+		new Nodes all;
+		call all.Body: Form.method_.decl.body;
+		while (all.Next)
+			if all.statement exists
+				if all.statement is FreeStmt f
+					if (Names: f.pointer p)
+						more--;
+					;;
+				;;
+				elif all.statement is ReturnStmt r
+					if (Names: r.value p)
+						more--;
+					;;
+				;;
+				continue;
+			;;
+			if (Names: all.expression p)
+				more++;
+			;;
+			elif all.expression is IndexExpr ix
+				if (Names: ix.target p)
+					more--;
+				;;
+			;;
+			elif all.expression is AddrExpr a
+				# (addr p:3 is its address too)
+				if a.operand exists
+					if a.operand is IndexExpr of
+						if (Names: of.target p)
+							more++;
+						;;
+					;;
+				;;
+			;;
+		;;
+	[end: more is not 0]
+
+	[Names: ref Expr e; ref VariableSymbol p; : bln]
+		if e is empty return false;
+		ref VariableSymbol named;
+		if not (Form.IsVariable: e named) return false;
+	[end: named is p]
 
 	# is there an element of written in the loop besides the one it sets?
 	[ReadsToo: ref Stmt loop; ref Expr target; ref VariableSymbol written; : bln]
@@ -1150,7 +1255,10 @@ phi.FormLoops:Library
 			made_ is true;
 		;;
 		if not made_ return false;
-		int declared: 0;
+	[end: (NeverSet: p)]
+
+	# a variable the method never sets, or takes the address of, after its declaration
+	[NeverSet: ref VariableSymbol p; : bln]
 		new Nodes all;
 		call all.Body: Form.method_.decl.body;
 		while (all.Next)

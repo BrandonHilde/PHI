@@ -475,18 +475,17 @@ phi.IrSame:Library
 		if fn.values:n.wide return 2;
 	[end: 3]
 
-	# a value named in a key, by the value it's a copy of
+	# a value named in a key, by the value it's a copy of (there: by what a block before calls that one. A variable given
+	# another's value in this block is that one there too, not what it was then)
 	[V: VReg v; : i64]
-		VReg named: v;
+		VReg here: (s.L: v);
+		VReg named: here;
 		if there
 			while each r in renamed
-				if r.from is v
+				if r.from is here
 					named is r.to;
 				;;
 			;;
-		;;
-		else
-			named is (s.L: v);
 		;;
 		if fn.values:(named as int).pinned
 			key_pinned is true;

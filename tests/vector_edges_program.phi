@@ -1,0 +1,161 @@
+# Loops done a vector at a time give what they give one number at a time: a sum of bytes is a byte's, >> keeps an i8's
+# sign in u32s, elements of two sizes in the same memory are read before they're written, a loop's end can be one of
+# the elements it writes, and the memory a matrix loop fills may be what it reads under another name.
+phi.VectorEdges:Program
+{
+	u8 bytes[16];
+	i16 shorts[16];
+	i8 from[16];
+	i16 from16[16];
+	u32 to[16];
+	ptr<f64> kept: 0;
+
+	call Sums;
+	call Shifts: 1;
+	call InPlace;
+	call FromLater;
+	call EndWritten;
+	call Outer;
+	call OuterKept;
+	call OuterGiven: new f64[8];
+	exit 0;
+
+	# 200 + 16 * 100 = 1800 is 8 in a u8; 200 - 1600 = -1400 is 136; 30000 + 16 * 3000 = 78000 is 12464 in an i16
+	[Sums]
+		while int i: 0; i < 16; i++;
+			bytes:i is 100;
+			shorts:i is 3000;
+		;;
+		u8 total: 200;
+		while int i: 0; i < 16; i++;
+			total++ bytes:i;
+		;;
+		u8 less: 200;
+		while int i: 0; i < 16; i++;
+			less-- bytes:i;
+		;;
+		i16 short: 30000;
+		while int i: 0; i < 16; i++;
+			short++ shorts:i;
+		;;
+		log 'sums ' total ' ' less ' ' short '\n';
+	[end]
+
+	# -100 >> 1 is -50, 4294967246 as a u32; -3000 >> 3 is -375, 4294966921
+	[Shifts: int n: 0;]
+		while int i: 0; i < 16; i++;
+			from:i is -100;
+			from16:i is -3000;
+		;;
+		while int i: 0; i < 16; i++;
+			to:i is (from:i >> n) as u32;
+		;;
+		log 'shifts ' to:3 ' ' to:15;
+		while int i: 0; i < 16; i++;
+			to:i is (from16:i >> 3) as u32;
+		;;
+		log ' ' to:0 ' ' to:14 '\n';
+	[end]
+
+	# p:0 is byte 0 (1), which leaves 0 in bytes 1 to 3; p:1 is byte 1, now 0; p:4 is byte 4, p:1's first: 0
+	[InPlace]
+		ptr<int> p: new int[64];
+		ptr<u8> b: p as ptr<u8>;
+		while int i: 0; i < 64; i++;
+			b:i is (i + 1) as u8;
+		;;
+		while int i: 0; i < 16; i++;
+			p:i is b:i;
+		;;
+		log 'in place ' p:0 ' ' p:1 ' ' p:2 ' ' p:3 ' ' p:4 ' ' p:5 '\n';
+		free p;
+	[end]
+
+	# from i = 100: byte 400 (p:100's first) is b:100, so what p:100 is given (7) is what's read for it, and p:101 reads
+	# byte 401, now 0
+	[FromLater]
+		ptr<int> p: new int[256];
+		ptr<u8> b: (p as ptr<u8>) + 300;
+		while int i: 0; i < 200; i++;
+			b:i is 7;
+		;;
+		while int i: 100; i < 108; i++;
+			p:i is b:i;
+		;;
+		log 'from later ' p:100 ' ' p:101 ' ' p:102 ' ' p:103 ' ' p:104 '\n';
+		free p;
+	[end]
+
+	# the loop writes 1 over its own end: one time round
+	[EndWritten]
+		int n: 40;
+		ptr<int> p: addr n;
+		while int i: 0; i < n; i++;
+			p:i is 1;
+		;;
+		log 'end written ' n '\n';
+	[end]
+
+	# same is c, so each c:j is worked out from the ones before it
+	[Outer]
+		int n: 4;
+		ptr<f64> c: new f64[8];
+		ptr<f64> same: c;
+		ptr<f64> b: (Table);
+		call Ones: c;
+		while int j: 0; j < n; j++;
+			f64 cell: 0.0;
+			while int k: 0; k < n; k++;
+				cell++ same:k * b:(k * n + j);
+			;;
+			c:j is cell;
+		;;
+		log 'outer ' c:0 ' ' c:1 ' ' c:2 ' ' c:3 '\n';
+	[end]
+
+	[OuterKept]
+		int n: 4;
+		ptr<f64> c: new f64[8];
+		ptr<f64> b: (Table);
+		kept is c;
+		call Ones: c;
+		while int j: 0; j < n; j++;
+			f64 cell: 0.0;
+			while int k: 0; k < n; k++;
+				cell++ kept:k * b:(k * n + j);
+			;;
+			c:j is cell;
+		;;
+		log 'outer, a class\'s ' c:0 ' ' c:1 ' ' c:2 ' ' c:3 '\n';
+	[end]
+
+	[OuterGiven: ptr<f64> a;]
+		int n: 4;
+		ptr<f64> c: new f64[8];
+		ptr<f64> b: (Table);
+		call Ones: c;
+		a is c;
+		while int j: 0; j < n; j++;
+			f64 cell: 0.0;
+			while int k: 0; k < n; k++;
+				cell++ a:k * b:(k * n + j);
+			;;
+			c:j is cell;
+		;;
+		log 'outer, a parameter ' c:0 ' ' c:1 ' ' c:2 ' ' c:3 '\n';
+	[end]
+
+	[Ones: ptr<f64> c;]
+		while int k: 0; k < 4; k++;
+			c:k is 1.0;
+		;;
+	[end]
+
+	# 1 to 16, four in a row
+	[Table: : ptr<f64>]
+		ptr<f64> b: new f64[64];
+		while int k: 0; k < 64; k++;
+			b:k is k + 1.0;
+		;;
+	[end: b]
+}

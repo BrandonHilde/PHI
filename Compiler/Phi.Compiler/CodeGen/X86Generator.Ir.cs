@@ -210,6 +210,7 @@ namespace Phi.Compiler.CodeGen
                                           or SetCcI or ToFloatI { Signed: true } or ToWholeI or PrintI or NumberTextI or CallI or SysCallI or LineMark))
                         return $"an i64 in a {i.GetType().Name}";
                 }
+                if (b.End is SwitchT { Value.Int64: true }) return "an i64 in a SwitchT";
                 bool ends = b.End switch
                 {
                     JumpT => true,

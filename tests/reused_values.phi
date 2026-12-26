@@ -1,0 +1,80 @@
+# What a method worked out before is used again only where it's still the answer: not after a variable was given another
+# one's value inside an if (its element was the one before's, and wasn't checked against the array's length), not
+# where the loop reads what the time round before left, and not for the left side of a sum whose right side calls
+# something that changes it.
+phi.ReusedValues:Library
+{
+	int cells[4];
+	int list[8];
+
+	while int k: 0; k < 8; k++;
+		list:k is k * 100;
+	;;
+	log 'given ' (Given: 3 4 7 100 true) ' ' (Given: 3 4 7 100 false) '\n';
+	log 'element ' (Element: 2 5 true) ' ' (Element: 2 5 false) '\n';
+	call Write: 1 2 true;
+	log 'cells ' cells:0 ' ' cells:1 ' ' cells:2 ' ' cells:3 '\n';
+	log 'before ' (Before: 5 10) '\n';
+	call Order;
+
+	# x is (3 + 4) * 7 = 49; y is 100 * 7 when c
+	[Given: int a: 0; int b: 0; int w: 0; int l: 0; bln c: false; : int]
+		int v: a + b;
+		int x: v * w;
+		int y: 0;
+		if c
+			v is l;
+			y is v * w;
+		;;
+	[end: x + y]
+
+	[Element: int at_: 0; int next: 0; bln c: false; : int]
+		int first: list:at_;
+		if c
+			at_ is next;
+			first++ list:at_;
+		;;
+	[end: first]
+
+	[Write: int at_: 0; int next: 0; bln c: false;]
+		cells:at_ is 1;
+		if c
+			at_ is next;
+			cells:at_ is 77;
+		;;
+	[end]
+
+	# last is what i * w was the time round before, and 1000 the first time: 1000 + 0 + 10 + 20 + 30
+	[Before: int n: 0; int w: 0; : int]
+		int last: 1000;
+		int total: 0;
+		while int i: 0; i < n; i++;
+			total++ last;
+			last is i * w;
+		;;
+	[end: total]
+
+	[Bump: ptr<int> p; : int]
+		p:0 is p:0 + 10;
+	[end: p:0]
+
+	[Two: int a: 0; int b: 0; : int]
+	[end: a * 1000 + b]
+
+	# the left side first, and a call's arguments first to last
+	[Order]
+		int n: 1;
+		log 'sum ' (n + (Bump: addr n)) ' ' n '\n';
+		n is 1;
+		log 'less ' (n < (Bump: addr n)) ' ' n '\n';
+		n is 1;
+		log 'given ' (Two: n (Bump: addr n)) '\n';
+		n is 2;
+		log 'times ' (n * 3 - (Bump: addr n) * n) '\n';
+		n is 40;
+		ptr<int> p: addr list:0;
+		n is 3;
+		int far: list:n + (Bump: addr n);
+		log 'element ' far '\n';
+	[end]
+}

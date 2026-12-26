@@ -2210,7 +2210,15 @@ namespace Phi.Compiler.CodeGen.Ir
                 case NameExpr { Symbol: FloatConstantSymbol fk } when IsF(e.Type):
                     return FloatConst(fk.Value);
                 case NameExpr { Symbol: VariableSymbol v } when variables.ContainsKey(v) || method.Locals.Contains(v) || method.Parameters.Contains(v):
-                    return Variable(v);
+                {
+                    VReg held = Variable(v);
+                    if (!held.Pinned) return held;
+                    // (one whose address is taken is memory: what it holds now, in a value of its own,
+                    // as a call worked out next can change it: n + (Bump: addr n))
+                    VReg now = New(v.Type, v.Name);
+                    Emit(new CopyI { Dst = now, Src = held });
+                    return now;
+                }
                 case NameExpr { Symbol: VariableSymbol kept } when !heldInMemory && held.TryGetValue(kept, out VReg? inRegister):
                     return inRegister;
                 case NameExpr { Symbol: VariableSymbol g } when Global(g) is string place:

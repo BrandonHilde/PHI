@@ -282,14 +282,16 @@ namespace Phi.Compiler.CodeGen.Ir
         /// What an instruction works out, as text that's the same for two that work out the same
         /// from the same values (each named by the value it's a copy of): null for one that's
         /// always done. Memory: it reads memory, so a write between two of them parts them.
+        /// (here: s is what a block before knows, by the values here's own names stand for: a variable
+        /// given another's value in this block is that one there too, not what it was then.)
         /// </summary>
-        static string? Key(Instr i, State s, bool loads, out VReg[] operands, out bool memory)
+        static string? Key(Instr i, State s, bool loads, out VReg[] operands, out bool memory, State? here = null)
         {
             var named = new List<VReg>();
             bool pinned = false;
             string V(VReg v)
             {
-                v = s.L(v);
+                v = s.L(here == null ? v : here.L(v));
                 if (v.Pinned) pinned = true;
                 named.Add(v);
                 // (not its Id: a method put in where it's called brings values numbered from 0 again)
@@ -425,7 +427,7 @@ namespace Phi.Compiler.CodeGen.Ir
                         VReg its = joined.TryGetValue(o, out VReg[]? each) ? each[p] : end.L(o);
                         if (its != o) there.Leader[o] = its;
                     }
-                    string? key = Key(i, there, loads, out _, out _);
+                    string? key = Key(i, there, loads, out _, out _, s);
                     if (key == null || !end.Table.TryGetValue(key, out Known? known) || memory && known.Source == null) return null;
                     theirs[p] = known;
                 }

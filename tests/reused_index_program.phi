@@ -1,0 +1,23 @@
+# An element at an index that was given another variable's value inside an if is checked against the array's length again:
+# the check made before, of the value it had, says nothing of the new one. (It wrote into the array after this one.)
+phi.ReusedIndex:Program
+{
+	int cells[4];
+	int guard[4];
+
+	if call Write: 1 5 true throws err
+		log err.text '\n';
+	;;
+	log 'cells ' cells:0 ' ' cells:1 ' ' cells:2 ' ' cells:3 ', guard ' guard:0 ' ' guard:1 ' ' guard:2 ' ' guard:3 '\n';
+	call Write: 1 2 true;
+	log 'cells ' cells:0 ' ' cells:1 ' ' cells:2 ' ' cells:3 '\n';
+	exit 0;
+
+	[Write: int at_: 0; int next: 0; bln c: false;]
+		cells:at_ is 1;
+		if c
+			at_ is next;
+			cells:at_ is 77;
+		;;
+	[end]
+}

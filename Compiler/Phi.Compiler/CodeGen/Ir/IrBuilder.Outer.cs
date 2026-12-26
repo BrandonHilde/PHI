@@ -82,6 +82,11 @@ namespace Phi.Compiler.CodeGen.Ir
                 return "what it sets isn't memory the method made with new and doesn't change (so nothing it reads could be it)";
             if (SyntaxWalker.Nodes(loop).OfType<IndexExpr>().Any(x => x != target && x.Target is NameExpr { Symbol: VariableSymbol r } && r == written))
                 return $"it reads '{written.Name}' as well as setting it";
+            // (an element of a pointer that could be to that memory too: not one the method made as
+            // well, or a parameter it never sets, which is from before)
+            if (Shared(written) && SyntaxWalker.Nodes(loop).OfType<IndexExpr>().Any(x => x != target && x.Target is NameExpr { Symbol: VariableSymbol r }
+                                                                                           && !Fresh(r) && !(r.IsParameter && NeverSet(r))))
+                return $"'{written.Name}' is given to something else, and what it reads could be that";
             if (OuterLanes(v.Value, loop, v) is string notValue) return notValue;
             plan = v;
             return null;
@@ -89,8 +94,29 @@ namespace Phi.Compiler.CodeGen.Ir
 
         /// <summary>A pointer the method made with new where it's declared, and never sets, or takes the address of, again.</summary>
         bool Fresh(VariableSymbol p) =>
-            p.Type.IsPointer && Ours(p) && !p.IsParameter && p.Decl.Values is [NewExpr]
-            && !method.Decl.Body.SelectMany(SyntaxWalker.Nodes).Any(n =>
+            p.Type.IsPointer && Ours(p) && !p.IsParameter && p.Decl.Values is [NewExpr] && NeverSet(p);
+
+        /// <summary>
+        /// May something else hold p's address? It's named somewhere for more than an element of
+        /// it, to free it, or to return it.
+        /// </summary>
+        bool Shared(VariableSymbol p)
+        {
+            bool Names(Expr? e) => e is NameExpr { Symbol: VariableSymbol named } && named == p;
+            return method.Decl.Body.SelectMany(SyntaxWalker.Nodes).Sum(n => n switch
+            {
+                FreeStmt f => Names(f.Pointer) ? -1 : 0,
+                ReturnStmt r => Names(r.Value) ? -1 : 0,
+                NameExpr name => Names(name) ? 1 : 0,
+                IndexExpr x => Names(x.Target) ? -1 : 0,
+                AddrExpr { Operand: IndexExpr x } => Names(x.Target) ? 1 : 0,      // (addr p:3 is its address too)
+                _ => 0,
+            }) != 0;
+        }
+
+        /// <summary>A variable the method never sets, or takes the address of, after its declaration.</summary>
+        bool NeverSet(VariableSymbol p) =>
+            !method.Decl.Body.SelectMany(SyntaxWalker.Nodes).Any(n =>
                 n is AssignStmt { Target: NameExpr { Symbol: VariableSymbol set } } && set == p
                 || n is AddrExpr { Operand: NameExpr { Symbol: VariableSymbol taken } } && taken == p
                 || n is VarDecl { Symbol: VariableSymbol again } d && again == p && d != p.Decl);

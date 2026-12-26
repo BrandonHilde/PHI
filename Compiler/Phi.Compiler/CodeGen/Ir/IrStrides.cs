@@ -69,6 +69,22 @@ namespace Phi.Compiler.CodeGen.Ir
             if (s == 0) return;
             bool Invariant(Opnd o) => o.IsImm || !defs.ContainsKey(o.Reg!) && !o.Reg!.Pinned;
 
+            // where each value is read
+            var readers = new Dictionary<VReg, List<(Block, int)>>();
+            foreach (Block b in fn.Blocks)
+            {
+                for (int k = 0; k < b.Instrs.Count; k++)
+                    foreach (VReg v in RegisterAllocator.Uses(b.Instrs[k]))
+                    {
+                        if (!readers.TryGetValue(v, out var at)) readers[v] = at = new List<(Block, int)>();
+                        at.Add((b, k));
+                    }
+                foreach (VReg v in RegisterAllocator.Uses(b.End))
+                {
+                    if (!readers.TryGetValue(v, out var at)) readers[v] = at = new List<(Block, int)>();
+                    at.Add((b, int.MaxValue));
+                }
+            }
             // each value made once before the step, from the counter in a straight line: its rate
             var rate = new Dictionary<VReg, Rate> { [counter] = new Rate(null, 1) };
             Rate? Of(Opnd o)
@@ -89,6 +105,9 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 Instr i = loop.Instrs[k];
                 if (RegisterAllocator.Def(i) is not VReg d || d == counter || defs[d].Count != 1 || d.Float || d.Vec || d.Pinned || d.Wide != counter.Wide) continue;
+                // (one the loop reads before it makes it is last time round's there, and the first time what
+                // it had before: working it out ahead of the loop would lose that)
+                if (readers.TryGetValue(d, out var early) && early.Any(r => r.Item1 == loop && r.Item2 <= k)) continue;
                 Rate? r = i switch
                 {
                     BinI { Op: BinOp.Add } add when Of(add.A) is Rate a && Of(add.B) is Rate b => Sum(a, b, 1),
@@ -133,23 +152,8 @@ namespace Phi.Compiler.CodeGen.Ir
                     ? (of.Root, of.Plus + plus) : (d, 0);
             }
 
-            // read where: the values kept running are those read by something else than the
-            // straight line itself, only in the loop, before the step
-            var readers = new Dictionary<VReg, List<(Block, int)>>();
-            foreach (Block b in fn.Blocks)
-            {
-                for (int k = 0; k < b.Instrs.Count; k++)
-                    foreach (VReg v in RegisterAllocator.Uses(b.Instrs[k]))
-                    {
-                        if (!readers.TryGetValue(v, out var at)) readers[v] = at = new List<(Block, int)>();
-                        at.Add((b, k));
-                    }
-                foreach (VReg v in RegisterAllocator.Uses(b.End))
-                {
-                    if (!readers.TryGetValue(v, out var at)) readers[v] = at = new List<(Block, int)>();
-                    at.Add((b, int.MaxValue));
-                }
-            }
+            // (the values kept running are those read by something else than the straight line itself,
+            // only in the loop, before the step)
             bool Kept(VReg v) => made.ContainsKey(v) && readers.TryGetValue(v, out var at)
                 && at.All(r => r.Item1 == loop && r.Item2 > made[v] && r.Item2 < stepAt)
                 && at.Any(r => RegisterAllocator.Def(loop.Instrs[r.Item2]) is not VReg d || !made.ContainsKey(d));

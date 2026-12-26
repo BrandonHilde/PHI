@@ -279,6 +279,10 @@ phi.X86Ir:Library
 				not32 is 'a RetT';
 				if r.is_vec return false;
 			;;
+			elif last is SwitchT sw
+				not32 is 'an i64 in a SwitchT';
+				if (fn.values:(sw.value as int).Int64) return false;
+			;;
 		;;
 	[end: true]
 

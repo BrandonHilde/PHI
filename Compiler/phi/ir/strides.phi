@@ -307,6 +307,15 @@ phi.IrStrides:Library
 		if side.by is VReg.NONE call found.Set: (Ir.Reg: other) side.times;
 	[end]
 
+	# does the loop read a value at or before the instruction that makes it?
+	[ReadEarly: int v: 0; int made_: 0; : bln]
+		int r: read_first:v;
+		while r >= 0
+			if read_in_loop:r and read_at:r <= made_ return true;
+			r is read_next:r;
+		;;
+	[end: false]
+
 	# each value made once before the step, from the counter in a straight line: its rate
 	[Rates]
 		int c: counter as int;
@@ -318,6 +327,9 @@ phi.IrStrides:Library
 			int n: d as int;
 			if n is 0 or d is counter continue;
 			if defs:n is not 1 or fn.values:n.is_float or fn.values:n.is_vec or fn.values:n.pinned or fn.values:n.wide is not wide continue;
+			# (one the loop reads before it makes it is last time round's there, and the first time what it had before:
+			# working it out ahead of the loop would lose that)
+			if (ReadEarly: n k) continue;
 			Rate r;
 			Rate a;
 			Rate b;
@@ -526,9 +538,9 @@ phi.IrStrides:Library
 			defs:d ++ 1;
 		;;
 		if not (Counter) return;
+		call Readers;
 		call Rates;
 		call Bases;
-		call Readers;
 
 		# (not one that's another running one plus a number: pos + 1 is one add from pos either way, and kept running it
 		# holds a register all the way round)

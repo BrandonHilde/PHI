@@ -282,7 +282,15 @@ phi.FormValues:Library
 			is VariableSymbol named
 				ref VariableSymbol v: named as ref;
 				if (Form.Ours: v)
-					value:0 is (Ir.Of: (Form.Variable: v));
+					VReg own: (Form.Variable: v);
+					if Form.fn.values:(own as int).pinned
+						# (one whose address is taken is memory: what it holds now, in a value of its own, as a call
+						# worked out next can change it: n + (Bump: addr n))
+						VReg now: (Form.New: v.type v.name);
+						call Put.Copy: now (Ir.Of: own);
+						own is now;
+					;;
+					value:0 is (Ir.Of: own);
 					return true;
 				;;
 				VReg held: (Form.HeldValue: v);
