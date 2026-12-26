@@ -12,8 +12,49 @@ use semantics.state;
 use semantics.folding;
 use semantics.expressions;
 
+# A part of a struct kept in its own bytes that can be the same and have other bytes in it (see Structs.Loose).
+struct.LoosePart
+{
+	int offset;
+	ptr<PhiType> type;
+}
+
+struct.LooseParts
+{
+	LoosePart list[];
+}
+
 phi.Structs:Library
 {
+	# The parts kept in a struct's own bytes that can be the same and have other bytes in them: a str with a size (after
+	# its text's zero there's what's left of a longer one), an [atmost N] array (the same past its count), and arrays of
+	# these or of structs that have them. Those of a struct in it are among them, each with where it is. Comparing two
+	# structs compares these by their values.
+	[Loose: ref StructSymbol s; LooseParts found; int at_: 0;]
+		while each f in s.fields
+			if (f.type.IsStruct)
+				call Loose: f.type.struct_ found at_ + f.offset;
+			;;
+			elif (IsLoose: f.type)
+				LoosePart one;
+				one.offset is at_ + f.offset;
+				one.type is f.type;
+				found.list++ one;
+			;;
+		;;
+	[end]
+
+	# whether two of a type, kept in place, can be the same with other bytes in them
+	[IsLoose: ptr<PhiType> t: 0; : bln]
+		if (t.IsInlineText) return true;
+		if (t.IsStruct)
+			new LooseParts its;
+			call Loose: t.struct_ its;
+			return its.list.len > 0;
+		;;
+		if not (t.IsArray) or t.open or (t.IsTextTable) or (t.IsObjectArray) return false;
+	[end: t.filled or (IsLoose: (Types.Element: t))]
+
 	# What an owned slot of growing text holds, and one of an array of numbers or structs (not objects).
 	ref StructSymbol text;
 	ref StructSymbol elements;

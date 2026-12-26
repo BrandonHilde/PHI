@@ -1,0 +1,9 @@
+containers: 100 100 0 wrong
+queues: 40 40 60 60 0 wrong
+the only one, the only one 0
+buffers: 0 wrong
+whole: 96 160 64 64 32 64 0 wrong
+24: 1 2 3 1 2 3 7 1 2 3 8 1 2 3 1 2 3 7 1 2 3 8 7 8
+one by one: 204 8050 1000 2000
+12 written through the parameter b and more, till it is longer than it was d d
+in a struct: 32 32 32 0 wrong xyw

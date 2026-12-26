@@ -469,6 +469,7 @@ phi.X86Calls:Library
 			call X86.E: 'push dword 0            ; no array: none';
 			return 12;
 		;;
+		call X86Statements.First: array;
 		if array is PointerViewExpr view
 			call X86Values.Of: view.count;
 			call X86.E: 'push eax                ; the most it holds';
@@ -498,6 +499,7 @@ phi.X86Calls:Library
 			call X86.E: 'push qword 0            ; no array: none';
 			return 16;
 		;;
+		call X86Statements.First: array;
 		if array is PointerViewExpr view
 			call X86Values.Of: view.count;
 			call X86.E: 'mov eax, eax';
@@ -530,6 +532,7 @@ phi.X86Calls:Library
 	# X86Lending) and taken back after the call; text with a fixed size passes its room with the FIXED bit; and anything else
 	# (a literal, a ptr<u8>, a number), which the method only reads, passes no room.
 	[TextRef: ref Expr value;]
+		call X86Statements.First: value;
 		ref VariableSymbol v;
 		ptr<PhiType> t: (Binder.TypeOf: value);
 		bln named: (X86Places.IsNamed: value v);

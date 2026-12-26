@@ -1,0 +1,1090 @@
+# An index that calls something is worked out once, whatever's done with the place it's in: added to, set, gone through,
+# compared, asked what it has, given to a method. (K) is called as many times as it's written: each check says how many that
+# is, for each form in a method, and then in the class's own statements. Then what's done changing an index on the way: the
+# place is the one it was at the start.
+struct.Item
+{
+	int n;
+	new str s;
+}
+struct.Spot { int x; int y; }
+struct.Box
+{
+	int items[];
+	str names[];
+	int few[atmost 6];
+	int slots[4];
+	new str name;
+	str tag: [12];
+	int x;
+	new Item it;
+	new Item kids[];
+	Spot spots[];
+	lock guard;
+
+	[Poke]
+		x++ 1;
+	[end]
+	[Give]
+	[end: x]
+}
+
+phi.CalledOnceProgram:Program
+{
+	int calls: 0;               # how many times K has been called
+	int which: 0;
+	new Box rows[3];
+	int cells[12];
+	u8 small[12];
+	i64 wide[12];
+	f64 reals[12];
+	int table[12][12];
+	str texts: 'a' 'b' 'c' 'd' 'e' 'f' 'g' 'h';
+	str sized[12]: [12];
+	int given: 4 5 6 7;
+	int others[];
+	int total: 0;
+	str said: '';
+	new Box b[12];
+	new Item one;
+	new Item one2;
+	int wrong: 0;
+	ptr<int> at_;
+	int given4[12];
+	ref Box refs[12];
+	ptr<Box> pts[12];
+	method<str into> handler: addr Add;
+	ptr<u8> text_at;
+
+	while int z: 0; z < 12; z++
+		refs:z is b:z as ref;
+		pts:z is b:z;
+	;;
+	call Fill;
+
+	call InAMethod;
+	call Changed;
+
+	cells:(K)++ 5;
+	call Check: 'num ++' 1;
+	cells:(K)++;
+	call Check: 'num ++ bare' 1;
+	cells:(K)** 3;
+	call Check: 'num **' 1;
+	cells:(K)^^ 3;
+	call Check: 'num ^^' 1;
+	cells:(K)// 3;
+	call Check: 'num //' 1;
+	small:(K)++ 5;
+	call Check: 'u8 ++' 1;
+	wide:(K)++ 5;
+	call Check: 'i64 ++' 1;
+	wide:(K)^^ 3;
+	call Check: 'i64 ^^' 1;
+	reals:(K)++ 5;
+	call Check: 'f64 ++' 1;
+	cells:(K) is 5;
+	call Check: 'num is' 1;
+	table:(K):(K)++ 5;
+	call Check: 'table ++' 2;
+	table:(K):(K) is 5;
+	call Check: 'table is' 2;
+	b:(K).x++;
+	call Check: 'field ++' 1;
+	b:(K).x is 4;
+	call Check: 'field is' 1;
+	texts:(K) is 'x';
+	call Check: 'text is' 1;
+	texts:(K)++ 'x';
+	call Check: 'text ++' 1;
+	texts:(K)++ 'x' 'y';
+	call Check: 'text ++ 2' 1;
+	texts:(K)++ texts:1;
+	call Check: 'text ++ self' 1;
+	sized:(K) is 'x';
+	call Check: 'sized is' 1;
+	sized:(K)++ 'x' 5;
+	call Check: 'sized ++' 1;
+	b:(K).name is 'abc';
+	call Check: 'name is' 1;
+	b:(K).name++ 'abc' 4;
+	call Check: 'name ++' 1;
+	b:(K).tag is 'abc';
+	call Check: 'tag is' 1;
+	b:(K).tag++ 'a' 5;
+	call Check: 'tag ++' 1;
+	b:(K).name:0 is 'q';
+	call Check: 'chr is' 1;
+	texts:(K):0 is 'q';
+	call Check: 'chr in texts' 1;
+	b:(K).items++ 5;
+	call Check: 'grow ++' 1;
+	b:(K).items++ 5 6 7;
+	call Check: 'grow ++ 3' 1;
+	b:(K).items++ given;
+	call Check: 'grow ++ all' 1;
+	others++ b:(K).items;
+	call Check: 'grow ++ from' 1;
+	b:(K).few++ 5;
+	call Check: 'few ++' 1;
+	b:(K).few++ 5 6;
+	call Check: 'few ++ 2' 1;
+	b:(K).names++ 'z';
+	call Check: 'names ++' 1;
+	b:(K).names++ 'z' 4;
+	call Check: 'names ++ 2' 1;
+	b:(K).names++ texts;
+	call Check: 'names ++ all' 1;
+	b:(K).names:0 is 'longer than it was';
+	call Check: 'names elem is' 1;
+	b:(K).names:0++ 'longer than it was';
+	call Check: 'names elem ++' 1;
+	b:(K).spots++ b:0.spots:0;
+	call Check: 'spots ++' 1;
+	b:0.spots++ b:(K).spots:0;
+	call Check: 'spots from' 1;
+	b:(K).kids++ b:0.kids:0;
+	call Check: 'kids ++' 1;
+	b:0.kids++ b:(K).kids:0;
+	call Check: 'kids from' 1;
+	b:(K).items.len is 1;
+	call Check: 'len is' 1;
+	b:(K).items.len--;
+	call Check: 'len --' 1;
+	b:(K).few.len is 1;
+	call Check: 'few len is' 1;
+	b:(K).names.len is 1;
+	call Check: 'names len is' 1;
+	b:(K).kids.len is 1;
+	call Check: 'kids len is' 1;
+	b:(K).slots is given;
+	call Check: 'slots is' 1;
+	given is b:(K).slots;
+	call Check: 'slots from' 1;
+	b:(K).items is others;
+	call Check: 'items is' 1;
+	others is b:(K).items;
+	call Check: 'items from' 1;
+	b:(K).names is b:0.names;
+	call Check: 'names is' 1;
+	b:0.names is b:(K).names;
+	call Check: 'names from' 1;
+	b:(K).kids is b:0.kids;
+	call Check: 'kids is' 1;
+	b:(K) is b:0;
+	call Check: 'object is' 1;
+	b:0 is b:(K);
+	call Check: 'object from' 1;
+	b:(K).it is one;
+	call Check: 'inner is' 1;
+	b:(K).it takes one2;
+	call Check: 'inner takes' 1;
+	one2 takes b:(K).it;
+	call Check: 'takes from' 1;
+	b:(K).it is empty;
+	call Check: 'inner empty' 1;
+	while each v in b:(K).items
+		total++ v;
+	;;
+	call Check: 'each num' 1;
+	while each v in b:(K).few
+		total++ v;
+	;;
+	call Check: 'each few' 1;
+	while each v in b:(K).slots
+		total++ v;
+	;;
+	call Check: 'each slots' 1;
+	while each v in b:(K).names
+		total++ v.len;
+	;;
+	call Check: 'each names' 1;
+	while each v in b:(K).kids
+		total++ v.n;
+	;;
+	call Check: 'each kids' 1;
+	while each v in b:(K).spots
+		total++ v.x;
+	;;
+	call Check: 'each spots' 1;
+	while each v in table:(K)
+		total++ v;
+	;;
+	call Check: 'each row' 1;
+	while each v in b:(K).tag
+		said is v;
+	;;
+	call Check: 'each chr' 1;
+	while each v in b:(K).name
+		said is v;
+	;;
+	call Check: 'each chr 2' 1;
+	while each v in b:(K).names:0
+		said is v;
+	;;
+	call Check: 'each chr 3' 1;
+	if b:(K).items has 9
+		total++;
+	;;
+	call Check: 'has num' 1;
+	if b:(K).few has 9
+		total++;
+	;;
+	call Check: 'has few' 1;
+	if b:(K).slots has 9
+		total++;
+	;;
+	call Check: 'has slots' 1;
+	if b:(K).names has 'none'
+		total++;
+	;;
+	call Check: 'has names' 1;
+	if b:(K).kids has one
+		total++;
+	;;
+	call Check: 'has kids' 1;
+	if b:(K).name has 'zz'
+		total++;
+	;;
+	call Check: 'has text' 1;
+	if others has b:(K).x
+		total++;
+	;;
+	call Check: 'has val' 1;
+	if b:(K).items has q when q > 100
+		total++;
+	;;
+	call Check: 'has when' 1;
+	if b:(K).items is others
+		total++;
+	;;
+	call Check: 'cmp items' 1;
+	if others is b:(K).items
+		total++;
+	;;
+	call Check: 'cmp items r' 1;
+	if b:(K).slots is given
+		total++;
+	;;
+	call Check: 'cmp slots' 1;
+	if b:(K).names is b:0.names
+		total++;
+	;;
+	call Check: 'cmp names' 1;
+	if b:(K).kids is b:0.kids
+		total++;
+	;;
+	call Check: 'cmp kids' 1;
+	if b:(K) is b:0
+		total++;
+	;;
+	call Check: 'cmp object' 1;
+	if b:(K).name is 'abc'
+		total++;
+	;;
+	call Check: 'cmp text' 1;
+	if b:(K).name < 'abc'
+		total++;
+	;;
+	call Check: 'cmp order' 1;
+	if b:(K).it exists
+		total++;
+	;;
+	call Check: 'exists' 1;
+	if b:(K).it is empty
+		total++;
+	;;
+	call Check: 'is empty' 1;
+	total is b:(K).items.len;
+	call Check: 'len' 1;
+	total is b:(K).names.len;
+	call Check: 'names len' 1;
+	total is b:(K).names:0.len;
+	call Check: 'text len' 1;
+	total is texts:(K).len;
+	call Check: 'texts len' 1;
+	total is b:(K).items:0;
+	call Check: 'read' 1;
+	total is b:(K).few:0;
+	call Check: 'read few' 1;
+	total is b:(K).names:0:0;
+	call Check: 'read chr' 1;
+	total is texts:(K):0;
+	call Check: 'read chr 2' 1;
+	total is b:(K).tag:0;
+	call Check: 'read chr 3' 1;
+	total is b:(K).name:0;
+	call Check: 'read chr 4' 1;
+	total is b:(K).kids:0.n;
+	call Check: 'read kid' 1;
+	total is b:(K).spots:0.x;
+	call Check: 'read spot' 1;
+	log b:(K).names:0 b:(K).items:0 '\n';
+	call Check: 'log' 2;
+	said is b:(K).names:0 b:(K).name;
+	call Check: 'build' 2;
+	said++ b:(K).names:0 b:(K).name;
+	call Check: 'build ++' 2;
+	total is (Sum: b:(K).items);
+	call Check: 'pass items' 1;
+	total is (Sum: b:(K).few);
+	call Check: 'pass few' 1;
+	total is (Sum: b:(K).slots);
+	call Check: 'pass slots' 1;
+	total is (Count: b:(K).names);
+	call Check: 'pass names' 1;
+	call Add: b:(K).names:0;
+	call Check: 'pass text' 1;
+	call Add: texts:(K);
+	call Check: 'pass text 2' 1;
+	call Add: b:(K).name;
+	call Check: 'pass text 3' 1;
+	total is (Length: b:(K).names:0);
+	call Check: 'pass read' 1;
+	total is (Copied: b:(K).names:0);
+	call Check: 'pass copy' 1;
+	total is (Kids: b:(K));
+	call Check: 'pass object' 1;
+	call b:(K).Poke;
+	call Check: 'call method' 1;
+	total is (b:(K).Give);
+	call Check: 'call given' 1;
+	atomic cells:(K)++;
+	call Check: 'atomic' 1;
+	atomic b:(K).x++ 2;
+	call Check: 'atomic field' 1;
+	at_ is addr b:(K).items:0;
+	call Check: 'addr' 1;
+	when b:(K).x
+		is 100
+			total++;
+		;;
+		else
+		;;
+	;;
+	call Check: 'when' 1;
+	if b:(K).x >= 1 and b:(K).x <= 3
+		total++;
+	;;
+	call Check: 'range' 2;
+	call b:(K).x is Pure;
+	call Check: 'call is' 1;
+	call b:(K).names:0 is Say;
+	call Check: 'call is 2' 1;
+	refs:(K).x++;
+	call Check: 'ref ++' 1;
+	refs:(K).x is 4;
+	call Check: 'ref is' 1;
+	refs:(K).items++ 5 6;
+	call Check: 'ref grow' 1;
+	refs:(K).name++ 'a' 'b';
+	call Check: 'ref text' 1;
+	while each v in refs:(K).items
+		total++ v;
+	;;
+	call Check: 'ref each' 1;
+	refs:(K) is b:0 as ref;
+	call Check: 'ref set' 1;
+	if refs:(K).items has 77
+		total++;
+	;;
+	call Check: 'ref has' 1;
+	while each v in (At: (K)).items
+		total++ v;
+	;;
+	call Check: 'at each' 1;
+	pts:(K).x++;
+	call Check: 'ptr ++' 1;
+	pts:(K).items++ 5 6;
+	call Check: 'ptr grow' 1;
+	while each v in pts:(K).items
+		total++ v;
+	;;
+	call Check: 'ptr each' 1;
+	locked b:(K).guard
+		total++;
+	;;
+	call Check: 'locked' 1;
+	b:(K).names:((K) - 2) is 'x';
+	call Check: 'names 2' 2;
+	b:(K).names:((K) - 2)++ 'x' 'y';
+	call Check: 'names 2 ++' 2;
+	b:(K).names:0:0 is 'q';
+	call Check: 'chr set' 1;
+	b:(K).names:0:0++ 1;
+	call Check: 'chr ++' 1;
+	b:(K).tag:0++ 1;
+	call Check: 'chr tag ++' 1;
+	texts:(K):0++ 1;
+	call Check: 'chr texts ++' 1;
+	b:(K).name:0++ 1;
+	call Check: 'chr name ++' 1;
+	text_at is addr b:(K).names:0:0;
+	call Check: 'chr addr' 1;
+	if texts:(K) has 'zz'
+		total++;
+	;;
+	call Check: 'chr has' 1;
+	total is texts:(K):((K) - 2) + 0;
+	call Check: 'chr 2' 2;
+	str one_text: b:(K).names:0;
+	total is one_text.len;
+	call Check: 'decl text' 1;
+	int one_num: b:(K).items:0;
+	total is one_num;
+	call Check: 'decl num' 1;
+	table:(K) is table:(K);
+	call Check: 'row is' 2;
+	total is (Sum: table:(K));
+	call Check: 'row arg' 1;
+	if table:(K) is table:(K)
+		total++;
+	;;
+	call Check: 'row cmp' 2;
+	while each v in b:(K).names:0 as int
+		total++ v;
+	;;
+	call Check: 'each int' 1;
+	while each v in b:(K).name as u8
+		total++ v;
+	;;
+	call Check: 'each u8' 1;
+	if texts has b:(K).name
+		total++;
+	;;
+	call Check: 'has of texts' 1;
+	if b:(K).names:0 has 'zz'
+		total++;
+	;;
+	call Check: 'has in name' 1;
+	if b:0.kids has b:(K).kids:0
+		total++;
+	;;
+	call Check: 'has kid of' 1;
+	if b:0.spots has b:(K).spots:0
+		total++;
+	;;
+	call Check: 'has spot of' 1;
+	while b:(K).items has 99
+		total++;
+	;;
+	call Check: 'while has' 1;
+	while b:(K).items is given
+		total++;
+	;;
+	call Check: 'while is' 1;
+	if total >= 0 and b:(K).items has 99 or b:(K).few has 99
+		total++;
+	;;
+	call Check: 'and' 2;
+	if total < -5 and b:(K).items has 99
+		total++;
+	;;
+	call Check: 'not run' 0;
+	while int i: 0; i < 3; b:(K).few:0++
+		i++;
+	;;
+	call Check: 'step' 3;
+	while int i: 0; i < 3; b:(K).names++ 'a'
+		i++;
+	;;
+	call Check: 'step 2' 3;
+	if b:(K).names:0 is b:(K).names:1
+		total++;
+	;;
+	call Check: 'cmp texts' 2;
+	if b:(K).names:0 < texts:(K)
+		total++;
+	;;
+	call Check: 'order texts' 2;
+	if call b:(K).names:0 is Say throws err
+		total++;
+	;;
+	call Check: 'throws' 1;
+	if call b:(K).x is Pure throws err
+		total++;
+	;;
+	call Check: 'throws num' 1;
+	if call Add: b:(K).names:0 throws err
+		total++;
+	;;
+	call Check: 'throws arg' 1;
+	call handler: b:(K).names:0;
+	call Check: 'handler' 1;
+	b:(K).kids:0.s++ 'x' 'y';
+	call Check: 'kid text' 1;
+	b:(K).kids:0.s is 'x' 'y';
+	call Check: 'kid text is' 1;
+	total is (Length: (b:(K).names:0 'x'));
+	call Check: 'say read' 1;
+	total is (Sum: b:(Pick: b:(K).items).items);
+	call Check: 'nested' 1;
+	cells:(cells:(K))++ 1;
+	call Check: 'nested ++' 1;
+	cells:(K)++ (K);
+	call Check: 'value too' 2;
+	texts:(K)++ (K) (K);
+	call Check: 'texts too' 3;
+	total is (cells:(K) + cells:(K));
+	call Check: 'exit code' 2;
+	total is -b:(K).x;
+	call Check: 'neg' 1;
+
+	which is 0;
+	while each v in rows:which.items
+		log v ' ';
+		which is 1;
+	;;
+	log '\n';
+	log wrong ' wrong\n';
+	exit 0;
+
+	[InAMethod]
+		cells:(K)++ 5;
+		call Check: 'num ++' 1;
+		cells:(K)++;
+		call Check: 'num ++ bare' 1;
+		cells:(K)** 3;
+		call Check: 'num **' 1;
+		cells:(K)^^ 3;
+		call Check: 'num ^^' 1;
+		cells:(K)// 3;
+		call Check: 'num //' 1;
+		small:(K)++ 5;
+		call Check: 'u8 ++' 1;
+		wide:(K)++ 5;
+		call Check: 'i64 ++' 1;
+		wide:(K)^^ 3;
+		call Check: 'i64 ^^' 1;
+		reals:(K)++ 5;
+		call Check: 'f64 ++' 1;
+		cells:(K) is 5;
+		call Check: 'num is' 1;
+		table:(K):(K)++ 5;
+		call Check: 'table ++' 2;
+		table:(K):(K) is 5;
+		call Check: 'table is' 2;
+		b:(K).x++;
+		call Check: 'field ++' 1;
+		b:(K).x is 4;
+		call Check: 'field is' 1;
+		texts:(K) is 'x';
+		call Check: 'text is' 1;
+		texts:(K)++ 'x';
+		call Check: 'text ++' 1;
+		texts:(K)++ 'x' 'y';
+		call Check: 'text ++ 2' 1;
+		texts:(K)++ texts:1;
+		call Check: 'text ++ self' 1;
+		sized:(K) is 'x';
+		call Check: 'sized is' 1;
+		sized:(K)++ 'x' 5;
+		call Check: 'sized ++' 1;
+		b:(K).name is 'abc';
+		call Check: 'name is' 1;
+		b:(K).name++ 'abc' 4;
+		call Check: 'name ++' 1;
+		b:(K).tag is 'abc';
+		call Check: 'tag is' 1;
+		b:(K).tag++ 'a' 5;
+		call Check: 'tag ++' 1;
+		b:(K).name:0 is 'q';
+		call Check: 'chr is' 1;
+		texts:(K):0 is 'q';
+		call Check: 'chr in texts' 1;
+		b:(K).items++ 5;
+		call Check: 'grow ++' 1;
+		b:(K).items++ 5 6 7;
+		call Check: 'grow ++ 3' 1;
+		b:(K).items++ given;
+		call Check: 'grow ++ all' 1;
+		others++ b:(K).items;
+		call Check: 'grow ++ from' 1;
+		b:(K).few++ 5;
+		call Check: 'few ++' 1;
+		b:(K).few++ 5 6;
+		call Check: 'few ++ 2' 1;
+		b:(K).names++ 'z';
+		call Check: 'names ++' 1;
+		b:(K).names++ 'z' 4;
+		call Check: 'names ++ 2' 1;
+		b:(K).names++ texts;
+		call Check: 'names ++ all' 1;
+		b:(K).names:0 is 'longer than it was';
+		call Check: 'names elem is' 1;
+		b:(K).names:0++ 'longer than it was';
+		call Check: 'names elem ++' 1;
+		b:(K).spots++ b:0.spots:0;
+		call Check: 'spots ++' 1;
+		b:0.spots++ b:(K).spots:0;
+		call Check: 'spots from' 1;
+		b:(K).kids++ b:0.kids:0;
+		call Check: 'kids ++' 1;
+		b:0.kids++ b:(K).kids:0;
+		call Check: 'kids from' 1;
+		b:(K).items.len is 1;
+		call Check: 'len is' 1;
+		b:(K).items.len--;
+		call Check: 'len --' 1;
+		b:(K).few.len is 1;
+		call Check: 'few len is' 1;
+		b:(K).names.len is 1;
+		call Check: 'names len is' 1;
+		b:(K).kids.len is 1;
+		call Check: 'kids len is' 1;
+		b:(K).slots is given;
+		call Check: 'slots is' 1;
+		given is b:(K).slots;
+		call Check: 'slots from' 1;
+		b:(K).items is others;
+		call Check: 'items is' 1;
+		others is b:(K).items;
+		call Check: 'items from' 1;
+		b:(K).names is b:0.names;
+		call Check: 'names is' 1;
+		b:0.names is b:(K).names;
+		call Check: 'names from' 1;
+		b:(K).kids is b:0.kids;
+		call Check: 'kids is' 1;
+		b:(K) is b:0;
+		call Check: 'object is' 1;
+		b:0 is b:(K);
+		call Check: 'object from' 1;
+		b:(K).it is one;
+		call Check: 'inner is' 1;
+		b:(K).it takes one2;
+		call Check: 'inner takes' 1;
+		one2 takes b:(K).it;
+		call Check: 'takes from' 1;
+		b:(K).it is empty;
+		call Check: 'inner empty' 1;
+		while each v in b:(K).items
+			total++ v;
+		;;
+		call Check: 'each num' 1;
+		while each v in b:(K).few
+			total++ v;
+		;;
+		call Check: 'each few' 1;
+		while each v in b:(K).slots
+			total++ v;
+		;;
+		call Check: 'each slots' 1;
+		while each v in b:(K).names
+			total++ v.len;
+		;;
+		call Check: 'each names' 1;
+		while each v in b:(K).kids
+			total++ v.n;
+		;;
+		call Check: 'each kids' 1;
+		while each v in b:(K).spots
+			total++ v.x;
+		;;
+		call Check: 'each spots' 1;
+		while each v in table:(K)
+			total++ v;
+		;;
+		call Check: 'each row' 1;
+		while each v in b:(K).tag
+			said is v;
+		;;
+		call Check: 'each chr' 1;
+		while each v in b:(K).name
+			said is v;
+		;;
+		call Check: 'each chr 2' 1;
+		while each v in b:(K).names:0
+			said is v;
+		;;
+		call Check: 'each chr 3' 1;
+		if b:(K).items has 9
+			total++;
+		;;
+		call Check: 'has num' 1;
+		if b:(K).few has 9
+			total++;
+		;;
+		call Check: 'has few' 1;
+		if b:(K).slots has 9
+			total++;
+		;;
+		call Check: 'has slots' 1;
+		if b:(K).names has 'none'
+			total++;
+		;;
+		call Check: 'has names' 1;
+		if b:(K).kids has one
+			total++;
+		;;
+		call Check: 'has kids' 1;
+		if b:(K).name has 'zz'
+			total++;
+		;;
+		call Check: 'has text' 1;
+		if others has b:(K).x
+			total++;
+		;;
+		call Check: 'has val' 1;
+		if b:(K).items has q when q > 100
+			total++;
+		;;
+		call Check: 'has when' 1;
+		if b:(K).items is others
+			total++;
+		;;
+		call Check: 'cmp items' 1;
+		if others is b:(K).items
+			total++;
+		;;
+		call Check: 'cmp items r' 1;
+		if b:(K).slots is given
+			total++;
+		;;
+		call Check: 'cmp slots' 1;
+		if b:(K).names is b:0.names
+			total++;
+		;;
+		call Check: 'cmp names' 1;
+		if b:(K).kids is b:0.kids
+			total++;
+		;;
+		call Check: 'cmp kids' 1;
+		if b:(K) is b:0
+			total++;
+		;;
+		call Check: 'cmp object' 1;
+		if b:(K).name is 'abc'
+			total++;
+		;;
+		call Check: 'cmp text' 1;
+		if b:(K).name < 'abc'
+			total++;
+		;;
+		call Check: 'cmp order' 1;
+		if b:(K).it exists
+			total++;
+		;;
+		call Check: 'exists' 1;
+		if b:(K).it is empty
+			total++;
+		;;
+		call Check: 'is empty' 1;
+		total is b:(K).items.len;
+		call Check: 'len' 1;
+		total is b:(K).names.len;
+		call Check: 'names len' 1;
+		total is b:(K).names:0.len;
+		call Check: 'text len' 1;
+		total is texts:(K).len;
+		call Check: 'texts len' 1;
+		total is b:(K).items:0;
+		call Check: 'read' 1;
+		total is b:(K).few:0;
+		call Check: 'read few' 1;
+		total is b:(K).names:0:0;
+		call Check: 'read chr' 1;
+		total is texts:(K):0;
+		call Check: 'read chr 2' 1;
+		total is b:(K).tag:0;
+		call Check: 'read chr 3' 1;
+		total is b:(K).name:0;
+		call Check: 'read chr 4' 1;
+		total is b:(K).kids:0.n;
+		call Check: 'read kid' 1;
+		total is b:(K).spots:0.x;
+		call Check: 'read spot' 1;
+		log b:(K).names:0 b:(K).items:0 '\n';
+		call Check: 'log' 2;
+		said is b:(K).names:0 b:(K).name;
+		call Check: 'build' 2;
+		said++ b:(K).names:0 b:(K).name;
+		call Check: 'build ++' 2;
+		total is (Sum: b:(K).items);
+		call Check: 'pass items' 1;
+		total is (Sum: b:(K).few);
+		call Check: 'pass few' 1;
+		total is (Sum: b:(K).slots);
+		call Check: 'pass slots' 1;
+		total is (Count: b:(K).names);
+		call Check: 'pass names' 1;
+		call Add: b:(K).names:0;
+		call Check: 'pass text' 1;
+		call Add: texts:(K);
+		call Check: 'pass text 2' 1;
+		call Add: b:(K).name;
+		call Check: 'pass text 3' 1;
+		total is (Length: b:(K).names:0);
+		call Check: 'pass read' 1;
+		total is (Copied: b:(K).names:0);
+		call Check: 'pass copy' 1;
+		total is (Kids: b:(K));
+		call Check: 'pass object' 1;
+		call b:(K).Poke;
+		call Check: 'call method' 1;
+		total is (b:(K).Give);
+		call Check: 'call given' 1;
+		atomic cells:(K)++;
+		call Check: 'atomic' 1;
+		atomic b:(K).x++ 2;
+		call Check: 'atomic field' 1;
+		at_ is addr b:(K).items:0;
+		call Check: 'addr' 1;
+		when b:(K).x
+			is 100
+				total++;
+			;;
+			else
+			;;
+		;;
+		call Check: 'when' 1;
+		if b:(K).x >= 1 and b:(K).x <= 3
+			total++;
+		;;
+		call Check: 'range' 2;
+		call b:(K).x is Pure;
+		call Check: 'call is' 1;
+		call b:(K).names:0 is Say;
+		call Check: 'call is 2' 1;
+		refs:(K).x++;
+		call Check: 'ref ++' 1;
+		refs:(K).x is 4;
+		call Check: 'ref is' 1;
+		refs:(K).items++ 5 6;
+		call Check: 'ref grow' 1;
+		refs:(K).name++ 'a' 'b';
+		call Check: 'ref text' 1;
+		while each v in refs:(K).items
+			total++ v;
+		;;
+		call Check: 'ref each' 1;
+		refs:(K) is b:0 as ref;
+		call Check: 'ref set' 1;
+		if refs:(K).items has 77
+			total++;
+		;;
+		call Check: 'ref has' 1;
+		while each v in (At: (K)).items
+			total++ v;
+		;;
+		call Check: 'at each' 1;
+		pts:(K).x++;
+		call Check: 'ptr ++' 1;
+		pts:(K).items++ 5 6;
+		call Check: 'ptr grow' 1;
+		while each v in pts:(K).items
+			total++ v;
+		;;
+		call Check: 'ptr each' 1;
+		locked b:(K).guard
+			total++;
+		;;
+		call Check: 'locked' 1;
+		b:(K).names:((K) - 2) is 'x';
+		call Check: 'names 2' 2;
+		b:(K).names:((K) - 2)++ 'x' 'y';
+		call Check: 'names 2 ++' 2;
+		b:(K).names:0:0 is 'q';
+		call Check: 'chr set' 1;
+		b:(K).names:0:0++ 1;
+		call Check: 'chr ++' 1;
+		b:(K).tag:0++ 1;
+		call Check: 'chr tag ++' 1;
+		texts:(K):0++ 1;
+		call Check: 'chr texts ++' 1;
+		b:(K).name:0++ 1;
+		call Check: 'chr name ++' 1;
+		text_at is addr b:(K).names:0:0;
+		call Check: 'chr addr' 1;
+		if texts:(K) has 'zz'
+			total++;
+		;;
+		call Check: 'chr has' 1;
+		total is texts:(K):((K) - 2) + 0;
+		call Check: 'chr 2' 2;
+		str one_text: b:(K).names:0;
+		total is one_text.len;
+		call Check: 'decl text' 1;
+		int one_num: b:(K).items:0;
+		total is one_num;
+		call Check: 'decl num' 1;
+		table:(K) is table:(K);
+		call Check: 'row is' 2;
+		total is (Sum: table:(K));
+		call Check: 'row arg' 1;
+		if table:(K) is table:(K)
+			total++;
+		;;
+		call Check: 'row cmp' 2;
+		while each v in b:(K).names:0 as int
+			total++ v;
+		;;
+		call Check: 'each int' 1;
+		while each v in b:(K).name as u8
+			total++ v;
+		;;
+		call Check: 'each u8' 1;
+		if texts has b:(K).name
+			total++;
+		;;
+		call Check: 'has of texts' 1;
+		if b:(K).names:0 has 'zz'
+			total++;
+		;;
+		call Check: 'has in name' 1;
+		if b:0.kids has b:(K).kids:0
+			total++;
+		;;
+		call Check: 'has kid of' 1;
+		if b:0.spots has b:(K).spots:0
+			total++;
+		;;
+		call Check: 'has spot of' 1;
+		while b:(K).items has 99
+			total++;
+		;;
+		call Check: 'while has' 1;
+		while b:(K).items is given
+			total++;
+		;;
+		call Check: 'while is' 1;
+		if total >= 0 and b:(K).items has 99 or b:(K).few has 99
+			total++;
+		;;
+		call Check: 'and' 2;
+		if total < -5 and b:(K).items has 99
+			total++;
+		;;
+		call Check: 'not run' 0;
+		while int i: 0; i < 3; b:(K).few:0++
+			i++;
+		;;
+		call Check: 'step' 3;
+		while int i: 0; i < 3; b:(K).names++ 'a'
+			i++;
+		;;
+		call Check: 'step 2' 3;
+		if b:(K).names:0 is b:(K).names:1
+			total++;
+		;;
+		call Check: 'cmp texts' 2;
+		if b:(K).names:0 < texts:(K)
+			total++;
+		;;
+		call Check: 'order texts' 2;
+		if call b:(K).names:0 is Say throws err
+			total++;
+		;;
+		call Check: 'throws' 1;
+		if call b:(K).x is Pure throws err
+			total++;
+		;;
+		call Check: 'throws num' 1;
+		if call Add: b:(K).names:0 throws err
+			total++;
+		;;
+		call Check: 'throws arg' 1;
+		call handler: b:(K).names:0;
+		call Check: 'handler' 1;
+		b:(K).kids:0.s++ 'x' 'y';
+		call Check: 'kid text' 1;
+		b:(K).kids:0.s is 'x' 'y';
+		call Check: 'kid text is' 1;
+		total is (Length: (b:(K).names:0 'x'));
+		call Check: 'say read' 1;
+		total is (Sum: b:(Pick: b:(K).items).items);
+		call Check: 'nested' 1;
+		cells:(cells:(K))++ 1;
+		call Check: 'nested ++' 1;
+		cells:(K)++ (K);
+		call Check: 'value too' 2;
+		texts:(K)++ (K) (K);
+		call Check: 'texts too' 3;
+		total is (cells:(K) + cells:(K));
+		call Check: 'exit code' 2;
+		total is -b:(K).x;
+		call Check: 'neg' 1;
+	[end]
+
+	[Changed]
+		rows:0.items++ 1 2 3;
+		rows:1.items++ 10 20 30 40;
+		rows:2.items++ 100 200;
+		int i: 0;
+		while each v in rows:i.items
+			log v ' ';
+			i is 1;
+		;;
+		log '\n';
+		str words[4];
+		words:1 is 'b';
+		words:(words:0.len)++ 'x' 'y';
+		log words:0 ' ' words:1 ' ' words:2 '\n';
+		rows:(rows:0.items.len - 3).items++ 7 8 9;
+		log rows:0.items.len ' ' rows:1.items.len ' ' rows:2.items.len '\n';
+		which is 0;
+		words:which++ (Next) (Next);
+		log words:0 ' ' words:1 '\n';
+	[end]
+
+	[Next]
+		which++;
+	[end: which]
+
+	[Fill]
+		calls is 0;
+		while each v in b
+			v.items.len is 0;
+			v.items++ 1 2 3;
+			v.names.len is 0;
+			v.names++ 'x' 'y' 'z';
+			v.few.len is 0;
+			v.few++ 8 7;
+			v.name is 't';
+			v.tag is 'tag';
+			v.slots is given;
+			v.x is 2;
+			v.kids.len is 0;
+			v.kids++ one one;
+			v.spots.len is 0;
+			v.spots++;
+		;;
+	[end]
+	[K]
+		calls++;
+	[end: calls]
+	[Check: str what; int right: 0;]
+		if calls is not right
+			log what ': ' calls ' not ' right '; ';
+			wrong++;
+		;;
+		call Fill;
+	[end]
+	[Sum: int all[];]
+		int t: 0;
+		while each v in all
+			t++ v;
+		;;
+	[end: t]
+	[Count: str all[];]
+	[end: all.len]
+	[Add: str to;]
+		to++ ' and more than was there before';
+	[end]
+	[Length: str of;]
+	[end: of.len]
+	[Copied: str of: '';]
+	[end: of.len]
+	[Kids: Box x;]
+	[end: x.kids.len]
+	[At: int which: 0; : ptr<Box>]
+	[end: addr b:which]
+	[Here: : ptr<Box>]
+	[end: addr b:0]
+	[Pick: int all[];]
+	[end: all:0]
+	[Pure]
+	[end: 5]
+	[Say: : str]
+	[end: 'said']
+}

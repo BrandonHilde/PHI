@@ -618,6 +618,12 @@ namespace Phi.Compiler.CodeGen.Ir
             foreach (Stmt s in body) Statement(s);
         }
 
+        /// <summary>What's worked out before an expression, once (see Expr.First).</summary>
+        void First(Expr e)
+        {
+            if (e.First != null) Statements(e.First);
+        }
+
         /// <summary>The locked blocks the statement being built is in: each lock, what catches errors outside it, and how many loops there were.</summary>
         readonly List<(string Label, VReg Saved, int Loops)> locks = new();
 
@@ -1097,6 +1103,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     Emit(new CatchI { Record = record, Caught = caught });
                     current.End = new TryT { Body = body, Caught = caught };
                     Enter(body);
+                    Statements(throws.Before);
                     Statement(throws.Call);
                     // (and the look at an answer that can say it failed, inside the guard)
                     Statements(throws.After);
@@ -2705,6 +2712,7 @@ namespace Phi.Compiler.CodeGen.Ir
 
         (VReg Text, Opnd Index) CharacterElement(IndexExpr c)
         {
+            First(c);
             PhiType it = Real(c.Index);
             Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
             if (TableCharacter(c) && ((IndexExpr)c.Target).Target.Type.Open)

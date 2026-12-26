@@ -18,6 +18,53 @@ namespace Phi.Compiler.CodeGen.Ir
                 || array is NameExpr { Symbol: VariableSymbol g } && GrowingView(g));
 
         /// <summary>
+        /// Room for count elements in an array of type t that grows, its view's. Its elements may
+        /// move, and the method's own array parameters can be this array (call Double: list; with
+        /// [Double: int from[];] list++ from;) or a part of it: each that is looks where they are
+        /// now, as the generator's EmitMakeRoom has it.
+        /// </summary>
+        void MakeRoom(PhiType t, VReg view, VReg count)
+        {
+            int size = t.Element.ElementSize;
+            var place = PhiType.PointerTo(PhiType.U8);
+            List<string> views = method.Parameters.Where(p => X86Generator.MayView(p, t) && paramViews.ContainsKey(p)).Select(p => paramViews[p]).ToList();
+            VReg? before = views.Count > 0 ? LoadAt(view, 0, place) : null;
+            Emit(new ArrayGrowI { View = view, Count = count, Size = size, Texts = t.TextTable });
+            if (before == null) return;
+            VReg now = LoadAt(view, 0, place);
+            Block moved = fn.NewBlock(), on = fn.NewBlock();
+            if (current.End != null) Enter(fn.NewBlock());
+            current.End = new BranchT { Cond = Cond.Ne, A = now, B = before, Then = moved, Else = on };
+            Enter(moved);
+            VReg had = LoadAt(view, ViewCount, PhiType.U32), bytes = fn.NewAddress();
+            Emit(new ExtendI { Dst = bytes, Src = had, Signed = false });
+            if (size != 1) Emit(new BinI { Op = BinOp.Mul, Dst = bytes, A = bytes, B = Opnd.Const(size) });
+            foreach (string home in views)
+            {
+                VReg its = fn.NewAddress();
+                Emit(new AddrI { Dst = its, Label = home });
+                VReg elements = LoadAt(its, 0, place), apart = fn.NewAddress();
+                Emit(new BinI { Op = BinOp.Sub, Dst = apart, A = elements, B = before });
+                Block inside = fn.NewBlock(), next = fn.NewBlock();
+                current.End = new BranchT { Cond = Cond.LtU, A = apart, B = bytes, Then = inside, Else = next };
+                Enter(inside);
+                VReg there = fn.NewAddress();
+                Emit(new BinI { Op = BinOp.Add, Dst = there, A = now, B = apart });
+                Emit(new StoreIdxI { Base = its, Index = Opnd.Const(0), Scale = 1, Src = there, Kind = Ptr });
+                if (t.TextTable)
+                {
+                    // (the rooms are that far after the texts)
+                    VReg most = LoadAt(view, ViewMax, PhiType.U32);
+                    Emit(new StoreIdxI { Base = its, Index = Opnd.Const(ViewMax), Scale = 1, Src = most, Kind = MemKind.D32 });
+                }
+                current.End = new JumpT { Target = next };
+                Enter(next);
+            }
+            current.End = new JumpT { Target = on };
+            Enter(on);
+        }
+
+        /// <summary>
         /// list has x: 1 when an element is x, compared as the generator's EmitHas does: x worked out
         /// first, then each element in turn while the index is under how many it has now (numbers
         /// in 32 bits, each widened by its own sign, or all 64 of an 8-byte one; texts as is does;
@@ -25,6 +72,7 @@ namespace Phi.Compiler.CodeGen.Ir
         /// </summary>
         VReg Has(HasExpr has)
         {
+            First(has);
             if (has.Kind is HasKind.Text or HasKind.Character)
             {
                 Opnd sought = has.Kind == HasKind.Text ? TextValue(has.Value) : InReg(Value(has.Value), false);
@@ -132,8 +180,8 @@ namespace Phi.Compiler.CodeGen.Ir
                 AssignTexts(copy);
                 return;
             }
-            Need(t.Kind != TypeKind.Str, "an array of texts in place copied");
-            Need(objects ? element.Struct != null : Reachable(element) && !(InPlaceStruct(element) && element.Struct!.OwnsObjects),
+            // (strs with a size are in place, so they're copied as the bytes they are: both have the same size)
+            Need(objects ? element.Struct != null : element.IsInlineText || Reachable(element) && !(InPlaceStruct(element) && element.Struct!.OwnsObjects),
                  $"an array of {element} copied");
             Need(CanCount(source) && CanElements(source) && CanElements(target), $"{Unknown(target)} given {Unknown(source)}");
             bool grows = target.Type.Open && (target is NameExpr { Symbol: VariableSymbol g } && GrowingView(g) || Binder.IsFieldView(target) && CanAddress(target));
@@ -146,7 +194,7 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 Emit(new ObjectLineI { At = copy });
                 VReg view = ViewOf(target);
-                Emit(new ArrayGrowI { View = view, Count = count, Size = size });
+                MakeRoom(t, view, count);
                 if (objects) FreeFrom(target, count);
                 Emit(new StoreIdxI { Base = ViewOf(target), Index = Opnd.Const(ViewCount), Scale = 1, Src = count, Kind = MemKind.D32 });
             }
@@ -280,7 +328,7 @@ namespace Phi.Compiler.CodeGen.Ir
             if (grows)
             {
                 // it grows to fit, and has that many (letting go of objects past them)
-                Emit(new ArrayGrowI { View = ViewOf(target), Count = count, Size = PhiType.AddressSize });
+                MakeRoom(t, ViewOf(target), count);
                 FreeFrom(target, count);
                 Emit(new StoreIdxI { Base = ViewOf(target), Index = Opnd.Const(ViewCount), Scale = 1, Src = count, Kind = MemKind.D32 });
             }
@@ -329,7 +377,7 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 Emit(new ObjectLineI { At = copy });
                 FreeTextsFrom(target, wide);
-                Emit(new ArrayGrowI { View = ViewOf(target), Count = count, Size = PhiType.AddressSize, Texts = true });
+                MakeRoom(t, ViewOf(target), count);
                 Emit(new StoreIdxI { Base = ViewOf(target), Index = Opnd.Const(ViewCount), Scale = 1, Src = count, Kind = MemKind.D32 });
             }
             else if (t.Filled)
@@ -376,10 +424,13 @@ namespace Phi.Compiler.CodeGen.Ir
         /// </summary>
         VReg ArraysEqual(BinaryExpr cmp)
         {
+            First(cmp);
             Expr left = cmp.Left, right = cmp.Right;
             PhiType element = left.Type.Element;
             Need(CanCount(left) && CanCount(right) && CanElements(left) && CanElements(right), $"{Unknown(left)} compared with {Unknown(right)}");
-            Need(element.Kind != TypeKind.Str || left.Type.TextTable && right.Type.TextTable, "arrays of texts in place compared");
+            // (strs with a size, and structs with one in them: each is where the element is, not where a slot says)
+            bool inPlace = StructSymbol.IsLoose(element);
+            Need(element.Kind != TypeKind.Str || inPlace || left.Type.TextTable && right.Type.TextTable, "arrays of texts in place compared");
             VReg d = fn.NewValue(false);
             Emit(new ConstI { Dst = d, Value = 0 });
             VReg n = InReg(ArrayCount(left), false), m = InReg(ArrayCount(right), false);
@@ -389,7 +440,7 @@ namespace Phi.Compiler.CodeGen.Ir
             Enter(same);
             VReg count = fn.NewAddress();
             Emit(new ExtendI { Dst = count, Src = n, Signed = false });
-            if (!element.IsObject && element.Kind != TypeKind.Str)
+            if (!element.IsObject && element.Kind != TypeKind.Str && !inPlace)
             {
                 VReg bytes = fn.NewAddress();
                 Emit(new BinI { Op = BinOp.Mul, Dst = bytes, A = count, B = Opnd.Const(element.ElementSize) });
@@ -405,10 +456,12 @@ namespace Phi.Compiler.CodeGen.Ir
             StartBlock(test);
             current.End = new BranchT { Cond = Cond.LtU, A = k, B = count, Then = body, Else = all };
             Enter(body);
-            VReg theirs = LoadAt(Offset(ElementsOf(right), k, PhiType.AddressSize, fn.NewAddress()), 0, PhiType.PointerTo(PhiType.U8));
-            VReg ours = LoadAt(Offset(ElementsOf(left), k, PhiType.AddressSize, fn.NewAddress()), 0, PhiType.PointerTo(PhiType.U8));
+            VReg Element(Expr array) => inPlace ? Offset(ElementsOf(array), k, element.ElementSize, fn.NewAddress())
+                : LoadAt(Offset(ElementsOf(array), k, PhiType.AddressSize, fn.NewAddress()), 0, PhiType.PointerTo(PhiType.U8));
+            VReg theirs = Element(right);
+            VReg ours = Element(left);
             VReg r = fn.NewValue(false);
-            if (element.IsObject)
+            if (element.IsObject || element.IsStruct)
             {
                 Emit(new ObjCallI { Kind = "equal", Struct = element.Struct!, Arg = ours, Second = theirs, Dst = r });
                 current.End = new BranchT { Cond = Cond.Ne, A = r, B = Opnd.Const(0), Then = next, Else = done };
@@ -473,6 +526,7 @@ namespace Phi.Compiler.CodeGen.Ir
         (Opnd Both, Opnd Elements) ArrayArg(Expr? array)
         {
             if (array == null) return (Opnd.Const(0), Opnd.Const(0));
+            First(array);
             if (array is PointerViewExpr pv)
             {
                 VReg n = InReg(Value(pv.Count, PhiType.U32), false);
@@ -513,6 +567,7 @@ namespace Phi.Compiler.CodeGen.Ir
         (Opnd Most, Opnd Count, Opnd Elements) ArrayArg32(Expr? array)
         {
             if (array == null) return (Opnd.Const(0), Opnd.Const(0), Opnd.Const(0));
+            First(array);
             if (array is PointerViewExpr pv)
             {
                 VReg n = InReg(Value(pv.Count, PhiType.U32), false);
@@ -574,7 +629,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 VReg had = LoadAt(view, ViewCount, PhiType.U32);
                 VReg need = fn.NewValue(false);
                 Emit(new BinI { Op = BinOp.Add, Dst = need, A = had, B = Opnd.Const(1) });
-                Emit(new ArrayGrowI { View = view, Count = need, Size = PhiType.AddressSize, Texts = true });
+                MakeRoom(array.Type, view, need);
                 VReg now = LoadAt(view, ViewCount, PhiType.U32);
                 VReg more = fn.NewValue(false);
                 Emit(new BinI { Op = BinOp.Add, Dst = more, A = now, B = Opnd.Const(1) });
@@ -732,7 +787,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     VReg had = LoadAt(view, ViewCount, PhiType.U32);
                     VReg need = fn.NewValue(false);
                     Emit(new BinI { Op = BinOp.Add, Dst = need, A = had, B = Opnd.Const(1) });
-                    Emit(new ArrayGrowI { View = view, Count = need, Size = size });
+                    MakeRoom(array.Type, view, need);
                     VReg now = LoadAt(view, ViewCount, PhiType.U32);
                     VReg more = fn.NewValue(false);
                     Emit(new BinI { Op = BinOp.Add, Dst = more, A = now, B = Opnd.Const(1) });
@@ -828,7 +883,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 VReg had = LoadAt(view, ViewCount, PhiType.U32);
                 VReg need = fn.NewValue(false);
                 Emit(new BinI { Op = BinOp.Add, Dst = need, A = had, B = count });
-                Emit(new ArrayGrowI { View = view, Count = need, Size = size });
+                MakeRoom(target.Type, view, need);
             }
             // after the elements it has: the source's copied there
             VReg has = LoadAt(atmost ? AddressOf(target) : ViewOf(target), atmost ? target.Type.CountOffset : ViewCount, PhiType.U32);

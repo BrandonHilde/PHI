@@ -56,10 +56,15 @@ namespace Phi.Compiler.Syntax
         public static IEnumerable<Node> Nodes(Expr expr)
         {
             yield return expr;
+            if (expr.First != null)
+                foreach (Stmt s in expr.First)
+                    foreach (Node n in Nodes(s)) yield return n;
 
             // the call it guards is a statement
             if (expr is ThrowsExpr throws)
             {
+                foreach (Stmt s in throws.Before)
+                    foreach (Node n in Nodes(s)) yield return n;
                 foreach (Node n in Nodes(throws.Call)) yield return n;
                 // (and what the binder put after it for a method whose answer can say it failed)
                 foreach (Stmt s in throws.After)

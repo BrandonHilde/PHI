@@ -1553,6 +1553,8 @@ namespace Phi.Compiler.Semantics
             }
             static bool Text(PhiType p) => p.IsString || p.IsTextPointer;
             string name = Describe(has.Collection);
+            SettleIn(has, has.Collection, scope);
+            if (v.IsObject || v.IsStruct) SettleIn(has, has.Value, scope);
 
             if (!t.IsArray)
             {
@@ -4067,7 +4069,12 @@ namespace Phi.Compiler.Semantics
                 // if n is Number k, when n: n a ref to an interface: where its object is, asked once, just before
                 if (RefTested(body[i], scope) is Stmt found)
                     body.Insert(i, found);              // (bound now, and the test on the next round)
-                body[i] = BindStatement(body[i], scope, classLevel);
+                List<Stmt> before = settled;
+                settled = new();
+                body[i] = BindOne(body[i], scope, classLevel);
+                body.InsertRange(i, settled);       // (bound already)
+                i += settled.Count;
+                settled = before;
                 if (body[i] is VarDecl { Then: Stmt then } decl)
                 {
                     decl.Then = null;
@@ -4179,7 +4186,109 @@ namespace Phi.Compiler.Semantics
         }
         int structCalls;
 
+        /// <summary>One statement on its own (a loop's step): with what's to be worked out before it, in a block.</summary>
         Stmt BindStatement(Stmt stmt, Scope scope, bool classLevel)
+        {
+            List<Stmt> before = settled;
+            settled = new();
+            Stmt bound = BindOne(stmt, scope, classLevel);
+            if (settled.Count > 0)
+            {
+                var block = new IfStmt { Condition = new BoolExpr { Value = true, Type = PhiType.Bool, Span = stmt.Span }, Span = stmt.Span };
+                block.Then.AddRange(settled);
+                block.Then.Add(bound);
+                bound = block;
+            }
+            settled = before;
+            return bound;
+        }
+
+        /// <summary>What's worked out before the statement being bound: the indexes <see cref="Settle(Expr, Scope, Func{Expr, bool}?)"/> kept.</summary>
+        List<Stmt> settled = new();
+
+        /// <summary>
+        /// A place that's read more than once by what's done with it (added to, gone through, compared,
+        /// given to a method): an index in it that calls something is worked out before, once, and kept in
+        /// a variable of the binder's own. So is one that what's done could change (moves says which).
+        /// </summary>
+        void Settle(Expr place, Scope scope, Func<Expr, bool>? moves = null) => settled.AddRange(Settled(place, scope, moves));
+
+        /// <summary>The same inside an expression: it's worked out just before the expression is.</summary>
+        void SettleIn(Expr whole, Expr place, Scope scope)
+        {
+            List<Stmt> first = Settled(place, scope, null);
+            if (first.Count > 0) (whole.First ??= new()).AddRange(first);
+        }
+
+        List<Stmt> Settled(Expr place, Scope scope, Func<Expr, bool>? moves)
+        {
+            var first = new List<Stmt>();
+            Expr Keep(Expr value)
+            {
+                string name = $"kept#{structCalls++}";
+                var decl = new VarDecl { Type = new TypeRef { Name = "int", Span = value.Span }, Name = name, NameSpan = value.Span, Span = value.Span };
+                DeclareHidden(decl, scope);
+                if (decl.Symbol is not VariableSymbol kept) return value;
+                kept.Type = value.Type;
+                Expr Kept() => new NameExpr { Name = name, Span = value.Span, Symbol = kept, Type = kept.Type };
+                first.Add(new AssignStmt { Target = Kept(), Op = AssignOp.Set, Value = value, Span = value.Span });
+                return Kept();
+            }
+            Expr Walk(Expr e)
+            {
+                switch (e)
+                {
+                    case IndexExpr index:
+                        // (a character's, of a text that was settled as a value is)
+                        if (index.First != null) first.AddRange(index.First);
+                        index.First = null;
+                        index.Target = Walk(index.Target);
+                        if (!index.Index.Type.IsError && (HasWrittenCall(index.Index) || moves != null && moves(index.Index))) index.Index = Keep(index.Index);
+                        return index;
+                    case MemberExpr { Call: null } member:
+                        member.Target = Walk(member.Target);
+                        return member;
+                    case MemberExpr { OfRef: true } live:
+                        live.Target = Walk(live.Target);
+                        return live;
+                    default:
+                        // (a pointer a call gave)
+                        return e.Type.IsPointer && HasWrittenCall(e) ? Keep(e) : e;
+                }
+            }
+            // (an element or a field: what else there may be isn't a place, and is worked out once as it is)
+            if (place is IndexExpr or MemberExpr { Call: null } or MemberExpr { OfRef: true }) Walk(place);
+            return first;
+        }
+
+        /// <summary>
+        /// Whether what's added to a place in turn could change an index in it: one that reads a length or a
+        /// text's character, or anything a method one of the values calls could set.
+        /// </summary>
+        static Func<Expr, bool> MovedBy(List<Expr> values)
+        {
+            bool calls = values.SelectMany(SyntaxWalker.Nodes).Any(CouldCall);
+            return index => SyntaxWalker.Nodes(index).Any(n =>
+                n is NameExpr { Symbol: LengthSymbol } or MemberExpr { TextLength: true } or MemberExpr { FilledLength: true }
+                || n is IndexExpr { Target.Type: { IsString: true } or { IsTextPointer: true } }
+                || calls && (n is IndexExpr or MemberExpr or NameExpr { Symbol: FieldPathSymbol or SelfFieldSymbol or PathSymbol }
+                             || n is NameExpr { Symbol: VariableSymbol { IsLocal: false, IsParameter: false } }));
+        }
+
+        /// <summary>A call, in what may not be bound yet: (Name) is one with nothing given.</summary>
+        static bool CouldCall(Node n) => n is CallStmt or CallExpr or NameExpr { InParens: true } or MemberExpr { InParens: true };
+
+        /// <summary>Whether a loop's body could change an index in the array it goes through: it's the array it was when the loop began.</summary>
+        Func<Expr, bool> MovedIn(List<Stmt> body, Scope scope)
+        {
+            var nodes = body.SelectMany(SyntaxWalker.Nodes).ToList();
+            bool calls = nodes.Any(CouldCall);
+            return index => SyntaxWalker.Nodes(index).Any(n =>
+                n is IndexExpr or MemberExpr or NameExpr { Symbol: LengthSymbol or FieldPathSymbol or SelfFieldSymbol or PathSymbol }
+                || n is NameExpr { Symbol: VariableSymbol v } && (nodes.Any(s => Names(SetBy(s), v.Name)) || !v.IsLocal && !v.IsParameter && calls && SetByAMethod(v, scope.Class)));
+        }
+
+        Stmt BindOne(Stmt stmt, Scope scope, bool classLevel)
         {
             statementAtClassLevel = classLevel;
             switch (stmt)
@@ -4294,6 +4403,7 @@ namespace Phi.Compiler.Semantics
 
                 case CallStmt call:
                     BindCall(call, scope);
+                    if (call.ResultTarget is { Type: { IsArray: true } or { IsString: true } }) Settle(call.ResultTarget, scope);
                     // a whole number answered into a target of another type goes in as any value does
                     if (AnswerConverted(call) is Stmt converted) return converted;
                     // an answer that could say it failed, and nothing to hear it
@@ -4358,6 +4468,7 @@ namespace Phi.Compiler.Semantics
                     BindVarDecl(each.Element, scope, classLevel: false);
                     ShowInBlock(each.Element);
                     if (each.Element.EachOf != null) each.Array = each.Element.EachOf;
+                    if (!each.Array.Type.IsError) Settle(each.Array, scope, MovedIn(each.Body, scope));
                     var element = each.Element.Symbol;
                     var index = each.Index.Symbol;
                     if (element != null && index != null && !element.Type.IsError && each.Array.Type.IsVec)
@@ -4751,6 +4862,9 @@ namespace Phi.Compiler.Semantics
                     : $"a reference goes in a ref (ref Node name;), and '{Describe(assign.Target)}' is {A(into)}");
                 return assign;
             }
+            // (a number, a pointer or a character set is written once, and its place is read once)
+            if (assign.Op != AssignOp.Set || assign.Target.Type is { IsArray: true } or { IsString: true } || FilledArrayOf(assign.Target) != null)
+                Settle(assign.Target, scope, MovedBy(assign.Values ?? new List<Expr> { assign.Value }));
             if (assign.Target.Type.IsArray && assign.Op == AssignOp.Set && !assign.Bare) return BindArrayAssign(assign, scope);
             if (assign.Target.Type.Filled || IsGrowingArray(assign.Target)) return BindAppend(assign, scope);
             if (FilledArrayOf(assign.Target) is Expr counted) return BindSetLength(assign, counted, scope);
@@ -5020,6 +5134,7 @@ namespace Phi.Compiler.Semantics
             Expr source = assign.Value;
             BindExpr(source, scope);
             if (target.Type.IsError || source.Type.IsError) return assign;
+            Settle(source, scope);
             if (!IsAssignable(target))
             {
                 Error(target.Span, "only variables, fields and array elements can be assigned");
@@ -5196,6 +5311,7 @@ namespace Phi.Compiler.Semantics
                 if (value.Type.IsArray) arrays.Add(value);
             }
             if (arrays.Count == 0) return null;
+            foreach (Expr array in arrays) Settle(array, scope, MovedBy(values));
 
             PhiType element = target.Type.Element;
             foreach (Expr array in arrays)
@@ -6112,9 +6228,11 @@ namespace Phi.Compiler.Semantics
                 {
                     if (!arguments[a].Type.IsError && (!arguments[a].Type.IsString || !IsAssignable(arguments[a])))
                         Error(arguments[a].Span, $"{what} is the caller's own str, which the method may write: give it a str variable, field or element");
+                    SettleIn(arguments[a], arguments[a], scope);
                     continue;
                 }
                 arguments[a] = ConvertChecked(arguments[a], signature.Parameters[a], what);
+                if (signature.Parameters[a].Open) SettleIn(arguments[a], arguments[a], scope);
             }
             if (scope.Unit is UnitKind.Boot or UnitKind.Os)
                 Error(calleeSpan, "interfaces need 32-bit code (a Kernel or a Program)");
@@ -6206,9 +6324,11 @@ namespace Phi.Compiler.Semantics
                         BindExpr(arguments[i], scope);
                         if (!arguments[i].Type.IsError && (!arguments[i].Type.IsString || !IsAssignable(arguments[i])))
                             Error(arguments[i].Span, $"argument {i + 1} of {calleeName} is a str into, which the method may write: give it a str variable, field or element");
+                        SettleIn(arguments[i], arguments[i], scope);
                         continue;
                     }
                     arguments[i] = ConvertChecked(arguments[i], signature.Parameters[i], $"argument {i + 1} of {calleeName}");
+                    if (signature.Parameters[i].Open) SettleIn(arguments[i], arguments[i], scope);
                 }
                 return new PointerCall { Target = pointer, Signature = signature };
             }
@@ -6309,6 +6429,8 @@ namespace Phi.Compiler.Semantics
                         arguments[i] = Builtins.Find(calleeName) != null || hashed
                             ? Convert(arguments[i], method.Parameters[i].Type, $"parameter '{method.Parameters[i].Name}'")
                             : ConvertChecked(arguments[i], method.Parameters[i].Type, $"parameter '{method.Parameters[i].Name}' of {method.Decl.Name}");
+                        // (an array is given as where it is and how many it has, and a str as its own slot)
+                        if (method.Parameters[i].Type.Open || method.Parameters[i].TextRef) SettleIn(arguments[i], arguments[i], scope);
                     }
 
                     return method;
@@ -7262,6 +7384,8 @@ namespace Phi.Compiler.Semantics
                             + "so put this one in a variable and call that, or leave the parentheses out to mean the method itself");
                         index.Type = PhiType.Error;
                     }
+                    // (a character is checked against its text's room, which is read as well)
+                    if (index.Target.Type is { IsString: true, IsArray: false }) SettleIn(index, index.Target, scope);
                     break;
 
                 case MemberExpr member:
@@ -7427,6 +7551,8 @@ namespace Phi.Compiler.Semantics
                         Error(throws.Span, "catching errors needs 32-bit code (a Kernel or a Program)");
                     // the callee first, without the call's target: a method that says which
                     // answers mean it failed gets its answer looked at inside the guard
+                    List<Stmt> outside = settled;
+                    settled = new();
                     CallStmt guarded = throws.Call;
                     Expr? target = guarded.ResultTarget;
                     guarded.ResultTarget = null;
@@ -7437,6 +7563,7 @@ namespace Phi.Compiler.Semantics
                     {
                         guarded.ResultTarget = target;
                         BindExpr(target, scope);
+                        if (target.Type.IsArray || target.Type.IsString) Settle(target, scope);
                         CheckCallResult(guarded, guarded.Resolved);
                         // a whole number going into another type: the answer first, then into the
                         // target as any value goes (after the call, inside the guard)
@@ -7449,6 +7576,8 @@ namespace Phi.Compiler.Semantics
                             throws.After.Add(BindStatement(into, scope, classLevel: false));
                         }
                     }
+                    throws.Before.AddRange(settled);
+                    settled = outside;
                     break;
                 }
 
@@ -8031,7 +8160,11 @@ namespace Phi.Compiler.Semantics
                 if (b.Op is not (BinaryOp.Equal or BinaryOp.NotEqual))
                     Error(b.Span, "arrays can only be compared with is / == and is not / !=");
                 else if (CheckArrayPair(b.Left, b.Right, b.Span, "compared with"))
+                {
                     b.ArrayCompare = true;
+                    SettleIn(b, b.Left, scope);
+                    SettleIn(b, b.Right, scope);
+                }
                 return;
             }
 

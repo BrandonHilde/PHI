@@ -309,8 +309,13 @@ phi.HostPrograms:Windows
 	# data to its standard input, as much as there's room for: how many bytes, or -1 if it isn't
 	# reading any more
 	[Write: ptr<u8> pipe: 0; ptr<u8> data: 0; int length: 0; : int]
+		# (a pipe that doesn't wait takes none of what it hasn't room for all of, so less is tried)
 		u32 count: 0;
-		if (Kernel32.WriteFile: pipe data length as u32 addr count 0) is 0 return -1;
+		int most: length;
+		while count is 0 and most > 0
+			if (Kernel32.WriteFile: pipe data most as u32 addr count 0) is 0 return -1;
+			most is most / 2;
+		;;
 	[end: count as int]
 
 	[Close: ptr<u8> pipe: 0;]

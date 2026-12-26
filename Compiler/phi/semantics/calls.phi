@@ -24,6 +24,7 @@ use semantics.members;
 use semantics.refs;
 use semantics.results;
 use semantics.vecs;
+use semantics.settling;
 
 # What a call names, however it's written: a statement's, or a value's.
 struct.CallParts
@@ -616,12 +617,14 @@ phi.Calls:Library
 			str what: ('argument ' (k + 1) ' of ' name);
 			if not signature.lent:k
 				call Ranges.ConvertChecked: arguments.list:k signature.parameters:k what;
+				if signature.parameters:k.open call Settling.Inside: (arguments.list:k.Head) arguments.list:k scope;
 				continue;
 			;;
 			call Expressions.Bind: arguments.list:k scope;
 			if not (CanBeLent: arguments.list:k)
 				call WrongIn: arguments.list:k (what ' is a str into, which the method may write: give it a str variable, field or element');
 			;;
+			call Settling.Inside: (arguments.list:k.Head) arguments.list:k scope;
 		;;
 		ref PointerCall made_: new PointerCall;
 		made_.target is pointer;
@@ -681,11 +684,13 @@ phi.Calls:Library
 			str what: ('parameter \'' (Words.Text: iface.decl.methods:place.parameters:(a - 1).name) '\' of ' its '.' name);
 			if not signature.lent:a
 				call Ranges.ConvertChecked: arguments.list:a signature.parameters:a what;
+				if signature.parameters:a.open call Settling.Inside: (arguments.list:a.Head) arguments.list:a scope;
 				continue;
 			;;
 			if not (CanBeLent: arguments.list:a)
 				call WrongIn: arguments.list:a (what ' is the caller\'s own str, which the method may write: give it a str variable, field or element');
 			;;
+			call Settling.Inside: (arguments.list:a.Head) arguments.list:a scope;
 		;;
 		if (Binder.Is16: scope)
 			call Binder.Wrong: c.callee_start c.callee_stop 'interfaces need 32-bit code (a Kernel or a Program)';
@@ -746,9 +751,12 @@ phi.Calls:Library
 			# sign)
 			if place >= 0 or hashed
 				call Converting.Convert: arguments.list:i p.type ('parameter \'' its '\'');
-				continue;
 			;;
-			call Ranges.ConvertChecked: arguments.list:i p.type ('parameter \'' its '\' of ' short);
+			else
+				call Ranges.ConvertChecked: arguments.list:i p.type ('parameter \'' its '\' of ' short);
+			;;
+			# (an array is given as where it is and how many it has, and a str as its own slot)
+			if p.type.open or p.text_ref call Settling.Inside: (arguments.list:i.Head) arguments.list:i scope;
 		;;
 	[end: true]
 

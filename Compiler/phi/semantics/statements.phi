@@ -26,6 +26,7 @@ use semantics.guards;
 use semantics.declare;
 use semantics.assigning;
 use semantics.outside;
+use semantics.settling;
 
 phi.Statements:Library
 {
@@ -39,6 +40,7 @@ phi.Statements:Library
 		made_count is 0;
 		at_class_level is false;
 		whole_names_known is false;
+		call Settling.Start;
 	[end]
 
 	[Body: Stmts body; ref Scope scope; bln class_level: false;]
@@ -48,8 +50,16 @@ phi.Statements:Library
 			;;
 			call RefsFirst: body i scope;
 			ref Stmt now: body.list:i;
-			call One: now scope class_level;
+			int before: Settling.first.list.len;
+			call Bind: now scope class_level;
 			body.list:i is now;
+			# what's to be worked out before it (bound already)
+			while int k: before; k < Settling.first.list.len; k++;
+				ref Stmt sets: Settling.first.list:k;
+				call body.Insert: i sets;
+				i++;
+			;;
+			Settling.first.list.len is before;
 			ref Stmt then;
 			if now is VarDecl v
 				if v.then exists
@@ -126,8 +136,31 @@ phi.Statements:Library
 		there is (Members.Heap: 'Heap.Free' start stop scope what m);
 	[end]
 
-	# One statement; `now` is left as the one it stands for.
+	# One statement on its own (a loop's step), left in `now` as the one it stands for: with what's to be worked out before
+	# it, in a block.
 	[One: ref Stmt now; ref Scope scope; bln class_level: false;]
+		ptr<StmtHead> head: (now.Head);
+		int start: head.start;
+		int stop: head.stop;
+		int before: Settling.first.list.len;
+		call Bind: now scope class_level;
+		if Settling.first.list.len is before return;
+		ref IfStmt block: new IfStmt;
+		call Making.Truth: true start stop block.condition;
+		ptr<ExprHead> truth: (block.condition.Head);
+		truth.type is Types.bln_;
+		block.head.start is start;
+		block.head.stop is stop;
+		while int k: before; k < Settling.first.list.len; k++;
+			block.then.list++ Settling.first.list:k;
+		;;
+		Settling.first.list.len is before;
+		block.then.list++ now;
+		now is block;
+	[end]
+
+	# one statement; `now` is left as the one it stands for
+	[Bind: ref Stmt now; ref Scope scope; bln class_level: false;]
 		at_class_level is class_level;
 		ref Stmt s: now;
 		when s
@@ -379,6 +412,10 @@ phi.Statements:Library
 
 	[Call_: ref CallStmt c; ref Scope scope; ref Stmt now;]
 		call Calls.Statement: c scope;
+		if c.result_target exists
+			ptr<PhiType> into_: (Binder.TypeOf: c.result_target);
+			if (into_.IsArray) or (into_.IsString) call Settling.Place: c.result_target scope;
+		;;
 		# a whole number answered into a target of another type goes in as any value does
 		if (Guards.AnswerConverted: c now) return;
 		# an answer that could say it failed, and nothing to hear it
@@ -800,6 +837,8 @@ phi.Statements:Library
 		call Lookup.ShowInBlock: e.element;
 		if e.element.each_of exists
 			e.array is e.element.each_of;
+			ptr<PhiType> given: (Binder.TypeOf: e.array);
+			if not (given.IsError) call Settling.Through: e scope;
 		;;
 		ref VariableSymbol element: e.element.symbol;
 		ref VariableSymbol index: e.index.symbol;

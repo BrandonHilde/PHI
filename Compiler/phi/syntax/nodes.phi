@@ -238,6 +238,10 @@ struct.Nodes
 
 	[InExpression]
 		ref Expr e: expression;
+		ptr<ExprHead> head: (e.Head);
+		if head.first is not 0
+			call AddBody: head.first:0;
+		;;
 		when e
 			is IndexExpr i
 				call Add: i.target;
@@ -292,6 +296,7 @@ struct.Nodes
 				call Add: c.callee_target;
 			;;
 			is ThrowsExpr t
+				call AddBody: t.before;
 				ref Stmt guarded: t.guarded;
 				call AddStatement: guarded;
 				# (and what the binder put after it for a method whose answer can say it failed)

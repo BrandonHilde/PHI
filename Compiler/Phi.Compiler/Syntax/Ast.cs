@@ -844,6 +844,9 @@ namespace Phi.Compiler.Syntax
         /// thrown, which this guard catches as it does any error.
         /// </summary>
         public List<Stmt> After { get; } = new();
+
+        /// <summary>What runs before the call, inside the guard: see <see cref="Expr.First"/>.</summary>
+        public List<Stmt> Before { get; } = new();
     }
 
     /// <summary>
@@ -966,6 +969,13 @@ namespace Phi.Compiler.Syntax
     {
         /// <summary>Filled in by the binder.</summary>
         public PhiType Type { get; set; } = PhiType.Error;
+
+        /// <summary>
+        /// What's worked out before it, once: set by the binder where an index that calls something is
+        /// in a place that's read more than once (rows:(Next).items in rows:(Next).items has 3). The
+        /// index is then a variable of the binder's own, and this sets it (Binder.Settle).
+        /// </summary>
+        public List<Stmt>? First { get; set; }
     }
 
     public sealed class NumberExpr : Expr

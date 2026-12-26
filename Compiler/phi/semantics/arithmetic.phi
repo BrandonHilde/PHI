@@ -14,6 +14,7 @@ use semantics.convert;
 use semantics.ranges;
 use semantics.expressions;
 use semantics.vecs;
+use semantics.settling;
 
 phi.Arithmetic:Library
 {
@@ -283,6 +284,8 @@ phi.Arithmetic:Library
 			;;
 			elif (ArrayPair: b)
 				b.array_compare is true;
+				call Settling.Inside: (b.Head) b.left scope;
+				call Settling.Inside: (b.Head) b.right scope;
 			;;
 			return;
 		;;

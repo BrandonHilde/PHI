@@ -15,6 +15,7 @@ use semantics.calls;
 use semantics.callees;
 use semantics.results;
 use semantics.statements;
+use semantics.settling;
 
 phi.Guards:Library
 {
@@ -22,6 +23,15 @@ phi.Guards:Library
 	const int MOST_LABELS: 32;
 
 	[Bind: ref ThrowsExpr t; ref Scope scope;]
+		int before: Settling.first.list.len;
+		call BindGuarded: t scope;
+		while int k: before; k < Settling.first.list.len; k++;
+			t.before.list++ Settling.first.list:k;
+		;;
+		Settling.first.list.len is before;
+	[end]
+
+	[BindGuarded: ref ThrowsExpr t; ref Scope scope;]
 		t.head.type is Types.bln_;
 		if (Binder.Is16: scope)
 			call Binder.Wrong: t.head.start t.head.stop 'catching errors needs 32-bit code (a Kernel or a Program)';
@@ -45,6 +55,8 @@ phi.Guards:Library
 		if target is empty return;
 		guarded.result_target is target;
 		call Expressions.Bind: target scope;
+		ptr<PhiType> given: (Binder.TypeOf: target);
+		if (given.IsArray) or (given.IsString) call Settling.Place: target scope;
 		call Calls.Answer: guarded guarded.resolved;
 		# a whole number going into another type: the answer first, then into the target as any value goes (after
 		# the call, inside the guard)

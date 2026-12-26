@@ -15,6 +15,7 @@ use x86.held;
 use x86.values;
 use x86.write;
 use user.strings;
+use x86.statements;
 
 # Either a fixed address (label and offset), or label + ebx + offset when part of it is worked out, or, for memory reached
 # through a pointer, a linear address in ebx (and offset). With variables in registers a place can be reached through
@@ -268,6 +269,7 @@ phi.X86Places:Library
 	[Element: ref IndexExpr ix; Place p;]
 		ref Expr target_: ix.target;
 		ptr<PhiType> target: (Binder.TypeOf: target_);
+		if (target.IsString) and ix.head.first is not 0 call X86Statements.All: ix.head.first:0;
 		int size: (X86Held.ElementBytes: target_);
 		i64 constant: 0;
 		bln fixed: (Folding.Evaluate: ix.index addr constant);

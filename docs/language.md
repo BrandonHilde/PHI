@@ -1074,7 +1074,9 @@ while int i: 0; i < count; i++;
 `while each x in list` goes through an array's elements in order, without a counter.
 `x` is a copy of each one, or for an array of structs or objects the element itself, so
 changing `x.field` changes the array. It works with any array (fixed, `atmost`, one that
-grows, or one a method was given), and checks how many there are each time round.
+grows, or one a method was given), and checks how many there are each time round. Which array
+it is, is settled when the loop starts: with `while each x in rows:i.scores`, changing `i` in
+the loop doesn't go on in another row.
 
 ```phi
 int total: 0;
@@ -2054,7 +2056,8 @@ if head.next is not empty      # does it hold an object?
   and something inside it, when the method has one take from the other
   (`call Hang: x.left.left x;`), is an error at the call for the same reason.
 - **`if a is b` compares values.** Two objects are equal when their fields are, following
-  `new` fields to compare the objects they hold (both empty is equal, one empty isn't).
+  `new` fields to compare the objects they hold (both empty is equal, one empty isn't). A text
+  is equal by what it says and an `[atmost N]` array by what's in it, whatever was there before.
   Fields that are `ptr<T>` compare as addresses.
 - Long chains (a list's `next`) are freed, copied and compared with a loop, not recursion,
   so a long list can't use up the stack.

@@ -53,11 +53,15 @@ struct.Queue<Item>
 	int first;                  # where the oldest is in items
 
 	[Add: Item item;]
+		# (item can be one of the queue's own, so it's in before any of them move)
 		if first > 0 and first is items.len
-			items.len is 0;
+			items:0 is item;
+			items.len is 1;
 			first is 0;
+			return;
 		;;
-		elif first >= 32 and first * 2 > items.len
+		items++ item;
+		if first >= 32 and first * 2 > items.len
 			int count: items.len - first;
 			while int i: 0; i < count; i++;
 				items:i is items:(first + i);
@@ -65,7 +69,6 @@ struct.Queue<Item>
 			items.len is count;
 			first is 0;
 		;;
-		items++ item;
 	[end]
 
 	[Count]

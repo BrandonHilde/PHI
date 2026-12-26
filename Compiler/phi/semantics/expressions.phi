@@ -14,6 +14,7 @@ use semantics.members;
 use semantics.calls;
 use semantics.tests;
 use semantics.guards;
+use semantics.settling;
 
 phi.Expressions:Library
 {
@@ -112,6 +113,9 @@ phi.Expressions:Library
 					call WrongIn: e ('\'(' (Wording.SourceText: e) ')\' is the method, not a call of it: a method that takes nothing is called from a variable or a field ((next), (h.get)), so put this one in a variable and call that, or leave the parentheses out to mean the method itself');
 					i.head.type is Types.error;
 				;;
+				# (a character is checked against its text's room, which is read as well)
+				ptr<PhiType> of: (Binder.TypeOf: i.target);
+				if (of.IsString) call Settling.Inside: (i.Head) i.target scope;
 			;;
 			is MemberExpr m
 				ref MemberExpr one: m as ref;

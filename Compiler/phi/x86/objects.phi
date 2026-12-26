@@ -831,12 +831,27 @@ phi.X86Objects:Library
 		call Test: 'edx';
 		call X86.E: 'jz .different';
 
-		# the bytes between the owned slots, which hold addresses rather than values
+		# the bytes between the owned slots, which hold addresses rather than values, and the parts that can be the same
+		# with other bytes in them, which are compared by their values
+		new LooseParts loose;
+		call Structs.Loose: s loose;
 		int start: 0;
-		while int k: 0; k <= s.owned_slots.len; k++;
+		int slots: 0;
+		int parts: 0;
+		bln more: true;
+		while more
+			bln slot_next: slots < s.owned_slots.len;
+			bln part_next: parts < loose.list.len;
+			if slot_next and part_next
+				slot_next is s.owned_slots:slots.offset <= loose.list:parts.offset;
+				part_next is not slot_next;
+			;;
 			int stop: s.size;
-			if k < s.owned_slots.len
-				stop is s.owned_slots:k.offset;
+			if slot_next
+				stop is s.owned_slots:slots.offset;
+			;;
+			if part_next
+				stop is loose.list:parts.offset;
 			;;
 			if stop > start
 				call X86.E: ('lea esi, [eax + ' start ']');
@@ -846,7 +861,20 @@ phi.X86Objects:Library
 				call X86.E: 'jne .different';
 			;;
 			# past the slot: an object's address, an array's view, or a text's address and its room
-			start is stop + (SlotSize: s stop);
+			if slot_next
+				start is stop + (SlotSize: s stop);
+				slots++;
+			;;
+			elif part_next
+				start is stop + (loose.list:parts.type.ByteSize);
+				parts++;
+			;;
+			else
+				more is false;
+			;;
+		;;
+		while int k: 0; k < loose.list.len; k++;
+			call LooseEqual: loose.list:k a b k;
 		;;
 
 		while int k: 0; k < s.owned_slots.len; k++;
@@ -884,6 +912,78 @@ phi.X86Objects:Library
 		call X86.E: 'xor eax, eax';
 		call X86.Label: '.done';
 		call LeaveReturn;
+	[end]
+
+	# in an equal routine (a and b: where the structs' addresses are): to .different unless a part, a str with a size or an
+	# array, has the same value in both
+	[LooseEqual: LoosePart part; ptr<u8> a: ''; ptr<u8> b: ''; int number: 0;]
+		ptr<PhiType> type: part.type;
+		int offset: part.offset;
+		call Get: 'eax' a;
+		call Get: 'edx' b;
+		if not (type.IsArray)
+			call TextsEqual: offset;
+			return;
+		;;
+		ptr<PhiType> element: (Types.Element: type);
+		int size: (element.ElementSize);
+		int count_at: offset + (type.CountOffset);
+		if type.filled
+			call X86.E: ('mov ecx, [eax + ' count_at ']');
+			call X86.E: ('cmp ecx, [edx + ' count_at ']');
+			call X86.E: 'jne .different          ; not as many';
+		;;
+		if not (Structs.IsLoose: element)
+			# (an [atmost N] one of numbers, or of structs that are their bytes)
+			if size > 1 call X86.E: ('imul ecx, ecx, ' size);
+			call X86.E: ('lea esi, [eax + ' offset ']');
+			call X86.E: ('lea edi, [edx + ' offset ']');
+			call X86.E: 'cmp ecx, ecx            ; (the same so far, for none)';
+			call X86.E: 'repe cmpsb';
+			call X86.E: 'jne .different';
+			return;
+		;;
+		str next: ('.each' number);
+		str done: ('.all' number);
+		call X86.E: 'push dword 0            ; which element';
+		call X86.Label: next;
+		call X86.E: 'mov ecx, dword [esp]';
+		call Get: 'eax' a;
+		if type.filled
+			call X86.E: ('cmp ecx, [eax + ' count_at ']');
+		;;
+		else
+			call X86.E: ('cmp ecx, ' type.length);
+		;;
+		call X86.E: ('jae ' done);
+		call X86.E: ('imul ecx, ecx, ' size);
+		call X86.E: ('add ' X86.ax ', ' X86.cx);
+		call Get: 'edx' b;
+		call X86.E: ('add ' X86.dx ', ' X86.cx);
+		if (element.IsInlineText)
+			call TextsEqual: offset;
+		;;
+		else
+			call X86.E: ('add ' X86.ax ', ' offset);
+			call X86.E: ('add ' X86.dx ', ' offset);
+			call Call: 'equal' element.struct_;
+			call X86.E: 'test eax, eax';
+			call X86.E: 'jz .different';
+		;;
+		call X86.E: 'inc dword [esp]';
+		call X86.E: ('jmp ' next);
+		call X86.Label: done;
+		call X86.E: ('add esp, ' X86.slot);
+	[end]
+
+	# to .different unless the texts at offset from eax and from edx are the same
+	[TextsEqual: int offset: 0;]
+		call X86.Need: 'phi_strcmp';
+		call X86.E: ('lea ' X86.si ', [' X86.ax ' + ' offset ']');
+		call X86.E: ('lea ' X86.di ', [' X86.dx ' + ' offset ']');
+		call X86.E: 'call phi_strcmp         ; eax = 0 when equal';
+		call X86.E: 'test eax, eax';
+		call X86.E: 'jnz .different';
 	[end]
 
 	# how many bytes the owned slot at a place takes

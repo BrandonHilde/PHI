@@ -823,6 +823,67 @@ phi.Objects:Library
 		call Enter: on_;
 	[end]
 
+	# to different unless what's at a and at b, a str with a size, a struct or an array, has the same value
+	[LooseEqual: VReg a; VReg b; ptr<PhiType> type: 0; ref Block different;]
+		ref Block on_;
+		call fn.NewBlock: on_;
+		if (type.IsInlineText)
+			VReg texts: (fn.NewValue: false);
+			call Text: TextOp.EQUAL texts a b;                  # (0 when they are)
+			call Branch: texts Cond.NE Opnd.ZERO different on_;
+			call Enter: on_;
+			return;
+		;;
+		if (type.IsStruct)
+			VReg same: (Calls: (Named: 'equal' type.struct_) CallResult.EAX a b);
+			call Branch: same Cond.EQ Opnd.ZERO different on_;
+			call Enter: on_;
+			return;
+		;;
+		ptr<PhiType> element: (Types.Element: type);
+		int size: (element.ElementSize);
+		VReg count;
+		if type.filled
+			VReg in_a: (Load: a (type.CountOffset) MemKind.D32);
+			VReg in_b: (Load: b (type.CountOffset) MemKind.D32);
+			call Branch: in_a Cond.NE (Ir.Of: in_b) different on_;      # not as many
+			call Enter: on_;
+			count is (Widened: in_a);
+		;;
+		else
+			count is (Number: type.length);
+		;;
+		VReg bytes: (Op: BinOp.MUL (Ir.Of: count) (Ir.Const: size) true);
+		if not (Structs.IsLoose: element)
+			# (an [atmost N] one of numbers, or of structs that are their bytes)
+			VReg match: (fn.NewValue: false);
+			call Same: match a b bytes;
+			ref Block after;
+			call fn.NewBlock: after;
+			call Branch: match Cond.EQ Opnd.ZERO different after;
+			call Enter: after;
+			return;
+		;;
+		VReg k: (fn.NewValue: true);
+		call SetTo: k Opnd.ZERO;
+		ref Block again;
+		ref Block inside;
+		ref Block done;
+		call fn.NewBlock: again;
+		call fn.NewBlock: inside;
+		call fn.NewBlock: done;
+		call Jump: again;
+		call Enter: again;
+		call Branch: k Cond.LT_U (Ir.Of: bytes) inside done;
+		call Enter: inside;
+		VReg here: (Op: BinOp.ADD (Ir.Of: a) (Ir.Of: k) true);
+		VReg there: (Op: BinOp.ADD (Ir.Of: b) (Ir.Of: k) true);
+		call LooseEqual: here there element different;
+		call Worked: BinOp.ADD k (Ir.Of: k) (Ir.Const: size);
+		call Jump: again;
+		call Enter: done;
+	[end]
+
 	[EqualBody: ref StructSymbol s;]
 		call Begin: 2;
 		int chain: (Chain: s);
@@ -842,12 +903,27 @@ phi.Objects:Library
 		call Enter: on_;
 		call Go: a different;
 		call Go: b different;
-		# the bytes between the owned slots, which hold addresses rather than values
+		# the bytes between the owned slots, which hold addresses rather than values, and the parts that can be the same
+		# with other bytes in them, which are compared by their values
+		new LooseParts loose;
+		call Structs.Loose: s loose;
 		int start: 0;
-		while int k: 0; k <= s.owned_slots.len; k++;
+		int slots: 0;
+		int parts: 0;
+		bln more: true;
+		while more
+			bln slot_next: slots < s.owned_slots.len;
+			bln part_next: parts < loose.list.len;
+			if slot_next and part_next
+				slot_next is s.owned_slots:slots.offset <= loose.list:parts.offset;
+				part_next is not slot_next;
+			;;
 			int to: s.size;
-			if k < s.owned_slots.len
-				to is s.owned_slots:k.offset;
+			if slot_next
+				to is s.owned_slots:slots.offset;
+			;;
+			if part_next
+				to is loose.list:parts.offset;
 			;;
 			if to > start
 				VReg match: (fn.NewValue: false);
@@ -857,12 +933,27 @@ phi.Objects:Library
 				call Go: match different;
 			;;
 			# past the slot: an object's address, an array's view, or a text's address and its room
-			start is to + 8;
-			while each o in s.owned_slots
-				if o.offset is to and (o.array is not 0 or o.of is Structs.text)
-					start is to + 16;
+			if slot_next
+				start is to + 8;
+				while each o in s.owned_slots
+					if o.offset is to and (o.array is not 0 or o.of is Structs.text)
+						start is to + 16;
+					;;
 				;;
+				slots++;
 			;;
+			elif part_next
+				start is to + (loose.list:parts.type.ByteSize);
+				parts++;
+			;;
+			else
+				more is false;
+			;;
+		;;
+		while each part in loose.list
+			VReg here: (Plus: a part.offset);
+			VReg there: (Plus: b part.offset);
+			call LooseEqual: here there part.type different;
 		;;
 		while int k: 0; k < s.owned_slots.len; k++;
 			if (SameSlot: s k chain) continue;
@@ -1181,6 +1272,18 @@ phi.Objects:Library
 			VReg here: (Element: a loop.k);
 			VReg there: (Element: b loop.k);
 			call Go: (Calls: equals CallResult.EAX here there) different;
+			call Round: loop;
+		;;
+		elif (Structs.IsLoose: element)
+			# (structs that can be the same with other bytes in them: each compared by its value)
+			VReg elements_a: (LoadQ: a 0);
+			VReg elements_b: (LoadQ: b 0);
+			EachLoop loop;
+			call Each: loop a 8 same;
+			VReg k: (Op: BinOp.MUL (Ir.Of: loop.k) (Ir.Const: (element.ElementSize)) true);
+			VReg here: (Op: BinOp.ADD (Ir.Of: elements_a) (Ir.Of: k) true);
+			VReg there: (Op: BinOp.ADD (Ir.Of: elements_b) (Ir.Of: k) true);
+			call LooseEqual: here there element different;
 			call Round: loop;
 		;;
 		else

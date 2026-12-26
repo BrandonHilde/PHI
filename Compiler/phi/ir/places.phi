@@ -12,6 +12,7 @@ use semantics.binder;
 use semantics.folding;
 use semantics.types;
 use semantics.symbols;
+use ir.statements;
 
 # a field read and written where it is: an address, how far from there, and its type
 struct.FieldAt
@@ -381,6 +382,7 @@ phi.FormPlaces:Library
 	# A character's text and index, the index checked: against the room of a str that grows (which changes, so read
 	# from its slot), or the room a str with a size has.
 	[Character: IndexExpr c; ElementAt there;]
+		if c.head.first is not 0 call FormStatements.All: c.head.first:0;
 		there.scale is 1;
 		if (TableCharacter: c) and (OfList: c)
 			call ListCharacter: c there;

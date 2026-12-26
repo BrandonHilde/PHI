@@ -67,6 +67,12 @@ phi.X86Statements:Library
 		owner is empty;
 	[end]
 
+	# what's worked out before an expression, once (see ExprHead.first)
+	[First: ref Expr e;]
+		ptr<ExprHead> head: (e.Head);
+		if head.first is not 0 call All: head.first:0;
+	[end]
+
 	[All: Stmts body;]
 		while each one in body.list
 			ref Stmt s: one;
@@ -1468,6 +1474,7 @@ phi.X86Statements:Library
 		call X86.E: ('mov ' q ' [' record ' + ' (5 * s) '], ' eax '    ; how deep in the log\'s lock');
 		call X86.Address: 'eax' place;
 		call X86.Block: ('mov ' q ' [') 'CATCH' ('], ' eax);
+		call All: t.before;
 		ref Stmt guarded: t.guarded;
 		call One: guarded;
 		# (a method whose answer can say it failed: the answer is looked at here, where a throw of it is this guard's to catch)

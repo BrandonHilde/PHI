@@ -1,0 +1,121 @@
+# Two structs with the same fields are the same, whatever is left after the end of a text that was longer, or past the
+# count of an [atmost N] array that had more; and arrays of strs with a size copied and compared whole.
+struct.Small
+{
+	int n;
+	str tag: [8];
+}
+
+struct.Card
+{
+	int id;
+	str name: [12];
+	Small inside;
+	int few[atmost 4];
+	str tags[3]: [8];
+	str more[atmost 3]: [8];
+	Small pair[2];
+	Small some[atmost 2];
+	u8 last;
+}
+
+phi.StructSameValues:Program
+{
+	Card a;
+	Card b;
+	Card none;
+	Small one[2];
+	Small two[2];
+	str words[2]: [12];
+	str copy[2]: [12];
+	str texts[atmost 3]: [8];
+	str fewer[atmost 3]: [8];
+
+	call Cards;
+	call Arrays;
+	exit 0;
+
+	[Say: str what;]
+		log what ': ' (a is b) (b is a) (a is not b) '\n';
+		a is none;
+		b is none;
+	[end]
+
+	[Cards]
+		call Say: 'nothing in them';
+		a.name is 'a longer one';
+		a.name is 'ab';
+		b.name is 'ab';
+		call Say: 'a text';
+		a.inside.tag is 'longer';
+		a.inside.tag is '';
+		call Say: 'a text in a struct in it';
+		a.few++ 1 2 3;
+		b.few++ 1;
+		call Say: 'not as many numbers';
+		a.few++ 1 2 3;
+		a.few.len is 1;
+		b.few++ 1;
+		call Say: 'numbers cut short';
+		a.few++ 1 2 3;
+		a.few.len is 0;
+		call Say: 'all of them cut off';
+		a.tags:1 is 'xyz';
+		a.tags:1 is 'x';
+		b.tags:1 is 'x';
+		call Say: 'texts';
+		a.tags:2 is 'x';
+		b.tags:2 is 'y';
+		call Say: 'other texts';
+		a.more++ 'one' 'two';
+		fewer++ 'one';
+		a.more is fewer;
+		b.more++ 'one';
+		call Say: 'texts, fewer of them';
+		a.more++ 'one' 'two';
+		b.more++ 'one' 'too';
+		call Say: 'one other text';
+		a.pair:1.tag is 'abc';
+		a.pair:1.tag is 'a';
+		b.pair:1.tag is 'a';
+		call Say: 'structs';
+		a.pair:1.n is 1;
+		call Say: 'one other number in them';
+		a.some++ a.inside a.inside;
+		a.some:0.tag is 'abc';
+		a.some:0.tag is '';
+		a.some:1.n is 7;
+		a.some.len is 1;
+		b.some++ b.inside;
+		call Say: 'structs cut short';
+		a.last is 1;
+		call Say: 'the last field';
+		a.id is 1;
+		call Say: 'the first field';
+		b.inside.n is 1;
+		call Say: 'one between the texts';
+	[end]
+
+	[Arrays]
+		one:0.tag is 'long';
+		one:0.tag is 'l';
+		two:0.tag is 'l';
+		log 'arrays: ' (one is two) (one has two:0) (one has two:1);
+		two:1.n is 1;
+		log (one is two) (one has two:1) '\n';
+		words:0 is 'one';
+		words:1 is 'two and more';
+		copy:0 is 'something';
+		copy is words;
+		log copy:0 ' ' copy:1 ' ' (copy is words);
+		copy:1 is 'two';
+		log (copy is words);
+		words:1 is 'two';
+		log (copy is words) '\n';
+		texts++ 'a' 'b' 'c';
+		texts is fewer;
+		log texts.len texts:0 (texts is fewer);
+		texts++ 'd';
+		log texts.len texts:1 (texts is fewer) '\n';
+	[end]
+}

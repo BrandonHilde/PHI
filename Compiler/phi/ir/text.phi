@@ -17,6 +17,7 @@ use semantics.convert;
 use semantics.folding;
 use semantics.types;
 use semantics.symbols;
+use ir.statements;
 
 # a value put in text, worked out: a text's address, or a number (written out as text, or a whole one the
 # store writes)
@@ -764,6 +765,7 @@ phi.FormText:Library
 	# slot of this call's, with its room and the Fixed bit: a str with a size, its size; text only read (a
 	# literal, a ptr<u8>, a number written out), its length and 1.
 	[RefArg: ref Expr value; : VReg]
+		call FormStatements.First: value;
 		if (CanSlot: value) return (SlotOf: value);
 		ptr<PhiType> its_type: (Binder.TypeOf: value);
 		if value is IndexExpr element

@@ -508,6 +508,33 @@ namespace Phi.Compiler.Semantics
         /// </summary>
         public static readonly StructSymbol Text = new() { Name = "_text", OwnedSlotsFound = true };
 
+        /// <summary>
+        /// The parts kept in its own bytes that can be the same and have other bytes in them: a str with
+        /// a size (after its text's zero there's what's left of a longer one), an [atmost N] array (the
+        /// same past its count), and arrays of these or of structs that have them. Those of a struct in it
+        /// are among them, each with where it is. Comparing two structs compares these by their values.
+        /// </summary>
+        public List<(int Offset, PhiType Type)> LooseParts
+        {
+            get
+            {
+                if (looseParts != null) return looseParts;
+                var parts = new List<(int, PhiType)>();
+                foreach (FieldSymbol f in Fields)
+                {
+                    if (f.Type.IsStruct) parts.AddRange(f.Type.Struct!.LooseParts.Select(p => (f.Offset + p.Offset, p.Type)));
+                    else if (IsLoose(f.Type)) parts.Add((f.Offset, f.Type));
+                }
+                return looseParts = parts;
+            }
+        }
+        List<(int Offset, PhiType Type)>? looseParts;
+
+        /// <summary>Whether two of a type, kept in place, can be the same with other bytes in them.</summary>
+        public static bool IsLoose(PhiType t) =>
+            t.IsInlineText || t.IsStruct && t.Struct!.LooseParts.Count > 0
+            || t.IsArray && !t.Open && !t.TextTable && !t.IsObjectArray && (t.Filled || IsLoose(t.Element));
+
         /// <summary>What an owned array slot of numbers or structs (not objects) holds.</summary>
         public static readonly StructSymbol Elements = new() { Name = "_elements", OwnedSlotsFound = true };
 

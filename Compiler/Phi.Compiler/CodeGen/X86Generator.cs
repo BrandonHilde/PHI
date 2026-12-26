@@ -251,6 +251,7 @@ namespace Phi.Compiler.CodeGen
                         // in a struct's method: through the struct it was called on
                         return Field(f.Type);
                     case IndexExpr ix when Small(ix.Index.Type):
+                        if (ix.First != null) foreach (Stmt s in ix.First) Statement(s);
                         Expression(ix.Index);
                         if (Pointer(ix.Target.Type))
                         {
@@ -274,6 +275,7 @@ namespace Phi.Compiler.CodeGen
 
             void Expression(Expr e)
             {
+                if (e.First != null && e is not IndexExpr) foreach (Stmt s in e.First) Statement(s);
                 switch (e)
                 {
                     case NumberExpr or DecimalExpr or BoolExpr or SizeofExpr or StringExpr:
@@ -490,6 +492,7 @@ namespace Phi.Compiler.CodeGen
                         return;
                     case IfStmt { Condition: ThrowsExpr throws } i:
                         // if call ... throws err: the call, then err (an Error) and what's done with it
+                        foreach (Stmt t in throws.Before) Statement(t);
                         Statement(throws.Call);
                         foreach (Stmt t in i.Then) Statement(t);
                         foreach (Stmt t in i.Else ?? new()) Statement(t);
@@ -4393,6 +4396,7 @@ namespace Phi.Compiler.CodeGen
             Emit($"mov {Q} [{record} + {5 * Slot}], {R("eax")}    ; how deep in the log's lock");
             LoadAddress("eax", record);
             EmitBlockField($"mov {Q} [{{0}}], {R("eax")}", "CATCH");
+            foreach (Stmt s in throws.Before) EmitStatement(s);
             EmitStatement(throws.Call);
             // (a method whose answer can say it failed: the answer is looked at here, where a
             // throw of it is this guard's to catch)
@@ -4844,6 +4848,7 @@ namespace Phi.Compiler.CodeGen
         /// </summary>
         void PushTextRef(Expr value)
         {
+            EmitFirst(value);
             switch (value)
             {
                 case NameExpr { Symbol: VariableSymbol { Grows: true } v }:
@@ -4937,6 +4942,7 @@ namespace Phi.Compiler.CodeGen
         {
             // in 64-bit code a view is laid out as in memory, 16 bytes: its elements' address,
             // then how many it has and the most it holds (pushed as one 8-byte value)
+            EmitFirst(array);
             if (bits64) return PushArrayView64(array);
             if (array == null)
             {
@@ -5189,8 +5195,16 @@ namespace Phi.Compiler.CodeGen
             throw new InvalidOperationException($"{e.GetType().Name} has no address");
         }
 
+        /// <summary>What's worked out before an expression, once (see Expr.First).</summary>
+        void EmitFirst(Expr? e)
+        {
+            if (e?.First == null) return;
+            foreach (Stmt s in e.First) EmitStatement(s);
+        }
+
         Place EmitIndexPlace(IndexExpr ix)
         {
+            if (ix.Target.Type is { IsString: true, IsArray: false }) EmitFirst(ix);
             PhiType target = ix.Target.Type;
             int size = target.IsString ? 1 : target.IsPointer ? target.Pointee!.ElementSize : target.ElementSize;
             long? constant = ConstantFolder.Evaluate(ix.Index);
@@ -5840,8 +5854,7 @@ namespace Phi.Compiler.CodeGen
                 Emit($"mov edx, [eax + {ViewCount}]");
                 Emit("inc edx");
                 Emit($"mov ecx, {size}");
-                if (t.TextTable) EmitTextArrayGrowCall();
-                else EmitArrayGrowCall();
+                EmitMakeRoom(t);
                 EmitViewAddress(append.Target);
                 Emit($"mov {R("edx")}, {R("eax")}");
                 Emit($"mov eax, [edx + {ViewCount}]");
@@ -5860,8 +5873,7 @@ namespace Phi.Compiler.CodeGen
                 Emit($"mov edx, [eax + {ViewCount}]");
                 Emit("inc edx");
                 Emit($"mov ecx, {size}");
-                if (t.TextTable) EmitTextArrayGrowCall();
-                else EmitArrayGrowCall();
+                EmitMakeRoom(t);
                 Emit($"mov eax, [{growing.Label} + {ViewCount}]");
                 Emit($"inc dword [{growing.Label} + {ViewCount}]");
                 EmitScale(size);
@@ -6810,6 +6822,7 @@ namespace Phi.Compiler.CodeGen
         /// </summary>
         void EmitHas(HasExpr has)
         {
+            EmitFirst(has);
             if (has.Kind is HasKind.Text or HasKind.Character)
             {
                 if (has.Kind == HasKind.Text) EmitTextValue(has.Value);
@@ -9099,7 +9112,9 @@ namespace Phi.Compiler.CodeGen
                     Emit($"mov ecx, [eax + {ViewCount}]");
                     Emit($"cmp ecx, [edx + {ViewCount}]");
                     Emit("jne .different          ; not as many");
-                    if (objects)
+                    // (structs that can be the same with other bytes in them are in place, each compared by its value)
+                    bool loose = !objects && StructSymbol.IsLoose(element);
+                    if (objects || loose)
                     {
                         string which = $"dword [ebp - {3 * Slot}]";
                         Emit($"push dword 0            ; {which} which element");
@@ -9109,10 +9124,11 @@ namespace Phi.Compiler.CodeGen
                         Emit($"cmp ecx, [eax + {ViewCount}]");
                         Emit("jae .same");
                         Emit($"mov {R("eax")}, {Q} [eax]");
-                        Emit($"mov {R("eax")}, {Q} [eax + ecx * {Word}]");
+                        if (loose) Emit($"imul ecx, ecx, {size}");
+                        Emit(loose ? $"add {R("eax")}, {R("ecx")}" : $"mov {R("eax")}, {Q} [eax + ecx * {Word}]");
                         Emit($"mov {R("edx")}, {other}");
                         Emit($"mov {R("edx")}, {Q} [edx]");
-                        Emit($"mov {R("edx")}, {Q} [edx + ecx * {Word}]");
+                        Emit(loose ? $"add {R("edx")}, {R("ecx")}" : $"mov {R("edx")}, {Q} [edx + ecx * {Word}]");
                         Emit($"call {ObjectRoutine("equal", element.Struct!)}");
                         Emit("test eax, eax");
                         Emit("jz .different");
@@ -9244,7 +9260,7 @@ namespace Phi.Compiler.CodeGen
                 Emit($"mov edx, [eax + {ViewCount}]");
                 Emit("add edx, [esp]           ; room for what it has and them");
                 Emit($"mov ecx, {size}");
-                EmitArrayGrowCall();
+                EmitMakeRoom(t);
             }
 
             // the place after the elements it has, then the source's elements copied there
@@ -9348,7 +9364,8 @@ namespace Phi.Compiler.CodeGen
                 return;
             }
 
-            if (element.Kind == TypeKind.Str && Binder.IsFieldView(copy.Target))
+            // (strs with a size are in place, so they're copied as the bytes they are: both have the same size)
+            if (element.Kind == TypeKind.Str && !element.IsInlineText && Binder.IsFieldView(copy.Target))
             {
                 // into a struct's str array without a size: each text grows to fit
                 EmitArrayCount(copy.Source);
@@ -9370,7 +9387,7 @@ namespace Phi.Compiler.CodeGen
                 return;
             }
 
-            if (element.Kind == TypeKind.Str)
+            if (element.Kind == TypeKind.Str && !element.IsInlineText)
             {
                 var array = (VariableSymbol)((NameExpr)copy.Target).Symbol!;
                 EmitArrayCount(copy.Source);
@@ -9510,7 +9527,7 @@ namespace Phi.Compiler.CodeGen
                 EmitFreeTexts(texts, "dword [esp]", empty: true);
                 Emit("mov edx, [esp]");
                 LoadAddress("eax", texts.Label);
-                EmitTextArrayGrowCall();
+                EmitMakeRoom(t);
                 Emit("pop eax");
                 Emit($"mov [{texts.Label} + {ViewCount}], eax");
                 return;
@@ -9523,7 +9540,7 @@ namespace Phi.Compiler.CodeGen
                 Emit("mov edx, eax");
                 LoadAddress("eax", growing.Label);
                 Emit($"mov ecx, {t.Element.ElementSize}");
-                EmitArrayGrowCall();
+                EmitMakeRoom(t);
                 Emit("mov eax, [esp]");
                 if (t.IsObjectArray) EmitFreeElements(copy.Target, -1);
                 Emit("pop eax");
@@ -9540,8 +9557,7 @@ namespace Phi.Compiler.CodeGen
                 EmitViewAddress(copy.Target);
                 Emit("mov edx, [esp]");
                 Emit($"mov ecx, {t.Element.ElementSize}");
-                if (t.TextTable) EmitTextArrayGrowCall();
-                else EmitArrayGrowCall();
+                EmitMakeRoom(t);
                 Emit("mov eax, [esp]");
                 if (t.IsObjectArray) EmitFreeElements(copy.Target, -1);
                 EmitViewAddress(copy.Target);
@@ -9585,6 +9601,53 @@ namespace Phi.Compiler.CodeGen
             Need("phi_out_of_memory");
             Emit("call phi_array_grow");
         }
+
+        /// <summary>
+        /// The same for an array of type t (a str one's texts and rooms). Its elements may move, and
+        /// the method's own array parameters can be this array (call Double: list; with [Double: int
+        /// from[];] list++ from;) or a part of it: each that is looks where they are now.
+        /// </summary>
+        void EmitMakeRoom(PhiType t)
+        {
+            List<VariableSymbol> views = currentMethod == null ? new() : currentMethod.Parameters.Where(p => MayView(p, t)).ToList();
+            if (views.Count > 0)
+            {
+                Emit($"push {Q} [eax]          ; where its elements are now");
+                Emit("push eax                ; the array");
+            }
+            if (t.TextTable) EmitTextArrayGrowCall();
+            else EmitArrayGrowCall();
+            if (views.Count == 0) return;
+            string still = NewLabel("still");
+            int size = t.Element.ElementSize;
+            Emit("pop eax");
+            Emit("pop ecx");
+            Emit($"cmp {R("ecx")}, {Q} [eax]");
+            Emit($"je {still}               ; they haven't moved");
+            Emit($"mov edx, [eax + {ViewCount}]");
+            if (size != 1) Emit($"imul {R("edx")}, {R("edx")}, {size}");
+            foreach (VariableSymbol p in views)
+            {
+                string other = NewLabel("another");
+                Emit($"mov {R("ebx")}, {Q} [{p.Label}]");
+                Emit($"sub {R("ebx")}, {R("ecx")}             ; how far into them {p.Name}'s are");
+                Emit($"cmp {R("ebx")}, {R("edx")}");
+                Emit($"jae {other}");
+                Emit($"add {R("ebx")}, {Q} [eax]");
+                Emit($"mov {Q} [{p.Label}], {R("ebx")}");
+                if (t.TextTable)
+                {
+                    Emit($"mov ebx, [eax + {ViewMax}]");
+                    Emit($"mov [{p.Label} + {ViewMax}], ebx   ; (the rooms are that far after the texts)");
+                }
+                Label(other);
+            }
+            Label(still);
+        }
+
+        /// <summary>Whether an array parameter can be a view of an array of type t.</summary>
+        internal static bool MayView(VariableSymbol p, PhiType t) =>
+            p.Type.Open && !p.GrowingArray && p.Type.Element == t.Element && p.Type.TextTable == t.TextTable;
 
         /// <summary>An array that grows, empty again: its objects and its room let go.</summary>
         void EmitGrowingArrayEmpty(VariableSymbol v)
@@ -9817,6 +9880,7 @@ namespace Phi.Compiler.CodeGen
         /// <summary>eax = 1 when two whole arrays have the same number of elements, all equal.</summary>
         void EmitArrayCompare(BinaryExpr cmp)
         {
+            EmitFirst(cmp);
             PhiType element = cmp.Left.Type.Element;
             string differ = NewLabel("differ");
             string done = NewLabel("compared");
@@ -9828,20 +9892,24 @@ namespace Phi.Compiler.CodeGen
             Emit("cmp eax, ecx");
             Emit($"jne {differ}             ; different lengths");
 
-            if (element.IsObject || element.Kind == TypeKind.Str)
+            bool inPlace = StructSymbol.IsLoose(element);
+            if (element.IsObject || element.Kind == TypeKind.Str || inPlace)
             {
                 string unequal = NewLabel("unequal");
                 EmitEachElement(() =>
                 {
+                    // (a str with a size, or a struct with one in it, is where the element is, not where a slot says)
                     EmitPlaceAddress(cmp.Right);
                     Emit("mov ecx, [esp]");
-                    Emit($"mov {R("edx")}, {Q} [eax + ecx * {Word}]");
+                    if (inPlace) Emit($"imul ecx, ecx, {element.ElementSize}");
+                    Emit(inPlace ? $"lea {R("edx")}, [{R("eax")} + {R("ecx")}]" : $"mov {R("edx")}, {Q} [eax + ecx * {Word}]");
                     Emit("push edx");
                     EmitPlaceAddress(cmp.Left);
                     Emit($"mov ecx, [esp + {Slot}]");
-                    Emit($"mov {R("eax")}, {Q} [eax + ecx * {Word}]");
+                    if (inPlace) Emit($"imul ecx, ecx, {element.ElementSize}");
+                    Emit(inPlace ? $"add {R("eax")}, {R("ecx")}" : $"mov {R("eax")}, {Q} [eax + ecx * {Word}]");
                     Emit("pop edx");
-                    if (element.IsObject)
+                    if (element.IsObject || element.IsStruct)
                     {
                         Emit($"call {ObjectRoutine("equal", element.Struct!)}");
                         Emit("test eax, eax");
@@ -11001,9 +11069,11 @@ namespace Phi.Compiler.CodeGen
             Emit($"test {R("edx")}, {R("edx")}");
             Emit("jz .different");
 
-            // the bytes between the owned slots, which hold addresses rather than values
+            // the bytes between the owned slots, which hold addresses rather than values, and the parts
+            // that can be the same with other bytes in them, which are compared by their values
+            List<(int Offset, PhiType Type)> loose = s.LooseParts;
             int start = 0;
-            foreach (int end in s.OwnedSlots.Select(o => o.Offset).Append(s.Size))
+            foreach (int end in s.OwnedSlots.Select(o => o.Offset).Concat(loose.Select(p => p.Offset)).OrderBy(o => o).Append(s.Size))
             {
                 if (end > start)
                 {
@@ -11016,7 +11086,10 @@ namespace Phi.Compiler.CodeGen
                 // past the slot: an object's address, an array's view, or a text's address and its room
                 start = end + (s.OwnedSlots.Any(o => o.Offset == end && o.Array != null) ? ViewMax + 4
                                : s.OwnedSlots.Any(o => o.Offset == end && o.Of == StructSymbol.Text) ? TextSlot : Word);
+                foreach (var (offset, type) in loose)
+                    if (offset == end) start = end + type.ByteSize;
             }
+            for (int k = 0; k < loose.Count; k++) EmitLooseEqual(loose[k].Offset, loose[k].Type, a, b, k);
 
             foreach (OwnedSlot slot in NotChain(s))
             {
@@ -11056,6 +11129,75 @@ namespace Phi.Compiler.CodeGen
             Emit("mov esp, ebp");
             Emit("pop ebp");
             Emit("ret");
+        }
+
+        /// <summary>
+        /// In an equal routine (a and b: where the structs' addresses are): to .different unless the part
+        /// at offset, a str with a size or an array, has the same value in both.
+        /// </summary>
+        void EmitLooseEqual(int offset, PhiType type, string a, string b, int number)
+        {
+            Emit($"mov {R("eax")}, {a}");
+            Emit($"mov {R("edx")}, {b}");
+            if (!type.IsArray)
+            {
+                EmitTextsEqual($"lea {R("esi")}, [{R("eax")} + {offset}]", $"lea {R("edi")}, [{R("edx")} + {offset}]");
+                return;
+            }
+            PhiType element = type.Element;
+            int size = element.ElementSize, countAt = offset + type.CountOffset;
+            if (type.Filled)
+            {
+                Emit($"mov ecx, [eax + {countAt}]");
+                Emit($"cmp ecx, [edx + {countAt}]");
+                Emit("jne .different          ; not as many");
+            }
+            if (!StructSymbol.IsLoose(element))
+            {
+                // (an [atmost N] one of numbers, or of structs that are their bytes)
+                if (size > 1) Emit($"imul ecx, ecx, {size}");
+                Emit($"lea esi, [eax + {offset}]");
+                Emit($"lea edi, [edx + {offset}]");
+                Emit("cmp ecx, ecx            ; (the same so far, for none)");
+                Emit("repe cmpsb");
+                Emit("jne .different");
+                return;
+            }
+            string which = "dword [esp]", next = $".each{number}", done = $".all{number}";
+            Emit($"push dword 0            ; which element");
+            Label(next);
+            Emit($"mov ecx, {which}");
+            Emit($"mov {R("eax")}, {a}");
+            Emit(type.Filled ? $"cmp ecx, [eax + {countAt}]" : $"cmp ecx, {type.Length}");
+            Emit($"jae {done}");
+            Emit($"imul ecx, ecx, {size}");
+            Emit($"add {R("eax")}, {R("ecx")}");
+            Emit($"mov {R("edx")}, {b}");
+            Emit($"add {R("edx")}, {R("ecx")}");
+            if (element.IsInlineText) EmitTextsEqual($"lea {R("esi")}, [{R("eax")} + {offset}]", $"lea {R("edi")}, [{R("edx")} + {offset}]");
+            else
+            {
+                Emit($"add {R("eax")}, {offset}");
+                Emit($"add {R("edx")}, {offset}");
+                Emit($"call {ObjectRoutine("equal", element.Struct!)}");
+                Emit("test eax, eax");
+                Emit("jz .different");
+            }
+            Emit($"inc {which}");
+            Emit($"jmp {next}");
+            Label(done);
+            Emit($"add esp, {Slot}");
+        }
+
+        /// <summary>To .different unless two texts are the same: one gets the first's address in esi, two the other's in edi.</summary>
+        void EmitTextsEqual(string one, string two)
+        {
+            Need("phi_strcmp");
+            Emit(one);
+            Emit(two);
+            Emit("call phi_strcmp         ; eax = 0 when equal");
+            Emit("test eax, eax");
+            Emit("jnz .different");
         }
 
         // ================================================================ data

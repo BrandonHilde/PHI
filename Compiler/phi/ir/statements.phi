@@ -39,6 +39,12 @@ phi.FormStatements:Library
 		call AllFrom: body 0;
 	[end]
 
+	# what's worked out before an expression, once (see ExprHead.first)
+	[First: ref Expr e;]
+		ptr<ExprHead> head: (e.Head);
+		if head.first is not 0 call All: head.first:0;
+	[end]
+
 	[AllFrom: Stmts body; int first: 0;]
 		while int k: first; k < body.list.len; k++;
 			call One: body.list:k;
@@ -851,6 +857,7 @@ phi.FormStatements:Library
 		try_.caught is caught;
 		Form.current.finish is try_;
 		call Form.Enter: body;
+		call All: throws_.before;
 		ref Stmt guarded: throws_.guarded;
 		call One: guarded;
 		# (and the look at an answer that can say it failed, inside the guard)

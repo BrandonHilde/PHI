@@ -12,6 +12,7 @@ use semantics.convert;
 use semantics.ranges;
 use semantics.members;
 use semantics.expressions;
+use semantics.settling;
 
 phi.Tests:Library
 {
@@ -186,6 +187,8 @@ phi.Tests:Library
 		;;
 		str name: (Wording.Describe: h.collection);
 		ptr<u8> its: (Binder.An: v);
+		call Settling.Inside: (h.Head) h.collection scope;
+		if (v.HasFields) call Settling.Inside: (h.Head) h.value scope;
 		if not (t.IsArray)
 			if not (IsText: t)
 				call WrongIn: h.collection ('has asks whether an array holds a value, or a text holds another, and \'' name '\' is ' (Binder.An: t));

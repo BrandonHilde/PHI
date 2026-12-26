@@ -1,0 +1,310 @@
+# A container given one of its own items, and an array added to itself through a parameter: adding moves the elements to
+# more room when there isn't enough, and what was added was then read from where they had been.
+use data.list;
+use data.map;
+use data.queue;
+use data.buffer;
+
+struct.Spot
+{
+	int x;
+	int y;
+	str tag: [12];
+}
+
+struct.Named
+{
+	int number;
+	new str name;
+}
+
+struct.Owner
+{
+	int numbers[];
+	str words[];
+	new Named people[];
+}
+
+phi.OwnItems:Program
+{
+	int numbers[];
+	u8 small[];
+	f64 reals[];
+	Spot spots[];
+	str words[];
+	new Named people[];
+	int others[];
+
+	call Containers;
+	call Buffers;
+	call Whole;
+	call OneByOne;
+	call InAStruct;
+	exit 0;
+
+	[Containers]
+		new List<str> names;
+		new List<int> counts;
+		new List<Spot> places;
+		new List<Named> list;
+		new Map<str str> table;
+		new Map<str Spot> where;
+		new Queue<Spot> waiting;
+		new Queue<str> lines;
+		Spot s;
+		s.x is 3;
+		s.y is 4;
+		s.tag is 'first';
+		new Named one;
+		one.number is 8;
+		one.name is 'the name of the first one';
+		call names.Add: 'the first of the names';
+		call counts.Add: 77;
+		call places.Add: s;
+		call list.Add: one;
+		call where.Set: 'a' s;
+		call table.Set: 'a' 'what a has';
+		while int i: 1; i < 100; i++;
+			call names.Add: names.items:0;
+			call counts.Add: counts.items:0;
+			call places.Add: places.items:0;
+			call list.Add: list.items:0;
+			str key: ('k' i);
+			call where.Set: key where.values:0;
+			call table.Set: key table.values:0;
+		;;
+		int bad: 0;
+		while int k: 0; k < 100; k++;
+			if names.items:k is not 'the first of the names' or counts.items:k is not 77
+				bad++;
+			;;
+			if places.items:k.x is not 3 or places.items:k.y is not 4 or places.items:k.tag is not 'first'
+				bad++;
+			;;
+			if list.items:k is not one
+				bad++;
+			;;
+			if where.values:k.x is not 3 or where.values:k.tag is not 'first' or table.values:k is not 'what a has'
+				bad++;
+			;;
+		;;
+		log 'containers: ' names.items.len ' ' list.items.len ' ' bad ' wrong\n';
+
+		# a queue's own item, with many taken from its front: the rest move there as one is added
+		bad is 0;
+		while int i: 0; i < 40; i++;
+			s.x is i;
+			call waiting.Add: s;
+			call lines.Add: ('line ' i);
+		;;
+		while int i: 0; i < 200; i++;
+			Spot taken: (waiting.Take);
+			if taken.x is not i % 40
+				bad++;
+			;;
+			str line: (lines.Take);
+			str right: ('line ' (i % 40));
+			if line is not right
+				bad++;
+			;;
+			call waiting.Add: waiting.items:(waiting.first - 1);
+			call lines.Add: lines.items:(lines.first - 1);
+		;;
+		new Queue<Named> folk;
+		new Queue<str> same;
+		while int i: 0; i < 60; i++;
+			call folk.Add: one;
+			call same.Add: 'the same text in each of them';
+		;;
+		while int i: 0; i < 300; i++;
+			call folk.Take;
+			if (same.Take) is not 'the same text in each of them'
+				bad++;
+			;;
+			call folk.Add: folk.items:(folk.items.len - 1);
+			call same.Add: same.items:(same.items.len - 1);
+		;;
+		while int i: folk.first; i < folk.items.len; i++;
+			if folk.items:i is not one or same.items:i is not 'the same text in each of them'
+				bad++;
+			;;
+		;;
+		log 'queues: ' (waiting.Count) ' ' (lines.Count) ' ' (folk.Count) ' ' (same.Count) ' ' bad ' wrong\n';
+		new Queue<str> single;
+		call single.Add: 'the only one';
+		str only: (single.Take);
+		call single.Add: single.items:0;
+		log only ', ' (single.Take) ' ' (single.Count) '\n';
+	[end]
+
+	[Buffers]
+		int bad: 0;
+		while int size: 1; size < 200; size++;
+			new Buffer b;
+			while int k: 0; k < size; k++;
+				call b.AddByte: ('a' + k % 26) as u8;
+			;;
+			call b.Add: (b.Text);
+			call b.AddBytes: addr b.bytes:size size;
+			bln wrong: b.bytes.len is not size * 3;
+			while int m: 0; m < b.bytes.len; m++;
+				if b.bytes:m is not 'a' + (m % size) % 26
+					wrong is true;
+				;;
+			;;
+			if wrong
+				bad++;
+			;;
+		;;
+		log 'buffers: ' bad ' wrong\n';
+	[end]
+
+	[Whole]
+		numbers++ 1 2 3;
+		small++ 1 2 3 4 5;
+		reals++ 0.5 1.5;
+		words++ 'one of them' 'two';
+		Spot s;
+		s.x is 5;
+		s.tag is 'five';
+		spots++ s;
+		new Named one;
+		one.name is 'someone with a name';
+		people++ one one;
+		while int i: 0; i < 5; i++;
+			call Double: numbers;
+			call DoubleBytes: small;
+			call DoubleReals: reals;
+			call DoubleWords: words;
+			call DoubleSpots: spots;
+			call DoublePeople: people;
+		;;
+		int bad: 0;
+		while int i: 0; i < numbers.len; i++;
+			if numbers:i is not i % 3 + 1
+				bad++;
+			;;
+		;;
+		while int i: 0; i < small.len; i++;
+			if small:i is not i % 5 + 1
+				bad++;
+			;;
+		;;
+		while int i: 0; i < reals.len; i++;
+			if reals:i is not (i % 2) + 0.5
+				bad++;
+			;;
+		;;
+		while int i: 0; i < words.len; i++;
+			if i % 2 is 0 and words:i is not 'one of them' or i % 2 is 1 and words:i is not 'two'
+				bad++;
+			;;
+		;;
+		while each at_ in spots
+			if at_.x is not 5 or at_.tag is not 'five'
+				bad++;
+			;;
+		;;
+		while each who in people
+			if who is not one
+				bad++;
+			;;
+		;;
+		log 'whole: ' numbers.len ' ' small.len ' ' reals.len ' ' words.len ' ' spots.len ' ' people.len ' ' bad ' wrong\n';
+
+		# two parameters that are the same one, and values between them
+		numbers.len is 3;
+		call Twice: numbers numbers;
+		call Twice: numbers others;
+		log numbers.len ':';
+		while each n in numbers
+			log ' ' n;
+		;;
+		log '\n';
+	[end]
+
+	[Double: int from[];]
+		numbers++ from;
+	[end]
+	[DoubleBytes: u8 from[];]
+		small++ from;
+	[end]
+	[DoubleReals: f64 from[];]
+		reals++ from;
+	[end]
+	[DoubleWords: str from[];]
+		words++ from;
+	[end]
+	[DoubleSpots: Spot from[];]
+		spots++ from;
+	[end]
+	[DoublePeople: new Named from[];]
+		people++ from;
+	[end]
+	[Twice: int a[]; int b[];]
+		numbers++ a 7 b 8;
+	[end]
+
+	# the parameter's still the array after it has moved, and what's written to it is in the array
+	[OneByOne]
+		numbers.len is 0;
+		numbers++ 10 20 30 40;
+		call Mirror: numbers;
+		int sum: 0;
+		while each n in numbers
+			sum++ n;
+		;;
+		log 'one by one: ' numbers.len ' ' sum ' ' numbers:0 ' ' numbers:3 '\n';
+		words.len is 0;
+		words++ 'a' 'b' 'c' 'd';
+		call MirrorWords: words;
+		log words.len ' ' words:0 ' ' words:1 ' ' words:7 ' ' words:11 '\n';
+	[end]
+	[Mirror: int from[];]
+		while int round: 0; round < 50; round++;
+			while int i: 0; i < from.len; i++;
+				numbers++ from:i;
+			;;
+		;;
+		from:0 is 1000;
+		from:3 is 2000;
+	[end]
+	[MirrorWords: str from[];]
+		while int round: 0; round < 2; round++;
+			while int i: 0; i < from.len; i++;
+				words++ from:i;
+			;;
+		;;
+		from:0 is 'written through the parameter';
+		from:1++ ' and more, till it is longer than it was';
+	[end]
+
+	[InAStruct]
+		new Owner o;
+		o.numbers++ 1 2 3 4;
+		o.words++ 'x' 'y' 'z' 'w';
+		new Named one;
+		one.name is 'someone';
+		o.people++ one one one one;
+		while int i: 0; i < 3; i++;
+			call Fill: o o.numbers o.words o.people;
+		;;
+		int bad: 0;
+		while int i: 0; i < o.numbers.len; i++;
+			if o.numbers:i is not i % 4 + 1
+				bad++;
+			;;
+		;;
+		while each who in o.people
+			if who is not one
+				bad++;
+			;;
+		;;
+		log 'in a struct: ' o.numbers.len ' ' o.words.len ' ' o.people.len ' ' bad ' wrong ' o.words:0 o.words:5 o.words:31 '\n';
+	[end]
+	[Fill: Owner o; int numbers_[]; str words_[]; new Named people_[];]
+		o.numbers++ numbers_;
+		o.words++ words_;
+		o.people++ people_;
+	[end]
+}

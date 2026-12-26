@@ -555,9 +555,11 @@ namespace Phi.Compiler.CodeGen.A64
             Block on3 = r.Block();
             r.If(b, Cond.Eq, Opnd.Const(0), different, on3);
             r.Enter(on3);
-            // the bytes between the owned slots, which hold addresses rather than values
+            // the bytes between the owned slots, which hold addresses rather than values, and the parts
+            // that can be the same with other bytes in them, which are compared by their values
+            List<(int Offset, PhiType Type)> loose = s.LooseParts;
             int start = 0;
-            foreach (int end in s.OwnedSlots.Select(o => o.Offset).Append(s.Size))
+            foreach (int end in s.OwnedSlots.Select(o => o.Offset).Concat(loose.Select(p => p.Offset)).OrderBy(o => o).Append(s.Size))
             {
                 if (end > start)
                 {
@@ -570,7 +572,10 @@ namespace Phi.Compiler.CodeGen.A64
                 // past the slot: an object's address, an array's view, or a text's address and its room
                 start = end + (s.OwnedSlots.Any(o => o.Offset == end && o.Array != null) ? 16
                                : s.OwnedSlots.Any(o => o.Offset == end && o.Of == StructSymbol.Text) ? 16 : 8);
+                foreach (var (offset, type) in loose)
+                    if (offset == end) start = end + type.ByteSize;
             }
+            foreach (var (offset, type) in loose) LooseEqual(r, r.Add(a, Opnd.Const(offset)), r.Add(b, Opnd.Const(offset)), type, different);
             foreach (OwnedSlot slot in NotChain(s))
             {
                 VReg match = slot.Array != null
@@ -592,6 +597,61 @@ namespace Phi.Compiler.CodeGen.A64
             r.Enter(different);
             r.Return(Opnd.Const(0));
             return r.Fn;
+        }
+
+        /// <summary>To different unless what's at a and at b, a str with a size, a struct or an array, has the same value.</summary>
+        void LooseEqual(Routine r, VReg a, VReg b, PhiType type, Block different)
+        {
+            Block on = r.Block();
+            if (type.IsInlineText)
+            {
+                VReg texts = r.Fn.NewValue(false);
+                r.Instr(new TextI { Op = TextOp.Equal, Dst = texts, A = a, B = b });     // (0 when they are)
+                r.If(texts, Cond.Ne, Opnd.Const(0), different, on);
+                r.Enter(on);
+                return;
+            }
+            if (type.IsStruct)
+            {
+                VReg same = r.Call(ObjectRoutine("equal", type.Struct!), CallResult.Eax, a, b)!;
+                r.If(same, Cond.Eq, Opnd.Const(0), different, on);
+                r.Enter(on);
+                return;
+            }
+            PhiType element = type.Element;
+            int size = element.ElementSize;
+            VReg count;
+            if (type.Filled)
+            {
+                VReg ca = r.Load(a, type.CountOffset, MemKind.D32), cb = r.Load(b, type.CountOffset, MemKind.D32);
+                r.If(ca, Cond.Ne, cb, different, on);         // not as many
+                r.Enter(on);
+                count = r.Address();
+                r.Instr(new ExtendI { Dst = count, Src = ca, Signed = false });
+            }
+            else count = r.Const(type.Length);
+            VReg bytes = r.Op(BinOp.Mul, count, Opnd.Const(size), true);
+            if (!StructSymbol.IsLoose(element))
+            {
+                // (an [atmost N] one of numbers, or of structs that are their bytes)
+                VReg match = r.Fn.NewValue(false);
+                r.Instr(new CompareBytesI { Dst = match, A = a, B = b, Count = bytes });
+                Block after = r.Block();
+                r.If(match, Cond.Eq, Opnd.Const(0), different, after);
+                r.Enter(after);
+                return;
+            }
+            VReg at = r.Address();
+            r.Set(at, Opnd.Const(0));
+            Block loop = r.Block(), inside = r.Block(), done = r.Block();
+            r.Jump(loop);
+            r.Enter(loop);
+            r.If(at, Cond.LtU, bytes, inside, done);
+            r.Enter(inside);
+            LooseEqual(r, r.Add(a, at), r.Add(b, at), element, different);
+            r.Instr(new BinI { Op = BinOp.Add, Dst = at, A = at, B = Opnd.Const(size) });
+            r.Jump(loop);
+            r.Enter(done);
         }
 
         /// <summary>
@@ -835,6 +895,16 @@ namespace Phi.Compiler.CodeGen.A64
                             Block next = r.Block();
                             r.If(match, Cond.Eq, Opnd.Const(0), different, next);
                             r.Enter(next);
+                        }, same);
+                    }
+                    else if (StructSymbol.IsLoose(element))
+                    {
+                        // (structs that can be the same with other bytes in them: each compared by its value)
+                        VReg ea = r.Load(array, 0), eb = r.Load(b, 0);
+                        Each(array, 8, k =>
+                        {
+                            VReg at = r.Op(BinOp.Mul, k, Opnd.Const(size), true);
+                            LooseEqual(r, r.Add(ea, at), r.Add(eb, at), element, different);
                         }, same);
                     }
                     else

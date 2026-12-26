@@ -24,6 +24,11 @@ struct.ExprHead
 	bln said_store_first;       # a call's new object, used without a place of its own, which has been said
 	bln guarded;                # in a locked block (Checks finds out)
 	bln written;                # a statement writes it, or its address is taken (ir/lengths.phi)
+
+	# What's worked out before it, once: set by the binder where an index that calls something is in a place that's read more
+	# than once (rows:(Next).items in rows:(Next).items has 3). The index is then a variable of the binder's own, and this
+	# sets it (semantics/settling.phi). 0 for none.
+	ptr<Stmts> first;
 }
 
 interface.Stmt
@@ -1067,6 +1072,9 @@ struct.ThrowsExpr has Expr
 	# goes where the call said, and one that means it failed is thrown, which this guard catches as it does
 	# any error
 	Stmts after;
+
+	# what runs before the call, inside the guard: see ExprHead.first
+	Stmts before;
 
 	[Head: : ptr<ExprHead>]
 	[end: addr head]

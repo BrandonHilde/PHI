@@ -1,0 +1,238 @@
+# An index that calls something, in a place that's read more than once by what's done with it (added to, gone through,
+# compared, given to a method): it's worked out before, once, and kept in a variable of the binder's own. So is one that
+# what's done could change. (Settle and what goes with it in Compiler/Phi.Compiler/Semantics/Binder.cs.)
+use words;
+use syntax.tree;
+use syntax.nodes;
+use semantics.types;
+use semantics.symbols;
+use semantics.state;
+use semantics.making;
+use semantics.places;
+use semantics.statements;
+
+# What could change an index meanwhile.
+struct.Moves
+{
+	bln added;                      # values added one after another
+	bln gone_through;               # a loop's body
+	bln calls;                      # either calls something
+	ref WhileEachStmt loop;
+	ref Scope scope;
+
+	# Whether an index could be another one after some of it: one that reads a length or a text's character, or anything a
+	# method one of the values calls could set; or, in a loop, anything its body could.
+	[Could: ref Expr index; : bln]
+		if not added and not gone_through return false;
+		new Nodes nodes;
+		call nodes.Expression: index;
+		while (nodes.Next)
+			if nodes.expression is empty continue;
+			when nodes.expression
+				is NameExpr n
+					if n.symbol is empty continue;
+					ref Symbol symbol: n.symbol;
+					when symbol
+						is LengthSymbol l
+							return true;
+						;;
+						is VariableSymbol v
+							bln own: v.is_local or v.is_parameter;
+							if added
+								if calls and not own return true;
+								continue;
+							;;
+							if (SetInLoop: v.name) return true;
+							if own or not calls continue;
+							ref VariableSymbol variable: v as ref;
+							if (Statements.SetByAMethod: variable scope.class_) return true;
+						;;
+						is FieldPathSymbol f
+							if gone_through or calls return true;
+						;;
+						is SelfFieldSymbol s
+							if gone_through or calls return true;
+						;;
+						is PathSymbol p
+							if gone_through or calls return true;
+						;;
+						else
+						;;
+					;;
+				;;
+				is MemberExpr m
+					if gone_through or calls or m.text_length or m.filled_length return true;
+				;;
+				is IndexExpr i
+					ptr<PhiType> of: (Binder.TypeOf: i.target);
+					if gone_through or calls or (of.IsString) or (of.IsTextPointer) return true;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end: false]
+
+	[SetInLoop: Word name: Word.NONE; : bln]
+		new Nodes all;
+		call all.Body: loop.body;
+		while (all.Next)
+			ref Expr target;
+			call Statements.SetBy: all.statement all.expression target;
+			if (Statements.Names: target name) return true;
+		;;
+	[end: false]
+}
+
+phi.Settling:Library
+{
+	new Stmts first;                # what's worked out before the statement being bound, and before those it's in
+
+	[Start]
+		first.list.len is 0;
+	[end]
+
+	# before the statement being bound
+	[Place: ref Expr place; ref Scope scope;]
+		Moves none;
+		call From: place scope none first;
+	[end]
+
+	# the same, for values added to it one after another
+	[Added: ref Expr place; Exprs values; ref Scope scope;]
+		Moves moves;
+		moves.added is true;
+		new Nodes all;
+		call all.AddAll: values;
+		moves.calls is (Calls: all);
+		call From: place scope moves first;
+	[end]
+
+	# The array (or text) a loop goes through: it's the one it was when the loop began.
+	[Through: ref WhileEachStmt loop; ref Scope scope;]
+		Moves moves;
+		moves.gone_through is true;
+		moves.loop is loop;
+		moves.scope is scope;
+		new Nodes all;
+		call all.Body: loop.body;
+		moves.calls is (Calls: all);
+		call From: loop.array scope moves first;
+	[end]
+
+	# whether there's a call among them, which may not be bound yet: (Name) is one with nothing given
+	[Calls: Nodes all; : bln]
+		while (all.Next)
+			if all.expression exists
+				when all.expression
+					is CallExpr c
+						return true;
+					;;
+					is NameExpr n
+						if n.in_parens return true;
+					;;
+					is MemberExpr m
+						if m.in_parens return true;
+					;;
+					else
+					;;
+				;;
+				continue;
+			;;
+			if all.statement is CallStmt c
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# inside an expression: just before the whole of it (its head)
+	[Inside: ptr<ExprHead> head: 0; ref Expr place; ref Scope scope;]
+		Moves none;
+		new Stmts its;
+		call From: place scope none its;
+		if its.list.len is 0 return;
+		if head.first is 0
+			head.first is new Stmts;
+		;;
+		while each s in its.list
+			head.first.list++ s;
+		;;
+	[end]
+
+	# (an element or a field: what else there may be isn't a place, and is worked out once as it is)
+	[From: ref Expr place; ref Scope scope; Moves moves; Stmts before;]
+		when place
+			is IndexExpr i
+				call Walk: place scope moves before;
+			;;
+			is MemberExpr m
+				if m.call_ is empty or m.of_ref call Walk: place scope moves before;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	[Walk: ref Expr e; ref Scope scope; Moves moves; Stmts before;]
+		when e
+			is IndexExpr i
+				# (a character's, of a text that was settled as a value is)
+				if i.head.first is not 0
+					while each s in i.head.first.list
+						before.list++ s;
+					;;
+					i.head.first is 0;
+				;;
+				call Walk: i.target scope moves before;
+				ptr<PhiType> type: (Binder.TypeOf: i.index);
+				if (type.IsError) return;
+				if (Places.HasCall: i.index true) or (moves.Could: i.index)
+					call Keep: i.index scope before;
+				;;
+				return;
+			;;
+			is MemberExpr m
+				if m.call_ is empty or m.of_ref
+					call Walk: m.target scope moves before;
+					return;
+				;;
+			;;
+			else
+			;;
+		;;
+		# (a pointer a call gave)
+		ptr<PhiType> type: (Binder.TypeOf: e);
+		if (type.IsPointer) and (Places.HasCall: e true)
+			call Keep: e scope before;
+		;;
+	[end]
+
+	# a value worked out into a variable, which is read in its place
+	[Keep: ref Expr value; ref Scope scope; Stmts before;]
+		ptr<ExprHead> head: (value.Head);
+		int start: head.start;
+		int stop: head.stop;
+		ref VarDecl decl;
+		call Making.Variable: Word.INT (Statements.NextName: 'kept#') start stop decl;
+		call Statements.Hidden: decl scope;
+		if decl.symbol is empty return;
+		ref VariableSymbol kept: decl.symbol;
+		kept.type is (Binder.TypeOf: value);
+		ref Expr target;
+		call Read: kept start stop target;
+		ref Stmt sets;
+		call Making.Assign: target AssignOp.SET value start stop sets;
+		before.list++ sets;
+		call Read: kept start stop value;
+	[end]
+
+	[Read: ref VariableSymbol kept; int start: 0; int stop: 0; ref Expr made_;]
+		ref NameExpr one: new NameExpr;
+		one.name is kept.name;
+		one.head.start is start;
+		one.head.stop is stop;
+		one.head.type is kept.type;
+		one.symbol is kept;
+		made_ is one;
+	[end]
+}

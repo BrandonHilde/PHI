@@ -453,6 +453,7 @@ namespace Phi.Compiler.CodeGen.Ir
         /// </summary>
         VReg TextRefArg(Expr value)
         {
+            First(value);
             if (CanSlot(value)) return SlotOf(value);
             if (arm && value is IndexExpr element && TableSlot(element))
             {

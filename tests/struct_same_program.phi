@@ -1,0 +1,66 @@
+# The same for objects, and structs in an array without a size: they're the same when their fields are, whatever is left
+# after the end of a text that was longer, or past the count of an [atmost N] array that had more.
+struct.Small
+{
+	int n;
+	str tag: [8];
+}
+
+struct.Holder
+{
+	int id;
+	Small list[];
+	new str long;
+	Small inside;
+	str names[];
+	int few[atmost 3];
+	new Holder next;
+	str end_: [6];
+}
+
+phi.StructSameProgram:Program
+{
+	new Holder h;
+	new Holder k;
+	Small s;
+
+	h.end_ is 'xyz';
+	h.end_ is '';
+	log (h is k);
+	s.tag is 'abc';
+	s.tag is '';
+	h.list++ s;
+	h.inside is s;
+	log (h is k);
+	s.tag is 'xyz';
+	s.tag is '';
+	k.list++ s;
+	log (h is k) (h.list is k.list) '\n';
+	h.few++ 1 2 3;
+	h.few.len is 2;
+	log (h is k);
+	k.few++ 1 2;
+	log (h is k);
+	h.long is 'text';
+	log (h is k);
+	k.long is 'text';
+	log (h is k) '\n';
+	new Holder x;
+	x.end_ is 'long';
+	x.end_ is 'l';
+	h.next is x;
+	log (h is k);
+	x.end_ is 'l';
+	k.next is x;
+	log (h is k);
+	k.next.end_ is 'lo';
+	log (h is k);
+	k.next.end_ is 'l';
+	log (h is k) '\n';
+	k.list:0.n is 1;
+	log (h is k) (h.list is k.list) '\n';
+	h.list:0.n is 1;
+	h.list++ s;
+	log (h is k) (h.list is k.list) '\n';
+	exit 0;
+}

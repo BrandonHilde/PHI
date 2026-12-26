@@ -22,6 +22,7 @@ use semantics.refs;
 use semantics.vecs;
 use semantics.tests;
 use semantics.statements;
+use semantics.settling;
 
 phi.Assigning:Library
 {
@@ -94,6 +95,14 @@ phi.Assigning:Library
 				call WrongIn: a.value why;
 				return;
 			;;
+		;;
+
+		# (a number, a pointer or a character set is written once, and its place is read once)
+		ref Expr measured;
+		if not sets or (type.IsArray) or (type.IsString) or (CountedArray: a.target measured)
+			new Exprs values;
+			call ValuesOf: a values;
+			call Settling.Added: a.target values scope;
 		;;
 
 		bln array: (type.IsArray);
@@ -717,6 +726,7 @@ phi.Assigning:Library
 		ptr<PhiType> to: (Binder.TypeOf: a.target);
 		ptr<PhiType> from: (Binder.TypeOf: a.value);
 		if (to.IsError) or (from.IsError) return;
+		call Settling.Place: a.value scope;
 		if not (Members.IsAssignable: a.target)
 			call WrongIn: a.target 'only variables, fields and array elements can be assigned';
 			return;
@@ -929,6 +939,9 @@ phi.Assigning:Library
 			arrays++;
 		;;
 		if arrays is 0 return false;
+		while int i: 0; i < values.list.len; i++;
+			if counts:i is not Word.NONE call Settling.Added: values.list:i values scope;
+		;;
 
 		ptr<PhiType> to: (Binder.TypeOf: a.target);
 		ptr<PhiType> element: (Types.Element: to);
