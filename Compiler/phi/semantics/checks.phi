@@ -445,14 +445,16 @@ phi.Checks:Library
 		made_.method_ is m;
 		made_.sites is sites.len;
 		bodies++ made_;
+		bln apart: false;
 		if m exists
 			m.body_place is bodies.len;
+			apart is (m.IsApart);
 		;;
 		new Nodes all;
 		call all.Body: body;
 		while (all.Next)
 			if all.expression exists
-				call Moves.Seen: all;
+				call Moves.Seen: all apart;
 				if all.expression is CallExpr c
 					if c.resolved exists
 						if c.resolved is MethodSymbol callee
@@ -471,7 +473,7 @@ phi.Checks:Library
 				;;
 				continue;
 			;;
-			call Moves.Seen: all;
+			call Moves.Seen: all apart;
 			if (Moves.Mover: all.statement)
 				made_.movers++ all.statement;
 			;;
@@ -536,7 +538,7 @@ phi.Checks:Library
 		new Nodes all;
 		call all.Expression: value;
 		while (all.Next)
-			call Moves.Seen: all;
+			call Moves.Seen: all (b.method_.IsApart);
 			call AlsoCalls: b all;
 			if all.statement is empty continue;
 			if (Moves.Mover: all.statement)
@@ -565,7 +567,13 @@ phi.Checks:Library
 	# ---------------------------------------------------------------- arrays that may move
 
 	# Which kinds of array each method may move, itself or by what it calls (see semantics/moves.phi).
-	[WhatMoves: bln uses_libraries: false;]
+	[WhatMoves: ProgramNode program;]
+		new ByWord given;
+		while each library in program.compiled_libraries
+			while each label in library.given_places
+				call given.Set: label 1;
+			;;
+		;;
 		while each b in bodies
 			if b.method_ is empty continue;
 			while each p in b.method_.parameters
@@ -582,14 +590,14 @@ phi.Checks:Library
 			call Moves.FindPlaces: b.method_;
 			if (Moves.OfInterface: b.method_) call Moves.HasAddress: b.method_;
 		;;
-		if Binder.for_library or uses_libraries
+		if Binder.for_library or program.compiled_libraries.len > 0
 			while each b in bodies
 				if b.method_ is empty continue;
 				if (b.method_.IsApart) continue;
 				while each s in b.movers
 					call Moves.HoldGrown: s;
 				;;
-				if not Binder.for_library and not b.method_.has_address continue;
+				if not Binder.for_library and not b.method_.has_address and (given.Get: b.method_.label) is 0 continue;
 				while each p in b.method_.parameters
 					if p.holds_place
 						p.within is Moves.ANY;
@@ -641,6 +649,7 @@ phi.Checks:Library
 				;;
 			;;
 		;;
+		if Binder.for_library call Moves.FindGiven;
 	[end]
 
 	# (one whose code isn't here has none of it in bodies)
@@ -1424,7 +1433,7 @@ phi.Checks:Library
 		call Refs.CheckWidened;
 		call PointerViews: program;
 		call LentTwice;
-		call WhatMoves: program.compiled_libraries.len > 0;
+		call WhatMoves: program;
 
 		while each s in Binder.scopes
 			ref BoundUnit unit: Binder.units:(s.unit as int);

@@ -1,8 +1,11 @@
-# library: library_src/leaves.phi
+# library: library_src/leaves.phi library_src/chain
+# library: library_src/leaves.phi library_src/built
+# library: library_src/chain/branches.phi library_src/built
 # What's inside an element of an array that grows, given to a compiled library's methods while the array moves: the
 # library's own array, given by the library and by the program, and an array of the program's that a method the library
 # calls back adds to.
-use leaves;
+use library_src.built.leaves;
+use library_src.built.branches;
 
 struct.Mine has Marks
 {
@@ -59,6 +62,22 @@ phi.LibraryElements:Program
 	;;
 	Leaves.words:0++ '!';
 	log Leaves.words:0 '\n';
+
+	# what a method that takes types is given, which this program makes for the library
+	call Leaves.Teams;
+	call Leaves.SortTeam: 1;
+	log 'sorted:';
+	while int k: 0; k < 6; k++;
+		log ' ' Leaves.teams:1.scores:k;
+	;;
+	call Leaves.Teams;
+	call Leaves.TwiceTeam: 2;
+	log '\nits own:';
+	while int k: 0; k < 6; k++;
+		log ' ' Leaves.teams:2.scores:k;
+	;;
+	log '\n';
+	call Branches.Run;
 
 	[More]
 		int n: mine.max + 1 - mine.len;

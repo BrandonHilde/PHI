@@ -1,11 +1,12 @@
 # library: library_src/kinds.phi library_src/kinds
-# library: library_src/kinds/more.phi library_src/kinds
+# library: library_src/kinds.phi library_src/built
+# library: library_src/kinds/more.phi library_src/built
 # A compiled library carries the text of its methods that take types, so a program calls one
 # with a type the library never used and makes its own method of it, as it does of the
 # library's struct that takes types. A second library that calls them leaves the code to the
 # program too.
-use library_src.kinds.more;
-use library_src.kinds.kinds;
+use library_src.built.more;
+use library_src.built.kinds;
 
 phi.LibraryGenericText:Program
 {

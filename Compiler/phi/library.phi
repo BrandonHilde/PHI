@@ -73,6 +73,7 @@ struct.CompiledTarget
 	Word type_tables[];             # the structs whose type tables its code uses: there's one of each in a program
 	Word interface_slots[];         # the interfaces whose slots its code uses
 	Word made_methods[];            # those made from ones that take types that it left to the program: the class or struct, the method's name and the types, with tabs between
+	Word given_places[];            # the labels of the methods the program compiles that it gives something inside an element of an array that grows, or takes the address of (semantics/moves.phi)
 	bln uses_objects;
 	LibrarySection sections[];
 	LibraryAddress addresses[];
@@ -199,7 +200,7 @@ struct.WordRow
 
 phi.Libraries:Library
 {
-	const int LISTS: 8;
+	const int LISTS: 9;
 	str MAGIC: 'PHILIB\n';
 	str VERSION: '1.8';             # what its machine code takes for granted of the code around it
 	str BUILD_AGAIN: 'build it again from its source (phi build NAME.phi --library)';
@@ -315,6 +316,7 @@ phi.Libraries:Library
 		one.type_tables is lists:5.list;
 		one.interface_slots is lists:6.list;
 		one.made_methods is lists:7.list;
+		one.given_places is lists:8.list;
 		one.uses_objects is (from.Byte) is not 0;
 		count is (from.Number);
 		while int i: 0; i < count and not from.over; i++;
@@ -443,6 +445,7 @@ phi.Libraries:Library
 		call PutList: out_ t.type_tables;
 		call PutList: out_ t.interface_slots;
 		call PutList: out_ t.made_methods;
+		call PutList: out_ t.given_places;
 		u8 objects: 0;
 		if t.uses_objects
 			objects is 1;

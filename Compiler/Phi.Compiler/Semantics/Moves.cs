@@ -1,3 +1,4 @@
+using Phi.Compiler.Libraries;
 using Phi.Compiler.Syntax;
 
 namespace Phi.Compiler.Semantics
@@ -21,7 +22,9 @@ namespace Phi.Compiler.Semantics
     /// where it is: the array, and how far into its elements. Then it can look again as well. A caller
     /// with nothing to tell, and one that doesn't know (the system), calls the method as any other. What
     /// calls a library's method isn't seen when the library is built, so it may give something inside any;
-    /// and so may a compiled library that calls a method of the program's through its address.
+    /// and so may a compiled library that calls a method of the program's through its address, or one that the
+    /// program compiles for it (the standard library's, or one made from a method that takes types): the
+    /// library says which those are.
     /// </summary>
     public static class Moves
     {
@@ -318,7 +321,7 @@ namespace Phi.Compiler.Semantics
         }
 
         /// <summary>Works them all out, once every method is bound.</summary>
-        public static void WorkOut(IEnumerable<ClassDecl> classes, bool forLibrary = false, bool usesLibraries = false)
+        public static void WorkOut(IEnumerable<ClassDecl> classes, bool forLibrary = false, IReadOnlyCollection<CompiledTarget>? libraries = null)
         {
             kinds = new();
             structs = new();
@@ -344,13 +347,14 @@ namespace Phi.Compiler.Semantics
             foreach (var (method, nodes) in bodies)
                 if (method != null) FindPlaces(method, nodes);
             var byAddress = ByAddress(bodies);
-            if (forLibrary || usesLibraries)
+            var givenByLibraries = (libraries ?? Array.Empty<CompiledTarget>()).SelectMany(l => l.GivenPlaces).ToHashSet();
+            if (forLibrary || libraries?.Count > 0)
                 foreach (var (method, nodes) in bodies)
                 {
                     if (method == null || method.IsApart) continue;
                     foreach (Node n in nodes)
                         if (n is Stmt s && Grown(s) is PhiType grown) Held(grown);
-                    if (!forLibrary && !byAddress.Contains(method)) continue;
+                    if (!forLibrary && !byAddress.Contains(method) && !givenByLibraries.Contains(method.Label)) continue;
                     foreach (VariableSymbol p in method.Parameters.Where(p => p.HoldsPlace)) p.Within = Any;
                 }
             WorkOutPlaces(bodies, byAddress);
@@ -392,6 +396,22 @@ namespace Phi.Compiler.Semantics
                 {
                     p.Within &= its;
                     if (p.Within != 0) method.TakesPlaces = true;
+                }
+            }
+            if (forLibrary) FindGiven(bodies);
+        }
+
+        /// <summary>What a library gives something inside an element to, of what the program compiles (see CompiledTarget.GivenPlaces).</summary>
+        static void FindGiven(List<(MethodSymbol? Method, List<Node> Nodes)> bodies)
+        {
+            foreach (var (method, nodes) in bodies)
+            {
+                if (method is { IsApart: true }) continue;
+                foreach (Node n in nodes)
+                {
+                    if (n is AddrExpr { Foreign: false, Method: MethodSymbol taken } && taken.IsOutside && !taken.Decl.IsCompiled) taken.GivenPlaces = true;
+                    var (callee, arguments) = CallOf(n);
+                    if (callee is MethodSymbol { IsOutside: true } m && !m.Decl.IsCompiled && arguments!.Any(a => Within(a) != 0)) m.GivenPlaces = true;
                 }
             }
         }

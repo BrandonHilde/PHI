@@ -376,6 +376,11 @@ phi.ArmBuild:Library
 			call seen.Set: made_ 1;
 			target.made_methods++ made_;
 		;;
+		while each m in its.methods
+			if m.given_places
+				target.given_places++ m.label;
+			;;
+		;;
 	[end]
 
 	# the code, without the barriers after reads of class variables nothing writes (a64/order.phi)

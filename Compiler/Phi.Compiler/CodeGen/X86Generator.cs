@@ -542,7 +542,8 @@ namespace Phi.Compiler.CodeGen
                 }
             }
 
-            foreach (ClassDecl cls in unit.Classes)
+            // (a compiled library's were looked at when it was built, and here a value of theirs is only a ?)
+            foreach (ClassDecl cls in unit.Classes.Where(c => c.File.Compiled == null))
             {
                 file = cls.File;
                 // (one that uses a vec is the intermediate form's, which says what it can't take)
@@ -1010,6 +1011,7 @@ namespace Phi.Compiler.CodeGen
             t.MadeMethods.AddRange(unit.Methods.Where(m => m.IsOutside && m.Decl.OwnFile != null && m.Decl.Name.EndsWith('>'))
                 .Select(m => (Owner: m.Decl.Owner.Name, m.Decl.Name, At: m.Decl.Name.IndexOf('<')))
                 .Select(m => $"{m.Owner}\t{m.Name[..m.At]}\t{m.Name[(m.At + 1)..^1]}").Distinct());
+            t.GivenPlaces.AddRange(unit.Methods.Where(m => m.GivenPlaces).Select(m => m.Label));
             t.UsesObjects = usesObjects;
             var fileNames = stringLabels.ToDictionary(p => p.Value, p => p.Key);
             foreach (var (label, line, name) in lineMarks) result.Lines.Add((label, line, fileNames[name]));

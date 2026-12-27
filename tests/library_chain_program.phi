@@ -1,10 +1,11 @@
 # library: library_src/first.phi library_src/chain
-# library: library_src/chain/outer.phi library_src/chain
+# library: library_src/first.phi library_src/built
+# library: library_src/chain/outer.phi library_src/built
 # Two compiled libraries, one using the other, each with an interface of its own, and the
 # program with one more and a struct that has all three. Using the first library directly as well
 # includes it once.
-use library_src.chain.outer;
-use library_src.chain.first;
+use library_src.built.outer;
+use library_src.built.first;
 
 interface.Gamma
 {

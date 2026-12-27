@@ -73,6 +73,13 @@ namespace Phi.Compiler.Libraries
         /// </summary>
         public List<string> MadeMethods { get; } = new();
 
+        /// <summary>
+        /// The labels of the methods the program compiles (those, and the standard library's) that its code
+        /// gives something inside an element of an array that grows, or takes the address of: they're made to
+        /// look for it again, which the program couldn't know (see Moves).
+        /// </summary>
+        public List<string> GivenPlaces { get; } = new();
+
         /// <summary>Its code uses objects, so it sets phi_object_line.</summary>
         public bool UsesObjects { get; set; }
 
@@ -164,7 +171,7 @@ namespace Phi.Compiler.Libraries
                 w.Write(key);
                 w.Write(t.Interface.Count);
                 foreach (InterfaceFile f in t.Interface) { w.Write(f.Name); w.Write(f.Text); }
-                foreach (List<string> list in new[] { t.Modules, t.ModuleMarks, t.RuntimeSymbols, t.RawBlocks, t.OutsideFunctions, t.TypeTables, t.InterfaceSlots, t.MadeMethods })
+                foreach (List<string> list in new[] { t.Modules, t.ModuleMarks, t.RuntimeSymbols, t.RawBlocks, t.OutsideFunctions, t.TypeTables, t.InterfaceSlots, t.MadeMethods, t.GivenPlaces })
                 {
                     w.Write(list.Count);
                     foreach (string s in list) w.Write(s);
@@ -239,7 +246,7 @@ namespace Phi.Compiler.Libraries
                     var t = new CompiledTarget { Name = CompiledTarget.LabelName(library.Name), Path = path };
                     int files = r.ReadInt32();
                     for (int f = 0; f < files; f++) t.Interface.Add(new InterfaceFile(r.ReadString(), r.ReadString()));
-                    foreach (List<string> list in new[] { t.Modules, t.ModuleMarks, t.RuntimeSymbols, t.RawBlocks, t.OutsideFunctions, t.TypeTables, t.InterfaceSlots, t.MadeMethods })
+                    foreach (List<string> list in new[] { t.Modules, t.ModuleMarks, t.RuntimeSymbols, t.RawBlocks, t.OutsideFunctions, t.TypeTables, t.InterfaceSlots, t.MadeMethods, t.GivenPlaces })
                     {
                         int count = r.ReadInt32();
                         for (int s = 0; s < count; s++) list.Add(r.ReadString());

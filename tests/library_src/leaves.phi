@@ -1,5 +1,7 @@
 # For library_elements_program: a library whose methods move an array of its own while they have what's inside an element of
 # it, given by the library itself or by a program.
+use data.sort;
+
 struct.Leaf
 {
 	int x;
@@ -27,6 +29,12 @@ struct.Marker has Marks
 		l.x++ by;
 		times++;
 	[end]
+}
+
+struct.Team
+{
+	int id;
+	int scores[6];
 }
 
 phi.Leaves:Library
@@ -112,4 +120,57 @@ phi.Leaves:Library
 			return words:1.len;
 		;;
 	[end: 0]
+
+	# The scores in an element of an array of its own, sorted by the standard library, whose code for it the program makes
+	# (it's made from one that takes types): asked which goes first, this adds to the array.
+	Team teams[];
+	int asked: 0;
+
+	[Teams]
+		Team fresh[];
+		teams is fresh;
+		asked is 0;
+		while int i: 0; i < 4; i++;
+			teams++;
+			while int k: 0; k < 6; k++;
+				teams:i.scores:k is 10 * i + 6 - k;
+			;;
+		;;
+	[end]
+	[Smaller: int a: 0; int b: 0; : bln]
+		asked++;
+		if asked is 3
+			call MoreTeams;
+		;;
+	[end: a < b]
+	[SortTeam: int which: 0;]
+		call Sorting.By<int>: teams:which.scores addr Smaller;
+	[end]
+
+	# one that takes types, for the program and for libraries: it calls back between reading and writing
+	[Twice<Item>: Item items[]; method<int: Item> next: 0;]
+		while int i: 0; i < items.len; i++;
+			Item had: items:i;
+			items:i is had + (next: i);
+			items:i is items:i + (next: i);
+		;;
+	[end]
+	[Next: int i: 0; : int]
+		asked++;
+		if asked is 2 call MoreTeams;
+	[end: 100 * (i + 1)]
+	[MoreTeams]
+		int n: teams.max + 1 - teams.len;
+		while n > 0
+			teams++;
+			n--;
+		;;
+		int over[];
+		while int i: 0; i < 400; i++;
+			over++ 7777;
+		;;
+	[end]
+	[TwiceTeam: int which: 0;]
+		call Twice<int>: teams:which.scores addr Next;
+	[end]
 }

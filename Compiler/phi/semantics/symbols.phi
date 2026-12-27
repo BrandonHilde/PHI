@@ -348,6 +348,10 @@ struct.MethodSymbol has Callee
 	[IsApart: : bln]
 	[end: is_outside or decl.is_compiled]
 
+	# the program compiles it, and the library being built gives it something inside an element of an array that grows, or
+	# has its address (CompiledTarget.given_places)
+	bln given_places;
+
 	[CalleeName: : Word]
 	[end: name]
 }

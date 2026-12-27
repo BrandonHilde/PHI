@@ -74,6 +74,7 @@ namespace Phi.Compiler.CodeGen.A64
             t.MadeMethods.AddRange(unit.Methods.Where(m => m.IsOutside && m.Decl.OwnFile != null && m.Decl.Name.EndsWith('>'))
                 .Select(m => (Owner: m.Decl.Owner.Name, m.Decl.Name, At: m.Decl.Name.IndexOf('<')))
                 .Select(m => $"{m.Owner}\t{m.Name[..m.At]}\t{m.Name[(m.At + 1)..^1]}").Distinct());
+            t.GivenPlaces.AddRange(unit.Methods.Where(m => m.GivenPlaces).Select(m => m.Label));
             t.UsesObjects = needed.Contains("phi_object_line");
             for (int k = 0; k < lineMarks.Count; k++)
             {

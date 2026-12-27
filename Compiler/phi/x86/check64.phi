@@ -40,6 +40,8 @@ phi.Check64:Library
 		reported.len is 0;
 		while each c in unit.classes
 			file is c.file;
+			# (a compiled library's were looked at when it was built, and here a value of theirs is only a ?)
+			if file.is_compiled continue;
 			# (one that uses a vec is the intermediate form's, which says what it can't take)
 			while each s in c.body.list
 				ref Stmt one: s;

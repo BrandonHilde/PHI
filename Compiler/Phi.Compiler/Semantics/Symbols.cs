@@ -641,6 +641,12 @@ namespace Phi.Compiler.Semantics
 
         /// <summary>Its code is built apart from what calls it, which looks whether it has that entry when it runs.</summary>
         public bool IsApart => IsOutside || Decl.IsCompiled;
+
+        /// <summary>
+        /// The program compiles it, and the library being built gives it something inside an element of an array
+        /// that grows, or has its address (see <see cref="CompiledTarget.GivenPlaces"/>).
+        /// </summary>
+        public bool GivenPlaces { get; set; }
         public const string PlacesEnd = "$in";
     }
 }

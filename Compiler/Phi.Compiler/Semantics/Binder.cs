@@ -536,7 +536,7 @@ namespace Phi.Compiler.Semantics
             CheckWidenedRefs();
             CheckPointerViews(program);
             CheckLentTwice();
-            Moves.WorkOut(classScopes.Keys, library != null, program.CompiledLibraries.Any());
+            Moves.WorkOut(classScopes.Keys, library != null, program.CompiledLibraries);
 
             foreach (var (cls, scope) in classScopes)
                 foreach (var (name, symbol) in scope.Names)

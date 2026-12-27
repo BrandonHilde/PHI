@@ -15,7 +15,8 @@
 # (VariableSymbol.within) is told where it is: the array, and how far into its elements. Then it can look again as well.
 # A caller with nothing to tell, and one that doesn't know (the system), calls the method as any other. What calls a
 # library's method isn't seen when the library is built, so it may give something inside any; and so may a compiled
-# library that calls a method of the program's through its address.
+# library that calls a method of the program's through its address, or one that the program compiles for it (the standard
+# library's, or one made from a method that takes types): the library says which those are.
 use syntax.tree;
 use syntax.nodes;
 use semantics.types;
@@ -44,6 +45,7 @@ struct.GivenCall
 {
 	ref Callee callee;
 	ptr<Exprs> arguments;
+	bln apart;                  # from a method whose code is built apart
 }
 
 # a value given for a parameter, or for the one at a place of any method called through its address
@@ -616,7 +618,7 @@ phi.Moves:Library
 
 	# ---------------------------------------------------------------- what every call gives
 
-	[Gives: ref Callee callee; ptr<Exprs> arguments: 0;]
+	[Gives: ref Callee callee; ptr<Exprs> arguments: 0; bln apart: false;]
 		if arguments:0.list.len is 0 return;
 		bln known_: false;
 		when callee
@@ -633,15 +635,17 @@ phi.Moves:Library
 		GivenCall one;
 		one.callee is callee;
 		one.arguments is arguments;
+		one.apart is apart;
 		calls++ one;
 	[end]
 
-	# a node of a method's: the call it is, a variable whose address it takes, a method it has the address of
-	[Seen: Nodes all;]
+	# a node of a method's (apart: one whose code is built apart): the call it is, a variable whose address it takes, a
+	# method it has the address of
+	[Seen: Nodes all; bln apart: false;]
 		if all.expression is empty
 			when all.statement
 				is CallStmt c
-					if c.resolved exists call Gives: c.resolved (addr c.arguments);
+					if c.resolved exists call Gives: c.resolved (addr c.arguments) apart;
 					call Changed: c.result_target;
 				;;
 				is AssignStmt a
@@ -654,23 +658,49 @@ phi.Moves:Library
 		;;
 		when all.expression
 			is CallExpr c
-				if c.resolved exists call Gives: c.resolved (addr c.arguments);
+				if c.resolved exists call Gives: c.resolved (addr c.arguments) apart;
 			;;
 			is NameExpr n
 				if n.call_ exists
-					if n.call_.resolved exists call Gives: n.call_.resolved (addr n.call_.arguments);
+					if n.call_.resolved exists call Gives: n.call_.resolved (addr n.call_.arguments) apart;
 				;;
 			;;
 			is MemberExpr m
 				if m.call_ exists
-					if m.call_.resolved exists call Gives: m.call_.resolved (addr m.call_.arguments);
+					if m.call_.resolved exists call Gives: m.call_.resolved (addr m.call_.arguments) apart;
 				;;
 			;;
 			is AddrExpr a
 				if not a.of_object call Changed: a.operand;
-				if a.of_method exists and not a.foreign_call call HasAddress: a.of_method;
+				if a.of_method exists and not a.foreign_call
+					call HasAddress: a.of_method;
+					if not apart call GivenBy: a.of_method;
+				;;
 			;;
 			else
+			;;
+		;;
+	[end]
+
+	# m is called, or has its address taken, by the library being built, which gives it something inside an element: when
+	# the program compiles it, the library says so
+	[GivenBy: ref MethodSymbol m;]
+		if m.is_outside and not m.decl.is_compiled
+			m.given_places is true;
+		;;
+	[end]
+
+	# what a library gives something inside an element to, of what the program compiles, once Within is known
+	[FindGiven]
+		while each c in calls
+			if c.apart continue;
+			if c.callee is MethodSymbol m
+				ref MethodSymbol its: m as ref;
+				while each a in c.arguments:0.list
+					if (Within: a) is 0 continue;
+					call GivenBy: its;
+					break;
+				;;
 			;;
 		;;
 	[end]

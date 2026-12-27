@@ -1,0 +1,40 @@
+# For library_elements_program: a library that uses another compiled one, and gives what's in an element of an array of its
+# own to a method of that one's that takes types, for a type which that one doesn't use: the program makes it.
+use leaves;
+
+struct.Branch
+{
+	int id;
+	i64 counts[4];
+}
+
+phi.Branches:Library
+{
+	Branch branches[];
+	int asked: 0;
+
+	[Next: int i: 0; : i64]
+		asked++;
+		if asked is 3
+			int n: branches.max + 1 - branches.len;
+			while n > 0
+				branches++;
+				n--;
+			;;
+			int over[];
+			while int k: 0; k < 400; k++;
+				over++ 7777;
+			;;
+		;;
+	[end: 100 * (i + 1)]
+	[Run]
+		while int i: 0; i < 4; i++;
+			branches++;
+			while int k: 0; k < 4; k++;
+				branches:i.counts:k is 10 * i + k;
+			;;
+		;;
+		call Leaves.Twice<i64>: branches:2.counts addr Next;
+		log 'through another library: ' branches:2.counts:0 ' ' branches:2.counts:1 ' ' branches:2.counts:2 ' ' branches:2.counts:3 '\n';
+	[end]
+}
