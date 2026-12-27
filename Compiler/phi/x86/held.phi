@@ -222,6 +222,7 @@ phi.X86Held:Library
 	# a 32-bit number, enum or pointer
 	[Fits: ref VariableSymbol v; : bln]
 		if not (v.type.IsNumeric) or v.ownership is not Ownership.NONE or v.decl.at_address exists return false;
+		if v.within is not 0 return false;          # (one that's looked for again stays in memory)
 	[end: (X86.Kept: v.type) is 4 or (Whole: v)]
 
 	# a pointer in 64-bit code: 8 bytes, so in a register it's the whole register
@@ -371,6 +372,9 @@ phi.X86Held:Library
 			;;
 			is SizeofExpr s
 				return true;
+			;;
+			is AddrExpr a
+				if a.head.first is not 0 return false;
 			;;
 			else
 			;;
@@ -1310,9 +1314,11 @@ phi.X86Held:Library
 		;;
 	[end: false]
 
-	# phi_look_again (X86Again), which changes ecx alone
+	# phi_look_again and phi_inside_now (X86Again), which change ecx alone
 	[LooksAgain: ptr<u8> name: 0; int long: 0; : bln]
-	[end: long is 14 and name:4 is 'l' and (Strings.Same: (Words.Text: (Words.OfBytes: name long)) 'phi_look_again')]
+		if long is not 14 or name:4 is not 'l' and name:4 is not 'i' return false;
+		ptr<u8> its: (Words.Text: (Words.OfBytes: name long));
+	[end: (Strings.Same: its 'phi_look_again') or (Strings.Same: its 'phi_inside_now')]
 
 	# code that ends the program there may use any register
 	[StopsHere: ptr<u8> line: 0; int size: 0; : bln]
@@ -1347,7 +1353,7 @@ phi.X86Held:Library
 
 	# Which of the registers a method's code may change, a bit each: it names it, uses an instruction that changes it by
 	# itself, or calls something other than a method (a runtime routine, an assembly block, an address), which may change
-	# any (but phi_look_again).
+	# any (but phi_look_again and phi_inside_now).
 	[Changes: Buffer code; int start: 0; : int]
 		int changed: 0;
 		int all: 3;

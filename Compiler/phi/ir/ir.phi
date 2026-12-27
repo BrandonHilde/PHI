@@ -976,6 +976,9 @@ struct.CallI has Instr
 	# A call through a method value: the address it holds (worked out after the arguments, as the
 	# generator does), in place of Label.
 	VReg target;
+	# Where the call's records are of what array's element each thing it gives is inside of (semantics/moves.phi): the
+	# method's second entry is called, with this in a register.
+	VReg told;
 	Opnd args[];
 	# How each argument is kept: an f32's is rounded into the low half of its 8 bytes, a vec's takes 16.
 	MemKind arg_kinds[];
@@ -1237,6 +1240,9 @@ struct.IrFunction
 	# memory: its own objects, which are freed from there at its end and by a throw going past. The values the
 	# allocator finds no register for come after.
 	int homes;
+
+	# in a method with a second entry: where what it's told there is kept when it starts (the register's, or 0)
+	Word told_home;
 
 	# the slots of the method's own strs that grow: each one's text is freed at its end, and by a throw going past
 	Word owned_texts[];

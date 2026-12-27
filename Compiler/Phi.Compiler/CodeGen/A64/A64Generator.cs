@@ -412,6 +412,11 @@ namespace Phi.Compiler.CodeGen.A64
             code.AppendLine("\t.p2align 2");
             code.AppendLine($"{Sym(m.Label)}:");
             int started = code.Length;
+            if (m.TakesPlaces)
+            {
+                code.AppendLine($"\t{ToldNothing}");
+                code.AppendLine($"{Sym(m.PlacesLabel)}:");
+            }
             new Emitter(this, fn, regs, m.Label).Emit();
             ReachFar(started);
             if (debug)
@@ -591,7 +596,13 @@ namespace Phi.Compiler.CodeGen.A64
 
         static readonly Regex NotLabel = new(@"[^A-Za-z0-9_$.]");
 
-        /// <summary>A label as the assembler takes it (a template's, say, has characters NASM takes and it doesn't).</summary>
+        /// <summary>
+        /// What a method with a second entry starts with (see Moves, and the generator's ToldNothing): x9 = 0, in a
+        /// form nothing else is written in, by which a call through an address knows it.
+        /// </summary>
+        const string ToldNothing = "and x9, xzr, xzr";
+        const uint ToldNothingBits = 0x8A1F03E9;
+
         /// <summary>
         /// Where outside code calls a method (addr foreign): its values come as C gives them
         /// (the first eight whole ones in x0 to x7, floats in d0 to d7, the rest on the stack,
@@ -663,6 +674,7 @@ namespace Phi.Compiler.CodeGen.A64
             E("ret");
         }
 
+        /// <summary>A label as the assembler takes it (a template's, say, has characters NASM takes and it doesn't).</summary>
         internal static string Sym(string label) => NotLabel.Replace(label, "_");
 
         internal string NewLabel(string what) => $"Lphi_{what}_{labels++}";

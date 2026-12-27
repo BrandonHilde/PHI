@@ -9,6 +9,13 @@
 # has the bits of what it, and all it calls, may move. What isn't the program's own code here (a compiled library's,
 # assembly, the system, a method called through its address) may move any. An array of a method's own can't be moved by
 # what the method calls, which can't name it.
+#
+# What a method is given can be inside an element of an array that grows, too: a struct in it (call spots:0.Split;), a
+# struct's array with a size, a str field. It moves with the element, so a method that has one while its array may move
+# (VariableSymbol.within) is told where it is: the array, and how far into its elements. Then it can look again as well.
+# A caller with nothing to tell, and one that doesn't know (the system), calls the method as any other. What calls a
+# library's method isn't seen when the library is built, so it may give something inside any; and so may a compiled
+# library that calls a method of the program's through its address.
 use syntax.tree;
 use syntax.nodes;
 use semantics.types;
@@ -32,6 +39,50 @@ struct.InsideStruct
 	u64 moves;
 }
 
+# a call, and what it gives
+struct.GivenCall
+{
+	ref Callee callee;
+	ptr<Exprs> arguments;
+}
+
+# a value given for a parameter, or for the one at a place of any method called through its address
+struct.GivenPlace
+{
+	ref VariableSymbol parameter;
+	int at_;
+	ref Expr value;
+}
+
+# One argument that's inside an element of an array that grows, and the record a call has for it.
+struct.PlaceSaid
+{
+	int argument;
+	int record;
+	ref Expr given;
+	ptr<PhiType> type;
+	bln lent;                   # it's given as where its text and room are (str s;)
+	bln again;                  # a later argument may move it: what's given is looked at again just before the call
+	int pushed;                 # the generator's: what was pushed up to it
+}
+
+# What a call says of where its arguments are (see Moves.Say): a record for each thing it can tell of, in its own frame.
+struct.PlacesSaid
+{
+	Word records;               # where the records are,
+	int count;                  # and how many
+	bln tells;                  # the method is told (else they're only for the call itself, to look again before it)
+	int unsaid[];               # the records that say nothing
+	PlaceSaid places[];
+
+	# the place in places of an argument's, or -1
+	[Of: int argument: 0; : int]
+		while int k: 0; k < places.len; k++;
+			if places:k.argument is argument return k;
+		;;
+	[end: -1]
+}
+
 phi.Moves:Library
 {
 	const u64 ANY: 0xFFFFFFFFFFFFFFFF;
@@ -39,10 +90,14 @@ phi.Moves:Library
 
 	ArrayKind kinds[];
 	InsideStruct known[];
+	GivenCall calls[];              # every call that gives something, of a method or through an address
+	ref MethodSymbol by_address[];  # the methods something has the address of: a method value, or an interface's
 
 	[Start]
 		kinds.len is 0;
 		known.len is 0;
+		calls.len is 0;
+		by_address.len is 0;
 	[end]
 
 	# the bit of an array's kind; 0 when nothing holds on to one
@@ -296,18 +351,456 @@ phi.Moves:Library
 
 	# what moving moves a while each's struct, and the variable it's in when that's what moves it (see Among)
 	[Through: ref Expr place; ref VariableSymbol root; : u64]
+		u64 moves: 0;
 		ptr<PhiType> array: (Among: place root);
-		if array is 0 return 0;
-	[end: (Bit: array)]
+		if array is not 0
+			moves is (Bit: array);
+		;;
+		# (in what a parameter is, or in an array one: with what that's inside of too)
+		ref Expr whose;
+		ref VariableSymbol parameter;
+		call PlaceOf: place whose parameter;
+		if parameter exists
+			moves is moves | parameter.within;
+		;;
+	[end: moves]
+
+	# ---------------------------------------------------------------- inside an element
+
+	# a variable by its name
+	[Named: ref Expr e; ref VariableSymbol v; : bln]
+		if e is NameExpr n
+			if n.symbol is empty return false;
+			if n.symbol is VariableSymbol its
+				v is its as ref;
+				return true;
+			;;
+		;;
+	[end: false]
+
+	# Whose element what's given for a parameter is inside of: an array that grows, or whatever one of the method's own
+	# parameters is (when it's that, or inside it). Neither when it's nowhere that moves: a variable, an object (which
+	# stays where it is), an array of the method's own.
+	[PlaceOf: ref Expr given; ref Expr array; ref VariableSymbol parameter;]
+		array is empty;
+		parameter is empty;
+		if given is empty return;
+		ref Expr e: given;
+		ref VariableSymbol v;
+		if given is PointerViewExpr view
+			e is view.pointer;
+		;;
+		bln is_place: false;
+		bln taken: false;
+		ref Expr of;
+		if e is AddrExpr a
+			# (addr p, of the variable itself, isn't what p holds)
+			taken is true;
+			is_place is not a.of_object;
+			if a.code_label is not Word.NONE return;
+			of is a.operand;
+		;;
+		if taken
+			if is_place and (Named: of v) return;
+			e is of;
+		;;
+		elif (Binder.TypeOf: e).open
+			# (an array that grows, given whole, says where it is itself)
+			if not (Named: e v) return;
+			if not v.is_parameter return;
+		;;
+		# what's given is where this is; or, for a number, a pointer or an object, what it holds: that's a place in an
+		# element only when it's a parameter or a while each's struct, and never what an element or a field holds
+		if not is_place
+			ptr<PhiType> t: (Binder.TypeOf: e);
+			if not (t.IsArray) and not (t.IsInlineText) and not (t.IsStruct)
+				if not (Named: e v) return;
+			;;
+		;;
+		while true
+			ref Expr target;
+			bln index: false;
+			if e is IndexExpr ix
+				target is ix.target;
+				index is true;
+			;;
+			elif e is MemberExpr m
+				if m.call_ exists or m.of_ref return;
+				target is m.target;
+			;;
+			if target exists
+				ptr<PhiType> its: (Binder.TypeOf: target);
+				if index and its.open
+					# (an object, and a text that grows, are on the heap: the array has where they are)
+					if (its.IsTextTable) or ((Types.Element: its).IsObject) return;
+					if not (Named: target v)
+						array is target;
+						return;
+					;;
+					if v.is_parameter
+						parameter is v;
+					;;
+					elif not v.is_local
+						array is target;
+					;;
+					return;
+				;;
+				bln name: false;
+				if target is NameExpr n
+					name is true;
+				;;
+				if not name and ((its.IsPointer) or (its.IsObject)) return;
+				e is target;
+				continue;
+			;;
+			ref VariableSymbol of_: empty;
+			call Holder: e of_;
+			if of_ is empty return;
+			if of_.each_of exists
+				# a while each's struct, where it is in its array
+				e is of_.each_of.current;
+				continue;
+			;;
+			if of_.holds_place
+				parameter is of_;
+			;;
+			return;
+		;;
+	[end]
+
+	# the variable what a name is of is in
+	[Holder: ref Expr e; ref VariableSymbol v;]
+		v is empty;
+		if e is NameExpr n
+			if n.call_ exists or n.symbol is empty return;
+			ptr<PhiType> t: (Binder.TypeOf: e);
+			bln held: (t.IsPointer) or (t.IsObject) or t.open;
+			when n.symbol
+				is VariableSymbol own
+					v is own as ref;
+				;;
+				is SelfFieldSymbol f
+					if held return;
+					v is f.self_;
+				;;
+				is PathSymbol p
+					if held or p.base_offset is not 0 or p.hops.len is not 1 return;
+					v is p.root;
+				;;
+				else
+				;;
+			;;
+		;;
+	[end]
+
+	# the kinds of array that move what's given when they do
+	[Within: ref Expr e; : u64]
+		ref Expr array;
+		ref VariableSymbol parameter;
+		call PlaceOf: e array parameter;
+		if array exists return (Bit: (Binder.TypeOf: array));
+		if parameter is empty return 0;
+		# (an array parameter given whole says where its array is; an element of it is inside that)
+		if (Whole: e parameter) return parameter.within;
+	[end: parameter.within | (Bit: parameter.type)]
+
+	# whether what's given is all of an array parameter, and not an element of it or something in one
+	[Whole: ref Expr e; ref VariableSymbol parameter; : bln]
+		ref VariableSymbol v;
+		if not (Named: e v) return false;
+	[end: v is parameter]
+
+	# Whether a parameter of this type is told about: by its type alone, so that a call through an address, which doesn't
+	# know the method, tells what any method called there expects.
+	[Told: ptr<PhiType> t: 0; bln lent: false; : bln]
+	[end: lent or t.open or (t.IsObject) or (t.IsPointer)]
+
+	# which of the things told is this parameter's
+	[ToldAt: ref MethodSymbol m; ref VariableSymbol p; : int]
+		int count: 0;
+		while each other in m.parameters
+			if other is p return count;
+			if (Told: other.type other.text_ref)
+				count++;
+			;;
+		;;
+	[end: count]
+
+	# What a call has to say of where its arguments are, or none for nothing: which are inside an element of an array that
+	# may move while the method runs, or in a later argument. m is empty for a call through an address (target), which
+	# says it of any it can, by its signature.
+	[Say: Exprs arguments; ref MethodSymbol m; ref MethodSignature signature; ref Expr target; ref PlacesSaid said;]
+		said is empty;
+		bln some: false;
+		while each a in arguments.list
+			if (Within: a) is not 0
+				some is true;
+				break;
+			;;
+		;;
+		if not some return;
+		int takes_: 0;
+		if m exists
+			takes_ is m.parameters.len;
+		;;
+		else
+			takes_ is signature.parameters.len;
+		;;
+		int told: 0;
+		while int i: 0; i < takes_; i++;
+			if (Told: (TypeAt: m signature i) (LentAt: m signature i))
+				told++;
+			;;
+		;;
+		int count: told;
+		int next: 0;
+		while int i: 0; i < takes_ and i < arguments.list.len; i++;
+			ptr<PhiType> t: (TypeAt: m signature i);
+			bln lent: (LentAt: m signature i);
+			bln can: (Told: t lent);
+			int record: -1;
+			if can
+				record is next;
+				next++;
+			;;
+			# (a text that's in the element, copied by the method when it starts, is only looked at again before the call)
+			if not can and not ((t.IsString) and ((Binder.TypeOf: arguments.list:i).IsInlineText)) continue;
+			u64 within: (Within: arguments.list:i);
+			if within is 0 continue;
+			bln tells: can;
+			if can and m exists
+				tells is (m.IsApart) or within & m.parameters:i.within is not 0;
+			;;
+			bln again: ((After: arguments i) | (InExpression: target)) & within is not 0;
+			if not tells and not again continue;
+			if said is empty
+				said is new PlacesSaid;
+			;;
+			said.tells is said.tells or tells;
+			PlaceSaid one;
+			one.argument is i;
+			one.record is record;
+			if not can
+				one.record is count;
+				count++;
+			;;
+			one.given is arguments.list:i;
+			one.type is t;
+			one.lent is lent;
+			one.again is again;
+			said.places++ one;
+		;;
+		if said is empty return;
+		said.count is count;
+		if not said.tells return;
+		while int k: 0; k < told; k++;
+			bln has_: false;
+			while each s in said.places
+				if s.record is k
+					has_ is true;
+				;;
+			;;
+			if not has_
+				said.unsaid++ k;
+			;;
+		;;
+	[end]
+
+	[TypeAt: ref MethodSymbol m; ref MethodSignature signature; int i: 0; : ptr<PhiType>]
+		if m exists return m.parameters:i.type;
+	[end: signature.parameters:i]
+
+	[LentAt: ref MethodSymbol m; ref MethodSignature signature; int i: 0; : bln]
+		if m exists return m.parameters:i.text_ref;
+	[end: signature.lent:i]
+
+	# ---------------------------------------------------------------- what every call gives
+
+	[Gives: ref Callee callee; ptr<Exprs> arguments: 0;]
+		if arguments:0.list.len is 0 return;
+		bln known_: false;
+		when callee
+			is MethodSymbol m
+				known_ is true;
+			;;
+			is PointerCall p
+				known_ is true;
+			;;
+			else
+			;;
+		;;
+		if not known_ return;
+		GivenCall one;
+		one.callee is callee;
+		one.arguments is arguments;
+		calls++ one;
+	[end]
+
+	# a node of a method's: the call it is, a variable whose address it takes, a method it has the address of
+	[Seen: Nodes all;]
+		if all.expression is empty
+			when all.statement
+				is CallStmt c
+					if c.resolved exists call Gives: c.resolved (addr c.arguments);
+					call Changed: c.result_target;
+				;;
+				is AssignStmt a
+					call Changed: a.target;
+				;;
+				else
+				;;
+			;;
+			return;
+		;;
+		when all.expression
+			is CallExpr c
+				if c.resolved exists call Gives: c.resolved (addr c.arguments);
+			;;
+			is NameExpr n
+				if n.call_ exists
+					if n.call_.resolved exists call Gives: n.call_.resolved (addr n.call_.arguments);
+				;;
+			;;
+			is MemberExpr m
+				if m.call_ exists
+					if m.call_.resolved exists call Gives: m.call_.resolved (addr m.call_.arguments);
+				;;
+			;;
+			is AddrExpr a
+				if not a.of_object call Changed: a.operand;
+				if a.of_method exists and not a.foreign_call call HasAddress: a.of_method;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	[Changed: ref Expr target;]
+		ref VariableSymbol v;
+		if target is empty return;
+		if (Named: target v)
+			v.changed is true;
+		;;
+	[end]
+
+	[HasAddress: ref MethodSymbol m;]
+		if m.has_address return;
+		m.has_address is true;
+		by_address++ m;
+	[end]
+
+	# a struct's method that's one of an interface it has
+	[OfInterface: ref MethodSymbol m; : bln]
+		ref StructDecl of: m.decl.owner.for_struct;
+		if of is empty return false;
+		if of.symbol is empty return false;
+		while each i in of.symbol.interfaces
+			while each its in i.decl.methods
+				if its.name is m.decl.name return true;
+			;;
+		;;
+	[end: false]
+
+	# The parameters that are where something of the caller's is. (Not a self the method gives another address, which is
+	# then what it says it is.)
+	[FindPlaces: ref MethodSymbol m;]
+		# (one built already looks again as it was built to)
+		if (m.IsApart) return;
+		while each p in m.parameters
+			bln object: (p.type.IsObject) and p.ownership is Ownership.BORROWED and p.type.struct_ exists;
+			if object
+				object is not p.type.struct_.is_interface;
+			;;
+			p.holds_place is p.text_ref or p.type.open or object;
+		;;
+		if m.decl.owner.for_struct is empty or m.parameters.len is 0 return;
+		ref VariableSymbol own: m.parameters:0;
+		if (own.type.IsPointer)
+			own.holds_place is not own.changed;
+		;;
+	[end]
+
+	# works out what each parameter may be inside of, from what every call gives
+	[WorkOutPlaces]
+		GivenPlace given[];
+		while each c in calls
+			while int i: 0; i < c.arguments:0.list.len; i++;
+				ref Expr value: c.arguments:0.list:i;
+				ref Expr array;
+				ref VariableSymbol parameter;
+				call PlaceOf: value array parameter;
+				if array is empty and parameter is empty continue;
+				if array exists
+					call Held: (Binder.TypeOf: array);
+				;;
+				GivenPlace one;
+				one.at_ is i;
+				one.value is value;
+				if c.callee is MethodSymbol m
+					if i >= m.parameters.len continue;
+					if not m.parameters:i.holds_place continue;
+					one.parameter is m.parameters:i;
+				;;
+				given++ one;
+			;;
+		;;
+		bln more: true;
+		while more
+			more is false;
+			while each g in given
+				u64 within: (Within: g.value);
+				if g.parameter exists
+					if (Adds: g.parameter within)
+						more is true;
+					;;
+					continue;
+				;;
+				while each m in by_address
+					if g.at_ >= m.parameters.len continue;
+					if not m.parameters:(g.at_).holds_place continue;
+					if (Adds: m.parameters:(g.at_) within)
+						more is true;
+					;;
+				;;
+			;;
+		;;
+	[end]
+
+	[Adds: ref VariableSymbol p; u64 within: 0; : bln]
+		if p.within | within is p.within return false;
+		p.within is p.within | within;
+	[end: true]
 
 	# that of a while each over structs where they are
 	[HeldBy: ref WhileEachStmt e;]
 		if e.fetch exists or e.current is empty return;
 		if ((Binder.TypeOf: e.current).IsObject) return;
+		if e.element.symbol exists
+			e.element.symbol.each_of is e;
+		;;
 		ref VariableSymbol root;
 		ptr<PhiType> array: (Among: e.current root);
 		if array is not 0
 			call Held: array;
+		;;
+	[end]
+
+	# In a library: the array a statement adds to or gives another, when it isn't the method's own, is one that something
+	# given to a method may be inside of.
+	[HoldGrown: ref Stmt s;]
+		if (OfItsOwn: s) return;
+		when s
+			is AppendStmt a
+				call Held: (Binder.TypeOf: a.target);
+			;;
+			is AppendArrayStmt a
+				call Held: (Binder.TypeOf: a.target);
+			;;
+			is ArrayAssignStmt a
+				call Held: (Binder.TypeOf: a.target);
+			;;
+			else
+			;;
 		;;
 	[end]
 

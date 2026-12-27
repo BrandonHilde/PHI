@@ -14,6 +14,14 @@ namespace Phi.Compiler.Semantics
     /// the program's own code here (a compiled library's, assembly, the system, a method called
     /// through its address) may move any. An array of a method's own can't be moved by what the
     /// method calls, which can't name it.
+    ///
+    /// What a method is given can be inside an element of an array that grows, too: a struct in it
+    /// (call spots:0.Split;), a struct's array with a size, a str field. It moves with the element, so
+    /// a method that has one while its array may move (<see cref="VariableSymbol.Within"/>) is told
+    /// where it is: the array, and how far into its elements. Then it can look again as well. A caller
+    /// with nothing to tell, and one that doesn't know (the system), calls the method as any other. What
+    /// calls a library's method isn't seen when the library is built, so it may give something inside any;
+    /// and so may a compiled library that calls a method of the program's through its address.
     /// </summary>
     public static class Moves
     {
@@ -22,6 +30,7 @@ namespace Phi.Compiler.Semantics
 
         [ThreadStatic] static List<(PhiType Element, bool Texts)>? kinds;
         [ThreadStatic] static Dictionary<StructSymbol, ulong>? structs;
+        [ThreadStatic] static Dictionary<VariableSymbol, WhileEachStmt>? loops;
 
         /// <summary>The bit of an array's kind: what its elements are; 0 when nothing holds on to one.</summary>
         public static ulong Bit(PhiType array)
@@ -125,13 +134,195 @@ namespace Phi.Compiler.Semantics
         }
 
         /// <summary>What moving moves a while each's struct, and the variable it's in when that's what moves it (see Among).</summary>
-        public static ulong Through(Expr? place, out VariableSymbol? root) => Among(place, out root) is PhiType array ? Bit(array) : 0;
+        public static ulong Through(Expr? place, out VariableSymbol? root)
+        {
+            ulong moves = Among(place, out root) is PhiType array ? Bit(array) : 0;
+            // (in what a parameter is, or in an array one: with what that's inside of too)
+            PlaceOf(place, out _, out VariableSymbol? parameter);
+            return moves | (parameter?.Within ?? 0);
+        }
+
+        // ---------------------------------------------------------------- inside an element
+
+        /// <summary>
+        /// Whose element what's given for a parameter is inside of: an array that grows, or whatever one
+        /// of the method's own parameters is (when it's that, or inside it). Neither when it's nowhere
+        /// that moves: a variable, an object (which stays where it is), an array of the method's own.
+        /// </summary>
+        public static void PlaceOf(Expr? e, out Expr? array, out VariableSymbol? parameter)
+        {
+            array = null;
+            parameter = null;
+            if (e is PointerViewExpr view) e = view.Pointer;
+            bool isPlace = e is AddrExpr { OfObject: false };
+            if (e is AddrExpr addr)
+            {
+                // (addr p, of the variable itself, isn't what p holds)
+                if (addr.CodeLabel != null || isPlace && addr.Operand is NameExpr { Symbol: VariableSymbol }) return;
+                e = addr.Operand;
+            }
+            // (an array that grows, given whole, says where it is itself)
+            else if (e == null || e.Type.Open && e is not NameExpr { Symbol: VariableSymbol { IsParameter: true } }) return;
+            // what's given is where this is; or, for a number, a pointer or an object, what it holds: that's a place in an
+            // element only when it's a parameter or a while each's struct, and never what an element or a field holds
+            if (!isPlace && !(e.Type.IsArray || e.Type.IsInlineText || e.Type.IsStruct && !e.Type.IsObject)
+                && e is not NameExpr { Call: null, Symbol: VariableSymbol }) return;
+            while (true)
+            {
+                if (e is IndexExpr or MemberExpr { Call: null, OfRef: false })
+                {
+                    Expr of = e is IndexExpr ix ? ix.Target : ((MemberExpr)e).Target;
+                    if (e is IndexExpr && of.Type.Open)
+                    {
+                        // (an object, and a text that grows, are on the heap: the array has where they are)
+                        if (of.Type.TextTable || of.Type.Element.IsObject) return;
+                        if (of is NameExpr { Symbol: VariableSymbol { IsParameter: true } given }) parameter = given;
+                        else if (of is not NameExpr { Symbol: VariableSymbol { IsLocal: true } }) array = of;
+                        return;
+                    }
+                    if (of is not NameExpr && (of.Type.IsPointer || of.Type.IsObject)) return;
+                    e = of;
+                    continue;
+                }
+                if (e is not NameExpr { Call: null } name) return;
+                if (name.Symbol is not VariableSymbol && (e.Type.IsPointer || e.Type.IsObject || e.Type.Open)) return;
+                VariableSymbol? v = name.Symbol switch
+                {
+                    VariableSymbol own => own,
+                    SelfFieldSymbol f => f.Self,
+                    PathSymbol { BaseOffset: 0, Hops.Count: 1 } p => p.Root,
+                    _ => null,
+                };
+                if (v == null) return;
+                if (loops!.TryGetValue(v, out WhileEachStmt? loop))
+                {
+                    // a while each's struct, where it is in its array
+                    if (loop.Fetch != null || loop.Current == null || loop.Current.Type.IsObject) return;
+                    e = loop.Current;
+                    continue;
+                }
+                if (v.HoldsPlace) parameter = v;
+                return;
+            }
+        }
+
+        /// <summary>The kinds of array that move what's given when they do.</summary>
+        public static ulong Within(Expr? e)
+        {
+            PlaceOf(e, out Expr? array, out VariableSymbol? parameter);
+            if (array != null) return Bit(array.Type);
+            if (parameter == null) return 0;
+            // (an array parameter given whole says where its array is; an element of it is inside that)
+            return parameter.Within | (Whole(e, parameter) ? 0 : Bit(parameter.Type));
+        }
+
+        /// <summary>Whether what's given is all of an array parameter, and not an element of it or something in one.</summary>
+        public static bool Whole(Expr? e, VariableSymbol parameter) => e is NameExpr { Symbol: VariableSymbol v } && v == parameter;
+
+        /// <summary>
+        /// Whether a parameter of this type is told about: by its type alone, so that a call through an
+        /// address, which doesn't know the method, tells what any method called there expects.
+        /// </summary>
+        public static bool Told(PhiType type, bool into) => into || type.Open || type.IsObject || type.IsPointer && !type.IsArray;
+
+        /// <summary>Which of the things told is this parameter's.</summary>
+        public static int ToldAt(MethodSymbol m, VariableSymbol p) => m.Parameters.TakeWhile(other => other != p).Count(other => Told(other.Type, other.TextRef));
+
+        /// <summary>
+        /// What a call has to say of where its arguments are, or null for nothing: which are inside an element of an
+        /// array that may move while the method runs, or in a later argument. method is null for a call through an
+        /// address, which says it of any it can.
+        /// </summary>
+        public static PlacesSaid? Say(List<Expr> arguments, List<(PhiType Type, bool Into)> takes, MethodSymbol? method, Expr? target)
+        {
+            PlacesSaid? said = null;
+            int told = takes.Count(t => Told(t.Type, t.Into)), count = told, next = 0;
+            for (int i = 0; i < takes.Count; i++)
+            {
+                bool can = Told(takes[i].Type, takes[i].Into);
+                int record = can ? next++ : -1;
+                // (a text that's in the element, copied by the method when it starts, is only looked at again before the call)
+                if (i >= arguments.Count || !can && !(takes[i].Type.IsString && arguments[i].Type.IsInlineText)) continue;
+                ulong within = Within(arguments[i]);
+                if (within == 0) continue;
+                bool tells = can && (method == null || method.IsApart || (within & method.Parameters[i].Within) != 0);
+                bool again = (within & After(arguments, i, target)) != 0;
+                if (!tells && !again) continue;
+                said ??= new PlacesSaid();
+                said.Tells |= tells;
+                said.Places.Add(new PlaceSaid { Argument = i, Record = can ? record : count++, Given = arguments[i], Type = takes[i].Type, Into = takes[i].Into, Again = again });
+            }
+            if (said == null) return null;
+            said.Count = count;
+            if (said.Tells) said.Unsaid.AddRange(Enumerable.Range(0, told).Where(k => said.Places.All(s => s.Record != k)));
+            return said;
+        }
+
+        static (object? Callee, List<Expr>? Arguments) CallOf(Node n) => n switch
+        {
+            CallExpr c => (c.Resolved, c.Arguments),
+            CallStmt c => (c.Resolved, c.Arguments),
+            NameExpr { Call: CallExpr c } => (c.Resolved, c.Arguments),
+            MemberExpr { Call: CallExpr c } => (c.Resolved, c.Arguments),
+            _ => (null, null),
+        };
+
+        /// <summary>Works out what each parameter may be inside of, from what every call gives.</summary>
+        static void WorkOutPlaces(List<(MethodSymbol? Method, List<Node> Nodes)> bodies, HashSet<MethodSymbol> byAddress)
+        {
+            var given = new List<(VariableSymbol Parameter, Expr Value)>();
+            var through = new List<(int At, Expr Value)>();
+            foreach (var (_, nodes) in bodies)
+                foreach (Node n in nodes)
+                {
+                    var (callee, arguments) = CallOf(n);
+                    if (arguments == null || callee is not (MethodSymbol or PointerCall)) continue;
+                    for (int i = 0; i < arguments.Count; i++)
+                    {
+                        PlaceOf(arguments[i], out Expr? array, out VariableSymbol? parameter);
+                        if (array == null && parameter == null) continue;
+                        if (array != null) Held(array.Type);
+                        if (callee is PointerCall) through.Add((i, arguments[i]));
+                        else if (callee is MethodSymbol m && i < m.Parameters.Count && m.Parameters[i].HoldsPlace) given.Add((m.Parameters[i], arguments[i]));
+                    }
+                }
+
+            for (bool more = true; more;)
+            {
+                more = false;
+                void Add(VariableSymbol p, Expr value)
+                {
+                    ulong now = p.Within | Within(value);
+                    if (now == p.Within) return;
+                    p.Within = now;
+                    more = true;
+                }
+                foreach (var (p, value) in given) Add(p, value);
+                foreach (var (at, value) in through)
+                    foreach (MethodSymbol m in byAddress)
+                        if (at < m.Parameters.Count && m.Parameters[at].HoldsPlace) Add(m.Parameters[at], value);
+            }
+        }
+
+        /// <summary>The methods something has the address of: a method value, or an interface's.</summary>
+        static HashSet<MethodSymbol> ByAddress(List<(MethodSymbol? Method, List<Node> Nodes)> bodies)
+        {
+            var found = new HashSet<MethodSymbol>();
+            foreach (var (method, nodes) in bodies)
+            {
+                if (method?.Decl.Owner.ForStruct?.Symbol is StructSymbol s && s.Interfaces.Any(i => i.Decl.Methods.Any(m => m.Name == method.Decl.Name))) found.Add(method);
+                foreach (Node n in nodes)
+                    if (n is AddrExpr { Foreign: false, Method: MethodSymbol m }) found.Add(m);
+            }
+            return found;
+        }
 
         /// <summary>Works them all out, once every method is bound.</summary>
-        public static void WorkOut(IEnumerable<ClassDecl> classes)
+        public static void WorkOut(IEnumerable<ClassDecl> classes, bool forLibrary = false, bool usesLibraries = false)
         {
             kinds = new();
             structs = new();
+            loops = new();
             var methods = classes.SelectMany(c => c.Methods).Where(m => m.Symbol != null).ToList();
             foreach (MethodDecl m in methods)
                 foreach (VariableSymbol p in m.Symbol!.Parameters) Held(p.Type);
@@ -145,7 +336,24 @@ namespace Phi.Compiler.Semantics
             }
             foreach (var (_, nodes) in bodies)
                 foreach (Node n in nodes)
-                    if (n is WhileEachStmt { Current: Expr current, Fetch: null } && !current.Type.IsObject && Among(current, out _) is PhiType gone) Held(gone);
+                {
+                    if (n is not WhileEachStmt { Current: Expr current, Fetch: null } each || current.Type.IsObject) continue;
+                    if (Among(current, out _) is PhiType gone) Held(gone);
+                    if (each.Element.Symbol != null) loops[each.Element.Symbol] = each;
+                }
+            foreach (var (method, nodes) in bodies)
+                if (method != null) FindPlaces(method, nodes);
+            var byAddress = ByAddress(bodies);
+            if (forLibrary || usesLibraries)
+                foreach (var (method, nodes) in bodies)
+                {
+                    if (method == null || method.IsApart) continue;
+                    foreach (Node n in nodes)
+                        if (n is Stmt s && Grown(s) is PhiType grown) Held(grown);
+                    if (!forLibrary && !byAddress.Contains(method)) continue;
+                    foreach (VariableSymbol p in method.Parameters.Where(p => p.HoldsPlace)) p.Within = Any;
+                }
+            WorkOutPlaces(bodies, byAddress);
 
             // (none of a method's own arrays: nothing it was called by has one)
             var moves = new Dictionary<MethodSymbol, ulong>();
@@ -162,7 +370,7 @@ namespace Phi.Compiler.Semantics
                     if (callee is MethodSymbol m) called.Add(m);
                     else own |= Of(callee);
                 }
-                moves[method] = method.IsOutside || method.Decl.IsCompiled ? Any : own;
+                moves[method] = method.IsApart ? Any : own;
                 calls.Add((method, called.ToList()));
             }
             for (bool more = true; more;)
@@ -177,8 +385,42 @@ namespace Phi.Compiler.Semantics
                     more = true;
                 }
             }
-            foreach (var (method, its) in moves) method.Moves = its;
+            foreach (var (method, its) in moves)
+            {
+                method.Moves = its;
+                foreach (VariableSymbol p in method.Parameters)
+                {
+                    p.Within &= its;
+                    if (p.Within != 0) method.TakesPlaces = true;
+                }
+            }
         }
+
+        /// <summary>
+        /// The parameters that are where something of the caller's is. (Not a self the method gives another
+        /// address, which is then what it says it is.)
+        /// </summary>
+        static void FindPlaces(MethodSymbol m, List<Node> nodes)
+        {
+            // (one built already looks again as it was built to)
+            if (m.IsApart) return;
+            foreach (VariableSymbol p in m.Parameters)
+                p.HoldsPlace = p.TextRef || p.Type.Open || p.Type.IsObject && p.Ownership == Ownership.Borrowed && p.Type.Struct is { IsInterface: false };
+            if (m.Decl.Owner.ForStruct == null || m.Parameters.Count == 0 || !m.Parameters[0].Type.IsPointer) return;
+            VariableSymbol self = m.Parameters[0];
+            self.HoldsPlace = !nodes.Any(n => n is AssignStmt { Target: NameExpr { Symbol: VariableSymbol set } } && set == self
+                || n is CallStmt { ResultTarget: NameExpr { Symbol: VariableSymbol given } } && given == self
+                || n is AddrExpr { OfObject: false, Operand: NameExpr { Symbol: VariableSymbol taken } } && taken == self);
+        }
+
+        /// <summary>The array a statement adds to or gives another, when it isn't the method's own.</summary>
+        static PhiType? Grown(Stmt s) => OfItsOwn(s) ? null : s switch
+        {
+            AppendStmt a => a.Target.Type,
+            AppendArrayStmt a => a.Target.Type,
+            ArrayAssignStmt a => a.Target.Type,
+            _ => null,
+        };
 
         static bool OfItsOwn(Stmt s) => (s switch
         {
@@ -187,5 +429,40 @@ namespace Phi.Compiler.Semantics
             ArrayAssignStmt a => a.Target,
             _ => null,
         }) is NameExpr { Symbol: VariableSymbol { IsLocal: true, IsParameter: false, GrowingArray: true } };
+    }
+
+    /// <summary>One argument that's inside an element of an array that grows, and the record a call has for it.</summary>
+    public sealed class PlaceSaid
+    {
+        public int Argument { get; init; }
+        public int Record { get; init; }
+        public Expr Given { get; init; } = null!;
+        public PhiType Type { get; init; } = null!;
+
+        /// <summary>It's given as where its text and room are (str s;).</summary>
+        public bool Into { get; init; }
+
+        /// <summary>A later argument may move it: what's given is looked at again just before the call.</summary>
+        public bool Again { get; init; }
+
+        /// <summary>The generator's: what was pushed up to it.</summary>
+        public int Pushed { get; set; }
+    }
+
+    /// <summary>What a call says of where its arguments are (see <see cref="Moves.Say"/>): a record for each thing it can tell of, in its own frame.</summary>
+    public sealed class PlacesSaid
+    {
+        /// <summary>Where the records are, and how many.</summary>
+        public string Records { get; set; } = "";
+        public int Count { get; set; }
+
+        /// <summary>The method is told (else they're only for the call itself, to look again before it).</summary>
+        public bool Tells { get; set; }
+
+        /// <summary>The records that say nothing.</summary>
+        public List<int> Unsaid { get; } = new();
+        public List<PlaceSaid> Places { get; } = new();
+
+        public PlaceSaid? Of(int argument) => Places.FirstOrDefault(s => s.Argument == argument);
     }
 }

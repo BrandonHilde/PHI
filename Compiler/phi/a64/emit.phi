@@ -128,10 +128,16 @@ phi.Emit:Library
 		;;
 		# and when those two need nothing of the frame, it's made where the rest begins too
 		bln frameless: false;
-		if early
+		if early and fn.told_home is Word.NONE
 			frameless is (Frameless: fn.blocks:0 back);
 		;;
 		if not frameless call Frame;
+		if fn.told_home is not Word.NONE
+			# (what it's told of where what it's given is: in x9 at its second entry, and none at its first)
+			i64 told_at: 0;
+			int from: (A64.Place: fn.told_home 16 addr told_at);
+			call A64.Mem: 'str' (X + 9) from told_at 8;
+		;;
 		if not early call SaveKept: 'str';
 		while int k: 0; k < fn.blocks.len; k++;
 			ref Block b: fn.blocks:k;

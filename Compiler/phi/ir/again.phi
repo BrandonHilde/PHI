@@ -23,12 +23,30 @@ struct.EachGoing
 	u64 moves;
 }
 
-# an array given to a call that a later argument may move: which of the call's arguments its first part is, and where in
-# the frame it's kept until they're all worked out
+# Something given to a call that a later argument may move, kept in the frame until they're all worked out: which of the
+# call's arguments it is (an array's first part), and where it's kept (none for a text's slot).
 struct.GivenKept
 {
 	int argument;
 	Word home;
+	bln array;
+	bln view;                   # an array whose view says where it is
+	int place;                  # which of what the call says of its arguments' places it is, or -1
+}
+
+struct.KeptArguments
+{
+	GivenKept list[];
+}
+
+# where something inside an element goes once it's looked for: a parameter, or what's given to a call
+struct.InsideSet
+{
+	ref VariableSymbol parameter;
+	bln lent;                   # a text's: written in its slot, whose address is here
+	Opnd slot;
+	Word home;
+	bln array;
 }
 
 phi.FormAgain:Library
@@ -47,6 +65,9 @@ phi.FormAgain:Library
 	[Look: u64 moves; bln parameters: true;]
 		if moves is 0 return;
 		if parameters
+			while each p in Form.method_.parameters
+				if p.within & moves is not 0 call InsideAgain: p;
+			;;
 			while each p in Form.method_.parameters
 				if (Moves.Bit: p.type) & moves is 0 continue;
 				Word home: Form.facts:(Form.FactsOf: p).param_view;
@@ -178,8 +199,8 @@ phi.FormAgain:Library
 		if (Form.Addr) return 16 - 8 * k;
 	[end: 12 - 4 * k]
 
-	# the view just given to a call, put in the frame: where
-	[Keep: CallI one; : Word]
+	# the view just given to a call, put in the frame
+	[Keep: CallI one; KeptArguments kept; bln view: false; int place: 0;]
 		int parts: (Parts);
 		int at_: one.args.len - parts;
 		int homes: 2;
@@ -190,20 +211,286 @@ phi.FormAgain:Library
 		while int k: 0; k < parts; k++;
 			call Put.Store: (Part: home k) (FormValues.Small: one.args:(at_ + k) (Form.Addr)) one.arg_kinds:(at_ + k);
 		;;
-	[end: home]
+		GivenKept its;
+		its.argument is at_;
+		its.home is home;
+		its.array is true;
+		its.view is view;
+		its.place is place;
+		kept.list++ its;
+	[end]
 
 	[Part: Word home; int k: 0; : Word]
 	[end: (Words.Of: ((Words.Text: home) ' + ' (OffsetOf: k)))]
 
 	# just before the call: those looked at again, and given as they are now
-	[Give: CallI one; GivenKept kept[];]
-		while each given in kept
-			call LookAt: given.home;
-			while int k: 0; k < (Parts); k++;
+	[Give: CallI one; KeptArguments kept; ref PlacesSaid said;]
+		while each given in kept.list
+			bln lent: false;
+			if given.place >= 0
+				lent is said.places:(given.place).lent;
+				InsideSet set;
+				set.lent is lent;
+				if lent
+					set.slot is one.args:(given.argument);
+				;;
+				set.home is given.home;
+				set.array is given.array;
+				call InsideNow: (RecordAt: said said.places:(given.place).record) set;
+			;;
+			if given.view call LookAt: given.home;
+			if lent continue;
+			int parts: 1;
+			if given.array
+				parts is (Parts);
+			;;
+			while int k: 0; k < parts; k++;
+				Word from: given.home;
+				if given.array
+					from is (Part: given.home k);
+				;;
 				VReg v: (Put.Address);
-				call Put.Load: v (Part: given.home k) one.arg_kinds:(given.argument + k);
+				call Put.Load: v from one.arg_kinds:(given.argument + k);
 				one.args:(given.argument + k) is (Ir.Of: v);
 			;;
 		;;
+	[end]
+
+	# ---------------------------------------------------------------- inside an element
+	#
+	# As the generator (x86/again.phi): a call's records of what element each thing it gives is inside of are in this
+	# method's frame, three words each, and where they are goes in a register to the method's second entry (CallI.told).
+	# The method keeps that in a home of its own (IrFunction.told_home), and looks again after what may have moved an
+	# array.
+
+	[RecordSize: : int]
+	[end: 3 * Form.word]
+
+	# (m: empty for a call through an address)
+	[Say: Exprs arguments; ref MethodSymbol m; ref MethodSignature signature; ref Expr target; ref PlacesSaid said;]
+		call Moves.Say: arguments m signature target said;
+		if said is empty return;
+		int size: (RecordSize);
+		said.records is (Form.Homes: (size * said.count + 7) / 8);
+		while each k in said.unsaid
+			call Put.Store: (Within: said.records (size * k)) Opnd.ZERO Form.ptr_kind;
+		;;
+	[end]
+
+	[Within: Word place; int far: 0; : Word]
+	[end: (Words.Of: ((Words.Text: place) ' + ' far))]
+
+	[RecordAt: PlacesSaid said; int record: 0; : VReg]
+	[end: (Put.AddressOf: (Within: said.records ((RecordSize) * record)))]
+
+	# what goes to the method's second entry, or none
+	[ToldBy: ref PlacesSaid said; : VReg]
+		if said is empty return VReg.NONE;
+		if not said.tells return VReg.NONE;
+	[end: (RecordAt: said 0)]
+
+	# an address in this method's frame: the nth word of a record
+	[SayWord: Word record; int n: 0; Opnd value;]
+		call Put.Store: (Within: record (Form.word * n)) value Form.ptr_kind;
+	[end]
+
+	[InArray: Word record; VReg where; VReg source; VReg elements; ptr<PhiType> array: 0;]
+		call SayWord: record 0 (Ir.Of: source);
+		VReg far: (Put.Address);
+		call Put.Two: BinOp.SUB far where elements;
+		call SayWord: record 1 (Ir.Of: far);
+		call SayWord: record 2 (Ir.Const: ((Types.Element: array).ElementSize));
+	[end]
+
+	# The last argument a call was given is inside an element (place, of what it says): its record. keeps: it's kept as
+	# well, for a later argument that may move it (an array's is FormArrays.Give's).
+	[SayPlace: CallI one; ref PlacesSaid said; int place: 0; KeptArguments kept; bln keeps: false;]
+		PlaceSaid s: said.places:place;
+		Word record: (Within: said.records ((RecordSize) * s.record));
+		ptr<PhiType> pointer: (Types.PointerTo: Types.u8_);
+		int last: one.args.len - 1;
+		VReg given: (FormValues.InReg: one.args:last (Form.Addr));
+		one.args:last is (Ir.Of: given);
+		if keeps and s.again
+			GivenKept its;
+			its.argument is last;
+			its.place is place;
+			if not s.lent
+				its.home is (Form.Homes: 1);
+				call Put.Store: its.home (Ir.Of: given) Form.ptr_kind;
+			;;
+			kept.list++ its;
+		;;
+		VReg where: given;
+		if s.lent
+			where is (Put.LoadAt: given 0 pointer);
+		;;
+		ref Expr array;
+		ref VariableSymbol p;
+		call Moves.PlaceOf: s.given array p;
+		if array exists
+			VReg view: (FormArrays.ViewOf: array);
+			call InArray: record where view (Put.LoadAt: view 0 pointer) (Binder.TypeOf: array);
+			return;
+		;;
+		ref Block done;
+		call Put.Block: done;
+		if p.type.open
+			ref Block its_own;
+			ref Block inside;
+			call Put.Block: its_own;
+			call Put.Block: inside;
+			VReg source: (Put.Address);
+			call Put.Load: source (Within: Form.facts:(Form.FactsOf: p).param_view (Source)) Form.ptr_kind;
+			call Form.Reach;
+			call Put.Branch: Cond.EQ source Opnd.ZERO inside its_own;
+			call Form.Enter: its_own;
+			# (given whole, its view says it)
+			if (Moves.Whole: s.given p)
+				call SayWord: record 0 Opnd.ZERO;
+			;;
+			else
+				call InArray: record where source (PlaceNow: p) p.type;
+			;;
+			call Put.Jump: done;
+			call Form.Enter: inside;
+		;;
+		if p.within is 0
+			call SayWord: record 0 Opnd.ZERO;
+		;;
+		else
+			# what this method was told of the parameter, and how far into that this is
+			ref Block some;
+			ref Block none;
+			call Put.Block: some;
+			call Put.Block: none;
+			VReg told: (Put.Address);
+			call Put.Load: told Form.fn.told_home Form.ptr_kind;
+			call Form.Reach;
+			call Put.Branch: Cond.EQ told Opnd.ZERO none some;
+			call Form.Enter: none;
+			call SayWord: record 0 Opnd.ZERO;
+			call Put.Jump: done;
+			call Form.Enter: some;
+			int at_: (RecordSize) * (Moves.ToldAt: Form.method_ p);
+			call SayWord: record 0 (Ir.Of: (Put.LoadAt: told at_ pointer));
+			call SayWord: record 2 (Ir.Of: (Put.LoadAt: told (at_ + 2 * Form.word) pointer));
+			VReg start: (Put.Address);
+			VReg far: (Put.Address);
+			call Put.Two: BinOp.SUB start where (PlaceNow: p);
+			call Put.Two: BinOp.ADD far start (Put.LoadAt: told (at_ + Form.word) pointer);
+			call SayWord: record 1 (Ir.Of: far);
+		;;
+		call Form.Reach;
+		call Put.Jump: done;
+		call Form.Enter: done;
+	[end]
+
+	# where what a parameter was given is, as the method has it: a struct or self, an array's elements, or a caller's text
+	[PlaceNow: ref VariableSymbol p; : VReg]
+		int at_: (Form.FactsOf: p);
+		Word view: Form.facts:at_.param_view;
+		if view is not Word.NONE
+			VReg elements: (Put.Address);
+			call Put.Load: elements view Form.ptr_kind;
+			return elements;
+		;;
+		VReg slot: Form.facts:at_.callers_text;
+		if slot is not VReg.NONE return (Put.LoadAt: slot 0 (Types.PointerTo: Types.u8_));
+	[end: (Form.Variable: p)]
+
+	[SetPlace: ref VariableSymbol p; Opnd now;]
+		int at_: (Form.FactsOf: p);
+		Word view: Form.facts:at_.param_view;
+		VReg slot: Form.facts:at_.callers_text;
+		if view is not Word.NONE
+			call Put.Store: view now Form.ptr_kind;
+		;;
+		elif slot is not VReg.NONE
+			call Put.StoreOffset: slot 0 now Form.ptr_kind;
+		;;
+		else
+			call Form.SetVariable: (Form.Variable: p) now p.type;
+		;;
+	[end]
+
+	# an array in an element that isn't there any more has none
+	[NoneLeft: Word view;]
+		call Put.Store: (Within: view Form.view_count) Opnd.ZERO MemKind.D32;
+		call Put.Store: (Within: view Form.view_max) Opnd.ZERO MemKind.D32;
+	[end]
+
+	# after what may have moved it: where a parameter that's inside an element is now
+	[InsideAgain: ref VariableSymbol p;]
+		ref Block some;
+		ref Block on;
+		call Put.Block: some;
+		call Put.Block: on;
+		VReg told: (Put.Address);
+		call Put.Load: told Form.fn.told_home Form.ptr_kind;
+		call Form.Reach;
+		call Put.Branch: Cond.EQ told Opnd.ZERO on some;
+		call Form.Enter: some;
+		int at_: (RecordSize) * (Moves.ToldAt: Form.method_ p);
+		VReg record: told;
+		if at_ is not 0
+			record is (FormPlaces.Offset: told (Ir.Const: at_) 1 (Put.Address));
+		;;
+		InsideSet set;
+		set.parameter is p;
+		call InsideNow: record set;
+		call Put.Jump: on;
+		call Form.Enter: on;
+	[end]
+
+	[Set: InsideSet set; Opnd now;]
+		bln gone: (Ir.IsImm: now);
+		if set.parameter exists
+			call SetPlace: set.parameter now;
+			Word view: Form.facts:(Form.FactsOf: set.parameter).param_view;
+			if gone and view is not Word.NONE call NoneLeft: view;
+			return;
+		;;
+		if set.lent
+			call Put.StoreOffset: (FormValues.InReg: set.slot (Form.Addr)) 0 now Form.ptr_kind;
+		;;
+		else
+			call Put.Store: set.home now Form.ptr_kind;
+		;;
+		if set.array and gone call NoneLeft: set.home;
+	[end]
+
+	# Where what a record says is now, given to set (0 when its element is past the room of what the array was given
+	# instead: using it is an error); nothing's set when the record says nothing.
+	[InsideNow: VReg record; InsideSet set;]
+		ptr<PhiType> pointer: (Types.PointerTo: Types.u8_);
+		ref Block some;
+		ref Block there;
+		ref Block gone;
+		ref Block on;
+		call Put.Block: some;
+		call Put.Block: there;
+		call Put.Block: gone;
+		call Put.Block: on;
+		VReg source: (Put.LoadAt: record 0 pointer);
+		call Form.Reach;
+		call Put.Branch: Cond.EQ source Opnd.ZERO on some;
+		call Form.Enter: some;
+		VReg most: (Put.LoadAt: source Form.view_max Types.u32_);
+		VReg room: (Put.Address);
+		VReg bytes: (Put.Address);
+		call Put.Extend: room most;
+		call Put.Two: BinOp.MUL bytes room (Put.LoadAt: record (2 * Form.word) pointer);
+		VReg far: (Put.LoadAt: record Form.word pointer);
+		call Put.Branch: Cond.LT_U far (Ir.Of: bytes) there gone;
+		call Form.Enter: there;
+		VReg now: (Put.Address);
+		call Put.Two: BinOp.ADD now (Put.LoadAt: source 0 pointer) far;
+		call Set: set (Ir.Of: now);
+		call Put.Jump: on;
+		call Form.Enter: gone;
+		call Set: set Opnd.ZERO;
+		call Put.Jump: on;
+		call Form.Enter: on;
 	[end]
 }

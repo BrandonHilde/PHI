@@ -160,6 +160,41 @@ phi.Settling:Library
 		;;
 	[end]
 
+	# A struct (or its sized text) given to a method out of an array that grows: the call asks where that array is as well
+	# (see semantics/moves.phi), so an index on the way to it that calls something is worked out before, once.
+	[Given: ref Expr argument; ref Scope scope;]
+		ref Expr place: argument;
+		bln taken: false;
+		if argument is AddrExpr a
+			if a.code_label is Word.NONE
+				taken is true;
+				place is a.operand;
+			;;
+		;;
+		if not taken and not ((Binder.TypeOf: argument).IsInlineText) return;
+		ref Expr e: place;
+		while true
+			ref Expr of;
+			bln index: false;
+			if e is IndexExpr i
+				of is i.target;
+				index is true;
+			;;
+			elif e is MemberExpr m
+				if m.call_ exists return;
+				of is m.target;
+			;;
+			if of is empty return;
+			ptr<PhiType> its: (Binder.TypeOf: of);
+			if index and its.open
+				if (Places.HasCall: of true) call Inside: (argument.Head) place scope;
+				return;
+			;;
+			if (its.IsPointer) or (its.IsObject) return;
+			e is of;
+		;;
+	[end]
+
 	# (an element or a field: what else there may be isn't a place, and is worked out once as it is)
 	[From: ref Expr place; ref Scope scope; Moves moves; Stmts before;]
 		when place

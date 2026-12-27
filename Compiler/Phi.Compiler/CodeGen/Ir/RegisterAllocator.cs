@@ -137,6 +137,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     foreach (Opnd a in call.Args) if (a.Reg != null) yield return a.Reg;
                     if (call.Target != null) yield return call.Target;
                     if (call.StructInto != null) yield return call.StructInto;
+                    if (call.Told != null) yield return call.Told;
                     break;
                 case LoadIdxI l:
                     yield return l.Base;

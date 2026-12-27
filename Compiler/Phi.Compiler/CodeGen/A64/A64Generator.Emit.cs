@@ -106,8 +106,10 @@ namespace Phi.Compiler.CodeGen.A64
                     .Concat(RegisterAllocator.Uses(b.End)).Any(v => Reg(v) is string r && regs.UsedCalleeSaved.Contains(r));
                 if (early is var (first, back, _) && (Kept(first) || Kept(back))) early = null;
                 // and when those two need nothing of the frame, it's made where the rest begins too
-                bool frameless = early is var (entry, returns, _) && Frameless(entry, returns);
+                bool frameless = fn.ToldHome == null && early is var (entry, returns, _) && Frameless(entry, returns);
                 if (!frameless) Frame();
+                // (what it's told of where what it's given is: in x9 at its second entry, and none at its first)
+                if (fn.ToldHome != null) Mem("str", "x9", "x29", Sum(FramePlace.Match(fn.ToldHome).Groups[1].Value), 8);
                 if (early == null) SaveKept("str");
                 for (int k = 0; k < fn.Blocks.Count; k++)
                 {
@@ -1510,12 +1512,28 @@ namespace Phi.Compiler.CodeGen.A64
                 if (call.Target != null)
                 {
                     string target = Get(call.Target, "x16", true);
+                    if (call.Told != null)
+                    {
+                        // (its second entry, when it has one: it starts with the instruction no other method does)
+                        Into("x9", call.Told, true);
+                        if (target != "x16") E($"mov x16, {target}");
+                        target = "x16";
+                        string plain = g.NewLabel("untold");
+                        E($"cbz x16, {plain}");
+                        E("ldr w17, [x16]");
+                        MovImm("x10", ToldNothingBits, false);
+                        E("cmp w17, w10");
+                        E($"b.ne {plain}");
+                        E("add x16, x16, #4");
+                        Label(plain);
+                    }
                     E($"blr {target}");
                 }
                 else
                 {
                     if (call.Routine) g.Need(call.Label);
-                    E($"bl {Sym(call.Label)}");
+                    if (call.Told != null) Into("x9", call.Told, true);
+                    E($"bl {Sym(call.Label)}{(call.Told != null ? Semantics.MethodSymbol.PlacesEnd : "")}");
                 }
                 if (call.Dst == null) return;
                 if (call.Result == CallResult.St0)

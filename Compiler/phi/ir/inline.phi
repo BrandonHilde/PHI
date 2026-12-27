@@ -292,7 +292,7 @@ phi.IrInline:Library
 
 	# The called method's form, made for this call (its parameters the arguments), or false when it isn't to be put in.
 	[Inlined: ref IrFunction fn; CallI call_; int most: 0; ref IrFunction body; : bln]
-		if call_.outside or call_.routine or call_.target is not VReg.NONE or inside.len > DEPTH return false;
+		if call_.outside or call_.routine or call_.target is not VReg.NONE or call_.told is not VReg.NONE or inside.len > DEPTH return false;
 		while each one in inside
 			if one is call_.label return false;
 		;;

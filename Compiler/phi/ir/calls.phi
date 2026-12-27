@@ -177,7 +177,7 @@ phi.FormCalls:Library
 		ref MethodSignature s: through.signature;
 		# (an object is given as its address, as the generator pushes it)
 		while each p in s.parameters
-			if not (Form.Supported: p) and not (Form.IsText: p) call Form.Refuse: 'a call through a method value that takes what this form doesn\'t';
+			if not (Form.Supported: p) and not (Form.IsText: p) and not (FormArrays.GivesView: p) call Form.Refuse: 'a call through a method value that takes what this form doesn\'t';
 		;;
 		bln gives_text: (Form.IsText: s.result);
 		bln nothing: (s.result.IsVoid);
@@ -186,8 +186,20 @@ phi.FormCalls:Library
 		if not nothing and not number and not gives_text call Form.Refuse: 'a call through a method value that gives what this form doesn\'t';
 		if arguments.list.len is not s.parameters.len call Form.Refuse: 'a call through a method value that leaves out arguments';
 		ref CallI one: new CallI;
-		# (a str to write, str x;: where the caller's str is, as a call by name gives it)
+		# (a str to write, str x;: where the caller's str is, as a call by name gives it; an array's view too)
+		new KeptArguments kept;
+		ref PlacesSaid said;
+		ref MethodSymbol unnamed;
+		call FormAgain.Say: arguments unnamed s through.target said;
 		while int i: 0; i < arguments.list.len; i++;
+			int place: (PlaceIn: said i);
+			ptr<PhiType> its: s.parameters:i;
+			if (FormArrays.GivesView: its)
+				u64 after: (Moves.After: arguments i) | (Moves.InExpression: through.target);
+				call FormArrays.Give: one arguments.list:i (after & (Moves.Bit: its) is not 0) place said kept;
+				continue;
+			;;
+			if not s.lent:i call PlaceFirst: arguments.list:i;
 			Opnd value;
 			if s.lent:i
 				value is (Ir.Of: (FormText.RefArg: arguments.list:i));
@@ -196,11 +208,14 @@ phi.FormCalls:Library
 				value is (FormValues.Into: arguments.list:i s.parameters:i);
 			;;
 			call Argument: one value (PassedAs: s.parameters:i);
+			if place >= 0 call FormAgain.SayPlace: one said place kept true;
 		;;
 		one.target is (FormValues.InReg: (FormValues.Value: through.target) (Form.Addr));
+		call FormAgain.Give: one kept said;
 		if want and not nothing
 			one.dst is (Form.New: s.result);
 		;;
+		one.told is (FormAgain.ToldBy: said);
 		one.result is (ResultIn: s.result);
 		one.result_kind is MemKind.D32;
 		if gives_text
@@ -308,7 +323,11 @@ phi.FormCalls:Library
 			one.dst is (Form.New: gives);
 		;;
 		one.result is (ResultIn: gives);
-		GivenKept kept[];
+		new KeptArguments kept;
+		ref PlacesSaid said;
+		ref MethodSignature unsigned;
+		ref Expr no_target;
+		call FormAgain.Say: arguments callee unsigned no_target said;
 		# (one left out is the parameter's default, worked out here, or zero, as the generator does)
 		while int i: 0; i < callee.parameters.len; i++;
 			ref VariableSymbol p: callee.parameters:i;
@@ -319,17 +338,23 @@ phi.FormCalls:Library
 			elif p.decl.values.list.len > 0
 				given is p.decl.values.list:0;
 			;;
-			call Pass: one p given name;
-			if given exists and (FormArrays.ArrayParameter: p)
-				if (Moves.After: arguments i) & (Moves.Bit: p.type) is not 0
-					GivenKept view;
-					view.home is (FormAgain.Keep: one);
-					view.argument is one.args.len - (FormAgain.Parts);
-					kept++ view;
+			int place: (PlaceIn: said i);
+			if (FormArrays.ArrayParameter: p)
+				bln again: false;
+				if given exists
+					again is ((Moves.After: arguments i) & (Moves.Bit: p.type) is not 0);
 				;;
+				call FormArrays.Give: one given again place said kept;
+				continue;
 			;;
+			call Pass: one p given name;
+			if place >= 0 call FormAgain.SayPlace: one said place kept true;
 		;;
-		call FormAgain.Give: one kept;
+		call FormAgain.Give: one kept said;
+		one.told is (FormAgain.ToldBy: said);
+		if one.told is not VReg.NONE and (callee.IsApart)
+			one.target is (Put.AddressOf: callee.label);
+		;;
 		if given_count > 0 and given_count is callee.parameters.len
 			if (TakesACount: callee)
 				call CheckCount: one callee.decl.name arguments.list:(given_count - 1);
@@ -363,19 +388,39 @@ phi.FormCalls:Library
 		call FormText.TakeBack: lent;
 	[end: one.dst]
 
-	# one of a call's arguments (none given: the parameter's zero)
+	# which of what a call says of its arguments' places an argument's is, or -1
+	[PlaceIn: ref PlacesSaid said; int argument: 0; : int]
+		if said is empty return -1;
+	[end: (said.Of: argument)]
+
+	# a struct given out of an array that grows, or its sized text for a method's own str: see Settling.Given
+	[PlaceFirst: ref Expr e;]
+		if e is empty return;
+		bln place: false;
+		if e is AddrExpr a
+			place is true;
+		;;
+		elif ((Binder.TypeOf: e).IsInlineText)
+			if e is IndexExpr i
+				place is true;
+			;;
+			elif e is MemberExpr m
+				place is true;
+			;;
+		;;
+		if place call FormStatements.First: e;
+	[end]
+
+	# one of a call's arguments that isn't an array (none given: the parameter's zero)
 	[Pass: CallI one; ref VariableSymbol p; ref Expr given; ptr<u8> name: 0;]
 		ptr<PhiType> t: p.type;
-		if (FormArrays.ArrayParameter: p)
-			call FormArrays.Pass: one given;
-			return;
-		;;
 		if p.text_ref
 			# where the caller's str is (it may be written)
 			if given is empty call Form.Refuse: ('a call of ' name ' without its str');
 			call Argument: one (Ir.Of: (FormText.RefArg: given)) Form.ptr_kind;
 			return;
 		;;
+		call PlaceFirst: given;
 		Opnd value: Opnd.ZERO;
 		if given exists
 			value is (FormValues.Into: given t);

@@ -150,7 +150,7 @@ namespace Phi.Compiler.CodeGen.Ir
         /// <summary>The called method's form, made for this call (its parameters the arguments), or null when it isn't to be put in.</summary>
         IrFunction? Inlined(CallI call, List<string> inside, int most)
         {
-            if (call.Outside || call.Routine || call.Target != null || inside.Count > Depth || inside.Contains(call.Label)) return null;
+            if (call.Outside || call.Routine || call.Target != null || call.Told != null || inside.Count > Depth || inside.Contains(call.Label)) return null;
             if (never.Contains(call.Label) || !methodsByLabel.TryGetValue(call.Label, out MethodSymbol? m)) return null;
             // (a vec's result is a call's still; a 64-bit number's is whole in x0 here, as any other)
             if (call.Result == CallResult.Xmm0) return null;

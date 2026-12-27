@@ -674,6 +674,7 @@ namespace Phi.Compiler.CodeGen
                 {
                     Name = unit.Classes.LastOrDefault(c => c.File == program.File)?.Name ?? "start",
                     Label = "phi_start",
+                    FrameLabel = "phi_start",
                     EndLabel = "phi_halt",
                     IsStart = true,
                 };
@@ -1580,7 +1581,7 @@ namespace Phi.Compiler.CodeGen
             Line("align 4");
             Label("phi_unwinds");
             foreach (DebugMethod m in debugInfo!.Methods.OrderBy(m => !m.IsStart))
-                Line($"    dd {m.Label} - $$, {m.EndLabel} - $$, phi_unwind_info - $$");
+                Line($"    dd {m.FrameLabel} - $$, {m.EndLabel} - $$, phi_unwind_info - $$");
             Line("phi_unwinds_size equ $ - phi_unwinds");
         }
 
@@ -1606,6 +1607,11 @@ namespace Phi.Compiler.CodeGen
             string kind = m.IsHook ? "event" : m.IsInterruptHandler ? "interrupt handler" : "method";
             Comment($"{kind} {m.Name} ({FileName(file)})");
             Label(m.Label);
+            if (m.TakesPlaces)
+            {
+                Emit(ToldNothing);
+                Label(m.PlacesLabel);
+            }
             // a program on Linux or Windows starts a thread here (PHI OS's OS_ThreadStart does
             // the same): from now on locked takes its lock with xchg (see EmitLocked)
             if (m.Name == "HostThreads.ThreadStart" && unit.Kind == UnitKind.Program)
@@ -1667,7 +1673,7 @@ namespace Phi.Compiler.CodeGen
             DebugMethod? debugMethod = null;
             if (debugInfo != null)
             {
-                debugMethod = new DebugMethod { Name = $"{m.Decl.Owner.Name}.{m.Decl.Name}", Label = m.Label, EndLabel = $"{m.Label}_debug_end" };
+                debugMethod = new DebugMethod { Name = $"{m.Decl.Owner.Name}.{m.Decl.Name}", Label = m.Label, FrameLabel = m.TakesPlaces ? m.PlacesLabel : m.Label, EndLabel = $"{m.Label}_debug_end" };
                 debugMethod.Variables.AddRange(m.Parameters.Concat(m.Locals).Select(DebugVariableOf));
                 debugInfo.Methods.Add(debugMethod);
             }
@@ -1681,6 +1687,7 @@ namespace Phi.Compiler.CodeGen
             frameSize = frame.LocalsSize;
             returnLabel = NewLabel("return");
             returnUsed = false;
+            toldHome = m.TakesPlaces ? AllocTemp(Slot) : null;
 
             // the body first: the temporary space it needs decides the frame's size
             StringBuilder outer = code;
@@ -1794,6 +1801,7 @@ namespace Phi.Compiler.CodeGen
                 ? VariableRegisters.Where(r => MayChange(start + bodyText, r) || inRegisters.Any(kept => Whole(kept.Register) == Whole(r))).ToList()
                 : new List<string>();
             if (hasFrame) EmitFrameSetup();
+            if (toldHome != null) Emit($"mov {Q} [{toldHome}], {R("ecx")}   ; what it's told of where what it's given is");
             foreach (string register in saved) Emit($"push {Whole(register)}                ; the caller's");
             code.Append(start);
             foreach (var (v, register, home) in inRegisters)
@@ -2177,7 +2185,8 @@ namespace Phi.Compiler.CodeGen
 
         /// <summary>A variable that can live in a register: a 32-bit number, enum or pointer.</summary>
         bool FitsRegister(VariableSymbol v) =>
-            v.Type.IsNumeric && (StorageType(v.Type).ElementSize == 4 || WholeVariable(v)) && v.Ownership == Ownership.None && v.Decl.AtAddress == null;
+            v.Type.IsNumeric && (StorageType(v.Type).ElementSize == 4 || WholeVariable(v)) && v.Ownership == Ownership.None && v.Decl.AtAddress == null
+            && v.Within == 0;     // (one that's looked for again stays in memory)
 
         /// <summary>A pointer in 64-bit code: 8 bytes, so in a register it's the whole register (r12, not r12d).</summary>
         bool WholeVariable(VariableSymbol v) => bits64 && v.Type.IsPointer && StorageType(v.Type).ElementSize == 8;
@@ -2231,6 +2240,7 @@ namespace Phi.Compiler.CodeGen
         bool SafeValue(Expr e) => e switch
         {
             NumberExpr or BoolExpr or SizeofExpr => true,
+            AddrExpr { First: not null } => false,
             _ when OneRegister(e.Type) && ConstantFolder.Evaluate(e) != null => true,
             NameExpr { Call: CallExpr c } => SafeCall(c.Resolved, c.Arguments),
             MemberExpr { Call: CallExpr c } => SafeCall(c.Resolved, c.Arguments),
@@ -2371,12 +2381,12 @@ namespace Phi.Compiler.CodeGen
             // (nothing uses r12 to r15 by itself)
             string itself = register == "esi" ? "movs|lods|cmps" : register == "edi" ? "movs|stos|cmps|scas" : "(?!)";
             string named = register.StartsWith('r') ? register.TrimEnd('d') + "[dwb]?" : register;
-            var pattern = new System.Text.RegularExpressions.Regex($@"\b{named}\b|\b({itself})[bwd]\b|\bcall (?!M_|phi_look_again\b)");
+            var pattern = new System.Text.RegularExpressions.Regex($@"\b{named}\b|\b({itself})[bwd]\b|\bcall (?!M_|phi_(look_again|inside_now)\b)");
             return code.Split('\n').Any(line => pattern.IsMatch(WithoutComment(line)));
         }
 
         /// <summary>esi or edi named outside a ‹›, an instruction that uses them itself, or a library routine.</summary>
-        const string StrayRegister = @"(?<!\uE001)\b(esi|edi|r1[2-5][dwb]?)\b|\b(rep|repe|repne|movs[bwd]|stos[bwd]|lods[bwd]|cmps[bwd]|scas[bwd]|pushad|popad)\b|\bcall phi_(?!look_again\b)";
+        const string StrayRegister = @"(?<!\uE001)\b(esi|edi|r1[2-5][dwb]?)\b|\b(rep|repe|repne|movs[bwd]|stos[bwd]|lods[bwd]|cmps[bwd]|scas[bwd]|pushad|popad)\b|\bcall phi_(?!(look_again|inside_now)\b)";
 
         sealed class Frame
         {
@@ -3946,7 +3956,7 @@ namespace Phi.Compiler.CodeGen
         {
             switch (callee)
             {
-                case MethodSymbol small when CanInline(small):
+                case MethodSymbol small when CanInline(small) && arguments.All(a => a.First == null):
                     EmitInline(small, arguments);
                     break;
 
@@ -3958,7 +3968,13 @@ namespace Phi.Compiler.CodeGen
                     int pushedBytes = 0;
                     int lentBefore = lent.Count;
                     var views = new List<(int, int, PhiType)>();
+                    PlacesSaid? said = SayPlaces(arguments, method.Parameters.Select(p => (p.Type, p.TextRef)).ToList(), method);
                     for (int i = 0; i < count; i++)
+                    {
+                        PushArgument(i);
+                        EmitPlaceSaid(said, i, pushedBytes);
+                    }
+                    void PushArgument(int i)
                     {
                         VariableSymbol p = method.Parameters[i];
                         Expr? value = i < arguments.Count ? arguments[i] : p.Decl.Values.FirstOrDefault();
@@ -3966,32 +3982,33 @@ namespace Phi.Compiler.CodeGen
                         if (p.Type.IsFloat || p.Type.IsWide)
                         {
                             pushedBytes += PushWideOrFloat(p.Type, value);
-                            continue;
+                            return;
                         }
                         if (p.Type.Open)
                         {
                             pushedBytes += PushArrayView(value);
                             views.Add((i, pushedBytes, p.Type));
-                            continue;
+                            return;
                         }
                         if (p.TextRef)
                         {
                             PushTextRef(value!);
                             pushedBytes += Slot;
-                            continue;
+                            return;
                         }
+                        EmitPlaceFirst(value);
                         if (bits32 && !p.Type.IsString && value != null && DirectOperand(value, constantOnly: false) is string asIs)
                         {
                             // a constant or a 32-bit variable is pushed as it is
                             Emit(asIs.Contains('[') || asIs.Contains('\uE001') ? $"push {asIs}" : $"push dword {asIs}");
                             pushedBytes += Slot;
-                            continue;
+                            return;
                         }
                         if (!p.Type.IsString && value != null && PlaceOperand(value))
                         {
                             Emit($"push dword {Operand(PlaceKeepingEax(value))}");
                             pushedBytes += Slot;
-                            continue;
+                            return;
                         }
                         if (value == null) Emit(p.Type.IsString ? $"mov eax, {StringLabel("")}" : "xor eax, eax");
                         else if (p.Type.IsString && (value.Type.IsWide || value.Type.IsFloat || value.Type.IsChar)) EmitNumberText(value);
@@ -4022,8 +4039,8 @@ namespace Phi.Compiler.CodeGen
                     }
 
                     if (bits32 && arguments.Count == count && TakesAMemCount(method)) EmitMemCountCheck(method, arguments[^1]);
-                    EmitGivenAgain(views, arguments, pushedBytes);
-                    Emit($"call {method.Label}");
+                    EmitGivenAgain(views, arguments, pushedBytes, said);
+                    EmitToldCall(said, method);
                     if (pushedBytes > 0) Emit($"add {(bits32 ? "esp" : "sp")}, {pushedBytes}");
                     EmitLookAgain(Moves.Of(method));
                     TakeBackTexts(lentBefore);
@@ -4070,7 +4087,13 @@ namespace Phi.Compiler.CodeGen
                     int pushed = 0;
                     int lentBefore = lent.Count;
                     var views = new List<(int, int, PhiType)>();
+                    PlacesSaid? said = SayPlaces(arguments, types.Select((t, i) => (t, pointer.Signature.Into[i])).ToList(), null, pointer.Target);
                     for (int i = 0; i < types.Count; i++)
+                    {
+                        PushArgument(i);
+                        EmitPlaceSaid(said, i, pushed);
+                    }
+                    void PushArgument(int i)
                     {
                         Expr value = arguments[i];
                         if (pointer.Signature.Into[i])
@@ -4078,19 +4101,20 @@ namespace Phi.Compiler.CodeGen
                             // str into: the caller's text and its room, as a call by name passes it
                             PushTextRef(value);
                             pushed += Slot;
-                            continue;
+                            return;
                         }
                         if (types[i].IsFloat || types[i].IsWide)
                         {
                             pushed += PushWideOrFloat(types[i], value);
-                            continue;
+                            return;
                         }
                         if (types[i].Open)
                         {
                             pushed += PushArrayView(value);
                             views.Add((i, pushed, types[i]));
-                            continue;
+                            return;
                         }
+                        EmitPlaceFirst(value);
                         if (types[i].IsString && (value.Type.IsWide || value.Type.IsFloat || value.Type.IsChar)) EmitNumberText(value);
                         else
                         {
@@ -4110,8 +4134,8 @@ namespace Phi.Compiler.CodeGen
                         pushed += Slot;
                     }
                     EmitExpr(pointer.Target);
-                    EmitGivenAgain(views, arguments, pushed, pointer.Target);
-                    Emit(bits64 ? "call rax" : bits32 ? "call eax" : "call ax");
+                    EmitGivenAgain(views, arguments, pushed, said, pointer.Target);
+                    EmitToldCall(said, null);
                     if (pushed > 0) Emit($"add {(bits32 ? "esp" : "sp")}, {pushed}");
                     EmitLookAgain(Moves.Of(pointer));
                     TakeBackTexts(lentBefore);
@@ -4588,7 +4612,7 @@ namespace Phi.Compiler.CodeGen
 
         bool Inlinable(MethodSymbol m)
         {
-            if (m.IsHook || m.IsInterruptHandler) return false;
+            if (m.IsHook || m.IsInterruptHandler || m.TakesPlaces) return false;
             if (!(m.ReturnType.Kind == TypeKind.Void || OneRegister(m.ReturnType))) return false;
             if (!m.Parameters.All(p => OneRegister(p.Type) && !p.TextRef && p.Decl.AtAddress == null)) return false;
             if (!m.Locals.All(v => OneRegister(v.Type) && v.Ownership == Ownership.None && v.Decl.AtAddress == null && !v.Decl.IsNew)) return false;
@@ -5244,6 +5268,12 @@ namespace Phi.Compiler.CodeGen
         {
             if (e?.First == null) return;
             foreach (Stmt s in e.First) EmitStatement(s);
+        }
+
+        /// <summary>A struct given out of an array that grows, or its sized text for a method's own str: see the binder's SettlePlace.</summary>
+        void EmitPlaceFirst(Expr? e)
+        {
+            if (e is AddrExpr || e is { Type.IsInlineText: true } and (IndexExpr or MemberExpr)) EmitFirst(e);
         }
 
         /// <summary>
@@ -9694,7 +9724,7 @@ namespace Phi.Compiler.CodeGen
         /// </summary>
         void EmitMakeRoom(PhiType t)
         {
-            List<VariableSymbol> views = currentMethod == null ? new() : currentMethod.Parameters.Where(p => MayView(p, t)).ToList();
+            List<VariableSymbol> views = currentMethod == null ? new() : currentMethod.Parameters.Where(p => MayView(p, t) || MayBeInside(p, t)).ToList();
             if (views.Count > 0)
             {
                 Emit($"push {Q} [eax]          ; where its elements are now");
@@ -9715,11 +9745,19 @@ namespace Phi.Compiler.CodeGen
             {
                 string other = NewLabel("another");
                 Emit($"mov {R("ebx")}, {Q} [{p.Label}]");
-                Emit($"sub {R("ebx")}, {R("ecx")}             ; how far into them {p.Name}'s are");
+                if (p.TextRef) Emit($"mov {R("ebx")}, {Q} [ebx]");
+                Emit($"sub {R("ebx")}, {R("ecx")}             ; how far into them {p.Name}{(p.Type.Open ? "'s are" : " is")}");
                 Emit($"cmp {R("ebx")}, {R("edx")}");
                 Emit($"jae {other}");
                 Emit($"add {R("ebx")}, {Q} [eax]");
-                Emit($"mov {Q} [{p.Label}], {R("ebx")}");
+                if (p.TextRef)
+                {
+                    Emit("push eax");
+                    Emit($"mov {R("eax")}, {Q} [{p.Label}]");
+                    Emit($"mov {Q} [eax], {R("ebx")}");
+                    Emit("pop eax");
+                }
+                else Emit($"mov {Q} [{p.Label}], {R("ebx")}");
                 if (t.TextTable)
                 {
                     Emit($"mov ebx, [eax + {ViewMax}]");
@@ -9733,6 +9771,9 @@ namespace Phi.Compiler.CodeGen
         /// <summary>Whether an array parameter can be a view of an array of type t.</summary>
         internal static bool MayView(VariableSymbol p, PhiType t) =>
             p.Type.Open && !p.GrowingArray && p.Type.Element == t.Element && p.Type.TextTable == t.TextTable;
+
+        /// <summary>Whether what a parameter was given can be inside an element of an array of type t.</summary>
+        internal static bool MayBeInside(VariableSymbol p, PhiType t) => !t.TextTable && (p.Within & Moves.Bit(t)) != 0;
 
         /// <summary>An array that grows, empty again: its objects and its room let go.</summary>
         void EmitGrowingArrayEmpty(VariableSymbol v)

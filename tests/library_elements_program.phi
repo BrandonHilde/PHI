@@ -1,0 +1,59 @@
+# library: library_src/leaves.phi
+# What's inside an element of an array that grows, given to a compiled library's methods while the array moves: the
+# library's own array, given by the library and by the program, and an array of the program's that a method the library
+# calls back adds to.
+use leaves;
+
+struct.Mine has Marks
+{
+	int times;
+
+	# (called by the library, with what the program gave it)
+	[Mark: Leaf l; int by;]
+		call LibraryElements.More;
+		l.x++ by;
+		times++;
+	[end]
+}
+
+phi.LibraryElements:Program
+{
+	Leaf mine[];
+
+	call Leaves.Start;
+	call Leaves.Self: 2;
+	log 'its own: ' Leaves.leaves:2.x ' ' Leaves.leaves:2.parts:0 ' ' Leaves.leaves:2.parts:1 ' ' Leaves.leaves:2.name '\n';
+
+	call Leaves.Start;
+	call Leaves.leaves:1.Grow: 5;
+	log 'its method: ' Leaves.leaves:1.x ' ' Leaves.leaves:1.parts:1 '\n';
+	call Leaves.Start;
+	call Leaves.Bump: Leaves.leaves:1 10;
+	log 'given a struct: ' Leaves.leaves:1.x '\n';
+	call Leaves.Start;
+	call Leaves.Fill: Leaves.leaves:1.parts 9;
+	log 'given an array: ' Leaves.leaves:1.parts:0 '\n';
+	call Leaves.Start;
+	call Leaves.Text: Leaves.leaves:1.name;
+	log 'given a text: ' Leaves.leaves:1.name '\n';
+
+	mine++;
+	mine++;
+	mine:1.x is 3;
+	new Mine marks;
+	new Marks any: marks;
+	call Leaves.MarkTwice: any mine:1 20;
+	log 'called back: ' mine:1.x '\n';
+
+	[More]
+		int n: mine.max + 1 - mine.len;
+		while n > 0
+			mine++;
+			n--;
+		;;
+		int over[];
+		while int i: 0; i < mine.max * 4; i++;
+			over++ 777;
+		;;
+	[end]
+}

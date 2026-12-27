@@ -719,6 +719,7 @@ phi.FormDump:Library
 				call QI: n.has_variadic_from n.variadic_from;
 				call I: n.result_kind as int;
 				call V: n.target;
+				call V: n.told;
 				call LO: n.args;
 				call LK: n.arg_kinds;
 				call V: n.dst;

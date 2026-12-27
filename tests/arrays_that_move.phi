@@ -30,6 +30,31 @@ struct.Held
 	new Named people[];
 }
 
+interface.Adder
+{
+	[Sum: int all[]; int more; : int]
+	[Joined: str all[]; str last; : str]
+}
+
+struct.Mover has Adder
+{
+	int unused;
+
+	[Sum: int all[]; int more: 0; : int]
+		int total: more;
+		while int i: 0; i < all.len; i++;
+			if i is 1 call ArraysThatMove.MoveNumbers;
+			total++ all:i;
+			all:i is total;
+		;;
+	[end: total]
+
+	[Joined: str all[]; str last; : str]
+		call ArraysThatMove.MoveWords;
+		all:1 is last;
+	[end: (all:0 ', ' all:1)]
+}
+
 phi.ArraysThatMove:Library
 {
 	int numbers[];
@@ -52,6 +77,7 @@ phi.ArraysThatMove:Library
 	call Errors;
 	call Replaced;
 	call AsBefore;
+	call Interfaces;
 	log tried ' tried, ' wrong ' wrong\n';
 
 	[Is: str what; bln right: false;]
@@ -188,6 +214,26 @@ phi.ArraysThatMove:Library
 	[Moved: : int]
 		call MoveNumbers;
 	[end: 1]
+
+	# ---------------------------------------------------------------- an interface's method
+
+	[Interfaces]
+		new Mover mover;
+		new Adder any: mover;
+		call Fill: true;
+		call Is: 'an interface\'s method' ((any.Sum: numbers 5) is 15);
+		call Is: 'an interface\'s method, written' (numbers:0 is 6 and numbers:3 is 15 and numbers.len > 4);
+		call Fill;
+		call Is: 'an interface\'s, a struct\'s array' ((any.Sum: h.numbers 0) is 10 and h.numbers:3 is 10);
+		call Fill: true;
+		call Is: 'an interface\'s, then what moves it' ((any.Sum: numbers (Moved)) is 11 and numbers:3 is 11);
+		call Through: numbers any;
+		str last: 'the last';
+		call Is: 'an interface\'s, texts' ((any.Joined: words last) is 'word 1, the last' and words:1 is 'the last');
+	[end]
+	[Through: int all[]; Adder any;]
+		call Is: 'an interface\'s, passed on' ((any.Sum: all 0) > 24 and all:1 is 6 and all:3 is 24);
+	[end]
 
 	# ---------------------------------------------------------------- a parameter
 

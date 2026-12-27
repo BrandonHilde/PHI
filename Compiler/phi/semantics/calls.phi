@@ -510,6 +510,7 @@ phi.Calls:Library
 		address.head.stop is head.stop;
 		call Members.Addr: address scope;
 		e is address;
+		call Settling.Given: e scope;
 	[end]
 
 	# another method of the same struct, from inside one: on the same self
@@ -618,6 +619,7 @@ phi.Calls:Library
 			if not signature.lent:k
 				call Ranges.ConvertChecked: arguments.list:k signature.parameters:k what;
 				if signature.parameters:k.open call Settling.Inside: (arguments.list:k.Head) arguments.list:k scope;
+				if not signature.parameters:k.open call Settling.Given: arguments.list:k scope;
 				continue;
 			;;
 			call Expressions.Bind: arguments.list:k scope;
@@ -685,6 +687,7 @@ phi.Calls:Library
 			if not signature.lent:a
 				call Ranges.ConvertChecked: arguments.list:a signature.parameters:a what;
 				if signature.parameters:a.open call Settling.Inside: (arguments.list:a.Head) arguments.list:a scope;
+				if not signature.parameters:a.open call Settling.Given: arguments.list:a scope;
 				continue;
 			;;
 			if not (CanBeLent: arguments.list:a)
@@ -757,6 +760,7 @@ phi.Calls:Library
 			;;
 			# (an array is given as where it is and how many it has, and a str as its own slot)
 			if p.type.open or p.text_ref call Settling.Inside: (arguments.list:i.Head) arguments.list:i scope;
+			if i >= hidden and not p.type.open and not p.text_ref call Settling.Given: arguments.list:i scope;
 		;;
 	[end: true]
 

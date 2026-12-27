@@ -536,7 +536,7 @@ namespace Phi.Compiler.Semantics
             CheckWidenedRefs();
             CheckPointerViews(program);
             CheckLentTwice();
-            Moves.WorkOut(classScopes.Keys);
+            Moves.WorkOut(classScopes.Keys, library != null, program.CompiledLibraries.Any());
 
             foreach (var (cls, scope) in classScopes)
                 foreach (var (name, symbol) in scope.Names)
@@ -1308,6 +1308,7 @@ namespace Phi.Compiler.Semantics
             if (saidStoreFirst.Contains(receiver)) return new NumberExpr { Value = 0, Span = receiver.Span, Type = PhiType.PointerTo(receiver.Type.Struct is StructSymbol s ? PhiType.Of(s) : PhiType.U8) };
             var self = new AddrExpr { Operand = receiver, Span = receiver.Span };
             BindAddr(self, scope);
+            SettlePlace(self, scope);
             return self;
         }
 
@@ -4249,6 +4250,28 @@ namespace Phi.Compiler.Semantics
             if (first.Count > 0) (whole.First ??= new()).AddRange(first);
         }
 
+        /// <summary>
+        /// A struct (or its sized text) given to a method out of an array that grows: the call asks where that array is
+        /// as well (see <see cref="Moves"/>), so an index on the way to it that calls something is worked out before, once.
+        /// </summary>
+        void SettlePlace(Expr argument, Scope scope)
+        {
+            if (argument is not AddrExpr { CodeLabel: null } && !argument.Type.IsInlineText) return;
+            Expr place = argument is AddrExpr addr ? addr.Operand : argument;
+            Expr e = place;
+            while (e is IndexExpr or MemberExpr { Call: null })
+            {
+                Expr of = e is IndexExpr ix ? ix.Target : ((MemberExpr)e).Target;
+                if (e is IndexExpr && of.Type.Open)
+                {
+                    if (HasWrittenCall(of)) SettleIn(argument, place, scope);
+                    return;
+                }
+                if (of.Type.IsPointer || of.Type.IsObject) return;
+                e = of;
+            }
+        }
+
         List<Stmt> Settled(Expr place, Scope scope, Func<Expr, bool>? moves)
         {
             var first = new List<Stmt>();
@@ -6265,6 +6288,7 @@ namespace Phi.Compiler.Semantics
                 }
                 arguments[a] = ConvertChecked(arguments[a], signature.Parameters[a], what);
                 if (signature.Parameters[a].Open) SettleIn(arguments[a], arguments[a], scope);
+                else SettlePlace(arguments[a], scope);
             }
             if (scope.Unit is UnitKind.Boot or UnitKind.Os)
                 Error(calleeSpan, "interfaces need 32-bit code (a Kernel or a Program)");
@@ -6361,6 +6385,7 @@ namespace Phi.Compiler.Semantics
                     }
                     arguments[i] = ConvertChecked(arguments[i], signature.Parameters[i], $"argument {i + 1} of {calleeName}");
                     if (signature.Parameters[i].Open) SettleIn(arguments[i], arguments[i], scope);
+                    else SettlePlace(arguments[i], scope);
                 }
                 return new PointerCall { Target = pointer, Signature = signature };
             }
@@ -6463,6 +6488,7 @@ namespace Phi.Compiler.Semantics
                             : ConvertChecked(arguments[i], method.Parameters[i].Type, $"parameter '{method.Parameters[i].Name}' of {method.Decl.Name}");
                         // (an array is given as where it is and how many it has, and a str as its own slot)
                         if (method.Parameters[i].Type.Open || method.Parameters[i].TextRef) SettleIn(arguments[i], arguments[i], scope);
+                        else if (i >= hidden) SettlePlace(arguments[i], scope);
                     }
 
                     return method;

@@ -366,6 +366,15 @@ namespace Phi.Compiler.Semantics
         public bool GrowingArray { get; set; }
 
         /// <summary>
+        /// A parameter that's the address of something the caller has (a struct, self, an array's elements, a str to
+        /// write in), which can be inside an element of an array that grows (see <see cref="Moves"/>).
+        /// </summary>
+        public bool HoldsPlace { get; set; }
+
+        /// <summary>For one of those: the kinds of array it may be inside of that may move while the method runs.</summary>
+        public ulong Within { get; set; }
+
+        /// <summary>
         /// Values known at compile time, placed directly in the data. Each is a long, or a
         /// string for str elements. Null when the declaration has to run code instead.
         /// </summary>
@@ -620,5 +629,18 @@ namespace Phi.Compiler.Semantics
 
         /// <summary>The kinds of array that may move while it runs (see <see cref="Moves"/>): any, until that's worked out.</summary>
         public ulong Moves { get; set; } = Semantics.Moves.Any;
+
+        /// <summary>
+        /// One of its parameters may be inside an element of an array that moves while it runs: it has a second
+        /// entry, for a caller that says where each is (see <see cref="Moves"/>).
+        /// </summary>
+        public bool TakesPlaces { get; set; }
+
+        /// <summary>That entry.</summary>
+        public string PlacesLabel => Label + PlacesEnd;
+
+        /// <summary>Its code is built apart from what calls it, which looks whether it has that entry when it runs.</summary>
+        public bool IsApart => IsOutside || Decl.IsCompiled;
+        public const string PlacesEnd = "$in";
     }
 }

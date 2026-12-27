@@ -68,6 +68,15 @@ struct.VariableSymbol has Symbol
 	bln text_ref;
 	bln written;                # such a one that the method writes into, or passes on to a method that does
 	bln ref_set;                # a ref parameter the method sets, or hands on to one that does
+
+	# A parameter that's the address of something the caller has (a struct, self, an array's elements, a str to write
+	# in), which can be inside an element of an array that grows; and the kinds of array it may be inside of that may
+	# move while the method runs (semantics/moves.phi).
+	bln holds_place;
+	u64 within;
+	bln changed;                # it's given another value by its name, or its address is taken
+	ref WhileEachStmt each_of;  # the while each whose struct, where it is in its array, it is
+
 	bln is_outside;             # a class variable whose storage is in other code: a compiled library's, or one the final build compiles
 
 	# A str array whose elements grow. Its storage is the table of each element's text (so it's still a
@@ -325,6 +334,19 @@ struct.MethodSymbol has Callee
 	int vec_use;                    # 1 when it uses a vec, 2 when it doesn't, 0 until that's asked (x86/about.phi)
 	u64 moves;                      # the kinds of array that may move while it runs (semantics/moves.phi),
 	bln moves_known;                # once that's worked out: any, until then
+
+	# One of its parameters may be inside an element of an array that moves while it runs: it has a second entry, for a
+	# caller that says where each is (semantics/moves.phi).
+	bln takes_places;
+	bln has_address;                # something has its address: a method value, or it's an interface's
+
+	# that entry
+	[PlacesLabel: : Word]
+	[end: (Words.Of: ((Words.Text: label) '$in'))]
+
+	# its code is built apart from what calls it, which looks whether it has that entry when it runs
+	[IsApart: : bln]
+	[end: is_outside or decl.is_compiled]
 
 	[CalleeName: : Word]
 	[end: name]

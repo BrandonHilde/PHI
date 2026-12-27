@@ -26,6 +26,9 @@ namespace Phi.Compiler.CodeGen
         public string Name { get; init; } = "";
         public string Label { get; init; } = "";
 
+        /// <summary>Where its frame is made: there, or at its second entry (MethodSymbol.TakesPlaces).</summary>
+        public string FrameLabel { get; init; } = "";
+
         /// <summary>The label just past its last instruction.</summary>
         public string EndLabel { get; init; } = "";
 

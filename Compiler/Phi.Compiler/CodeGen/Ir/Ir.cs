@@ -737,7 +737,13 @@ namespace Phi.Compiler.CodeGen.Ir
         public MemKind ResultKind { get; init; } = MemKind.D32;
 
         /// <summary>A call through a method value: the address it holds (worked out after the arguments, as the generator does), in place of Label.</summary>
-        public VReg? Target { get; init; }
+        public VReg? Target { get; set; }
+
+        /// <summary>
+        /// Where the call's records are of what array's element each thing it gives is inside of (see Moves): the
+        /// method's second entry is called, with this in a register.
+        /// </summary>
+        public VReg? Told { get; set; }
         public List<Opnd> Args { get; } = new();
 
         /// <summary>How each argument is kept: an f32's is rounded into the low half of its 8 bytes, a vec's takes 16.</summary>
@@ -926,6 +932,9 @@ namespace Phi.Compiler.CodeGen.Ir
 
         public string NewHome() => $"rbp - {8 * ++Homes}";
 
+        /// <summary>In a method with a second entry: where what it's told there is kept when it starts (the register's, or 0).</summary>
+        public string? ToldHome { get; set; }
+
         /// <summary>The slots of the method's own strs that grow: each one's text is freed at its end, and by a throw going past.</summary>
         public List<string> OwnedTexts { get; } = new();
 
@@ -999,7 +1008,7 @@ namespace Phi.Compiler.CodeGen.Ir
             SetCcI s => $"{s.Dst} = {s.A} {s.Cond} {s.B}",
             LoadI l => $"{l.Dst} = load {l.Kind} [{l.Place}]",
             StoreI s => $"store {s.Kind} [{s.Place}] = {s.Src}",
-            CallI c => $"{c.Dst} = call {(object?)c.Target ?? c.Label}({string.Join(", ", c.Args)})",
+            CallI c => $"{c.Dst} = call {(object?)c.Target ?? c.Label}({string.Join(", ", c.Args)}){(c.Told != null ? $" told {c.Told}" : "")}",
             LoadIdxI l => $"{l.Dst} = load {l.Kind} [{l.Base} + {l.Index} * {l.Scale}]",
             StoreIdxI st => $"store {st.Kind} [{st.Base} + {st.Index} * {st.Scale}] = {st.Src}",
             SignCheckI c => $"check {c.Value}",

@@ -172,6 +172,15 @@ Built-in functions use a C-like convention: arguments pushed right to left as 32
 the caller removes them, the result comes back in `eax`. PHI methods instead take their
 parameters in their fixed variables.
 
+A method given an array, or something inside an element of one, looks for it again after a call
+that may have moved the array to a bigger place.
+[Moves](../Compiler/Phi.Compiler/Semantics/Moves.cs) works out where that can happen, so nothing is
+added anywhere else. An array given says where the array itself is kept. For what's inside an
+element, the method has a second entry, `M$in`, called with the address of the caller's records in
+`ecx` (`x9` for macOS): the array, how far into its elements, and an element's size. Its first
+instruction, before that entry, sets the register to 0 in a form nothing else is written in, so a
+call through an address can tell that the method has one.
+
 ### The new path (`CodeGen/Ir/`)
 
 The optimiser: a method's checked tree becomes a small intermediate form, which is tidied,

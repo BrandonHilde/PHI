@@ -197,6 +197,7 @@ namespace Phi.Compiler.CodeGen.Ir
         {
             MethodSymbol m = method;
             Need(!m.IsInterruptHandler && !m.IsHook, "an event or interrupt handler");
+            if (m.TakesPlaces) fn.ToldHome = fn.NewHome();
             VariableSymbol? badParameter = m.Parameters.FirstOrDefault(p => !FrameText(p) && !CallersText(p) && !GrowingText(p) && !ArrayParameter(p) && !(Supported(p.Type) && !p.Grows && !p.TextRef && p.Ownership is Ownership.None or Ownership.Borrowed));
             Need(badParameter == null, $"a parameter it doesn't take ('{badParameter?.Name}', {Describe(badParameter)})");
 
@@ -622,6 +623,12 @@ namespace Phi.Compiler.CodeGen.Ir
         void First(Expr e)
         {
             if (e.First != null) Statements(e.First);
+        }
+
+        /// <summary>A struct given out of an array that grows, or its sized text for a method's own str: see the binder's SettlePlace.</summary>
+        void PlaceFirst(Expr? e)
+        {
+            if (e is AddrExpr || e is { Type.IsInlineText: true } and (IndexExpr or MemberExpr)) First(e);
         }
 
         /// <summary>The locked blocks the statement being built is in: each lock, what catches errors outside it, and how many loops there were.</summary>
@@ -3252,14 +3259,27 @@ namespace Phi.Compiler.CodeGen.Ir
             int lentBefore = lentTexts.Count;
             MethodSignature s = through.Signature;
             // (an object is given as its address, as the generator pushes it)
-            Need(s.Parameters.All(p => Supported(p) || p.IsString && !p.IsArray), "a call through a method value that takes what this form doesn't");
+            Need(s.Parameters.All(p => Supported(p) || p.IsString && !p.IsArray || ArrayParameter(p)), "a call through a method value that takes what this form doesn't");
             bool givesText = s.Result.IsString && !s.Result.IsArray;
             Need(s.Result.Kind == TypeKind.Void || Supported(s.Result) && (arm || !s.Result.IsObject) || givesText, "a call through a method value that gives what this form doesn't");
             Need(arguments.Count == s.Parameters.Count, "a call through a method value that leaves out arguments");
-            var values = new List<Opnd>();
-            // (a str to write, str x;: where the caller's str is, as a call by name gives it)
-            for (int i = 0; i < arguments.Count; i++) values.Add(s.Into[i] ? TextRefArg(arguments[i]) : Value(arguments[i], s.Parameters[i]));
+            // (a str to write, str x;: where the caller's str is, as a call by name gives it; an array's view too)
+            var given = new CallI();
+            var kept = new List<KeptArgument>();
+            PlacesSaid? said = SayPlaces(arguments, s.Parameters.Select((t, i) => (t, s.Into[i])).ToList(), null, through.Target);
+            for (int i = 0; i < arguments.Count; i++)
+            {
+                if (ArrayParameter(s.Parameters[i])) GiveArray(given, arguments[i], (Moves.After(arguments, i, through.Target) & Moves.Bit(s.Parameters[i])) != 0, said?.Of(i), said, kept);
+                else
+                {
+                    if (!s.Into[i]) PlaceFirst(arguments[i]);
+                    given.Args.Add(s.Into[i] ? TextRefArg(arguments[i]) : Value(arguments[i], s.Parameters[i]));
+                    given.ArgKinds.Add(s.Parameters[i].IsString ? Ptr : KindOf(s.Parameters[i]));
+                    SayPlace(given, said, said?.Of(i), kept);
+                }
+            }
             VReg target = InReg(Value(through.Target), Addr);
+            GiveAgain(given, kept);
             var call = new CallI
             {
                 Target = target,
@@ -3268,8 +3288,9 @@ namespace Phi.Compiler.CodeGen.Ir
                     : s.Result.IsVec ? CallResult.Xmm0
                     : IsF(s.Result) ? CallResult.St0 : Is64(s.Result) ? CallResult.Rax : CallResult.Eax,
             };
-            call.Args.AddRange(values);
-            call.ArgKinds.AddRange(s.Parameters.Select(p => p.IsString ? Ptr : KindOf(p)));
+            call.Args.AddRange(given.Args);
+            call.ArgKinds.AddRange(given.ArgKinds);
+            call.Told = ToldBy(said);
             if (givesText)
             {
                 // where its str goes, pushed last: a slot of this method's that grows, as the generator's
@@ -3358,38 +3379,15 @@ namespace Phi.Compiler.CodeGen.Ir
                     : IsF(callee.ReturnType) ? CallResult.St0 : Is64(callee.ReturnType) ? CallResult.Rax : CallResult.Eax,
             };
             // (one left out is the parameter's default, worked out here, or zero, as the generator does)
-            var kept = new List<(int At, string Home)>();
+            var kept = new List<KeptArgument>();
+            PlacesSaid? said = SayPlaces(arguments, callee.Parameters.Select(p => (p.Type, p.TextRef)).ToList(), callee);
             for (int i = 0; i < callee.Parameters.Count; i++)
             {
                 PhiType pt = callee.Parameters[i].Type;
                 Expr? given = i < arguments.Count ? arguments[i] : callee.Parameters[i].Decl.Values.FirstOrDefault();
                 if (ArrayParameter(callee.Parameters[i]))
                 {
-                    bool again = given != null && (Moves.After(arguments, i) & Moves.Bit(pt)) != 0;
-                    if (!Addr)
-                    {
-                        // 32-bit code's view, as the generator pushes it: where the array keeps them, the most, how many, its elements
-                        var (source32, most32, count32, elements32) = ArrayArg32(given);
-                        call.Args.Add(source32);
-                        call.ArgKinds.Add(MemKind.D32);
-                        call.Args.Add(most32);
-                        call.ArgKinds.Add(MemKind.D32);
-                        call.Args.Add(count32);
-                        call.ArgKinds.Add(MemKind.D32);
-                        call.Args.Add(elements32);
-                        call.ArgKinds.Add(MemKind.D32);
-                        if (again) KeepGiven(call, kept);
-                        continue;
-                    }
-                    // a view of the array: where the array keeps it (pushed first), how many and the most together, then its elements
-                    var (source, both, elements) = ArrayArg(given);
-                    call.Args.Add(source);
-                    call.ArgKinds.Add(Ptr);
-                    call.Args.Add(both);
-                    call.ArgKinds.Add(Ptr);
-                    call.Args.Add(elements);
-                    call.ArgKinds.Add(Ptr);
-                    if (again) KeepGiven(call, kept);
+                    GiveArray(call, given, given != null && (Moves.After(arguments, i) & Moves.Bit(pt)) != 0, said?.Of(i), said, kept);
                     continue;
                 }
                 if (callee.Parameters[i].TextRef)
@@ -3398,13 +3396,23 @@ namespace Phi.Compiler.CodeGen.Ir
                     Need(given != null, $"a call of {callee.Name} without its str");
                     call.Args.Add(TextRefArg(given!));
                     call.ArgKinds.Add(Ptr);
+                    SayPlace(call, said, said?.Of(i), kept);
                     continue;
                 }
+                PlaceFirst(given);
                 call.Args.Add(given != null ? Value(given, pt) : pt.IsString ? TextValue(new StringExpr { Value = "", Type = PhiType.Str })
                               : pt.IsVec ? ZeroVec() : IsF(pt) ? FloatConst(0.0) : Opnd.Const(0));
                 call.ArgKinds.Add(pt.IsString ? Ptr : KindOf(pt));
+                SayPlace(call, said, said?.Of(i), kept);
             }
             GiveAgain(call, kept);
+            call.Told = ToldBy(said);
+            if (call.Told != null && callee.IsApart)
+            {
+                VReg where = fn.NewAddress();
+                Emit(new AddrI { Dst = where, Label = callee.Label });
+                call.Target = where;
+            }
             if (arguments.Count == callee.Parameters.Count && TakesAMemCount(callee)
                 && !(call.Args[^1].IsImm && call.Args[^1].Imm >= 0 && call.Args[^1].Imm <= int.MaxValue))
             {
@@ -3448,7 +3456,7 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 // a new object nothing takes: it goes back at once
                 VReg made = fn.NewAddress();
-                var keep = new CallI { Label = call.Label, Dst = made, Result = CallResult.Rax };
+                var keep = new CallI { Label = call.Label, Dst = made, Result = CallResult.Rax, Target = call.Target, Told = call.Told };
                 keep.Args.AddRange(call.Args);
                 keep.ArgKinds.AddRange(call.ArgKinds);
                 Emit(keep);

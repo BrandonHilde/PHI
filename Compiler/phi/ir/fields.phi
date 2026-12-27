@@ -381,6 +381,7 @@ phi.FormFields:Library
 			;;
 			is CallI n
 				call places.V: addr n.target;
+				call places.V: addr n.told;
 				while int k: 0; k < n.args.len; k++;
 					call places.O: addr n.args:k;
 				;;

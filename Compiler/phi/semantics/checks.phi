@@ -427,6 +427,7 @@ phi.Checks:Library
 	# Every body once: its calls of the program's own methods, the text parameters it writes into, what's done
 	# under a lock, and what its parameters take from each other.
 	[Collect]
+		call Moves.Start;
 		while each s in Binder.scopes
 			while each m in s.class_.methods
 				if m.symbol is empty continue;
@@ -451,6 +452,7 @@ phi.Checks:Library
 		call all.Body: body;
 		while (all.Next)
 			if all.expression exists
+				call Moves.Seen: all;
 				if all.expression is CallExpr c
 					if c.resolved exists
 						if c.resolved is MethodSymbol callee
@@ -469,6 +471,7 @@ phi.Checks:Library
 				;;
 				continue;
 			;;
+			call Moves.Seen: all;
 			if (Moves.Mover: all.statement)
 				made_.movers++ all.statement;
 			;;
@@ -533,6 +536,7 @@ phi.Checks:Library
 		new Nodes all;
 		call all.Expression: value;
 		while (all.Next)
+			call Moves.Seen: all;
 			call AlsoCalls: b all;
 			if all.statement is empty continue;
 			if (Moves.Mover: all.statement)
@@ -561,8 +565,7 @@ phi.Checks:Library
 	# ---------------------------------------------------------------- arrays that may move
 
 	# Which kinds of array each method may move, itself or by what it calls (see semantics/moves.phi).
-	[WhatMoves]
-		call Moves.Start;
+	[WhatMoves: bln uses_libraries: false;]
 		while each b in bodies
 			if b.method_ is empty continue;
 			while each p in b.method_.parameters
@@ -576,9 +579,30 @@ phi.Checks:Library
 		;;
 		while each b in bodies
 			if b.method_ is empty continue;
+			call Moves.FindPlaces: b.method_;
+			if (Moves.OfInterface: b.method_) call Moves.HasAddress: b.method_;
+		;;
+		if Binder.for_library or uses_libraries
+			while each b in bodies
+				if b.method_ is empty continue;
+				if (b.method_.IsApart) continue;
+				while each s in b.movers
+					call Moves.HoldGrown: s;
+				;;
+				if not Binder.for_library and not b.method_.has_address continue;
+				while each p in b.method_.parameters
+					if p.holds_place
+						p.within is Moves.ANY;
+					;;
+				;;
+			;;
+		;;
+		call Moves.WorkOutPlaces;
+		while each b in bodies
+			if b.method_ is empty continue;
 			ref MethodSymbol m: b.method_;
 			m.moves is 0;
-			if b.calls_out or m.is_outside or m.decl.is_compiled
+			if b.calls_out or (m.IsApart)
 				m.moves is Moves.ANY;
 				continue;
 			;;
@@ -608,8 +632,13 @@ phi.Checks:Library
 			;;
 		;;
 		while each b in bodies
-			if b.method_ exists
-				b.method_.moves_known is true;
+			if b.method_ is empty continue;
+			b.method_.moves_known is true;
+			while each p in b.method_.parameters
+				p.within is p.within & b.method_.moves;
+				if p.within is not 0
+					b.method_.takes_places is true;
+				;;
 			;;
 		;;
 	[end]
@@ -1395,7 +1424,7 @@ phi.Checks:Library
 		call Refs.CheckWidened;
 		call PointerViews: program;
 		call LentTwice;
-		call WhatMoves;
+		call WhatMoves: program.compiled_libraries.len > 0;
 
 		while each s in Binder.scopes
 			ref BoundUnit unit: Binder.units:(s.unit as int);

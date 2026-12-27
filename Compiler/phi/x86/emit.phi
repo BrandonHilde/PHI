@@ -274,6 +274,7 @@ phi.X86Emit:Library
 		call E: 'push rbp';
 		call E: 'mov rbp, rsp';
 		call Frame;
+		if fn.told_home is not Word.NONE call E: ('mov qword [' (Words.Text: fn.told_home) '], rcx     ; what it\'s told of where what it\'s given is');
 
 		# a method that may return at once, with neither its first block nor the one that returns touching a kept register:
 		# they're saved where the rest begins, and the block that returns has none to put back (as ARM's emitter)
@@ -1318,7 +1319,24 @@ phi.X86Emit:Library
 		if c.target is not VReg.NONE
 			# through a method value: the address it holds
 			call E: ('mov r11, ' (At_: c.target 64));
+			if c.told is not VReg.NONE
+				# (its second entry, when it has one: X86Again.Call)
+				call E: ('mov rcx, ' (At_: c.told 64));
+				Word plain: (X86.NewLabel: 'untold');
+				call E: 'test r11, r11';
+				call To: 'jz' plain;
+				call E: 'mov eax, dword [r11]';
+				call E: 'and eax, 0xFFFFFF';
+				call E: ('cmp eax, ' (X86Again.ToldNothingBytes));
+				call To: 'jne' plain;
+				call E: 'add r11, 3';
+				call X86.Here: plain;
+			;;
 			call E: 'call r11';
+		;;
+		elif c.told is not VReg.NONE
+			call E: ('mov rcx, ' (At_: c.told 64));
+			call E: ('call ' (Words.Text: c.label) '$in');
 		;;
 		else
 			if c.routine call X86.NeedWord: c.label;

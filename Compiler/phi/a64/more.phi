@@ -20,6 +20,8 @@ phi.ArmMore:Library
 	const int S: 128;
 	const int SP: 256;
 
+	const i64 TOLD_NOTHING: 0x8A1F03E9;     # and x9, xzr, xzr: see ArmBuild.Method
+
 	const int ERROR_BYTES: 716;     # an Error's (lib/phi/lang/error.phi), as x86's: what a catch copies into err
 
 	bln catches;                    # the program catches errors
@@ -78,13 +80,32 @@ phi.ArmMore:Library
 		;;
 		if c.target is not VReg.NONE
 			int target: (A64.GetAt: c.target (X + 16) true);
+			if c.told is not VReg.NONE
+				# (its second entry, when it has one: it starts with the instruction no other method does)
+				call A64.Into: (X + 9) (Ir.Of: c.told) true;
+				if target is not X + 16 call A64.R2: 'mov' (X + 16) target;
+				target is X + 16;
+				int plain: (A64.NewLabel: 'untold');
+				call A64.RJ: 'cbz' (X + 16) plain;
+				call A64.E: 'ldr w17, [x16]';
+				call A64.MovImm: (X + 10) TOLD_NOTHING false;
+				call A64.E: 'cmp w17, w10';
+				call A64.BIf: 'ne' plain;
+				call A64.E: 'add x16, x16, #4';
+				call A64.Here: plain;
+			;;
 			call A64.Op: 'blr';
 			call A64.R: target;
 			call A64.Stop;
 		;;
 		else
 			if c.routine call A64.NeedWord: c.label;
-			call A64.To: 'bl' (A64.Symbol: c.label);
+			str label: (A64.Symbol: c.label);
+			if c.told is not VReg.NONE
+				call A64.Into: (X + 9) (Ir.Of: c.told) true;
+				label++ '$in';
+			;;
+			call A64.To: 'bl' label;
 		;;
 		if c.dst is VReg.NONE return;
 		if c.result is CallResult.ST0

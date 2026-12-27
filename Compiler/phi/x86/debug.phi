@@ -34,6 +34,7 @@ struct.DebugRoutine
 {
 	new str name;
 	Word label;
+	Word frame;                     # where its frame is made: there, or at its second entry (MethodSymbol.takes_places)
 	Word after;                     # the label just past its last instruction
 	bln starts;                     # not a method: what the classes' own statements do, when the program starts
 	DebugVariable variables[];
@@ -77,6 +78,10 @@ phi.X86Debug:Library
 		ref DebugRoutine one: new DebugRoutine;
 		one.name is ((X86.T: m.decl.owner.name) '.' (X86.T: m.decl.name));
 		one.label is m.label;
+		one.frame is m.label;
+		if m.takes_places
+			one.frame is (m.PlacesLabel);
+		;;
 		one.after is (Words.Of: ((X86.T: m.label) '_debug_end'));
 		while each p in m.parameters
 			ref VariableSymbol v: p;
@@ -96,6 +101,7 @@ phi.X86Debug:Library
 		ref DebugRoutine one: new DebugRoutine;
 		one.name is 'start';
 		one.label is (Words.Of: 'phi_start');
+		one.frame is one.label;
 		one.after is (Words.Of: 'phi_halt');
 		one.starts is true;
 		ref VariableSymbol theirs[];
@@ -161,7 +167,7 @@ phi.X86Debug:Library
 		while int pass: 0; pass < 2; pass++;
 			while each m in routines
 				if m.starts is (pass is 1) continue;
-				call X86.Line: ('    dd ' (X86.T: m.label) ' - $$, ' (X86.T: m.after) ' - $$, phi_unwind_info - $$');
+				call X86.Line: ('    dd ' (X86.T: m.frame) ' - $$, ' (X86.T: m.after) ' - $$, phi_unwind_info - $$');
 			;;
 		;;
 		call X86.Line: 'phi_unwinds_size equ $ - phi_unwinds';

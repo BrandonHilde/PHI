@@ -354,6 +354,7 @@ phi.IrTrace:Library
 				return ('store ' MEMORY:(s.kind as int) ' [' (W: s.place) '] = ' (O: s.src));
 			;;
 			is CallI c
+				if c.told is not VReg.NONE return ((V: c.dst) ' = call ' (Either: c.target c.label) '(' (All: c.args ', ') ') told ' (V: c.told));
 				return ((V: c.dst) ' = call ' (Either: c.target c.label) '(' (All: c.args ', ') ')');
 			;;
 			is LoadIdxI l

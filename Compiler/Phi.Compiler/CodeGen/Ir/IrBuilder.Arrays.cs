@@ -27,7 +27,7 @@ namespace Phi.Compiler.CodeGen.Ir
         {
             int size = t.Element.ElementSize;
             var place = PhiType.PointerTo(PhiType.U8);
-            List<string> views = method.Parameters.Where(p => X86Generator.MayView(p, t) && paramViews.ContainsKey(p)).Select(p => paramViews[p]).ToList();
+            List<VariableSymbol> views = method.Parameters.Where(p => X86Generator.MayView(p, t) && paramViews.ContainsKey(p) || X86Generator.MayBeInside(p, t)).ToList();
             VReg? before = views.Count > 0 ? LoadAt(view, 0, place) : null;
             Emit(new ArrayGrowI { View = view, Count = count, Size = size, Texts = t.TextTable });
             if (before == null) return;
@@ -39,10 +39,24 @@ namespace Phi.Compiler.CodeGen.Ir
             VReg had = LoadAt(view, ViewCount, PhiType.U32), bytes = fn.NewAddress();
             Emit(new ExtendI { Dst = bytes, Src = had, Signed = false });
             if (size != 1) Emit(new BinI { Op = BinOp.Mul, Dst = bytes, A = bytes, B = Opnd.Const(size) });
-            foreach (string home in views)
+            foreach (VariableSymbol p in views)
             {
+                if (!p.Type.Open)
+                {
+                    // (a struct, self, or a text's slot: inside an element of what moved, it moved as well)
+                    VReg was = PlaceNow(p), far = fn.NewAddress(), moves = fn.NewAddress();
+                    Emit(new BinI { Op = BinOp.Sub, Dst = far, A = was, B = before });
+                    Block within = fn.NewBlock(), after = fn.NewBlock();
+                    current.End = new BranchT { Cond = Cond.LtU, A = far, B = bytes, Then = within, Else = after };
+                    Enter(within);
+                    Emit(new BinI { Op = BinOp.Add, Dst = moves, A = now, B = far });
+                    SetPlace(p, moves);
+                    current.End = new JumpT { Target = after };
+                    Enter(after);
+                    continue;
+                }
                 VReg its = fn.NewAddress();
-                Emit(new AddrI { Dst = its, Label = home });
+                Emit(new AddrI { Dst = its, Label = paramViews[p] });
                 VReg elements = LoadAt(its, 0, place), apart = fn.NewAddress();
                 Emit(new BinI { Op = BinOp.Sub, Dst = apart, A = elements, B = before });
                 Block inside = fn.NewBlock(), next = fn.NewBlock();
@@ -514,7 +528,38 @@ namespace Phi.Compiler.CodeGen.Ir
         }
 
         /// <summary>An array parameter (int list[]) of numbers, structs or objects: a view the caller pushes (text arrays are the generator's).</summary>
-        static bool ArrayParameter(VariableSymbol p) => p.Type.Open && (p.Type.TextTable || p.Type.Kind != TypeKind.Str && Reachable(p.Type.Element));
+        static bool ArrayParameter(VariableSymbol p) => ArrayParameter(p.Type);
+        static bool ArrayParameter(PhiType t) => t.Open && (t.TextTable || t.Kind != TypeKind.Str && Reachable(t.Element));
+
+        /// <summary>
+        /// An array given to a call: its view, pushed as the generator pushes it. again: a later argument may move it;
+        /// place: it's inside an element of one that may (see SayPlace).
+        /// </summary>
+        void GiveArray(CallI call, Expr? given, bool again, PlaceSaid? place, PlacesSaid? said, List<KeptArgument> kept)
+        {
+            if (!Addr)
+            {
+                // 32-bit code's view, as the generator pushes it: where the array keeps them, the most, how many, its elements
+                var (source32, most32, count32, elements32) = ArrayArg32(given);
+                foreach (Opnd part in new[] { source32, most32, count32, elements32 })
+                {
+                    call.Args.Add(part);
+                    call.ArgKinds.Add(MemKind.D32);
+                }
+            }
+            else
+            {
+                // a view of the array: where the array keeps it (pushed first), how many and the most together, then its elements
+                var (source, both, elements) = ArrayArg(given);
+                foreach (Opnd part in new[] { source, both, elements })
+                {
+                    call.Args.Add(part);
+                    call.ArgKinds.Add(Ptr);
+                }
+            }
+            if (place != null) SayPlace(call, said, place, null);
+            if (again || place is { Again: true }) KeepGiven(call, kept, again, place, said);
+        }
 
         /// <summary>Each array parameter's view: where it is in the frame (above rbp).</summary>
         readonly Dictionary<VariableSymbol, string> paramViews = new();

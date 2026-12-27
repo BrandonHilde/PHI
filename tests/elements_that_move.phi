@@ -1,0 +1,409 @@
+# What's inside an element of an array that grows (the struct itself, one of its structs, its arrays with a size, its text),
+# given to a method, or having one of its own methods called, while something the method calls makes the array grow. The
+# elements move then, and what the method was given moves with them: it goes on with the array's own.
+# runs only in 32 and 64 bits: 16-bit code has no arrays that grow
+
+struct.Cell
+{
+	int n;
+	int m;
+	[Bump]
+		n++;
+	[end]
+}
+struct.Row
+{
+	int x;
+	Cell cells[3];
+	int nums[4];
+	str name: [20];
+	i64 wide;
+	f64 real;
+	[Split]
+		call ElementsThatMove.Grow;
+		call ElementsThatMove.Is: 'own method, a field' (x is 5);
+		call ElementsThatMove.Is: 'own method, a cell' (cells:1.n is 6);
+		x is 50;
+		call ElementsThatMove.Is: 'own method, written' (ElementsThatMove.s.rows:0.x is 50);
+	[end]
+	[Twice]
+		call Split;
+		call ElementsThatMove.Is: 'own method through another' (x is 50);
+	[end]
+	[EachCell]
+		int k: 0;
+		while each c in cells
+			if k is 0
+				call ElementsThatMove.Grow;
+			;;
+			c.n is 60 + k;
+			k++;
+		;;
+		call ElementsThatMove.Is: 'own method, each cell' (ElementsThatMove.s.rows:0.cells:0.n is 60 and ElementsThatMove.s.rows:0.cells:2.n is 62);
+	[end]
+	[GivesSelf]
+		call ElementsThatMove.Takes: self;
+		call ElementsThatMove.Is: 'self passed on, after' (x is 51);
+	[end]
+	[Value: : int]
+		call ElementsThatMove.Grow;
+	[end: x + cells:1.n]
+}
+interface.Doer
+{
+	[Do: Row r;]
+}
+struct.Did has Doer
+{
+	int unused;
+	[Do: Row r;]
+		call ElementsThatMove.Grow;
+		call ElementsThatMove.Is: 'through an interface' (r.x is 5);
+	[end]
+}
+
+struct.Store
+{
+	Row rows[];
+}
+
+phi.ElementsThatMove:Library
+{
+	new Store s;
+	Row plain[];                    # (a class's own array is the same)
+	int wrong: 0;
+	int tried: 0;
+
+	call Things1;
+	call Things2;
+	call Things3;
+	call Plain;
+	log tried ' tried, ' wrong ' wrong\n';
+
+	# four rows in an object of their own: the first thing that adds to them moves them
+	[Ready: : bln]
+		call Fill;
+	[end: true]
+	[Is: str what; bln right: false;]
+		tried++;
+		if right return;
+		wrong++;
+		log 'wrong: ' what '\n';
+	[end]
+	[Junk]
+		int a[];
+		while int i: 0; i < 600; i++;
+			a++ 777;
+		;;
+		int b[];
+		while int i: 0; i < 60; i++;
+			b++ 777;
+		;;
+	[end]
+	[Grow]
+		while int i: 0; i < 20; i++;
+			s.rows++;
+		;;
+		call Junk;
+	[end]
+	[Fill]
+		new Store fresh;
+		s is fresh;
+		while int i: 0; i < 4; i++;
+			s.rows++;
+			s.rows:i.x is 5 + i;
+			s.rows:i.cells:1.n is 6 + i;
+			s.rows:i.nums:2 is 7 + i;
+			s.rows:i.name is ('row' i);
+			s.rows:i.wide is 8 + i;
+			s.rows:i.real is 1.5;
+		;;
+	[end]
+	[Grown: : int]
+		call Grow;
+	[end: 9]
+	[GrownWide: : i64]
+		call Grow;
+	[end: 9]
+	[GrownReal: : f64]
+		call Grow;
+	[end: 2.5]
+	[GrownText: : str]
+		call Grow;
+	[end: 'new text']
+	[Made: : Cell]
+		call Grow;
+		Cell c;
+		c.n is 77;
+		c.m is 78;
+	[end: c]
+	[MadeRow: : Row]
+		call Grow;
+		Row r;
+		r.x is 77;
+		r.name is 'made';
+	[end: r]
+	[Takes: Row r;]
+		call Grow;
+		call Is: 'a struct' (r.x is 5);
+		call Is: 'a struct\'s text' (r.name is 'row0');
+		r.x is 51;
+		call Is: 'a struct, written' (s.rows:0.x is 51);
+	[end]
+	[Passes: Row r;]
+		call Takes: r;
+		call Is: 'passed on, after' (r.x is 51);
+	[end]
+	[TakesCell: Cell c;]
+		call Grow;
+		call Is: 'a struct in a struct' (c.n is 6);
+		c.n is 61;
+		call Is: 'a struct in a struct, written' (s.rows:0.cells:1.n is 61);
+	[end]
+	[PassesCell: Row r;]
+		call TakesCell: r.cells:1;
+	[end]
+	[Nums: int a[];]
+		call Grow;
+		call Is: 'a fixed array in a struct' (a:2 is 7);
+		a:2 is 71;
+		call Is: 'a fixed array in a struct, written' (s.rows:0.nums:2 is 71);
+	[end]
+	[Cells: Cell a[];]
+		call Grow;
+		call Is: 'fixed structs in a struct' (a:1.n is 6);
+		int k: 0;
+		while each c in a
+			call Grow;
+			c.n is 90 + k;
+			k++;
+		;;
+		call Is: 'fixed structs in a struct, each' (s.rows:0.cells:2.n is 92);
+	[end]
+	[Into: str given;]
+		call Grow;
+		call Is: 'a sized text' (given is 'row0');
+		given is 'other';
+		call Is: 'a sized text, written' (s.rows:0.name is 'other');
+	[end]
+	[Read: str given: '';]
+		call Grow;
+		call Is: 'a sized text, read' (given is 'row0');
+	[end]
+	[Letters: chr c[];]
+		call Grow;
+		call Is: 'letters' (c:0 is 'r');
+	[end]
+	[Two: Row a; int n: 0;]
+		call Is: 'before a later argument' (a.x is 5);
+		a.x is 52;
+		call Is: 'before a later argument, written' (s.rows:0.x is 52);
+	[end]
+	[TwoText: str given; int n: 0;]
+		given is 'over';
+		call Is: 'a text before a later argument' (s.rows:0.name is 'over');
+	[end]
+	[TwoRead: str given: ''; int n: 0;]
+		call Is: 'a text read before a later argument' (given is 'row0');
+	[end]
+	[TwoNums: int a[]; int n: 0;]
+		a:2 is 72;
+		call Is: 'a fixed array before a later argument' (s.rows:0.nums:2 is 72);
+	[end]
+	[ParamArray: Row all[];]
+		call Takes: all:0;
+		call Is: 'an element of an array given' (all:0.x is 51);
+	[end]
+	[Deep: Row r; int n: 0;]
+		if n > 0
+			call Deep: r (n - 1);
+			call Is: 'deep' (r.x is 5);
+			return;
+		;;
+		call Grow;
+		call Is: 'deepest' (r.x is 5);
+	[end]
+	[Caught: Row r;]
+		if call Fails throws err
+			call Is: 'after an error' (r.x is 5);
+		;;
+	[end]
+	[Fails]
+		call Grow;
+		throw 'no';
+	[end]
+	[InLoop: Row r;]
+		int sum: 0;
+		while int i: 0; i < 6; i++;
+			if i is 2 call Grow;
+			sum++ r.x;
+		;;
+		call Is: 'in a loop' (sum is 30);
+	[end]
+	[Copies: Row r;]
+		call Grow;
+		Row mine;
+		mine is r;
+		call Is: 'copied' (mine.x is 5 and mine.name is 'row0');
+	[end]
+	[Kept: Row r; Row given;]
+		call Grow;
+		call Is: 'two of them' (r.x is 5 and given.x is 6);
+		r is given;
+		call Is: 'one into the other' (s.rows:0.x is 6);
+	[end]
+	[ByAddress: method<Row> it;]
+		call it: s.rows:0;
+	[end]
+	[GrowPlain]
+		int n: plain.max + 1 - plain.len;
+		while n > 0
+			plain++;
+			n--;
+		;;
+		call Junk;
+	[end]
+	[Doubled: Row r; int by;]
+		call GrowPlain;
+		r.x is r.x * 2 + by;
+		r.name++ '!';
+	[end]
+	[Plain]
+		while int i: 0; i < 4; i++;
+			plain++;
+			plain:i.x is i;
+			plain:i.name is ('plain' i);
+		;;
+		call Doubled: plain:3 1;
+		call Is: 'in a class\'s array' (plain:3.x is 7 and plain:3.name is 'plain3!');
+		while each r in plain
+			if r.x is not 7 continue;
+			call Doubled: r 1;
+			break;
+		;;
+		call Is: 'in a class\'s array, each' (plain:3.x is 15 and plain:3.name is 'plain3!!');
+	[end]
+	[Things1]
+		if (Ready) call Takes: s.rows:0;
+		if (Ready) call s.rows:0.Split;
+		if (Ready) call s.rows:0.Twice;
+		if (Ready) call s.rows:0.EachCell;
+		if (Ready) call s.rows:0.GivesSelf;
+		if (Ready) call Is: 'own method\'s value' ((s.rows:0.Value) is 11);
+		if (Ready) call Passes: s.rows:0;
+		if (Ready) call TakesCell: s.rows:0.cells:1;
+		if (Ready) call PassesCell: s.rows:0;
+		if (Ready) call Nums: s.rows:0.nums;
+		if (Ready) call Cells: s.rows:0.cells;
+		if (Ready) call Into: s.rows:0.name;
+		if (Ready) call Read: s.rows:0.name;
+		if (Ready) call Two: s.rows:0 (Grown);
+		if (Ready) call TwoText: s.rows:0.name (Grown);
+		if (Ready) call TwoRead: s.rows:0.name (Grown);
+	[end]
+	[Things2]
+		if (Ready) call TwoNums: s.rows:0.nums (Grown);
+		if (Ready) call ParamArray: s.rows;
+		if (Ready) call Deep: s.rows:0 3;
+		if (Ready) call Caught: s.rows:0;
+		if (Ready) call InLoop: s.rows:0;
+		if (Ready) call Copies: s.rows:0;
+		if (Ready) call Kept: s.rows:0 s.rows:1;
+		if (Ready)
+			s.rows:0.x is (Grown);
+			call Is: 'a number stored' (s.rows:0.x is 9);
+		;;
+		if (Ready)
+			s.rows:0.wide is (GrownWide);
+			call Is: 'an i64 stored' (s.rows:0.wide is 9);
+		;;
+		if (Ready)
+			s.rows:0.real is 2.5;
+			call Is: 'an f64 stored' (s.rows:0.real is 2.5);
+		;;
+		if (Ready)
+			s.rows:0.name is (GrownText);
+			call Is: 'a text stored' (s.rows:0.name is 'new text');
+		;;
+		if (Ready)
+			s.rows:0.cells:1 is (Made);
+			call Is: 'a struct stored' (s.rows:0.cells:1.n is 77);
+		;;
+		if (Ready)
+			call s.rows:0.cells:1 is Made;
+			call Is: 'a result stored' (s.rows:0.cells:1.n is 77);
+		;;
+		if (Ready)
+			s.rows:0 is (MadeRow);
+			call Is: 'a whole one stored' (s.rows:0.x is 77 and s.rows:0.name is 'made');
+		;;
+		if (Ready)
+			call s.rows:0.x is Grown;
+			call Is: 'a number result' (s.rows:0.x is 9);
+		;;
+		if (Ready)
+			s.rows:0.name is (GrownText);
+			call Is: 'a text result' (s.rows:0.name is 'new text');
+		;;
+	[end]
+	[Things3]
+		if (Ready)
+			s.rows:0.x++ (Grown);
+			call Is: 'added to' (s.rows:0.x is 14);
+		;;
+		if (Ready)
+			s.rows:0.name++ (GrownText);
+			call Is: 'text added to' (s.rows:0.name is 'row0new text');
+		;;
+		if (Ready)
+			int k: s.rows:0.x + (Grown) + s.rows:0.x;
+			call Is: 'around a sum' (k is 19);
+		;;
+		if (Ready) call Is: 'compared' (s.rows:0.nums:2 + (Grown) is 16);
+		if (Ready)
+			str t: (s.rows:0.name (GrownText) s.rows:0.name);
+			call Is: 'a text put together' (t is 'row0new textrow0');
+		;;
+		if (Ready)
+			while each r in s.rows
+				call r.Split;
+				call Is: 'each\'s own method' (r.x is 50);
+				break;
+			;;
+		;;
+		if (Ready)
+			while each r in s.rows
+				call Takes: r;
+				call Is: 'each, given' (r.x is 51);
+				break;
+			;;
+		;;
+		if (Ready)
+			new Did d;
+			call d.Do: s.rows:0;
+		;;
+		if (Ready) call ByAddress: addr Copies;
+		if (Ready)
+			int four: 4 5 6 7;
+			s.rows:0.nums is four;
+			s.rows:0.nums:((Grown) - 8) is 44;
+			call Is: 'an array stored' (s.rows:0.nums:1 is 44);
+		;;
+		if (Ready)
+			s.rows:0.name is 'a' (GrownText) 'b';
+			call Is: 'a text of parts stored' (s.rows:0.name is 'anew textb');
+		;;
+		if (Ready)
+			if s.rows has r when r.x is 5
+				call Takes: r;
+				call Is: 'found, given' (r.x is 51);
+			;;
+		;;
+		if (Ready) call Letters: s.rows:0.name;
+		if (Ready)
+			new Row made: 5;
+			made.name is 'row0';
+			call Copies: made;
+		;;
+	[end]
+}

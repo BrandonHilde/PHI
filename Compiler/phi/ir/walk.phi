@@ -267,6 +267,7 @@ phi.IrWalk:Library
 				;;
 				call reads.V: addr n.target;
 				call reads.V: addr n.struct_into;
+				call reads.V: addr n.told;
 			;;
 			is UnI n
 				call reads.V: addr n.a;

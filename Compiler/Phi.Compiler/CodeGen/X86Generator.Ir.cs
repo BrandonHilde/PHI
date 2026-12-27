@@ -401,6 +401,7 @@ namespace Phi.Compiler.CodeGen
                     E($"lea rsp, [rbp - {frame}]");
                 }
                 else if (frame > 0) E($"sub rsp, {frame}");
+                if (fn.ToldHome != null) E($"mov qword [{fn.ToldHome}], rcx     ; what it's told of where what it's given is");
                 // a method that may return at once, with neither its first block nor the one that
                 // returns touching a kept register: they're saved where the rest begins, and the
                 // block that returns has none to put back (as ARM's emitter)
@@ -2236,12 +2237,27 @@ namespace Phi.Compiler.CodeGen
                 {
                     // through a method value: the address it holds
                     E($"mov r11, {At(call.Target, 64)}");
+                    if (call.Told != null)
+                    {
+                        // (its second entry, when it has one: the generator's EmitToldCall)
+                        E($"mov rcx, {At(call.Told, 64)}");
+                        string plain = g.NewLabel("untold");
+                        E("test r11, r11");
+                        E($"jz {plain}");
+                        E("mov eax, dword [r11]");
+                        E("and eax, 0xFFFFFF");
+                        E($"cmp eax, 0x{ToldNothingBytes:X6}");
+                        E($"jne {plain}");
+                        E("add r11, 3");
+                        g.Label(plain);
+                    }
                     E("call r11");
                 }
                 else
                 {
                     if (call.Routine) g.Need(call.Label);
-                    E($"call {call.Label}");
+                    if (call.Told != null) E($"mov rcx, {At(call.Told, 64)}");
+                    E($"call {call.Label}{(call.Told != null ? MethodSymbol.PlacesEnd : "")}");
                 }
                 if (pushed > 0) E($"add rsp, {pushed}");
                 if (call.Result == CallResult.Xmm0)

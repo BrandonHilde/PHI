@@ -242,6 +242,10 @@ phi.X86Methods:Library
 		;;
 		call X86.Comment: (kind ' ' (X86.T: m.name) ' (' (X86.FilePath: X86.file) ')');
 		call X86.Here: m.label;
+		if m.takes_places
+			call X86.E: (X86Again.ToldNothing);
+			call X86.Here: (m.PlacesLabel);
+		;;
 		# a program on Linux or Windows starts a thread here (PHI OS's OS_ThreadStart does the same): from now on locked takes its
 		# lock with xchg (X86Statements.Locked)
 		if X86.unit.kind is UnitKind.PROGRAM and (Strings.Same: (X86.T: m.name) 'HostThreads.ThreadStart')
@@ -284,6 +288,9 @@ phi.X86Methods:Library
 		X86.frame_size is size;
 		X86Calls.return_label is (X86.NewLabel: 'return');
 		X86Calls.return_used is false;
+		if m.takes_places
+			X86Again.told_home is (X86.Temp: X86.slot);
+		;;
 
 		# the body first: the temporary space it needs decides the frame's size
 		int from: X86.code.bytes.len;
@@ -349,6 +356,7 @@ phi.X86Methods:Library
 			;;
 		;;
 		if framed call FrameSetup;
+		if m.takes_places call X86.E: ('mov ' X86.q ' [' (X86.T: X86Again.told_home) '], ' X86.cx '   ; what it\'s told of where what it\'s given is');
 		while int k: 0; k < (X86Held.Registers); k++;
 			if (saved & (1 << k)) is not 0 call X86.E: ('push ' (X86Held.RegisterAt: k true) '                ; the caller\'s');
 		;;

@@ -35,10 +35,13 @@ phi.X86Again:Library
 {
 	GoingThrough going[];           # those around the code being written
 	bln uses;                       # the program needs phi_look_again
+	bln uses_inside;                # and phi_inside_now
+	Word told_home;                 # where the method being written keeps what it was told: the address of its caller's records, or 0
 
 	[Start]
 		going.len is 0;
 		uses is false;
+		uses_inside is false;
 	[end]
 
 	# where a view keeps the address of the array's own, or 0
@@ -50,6 +53,9 @@ phi.X86Again:Library
 	[Look: u64 moves; bln parameters: true;]
 		if moves is 0 or not X86.bits32 return;
 		if parameters and X86Calls.current exists
+			while each p in X86Calls.current.parameters
+				if p.within & moves is not 0 call InsideAgain: p;
+			;;
 			while each p in X86Calls.current.parameters
 				if (Moves.Bit: p.type) & moves is 0 continue;
 				call X86.Address: 'ecx' p.label;
@@ -70,8 +76,13 @@ phi.X86Again:Library
 
 	# before a call, with everything pushed: an array given to it that a later argument may have moved
 	# (call Sum: list (Grown);)
-	[Given: GivenView views[]; Exprs arguments; int pushed: 0; ref Expr target;]
+	[Given: GivenView views[]; Exprs arguments; int pushed: 0; ref PlacesSaid said; ref Expr target;]
 		if not X86.bits32 return;
+		if said exists
+			while each s in said.places
+				if s.again call GivenInsideAgain: said s (pushed - s.pushed);
+			;;
+		;;
 		while each v in views
 			if ((Moves.After: arguments v.argument) | (Moves.InExpression: target)) & (Moves.Bit: v.type) is 0 continue;
 			call X86.E: ('lea ' X86.cx ', [esp + ' pushed - v.pushed ']');
@@ -126,8 +137,242 @@ phi.X86Again:Library
 		call X86.E: 'pop eax';
 	[end]
 
+	# ---------------------------------------------------------------- inside an element
+	#
+	# What a call gives that's inside an element of an array that grows (semantics/moves.phi): the call has a record for
+	# each thing it could tell of (Moves.Told), in its own frame: where the array keeps where its elements are (0: nothing
+	# to say), how far into them this is, and the size of one. A method that needs them has a second entry, just after an
+	# instruction that says there are none (told_nothing), which every other call of it starts at: there, ecx is where the
+	# records are.
+
+	# and ecx, 0, in a form nothing else is written in: a call through an address knows by it a method that has the second entry
+	[ToldNothing: : ptr<u8>]
+	[end: 'db 0x83, 0xE1, 0x00     ; (called with nothing said of where what it\'s given is)']
+
+	[ToldNothingBytes: : ptr<u8>]
+	[end: '0x00E183']
+
+	[RecordSize: : int]
+	[end: 3 * X86.slot]
+
+	# which of a call's arguments it says the place of, or none (m: empty for a call through an address)
+	[Say: Exprs arguments; ref MethodSymbol m; ref MethodSignature signature; ref Expr target; ref PlacesSaid said;]
+		if not X86.bits32 return;
+		call Moves.Say: arguments m signature target said;
+		if said is empty return;
+		int size: (RecordSize);
+		said.records is (X86.Temp: (size * said.count));
+		while each k in said.unsaid
+			call X86.E: ('mov ' X86.q ' [' (X86.T: said.records) ' + ' (size * k) '], 0');
+		;;
+	[end]
+
+	# what was just pushed, in ecx: where it is
+	[JustPushed: PlaceSaid s;]
+		call X86.E: ('mov ' X86.cx ', ' X86.q ' [esp]');
+		if s.lent call X86.E: ('mov ' X86.cx ', ' X86.q ' [ecx]');
+	[end]
+
+	# eax = where the array keeps where its elements are; elements: where those are now
+	[InArray: PlaceSaid s; ptr<u8> record: 0; ptr<PhiType> array: 0; ptr<u8> elements: 0;]
+		call X86.E: ('mov ' X86.q ' [' record '], ' X86.ax '   ; inside an element of what\'s there');
+		call JustPushed: s;
+		call X86.E: ('sub ' X86.cx ', ' X86.q ' [' elements ']');
+		call X86.E: ('mov ' X86.q ' [' record ' + ' X86.slot '], ' X86.cx '   ; this far into them');
+		call X86.E: ('mov ' X86.q ' [' record ' + ' (2 * X86.slot) '], ' ((Types.Element: array).ElementSize));
+	[end]
+
+	# an argument has just been pushed: where it is, when the call says so
+	[PlaceSaid_: ref PlacesSaid said; int argument: 0; int pushed: 0;]
+		if said is empty return;
+		int at_: (said.Of: argument);
+		if at_ < 0 return;
+		said.places:at_.pushed is pushed;
+		PlaceSaid s: said.places:at_;
+		str record: ((X86.T: said.records) ' + ' ((RecordSize) * s.record));
+		str q: X86.q;
+		ptr<u8> eax: X86.ax;
+		ptr<u8> ecx: X86.cx;
+		ref Expr array;
+		ref VariableSymbol p;
+		call Moves.PlaceOf: s.given array p;
+		if array exists
+			call X86Values.ViewAddress: array;
+			call InArray: s record (Binder.TypeOf: array) 'eax';
+			return;
+		;;
+		Word done: (X86.NewLabel: 'said');
+		str label: (X86.T: p.label);
+		if p.type.open
+			Word inside: (X86.NewLabel: 'inside');
+			call X86.E: ('mov ' eax ', ' q ' [' label ' + ' (Source) ']');
+			call X86.E: ('test ' eax ', ' eax);
+			call X86.To: 'jz' inside;
+			# (given whole, its view says it)
+			if (Moves.Whole: s.given p)
+				call X86.E: ('mov ' q ' [' record '], 0');
+			;;
+			else
+				call InArray: s record p.type label;
+			;;
+			call X86.To: 'jmp' done;
+			call X86.Here: inside;
+		;;
+		if p.within is 0
+			call X86.E: ('mov ' q ' [' record '], 0');
+		;;
+		else
+			# what this method was told of the parameter, and how far into that this is
+			int told: (RecordSize) * (Moves.ToldAt: X86Calls.current p);
+			Word some: (X86.NewLabel: 'told');
+			call X86.E: ('mov ' eax ', ' q ' [' (X86.T: told_home) ']');
+			call X86.E: ('test ' eax ', ' eax);
+			call X86.To: 'jnz' some;
+			call X86.E: ('mov ' q ' [' record '], ' eax);
+			call X86.To: 'jmp' done;
+			call X86.Here: some;
+			call X86.E: ('mov ' ecx ', ' q ' [eax + ' told ']');
+			call X86.E: ('mov ' q ' [' record '], ' ecx '   ; what ' (X86.T: p.name) ' is inside of');
+			call X86.E: ('mov ' ecx ', ' q ' [eax + ' (told + 2 * X86.slot) ']');
+			call X86.E: ('mov ' q ' [' record ' + ' (2 * X86.slot) '], ' ecx);
+			call X86.E: ('mov ' eax ', ' q ' [eax + ' (told + X86.slot) ']');
+			call JustPushed: s;
+			call X86.E: ('add ' eax ', ' ecx);
+			call X86.E: ('mov ' ecx ', ' q ' [' label ']');
+			if p.text_ref call X86.E: ('mov ' ecx ', ' q ' [ecx]');
+			call X86.E: ('sub ' eax ', ' ecx);
+			call X86.E: ('mov ' q ' [' record ' + ' X86.slot '], ' eax);
+		;;
+		call X86.Here: done;
+	[end]
+
+	# the call itself: at the method's second entry when it's told something (method_ empty: through the address in eax)
+	[Call: ref PlacesSaid said; ref MethodSymbol method_;]
+		ref MethodSymbol m: method_;
+		bln tells: false;
+		if said exists
+			tells is said.tells;
+		;;
+		if tells
+			if m exists
+				if (m.IsApart)
+					call X86.Address: 'eax' m.label;
+					m is empty;
+				;;
+			;;
+			if m is empty
+				Word plain: (X86.NewLabel: 'untold');
+				call X86.E: ('test ' X86.ax ', ' X86.ax);
+				call X86.To: 'jz' plain;
+				call X86.E: 'mov edx, [eax]';
+				call X86.E: 'and edx, 0xFFFFFF';
+				call X86.E: ('cmp edx, ' (ToldNothingBytes));
+				call X86.E: ('jne ' (X86.T: plain) '              ; (a method that needn\'t be told)');
+				call X86.E: ('add ' X86.ax ', 3');
+				call X86.Here: plain;
+			;;
+			call X86.Address: 'ecx' said.records;
+		;;
+		if m exists
+			if tells call X86.To: 'call' (m.PlacesLabel);
+			if not tells call X86.To: 'call' m.label;
+			return;
+		;;
+		if X86.bits64 call X86.E: 'call rax';
+		if X86.bits32 and not X86.bits64 call X86.E: 'call eax';
+		if not X86.bits32 call X86.E: 'call ax';
+	[end]
+
+	# before a call: what was pushed for an argument that's inside an element, where it is now; keeps eax
+	[GivenInsideAgain: ref PlacesSaid said; PlaceSaid s; int at_: 0;]
+		Word still: (X86.NewLabel: 'still');
+		call X86.Address: 'ecx' (Words.Of: ((X86.T: said.records) ' + ' ((RecordSize) * s.record)));
+		call InsideNow: 'it';
+		call X86.To: 'jz' still;
+		if s.lent
+			call X86.E: ('mov ' X86.dx ', ' X86.q ' [esp + ' at_ ']');
+			call X86.E: ('mov ' X86.q ' [edx], ' X86.cx);
+		;;
+		else
+			call X86.E: ('mov ' X86.q ' [esp + ' at_ '], ' X86.cx);
+		;;
+		if s.type.open call NoneLeft: ('esp + ' at_) still;
+		call X86.Here: still;
+	[end]
+
+	# after what may have moved it: where a parameter that's inside an element is now; keeps eax and edx
+	[InsideAgain: ref VariableSymbol p;]
+		Word still: (X86.NewLabel: 'still');
+		int told: (RecordSize) * (Moves.ToldAt: X86Calls.current p);
+		str label: (X86.T: p.label);
+		call X86.E: ('mov ' X86.cx ', ' X86.q ' [' (X86.T: told_home) ']');
+		call X86.E: ('test ' X86.cx ', ' X86.cx);
+		call X86.To: 'jz' still;
+		if told is not 0 call X86.E: ('add ' X86.cx ', ' told);
+		call InsideNow: (Words.Text: p.name);
+		call X86.To: 'jz' still;
+		if p.text_ref
+			call X86.E: 'push eax';
+			call X86.E: ('mov ' X86.ax ', ' X86.q ' [' label ']');
+			call X86.E: ('mov ' X86.q ' [eax], ' X86.cx);
+			call X86.E: 'pop eax';
+		;;
+		else
+			call X86.E: ('mov ' X86.q ' [' label '], ' X86.cx);
+		;;
+		if p.type.open call NoneLeft: label still;
+		call X86.Here: still;
+	[end]
+
+	# an array in an element that isn't there any more (ecx is 0) has none
+	[NoneLeft: ptr<u8> view: 0; Word on: Word.NONE;]
+		call X86.E: ('test ' X86.cx ', ' X86.cx);
+		call X86.To: 'jnz' on;
+		call X86.E: ('mov dword [' view ' + ' X86.view_count '], 0');
+		call X86.E: ('mov dword [' view ' + ' X86.view_max '], 0');
+	[end]
+
+	[InsideNow: ptr<u8> name: '';]
+		uses_inside is true;
+		call X86.E: ('call phi_inside_now     ; ' name ' may have moved');
+	[end]
+
+	# phi_inside_now: ecx = a record; gives in ecx where that is now (0 when its element is past the room of what the array
+	# was given instead: using it is an error), and ZF for a record that says nothing. Changes ecx alone.
+	[InsideRoutine]
+		if not uses_inside return;
+		ptr<u8> eax: X86.ax;
+		ptr<u8> ecx: X86.cx;
+		ptr<u8> edx: X86.dx;
+		str q: X86.q;
+		call X86.Line: '';
+		call X86.Comment: 'where something inside an array\'s element is now: ecx = its record';
+		call X86.Label: 'phi_inside_now';
+		call X86.E: 'push eax';
+		call X86.E: 'push edx';
+		call X86.E: ('mov ' eax ', ' q ' [ecx]      ; where the array keeps where its elements are');
+		call X86.E: ('test ' eax ', ' eax);
+		call X86.E: 'jz .done';
+		call X86.E: ('mov edx, [eax + ' X86.view_max ']');
+		call X86.E: ('imul ' edx ', ' q ' [ecx + ' (2 * X86.slot) ']');
+		call X86.E: ('mov ' ecx ', ' q ' [ecx + ' X86.slot ']   ; how far into them it is');
+		call X86.E: ('cmp ' ecx ', ' edx);
+		call X86.E: 'jb .there';
+		call X86.E: ('xor ' ecx ', ' ecx);
+		call X86.E: 'jmp .now';
+		call X86.Label: '.there';
+		call X86.E: ('add ' ecx ', ' q ' [eax]');
+		call X86.Label: '.now';
+		call X86.E: 'test esp, esp';
+		call X86.Label: '.done';
+		call X86.E: 'pop edx';
+		call X86.E: 'pop eax';
+		call X86.E: 'ret';
+	[end]
+
 	# phi_look_again: ecx = a view; eax and edx, a call's result, are kept
 	[Routine]
+		call InsideRoutine;
 		if not uses return;
 		ptr<u8> eax: X86.ax;
 		ptr<u8> ecx: X86.cx;

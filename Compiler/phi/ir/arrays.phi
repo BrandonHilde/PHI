@@ -101,9 +101,12 @@ phi.FormArrays:Library
 
 	# an array parameter (int list[]) of numbers, structs or objects: a view the caller pushes
 	[ArrayParameter: ref VariableSymbol p; : bln]
-		if not p.type.open return false;
-		if (p.type.IsTextTable) return true;
-	[end: p.type.kind is not TypeKind.STR and (Form.Reachable: (Types.Element: p.type))]
+	[end: (GivesView: p.type)]
+
+	[GivesView: ptr<PhiType> t: 0; : bln]
+		if not t.open return false;
+		if (t.IsTextTable) return true;
+	[end: t.kind is not TypeKind.STR and (Form.Reachable: (Types.Element: t))]
 
 	# an array this form adds to and cuts short: of numbers, an [atmost N] one or one that grows
 	[Resizable: ref Expr array; : bln]
@@ -144,6 +147,11 @@ phi.FormArrays:Library
 		if not p.type.open or p.growing_array return false;
 	[end: (Types.Element: p.type) is (Types.Element: t) and (p.type.IsTextTable) is (t.IsTextTable)]
 
+	# whether what a parameter was given can be inside an element of an array of type t
+	[MayBeInside: ref VariableSymbol p; ptr<PhiType> t: 0; : bln]
+		if (t.IsTextTable) return false;
+	[end: p.within & (Moves.Bit: t) is not 0]
+
 	# Room for count elements in an array of type t that grows, its view's. Its elements may move, and the method's own
 	# array parameters can be this array (call Double: list; with [Double: int from[];] list++ from;) or a part of it:
 	# each that is looks where they are now, as the generator's MakeRoom has it.
@@ -151,13 +159,10 @@ phi.FormArrays:Library
 		int size: ((Types.Element: t).ElementSize);
 		bln texts: (t.IsTextTable);
 		ptr<PhiType> place: (Types.PointerTo: Types.u8_);
-		Word views[];
+		ref VariableSymbol views[];
 		while each p in Form.method_.parameters
-			if (MayView: p t)
-				Word home: Form.facts:(Form.FactsOf: p).param_view;
-				if home is not Word.NONE
-					views++ home;
-				;;
+			if (MayView: p t) and Form.facts:(Form.FactsOf: p).param_view is not Word.NONE or (MayBeInside: p t)
+				views++ p;
 			;;
 		;;
 		if views.len is 0
@@ -180,8 +185,26 @@ phi.FormArrays:Library
 		if size is not 1
 			call Put.By: BinOp.MUL bytes bytes size;
 		;;
-		while each home in views
-			VReg its: (Put.AddressOf: home);
+		while each p in views
+			if not p.type.open
+				# (a struct, self, or a text's slot: inside an element of what moved, it moved as well)
+				VReg was: (FormAgain.PlaceNow: p);
+				VReg far: (Put.Address);
+				VReg moves: (Put.Address);
+				call Put.Two: BinOp.SUB far was before;
+				ref Block within;
+				ref Block after;
+				call Put.Block: within;
+				call Put.Block: after;
+				call Put.Branch: Cond.LT_U far (Ir.Of: bytes) within after;
+				call Form.Enter: within;
+				call Put.Two: BinOp.ADD moves now far;
+				call FormAgain.SetPlace: p (Ir.Of: moves);
+				call Put.Jump: after;
+				call Form.Enter: after;
+				continue;
+			;;
+			VReg its: (Put.AddressOf: Form.facts:(Form.FactsOf: p).param_view);
 			VReg elements: (Put.LoadAt: its 0 place);
 			VReg apart: (Put.Address);
 			call Put.Two: BinOp.SUB apart elements before;
@@ -806,6 +829,22 @@ phi.FormArrays:Library
 	[end: d]
 
 	# ---------------------------------------------------------------- given to a method
+
+	# An array given to a call. again: a later argument may move it; place: which of what the call says of its arguments'
+	# places it is, when it's inside an element of one that may move, or -1.
+	[Give: CallI call_; ref Expr array; bln again: false; int place: 0; ref PlacesSaid said; KeptArguments kept;]
+		call Pass: call_ array;
+		bln place_again: false;
+		if place >= 0
+			call FormAgain.SayPlace: call_ said place kept false;
+			place_again is said.places:place.again;
+		;;
+		int looked_at: -1;
+		if place_again
+			looked_at is place;
+		;;
+		if again or place_again call FormAgain.Keep: call_ kept again looked_at;
+	[end]
 
 	# An array given for an array parameter: in 64-bit code how many it has and the most it holds as one value (the
 	# most above), and its elements' address, as the generator's PushArrayView64; in 32-bit code the most, how many,

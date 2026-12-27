@@ -4265,6 +4265,13 @@ less after the array itself was given a shorter one, `list is other;`.) `while e
 over an array of structs is the same when `spots` grows in the loop, or in what the loop calls:
 `x` is still the array's own element.
 
+So is what's inside one of its elements. After `call Move: spots:0;`, `call spots:0.Move;`,
+`call Fill: spots:0.sides;` or `call Rename: spots:0.name;`, the method has that element, or that
+part of it, wherever the array is when it uses it. A method that makes the array shorter shouldn't
+go on with an element past its end: that's what is left in the array's room, or an error, as using
+an empty object is, when the array has no room there. (An address the program takes itself,
+`addr spots:0`, is a number like any other: it stays where it was.)
+
 ```phi
 [Sum: int numbers[];]
     int total: 0;

@@ -290,7 +290,7 @@ phi.X86Arrays:Library
 		ref VariableSymbol views[];
 		if X86Calls.current exists
 			while each p in X86Calls.current.parameters
-				if (FormArrays.MayView: p t)
+				if (FormArrays.MayView: p t) or (FormArrays.MayBeInside: p t)
 					views++ p;
 				;;
 			;;
@@ -312,11 +312,24 @@ phi.X86Arrays:Library
 		while each p in views
 			Word other: (X86.NewLabel: 'another');
 			call X86.E: ('mov ' X86.bx ', ' X86.q ' [' (X86.T: p.label) ']');
-			call X86.E: ('sub ' X86.bx ', ' X86.cx '             ; how far into them ' (X86.T: p.name) '\'s are');
+			if p.text_ref call X86.E: ('mov ' X86.bx ', ' X86.q ' [ebx]');
+			str are: '\'s are';
+			if not p.type.open
+				are is ' is';
+			;;
+			call X86.E: ('sub ' X86.bx ', ' X86.cx '             ; how far into them ' (X86.T: p.name) are);
 			call X86.E: ('cmp ' X86.bx ', ' X86.dx);
 			call X86.To: 'jae' other;
 			call X86.E: ('add ' X86.bx ', ' X86.q ' [eax]');
-			call X86.E: ('mov ' X86.q ' [' (X86.T: p.label) '], ' X86.bx);
+			if p.text_ref
+				call X86.E: 'push eax';
+				call X86.E: ('mov ' X86.ax ', ' X86.q ' [' (X86.T: p.label) ']');
+				call X86.E: ('mov ' X86.q ' [eax], ' X86.bx);
+				call X86.E: 'pop eax';
+			;;
+			else
+				call X86.E: ('mov ' X86.q ' [' (X86.T: p.label) '], ' X86.bx);
+			;;
 			if (t.IsTextTable)
 				call X86.E: ('mov ebx, [eax + ' X86.view_max ']');
 				call X86.E: ('mov [' (X86.T: p.label) ' + ' X86.view_max '], ebx   ; (the rooms are that far after the texts)');

@@ -1,0 +1,428 @@
+# Harder ones of elements_that_move: what a method was given inside an element of an array that grows, where the array moves
+# in the middle of a statement, more than once, from several calls down, in an object, or before the call is made at all.
+# runs only in 32 and 64 bits: 16-bit code has no arrays that grow
+
+struct.Bit
+{
+	int a;
+	int b;
+	[Bumped]
+		call ElementsThatMoveMore.Grow;
+		a++ 7;
+		call ElementsThatMoveMore.Grow;
+		b is a;
+	[end]
+}
+struct.Row
+{
+	int x;
+	int nums[4];
+	int some[atmost 5];
+	Bit bits[3];
+	str name: [20];
+	i64 wide;
+	f64 real;
+	u8 small;
+	[AddsUp]
+		x++ (ElementsThatMoveMore.Grown);
+	[end]
+	[SumsUp]
+		x is x + (ElementsThatMoveMore.Grown) + x;
+	[end]
+	[Indexed]
+		nums:(ElementsThatMoveMore.One) is (ElementsThatMoveMore.Grown);
+	[end]
+	[Wide]
+		wide is wide + (ElementsThatMoveMore.Grown);
+		real is real * 2.0;
+		call ElementsThatMoveMore.Grow;
+		real is real + 0.5;
+		wide++ 1;
+	[end]
+	[Named]
+		name is (ElementsThatMoveMore.GrownText);
+		name++ (ElementsThatMoveMore.GrownText) x;
+	[end]
+	[Copied]
+		bits:1 is (ElementsThatMoveMore.GrownBit);
+	[end]
+	[Each: int by; : int]
+		int sum: 0;
+		while each b in bits
+			b.a++ by;
+			call ElementsThatMoveMore.Grow;
+			b.b is b.a;
+			sum++ b.b;
+		;;
+	[end: sum]
+	[Nested]
+		while each b in bits
+			call b.Bumped;
+		;;
+	[end]
+	[Texty: str target; : str]
+		call ElementsThatMoveMore.Grow;
+		target is 'told';
+	[end: (name x)]
+}
+struct.Holder
+{
+	Row kept[];
+	int n;
+	[Add]
+		kept++;
+	[end]
+	[First]
+		call ElementsThatMoveMore.Write: kept:0 41;
+		n is kept:0.x;
+	[end]
+}
+struct.Counter
+{
+	int n;
+	[Add: int by;]
+		call ElementsThatMoveMore.MoreLinks;
+		n++ by;
+	[end]
+}
+
+struct.Store
+{
+	Row rows[];
+	new Holder boxes[];
+	new Holder one;
+}
+
+phi.ElementsThatMoveMore:Library
+{
+	new Store s;
+	Counter c0;
+	Counter c1;
+	ptr<Counter> links[];
+	Row few[];
+	int junk[];
+	int wrong: 0;
+	int tried: 0;
+	int nexts: 0;
+	bln shrink: false;
+
+	call Harder1;
+	call Harder2;
+	log tried ' tried, ' wrong ' wrong\n';
+
+	[Ready: : bln]
+		call Fill;
+	[end: true]
+	[Is: str what; bln right: false;]
+		tried++;
+		if right return;
+		wrong++;
+		log 'wrong: ' what '\n';
+	[end]
+	[Set: Row r; int i;]
+		r.x is 5 + i;
+		r.name is ('row' i);
+		r.wide is 5000000000;
+		r.real is 1.5;
+		r.some.len is 0;
+		while int k: 0; k < 4; k++;
+			r.nums:k is 10 * k;
+		;;
+		r.some++ 1 2 3;
+		while int k: 0; k < 3; k++;
+			r.bits:k.a is k + 1;
+			r.bits:k.b is 0;
+		;;
+	[end]
+	[Fill]
+		new Store fresh;
+		s is fresh;
+		new Holder single;
+		s.one takes single;
+		nexts is 0;
+		shrink is false;
+		few.len is 0;
+		few++;
+		few:0.x is 900;
+		while int i: 0; i < 4; i++;
+			s.rows++;
+			call Set: s.rows:i i;
+			s.one.kept++;
+			call Set: s.one.kept:i i;
+		;;
+		while int b: 0; b < 3; b++;
+			s.boxes++;
+			new Holder box;
+			s.boxes:b takes box;
+			call s.boxes:b.Add;
+			call s.boxes:b.Add;
+			call Set: s.boxes:b.kept:0 b;
+			call Set: s.boxes:b.kept:1 b;
+		;;
+	[end]
+	[Grow]
+		if shrink
+			s.rows is few;
+			call Trash;
+			return;
+		;;
+		int more: s.rows.len * 2 + 4;
+		while s.rows.len < more
+			s.rows++;
+			s.one.kept++;
+			while int b: 0; b < s.boxes.len; b++;
+				s.boxes:b.kept++;
+			;;
+		;;
+		call Trash;
+	[end]
+	[Trash]
+		while int i: 0; i < 60; i++;
+			int waste[];
+			while int j: 0; j < 40 + i * 7; j++;
+				waste++ 77777;
+			;;
+			junk++ waste.len;
+		;;
+	[end]
+	[Grown: : int]
+		call Grow;
+	[end: 9]
+	[One: : int]
+		call Grow;
+	[end: 1]
+	[Next: : int]
+		nexts++;
+	[end: nexts - 1]
+	[GrownText: : str]
+		call Grow;
+	[end: 'new']
+	[GrownBit: : Bit]
+		Bit made;
+		made.a is 33;
+		made.b is 34;
+		call Grow;
+	[end: made]
+	[Write: Row r; int v;]
+		call Grow;
+		r.x is v;
+	[end]
+	[Mixed: i64 w; Row r; f64 f; str given; Row q; u8 k; : int]
+		call Grow;
+		r.x is r.x + k;
+		q.x is q.x * 2;
+		r.wide is w;
+		q.real is f;
+		q.name is given;
+	[end: r.x + q.x]
+	[Filled: int a[]; : int]
+		int n: a.len;
+		call Grow;
+		a:0 is a:0 + 100;
+	[end: n + a:0 + a:2]
+	[Texts: chr c[]; : int]
+		call Grow;
+		c:0 is 'Z';
+	[end: c.len]
+	[Own: str given: ''; int k; : str]
+	[end: (given k)]
+	[Into: str given; int k;]
+		call Grow;
+		given is ('set' k);
+	[end]
+	[Swap: Row a; Row b;]
+		int t: a.x;
+		call Grow;
+		a.x is b.x;
+		call Grow;
+		b.x is t;
+	[end]
+	[Deep: Row r; int n;]
+		if n > 0
+			call Deep: r (n - 1);
+			r.x++;
+		;;
+		if n is 0 call Grow;
+	[end]
+	[Of: Holder h;]
+		call Write: h.kept:1 77;
+		call h.kept:1.AddsUp;
+		call Is: 'in an object given' (h.kept:1.x is 86);
+	[end]
+	[Among: Row all[];]
+		call Write: all:2 66;
+		call all:2.AddsUp;
+		call Is: 'an element of an array given' (all:2.x is 75);
+		while each r in all
+			call r.AddsUp;
+		;;
+	[end]
+	[Read: Row r; : int]
+		call Grow;
+	[end: r.x]
+	[MoreLinks]
+		while int i: 0; i < 200; i++;
+			links++ addr c0;
+		;;
+		call Trash;
+	[end]
+	[LinksGrown: : int]
+		call MoreLinks;
+	[end: 4]
+	[Counts: ptr<Counter> c; int by;]
+		c.n++ by;
+	[end]
+	[EachOf: Row all[];]
+		while each r in all
+			call Is: 'an array in each of an array given' ((Filled: r.nums) is 124);
+			call Is: 'an array in each of an array given, written' (r.nums:0 is 100);
+			break;
+		;;
+	[end]
+	[Harder1]
+		if (Ready)
+			call s.rows:1.AddsUp;
+			call Is: 'x++ (Grown)' (s.rows:1.x is 15);
+			call s.rows:1.SumsUp;
+			call Is: 'x + (Grown) + x' (s.rows:1.x is 39);
+		;;
+		if (Ready)
+			call s.rows:1.Indexed;
+			call Is: 'nums:(One) is (Grown)' (s.rows:1.nums:1 is 9);
+		;;
+		if (Ready)
+			call s.rows:1.Wide;
+			call Is: 'an i64 and an f64' (s.rows:1.wide is 5000000010 and s.rows:1.real is 3.5);
+		;;
+		if (Ready)
+			call s.rows:2.Named;
+			call Is: 'a sized text' (s.rows:2.name is 'newnew7');
+		;;
+		if (Ready)
+			call s.rows:2.Copied;
+			call Is: 'a struct stored' (s.rows:2.bits:1.a is 33 and s.rows:2.bits:1.b is 34);
+		;;
+		if (Ready)
+			call Is: 'each of its own' ((s.rows:3.Each: 10) is 36);
+			call Is: 'each of its own, kept' (s.rows:3.bits:0.b is 11 and s.rows:3.bits:2.b is 13);
+		;;
+		if (Ready)
+			call s.rows:3.Nested;
+			call Is: 'each of its own, one deeper' (s.rows:3.bits:0.b is 8 and s.rows:3.bits:2.b is 10);
+		;;
+		if (Ready)
+			call Write: s.boxes:(Next).kept:0 31;
+			call Is: 'a call in an index, once' (nexts is 1 and s.boxes:0.kept:0.x is 31);
+			call s.boxes:(Next).kept:1.AddsUp;
+			call Is: 'a call in an index, its own method' (nexts is 2 and s.boxes:1.kept:1.x is 15);
+		;;
+		if (Ready)
+			call Is: 'mixed' ((Mixed: 7000000000 s.rows:0 2.25 'other' s.rows:1 3) is 20);
+			call Is: 'mixed, written' (s.rows:0.x is 8 and s.rows:1.x is 12 and s.rows:0.wide is 7000000000 and s.rows:1.real is 2.25 and s.rows:1.name is 'other');
+		;;
+		if (Ready)
+			call Is: 'an array with a most' ((Filled: s.rows:2.some) is 107);
+			call Is: 'an array with a most, written' (s.rows:2.some:0 is 101);
+		;;
+		if (Ready)
+			call Is: 'its characters' ((Texts: s.rows:2.name) is 4);
+			call Is: 'its characters, written' (s.rows:2.name is 'Zow2');
+		;;
+		if (Ready)
+			call Is: 'its text, then what moves it' ((Own: s.rows:2.name (Grown)) is 'row29');
+			call Is: 'its text in an object, then what moves it' ((Own: s.boxes:(Next).kept:1.name (Grown)) is 'row09' and nexts is 1);
+		;;
+		if (Ready)
+			call Into: s.rows:1.name 4;
+			call Is: 'its text, written after' (s.rows:1.name is 'set4');
+			call Into: s.boxes:(Next).kept:0.name (Grown);
+			call Is: 'its text in an object, written after' (s.boxes:0.kept:0.name is 'set9' and nexts is 1);
+		;;
+		if (Ready)
+			call Swap: s.rows:0 s.rows:3;
+			call Is: 'swapped' (s.rows:0.x is 8 and s.rows:3.x is 5);
+			call Swap: s.one.kept:0 s.rows:1;
+			call Is: 'swapped with another array' (s.one.kept:0.x is 6 and s.rows:1.x is 5);
+		;;
+		if (Ready)
+			call Deep: s.rows:1 6;
+			call Is: 'six deep' (s.rows:1.x is 12);
+		;;
+		if (Ready)
+			call Of: s.one;
+			call Of: s.boxes:2;
+			call s.one.First;
+			call Is: 'a field of the object it is in' (s.one.n is 41);
+		;;
+	[end]
+	[Harder2]
+		if (Ready)
+			call Among: s.rows;
+			call Is: 'each of an array given' (s.rows:0.x is 14 and s.rows:2.x is 84);
+		;;
+		if (Ready)
+			shrink is true;
+			call Is: 'a shorter one in its place' ((Read: s.rows:0) is 900);
+		;;
+		if (Ready)
+			str told: 'x';
+			call Is: 'gives a text' ((s.rows:1.Texty: told) is 'row16' and told is 'told');
+			call Is: 'gives a text, into its own' ((s.rows:1.Texty: s.rows:2.name) is 'row16' and s.rows:2.name is 'told');
+		;;
+		if (Ready)
+			method<Row int> way: addr Write;
+			call way: s.rows:2 55;
+			call Is: 'through a method value' (s.rows:2.x is 55);
+			call way: s.boxes:(Next).kept:1 56;
+			call Is: 'through a method value, a call in an index' (s.boxes:0.kept:1.x is 56 and nexts is 1);
+			Row alone;
+			alone.x is 1;
+			call way: alone 57;
+			call Is: 'through a method value, one alone' (alone.x is 57);
+		;;
+		if (Ready)
+			Row alone;
+			call Set: alone 0;
+			call alone.AddsUp;
+			call Write: alone 3;
+			call Is: 'one alone' (alone.x is 3);
+			new Holder mine;
+			call mine.Add;
+			call Write: mine.kept:0 8;
+			call Is: 'one of an own object' (mine.kept:0.x is 8);
+			Row local[];
+			local++;
+			call Write: local:0 9;
+			call Is: 'one of an own array' (local:0.x is 9);
+		;;
+		if (Ready)
+			while each r in s.rows
+				call Write: r 12;
+				call r.Named;
+				if r.x is 12 break;
+			;;
+			call Is: 'each, given' (s.rows:0.x is 12 and s.rows:0.name is 'newnew12');
+			while each b in s.boxes
+				while each r in b.kept
+					call Write: r 13;
+					break;
+				;;
+			;;
+			call Is: 'each of each, given' (s.boxes:2.kept:0.x is 13 and s.boxes:0.kept:0.x is 13);
+		;;
+		if (Ready) call EachOf: s.rows;
+		if (Ready)
+			links++ addr c1;
+			call Counts: links:0 (LinksGrown);
+			call Is: 'a pointer in an array, then what moves it' (c1.n is 4);
+			call links:0.Add: 3;
+			call Is: 'its method' (c1.n is 7);
+			method<ptr<Counter> int> way: addr Counter.Add;
+			call way: links:0 5;
+			call Is: 'its method through a value' (c1.n is 12);
+			method<ptr<Counter> int> other: addr Counts;
+			call other: links:0 (LinksGrown);
+			call Is: 'a pointer through a value' (c1.n is 16);
+		;;
+	[end]
+}

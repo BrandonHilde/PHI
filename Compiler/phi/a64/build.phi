@@ -505,6 +505,13 @@ phi.ArmBuild:Library
 		call A64.T: (A64.Symbol: m.label);
 		call A64.Line: ':';
 		int started: A64.code.bytes.len;
+		if m.takes_places
+			# what a method with a second entry starts with (semantics/moves.phi, and X86Again.ToldNothing): x9 = 0, in a form
+			# nothing else is written in, by which a call through an address knows it
+			call A64.Line: '\tand x9, xzr, xzr';
+			call A64.T: (A64.Symbol: (m.PlacesLabel));
+			call A64.Line: ':';
+		;;
 		call Emit.Method: fn m.label;
 		call Reach.Method: started;
 		if not A64.debug_info return true;

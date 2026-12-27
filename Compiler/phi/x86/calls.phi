@@ -94,7 +94,13 @@ phi.X86Calls:Library
 		when callee
 			is MethodSymbol m
 				ref MethodSymbol own: m as ref;
-				if (CanInline: own)
+				bln plain: true;            # (nothing to work out before: see PlaceFirst)
+				while each a in arguments.list
+					if (a.Head).first is not 0
+						plain is false;
+					;;
+				;;
+				if (CanInline: own) and plain
 					call Inline: own arguments;
 				;;
 				else
@@ -141,6 +147,10 @@ phi.X86Calls:Library
 		int pushed: 0;
 		int lent: X86Lending.lent.len;
 		GivenView views[];
+		ref PlacesSaid said;
+		ref MethodSignature unsigned;
+		ref Expr none;
+		call X86Again.Say: arguments m unsigned none said;
 		while int i: 0; i < count; i++;
 			ref VariableSymbol p: m.parameters:i;
 			ref Expr value;
@@ -153,9 +163,8 @@ phi.X86Calls:Library
 			if (p.type.IsFloat) or (p.type.IsWide)
 				int one: (WideOrFloat: p.type value);
 				pushed++ one;
-				continue;
 			;;
-			if p.type.open
+			elif p.type.open
 				int one: (View: value);
 				pushed++ one;
 				GivenView given;
@@ -163,15 +172,17 @@ phi.X86Calls:Library
 				given.pushed is pushed;
 				given.type is p.type;
 				views++ given;
-				continue;
 			;;
-			if p.text_ref
+			elif p.text_ref
 				call TextRef: value;
 				pushed++ X86.slot;
-				continue;
 			;;
-			call Argument: p.type value;
-			pushed++ X86.slot;
+			else
+				call PlaceFirst: value;
+				call Argument: p.type value;
+				pushed++ X86.slot;
+			;;
+			call X86Again.PlaceSaid_: said i pushed;
 		;;
 		if (m.return_type.IsString)
 			call ResultPlace: m.result_capacity X86.grow_results;
@@ -181,12 +192,29 @@ phi.X86Calls:Library
 			ref Expr last: arguments.list:(count - 1);
 			call CountCheck: m last;
 		;;
-		ref Expr none;
-		call X86Again.Given: views arguments pushed none;
-		call X86.To: 'call' m.label;
+		call X86Again.Given: views arguments pushed said none;
+		call X86Again.Call: said m;
 		call Drop: pushed;
 		call X86Again.Look: (Moves.OfMethod: m);
 		call X86Lending.TakeBack: lent;
+	[end]
+
+	# a struct given out of an array that grows, or its sized text for a method's own str: see Settling.Given
+	[PlaceFirst: ref Expr e;]
+		if e is empty return;
+		bln place: false;
+		if e is AddrExpr a
+			place is true;
+		;;
+		elif ((Binder.TypeOf: e).IsInlineText)
+			if e is IndexExpr i
+				place is true;
+			;;
+			elif e is MemberExpr m
+				place is true;
+			;;
+		;;
+		if place call X86Statements.First: e;
 	[end]
 
 	# a number, a text's address, an object or a pointer, for a parameter of that type
@@ -283,6 +311,9 @@ phi.X86Calls:Library
 		int pushed: 0;
 		int lent: X86Lending.lent.len;
 		GivenView views[];
+		ref PlacesSaid said;
+		ref MethodSymbol unnamed;
+		call X86Again.Say: arguments unnamed p.signature p.target said;
 		while int i: 0; i < p.signature.parameters.len; i++;
 			ref Expr value: arguments.list:i;
 			ptr<PhiType> t: p.signature.parameters:i;
@@ -290,14 +321,12 @@ phi.X86Calls:Library
 				# str into: the caller's text and its room, as a call by name passes it
 				call TextRef: value;
 				pushed++ X86.slot;
-				continue;
 			;;
-			if (t.IsFloat) or (t.IsWide)
+			elif (t.IsFloat) or (t.IsWide)
 				int one: (WideOrFloat: t value);
 				pushed++ one;
-				continue;
 			;;
-			if t.open
+			elif t.open
 				int one: (View: value);
 				pushed++ one;
 				GivenView given;
@@ -305,28 +334,29 @@ phi.X86Calls:Library
 				given.pushed is pushed;
 				given.type is t;
 				views++ given;
-				continue;
-			;;
-			ptr<PhiType> its: (Binder.TypeOf: value);
-			if (t.IsString) and (IsWritten: its)
-				call X86Texts.NumberText: value;
 			;;
 			else
-				call X86Values.Of: value;
-				if (t.IsString) and not (IsText: its) call WrittenOut: its;
+				call PlaceFirst: value;
+				ptr<PhiType> its: (Binder.TypeOf: value);
+				if (t.IsString) and (IsWritten: its)
+					call X86Texts.NumberText: value;
+				;;
+				else
+					call X86Values.Of: value;
+					if (t.IsString) and not (IsText: its) call WrittenOut: its;
+				;;
+				call X86.E: 'push eax';
+				pushed++ X86.slot;
 			;;
-			call X86.E: 'push eax';
-			pushed++ X86.slot;
+			call X86Again.PlaceSaid_: said i pushed;
 		;;
 		if (p.signature.result.IsString)
 			call ResultPlace: 0 true;
 			pushed++ X86.slot;
 		;;
 		call X86Values.Of: p.target;
-		call X86Again.Given: views arguments pushed p.target;
-		if X86.bits64 call X86.E: 'call rax';
-		if X86.bits32 and not X86.bits64 call X86.E: 'call eax';
-		if not X86.bits32 call X86.E: 'call ax';
+		call X86Again.Given: views arguments pushed said p.target;
+		call X86Again.Call: said unnamed;
 		call Drop: pushed;
 		call X86Again.Look: Moves.ANY;
 		call X86Lending.TakeBack: lent;
@@ -716,7 +746,7 @@ phi.X86Calls:Library
 	[end: m.inlines is 1]
 
 	[Inlinable: ref MethodSymbol m; : bln]
-		if m.is_hook or m.is_interrupt_handler return false;
+		if m.is_hook or m.is_interrupt_handler or m.takes_places return false;
 		if not (m.return_type.IsVoid) and not (m.return_type.IsNumeric) return false;
 		while each p in m.parameters
 			if not (p.type.IsNumeric) or p.text_ref or p.decl.at_address exists return false;

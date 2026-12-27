@@ -489,6 +489,9 @@ phi.Form:Library
 		if m.is_interrupt_handler or m.is_hook
 			throw 'an event or interrupt handler';
 		;;
+		if m.takes_places
+			fn.told_home is (Homes: 1);
+		;;
 		while each p in m.parameters
 			ref VariableSymbol v: p;
 			if not (TakesParameter: v)

@@ -1,5 +1,6 @@
 # An interface's methods take arrays of any length, as any method does, and a whole array
 # copies into a str rows[] parameter (each of the caller's texts grows to fit).
+# runs only in 32 and 64 bits: 16-bit code has no interfaces
 interface.Scorer
 {
 	[Score: int points[];]
@@ -62,7 +63,7 @@ struct.Mover has Scorer
 	[end]
 }
 
-phi.InterfaceArrayParams:Kernel
+phi.InterfaceArrayParams:Library
 {
 	int more[];
 	str more_names[];

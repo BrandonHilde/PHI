@@ -1,0 +1,94 @@
+# For library_elements_program: a library whose methods move an array of its own while they have what's inside an element of
+# it, given by the library itself or by a program.
+struct.Leaf
+{
+	int x;
+	int parts[3];
+	str name: [12];
+
+	[Grow: int by;]
+		call Leaves.More;
+		x++ by;
+		parts:1 is x;
+	[end]
+}
+
+interface.Marks
+{
+	[Mark: Leaf l; int by;]
+}
+
+struct.Marker has Marks
+{
+	int times;
+
+	[Mark: Leaf l; int by;]
+		call Leaves.More;
+		l.x++ by;
+		times++;
+	[end]
+}
+
+phi.Leaves:Library
+{
+	Leaf leaves[];
+
+	# four, in an array that has room for no more
+	[Start]
+		Leaf fresh[];
+		leaves is fresh;
+		while int i: 0; i < 4; i++;
+			leaves++;
+			leaves:i.x is i + 1;
+			leaves:i.name is ('n' i);
+		;;
+	[end]
+
+	[More]
+		while int i: 0; i < 300; i++;
+			leaves++;
+		;;
+		while int j: 0; j < 3; j++;
+			Leaf b[];
+			while int i: 0; i < 60; i++;
+				b++;
+				b:i.x is 777;
+				b:i.parts:0 is 777;
+				b:i.name is 't777';
+			;;
+		;;
+	[end]
+
+	[Bump: Leaf l; int by;]
+		call More;
+		l.x++ by;
+	[end]
+
+	[Fill: int all[]; int with: 0;]
+		call More;
+		all:0 is with;
+	[end]
+
+	[Text: str s;]
+		call More;
+		s is 'changed';
+	[end]
+
+	[MarkTwice: Marks m; Leaf l; int by;]
+		call m.Mark: l by;
+		l.x++ 1;
+		call m.Mark: l by;
+	[end]
+
+	[Self: int at_: 0;]
+		call leaves:at_.Grow: 5;
+		call Bump: leaves:at_ 10;
+		call Fill: leaves:at_.parts 9;
+		call Text: leaves:at_.name;
+		new Marker marker;
+		new Marks m: marker;
+		call m.Mark: leaves:at_ 100;
+		method<Leaf int> way: addr Bump;
+		call way: leaves:at_ 1000;
+	[end]
+}

@@ -25,6 +25,8 @@ namespace Phi.Compiler.CodeGen
         {
             if (moves == 0 || !bits32) return;
             if (parameters && currentMethod != null)
+                foreach (VariableSymbol p in currentMethod.Parameters.Where(p => (p.Within & moves) != 0)) EmitInsideAgain(p);
+            if (parameters && currentMethod != null)
                 foreach (VariableSymbol p in currentMethod.Parameters.Where(p => (Moves.Bit(p.Type) & moves) != 0))
                 {
                     LoadAddress("ecx", p.Label);
@@ -44,9 +46,11 @@ namespace Phi.Compiler.CodeGen
         /// Before a call, with everything pushed: an array given to it that a later argument may have moved
         /// (call Sum: list (Grown);).
         /// </summary>
-        void EmitGivenAgain(List<(int Argument, int Pushed, PhiType Type)> views, List<Expr> arguments, int pushed, Expr? target = null)
+        void EmitGivenAgain(List<(int Argument, int Pushed, PhiType Type)> views, List<Expr> arguments, int pushed, PlacesSaid? said, Expr? target = null)
         {
             if (!bits32) return;
+            if (said != null)
+                foreach (PlaceSaid s in said.Places.Where(s => s.Again)) EmitGivenInsideAgain(said, s, pushed - s.Pushed);
             foreach (var (argument, at, type) in views)
             {
                 if ((Moves.After(arguments, argument, target) & Moves.Bit(type)) == 0) continue;
@@ -95,9 +99,221 @@ namespace Phi.Compiler.CodeGen
             Emit("pop eax");
         }
 
+        // ---------------------------------------------------------------- inside an element
+        //
+        // What a call gives that's inside an element of an array that grows (see Moves): the call has a
+        // record for each thing it could tell of (Moves.Told), in its own frame: where the array keeps
+        // where its elements are (0: nothing to say), how far into them this is, and the size of one. A
+        // method that needs them has a second entry, just after an instruction that says there are none
+        // (ToldNothing), which every other call of it starts at: there, ecx is where the records are.
+
+        /// <summary>and ecx, 0, in a form nothing else is written in: a call through an address knows by it a method that has the second entry.</summary>
+        const string ToldNothing = "db 0x83, 0xE1, 0x00     ; (called with nothing said of where what it's given is)";
+        const int ToldNothingBytes = 0x00E183;
+
+        int RecordSize => 3 * Slot;
+
+        /// <summary>Where this method keeps what it was told: the address of its caller's records, or 0.</summary>
+        string? toldHome;
+        bool usesInside;
+
+        /// <summary>Which of a call's arguments it says the place of, or null for none (method: null for a call through an address).</summary>
+        PlacesSaid? SayPlaces(List<Expr> arguments, List<(PhiType Type, bool Into)> takes, MethodSymbol? method, Expr? target = null)
+        {
+            if (!bits32 || Moves.Say(arguments, takes, method, target) is not PlacesSaid said) return null;
+            said.Records = AllocTemp(RecordSize * said.Count);
+            foreach (int k in said.Unsaid) Emit($"mov {Q} [{said.Records} + {RecordSize * k}], 0");
+            return said;
+        }
+
+        /// <summary>An argument has just been pushed: where it is, when the call says so.</summary>
+        void EmitPlaceSaid(PlacesSaid? said, int argument, int pushed)
+        {
+            if (said?.Of(argument) is not PlaceSaid s) return;
+            s.Pushed = pushed;
+            string record = $"{said!.Records} + {RecordSize * s.Record}", eax = R("eax"), ecx = R("ecx");
+            void Given()
+            {
+                Emit($"mov {ecx}, {Q} [esp]");
+                if (s.Into) Emit($"mov {ecx}, {Q} [ecx]");
+            }
+            // eax = where the array keeps where its elements are
+            void InArray(PhiType array, Action elements)
+            {
+                Emit($"mov {Q} [{record}], {eax}   ; inside an element of what's there");
+                Given();
+                elements();
+                Emit($"mov {Q} [{record} + {Slot}], {ecx}   ; this far into them");
+                Emit($"mov {Q} [{record} + {2 * Slot}], {array.Element.ElementSize}");
+            }
+            Moves.PlaceOf(s.Given, out Expr? array, out VariableSymbol? p);
+            if (array != null)
+            {
+                EmitViewAddress(array);
+                InArray(array.Type, () => Emit($"sub {ecx}, {Q} [eax]"));
+                return;
+            }
+            string done = NewLabel("said");
+            if (p!.Type.Open)
+            {
+                string inside = NewLabel("inside");
+                Emit($"mov {eax}, {Q} [{p.Label} + {ViewSource}]");
+                Emit($"test {eax}, {eax}");
+                Emit($"jz {inside}");
+                // (given whole, its view says it)
+                if (Moves.Whole(s.Given, p)) Emit($"mov {Q} [{record}], 0");
+                else InArray(p.Type, () => Emit($"sub {ecx}, {Q} [{p.Label}]"));
+                Emit($"jmp {done}");
+                Label(inside);
+            }
+            if (p.Within == 0) Emit($"mov {Q} [{record}], 0");
+            else
+            {
+                // what this method was told of the parameter, and how far into that this is
+                int told = RecordSize * Moves.ToldAt(currentMethod!, p);
+                string some = NewLabel("told");
+                Emit($"mov {eax}, {Q} [{toldHome}]");
+                Emit($"test {eax}, {eax}");
+                Emit($"jnz {some}");
+                Emit($"mov {Q} [{record}], {eax}");
+                Emit($"jmp {done}");
+                Label(some);
+                Emit($"mov {ecx}, {Q} [eax + {told}]");
+                Emit($"mov {Q} [{record}], {ecx}   ; what {p.Name} is inside of");
+                Emit($"mov {ecx}, {Q} [eax + {told + 2 * Slot}]");
+                Emit($"mov {Q} [{record} + {2 * Slot}], {ecx}");
+                Emit($"mov {eax}, {Q} [eax + {told + Slot}]");
+                Given();
+                Emit($"add {eax}, {ecx}");
+                Emit($"mov {ecx}, {Q} [{p.Label}]");
+                if (p.TextRef) Emit($"mov {ecx}, {Q} [ecx]");
+                Emit($"sub {eax}, {ecx}");
+                Emit($"mov {Q} [{record} + {Slot}], {eax}");
+            }
+            Label(done);
+        }
+
+        /// <summary>The call itself: at the method's second entry when it's told something (method null: through the address in eax).</summary>
+        void EmitToldCall(PlacesSaid? said, MethodSymbol? method)
+        {
+            if (said is { Tells: true })
+            {
+                if (method is { IsApart: true })
+                {
+                    LoadAddress("eax", method.Label);
+                    method = null;
+                }
+                if (method == null)
+                {
+                    string plain = NewLabel("untold");
+                    Emit($"test {R("eax")}, {R("eax")}");
+                    Emit($"jz {plain}");
+                    Emit("mov edx, [eax]");
+                    Emit("and edx, 0xFFFFFF");
+                    Emit($"cmp edx, 0x{ToldNothingBytes:X6}");
+                    Emit($"jne {plain}              ; (a method that needn't be told)");
+                    Emit($"add {R("eax")}, 3");
+                    Label(plain);
+                }
+                LoadAddress("ecx", said.Records);
+            }
+            if (method != null) Emit($"call {(said is { Tells: true } ? method.PlacesLabel : method.Label)}");
+            else Emit(bits64 ? "call rax" : bits32 ? "call eax" : "call ax");
+        }
+
+        /// <summary>Before a call: what was pushed for an argument that's inside an element, where it is now. Keeps eax.</summary>
+        void EmitGivenInsideAgain(PlacesSaid said, PlaceSaid s, int at)
+        {
+            string still = NewLabel("still");
+            LoadAddress("ecx", $"{said.Records} + {RecordSize * s.Record}");
+            EmitInsideNow("it");
+            Emit($"jz {still}");
+            if (s.Into)
+            {
+                Emit($"mov {R("edx")}, {Q} [esp + {at}]");
+                Emit($"mov {Q} [edx], {R("ecx")}");
+            }
+            else Emit($"mov {Q} [esp + {at}], {R("ecx")}");
+            if (s.Type.Open) EmitNoneLeft($"esp + {at}", still);
+            Label(still);
+        }
+
+        /// <summary>After what may have moved it: where a parameter that's inside an element is now. Keeps eax and edx.</summary>
+        void EmitInsideAgain(VariableSymbol p)
+        {
+            string still = NewLabel("still");
+            int told = RecordSize * Moves.ToldAt(currentMethod!, p);
+            Emit($"mov {R("ecx")}, {Q} [{toldHome}]");
+            Emit($"test {R("ecx")}, {R("ecx")}");
+            Emit($"jz {still}");
+            if (told != 0) Emit($"add {R("ecx")}, {told}");
+            EmitInsideNow(p.Name);
+            Emit($"jz {still}");
+            if (p.TextRef)
+            {
+                Emit("push eax");
+                Emit($"mov {R("eax")}, {Q} [{p.Label}]");
+                Emit($"mov {Q} [eax], {R("ecx")}");
+                Emit("pop eax");
+            }
+            else Emit($"mov {Q} [{p.Label}], {R("ecx")}");
+            if (p.Type.Open) EmitNoneLeft(p.Label, still);
+            Label(still);
+        }
+
+        /// <summary>An array in an element that isn't there any more (ecx is 0) has none.</summary>
+        void EmitNoneLeft(string view, string on)
+        {
+            Emit($"test {R("ecx")}, {R("ecx")}");
+            Emit($"jnz {on}");
+            Emit($"mov dword [{view} + {ViewCount}], 0");
+            Emit($"mov dword [{view} + {ViewMax}], 0");
+        }
+
+        void EmitInsideNow(string name)
+        {
+            usesInside = true;
+            Emit($"call phi_inside_now     ; {name} may have moved");
+        }
+
+        /// <summary>
+        /// phi_inside_now: ecx = a record; gives in ecx where that is now (0 when its element is past the room of
+        /// what the array was given instead: using it is an error), and ZF for a record that says nothing. Changes
+        /// ecx alone.
+        /// </summary>
+        void EmitInsideRoutine()
+        {
+            if (!usesInside) return;
+            string eax = R("eax"), ecx = R("ecx"), edx = R("edx");
+            Line("");
+            Comment("where something inside an array's element is now: ecx = its record");
+            Label("phi_inside_now");
+            Emit("push eax");
+            Emit("push edx");
+            Emit($"mov {eax}, {Q} [ecx]      ; where the array keeps where its elements are");
+            Emit($"test {eax}, {eax}");
+            Emit("jz .done");
+            Emit($"mov edx, [eax + {ViewMax}]");
+            Emit($"imul {edx}, {Q} [ecx + {2 * Slot}]");
+            Emit($"mov {ecx}, {Q} [ecx + {Slot}]   ; how far into them it is");
+            Emit($"cmp {ecx}, {edx}");
+            Emit("jb .there");
+            Emit($"xor {ecx}, {ecx}");
+            Emit("jmp .now");
+            Label(".there");
+            Emit($"add {ecx}, {Q} [eax]");
+            Label(".now");
+            Emit("test esp, esp");
+            Label(".done");
+            Emit("pop edx");
+            Emit("pop eax");
+            Emit("ret");
+        }
+
         /// <summary>phi_look_again: ecx = a view; eax and edx, a call's result, are kept.</summary>
         void EmitLookAgainRoutine()
         {
+            EmitInsideRoutine();
             if (!usesLookAgain) return;
             string eax = R("eax"), ecx = R("ecx"), edx = R("edx");
             Line("");
