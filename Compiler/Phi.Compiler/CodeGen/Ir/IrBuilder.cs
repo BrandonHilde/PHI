@@ -213,7 +213,7 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 string home = fn.NewHome();
                 owned[v] = home;
-                fn.Owned.Add((home, v.Type.Struct!));
+                fn.Owned.Add((home, v.Type.Struct!, v.KeepsObject));
                 StoreObject((home, null, 0), Opnd.Const(0));
             }
             PlaceGrowingTexts();
@@ -276,7 +276,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 {
                     // empty to start with; each element's object freed where the method ends
                     Emit(new ZeroI { Place = FramePlace(v, 0), Size = (size + 7) / 8 * 8 });
-                    for (int k = 0; k < v.Type.Length; k++) fn.Owned.Add((FramePlace(v, PhiType.AddressSize * k), v.Type.Element.Struct!));
+                    for (int k = 0; k < v.Type.Length; k++) fn.Owned.Add((FramePlace(v, PhiType.AddressSize * k), v.Type.Element.Struct!, false));
                 }
             }
 
@@ -443,13 +443,46 @@ namespace Phi.Compiler.CodeGen.Ir
                 Enter(kept);
             }
             foreach (string slot in fn.OwnedTexts) Emit(new FreeTextI { Place = slot });
-            foreach (var (home, s) in fn.Owned)
+            foreach (var (home, s, keeps) in fn.Owned)
             {
                 VReg o = fn.NewAddress();
                 Emit(new LoadI { Dst = o, Place = home, Kind = Ptr });
-                Emit(new ObjCallI { Kind = "free", Struct = s, Arg = o });
+                Emit(new ObjCallI { Kind = keeps ? "release" : "free", Struct = s, Arg = o });
             }
         }
+
+        // ---------------------------------------------------------------- objects kept while a method has them
+
+        /// <summary>An argument just worked out: the object it is, or is in, is lent for the call (see <see cref="Lends"/>).</summary>
+        void Lend(Expr argument, CallI call)
+        {
+            if (argument.Lent is LentObject lent) Keep(lent.Slot, lent.Object != null ? Value(lent.Object) : call.Args[^1]);
+        }
+
+        /// <summary>After the call: what was lent to it is given back.</summary>
+        void TakeBack(List<Expr> arguments)
+        {
+            foreach (Expr a in arguments)
+                if (a.Lent != null) LetGo(a.Lent.Slot);
+        }
+
+        void Keep(VariableSymbol slot, Opnd obj)
+        {
+            VReg kept = fn.NewAddress();
+            Emit(new ObjCallI { Kind = "keep", Struct = slot.Type.Struct!, Arg = InReg(obj, Addr), Dst = kept });
+            StoreObject(SlotPlace(slot), kept);
+        }
+
+        void LetGo(VariableSymbol slot)
+        {
+            var place = SlotPlace(slot);
+            Opnd had = LoadObject(place);
+            if (had.IsImm && had.Imm == 0) return;
+            Emit(new ObjCallI { Kind = "release", Struct = slot.Type.Struct!, Arg = InReg(had, Addr) });
+            StoreObject(place, Opnd.Const(0));
+        }
+
+        (string? Home, VReg? Base, long Offset) SlotPlace(VariableSymbol slot) => ObjectPlace(new NameExpr { Name = slot.Name, Symbol = slot, Type = slot.Type });
 
         /// <summary>Where an object is kept: a method's own one's home, or a field's base and offset.</summary>
         (string? Home, VReg? Base, long Offset) ObjectPlace(Expr e)
@@ -1180,7 +1213,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     // threads, and a value kept in a register would be written back outside the
                     // lock, over theirs)
                     bool fenceable = !X86Generator.NeedsMemory(loop)
-                        && !SyntaxWalker.Nodes(loop).Any(n => n is FreeStmt or LockedStmt or AtomicStmt or AtomicExpr or StringBuildStmt
+                        && !SyntaxWalker.Nodes(loop).Any(n => n is FreeStmt or KeepStmt or LockedStmt or AtomicStmt or AtomicExpr or StringBuildStmt
                             || n is AssignStmt { Target.Type.IsString: true }
                             || n is Stmt inner && inner != loop && X86Generator.NeedsMemory(inner) && SyntaxWalker.Nodes(inner).Any(j => j is BreakStmt or ContinueStmt));
                     var holding = held.Count == 0 && fenceable ? HoldableIn(loop) : new List<VariableSymbol>();
@@ -1490,6 +1523,12 @@ namespace Phi.Compiler.CodeGen.Ir
 
                 case SetLengthStmt shrink:
                     SetLength(shrink);
+                    return;
+
+                case KeepStmt keep:
+                    Mark(keep);
+                    LetGo(keep.Slot);
+                    if (keep.Object != null) Keep(keep.Slot, Value(keep.Object));
                     return;
 
                 case FreeStmt { Owner: null, Releaser: MethodSymbol releaser } free:
@@ -3277,6 +3316,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     given.ArgKinds.Add(s.Parameters[i].IsString ? Ptr : KindOf(s.Parameters[i]));
                     SayPlace(given, said, said?.Of(i), kept);
                 }
+                Lend(arguments[i], given);
             }
             VReg target = InReg(Value(through.Target), Addr);
             GiveAgain(given, kept);
@@ -3311,12 +3351,14 @@ namespace Phi.Compiler.CodeGen.Ir
                 Emit(call);
                 LookAgain(Moves.Any);
                 TakeBackTexts(lentBefore);
+                TakeBack(arguments);
                 Emit(new ObjCallI { Kind = "free", Struct = s.Result.Struct!, Arg = call.Dst });
                 return null;
             }
             Emit(call);
             LookAgain(Moves.Any);
             TakeBackTexts(lentBefore);
+            TakeBack(arguments);
             return call.Dst;
         }
 
@@ -3388,6 +3430,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 if (ArrayParameter(callee.Parameters[i]))
                 {
                     GiveArray(call, given, given != null && (Moves.After(arguments, i) & Moves.Bit(pt)) != 0, said?.Of(i), said, kept);
+                    if (i < arguments.Count) Lend(arguments[i], call);
                     continue;
                 }
                 if (callee.Parameters[i].TextRef)
@@ -3397,6 +3440,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     call.Args.Add(TextRefArg(given!));
                     call.ArgKinds.Add(Ptr);
                     SayPlace(call, said, said?.Of(i), kept);
+                    Lend(arguments[i], call);
                     continue;
                 }
                 PlaceFirst(given);
@@ -3404,6 +3448,7 @@ namespace Phi.Compiler.CodeGen.Ir
                               : pt.IsVec ? ZeroVec() : IsF(pt) ? FloatConst(0.0) : Opnd.Const(0));
                 call.ArgKinds.Add(pt.IsString ? Ptr : KindOf(pt));
                 SayPlace(call, said, said?.Of(i), kept);
+                if (i < arguments.Count) Lend(arguments[i], call);
             }
             GiveAgain(call, kept);
             call.Told = ToldBy(said);
@@ -3462,12 +3507,14 @@ namespace Phi.Compiler.CodeGen.Ir
                 Emit(keep);
                 LookAgain(callee.Moves);
                 TakeBackTexts(lentBefore);
+                TakeBack(arguments);
                 Emit(new ObjCallI { Kind = "free", Struct = callee.ReturnType.Struct!, Arg = made });
                 return null;
             }
             Emit(call);
             LookAgain(callee.Moves);
             TakeBackTexts(lentBefore);
+            TakeBack(arguments);
             return call.Dst;
         }
 

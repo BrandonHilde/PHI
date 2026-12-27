@@ -1211,6 +1211,7 @@ struct.OwnedObject
 {
 	Word home;
 	ref StructSymbol of;
+	bln keeps;                  # it's someone else's, which this only keeps: given back, not freed
 }
 
 # What the optimiser did with a loop, and why not more, for PHI_IR_TRACE: at_ is where the loop's statement

@@ -9,6 +9,7 @@ use ir.values;
 use ir.text;
 use ir.arrays;
 use ir.again;
+use ir.objects;
 use ir.vecs;
 use syntax.tree;
 use semantics.binder;
@@ -197,6 +198,7 @@ phi.FormCalls:Library
 			if (FormArrays.GivesView: its)
 				u64 after: (Moves.After: arguments i) | (Moves.InExpression: through.target);
 				call FormArrays.Give: one arguments.list:i (after & (Moves.Bit: its) is not 0) place said kept;
+				call FormObjects.Lend: arguments.list:i one;
 				continue;
 			;;
 			if not s.lent:i call PlaceFirst: arguments.list:i;
@@ -209,6 +211,7 @@ phi.FormCalls:Library
 			;;
 			call Argument: one value (PassedAs: s.parameters:i);
 			if place >= 0 call FormAgain.SayPlace: one said place kept true;
+			call FormObjects.Lend: arguments.list:i one;
 		;;
 		one.target is (FormValues.InReg: (FormValues.Value: through.target) (Form.Addr));
 		call FormAgain.Give: one kept said;
@@ -230,12 +233,14 @@ phi.FormCalls:Library
 			call Form.Emit: one;
 			call FormAgain.Look: Moves.ANY;
 			call FormText.TakeBack: lent;
+			call FormObjects.TakeBack: arguments;
 			call Put.Free: s.result.struct_ one.dst;
 			return VReg.NONE;
 		;;
 		call Form.Emit: one;
 		call FormAgain.Look: Moves.ANY;
 		call FormText.TakeBack: lent;
+		call FormObjects.TakeBack: arguments;
 	[end: one.dst]
 
 	# a slot of this method's that grows for a text a call gives, empty to start with and freed at its end
@@ -345,10 +350,12 @@ phi.FormCalls:Library
 					again is ((Moves.After: arguments i) & (Moves.Bit: p.type) is not 0);
 				;;
 				call FormArrays.Give: one given again place said kept;
+				if i < given_count call FormObjects.Lend: arguments.list:i one;
 				continue;
 			;;
 			call Pass: one p given name;
 			if place >= 0 call FormAgain.SayPlace: one said place kept true;
+			if i < given_count call FormObjects.Lend: arguments.list:i one;
 		;;
 		call FormAgain.Give: one kept said;
 		one.told is (FormAgain.ToldBy: said);
@@ -380,12 +387,14 @@ phi.FormCalls:Library
 			call Form.Emit: one;
 			call FormAgain.Look: (Moves.OfMethod: callee);
 			call FormText.TakeBack: lent;
+			call FormObjects.TakeBack: arguments;
 			call Put.Free: gives.struct_ one.dst;
 			return VReg.NONE;
 		;;
 		call Form.Emit: one;
 		call FormAgain.Look: (Moves.OfMethod: callee);
 		call FormText.TakeBack: lent;
+		call FormObjects.TakeBack: arguments;
 	[end: one.dst]
 
 	# which of what a call says of its arguments' places an argument's is, or -1

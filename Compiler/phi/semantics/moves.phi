@@ -25,6 +25,7 @@ use semantics.builtins;
 use semantics.callees;
 use semantics.assigning;
 use semantics.state;
+use semantics.lends;
 
 # a kind of array: what its elements are, and whether they're texts in a table
 struct.ArrayKind
@@ -675,6 +676,9 @@ phi.Moves:Library
 				if a.of_method exists and not a.foreign_call
 					call HasAddress: a.of_method;
 					if not apart call GivenBy: a.of_method;
+				;;
+				elif a.of_method exists
+					call Lends.CalledBack: a.of_method;
 				;;
 			;;
 			else

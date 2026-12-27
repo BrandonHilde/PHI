@@ -376,6 +376,9 @@ phi.FormLoops:Library
 			is FreeStmt f
 				return 'free';
 			;;
+			is KeepStmt k
+				return 'keep';
+			;;
 			is UnsafeStmt u
 				return 'unsafe';
 			;;

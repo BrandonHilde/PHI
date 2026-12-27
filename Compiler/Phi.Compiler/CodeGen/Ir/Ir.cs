@@ -609,7 +609,7 @@ namespace Phi.Compiler.CodeGen.Ir
         /// <summary>The object copied from (set, assign), in rdx.</summary>
         public VReg? Second { get; init; }
 
-        /// <summary>What it gives back (clone: the copy), in rax.</summary>
+        /// <summary>What it gives back (clone: the copy; keep: the object, if it's lent now), in rax.</summary>
         public VReg? Dst { get; init; }
     }
 
@@ -947,8 +947,8 @@ namespace Phi.Compiler.CodeGen.Ir
         /// <summary>The elements of the method's own str tables whose texts grow: each slot and its room; freed when not in their own buffer.</summary>
         public List<(string Slot, string Room)> OwnedTableTexts { get; } = new();
 
-        /// <summary>The method's own objects: where each is kept, and its struct (freed at the end, in this order).</summary>
-        public List<(string Home, Semantics.StructSymbol Struct)> Owned { get; } = new();
+        /// <summary>The method's own objects: where each is kept, and its struct (freed at the end, in this order), or given back, when it only keeps it.</summary>
+        public List<(string Home, Semantics.StructSymbol Struct, bool Keeps)> Owned { get; } = new();
 
         /// <summary>
         /// In a program that catches errors, with objects of its own: how far below rbp the

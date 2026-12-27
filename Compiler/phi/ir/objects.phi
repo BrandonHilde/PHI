@@ -8,6 +8,7 @@ use ir.places;
 use syntax.tree;
 use semantics.binder;
 use semantics.convert;
+use semantics.settling;
 use semantics.types;
 use semantics.symbols;
 
@@ -135,4 +136,52 @@ phi.FormObjects:Library
 		call Put.ObjectLine: head.start;
 		call Put.Object: 'clone' Form.method_.return_type.struct_ from VReg.NONE copy;
 	[end: (Ir.Of: copy)]
+
+	# ---------------------------------------------------------------- objects kept while a method has them
+
+	# an argument just worked out: the object it is, or is in, is lent for the call (semantics/lends.phi)
+	[Lend: ref Expr argument; CallI one;]
+		ptr<ExprHead> head: (argument.Head);
+		if head.lent is 0 return;
+		ref VariableSymbol slot: head.lent.slot;
+		ref Expr object: head.lent.object;
+		if object exists
+			call Keep: slot (FormValues.Value: object);
+			return;
+		;;
+		call Keep: slot one.args:(one.args.len - 1);
+	[end]
+
+	# after the call: what was lent to it is given back
+	[TakeBack: Exprs arguments;]
+		while each a in arguments.list
+			ptr<ExprHead> head: (a.Head);
+			if head.lent is 0 continue;
+			ref VariableSymbol slot: head.lent.slot;
+			call LetGo: slot;
+		;;
+	[end]
+
+	[Keep: ref VariableSymbol slot; Opnd object;]
+		VReg kept: (Put.Address);
+		call Put.Object: 'keep' slot.type.struct_ (FormValues.InReg: object (Form.Addr)) VReg.NONE kept;
+		ObjectPlace there;
+		call SlotPlace: slot there;
+		call Form.StoreObject: there (Ir.Of: kept);
+	[end]
+
+	[LetGo: ref VariableSymbol slot;]
+		ObjectPlace there;
+		call SlotPlace: slot there;
+		Opnd had: (Form.LoadObject: there);
+		if (Ir.IsImm: had) and (Ir.Imm: had) is 0 return;
+		call Put.Release: slot.type.struct_ (FormValues.InReg: had (Form.Addr));
+		call Form.StoreObject: there Opnd.ZERO;
+	[end]
+
+	[SlotPlace: ref VariableSymbol slot; ObjectPlace there;]
+		ref Expr named_;
+		call Settling.Read: slot 0 0 named_;
+		call Place: named_ there;
+	[end]
 }

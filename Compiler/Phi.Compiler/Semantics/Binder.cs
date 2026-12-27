@@ -174,6 +174,9 @@ namespace Phi.Compiler.Semantics
         /// <summary>An assembly block that's there, but not in the version this code needs.</summary>
         sealed record MissingBlock(RawBlockDecl? Block, string Why);
         readonly Dictionary<string, StructSymbol> structs = new();
+
+        /// <summary>The unit that structs' methods, and the heap, are in.</summary>
+        UnitKind structUnit;
         readonly Dictionary<string, EnumSymbol> enums = new();
         readonly HashSet<VarDecl> loopCounters = new();
 
@@ -326,7 +329,7 @@ namespace Phi.Compiler.Semantics
             // a struct's methods belong to the program's main code: the OS classes of a 16-bit
             // program that has them (Library classes go there too), otherwise its only unit
             bool hasOs = program.Classes.Any(c => c.Base is KernelBase or LibraryBase);
-            UnitKind structUnit = userProgram ? UnitKind.Program : protectedMode ? UnitKind.Kernel : hasOs ? UnitKind.Os : UnitKind.Boot;
+            structUnit = userProgram ? UnitKind.Program : protectedMode ? UnitKind.Kernel : hasOs ? UnitKind.Os : UnitKind.Boot;
 
             foreach (ClassDecl cls in program.Classes)
             {
@@ -537,6 +540,7 @@ namespace Phi.Compiler.Semantics
             CheckPointerViews(program);
             CheckLentTwice();
             Moves.WorkOut(classScopes.Keys, library != null, program.CompiledLibraries);
+            LendObjects(program, library != null);
 
             foreach (var (cls, scope) in classScopes)
                 foreach (var (name, symbol) in scope.Names)
@@ -549,6 +553,45 @@ namespace Phi.Compiler.Semantics
             }
 
             return new BoundProgram { File = mainFile, Boot = boot, Os = os, Kernel = kernel, Program = user, Host = host, Library = library, Volatiles = volatiles };
+        }
+
+        /// <summary>
+        /// Objects that may be freed while a method has them are kept until it's done with them (see <see cref="Lends"/>),
+        /// with the heap's methods for it. A heap of the project's own needn't have them: nothing is kept then.
+        /// A program that keeps nothing goes without them.
+        /// </summary>
+        void LendObjects(ProgramNode program, bool forLibrary)
+        {
+            var heap = new[] { "Heap.Lend", "Heap.Gone", "Heap.Back" }.Select(name => methodsByFullName.GetValueOrDefault((structUnit, name))).ToList();
+            if (heap.Contains(null)) return;
+            Scope In(ClassDecl c, MethodSymbol? m) => m != null ? methodScopes[m.Decl] : classScopes[c];
+            VariableSymbol Declare(ClassDecl c, MethodSymbol? m, Node at, PhiType type)
+            {
+                string name = $"lent#{structCalls++}";
+                var decl = new VarDecl { Type = new TypeRef { Name = "int", Span = at.Span }, Name = name, NameSpan = at.Span, Span = at.Span };
+                DeclareHidden(decl, In(c, m));
+                return (VariableSymbol)decl.Symbol!;
+            }
+            void WorkedOutFirst(ClassDecl c, MethodSymbol? m, Expr argument, Expr place)
+            {
+                if (HasWrittenCall(place)) SettleIn(argument, place, In(c, m));
+            }
+            if (diagnostics.HasErrors) return;
+            var classes = classScopes.Where(c => c.Value.Unit == structUnit).Select(c => c.Key).ToList();
+            if (Lends.WorkOut(classes, structs.Values, forLibrary, program.CompiledLibraries.Any(), Declare, WorkedOutFirst))
+            {
+                // (free p;  asks whether it's lent as the end of an owned one does)
+                foreach (FreeStmt f in classes.SelectMany(c => c.Methods.SelectMany(m => m.Body).Concat(c.Body)).SelectMany(SyntaxWalker.Nodes).OfType<FreeStmt>())
+                    if (f.Pointer.Type is { IsPointer: true, Pointee: { IsStruct: true, Struct.IsLent: true } freed }) f.Owner = freed.Struct;
+                return;
+            }
+            foreach (MethodSymbol? m in heap)
+            {
+                units[structUnit].Methods.Remove(m!);
+                methodsByFullName.Remove((structUnit, m!.Name));
+                m.Decl.Owner.Methods.Remove(m.Decl);
+                m.Decl.Symbol = null;
+            }
         }
 
         /// <summary>What the code of the compiled libraries needs from the rest of the program, which only their lists say.</summary>

@@ -969,6 +969,23 @@ namespace Phi.Compiler.Syntax
         public Expr Value { get; init; } = null!;
     }
 
+    /// <summary>
+    /// Made by the binder (Semantics.Lends): the slot lets go of the object it kept, which is freed now if it was let go of
+    /// meanwhile, and keeps another, when there's one.
+    /// </summary>
+    public sealed class KeepStmt : Stmt
+    {
+        public Semantics.VariableSymbol Slot { get; init; } = null!;
+        public Expr? Object { get; init; }
+    }
+
+    /// <summary>An object lent to a call: what keeps it, and how it's reached (null: it's what's given itself).</summary>
+    public sealed class LentObject
+    {
+        public Semantics.VariableSymbol Slot { get; init; } = null!;
+        public Expr? Object { get; init; }
+    }
+
     // ---------------------------------------------------------------- expressions
 
     public abstract class Expr : Node
@@ -982,6 +999,9 @@ namespace Phi.Compiler.Syntax
         /// index is then a variable of the binder's own, and this sets it (Binder.Settle).
         /// </summary>
         public List<Stmt>? First { get; set; }
+
+        /// <summary>Set for what a call is given that's an object the call may free, or is in one: it's kept until the call is done (see Semantics.Lends).</summary>
+        public LentObject? Lent { get; set; }
     }
 
     public sealed class NumberExpr : Expr

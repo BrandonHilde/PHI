@@ -71,6 +71,7 @@ public class Dump { public StringBuilder o=new(); int depth; public bool bound;
   case AssignStmt n: { Open("AssignStmt",n.Span); E(n.Target); I((int)n.Op); E(n.Value); if (n.Values == null) A(" -"); else LE(n.Values); B(n.ValueIsWhole); B(n.Bare); Close(); break; }
   case WhenStmt n: { Open("WhenStmt",n.Span); E(n.Subject); A(" [" + n.Branches.Count); foreach (var x in n.Branches) WhenBranch(x); A("]"); if (n.Else == null) A(" -"); else LS(n.Else); Close(); break; }
   case ObjectAssignStmt n: { Open("ObjectAssignStmt",n.Span); E(n.Target); E(n.Value); I((int)n.Kind); W(n.Struct?.Name); B(n.TargetOwned); Close(); break; }
+  case KeepStmt n: { Open("KeepStmt",n.Span); W(n.Slot.Name); E(n.Object); Close(); break; }
   case StringBuildStmt n: { Open("StringBuildStmt",n.Span); E(n.Target); LE(n.Parts); B(n.Append); LE(n.AsideWhen); Close(); break; }
   case AppendStmt n: { Open("AppendStmt",n.Span); E(n.Target); LE(n.Values); Close(); break; }
   case AppendArrayStmt n: { Open("AppendArrayStmt",n.Span); E(n.Target); E(n.Source); E(n.Count); Close(); break; }

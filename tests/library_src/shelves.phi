@@ -1,0 +1,101 @@
+# For library_objects_program: a library whose methods have an object, or something in one, while it's let go of, by the
+# library itself, or by a program it calls back.
+struct.Book
+{
+	int pages;
+	int marks[3];
+	new str title;
+	new Book next;
+
+	[Read: : int]
+		call Shelves.Drop;
+	[end: pages + marks:1]
+}
+
+interface.Reader
+{
+	[Open: Book b; : int]
+	[Close: : int]
+}
+
+phi.Shelves:Library
+{
+	new Book first;
+	new Book all[];
+	new Book others[];
+	new Reader reader;
+
+	[Make: int pages; : Book]
+		new Book b;
+		b.pages is pages;
+		b.marks:1 is pages + 1;
+		b.title is ('book ' pages);
+	[end: b]
+
+	[Start]
+		others.len is 0;
+		first is (Make: 5);
+		first.next is (Make: 50);
+		all.len is 0;
+		while int i: 0; i < 3; i++;
+			all++ (Make: 10 * i);
+		;;
+	[end]
+
+	[Drop]
+		first is empty;
+		all.len is 0;
+		reader is empty;
+		while int i: 0; i < 12; i++;
+			others++ (Make: 7777);
+		;;
+	[end]
+
+	[Show: Book b; : str]
+		call Drop;
+	[end: (b.pages ' ' b.marks:1 ' ' b.title)]
+
+	[Marks: int m[]; str title; : int]
+		call Drop;
+		if title is not 'book 5' return 0 - 1;
+	[end: m:1]
+
+	[Own: : str]
+	[end: (Show: first)]
+
+	[OwnNext: : int]
+	[end: (Marks: first.next.marks first.title)]
+
+	[Each: : int]
+		int sum: 0;
+		while each b in all
+			sum++ b.pages;
+			if b.pages is 10
+				call Drop;
+				sum++ b.marks:1 * 100;
+				return sum;
+			;;
+		;;
+	[end: sum]
+
+	# (what it calls lets go of the book, or of the reader)
+	[Lend: Reader r; int which; : int]
+		int opened: (r.Open: all:which);
+	[end: opened * 100 + (r.Close)]
+
+	[LendOwn: Reader r; : int]
+		reader is r;
+	[end: (Lend: reader 1)]
+
+	[Wrong: Book b;]
+		call Drop;
+		throw ('wrong with ' b.title);
+	[end]
+
+	[WrongOwn: : str]
+		str said: '';
+		if call Wrong: first throws err
+			said is err.text;
+		;;
+	[end: said]
+}

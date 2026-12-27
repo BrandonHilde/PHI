@@ -75,6 +75,12 @@ struct.VariableSymbol has Symbol
 	bln holds_place;
 	u64 within;
 	bln changed;                # it's given another value by its name, or its address is taken
+
+	bln is_found;               # a while each's, or what an if or a when found something is (semantics/lends.phi)
+
+	# The binder's own: it keeps an object that something else has, for as long as a call or a loop needs it
+	# (semantics/lends.phi). It's given back, not freed.
+	bln keeps_object;
 	ref WhileEachStmt each_of;  # the while each whose struct, where it is in its array, it is
 
 	bln is_outside;             # a class variable whose storage is in other code: a compiled library's, or one the final build compiles
@@ -273,6 +279,13 @@ struct.StructSymbol
 	ref MethodSignature signatures[];
 	int table_start;            # where its methods start in a struct's type table, after every earlier interface's
 
+	# one of its objects may be lent (semantics/lends.phi), so what frees one asks the heap first
+	bln is_lent;
+	int held_at;                # its place in Lends.kinds, and 1
+	bln goes_known;             # what goes when one of its objects does is worked out:
+	u64 goes;                   # it, and what it owns
+	int met;                    # the last time that was worked out that came to this struct
+
 	# an empty list would read as 'owns nothing', and a check that relied on it would pass without a word
 	[OwnsObjects: : bln]
 		if not owned_slots_found
@@ -334,6 +347,8 @@ struct.MethodSymbol has Callee
 	int vec_use;                    # 1 when it uses a vec, 2 when it doesn't, 0 until that's asked (x86/about.phi)
 	u64 moves;                      # the kinds of array that may move while it runs (semantics/moves.phi),
 	bln moves_known;                # once that's worked out: any, until then
+	u64 frees;                      # the structs whose objects it may free, itself or by what it calls (semantics/lends.phi),
+	bln frees_known;                # for a method whose code is here
 
 	# One of its parameters may be inside an element of an array that moves while it runs: it has a second entry, for a
 	# caller that says where each is (semantics/moves.phi).

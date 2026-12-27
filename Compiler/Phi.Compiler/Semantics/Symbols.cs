@@ -382,6 +382,9 @@ namespace Phi.Compiler.Semantics
 
         /// <summary>True when the declaration must emit code where it appears.</summary>
         public bool NeedsInitCode { get; set; }
+
+        /// <summary>The binder's own: it keeps an object that something else has, for as long as a call or a loop needs it (see <see cref="Lends"/>). It's given back, not freed.</summary>
+        public bool KeepsObject { get; set; }
     }
 
     public sealed class ConstantSymbol : Symbol
@@ -484,6 +487,9 @@ namespace Phi.Compiler.Semantics
         public List<FieldSymbol> Fields { get; } = new();
         public int Size { get; set; }
         public bool LayoutDone { get; set; }
+
+        /// <summary>One of its objects may be lent (see <see cref="Lends"/>), so what frees one asks the heap first.</summary>
+        public bool IsLent { get; set; }
 
         /// <summary>What it starts on a multiple of: its largest field's alignment (see PhiType.Alignment).</summary>
         public int Alignment { get; set; } = 1;

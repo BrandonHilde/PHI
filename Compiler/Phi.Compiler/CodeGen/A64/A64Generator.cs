@@ -163,7 +163,7 @@ namespace Phi.Compiler.CodeGen.A64
             needed.Add("phi_fault_register");
             needed.Add("phi_main_thread");
             // (the program's own Heap, which the runtime calls by these names: EmitHeapEntries)
-            needed.ExceptWith(new[] { "phi_heap_alloc", "phi_heap_free" });
+            needed.ExceptWith(heapEntries.Select(e => e.Routine));
             foreach (string symbol in needed)
                 if (!Library.Provides(Target, symbol))
                     return NotYet(program.File, default, $"the library's {symbol}");

@@ -469,6 +469,8 @@ namespace Phi.Compiler.CodeGen
                     case WhileEachStmt each when (ValueArray(each.Array.Type) || each.Array.Type.TextTable || TextsInPlace(each.Array.Type) || StructArray(each.Array.Type) || ObjectArray(each.Array.Type)) && Place(each.Array):
                         foreach (Stmt t in each.Body) Statement(t);
                         return;
+                    case KeepStmt:
+                        return;
                     case FreeStmt { Owner: null, Releaser: not null } f:
                         Expression(f.Pointer);
                         return;
@@ -1889,7 +1891,7 @@ namespace Phi.Compiler.CodeGen
                         continue;
                     }
                     Emit($"mov {R("eax")}, {Q} [{v.Label}]   ; {v.Name}");
-                    Emit($"call {ObjectRoutine("free", v.Type.Struct!)}");
+                    Emit($"call {ObjectRoutine(v.KeepsObject ? "release" : "free", v.Type.Struct!)}");
                 }
                 Emit("pop eax");
                 if (wideResult) Emit("pop edx");
@@ -2343,7 +2345,7 @@ namespace Phi.Compiler.CodeGen
             callee is MethodSymbol method
             && (method.ReturnType.Kind == TypeKind.Void || OneRegister(method.ReturnType))
             && method.Parameters.All(p => OneRegister(p.Type) && !p.TextRef)
-            && arguments.All(SafeValue)
+            && arguments.All(a => a.Lent == null && SafeValue(a))
             && method.Parameters.Skip(arguments.Count).All(p => p.Decl.Values.All(SafeValue));
 
         /// <summary>
@@ -3262,7 +3264,7 @@ namespace Phi.Compiler.CodeGen
         {
             ReturnStmt => true,
             UnsafeStmt => false,
-            LockedStmt => true,
+            LockedStmt or KeepStmt => true,
             IfStmt i => Leaves(i.Condition),
             WhileStmt w => w.Init != null && NeedsMemory(w.Init) || Leaves(w.Condition) || w.Step != null && NeedsMemory(w.Step),
             WhenStmt w => Leaves(w.Subject) || w.Branches.Any(b => b.Values.Any(Leaves)),
@@ -3455,6 +3457,15 @@ namespace Phi.Compiler.CodeGen
                         Emit("pop eax");
                     }
                     Emit(o.Size switch { 1 => "out dx, al", 2 => "out dx, ax", _ => "out dx, eax" });
+                    break;
+
+                case KeepStmt keep:
+                    EmitLetGo(keep.Slot);
+                    if (keep.Object != null)
+                    {
+                        EmitExpr(keep.Object);
+                        EmitKeep(keep.Slot);
+                    }
                     break;
 
                 case FreeStmt { Owner: StructSymbol owner } f:
@@ -3958,7 +3969,7 @@ namespace Phi.Compiler.CodeGen
         {
             switch (callee)
             {
-                case MethodSymbol small when CanInline(small) && arguments.All(a => a.First == null):
+                case MethodSymbol small when CanInline(small) && arguments.All(a => a.First == null && a.Lent == null):
                     EmitInline(small, arguments);
                     break;
 
@@ -3975,6 +3986,7 @@ namespace Phi.Compiler.CodeGen
                     {
                         PushArgument(i);
                         EmitPlaceSaid(said, i, pushedBytes);
+                        if (i < arguments.Count) EmitLend(arguments[i]);
                     }
                     void PushArgument(int i)
                     {
@@ -4046,6 +4058,7 @@ namespace Phi.Compiler.CodeGen
                     if (pushedBytes > 0) Emit($"add {(bits32 ? "esp" : "sp")}, {pushedBytes}");
                     EmitLookAgain(Moves.Of(method));
                     TakeBackTexts(lentBefore);
+                    EmitTakeBack(arguments, method.ReturnType);
                     break;
                 }
 
@@ -4094,6 +4107,7 @@ namespace Phi.Compiler.CodeGen
                     {
                         PushArgument(i);
                         EmitPlaceSaid(said, i, pushed);
+                        EmitLend(arguments[i]);
                     }
                     void PushArgument(int i)
                     {
@@ -4141,9 +4155,47 @@ namespace Phi.Compiler.CodeGen
                     if (pushed > 0) Emit($"add {(bits32 ? "esp" : "sp")}, {pushed}");
                     EmitLookAgain(Moves.Of(pointer));
                     TakeBackTexts(lentBefore);
+                    EmitTakeBack(arguments, pointer.Signature.Result);
                     break;
                 }
             }
+        }
+
+        // ================================================================ objects kept while a method has them
+
+        /// <summary>An argument just pushed: the object it is, or is in, is lent for the call (see <see cref="Lends"/>).</summary>
+        void EmitLend(Expr given)
+        {
+            if (given.Lent is not LentObject lent) return;
+            if (lent.Object != null) EmitExpr(lent.Object);
+            else Emit($"mov {R("eax")}, [{R("esp")}]");
+            EmitKeep(lent.Slot);
+        }
+
+        /// <summary>After the call: what was lent to it is given back. Its result stays where it is.</summary>
+        void EmitTakeBack(List<Expr> arguments, PhiType result)
+        {
+            var lent = arguments.Where(a => a.Lent != null).ToList();
+            if (lent.Count == 0) return;
+            if (result.IsWide) Emit("push edx");
+            Emit("push eax                ; the result");
+            foreach (Expr a in lent) EmitLetGo(a.Lent!.Slot);
+            Emit("pop eax");
+            if (result.IsWide) Emit("pop edx");
+        }
+
+        /// <summary>eax = an object, or 0: it's kept until the slot lets go of it, unless something keeps it already.</summary>
+        void EmitKeep(VariableSymbol slot)
+        {
+            Emit($"call {ObjectRoutine("keep", slot.Type.Struct!)}");
+            Emit($"mov {Q} [{slot.Label}], {R("eax")}   ; {slot.Name}");
+        }
+
+        void EmitLetGo(VariableSymbol slot)
+        {
+            Emit($"mov {R("eax")}, {Q} [{slot.Label}]   ; {slot.Name}");
+            Emit($"call {ObjectRoutine("release", slot.Type.Struct!)}");
+            Emit($"mov {Q} [{slot.Label}], 0");
         }
 
         // ================================================================ indexes known to be in range
@@ -10327,6 +10379,11 @@ namespace Phi.Compiler.CodeGen
                     EmitTextRoutine(next.Kind);
                     continue;
                 }
+                if (next.Kind is "keep" or "release")
+                {
+                    EmitKeepRoutine(next.Kind, next.Struct);
+                    continue;
+                }
                 if (next.Struct.IsInterface)
                 {
                     EmitInterfaceRoutine(next.Kind, next.Struct);
@@ -10953,6 +11010,11 @@ namespace Phi.Compiler.CodeGen
             Emit($"test {R("eax")}, {R("eax")}");
             Emit("jz .done");
             Emit($"push eax                ; {Pushed(1)} the object");
+            if (s.IsLent)
+            {
+                EmitAskHeap("Heap.Gone", ObjectHeader(s));
+                Emit("jnz .done               ; a method has it: it goes when that's done with it");
+            }
             foreach (OwnedSlot slot in NotChain(s))
                 EmitSlotFree(slot, Pushed(1));
             if (chain is OwnedSlot c)
@@ -10978,6 +11040,39 @@ namespace Phi.Compiler.CodeGen
             Label(".done");
             Emit("mov esp, ebp");
             Emit("pop ebp");
+            Emit("ret");
+        }
+
+        /// <summary>eax = an object: one of the heap's questions about its memory, which starts before its type table. Not zero: yes.</summary>
+        void EmitAskHeap(string method, int header)
+        {
+            if (header != 0) Emit($"sub {R("eax")}, {header}              ; its memory starts before its type table");
+            Emit("push eax");
+            Emit($"call {HeapMethodLabel(method)}");
+            Emit($"add esp, {Slot}");
+            Emit("test al, al");
+        }
+
+        /// <summary>
+        /// keep: eax = an object, or 0; comes back as it when it's lent from now on, and as 0 when there's nothing to give
+        /// back: there's none, something keeps it already, or it isn't on the heap.
+        /// release: eax = what keep gave: it isn't lent any more, and it's freed if it was let go of meanwhile.
+        /// </summary>
+        void EmitKeepRoutine(string kind, StructSymbol s)
+        {
+            int header = s.IsInterface ? (bits64 ? 8 : 4) : ObjectHeader(s);
+            Emit($"test {R("eax")}, {R("eax")}");
+            Emit("jz .done");
+            Emit("push eax");
+            EmitAskHeap(kind == "keep" ? "Heap.Lend" : "Heap.Back", header);
+            Emit("pop eax");
+            if (kind == "keep")
+            {
+                Emit("jnz .done");
+                Emit("xor eax, eax");
+            }
+            else Emit($"jnz {ObjectRoutine("free", s)}");
+            Label(".done");
             Emit("ret");
         }
 
@@ -11161,12 +11256,20 @@ namespace Phi.Compiler.CodeGen
             Emit($"mov {R("eax")}, {Q} [eax]");
             Emit($"test {R("eax")}, {R("eax")}");
             Emit("jnz .reuse");
+            if (s.IsLent) Label(".new");
             EmitObjectAlloc(s);
             Emit($"mov {R("edx")}, {Pushed(1)}");
             Emit($"mov {Q} [edx], {R("eax")}");
             Emit("jmp .done");
             Label(".reuse");
             Emit($"push eax                ; {Pushed(2)} the object, emptied to be used again");
+            if (s.IsLent)
+            {
+                EmitAskHeap("Heap.Gone", ObjectHeader(s));
+                Emit("pop eax");
+                Emit("jnz .new                ; a method has it: it goes when that's done with it");
+                Emit("push eax");
+            }
             foreach (OwnedSlot slot in s.OwnedSlots)
                 EmitSlotFree(slot, Pushed(2));
             Emit($"mov {R("edi")}, {Pushed(2)}");

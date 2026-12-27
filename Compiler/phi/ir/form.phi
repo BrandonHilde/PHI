@@ -512,7 +512,7 @@ phi.Form:Library
 			if not (OwnObject: v) continue;
 			Word home: (Homes: 1);
 			facts:(Track: v).owned is home;
-			call AddOwned: home v.type.struct_;
+			call AddOwned: home v.type.struct_ v.keeps_object;
 			ObjectPlace there;
 			there.home is home;
 			call StoreObject: there Opnd.ZERO;
@@ -600,11 +600,12 @@ phi.Form:Library
 		call RemoveUnreachable: fn;
 	[end]
 
-	[AddOwned: Word home: Word.NONE; ref StructSymbol of;]
+	[AddOwned: Word home: Word.NONE; ref StructSymbol of; bln keeps: false;]
 		fn.owned++;
 		int last: fn.owned.len - 1;
 		fn.owned:last.home is home;
 		fn.owned:last.of is of;
+		fn.owned:last.keeps is keeps;
 	[end]
 
 	[TakesParameter: ref VariableSymbol p; : bln]
@@ -879,6 +880,10 @@ phi.Form:Library
 		while int i: 0; i < fn.owned.len; i++;
 			VReg o: (Put.Address);
 			call Put.Load: o fn.owned:i.home ptr_kind;
+			if fn.owned:i.keeps
+				call Put.Release: fn.owned:i.of o;
+				continue;
+			;;
 			call Put.Free: fn.owned:i.of o;
 		;;
 	[end]

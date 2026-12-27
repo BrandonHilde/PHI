@@ -315,11 +315,11 @@ namespace Phi.Compiler.CodeGen.A64
                     E($"bl {routine}");
                     E("add sp, sp, #16");
                 }
-                foreach (var (home, s) in fn.Owned)
+                foreach (var (home, s, keeps) in fn.Owned)
                 {
                     var (b, off) = Place(home);
                     Mem("ldr", "x9", b, off, 8);
-                    Call(g.ObjectRoutine("free", s), "x9");
+                    Call(g.ObjectRoutine(keeps ? "release" : "free", s), "x9");
                 }
                 foreach (string slot in fn.OwnedTexts)
                 {

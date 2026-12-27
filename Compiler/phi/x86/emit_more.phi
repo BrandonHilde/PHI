@@ -758,6 +758,10 @@ phi.X86More:Library
 		call X86.Label: ((Words.Text: X86Emit.method_label) '_unwind');
 		while int k: 0; k < fn.owned.len; k++;
 			call E: ('mov rax, qword [' (Words.Text: fn.owned:k.home) ']');
+			if fn.owned:k.keeps
+				call E: ('call ' (X86Objects.Routine: 'release' fn.owned:k.of));
+				continue;
+			;;
 			call E: ('call ' (X86Objects.Routine: 'free' fn.owned:k.of));
 		;;
 		while each slot in fn.owned_texts

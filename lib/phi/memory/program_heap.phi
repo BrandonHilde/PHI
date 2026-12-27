@@ -767,6 +767,44 @@ phi.Heap:Program
 			after:0.previous is links:0.previous;
 		;;
 	[end]
+
+	# ---- objects a method has while something may let go of them (the compiler's calls: a method is
+	# given an object, or part of one, and what it calls frees that object). The object is lent: its block
+	# is marked in the low bits of its size, which is always a multiple of 8. Freeing a lent object
+	# only marks it as gone, and its memory goes back when the method that has it is done.
+
+	# marks the block handed out at this address as lent. False: it's lent already, and who lent it
+	# first gives it back; or no block starts there (a struct a class keeps in place)
+	[Lend: ptr<u8> address: 0; : bln]
+		bln lent: false;
+		if address >= heap_start + HEADER and address < heap_end
+			ptr<HeapBlock> b: address - HEADER;
+			if b:0.magic is HEAP_MAGIC and b:0.used is USED and (b:0.size & 1) is 0
+				b:0.size is b:0.size | 1;
+				lent is true;
+			;;
+		;;
+	[end: lent]
+
+	# asked before an object is freed: true when it's lent, and then it isn't to be freed now. It's
+	# gone all the same: its count is another from here on, so every ref to it knows
+	# (an address that's no block's isn't lent: Free says what's wrong with it)
+	[Gone: ptr<u8> address: 0; : bln]
+		if address < heap_start + HEADER or address >= heap_end return false;
+		ptr<HeapBlock> b: address - HEADER;
+		if (b:0.size & 3) is 0 or b:0.magic is not HEAP_MAGIC or b:0.used is not USED return false;
+		if (b:0.size & 2) is 0
+			b:0.size is b:0.size | 2;
+			b:0.bin is b:0.bin ^ 0x80000000;
+		;;
+	[end: true]
+
+	# the end of what Lend began. True when it was let go of meanwhile: it's to be freed now
+	[Back: ptr<u8> address: 0; : bln]
+		ptr<HeapBlock> b: address - HEADER;
+		bln gone: (b:0.size & 2) is not 0;
+		b:0.size is b:0.size & ~3;
+	[end: gone]
 }
 
 # heap_zero_words 32-bit words at heap_zero_at set to 0

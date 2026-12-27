@@ -124,7 +124,7 @@ phi.Objects:Library
 		;;
 	[end: label]
 
-	# the program's Heap.Alloc and Heap.Free: phi_heap_alloc and phi_heap_free, which go to them
+	# the program's Heap.Alloc and Heap.Free: phi_heap_alloc and phi_heap_free, which go to them (ArmBuild.HeapEntries)
 	[NeedHeap]
 		call A64.Need: 'phi_heap_alloc';
 		call A64.Need: 'phi_heap_free';
@@ -156,6 +156,9 @@ phi.Objects:Library
 			;;
 			if of is Structs.text
 				call TextBody: name;
+			;;
+			elif (Strings.Same: name 'keep') or (Strings.Same: name 'release')
+				call KeepBody: name of;
 			;;
 			elif of.is_interface
 				call InterfaceBody: name of;
@@ -617,6 +620,13 @@ phi.Objects:Library
 		call Leaving: object Cond.EQ Opnd.ZERO rest;
 		call Return;
 		call Enter: rest;
+		if s.is_lent
+			# (a method has it: it goes when that's done with it)
+			VReg had: (AskHeap: 'phi_heap_gone' s object);
+			call Leaving: had Cond.NE Opnd.ZERO rest;
+			call Return;
+			call Enter: rest;
+		;;
 		while int k: 0; k < s.owned_slots.len; k++;
 			if not (SameSlot: s k chain) call SlotFree: s.owned_slots:k object;
 		;;
@@ -636,6 +646,46 @@ phi.Objects:Library
 		# the next one, freed by going round again
 		call SetTo: object (Ir.Of: next);
 		call Jump: loop;
+	[end]
+
+	# one of the heap's questions about an object's memory, which starts before its type table: 0 for no
+	[AskHeap: ptr<u8> routine: ''; ref StructSymbol s; VReg object; : VReg]
+		call A64.Need: routine;
+		int header: (Header: s);
+		if s.is_interface
+			header is 8;
+		;;
+		VReg memory: object;
+		if header is not 0
+			memory is (Plus: object (0 - header));
+		;;
+		VReg answer: (Calls: (Words.Of: routine) CallResult.EAX memory VReg.NONE);
+	[end: (Op: BinOp.AND (Ir.Of: answer) (Ir.Const: 255) false)]
+
+	# keep: an object, or 0; gives it when it's lent from now on, and 0 when there's nothing to give back: there's none,
+	# something keeps it already, or it isn't on the heap. release: what keep gave: it isn't lent any more, and it's freed
+	# if it was let go of meanwhile.
+	[KeepBody: ptr<u8> kind: ''; ref StructSymbol s;]
+		call Begin: 1;
+		VReg object: (Param: 0);
+		bln keeps: (Strings.Same: kind 'keep');
+		str asks: 'phi_heap_back';
+		if keeps
+			asks is 'phi_heap_lend';
+		;;
+		ref Block rest;
+		call Leaving: object Cond.EQ Opnd.ZERO rest;
+		call Gives: Opnd.ZERO true;
+		call Enter: rest;
+		VReg answer: (AskHeap: asks s object);
+		call Leaving: answer Cond.EQ Opnd.ZERO rest;
+		call Gives: Opnd.ZERO true;
+		call Enter: rest;
+		if not keeps
+			Word frees: (Named: 'free' s);
+			call Does: frees object VReg.NONE;
+		;;
+		call Gives: (Ir.Of: object) true;
 	[end]
 
 	[CloneBody: ref StructSymbol s;]
@@ -792,6 +842,15 @@ phi.Objects:Library
 		call StoreQ: slot 0 (Ir.Of: made_);
 		call Return;
 		call Enter: rest;
+		if s.is_lent
+			# (a method has it: it goes when that's done with it, and there's a new one here)
+			VReg had: (AskHeap: 'phi_heap_gone' s have);
+			call Leaving: had Cond.NE Opnd.ZERO rest;
+			VReg another: (Alloc: s);
+			call StoreQ: slot 0 (Ir.Of: another);
+			call Return;
+			call Enter: rest;
+		;;
 		# the object emptied, to be used again
 		while each owned in s.owned_slots
 			call SlotFree: owned have;

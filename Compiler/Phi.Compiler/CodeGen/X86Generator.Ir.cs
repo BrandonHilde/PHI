@@ -441,10 +441,10 @@ namespace Phi.Compiler.CodeGen
                     // objects freed, as the end of the method frees them
                     g.Line("");
                     g.Label($"{methodLabel}_unwind");
-                    foreach (var (home, s) in fn.Owned)
+                    foreach (var (home, s, keeps) in fn.Owned)
                     {
                         E($"mov rax, qword [{home}]");
-                        E($"call {g.ObjectRoutine("free", s)}");
+                        E($"call {g.ObjectRoutine(keeps ? "release" : "free", s)}");
                     }
                     foreach (string slot in fn.OwnedTexts)
                     {

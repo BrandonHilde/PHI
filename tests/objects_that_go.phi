@@ -1,0 +1,482 @@
+# An object, or something in one, that a method has (it was given it, a while each is at it, an if or a when found which struct
+# it is) while something the method calls lets go of that object. It's there till the method is done with it, as everything
+# in it is; whoever asks for it by its own name, or by a ref, finds it gone at once; and then its memory goes back.
+# runs only in 32 and 64 bits: 16-bit code has no heap
+
+struct.Part
+{
+	int n;
+	int m;
+	[Own]
+		call ObjectsThatGo.Drop;
+		call ObjectsThatGo.Is: 'own method of a struct in it' (n is 7);
+	[end]
+}
+struct.Node
+{
+	int x;
+	Part part;
+	int nums[3];
+	Part rows[2];
+	str name: [12];
+	new str text;
+	int list[];
+	new Node next;
+	new Node kids[];
+	[Own: : int]
+		call ObjectsThatGo.Drop;
+	[end: x + part.n]
+	[OwnAgain: : int]
+		int first: (Own);
+	[end: first + nums:1]
+	[Keep: Node other;]
+		next is other;
+	[end]
+	[OwnBad: : int]
+		call ObjectsThatGo.Bad: self;
+	[end: x]
+	[Pass]
+		call ObjectsThatGo.Whole: self;
+		call ObjectsThatGo.Is: 'own method, self given on' (x is 5);
+	[end]
+}
+interface.Shape
+{
+	[Area: : int]
+	[Name: : str]
+}
+struct.Disc has Shape
+{
+	int r;
+	int nums[2];
+	[Area]
+		call ObjectsThatGo.DropShapes;
+	[end: r]
+	[Name]
+	[end: 'disc']
+}
+struct.Box has Shape
+{
+	int w;
+	new str name;
+	[Area]
+	[end: w]
+	[Name]
+		call ObjectsThatGo.DropShapes;
+	[end: name]
+}
+
+phi.ObjectsThatGo:Library
+{
+	new Node top;
+	new Node many[];
+	new Node fixed[2];
+	new Node junk[];
+	new Shape any;
+	new Shape shapes[];
+	ref Node held;
+	ref Shape shape;
+	ref Node made;
+	int wrong: 0;
+	int tried: 0;
+	int asked: 0;
+
+	call All;
+	int blocks: Heap.used_blocks as int;
+	call All;
+	call Is: 'every block is back' (Heap.used_blocks as int) is blocks;
+	log tried ' tried, ' wrong ' wrong\n';
+
+	[Is: str what; bln right;]
+		tried++;
+		if right return;
+		wrong++;
+		log 'wrong: ' what '\n';
+	[end]
+
+	# ---- what lets go of them, and puts others where they were
+
+	[Junk]
+		while int i: 0; i < 12; i++;
+			junk++;
+			int k: junk.len - 1;
+			junk:k.x is 7777;
+			junk:k.part.n is 7777;
+			junk:k.nums:1 is 7777;
+			junk:k.rows:1.n is 7777;
+			junk:k.name is 'junk';
+			junk:k.text is 'junk, and more of it';
+			junk:k.list++ 7777;
+		;;
+	[end]
+	[Make: int x; : Node]
+		new Node n;
+		n.x is x;
+		n.part.n is x + 2;
+		n.nums:1 is x + 3;
+		n.rows:1.n is x + 4;
+		n.name is ('name' x);
+		n.text is ('text ' x);
+		n.list++ x + 5;
+	[end: n]
+	[Ready: : bln]
+		junk.len is 0;
+		top is (Make: 5);
+		top.next is (Make: 55);
+		top.next.next is (Make: 555);
+		many.len is 0;
+		while int i: 0; i < 4; i++;
+			many++ (Make: 10 * i);
+		;;
+		fixed:1 is (Make: 91);
+		new Disc d;
+		d.r is 9;
+		d.nums:1 is 3;
+		new Box b;
+		b.w is 4;
+		b.name is 'a box';
+		shapes.len is 0;
+		shapes++ d;
+		shapes++ b;
+		any is d;
+		held is top as ref;
+		shape is any as ref;
+	[end: true]
+	[Drop]
+		top is empty;
+		call Junk;
+	[end]
+	[DropMany]
+		many.len is 0;
+		call Junk;
+	[end]
+	[DropShapes]
+		any is empty;
+		shapes.len is 0;
+		call Junk;
+	[end]
+	[Swap]
+		new Node other;
+		other.x is 66;
+		top takes other;
+		call Junk;
+	[end]
+	[Dropped: int n; : int]
+		call Drop;
+	[end: n]
+	[DroppedMany: int n; : int]
+		call DropMany;
+	[end: n]
+	[One: : int]
+		asked++;
+	[end: 1]
+
+	# ---- what has them
+
+	[Whole: Node p;]
+		call Drop;
+		call Is: 'an object' (p.x is 5 and p.part.n is 7 and p.nums:1 is 8 and p.rows:1.n is 9 and p.list:0 is 10);
+		call Is: 'its texts' (p.name is 'name5' and p.text is 'text 5');
+		call Is: 'its next' (p.next.x is 55 and p.next.next.text is 'text 555');
+		p.x is 6;
+		p.text++ ' and more';
+		p.list++ 1 2 3 4 5 6 7 8 9;
+		call Is: 'written' (p.x is 6 and p.text is 'text 5 and more' and p.list.len is 10);
+		p.x is 5;
+	[end]
+	[InPlace: Part p; int by;]
+		call Drop;
+		call Is: 'a struct in it' (p.n is by);
+	[end]
+	[Numbers: int p[]; int by;]
+		call Drop;
+		call Is: 'an array in it' (p:1 is by);
+	[end]
+	[Listed: int p[]; int by;]
+		call Drop;
+		call Is: 'an array of its own that grows' (p:0 is by);
+	[end]
+	[Text: str p; str right;]
+		call Drop;
+		call Is: 'a text of it' (p is right);
+	[end]
+	[Next: Node p;]
+		call Drop;
+		call Is: 'an object of its' (p.x is 55 and p.text is 'text 55' and p.next.x is 555);
+	[end]
+	[Element: Node p; int by;]
+		call DropMany;
+		call Is: 'an element' (p.x is by and p.text is ('text ' by));
+	[end]
+	[Later: Node p; int n; str why;]
+		call Is: why (p.x is 5 and p.nums:1 is 8 and p.text is 'text 5' and n is 1);
+	[end]
+	[LaterPart: Part p; int n; int by;]
+		call Is: 'a struct, and a later argument lets go' (p.n is by and n is 1);
+	[end]
+	[Replaced: Node p;]
+		call Swap;
+		call Is: 'another takes its place' (p.x is 5 and p.text is 'text 5' and top.x is 66);
+	[end]
+	[Twice: Node a;]
+		call Both: top a;
+		call Is: 'lent twice, and back once' (a.x is 5 and a.text is 'text 5');
+	[end]
+	[Both: Node a; Node b;]
+		call Drop;
+		call Is: 'two names for it' (a.x is 5 and b.x is 5 and a.next.next.x is 555);
+	[end]
+	[Deep: Node p; int n;]
+		if n > 0
+			call Deep: p n - 1;
+		;;
+		else
+			call Drop;
+		;;
+		if p.x is 5 return;
+		call Is: 'many calls deep' false;
+	[end]
+	[Copied: Node p; : Node]
+		call Drop;
+	[end: p]
+	[Big: Node p; : i64]
+		call Drop;
+	[end: 5000000000 + p.x]
+	[Real: Node p; : f64]
+		call Drop;
+	[end: 0.5 + p.x]
+	[Words: Node p; : str]
+		call Drop;
+	[end: ('of ' p.text)]
+	[AreaAndName: Shape s; : int]
+		int a: (s.Area);
+		str n: (s.Name);
+	[end: a * 100 + n.len]
+	[ByAddress: method<Node> what;]
+		call what: top;
+	[end]
+	[Bad: Node p;]
+		call Drop;
+		if p.x is 5
+			throw ('thrown with ' p.text);
+		;;
+	[end]
+	[Through: Node p;]
+		call Bad: p;
+		call Is: 'not thrown' (p.x is 55);
+	[end]
+	[Search: Node p; : int]
+		while each k in many
+			if k.x is 20
+				call DropMany;
+				call Drop;
+				return k.x + p.x;
+			;;
+		;;
+	[end: 0]
+	[FreeMade: Node p;]
+		free made;
+		call Junk;
+		call Is: 'one made for a ref' (p.x is 31 and p.text is 'made');
+	[end]
+	[KidOf: Node p; Node of;]
+		call DropMany;
+		call Is: 'an object an element owns' (p.x is 77 and of.x is 20 and of.kids:0.x is 77);
+	[end]
+	[Cut: Node p;]
+		many.len is 1;
+		call Junk;
+		call Is: 'an array cut short' (p.x is 30 and many.len is 1);
+	[end]
+	[Emptied: Node p;]
+		fixed:1 is empty;
+		call Junk;
+		call Is: 'one of an array with a size' (p.x is 91 and p.text is 'text 91');
+	[end]
+
+	[All]
+		call Given;
+		call GivenMore;
+		call Found;
+		call Thrown;
+		if (Ready) return;
+	[end]
+	[Given]
+		if (Ready) call Whole: top;
+		call Is: 'gone by its name' (top exists) is false;
+		call Is: 'and by a ref' (held exists) is false;
+		if (Ready) call Whole: held;
+		call Is: 'gone by the ref it was given by' (held exists) is false;
+		if (Ready) call InPlace: top.part 7;
+		if (Ready) call InPlace: held.rows:1 9;
+		if (Ready) call InPlace: top.next.rows:(One) 59;
+		call Is: 'an index worked out once' (asked is 1);
+		asked is 0;
+		if (Ready) call Numbers: top.nums 8;
+		if (Ready) call Numbers: held.next.nums 58;
+		if (Ready) call Listed: top.list 10;
+		if (Ready) call Text: top.name 'name5';
+		if (Ready) call Text: top.next.text 'text 55';
+		if (Ready) call Next: top.next;
+		if (Ready) call Next: held.next;
+		if (Ready) call Element: many:2 20;
+		if (Ready) call Element: many:(One) 10;
+		asked is 0;
+		if (Ready) call Later: top (Dropped: 1) 'a later argument lets go';
+		if (Ready) call Later: held (Dropped: 1) 'a later argument, by a ref';
+		if (Ready) call LaterPart: many:3.rows:1 (DroppedMany: 1) 34;
+		if (Ready) call Replaced: top;
+		call Is: 'the ref is to the one before' (held exists) is false;
+		if (Ready) call Twice: top;
+		if (Ready) call Deep: top 20;
+		if (Ready) call ByAddress: addr Whole;
+		if (Ready) call Cut: many:3;
+		if (Ready) call Emptied: fixed:1;
+	[end]
+	[GivenMore]
+		if (Ready)
+			call Is: 'its own method' (top.Own) is 12;
+			call Is: 'gone after its own method' (top exists) is false;
+		;;
+		if (Ready) call Is: 'its own method, from another' (held.OwnAgain) is 20;
+		if (Ready) call top.part.Own;
+		if (Ready) call top.Pass;
+		if (Ready)
+			call top.Keep: top;
+			call Is: 'given to itself' (top.next.x is 5 and top.next.next.x is 55);
+		;;
+		if (Ready)
+			new Node copy: (Copied: top);
+			call Is: 'copied as it goes' (copy.x is 5 and copy.text is 'text 5' and copy.next.x is 55);
+		;;
+		if (Ready) call Is: 'gives a big number' (Big: top) is 5000000005;
+		if (Ready) call Is: 'gives a real one' (Real: top) is 5.5;
+		if (Ready) call Is: 'gives a text' (Words: top) is 'of text 5';
+		if (Ready) call Is: 'an interface' (any.Area) is 9;
+		if (Ready) call Is: 'an interface, by another' (AreaAndName: any) is 904;
+		if (Ready) call Is: 'an interface\'s element' (AreaAndName: shapes:1) is 405;
+		if (Ready) call Is: 'an interface by a ref' (AreaAndName: shape) is 904;
+		call Is: 'gone by the ref to an interface' (shape exists) is false;
+		if (Ready)
+			ref Node mine: new Node;
+			mine.x is 31;
+			mine.text is 'made';
+			made is mine;
+			call FreeMade: mine;
+			call Is: 'gone by every ref to it' (mine exists or made exists) is false;
+		;;
+		if (Ready)
+			many:2.kids++ (Make: 77);
+			call KidOf: many:2.kids:0 many:2;
+		;;
+	[end]
+	[Found]
+		if (Ready)
+			int seen: 0;
+			while each n in many
+				if n.x is 10 call DropMany;
+				seen++ n.x;
+				if n.text is not ('text ' n.x) call Is: 'a while each\'s text' false;
+			;;
+			call Is: 'a while each' (seen is 10);
+		;;
+		if (Ready)
+			while each n in many
+				if n.x is not 20 continue;
+				call DropMany;
+				call Is: 'a while each, left early' (n.x is 20 and n.text is 'text 20');
+				break;
+			;;
+		;;
+		if (Ready) call Is: 'a while each, returned from' (Search: top) is 25;
+		if (Ready)
+			while each r in top.rows
+				call Drop;
+				r.n++;
+				call Is: 'a while each over structs in it' (r.n is 1);
+				break;
+			;;
+		;;
+		if (Ready)
+			while each s in shapes
+				call DropShapes;
+				call Is: 'a while each over an interface\'s' (s.Name) is 'disc';
+			;;
+		;;
+		if (Ready)
+			if many has n when n.x is 20
+				call DropMany;
+				call Is: 'the first of many' (n.x is 20 and n.text is 'text 20');
+			;;
+		;;
+		if (Ready)
+			if any is Disc d
+				call DropShapes;
+				call Is: 'which struct it is' (d.r is 9 and d.nums:1 is 3);
+			;;
+		;;
+		if (Ready)
+			if shape is Disc d
+				call DropShapes;
+				call Is: 'which struct, by a ref' (d.r is 9 and d.nums:1 is 3);
+			;;
+		;;
+		if (Ready)
+			when shapes:1
+				is Disc d
+					call Is: 'not that' false;
+				;;
+				is Box b
+					call DropShapes;
+					call Is: 'when' (b.w is 4 and b.name is 'a box');
+				;;
+			;;
+		;;
+		int sum: 0;
+		while int i: 0; i < 4; i++;
+			if (Ready)
+				sum++;
+			;;
+			if any is Disc d
+				call DropShapes;
+				if i is 1 continue;
+				if i is 3 break;
+				sum++ d.r;
+			;;
+		;;
+		call Is: 'left from inside an if' (sum is 22);
+	[end]
+	[Thrown]
+		if (Ready)
+			if call Bad: top throws err
+				call Is: 'an error on its way past' (err.text is 'thrown with text 5');
+				call Is: 'gone, after an error' (top exists or held exists) is false;
+			;;
+		;;
+		if (Ready)
+			if call Through: top throws err
+				call Is: 'an error from further in' (err.text is 'thrown with text 5');
+			;;
+		;;
+		while int i: 0; i < 3; i++;
+			if (Ready)
+				if call Is: 'no error from its own method' (top.OwnBad) is 5 throws err
+					call Is: 'an error from its own method, in what a call is given' (err.text is 'thrown with text 5' and not top exists);
+				;;
+			;;
+		;;
+		if (Ready)
+			if call Through: top.next throws err
+				call Is: 'no error' false;
+			;;
+		;;
+		if (Ready)
+			while each n in many
+				if call Bad: top throws err
+					call DropMany;
+					call Is: 'in a while each, after an error' (n.x is 0 and n.text is 'text 0');
+				;;
+			;;
+		;;
+	[end]
+}

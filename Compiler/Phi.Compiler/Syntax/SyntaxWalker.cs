@@ -26,6 +26,7 @@ namespace Phi.Compiler.Syntax
                 ThrowStmt t => t.Text != null ? Nodes(t.Text) : t.Values.SelectMany(Nodes),
                 OutStmt o => Nodes(o.Port).Concat(Nodes(o.Value)),
                 FreeStmt f => Nodes(f.Pointer),
+                KeepStmt { Object: Expr kept } => Nodes(kept),
                 UnsafeStmt u => u.Body.SelectMany(Nodes),
                 LockedStmt l => Nodes(l.Lock).Concat(l.Body.SelectMany(Nodes)),
                 AtomicStmt a => Nodes(a.Target).Concat(Nodes(a.Value)).Concat(a.Expected != null ? Nodes(a.Expected) : Enumerable.Empty<Node>()),

@@ -41,6 +41,16 @@ phi.Heap:Linux32
 	[Hand: ptr<u8> address: 0;]
 	[end: (CheckingLive.Hand: address)]
 
+	# an object lent to a method that may let go of it (memory/checking_live.phi)
+	[Lend: ptr<u8> address: 0; : bln]
+	[end: (CheckingLive.Lend: address)]
+
+	[Gone: ptr<u8> address: 0; : bln]
+	[end: (CheckingLive.Gone: address)]
+
+	[Back: ptr<u8> address: 0; : bln]
+	[end: (CheckingLive.Back: address)]
+
 	[Free: ptr<u8> address: 0;]
 		if address is 0 return;
 		call CheckingLive.Remove: address;

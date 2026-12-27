@@ -56,10 +56,17 @@ namespace Phi.Compiler.CodeGen.A64
         /// <summary>The bytes before an object: its type table's address, for a struct with interfaces.</summary>
         static int ObjectHeader(StructSymbol s) => s.Typed ? 8 : 0;
 
-        /// <summary>The program's Heap.Alloc or Heap.Free: phi_heap_alloc or phi_heap_free, which go to it.</summary>
+        /// <summary>What the runtime and the routines here call the program's Heap's methods by.</summary>
+        static readonly (string Routine, string Name)[] heapEntries =
+        {
+            ("phi_heap_alloc", "Heap.Alloc"), ("phi_heap_free", "Heap.Free"),
+            ("phi_heap_lend", "Heap.Lend"), ("phi_heap_gone", "Heap.Gone"), ("phi_heap_back", "Heap.Back"),
+        };
+
+        /// <summary>The program's Heap.Alloc, Heap.Free and the others: phi_heap_alloc, phi_heap_free, ... which go to it.</summary>
         string Heap(string name)
         {
-            string routine = name == "Heap.Alloc" ? "phi_heap_alloc" : "phi_heap_free";
+            string routine = heapEntries.First(e => e.Name == name).Routine;
             needed.Add(routine);
             return routine;
         }
@@ -73,7 +80,7 @@ namespace Phi.Compiler.CodeGen.A64
                 needed.Add("phi_heap_alloc");
                 needed.Add("phi_heap_free");
             }
-            foreach (var (routine, name) in new[] { ("phi_heap_alloc", "Heap.Alloc"), ("phi_heap_free", "Heap.Free") })
+            foreach (var (routine, name) in heapEntries)
             {
                 if (!needed.Contains(routine)) continue;
                 MethodSymbol? m = unit.Methods.FirstOrDefault(m => m.Name == name);
@@ -111,6 +118,7 @@ namespace Phi.Compiler.CodeGen.A64
                     continue;
                 }
                 IrFunction fn = next.Struct == StructSymbol.Text ? TextRoutine(next.Kind)
+                    : next.Kind is "keep" or "release" ? KeepRoutine(next.Kind, next.Struct)
                     : next.Struct.IsInterface ? InterfaceRoutine(next.Kind, next.Struct)
                     : next.Kind switch
                     {
@@ -383,6 +391,8 @@ namespace Phi.Compiler.CodeGen.A64
             r.Jump(loop);
             r.Enter(loop);
             r.Unless(obj, Cond.Eq, Opnd.Const(0), () => r.Return());
+            // (a method has it: it goes when that's done with it)
+            if (s.IsLent) r.Unless(AskHeap(r, "Heap.Gone", s, obj), Cond.Ne, Opnd.Const(0), () => r.Return());
             foreach (OwnedSlot slot in NotChain(s)) SlotFree(r, slot, obj);
             VReg? next = chain is OwnedSlot c ? r.Load(obj, c.Offset) : null;
             HeapFree(r, s.Typed ? r.Add(obj, Opnd.Const(-ObjectHeader(s))) : obj);
@@ -393,6 +403,30 @@ namespace Phi.Compiler.CodeGen.A64
                 r.Jump(loop);
             }
             else r.Return();
+            return r.Fn;
+        }
+
+        /// <summary>One of the heap's questions about an object's memory, which starts before its type table: 0 for no.</summary>
+        VReg AskHeap(Routine r, string method, StructSymbol s, VReg obj)
+        {
+            int header = s.IsInterface ? 8 : ObjectHeader(s);
+            VReg answer = r.Call(Heap(method), CallResult.Eax, header != 0 ? r.Add(obj, Opnd.Const(-header)) : obj)!;
+            return r.Op(BinOp.And, answer, Opnd.Const(255), false);
+        }
+
+        /// <summary>
+        /// keep: an object, or 0; gives it when it's lent from now on, and 0 when there's nothing to give back: there's
+        /// none, something keeps it already, or it isn't on the heap. release: what keep gave: it isn't lent any more, and
+        /// it's freed if it was let go of meanwhile.
+        /// </summary>
+        IrFunction KeepRoutine(string kind, StructSymbol s)
+        {
+            var r = new Routine($"{kind} {s.Name}", 1);
+            VReg obj = r.Param(0);
+            r.Unless(obj, Cond.Eq, Opnd.Const(0), () => r.Return(Opnd.Const(0), pointer: true));
+            r.Unless(AskHeap(r, kind == "keep" ? "Heap.Lend" : "Heap.Back", s, obj), Cond.Eq, Opnd.Const(0), () => r.Return(Opnd.Const(0), pointer: true));
+            if (kind == "release") r.Call(ObjectRoutine("free", s), CallResult.None, obj);
+            r.Return(obj, pointer: true);
             return r.Fn;
         }
 
@@ -521,6 +555,14 @@ namespace Phi.Compiler.CodeGen.A64
                 r.Store(slot, 0, made);
                 r.Return();
             });
+            // (a method has it: it goes when that's done with it, and there's a new one here)
+            if (s.IsLent)
+                r.Unless(AskHeap(r, "Heap.Gone", s, have), Cond.Ne, Opnd.Const(0), () =>
+                {
+                    VReg made = Alloc(r, s);
+                    r.Store(slot, 0, made);
+                    r.Return();
+                });
             // the object emptied, to be used again
             foreach (OwnedSlot owned in s.OwnedSlots) SlotFree(r, owned, have);
             VReg count = r.Const(s.Size);

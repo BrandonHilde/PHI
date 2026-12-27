@@ -550,6 +550,10 @@ phi.X86Methods:Library
 					continue;
 				;;
 				call X86.E: ('mov ' X86.ax ', ' X86.q ' [' (X86.T: v.label) ']   ; ' (X86.T: v.name));
+				if v.keeps_object
+					call X86Objects.Call: 'release' v.type.struct_;
+					continue;
+				;;
 				call X86Objects.Call: 'free' v.type.struct_;
 			;;
 			call X86.E: 'pop eax';

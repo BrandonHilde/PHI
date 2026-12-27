@@ -153,6 +153,9 @@ struct.Nodes
 			is FreeStmt f
 				call Add: f.pointer;
 			;;
+			is KeepStmt k
+				call Add: k.object;
+			;;
 			is UnsafeStmt u
 				call AddBody: u.body;
 			;;

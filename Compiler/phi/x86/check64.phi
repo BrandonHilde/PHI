@@ -930,6 +930,9 @@ phi.Check64:Library
 				call Expression: f.pointer;
 				return true;
 			;;
+			is KeepStmt k
+				return true;
+			;;
 			is StringBuildStmt build
 				if not (Str: (Binder.TypeOf: build.target)) return false;
 				if not (Place: build.target) return false;

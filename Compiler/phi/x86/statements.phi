@@ -319,6 +319,15 @@ phi.X86Statements:Library
 			is FreeStmt f
 				call Free: f;
 			;;
+			is KeepStmt k
+				ref VariableSymbol slot: k.slot;
+				ref Expr object: k.object;
+				call X86Objects.LetGo: slot;
+				if object exists
+					call X86Values.Of: object;
+					call X86Objects.Keep: slot;
+				;;
+			;;
 			is UnsafeStmt u
 				X86Places.unsafe_depth++;
 				call All: u.body;

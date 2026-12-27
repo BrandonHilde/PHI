@@ -18,6 +18,7 @@ use semantics.convert;
 use semantics.callees;
 use semantics.results;
 use semantics.moves;
+use semantics.lends;
 
 # A method's code, or a class's own (which no method is the caller in).
 struct.CheckedBody
@@ -31,7 +32,13 @@ struct.CheckedBody
 	ref Stmt movers[];               # the statements that may move an array (Moves.By),
 	ref WhileEachStmt loops[];       # the while eachs that go through one,
 	ref MethodSymbol also[];         # what it calls that sites hasn't: with no arguments, (Next), or in its [end: value],
-	bln calls_out;                   # and whether it calls code that isn't here
+	bln calls_out;                   # and whether it calls code that isn't here,
+	bln calls_through;               # a method by its address,
+	bln calls_back;                  # or code that may call one that's here
+	int given;                       # where what its calls are given starts in Moves.calls, and the next one's does
+	int given_end;
+	ref Stmt lets_go[];              # the statements that may let go of an object (Lends.Seen),
+	ref Stmt found[];                # and the while eachs, and what an if or a when found
 }
 
 # A call of one of the program's methods: a statement, or a value.
@@ -428,6 +435,7 @@ phi.Checks:Library
 	# under a lock, and what its parameters take from each other.
 	[Collect]
 		call Moves.Start;
+		call Lends.Start;
 		while each s in Binder.scopes
 			while each m in s.class_.methods
 				if m.symbol is empty continue;
@@ -444,6 +452,7 @@ phi.Checks:Library
 		made_.class_ is class_;
 		made_.method_ is m;
 		made_.sites is sites.len;
+		made_.given is Moves.calls.len;
 		bodies++ made_;
 		bln apart: false;
 		if m exists
@@ -463,8 +472,8 @@ phi.Checks:Library
 							one.value is c as ref;
 							sites++ one;
 						;;
-						elif not made_.calls_out
-							made_.calls_out is ((Moves.Of: c.resolved) is not 0);
+						else
+							call Elsewhere: made_ c.resolved;
 						;;
 					;;
 				;;
@@ -474,6 +483,7 @@ phi.Checks:Library
 				continue;
 			;;
 			call Moves.Seen: all apart;
+			call Lends.Seen: made_ all.statement;
 			if (Moves.Mover: all.statement)
 				made_.movers++ all.statement;
 			;;
@@ -486,8 +496,8 @@ phi.Checks:Library
 							one.statement is c as ref;
 							sites++ one;
 						;;
-						elif not made_.calls_out
-							made_.calls_out is ((Moves.Of: c.resolved) is not 0);
+						else
+							call Elsewhere: made_ c.resolved;
 						;;
 					;;
 				;;
@@ -530,6 +540,27 @@ phi.Checks:Library
 		if m exists
 			call ResultMoves: made_ m.decl.result;
 		;;
+		made_.given_end is Moves.calls.len;
+	[end]
+
+	# a call of what isn't one of the program's methods
+	[Elsewhere: ref CheckedBody b; ref Callee callee;]
+		if (Moves.Of: callee) is not 0
+			b.calls_out is true;
+		;;
+		when callee
+			is PointerCall p
+				b.calls_through is true;
+			;;
+			is OutsideFunctionDecl f
+				b.calls_back is true;
+			;;
+			is SysCallDecl s
+				b.calls_back is true;
+			;;
+			else
+			;;
+		;;
 	[end]
 
 	# the same of its [end: value], as far as what may move goes
@@ -541,6 +572,7 @@ phi.Checks:Library
 			call Moves.Seen: all (b.method_.IsApart);
 			call AlsoCalls: b all;
 			if all.statement is empty continue;
+			call Lends.Seen: b all.statement;
 			if (Moves.Mover: all.statement)
 				b.movers++ all.statement;
 			;;
@@ -559,8 +591,8 @@ phi.Checks:Library
 			ref MethodSymbol its: m as ref;
 			b.also++ its;
 		;;
-		elif (Moves.Of: callee) is not 0
-			b.calls_out is true;
+		else
+			call Elsewhere: b callee;
 		;;
 	[end]
 
@@ -650,6 +682,39 @@ phi.Checks:Library
 			;;
 		;;
 		if Binder.for_library call Moves.FindGiven;
+	[end]
+
+	# Objects that may be freed while a method has them are kept until it's done with them (semantics/lends.phi), with the
+	# heap's methods for it. A heap of the project's own needn't have them: nothing is kept then. A program that keeps
+	# nothing goes without them.
+	[LendObjects: ProgramNode program;]
+		str names: 'Heap.Lend' 'Heap.Gone' 'Heap.Back';
+		ref MethodSymbol heap[];
+		while each name in names
+			int at_: (Binder.methods.Find: Binder.main_unit (Words.Of: name));
+			if at_ < 0 return;
+			heap++ Binder.methods.entries:at_.method_;
+		;;
+		if (Binder.said.HasErrors) return;
+		if not (Lends.WorkOut: program)
+			while each m in heap
+				call LeaveOut: m;
+			;;
+			return;
+		;;
+		# (free p;  asks whether it's lent as the end of an owned one does)
+		while each b in bodies
+			while each s in b.lets_go
+				if s is FreeStmt f
+					ptr<PhiType> t: (Binder.TypeOf: f.pointer);
+					if not (t.IsPointer) continue;
+					if not (t.pointee.IsStruct) continue;
+					if t.pointee.struct_.is_lent
+						f.of is t.pointee.struct_;
+					;;
+				;;
+			;;
+		;;
 	[end]
 
 	# (one whose code isn't here has none of it in bodies)
@@ -1434,6 +1499,7 @@ phi.Checks:Library
 		call PointerViews: program;
 		call LentTwice;
 		call WhatMoves: program;
+		if Binder.has_units:(Binder.main_unit as int) call LendObjects: program;
 
 		while each s in Binder.scopes
 			ref BoundUnit unit: Binder.units:(s.unit as int);

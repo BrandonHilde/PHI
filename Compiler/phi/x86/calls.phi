@@ -96,7 +96,7 @@ phi.X86Calls:Library
 				ref MethodSymbol own: m as ref;
 				bln plain: true;            # (nothing to work out before: see PlaceFirst)
 				while each a in arguments.list
-					if (a.Head).first is not 0
+					if (a.Head).first is not 0 or (a.Head).lent is not 0
 						plain is false;
 					;;
 				;;
@@ -183,6 +183,7 @@ phi.X86Calls:Library
 				pushed++ X86.slot;
 			;;
 			call X86Again.PlaceSaid_: said i pushed;
+			if i < arguments.list.len call X86Objects.Lend: arguments.list:i;
 		;;
 		if (m.return_type.IsString)
 			call ResultPlace: m.result_capacity X86.grow_results;
@@ -197,6 +198,7 @@ phi.X86Calls:Library
 		call Drop: pushed;
 		call X86Again.Look: (Moves.OfMethod: m);
 		call X86Lending.TakeBack: lent;
+		call X86Objects.TakeBack: arguments m.return_type;
 	[end]
 
 	# a struct given out of an array that grows, or its sized text for a method's own str: see Settling.Given
@@ -349,6 +351,7 @@ phi.X86Calls:Library
 				pushed++ X86.slot;
 			;;
 			call X86Again.PlaceSaid_: said i pushed;
+			call X86Objects.Lend: arguments.list:i;
 		;;
 		if (p.signature.result.IsString)
 			call ResultPlace: 0 true;
@@ -360,6 +363,7 @@ phi.X86Calls:Library
 		call Drop: pushed;
 		call X86Again.Look: Moves.ANY;
 		call X86Lending.TakeBack: lent;
+		call X86Objects.TakeBack: arguments p.signature.result;
 	[end]
 
 	# a call as a statement, and where its result goes

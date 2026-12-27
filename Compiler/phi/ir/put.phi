@@ -303,6 +303,11 @@ phi.Put:Library
 		call Object: 'free' of object VReg.NONE VReg.NONE;
 	[end]
 
+	# one that was only kept (Lends)
+	[Release: ref StructSymbol of; VReg object;]
+		call Object: 'release' of object VReg.NONE VReg.NONE;
+	[end]
+
 	# a method's own object made (or emptied) in its home
 	[RenewHome: ref StructSymbol of; Word home: Word.NONE;]
 		ref ObjCallI one: new ObjCallI;

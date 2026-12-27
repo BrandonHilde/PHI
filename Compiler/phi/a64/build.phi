@@ -336,7 +336,8 @@ phi.ArmBuild:Library
 	# what a library's object file won't say
 	[Lists: ref CompiledTarget target;]
 		new WordRow needed;
-		call Sorted: needed;
+		# (the heap's entries too: the program may make no object itself)
+		call Sorted: needed true;
 		target.runtime_symbols is needed.list;
 		while each s in Objects.type_tables
 			target.type_tables++ s.name;
@@ -443,7 +444,7 @@ phi.ArmBuild:Library
 		ref RuntimeTarget its;
 		call Runtime.Load: target its;
 		new WordRow needed;
-		call Sorted: needed;
+		call Sorted: needed false;
 		while each symbol in needed.list
 			if (its.provided.Get: symbol) is 0
 				call NotYet: program.file 0 0 Word.NONE ('the library\'s ' (Words.Text: symbol));
@@ -456,10 +457,10 @@ phi.ArmBuild:Library
 	[end: true]
 
 	# The routines the code needs, as their names sort, a byte at a time. (The program's own Heap is what the runtime calls
-	# phi_heap_alloc and phi_heap_free: HeapEntries.)
-	[Sorted: WordRow into_;]
+	# phi_heap_alloc, phi_heap_free and the others: HeapEntries.)
+	[Sorted: WordRow into_; bln entries: false;]
 		while each symbol in A64.needed
-			if (Strings.Same: (Words.Text: symbol) 'phi_heap_alloc') or (Strings.Same: (Words.Text: symbol) 'phi_heap_free') continue;
+			if not entries and (Strings.Starts: (Words.Text: symbol) 'phi_heap_') continue;
 			into_.list++ symbol;
 		;;
 		call Runtime.Sort: into_;
@@ -528,7 +529,8 @@ phi.ArmBuild:Library
 		A64.debug_methods++ one;
 	[end: true]
 
-	# phi_heap_alloc and phi_heap_free, as the runtime calls them: the program's Heap's methods
+	# phi_heap_alloc, phi_heap_free and the others, as the runtime and the objects' routines call them: the program's Heap's
+	# methods
 	[HeapEntries]
 		# (objects.s calls both, whichever of its routines the program has)
 		str callers: 'phi_str_room' 'phi_grow_store' 'phi_array_grow' 'phi_text_array_grow' 'phi_ask_grows' 'phi_take_text_back';
@@ -537,6 +539,9 @@ phi.ArmBuild:Library
 		;;
 		call HeapEntry: 'phi_heap_alloc' 'Heap.Alloc';
 		if not failed call HeapEntry: 'phi_heap_free' 'Heap.Free';
+		if not failed call HeapEntry: 'phi_heap_lend' 'Heap.Lend';
+		if not failed call HeapEntry: 'phi_heap_gone' 'Heap.Gone';
+		if not failed call HeapEntry: 'phi_heap_back' 'Heap.Back';
 	[end]
 
 	[HeapEntry: ptr<u8> routine: ''; ptr<u8> name: '';]

@@ -96,6 +96,7 @@ WhenBranch: TypeName=type_name:W Struct=of:NAME
 '''
 # and the nodes it makes.
 STMT+='''ObjectAssignStmt: Target=target:E Value=value:E Kind=kind:EN Struct=of:NAME TargetOwned=target_owned:B
+KeepStmt: Slot=slot:NAME Object=object:E
 StringBuildStmt: Target=target:E Parts=parts:LE Append=append:B AsideWhen=aside_when:LE
 AppendStmt: Target=target:E Values=values:LE
 AppendArrayStmt: Target=target:E Source=source:E Count=count:E

@@ -1,0 +1,13 @@
+its own: 5 6 book 5
+its own, further in: 51
+its own, each: 1110
+its object, given by the program: 5 6 book 5 0
+by a ref: 5 6 book 5 0
+something in it: 6
+its method: 11 0
+to a method of the program: 41
+calls back: 1704
+calls back, kept there: 1704
+an error in it: wrong with book 5
+an error out of it: wrong with book 50 0
+blocks left: 0

@@ -1,0 +1,930 @@
+# Which objects are kept while a method has them (Compiler/Phi.Compiler/Semantics/Lends.cs).
+#
+# A method that's given an object, or something in one (a struct, an array, a text), has where it is; so have a while each
+# that goes through objects, and an if or a when that found which struct one is. What it calls can let go of that object
+# (top is empty; list.len is 0; top takes other;), and its memory was given back while the method still read it, and wrote
+# in it.
+#
+# So the object is lent: its block on the heap is marked before the call (Heap.Lend), and letting go of a marked one only
+# says that it's gone (Heap.Gone, which each struct's free routine asks first): no variable has it any more, and a ref to
+# it knows. After the call the mark goes (Heap.Back), and an object that was let go of meanwhile is freed then. It's what
+# a C# program sees: an object is there for as long as something has it.
+#
+# Only where it can happen: this works out which structs' objects each method may free, itself or by what it calls, and a
+# call that can't free what it's given is as it always was. What keeps the object is a variable of the method's own
+# (VariableSymbol.keeps_object), which the end of the method, or an error on its way past, gives back as it does the
+# method's own objects.
+#
+# (What the methods have is found as Checks.Collect goes through them: CheckedBody.)
+use words;
+use syntax.tree;
+use syntax.nodes;
+use semantics.types;
+use semantics.symbols;
+use semantics.callees;
+use semantics.state;
+use semantics.places;
+use semantics.making;
+use semantics.settling;
+use semantics.statements;
+use semantics.moves;
+use semantics.checks;
+
+phi.Lends:Library
+{
+	const u64 ANY: 0xFFFFFFFFFFFFFFFF;
+	const int MOST: 63;             # (the last bit is every struct after the first 63)
+
+	ref StructSymbol kinds[];       # the structs with an object that something has hold of: a bit each
+	ref MethodSymbol outside_has[]; # the methods outside code has the address of
+	u64 handed_on;                  # what goes from one place to another, so that a method's own variable may free an older one
+	u64 theirs;                     # what a compiled library's own code may free,
+	u64 back;                       # and the methods a call through an address may be of
+	ref StructSymbol meeting[];     # those that go with an object (Goes)
+	int meetings;
+	ref Scope scope;                # of the method being looked at
+	ref VariableSymbol slots[];     # what's kept there that a break or a continue may leave behind
+
+	[Start]
+		kinds.len is 0;
+		outside_has.len is 0;
+		handed_on is 0;
+		theirs is 0;
+		back is 0;
+		meetings is 0;
+		slots.len is 0;
+	[end]
+
+	# ---------------------------------------------------------------- as the bodies are gone through
+
+	# a statement that may let go of an object, or that finds one
+	[Seen: ref CheckedBody b; ref Stmt s;]
+		when s
+			is ObjectAssignStmt o
+				call LetsGo: b s o.target;
+			;;
+			is TakesStmt t
+				b.lets_go++ s;
+			;;
+			is ArrayAssignStmt a
+				call LetsGo: b s a.target;
+			;;
+			is SetLengthStmt l
+				call LetsGo: b s l.array;
+			;;
+			is AssignStmt a
+				if a.op is AssignOp.SET call LetsGo: b s a.target;
+			;;
+			is CallStmt c
+				if c.result_target exists call LetsGo: b s c.result_target;
+			;;
+			is FreeStmt f
+				b.lets_go++ s;
+			;;
+			is VarDecl d
+				if d.symbol is empty return;
+				if d.narrows exists
+					if (d.symbol.type.IsObject)
+						b.found++ s;
+					;;
+				;;
+				elif (Holds: d.symbol.type)
+					b.lets_go++ s;
+				;;
+			;;
+			is WhileEachStmt w
+				if w.element.symbol exists
+					b.found++ s;
+				;;
+			;;
+			else
+			;;
+		;;
+	[end]
+
+	[LetsGo: ref CheckedBody b; ref Stmt s; ref Expr place;]
+		if (Holds: (Binder.TypeOf: place))
+			b.lets_go++ s;
+		;;
+	[end]
+
+	# whether there may be objects in one of these (Held says so, once what each struct owns is known)
+	[Holds: ptr<PhiType> t: 0; : bln]
+	[end: t.kind is TypeKind.OBJECT or t.kind is TypeKind.STRUCT]
+
+	[CalledBack: ref MethodSymbol m;]
+		outside_has++ m;
+	[end]
+
+	# ---------------------------------------------------------------- for a whole program
+
+	# Works it out once every method is bound, and puts in what keeps the objects. Gives whether anything's lent.
+	[WorkOut: ProgramNode program; : bln]
+		bln always: Binder.for_library;
+		bln uses: program.compiled_libraries.len > 0;
+		# (a library's code may be given any of its objects, or an interface's, by a program that lends them; and it lends a
+		# program its own)
+		while each s in Binder.structs
+			if always or uses and (s.decl.file.is_compiled or (s.Typed))
+				s.is_lent is true;
+			;;
+		;;
+		call FindHeld;
+		if kinds.len > 0
+			while each s in Binder.structs
+				ref StructSymbol its: s;
+				if s.decl.file.is_compiled
+					theirs is theirs | (Goes: its);
+				;;
+			;;
+			call FindFreed;
+			call Keep;
+		;;
+		if always or uses return true;
+		while each s in Binder.structs
+			if s.is_lent return true;
+		;;
+	[end: false]
+
+	# (a program with a 16-bit part has no objects there)
+	[Ours: ref CheckedBody b; : bln]
+	[end: b.class_.scope.unit is Binder.main_unit]
+
+	# ---------------------------------------------------------------- what may be freed
+
+	[Bit: ref StructSymbol s; : u64]
+		if s.held_at is 0 return 0;
+		int at_: s.held_at - 1;
+		if at_ > MOST
+			at_ is MOST;
+		;;
+	[end: (1 as u64) << at_]
+
+	# the bits that freeing an object of this struct sets: its own, and those of the interfaces it has (or, for an
+	# interface, of the structs that have it)
+	[Bits: ref StructSymbol s; : u64]
+		u64 bits: (Bit: s);
+		while each i in s.interfaces
+			bits is bits | (Bit: i);
+		;;
+		while each m in s.members
+			bits is bits | (Bit: m);
+		;;
+	[end: bits]
+
+	# whether an object of this struct is among what may be freed
+	[Has: u64 freed: 0; ptr<PhiType> type: 0; : bln]
+		ref StructSymbol of: type.struct_;
+	[end: freed & (Bit: of) is not 0]
+
+	# what goes when one of this struct's objects does: it, and what it owns
+	[Goes: ref StructSymbol of; : u64]
+		if of.goes_known return of.goes;
+		meetings++;
+		meeting.len is 0;
+		call Meet: of;
+		u64 bits: 0;
+		while int at_: 0; at_ < meeting.len; at_++;
+			ref StructSymbol s: meeting:at_;
+			bits is bits | (Bits: s);
+			call Within: s;
+		;;
+		of.goes is bits;
+		of.goes_known is true;
+	[end: bits]
+
+	[Meet: ref StructSymbol s;]
+		if s.met is not meetings
+			s.met is meetings;
+			meeting++ s;
+		;;
+		while each m in s.members
+			if m.met is meetings continue;
+			m.met is meetings;
+			meeting++ m;
+		;;
+	[end]
+
+	[Within: ref StructSymbol s;]
+		while each f in s.fields
+			ptr<PhiType> t: (Types.Element: f.type);
+			if (t.IsPointer) or t.struct_ is empty continue;
+			ref StructSymbol inner: t.struct_;
+			if (t.IsObject)
+				call Meet: inner;
+			;;
+			elif t.kind is TypeKind.STRUCT
+				call Within: inner;
+			;;
+		;;
+	[end]
+
+	# the struct of what a place holds, when freeing that frees objects: an object, an array of them, a struct that owns some
+	[Held: ptr<PhiType> type: 0; ref StructSymbol s; : bln]
+		ptr<PhiType> t: (Types.Element: type);
+		if (t.IsPointer) or t.struct_ is empty return false;
+		if not (t.IsObject)
+			if t.kind is not TypeKind.STRUCT return false;
+			if not (t.struct_.OwnsObjects) return false;
+		;;
+		s is t.struct_;
+	[end: true]
+
+	# a place in a variable of the method's own: nothing it was called by can have what's there, unless it was handed on to it
+	[IsOwn: ref Expr place; : bln]
+		ref Expr e: place;
+		while e exists
+			ref Expr of;
+			when e
+				is IndexExpr ix
+					of is ix.target;
+				;;
+				is MemberExpr m
+					if m.call_ exists or m.of_ref return false;
+					of is m.target;
+				;;
+				is NameExpr n
+					if n.call_ exists or n.symbol is empty return false;
+					when n.symbol
+						is VariableSymbol v
+							return (OfItsOwn: v);
+						;;
+						is FieldPathSymbol f
+							return (OfItsOwn: f.root);
+						;;
+						is PathSymbol p
+							return (OfItsOwn: p.root);
+						;;
+						else
+						;;
+					;;
+					return false;
+				;;
+				else
+					return false;
+				;;
+			;;
+			if of is empty return false;
+			if ((Binder.TypeOf: of).IsPointer) return false;
+			e is of;
+		;;
+	[end: false]
+
+	[OfItsOwn: VariableSymbol v; : bln]
+		if not v.is_local or v.is_parameter or v.is_found return false;
+		if v.ownership is not Ownership.OWNED and v.ownership is not Ownership.NONE return false;
+	[end: not (v.type.IsPointer)]
+
+	# what a place lets go of when it's given another object, or emptied
+	[LetGo: ref Expr place; : u64]
+		ref StructSymbol s;
+		if not (Held: (Binder.TypeOf: place) s) return 0;
+		if (IsOwn: place) return (Goes: s) & handed_on;
+	[end: (Goes: s)]
+
+	# what a statement frees itself (not by what it calls)
+	[By: ref Stmt one; : u64]
+		when one
+			is ObjectAssignStmt o
+				return (LetGo: o.target);
+			;;
+			is TakesStmt t
+				return (LetGo: t.target);
+			;;
+			is ArrayAssignStmt a
+				return (LetGo: a.target);
+			;;
+			is SetLengthStmt l
+				return (LetGo: l.array);
+			;;
+			is AssignStmt a
+				if a.op is AssignOp.SET return (LetGo: a.target);
+			;;
+			is CallStmt c
+				if c.result_target exists return (LetGo: c.result_target);
+			;;
+			is FreeStmt f
+				ptr<PhiType> t: (Binder.TypeOf: f.pointer);
+				if not (t.IsPointer) return 0;
+				if t.pointee.struct_ exists return (Goes: t.pointee.struct_);
+			;;
+			is VarDecl d
+				# (its own, which go at its end or when it's declared again)
+				if d.symbol is empty return 0;
+				if not d.symbol.is_local or d.symbol.is_parameter or d.symbol.is_found return 0;
+				ref StructSymbol s;
+				if (Held: d.symbol.type s) return (Goes: s) & handed_on;
+			;;
+			else
+			;;
+		;;
+	[end: 0]
+
+	# what a call frees. (A compiled library's method can call back any the program gave it.)
+	[Of: ref Callee callee; : u64]
+		when callee
+			is MethodSymbol m
+				ref MethodSymbol own: m as ref;
+				return (OfMethod: own);
+			;;
+			is PointerCall p
+				if Binder.for_library return ANY;
+				return back;
+			;;
+			is OutsideFunctionDecl f
+				return back;
+			;;
+			is SysCallDecl s
+				return back;
+			;;
+			else
+			;;
+		;;
+	[end: 0]
+
+	[OfMethod: ref MethodSymbol m; : u64]
+		if m.decl.is_compiled return theirs | back;
+		if m.frees_known return m.frees;
+	[end: ANY]
+
+	[FindBack]
+		u64 all: 0;
+		while each m in Moves.by_address
+			all is all | (Known: m);
+		;;
+		while each m in outside_has
+			all is all | (Known: m);
+		;;
+		back is all;
+	[end]
+
+	[Known: ref MethodSymbol m; : u64]
+		if m.frees_known return m.frees;
+	[end: ANY]
+
+	# what the statements and calls still to come free
+	[InAll: Nodes all; : u64]
+		u64 freed: 0;
+		while (all.Next)
+			if all.statement exists
+				freed is freed | (By: all.statement);
+			;;
+			ref Callee callee;
+			call Moves.CalledBy: all callee;
+			if callee exists
+				freed is freed | (Of: callee);
+			;;
+		;;
+	[end: freed]
+
+	[InExpression: ref Expr e; : u64]
+		if e is empty return 0;
+		# (most are a name or a number: no need to walk those)
+		if e is NumberExpr n return 0;
+		if e is StringExpr s return 0;
+		new Nodes all;
+		call all.Expression: e;
+	[end: (InAll: all)]
+
+	# which structs have an object that a call is given, or that a loop, an if or a when has found
+	[FindHeld]
+		while each b in Checks.bodies
+			if not (Ours: b) continue;
+			while each s in b.found
+				when s
+					is VarDecl d
+						d.symbol.is_found is true;
+						call Hold: d.symbol.type;
+					;;
+					is WhileEachStmt w
+						w.element.symbol.is_found is true;
+						ref Expr object;
+						call Hold: (GoneThrough: w object);
+					;;
+					else
+					;;
+				;;
+			;;
+		;;
+		while each b in Checks.bodies
+			if not (Ours: b) or (Apart: b) continue;
+			while int k: b.given; k < b.given_end; k++;
+				while int i: 0; i < Moves.calls:k.arguments:0.list.len; i++;
+					ref Expr object;
+					call Hold: (Given: Moves.calls:k i object);
+				;;
+			;;
+		;;
+	[end]
+
+	[Apart: ref CheckedBody b; : bln]
+		if b.method_ is empty return false;
+	[end: (b.method_.IsApart)]
+
+	[Hold: ptr<PhiType> type: 0;]
+		if type is 0 return;
+		ref StructSymbol s: type.struct_;
+		if s.held_at is not 0 return;
+		kinds++ s;
+		s.held_at is kinds.len;
+	[end]
+
+	# objects that go from where they were to another place (takes, or a parameter that takes them): one a method's own
+	# variable frees can then be an older one, which something else still has
+	[HandOn: ref Expr from;]
+		ref StructSymbol s;
+		if (IsOwn: from) return;
+		if (Held: (Binder.TypeOf: from) s)
+			handed_on is handed_on | (Goes: s);
+		;;
+	[end]
+
+	[FindFreed]
+		while each b in Checks.bodies
+			if not (Ours: b) continue;
+			while each s in b.lets_go
+				if s is TakesStmt t call HandOn: t.source;
+			;;
+			while int k: b.given; k < b.given_end; k++;
+				if Moves.calls:k.callee is MethodSymbol m
+					while int i: 0; i < Moves.calls:k.arguments:0.list.len and i < m.parameters.len; i++;
+						if m.parameters:i.ownership is Ownership.OWNED call HandOn: Moves.calls:k.arguments:0.list:i;
+					;;
+				;;
+			;;
+		;;
+		while each b in Checks.bodies
+			if b.method_ is empty or not (Ours: b) continue;
+			u64 its: 0;
+			# (one given an object to keep frees it)
+			while each p in b.method_.parameters
+				ref StructSymbol s;
+				if p.ownership is Ownership.OWNED
+					if (Held: p.type s)
+						its is its | (Goes: s);
+					;;
+				;;
+			;;
+			while each s in b.lets_go
+				its is its | (By: s);
+			;;
+			b.method_.frees is its;
+			b.method_.frees_known is true;
+		;;
+		bln more: true;
+		while more
+			more is false;
+			call FindBack;
+			while each b in Checks.bodies
+				if b.method_ is empty or not (Ours: b) continue;
+				u64 now: b.method_.frees;
+				if now is ANY continue;
+				while int k: b.sites; k < b.sites_end; k++;
+					now is now | (OfMethod: Checks.sites:k.callee);
+				;;
+				while each callee in b.also
+					now is now | (OfMethod: callee);
+				;;
+				if b.calls_through and Binder.for_library
+					now is ANY;
+				;;
+				if b.calls_through or b.calls_back
+					now is now | back;
+				;;
+				if now is not b.method_.frees
+					b.method_.frees is now;
+					more is true;
+				;;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what's lent
+
+	# what a value that is an object is an object of, or 0 for any other
+	[ObjectType: ref Expr e; : ptr<PhiType>]
+		ptr<PhiType> none: 0;
+		ptr<PhiType> t: (Binder.TypeOf: e);
+		if (t.IsObject) return t;
+		if e is MemberExpr m
+			# (r.Live, where the object a ref refers to is)
+			if m.of_ref and (t.IsPointer)
+				if t.pointee.struct_ exists return (Types.ObjectOf: t.pointee.struct_);
+			;;
+		;;
+	[end: none]
+
+	# The object something given is, or is in: its type, and how it's reached, or none for what's given itself. 0 for none
+	# that a call can free: one in a variable of the method's own, a parameter (whoever called the method has lent it), and
+	# what a while each, an if or a when found, which they keep.
+	[ObjectOf: ref Expr given; ref Expr object; : ptr<PhiType>]
+		ptr<PhiType> none: 0;
+		object is empty;
+		if given is empty return none;
+		ref Expr e: given;
+		if given is PointerViewExpr view
+			e is view.pointer;
+		;;
+		if e is empty return none;
+		bln is_place: false;
+		ref Expr of: e;
+		if e is AddrExpr a
+			is_place is not a.of_object;
+			if a.code_label is not Word.NONE or a.of_method exists return none;
+			of is a.operand;
+		;;
+	[end: (Reached: of is_place object)]
+
+	[Reached: ref Expr first; bln is_place: false; ref Expr object; : ptr<PhiType>]
+		ptr<PhiType> none: 0;
+		if first is empty return none;
+		ptr<PhiType> its: 0;
+		if not is_place
+			its is (ObjectType: first);
+			ptr<PhiType> t: (Binder.TypeOf: first);
+			if its is 0 and not t.open and not (t.IsArray) and not (t.IsInlineText) and not (t.IsHeapText) and not (t.IsStruct) return none;
+		;;
+		ref Expr e: first;
+		while true
+			if its is not 0
+				if not (MayGo: e) return none;
+				if e is not first
+					object is e;
+				;;
+				return its;
+			;;
+			ref Expr of;
+			if e is IndexExpr ix
+				of is ix.target;
+			;;
+			elif e is MemberExpr m
+				if m.call_ is empty and not m.of_ref
+					of is m.target;
+				;;
+			;;
+			if of is empty
+				if e is NameExpr n
+					if n.call_ exists or n.symbol is empty return none;
+					if n.symbol is PathSymbol path return (InPath: path (e.Head) object);
+				;;
+				return none;
+			;;
+			its is (ObjectType: of);
+			if its is 0 and ((Binder.TypeOf: of).IsPointer) return none;
+			e is of;
+		;;
+	[end: none]
+
+	[MayGo: ref Expr e; : bln]
+		when e
+			is NameExpr n
+				if n.call_ exists return false;
+				if n.symbol exists
+					if n.symbol is VariableSymbol v return not v.is_local and not v.is_found;
+				;;
+				return true;
+			;;
+			is IndexExpr ix
+				return true;
+			;;
+			is MemberExpr m
+				return m.call_ is empty or m.of_ref;
+			;;
+			else
+			;;
+		;;
+	[end: false]
+
+	# the object the last field of a.next.value is in: a.next
+	[InPath: PathSymbol path; ptr<ExprHead> head: 0; ref Expr object; : ptr<PhiType>]
+		ptr<PhiType> none: 0;
+		ref VariableSymbol root: path.root;
+		int hops: path.hops.len;
+		# (of an object, or through self: from its own fields; of a struct kept in place, from where that is)
+		bln through: (root.type.IsObject) or (root.type.IsPointer);
+		if through and hops is 1
+			# (through a pointer: memory the program looks after itself)
+			if root.is_local or root.is_found or not (root.type.IsObject) return none;
+			call Settling.Read: root head.start head.stop object;
+			return root.type;
+		;;
+		ref StructSymbol s: root.type.struct_;
+		if (root.type.IsPointer)
+			s is root.type.pointee.struct_;
+		;;
+		ptr<PhiType> type: 0;
+		if not through
+			type is (ObjectAt: s path.base_offset);
+			if type is 0 return none;
+			s is type.struct_;
+		;;
+		while int k: 0; k < hops - 1; k++;
+			type is (ObjectAt: s path.hops:k);
+			if type is 0 return none;
+			s is type.struct_;
+		;;
+		ref NameExpr one: new NameExpr;
+		one.name is path.name;
+		one.head.start is head.start;
+		one.head.stop is head.stop;
+		one.head.type is type;
+		if hops is 1
+			ref FieldPathSymbol field: new FieldPathSymbol;
+			field.name is path.name;
+			field.root is root;
+			field.offset is path.base_offset;
+			field.type is type;
+			one.symbol is field;
+		;;
+		else
+			ref PathSymbol shorter: new PathSymbol;
+			shorter.name is path.name;
+			shorter.root is root;
+			shorter.base_offset is path.base_offset;
+			while int k: 0; k < hops - 1; k++;
+				shorter.hops++ path.hops:k;
+			;;
+			shorter.type is type;
+			one.symbol is shorter;
+		;;
+		object is one;
+	[end: type]
+
+	[ObjectAt: ref StructSymbol s; int offset: 0; : ptr<PhiType>]
+		ptr<PhiType> none: 0;
+		if s is empty return none;
+		while each f in s.fields
+			if (f.type.IsObject) and f.offset is offset return f.type;
+			if not (f.type.IsStruct) continue;
+			ref StructSymbol inner: f.type.struct_;
+			if offset >= f.offset and offset < f.offset + inner.size return (ObjectAt: inner (offset - f.offset));
+		;;
+	[end: none]
+
+	# what keeps an object of this type: a variable of the method's own (or a class's)
+	[Keeper: int start: 0; int stop: 0; ptr<PhiType> type: 0; ref VariableSymbol slot;]
+		ref VarDecl decl;
+		call Making.Variable: Word.INT (Statements.NextName: 'lent#') start stop decl;
+		call Statements.Hidden: decl scope;
+		slot is decl.symbol;
+		slot.type is type;
+		slot.ownership is Ownership.OWNED;
+		slot.keeps_object is true;
+		ref StructSymbol of: type.struct_;
+		of.is_lent is true;
+		while each member in of.members
+			member.is_lent is true;
+		;;
+	[end]
+
+	[Keep]
+		while each b in Checks.bodies
+			# (one built already, or that the program builds, lends what it does there)
+			if not (Ours: b) or (Apart: b) continue;
+			scope is b.class_.scope;
+			if b.method_ exists
+				scope is b.method_.decl.scope;
+			;;
+			bln any: b.found.len > 0;
+			while int k: b.given; k < b.given_end; k++;
+				if (LendTo: Moves.calls:k)
+					any is true;
+				;;
+			;;
+			if not any continue;
+			slots.len is 0;
+			if b.method_ exists
+				call KeepFound: b.method_.decl.body 0;
+			;;
+			else
+				call KeepFound: b.class_.body 0;
+			;;
+		;;
+	[end]
+
+	# What a call is given at a place that's an object something else has, or is in one, where the method doesn't keep a copy:
+	# the object's type, and how it's reached; or 0.
+	[Given: GivenCall c; int i: 0; ref Expr object; : ptr<PhiType>]
+		ptr<PhiType> none: 0;
+		when c.callee
+			is MethodSymbol m
+				if i >= m.parameters.len return none;
+				ref VariableSymbol p: m.parameters:i;
+				if p.ownership is Ownership.OWNED or not (Moves.Told: p.type p.text_ref) return none;
+			;;
+			is PointerCall p
+				if i >= p.signature.parameters.len return none;
+				if not (Moves.Told: p.signature.parameters:i p.signature.lent:i) return none;
+			;;
+			else
+				return none;
+			;;
+		;;
+	[end: (ObjectOf: c.arguments:0.list:i object)]
+
+	# a call: what it's given that it may free (or a later argument may) is lent to it
+	[LendTo: GivenCall c; : bln]
+		bln any: false;
+		int count: c.arguments:0.list.len;
+		while int i: 0; i < count; i++;
+			ref Expr object;
+			ptr<PhiType> type: (Given: c i object);
+			if type is 0 continue;
+			u64 freed: (Of: c.callee);
+			if not (Has: freed type)
+				while int k: i + 1; k < count; k++;
+					freed is freed | (InExpression: c.arguments:0.list:k);
+				;;
+				if c.callee is PointerCall through
+					freed is freed | (InExpression: through.target);
+				;;
+				if not (Has: freed type) continue;
+			;;
+			ref Expr value: c.arguments:0.list:i;
+			ptr<ExprHead> head: (value.Head);
+			# (it's read again, so an index in it that calls something is worked out before, once)
+			if object exists
+				if value is AddrExpr given
+					if (Places.HasCall: given.operand true) call Settling.Inside: head given.operand scope;
+				;;
+			;;
+			ref VariableSymbol slot;
+			call Keeper: head.start head.stop type slot;
+			ptr<LentObject> lent: new LentObject;
+			lent.slot is slot;
+			lent.object is object;
+			head.lent is lent;
+			any is true;
+		;;
+	[end: any]
+
+	# the object a while each is at, or the one that has the array of structs it goes through; or 0
+	[GoneThrough: WhileEachStmt w; ref Expr object; : ptr<PhiType>]
+		ptr<PhiType> none: 0;
+		object is empty;
+		if w.fetch exists or w.current is empty or w.element.symbol is empty return none;
+		if ((Binder.TypeOf: w.current).IsObject)
+			ref VariableSymbol v: w.element.symbol;
+			call Settling.Read: v w.element.head.start w.element.head.stop object;
+			return v.type;
+		;;
+	[end: (Reached: w.current true object)]
+
+	[KeepAt: Stmts body; int at_: 0; ref VariableSymbol slot; ref Expr object; int start: 0; int stop: 0;]
+		ref KeepStmt one: new KeepStmt;
+		one.slot is slot;
+		one.object is object;
+		one.head.start is start;
+		one.head.stop is stop;
+		call body.Insert: at_ one;
+	[end]
+
+	# What a while each goes through, or an if or a when found, is kept for as long as it has it. from: where those kept that
+	# a break or a continue here would leave behind start, in slots.
+	[KeepFound: Stmts body; int from: 0;]
+		int before: slots.len;
+		ref Expr nothing;
+		while int i: 0; i < body.list.len; i++;
+			ref Stmt s: body.list:i;
+			ptr<StmtHead> head: (s.Head);
+			int start: head.start;
+			int stop: head.stop;
+			when s
+				is BreakStmt b
+					call Leave: body i from start stop;
+					i is i + slots.len - from;
+				;;
+				is ContinueStmt c
+					call Leave: body i from start stop;
+					i is i + slots.len - from;
+				;;
+				is VarDecl d
+					if d.narrows is empty or d.symbol is empty continue;
+					ref VariableSymbol v: d.symbol;
+					if not (v.type.IsObject) continue;
+					new Nodes rest;
+					call AddRest: rest body (i + 1);
+					if not (Has: (InAll: rest) v.type) continue;
+					ref VariableSymbol slot;
+					call Keeper: start stop v.type slot;
+					ref Expr object;
+					call Settling.Read: v start stop object;
+					i++;
+					call KeepAt: body i slot object start stop;
+					call KeepAt: body body.list.len slot nothing start stop;
+					slots++ slot;
+				;;
+				is WhileEachStmt w
+					# (one an if list has x when ... finds is x for the rest of the if)
+					ref Expr place;
+					ptr<PhiType> type: (GoneThrough: w place);
+					bln keeps: false;
+					if type is not 0
+						new Nodes all;
+						call all.Body: w.body;
+						if w.finds call AddRest: all body (i + 1);
+						keeps is (Has: (InAll: all) type);
+					;;
+					ref VariableSymbol slot;
+					if keeps call Keeper: start stop type slot;
+					call KeepFound: w.body slots.len;
+					if not keeps continue;
+					call KeepAt: w.body 0 slot place start stop;
+					if w.finds
+						call KeepAt: body body.list.len slot nothing start stop;
+						slots++ slot;
+						continue;
+					;;
+					i++;
+					call KeepAt: body i slot nothing start stop;
+				;;
+				is WhileStmt w
+					call KeepFound: w.body slots.len;
+				;;
+				is IfStmt f
+					call KeepFound: f.then from;
+					call KeepFound: f.otherwise from;
+					if f.condition is ThrowsExpr t call BackWhenCaught: f;
+				;;
+				is WhenStmt w
+					while each b in w.branches
+						call KeepFound: b.body from;
+					;;
+					call KeepFound: w.otherwise from;
+				;;
+				is UnsafeStmt u
+					call KeepFound: u.body from;
+				;;
+				is LockedStmt l
+					call KeepFound: l.body from;
+				;;
+				else
+				;;
+			;;
+		;;
+		slots.len is before;
+	[end]
+
+	# a break or a continue: what's kept from here on is let go of just before it
+	[Leave: Stmts body; int at_: 0; int from: 0; int start: 0; int stop: 0;]
+		ref Expr nothing;
+		while int k: from; k < slots.len; k++;
+			ref VariableSymbol slot: slots:k;
+			call KeepAt: body (at_ + k - from) slot nothing start stop;
+		;;
+	[end]
+
+	[AddRest: Nodes all; Stmts body; int from: 0;]
+		while int k: from; k < body.list.len; k++;
+			call all.Statement: body.list:k;
+		;;
+	[end]
+
+	# if call F: x throws err: an error came past the end of the call that was lent it, so what was is given back first (after
+	# the err, which is the first there)
+	[BackWhenCaught: IfStmt f;]
+		ptr<ExprHead> head: (f.condition.Head);
+		int at_: 0;
+		if f.then.list.len > 0
+			if f.then.list:0 is VarDecl d
+				at_ is 1;
+			;;
+		;;
+		ref Expr nothing;
+		new Nodes all;
+		call all.Expression: f.condition;
+		while (all.Next)
+			ptr<Exprs> arguments: (ArgumentsOf: all);
+			if arguments is 0 continue;
+			while each a in arguments.list
+				ptr<ExprHead> its: (a.Head);
+				if its.lent is 0 continue;
+				ref VariableSymbol slot: its.lent.slot;
+				call KeepAt: f.then at_ slot nothing head.start head.stop;
+				at_++;
+			;;
+		;;
+	[end]
+
+	# the arguments of the call a node is, or 0
+	[ArgumentsOf: Nodes all; : ptr<Exprs>]
+		ptr<Exprs> none: 0;
+		if all.expression is empty
+			if all.statement is CallStmt c return addr c.arguments;
+			return none;
+		;;
+		when all.expression
+			is CallExpr c
+				return addr c.arguments;
+			;;
+			is NameExpr n
+				if n.call_ exists return addr n.call_.arguments;
+			;;
+			is MemberExpr m
+				if m.call_ exists return addr m.call_.arguments;
+			;;
+			else
+			;;
+		;;
+	[end: none]
+}

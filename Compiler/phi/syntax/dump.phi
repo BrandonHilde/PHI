@@ -918,6 +918,13 @@ struct.Dump
 				call B: n.target_owned;
 				depth--;
 			;;
+			is KeepStmt n
+				call Open: 'KeepStmt' n.head.start n.head.stop;
+				call W: n.slot.name;
+				ref Expr object_: n.object;
+				call E: object_;
+				depth--;
+			;;
 			is StringBuildStmt n
 				call Open: 'StringBuildStmt' n.head.start n.head.stop;
 				ref Expr target_: n.target;

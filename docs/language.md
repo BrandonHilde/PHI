@@ -2090,6 +2090,13 @@ call b is Make: 1 2;           # b takes the new object (and frees what it had)
   method's `new` variables is handed over, anything else is copied. Its result goes into
   something that can take it over: `call x is ...;`, `x is (...);`, or a `new` declaration.
 - Struct methods work on objects as on structs: `call a.Add: b;`, `(shape.Area)`.
+- **An object that's let go of while a method has it stays until that call ends**, and is freed
+  then. What the method calls may empty the variable or field the object was in, give it another
+  one, or make its array shorter; the method goes on with the object it was given, or with the
+  array or the text in it that it was given. No variable has that object any more, and a `ref` to
+  it says at once that it's gone. `while each` keeps the object it's at in the same way, and
+  `if thing is Player p` and `when` the one they found. What a `ptr<T>` points to isn't kept: that's
+  memory the program looks after itself.
 
 ### Objects and pointers
 
@@ -2353,7 +2360,10 @@ tells it from an object that has an owner. A program with a ref gets `lang.ref` 
 - A project's own heap (`memory/program_heap.phi` beside it) has to answer `Heap.Count` and
   `Heap.Hand` for its blocks, as PHI's does, for a program with refs to build on it (the
   error says which is missing). `samples/own_heap`, the checking heap, does (its counts are
-  kept apart from its blocks, whose pages can't be read once they're freed).
+  kept apart from its blocks, whose pages can't be read once they're freed). With `Heap.Lend`,
+  `Heap.Gone` and `Heap.Back` as well, which it also has, an object that's let go of while a
+  [method has it](#methods-and-objects) is kept until the call ends. A heap without them builds as it did,
+  and frees such an object at once.
 - A count goes round after 2 billion blocks: a ref kept that long could take a later object
   at the same address for its own.
 - A ref field can't be given its object where the struct declares it (`ref Node up: new

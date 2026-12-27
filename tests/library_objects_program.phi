@@ -1,0 +1,76 @@
+# library: library_src/shelves.phi library_src/built
+# An object that a method has while it's let go of (objects_that_go.phi has every way there is), when one of them is a
+# compiled library's: the object, the method, or what lets go of it.
+use library_src.built.shelves;
+
+struct.Mine has Reader
+{
+	int times;
+	new str name;
+	[Open: Book b; : int]
+		call Shelves.Drop;
+		times++;
+	[end: b.pages + b.title.len]
+	[Close]
+		call LibraryObjects.DropMine;
+	[end: name.len]
+}
+
+phi.LibraryObjects:Program
+{
+	new Reader mine;
+	new Reader others[];
+	ref Book held;
+
+	call All;
+	int blocks: Heap.used_blocks as int;
+	call Quiet;
+	log 'blocks left: ' (Heap.used_blocks as int) - blocks '\n';
+
+	[DropMine]
+		mine is empty;
+		others.len is 0;
+		while int i: 0; i < 8; i++;
+			new Mine m;
+			m.name is 'another one';
+			others++ m;
+		;;
+	[end]
+	[Start]
+		call Shelves.Start;
+		new Mine m;
+		m.name is 'mine';
+		mine is m;
+		held is Shelves.first as ref;
+	[end]
+	[Quiet]
+		call Start;
+		str a: (Shelves.Show: Shelves.first);
+		call Start;
+		int b: (Shelves.Lend: mine 1);
+		call DropMine;
+		call Shelves.Drop;
+	[end]
+	[Has: Book b; : int]
+		call Shelves.Drop;
+	[end: b.pages + b.marks:1]
+	[All]
+		call Start; log 'its own: ' (Shelves.Own) '\n';
+		call Start; log 'its own, further in: ' (Shelves.OwnNext) '\n';
+		call Start; log 'its own, each: ' (Shelves.Each) '\n';
+		call Start; log 'its object, given by the program: ' (Shelves.Show: Shelves.first) ' ' (held exists) '\n';
+		call Start; log 'by a ref: ' (Shelves.Show: held) ' ' (held exists) '\n';
+		call Start; log 'something in it: ' (Shelves.Marks: Shelves.first.marks Shelves.first.title) '\n';
+		call Start; log 'its method: ' (Shelves.first.Read) ' ' (held exists) '\n';
+		call Start; log 'to a method of the program: ' (Has: Shelves.all:2) '\n';
+		call Start; log 'calls back: ' (Shelves.Lend: mine 1) '\n';
+		call Start; log 'calls back, kept there: ' (Shelves.LendOwn: mine) '\n';
+		call Start; log 'an error in it: ' (Shelves.WrongOwn) '\n';
+		call Start;
+		if call Shelves.Wrong: Shelves.first.next throws err
+			log 'an error out of it: ' err.text ' ' (held exists) '\n';
+		;;
+		call DropMine;
+		call Shelves.Drop;
+	[end]
+}

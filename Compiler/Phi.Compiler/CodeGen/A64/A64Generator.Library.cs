@@ -65,8 +65,7 @@ namespace Phi.Compiler.CodeGen.A64
             EmitData(data);
             if (failed) return "";
 
-            // what the object file won't say
-            needed.ExceptWith(new[] { "phi_heap_alloc", "phi_heap_free" });
+            // what the object file won't say (the heap's entries too: the program may make no object itself)
             t.RuntimeSymbols.AddRange(needed.OrderBy(n => n, StringComparer.Ordinal));
             t.RawBlocks.AddRange(unit.RawBlocks.Where(r => program.IsOutside(r.File)).Select(r => $"{r.Language}.{r.Name}"));
             t.OutsideFunctions.AddRange(unit.OutsideFunctions.Select(f => $"{f.Library}.{f.Name}"));

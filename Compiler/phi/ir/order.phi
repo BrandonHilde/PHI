@@ -219,6 +219,9 @@ phi.Order:Library
 			is LockedStmt l
 				return true;
 			;;
+			is KeepStmt k
+				return true;
+			;;
 			is IfStmt i
 				return (Leaves: i.condition);
 			;;

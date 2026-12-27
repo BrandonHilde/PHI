@@ -605,6 +605,9 @@ phi.X86Held:Library
 				if not (p.type.IsNumeric) or p.text_ref return false;
 			;;
 			if not (Values: arguments) return false;
+			while each a in arguments.list
+				if (a.Head).lent is not 0 return false;
+			;;
 			while int k: arguments.list.len; k < m.parameters.len; k++;
 				if not (Values: m.parameters:k.decl.values) return false;
 			;;

@@ -1,0 +1,12 @@
+# library: library_src/shelves.phi library_src/built
+# A program that makes no object and no text of its own, with a compiled library that does (on macOS the heap wasn't there
+# for it, and the program didn't link).
+use library_src.built.shelves;
+
+phi.LibraryHeap:Program
+{
+	call Shelves.Start;
+	log (Shelves.OwnNext) '\n';
+	call Shelves.Start;
+	log (Shelves.Each) '\n';
+}

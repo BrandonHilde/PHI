@@ -181,6 +181,16 @@ element, the method has a second entry, `M$in`, called with the address of the c
 instruction, before that entry, sets the register to 0 in a form nothing else is written in, so a
 call through an address can tell that the method has one.
 
+An object a method is given (or is given something in) is lent to it when the method, or what it
+calls, may free one of its struct. [Lends](../Compiler/Phi.Compiler/Semantics/Lends.cs) works out where
+that is, and which objects a `while each`, an `if ... is` or a `when` has to keep. `phi_keep_S` marks
+the object's block before the call (`Heap.Lend`), and gives 0 if something keeps it already. Such a
+struct's free routine asks the heap first (`Heap.Gone`): a marked block is only noted as gone, with
+its count changed so that a `ref` sees it. `phi_release_S` takes the mark off after the call
+(`Heap.Back`) and frees the object if it went meanwhile. What `phi_keep_S` gave is in a variable of the
+method's own, so an error on its way past gives it back too. The marks are the two low bits of the
+block's size. A program where nothing is lent has none of it, the heap's three methods included.
+
 ### The new path (`CodeGen/Ir/`)
 
 The optimiser: a method's checked tree becomes a small intermediate form, which is tidied,

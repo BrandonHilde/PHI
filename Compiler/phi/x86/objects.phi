@@ -427,6 +427,9 @@ phi.X86Objects:Library
 			if of is Structs.text
 				call TextBody: kind;
 			;;
+			elif (Strings.Same: kind 'keep') or (Strings.Same: kind 'release')
+				call KeepBody: kind of;
+			;;
 			elif of.is_interface
 				call InterfaceBody: kind of;
 			;;
@@ -586,6 +589,10 @@ phi.X86Objects:Library
 		call Test: 'eax';
 		call X86.E: 'jz .done';
 		call X86.E: ('push eax                ; ' object ' the object');
+		if s.is_lent
+			call AskHeap: 'Heap.Gone' (Header: s);
+			call X86.E: 'jnz .done               ; a method has it: it goes when that\'s done with it';
+		;;
 		while int k: 0; k < s.owned_slots.len; k++;
 			if k is not chain call SlotFree: s.owned_slots:k object;
 		;;
@@ -609,6 +616,88 @@ phi.X86Objects:Library
 		;;
 		call X86.Label: '.done';
 		call LeaveReturn;
+	[end]
+
+	# eax = an object: one of the heap's questions about its memory, which starts before its type table. Not zero: yes
+	[AskHeap: ptr<u8> name: ''; int header: 0;]
+		if header is not 0 call X86.E: ('sub ' X86.ax ', ' header '              ; its memory starts before its type table');
+		call X86.E: 'push eax';
+		call HeapCall: name;
+		call X86.E: 'test al, al';
+	[end]
+
+	# keep: eax = an object, or 0; comes back as it when it's lent from now on, and as 0 when there's nothing to give back:
+	# there's none, something keeps it already, or it isn't on the heap.
+	# release: eax = what keep gave: it isn't lent any more, and it's freed if it was let go of meanwhile.
+	[KeepBody: ptr<u8> kind: ''; ref StructSymbol s;]
+		int header: (Header: s);
+		if s.is_interface
+			header is X86.word;
+		;;
+		call Test: 'eax';
+		call X86.E: 'jz .done';
+		call X86.E: 'push eax';
+		if (Strings.Same: kind 'keep')
+			call AskHeap: 'Heap.Lend' header;
+			call X86.E: 'pop eax';
+			call X86.E: 'jnz .done';
+			call X86.E: 'xor eax, eax';
+		;;
+		else
+			call AskHeap: 'Heap.Back' header;
+			call X86.E: 'pop eax';
+			call X86.E: ('jnz ' (Routine: 'free' s));
+		;;
+		call X86.Label: '.done';
+		call X86.E: 'ret';
+	[end]
+
+	# ---------------------------------------------------------------- objects kept while a method has them
+
+	# an argument just pushed: the object it is, or is in, is lent for the call (semantics/lends.phi)
+	[Lend: ref Expr given;]
+		ptr<ExprHead> head: (given.Head);
+		if head.lent is 0 return;
+		ref VariableSymbol slot: head.lent.slot;
+		ref Expr object: head.lent.object;
+		if object exists
+			call X86Values.Of: object;
+		;;
+		else
+			call X86.E: ('mov ' X86.ax ', [' (X86.R: 'esp') ']');
+		;;
+		call Keep: slot;
+	[end]
+
+	# After the call: what was lent to it is given back. Its result stays where it is.
+	[TakeBack: Exprs arguments; ptr<PhiType> result: 0;]
+		bln any: false;
+		while each a in arguments.list
+			ptr<ExprHead> head: (a.Head);
+			if head.lent is 0 continue;
+			if not any
+				if (result.IsWide) call X86.E: 'push edx';
+				call X86.E: 'push eax                ; the result';
+				any is true;
+			;;
+			ref VariableSymbol slot: head.lent.slot;
+			call LetGo: slot;
+		;;
+		if not any return;
+		call X86.E: 'pop eax';
+		if (result.IsWide) call X86.E: 'pop edx';
+	[end]
+
+	# eax = an object, or 0: it's kept until the slot lets go of it, unless something keeps it already
+	[Keep: ref VariableSymbol slot;]
+		call Call: 'keep' slot.type.struct_;
+		call X86.E: ('mov ' X86.q ' [' (X86.T: slot.label) '], ' X86.ax '   ; ' (X86.T: slot.name));
+	[end]
+
+	[LetGo: ref VariableSymbol slot;]
+		call X86.E: ('mov ' X86.ax ', ' X86.q ' [' (X86.T: slot.label) ']   ; ' (X86.T: slot.name));
+		call Call: 'release' slot.type.struct_;
+		call X86.E: ('mov ' X86.q ' [' (X86.T: slot.label) '], 0');
 	[end]
 
 	# rep movsb of a struct's bytes, from one place holding its address to another
@@ -779,12 +868,19 @@ phi.X86Objects:Library
 		call Get: 'eax' (X86.q ' [eax]');
 		call Test: 'eax';
 		call X86.E: 'jnz .reuse';
+		if s.is_lent call X86.Label: '.new';
 		call Alloc: s;
 		call Get: 'edx' slot;
 		call Put: (X86.q ' [edx]') 'eax';
 		call X86.E: 'jmp .done';
 		call X86.Label: '.reuse';
 		call X86.E: ('push eax                ; ' object ' the object, emptied to be used again');
+		if s.is_lent
+			call AskHeap: 'Heap.Gone' (Header: s);
+			call X86.E: 'pop eax';
+			call X86.E: 'jnz .new                ; a method has it: it goes when that\'s done with it';
+			call X86.E: 'push eax';
+		;;
 		while int k: 0; k < s.owned_slots.len; k++;
 			call SlotFree: s.owned_slots:k object;
 		;;

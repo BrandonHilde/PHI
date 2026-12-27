@@ -4,7 +4,7 @@
 # read at all, so the counts are kept apart, in a table by address. Each system's checking
 # heap tells it of every block handed out and every block freed.
 #
-# The table is two arrays from the heap itself, twice as big each time they fill: while it's
+# The table is three arrays from the heap itself, twice as big each time they fill: while it's
 # getting them (and giving the old ones back) nothing is added or taken out, so the table's
 # own blocks aren't in it.
 
@@ -15,6 +15,7 @@ phi.CheckingLive:Library
 
 	ptr<u64> places: 0;         # each block's address
 	ptr<u32> counts: 0;         # and its count: every block handed out gets one of its own, never 0
+	ptr<u8> marks: 0;           # 1 while it's lent, and 2 as well once it's been let go of meanwhile (Lend)
 	u32 room: 0;                # how many the table holds, a power of two
 	u32 taken: 0;               # how many places aren't NONE
 	u32 handed: 0;
@@ -47,7 +48,7 @@ phi.CheckingLive:Library
 			if handed is 0 or (handed & 0x80000000) is not 0
 				handed is 1;
 			;;
-			call Put: (address as u64) handed;
+			call Put: (address as u64) handed 0;
 		;;
 	[end]
 
@@ -87,6 +88,50 @@ phi.CheckingLive:Library
 			;;
 		;;
 	[end: count]
+
+	# An object that a method has while something may let go of it is lent: letting go of it only marks
+	# it as gone, and its block is freed when the method is done with it (the compiler's calls, by way of the heap's
+	# Lend, Gone and Back). True when it's lent from now on: not one that is already, and not what isn't a block
+	[Lend: ptr<u8> address: 0; : bln]
+		bln lent: false;
+		if room is 0 or address is 0 return false;
+		locked live_lock
+			int slot: (Find: (address as u64));
+			if slot exists
+				lent is (marks:slot is 0);
+				marks:slot is marks:slot | 1;
+			;;
+		;;
+	[end: lent]
+
+	# asked before an object is freed: true when it's lent, so not now. Its count is another from here
+	# on, so every ref to it knows it's gone
+	[Gone: ptr<u8> address: 0; : bln]
+		bln lent: false;
+		if room is 0 or address is 0 return false;
+		locked live_lock
+			int slot: (Find: (address as u64));
+			if slot exists
+				lent is (marks:slot is not 0);
+				if marks:slot is 1
+					marks:slot is 3;
+					counts:slot is counts:slot ^ 0x80000000;
+				;;
+			;;
+		;;
+	[end: lent]
+
+	# the end of what Lend began: true when it was let go of meanwhile, and is to be freed now
+	[Back: ptr<u8> address: 0; : bln]
+		bln gone: false;
+		locked live_lock
+			int slot: (Find: (address as u64));
+			if slot exists
+				gone is (marks:slot is 3);
+				marks:slot is 0;
+			;;
+		;;
+	[end: gone]
 
 	# a freed block's pages, now untouchable: kept for a while (GiveBack says when to let go)
 	[Keep: ptr<u8> start: 0; u32 length: 0;]
@@ -137,7 +182,7 @@ phi.CheckingLive:Library
 		;;
 	[end: -1]
 
-	[Put: u64 place: 0; u32 count: 0;]
+	[Put: u64 place: 0; u32 count: 0; u8 mark: 0;]
 		int slot: (Start: place);
 		while places:slot > WAS
 			slot is (slot + 1) & ((room - 1) as int);
@@ -147,12 +192,14 @@ phi.CheckingLive:Library
 		;;
 		places:slot is place;
 		counts:slot is count;
+		marks:slot is mark;
 	[end]
 
 	[Grow]
 		growing is true;
 		ptr<u64> old_places: places;
 		ptr<u32> old_counts: counts;
+		ptr<u8> old_marks: marks;
 		u32 old_room: room;
 		u32 bigger: 1024;
 		if old_room is not 0
@@ -160,21 +207,23 @@ phi.CheckingLive:Library
 		;;
 		places is (Heap.Alloc: bigger * 8) as ptr<u64>;
 		counts is (Heap.Alloc: bigger * 4) as ptr<u32>;
+		marks is (Heap.Alloc: bigger);
 		# (the table isn't the program's: what the heap says is in use is as it would be without it)
-		atomic Heap.used_blocks-- 2;
-		atomic Heap.used_bytes-- bigger * 12;
+		atomic Heap.used_blocks-- 3;
+		atomic Heap.used_bytes-- bigger * 13;
 		room is bigger;
 		taken is 0;
 		while u32 i: 0; i < old_room; i++;
 			if old_places:i > WAS
-				call Put: old_places:i old_counts:i;
+				call Put: old_places:i old_counts:i old_marks:i;
 			;;
 		;;
 		if old_room is not 0
-			atomic Heap.used_blocks++ 2;
-			atomic Heap.used_bytes++ old_room * 12;
+			atomic Heap.used_blocks++ 3;
+			atomic Heap.used_bytes++ old_room * 13;
 			call Heap.Free: old_places as ptr<u8>;
 			call Heap.Free: old_counts as ptr<u8>;
+			call Heap.Free: old_marks;
 		;;
 		growing is false;
 	[end]

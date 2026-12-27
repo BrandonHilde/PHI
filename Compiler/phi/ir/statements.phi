@@ -191,6 +191,13 @@ phi.FormStatements:Library
 			is FreeStmt f
 				call Free: f;
 			;;
+			is KeepStmt k
+				call Form.Mark: k.head.start;
+				ref VariableSymbol slot: k.slot;
+				ref Expr object: k.object;
+				call FormObjects.LetGo: slot;
+				if object exists call FormObjects.Keep: slot (FormValues.Value: object);
+			;;
 			is AskStmt a
 				call Ask: a;
 			;;
@@ -1122,6 +1129,9 @@ phi.FormStatements:Library
 			ref Stmt s: all.statement;
 			when s
 				is FreeStmt f
+					return false;
+				;;
+				is KeepStmt k
 					return false;
 				;;
 				is LockedStmt l

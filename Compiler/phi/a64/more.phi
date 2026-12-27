@@ -476,6 +476,10 @@ phi.ArmMore:Library
 		call A64.E: 'stp x30, xzr, [sp, #-32]!     ; ([sp + 24]: a count)';
 		while int k: 0; k < fn.owned.len; k++;
 			call ReadInto: (X + 9) fn.owned:k.home 8;
+			if fn.owned:k.keeps
+				call Lets: (Objects.Routine: (Words.Of: 'release') fn.owned:k.of);
+				continue;
+			;;
 			call Lets: (Objects.Routine: (Words.Of: 'free') fn.owned:k.of);
 		;;
 		while each slot in fn.owned_texts

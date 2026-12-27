@@ -29,6 +29,17 @@ struct.ExprHead
 	# than once (rows:(Next).items in rows:(Next).items has 3). The index is then a variable of the binder's own, and this
 	# sets it (semantics/settling.phi). 0 for none.
 	ptr<Stmts> first;
+
+	# for what a call is given that's an object the call may free, or is in one: it's kept until the call is done
+	# (semantics/lends.phi). 0 for none.
+	ptr<LentObject> lent;
+}
+
+# an object lent to a call: what keeps it, and how it's reached (none: it's what's given itself)
+struct.LentObject
+{
+	ref VariableSymbol slot;
+	ref Expr object;
 }
 
 interface.Stmt
@@ -1179,6 +1190,18 @@ struct.ObjectAssignStmt has Stmt
 	ObjectAssignKind kind;
 	ref StructSymbol of;
 	bln target_owned;                # the target holds an object PHI owns (a new variable or field), so it can be allocated or freed
+
+	[Head: : ptr<StmtHead>]
+	[end: addr head]
+}
+
+# The slot lets go of the object it kept, which is freed now if it was let go of meanwhile, and keeps another, when
+# there's one (semantics/lends.phi).
+struct.KeepStmt has Stmt
+{
+	StmtHead head;
+	ref VariableSymbol slot;
+	ref Expr object;
 
 	[Head: : ptr<StmtHead>]
 	[end: addr head]
