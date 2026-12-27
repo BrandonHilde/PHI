@@ -43,13 +43,15 @@ phi.ArmOrder:Library
 	# to change, so a read of one is in order whenever it's made, and needs no barrier: Dropped.
 	new ByWord written;
 
-	# By value: the class's variable it's the address of, or that plus an offset, given once: an element or field named
-	# (data:i, many:k.y), its label. A pointer a loop steps or that's given another address (an interpreter's sp, made from
-	# addr stack) is what a pointer reaches, read and written plainly, as the memory model has it.
+	# By value: the class's variable it's the address of, or that plus an offset, wherever it's given: an element or field
+	# named (data:i, many:k.y), its label. A while's condition is written twice, before the loop and at its end, so an address
+	# in one is given in both places, the same one. A pointer a loop steps or that's given another address (an interpreter's
+	# sp, made from addr stack) is what a pointer reaches, read and written plainly, as the memory model has it.
 	Word bases[];
 	bln seen[];
-	int many[];                     # how often each is given, and the last instruction that does
-	ref Instr given[];
+	int last[];                     # the last place each is given (-1 for none), and the places: the instruction there, and
+	ref Instr given[];              # the place before it that gives the same value
+	int before[];
 	new LabelSet froms[];           # by value: every class variable whose address it may be made from
 
 	ref IrFunction fn;
@@ -127,23 +129,23 @@ phi.ArmOrder:Library
 		fn is of;
 		bases.len is 0;
 		seen.len is 0;
-		many.len is 0;
+		last.len is 0;
 		given.len is 0;
+		before.len is 0;
 		froms.len is 0;
 		while int k: 0; k < fn.values.len; k++;
-			ref Instr none;
 			bases++ Word.NONE;
 			seen++ false;
-			many++ 0;
-			given++ none;
+			last++ -1;
 			froms++;
 		;;
 		while each b in fn.blocks
 			while each i in b.instrs
 				int d: (IrWalk.Def: i) as int;
 				if d is 0 continue;
-				many:d++ 1;
-				given:d is i;
+				given++ i;
+				before++ last:d;
+				last:d is given.len - 1;
 			;;
 		;;
 		while each b in fn.blocks
@@ -161,9 +163,18 @@ phi.ArmOrder:Library
 		if bases:n is not Word.NONE return bases:n;
 		if seen:n return Word.NONE;
 		seen:n is true;
-		if many:n is not 1 return Word.NONE;
 		Word root: Word.NONE;
-		ref Instr i: given:n;
+		while int k: last:n; k >= 0; k is before:k;
+			Word one: (Given: given:k);
+			if one is Word.NONE or (root is not Word.NONE and root is not one) return Word.NONE;
+			root is one;
+		;;
+		bases:n is root;
+	[end: root]
+
+	# the class's variable whose address, or that plus an offset, one instruction gives
+	[Given: ref Instr i; : Word]
+		Word root: Word.NONE;
 		when i
 			is AddrI a
 				root is (ClassLabel: a.label);
@@ -186,7 +197,6 @@ phi.ArmOrder:Library
 			else
 			;;
 		;;
-		bases:n is root;
 	[end: root]
 
 	# the labels one value has given another too; true when any is new there

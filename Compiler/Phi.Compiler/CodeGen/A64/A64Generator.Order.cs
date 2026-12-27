@@ -72,14 +72,15 @@ namespace Phi.Compiler.CodeGen.A64
             bool ClassPlace(string place) => g.Ordered && !FramePlace.IsMatch(place.Trim()) && GlobalPlace.IsMatch(place.Trim());
 
             /// <summary>
-            /// True when v is a class's variable's address, or that plus an offset, given once: an
-            /// element or field named (data:i, many:k.y). A pointer a loop steps or that's given
-            /// another address (an interpreter's sp, made from addr stack) is what a pointer reaches,
-            /// read and written plainly, as the memory model has it.
+            /// True when v is a class's variable's address, or that plus an offset, wherever it's given:
+            /// an element or field named (data:i, many:k.y). A while's condition is written twice, before
+            /// the loop and at its end, so an address in one is given in both places, the same one. A
+            /// pointer a loop steps or that's given another address (an interpreter's sp, made from addr
+            /// stack) is what a pointer reaches, read and written plainly, as the memory model has it.
             /// </summary>
             bool ClassBase(VReg v) => g.Ordered && (classBases ??= ClassBases()).ContainsKey(v);
 
-            /// <summary>Each value that's a class's variable's address, or that plus an offset, given once: the variable's label.</summary>
+            /// <summary>Each value that's a class's variable's address, or that plus an offset, wherever it's given: the variable's label.</summary>
             Dictionary<VReg, string>? classBases;
 
             Dictionary<VReg, string> ClassBases()
@@ -90,14 +91,20 @@ namespace Phi.Compiler.CodeGen.A64
                 string? Root(VReg v)
                 {
                     if (yes.TryGetValue(v, out string? known)) return known;
-                    if (!seen.Add(v) || !defs.TryGetValue(v, out var list) || list.Count != 1) return null;
-                    string? root = list[0] switch
+                    if (!seen.Add(v) || !defs.TryGetValue(v, out var list)) return null;
+                    string? root = null;
+                    foreach (Instr def in list)
                     {
-                        AddrI a => ClassLabel(a.Label),
-                        CopyI { Src.Reg: VReg s } => Root(s),
-                        BinI { Op: BinOp.Add } add => (add.A.Reg is VReg x ? Root(x) : null) ?? (add.B.Reg is VReg y ? Root(y) : null),
-                        _ => null,
-                    };
+                        string? one = def switch
+                        {
+                            AddrI a => ClassLabel(a.Label),
+                            CopyI { Src.Reg: VReg s } => Root(s),
+                            BinI { Op: BinOp.Add } add => (add.A.Reg is VReg x ? Root(x) : null) ?? (add.B.Reg is VReg y ? Root(y) : null),
+                            _ => null,
+                        };
+                        if (one == null || (root != null && root != one)) return null;
+                        root = one;
+                    }
                     if (root != null) yes[v] = root;
                     return root;
                 }

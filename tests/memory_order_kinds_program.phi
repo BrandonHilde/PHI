@@ -1,0 +1,178 @@
+# The memory model's promise (memory_order_program) for each kind of class variable, which ARM reads and writes with
+# instructions of their own: one thread writes a round's number to bytes, 16-bit numbers, a struct's fields, floats and
+# vectors, each kind before the plain flag of its place; another waits for the flag, and what it then reads must be new.
+# (Until 2026-12-26 a flag that was a field of a struct in an array was read out of order: a while's condition is written
+# twice, and the address in it was taken for a pointer's.)
+use user.threads;
+
+struct.Pair
+{
+	int first;
+	u32 gap[6];
+	int second;
+}
+
+struct.Shelf
+{
+	int count;
+	Pair pairs[4];
+}
+
+phi.MemoryOrderKindsProgram:Program
+{
+	const int N: 512;
+	const int ROUNDS: 250;           # (a byte holds the round)
+	const int KINDS: 8;
+	u8 bytes[512];
+	u32 gap0[1024];
+	i16 halves[512];
+	u32 gap1[1024];
+	Pair pairs[512];
+	u32 gap2[1024];
+	f64 floats[512];
+	u32 gap3[1024];
+	u64 wides[512];
+	u32 gap4[1024];
+	vec<u32> lanes[128];
+	u32 gap5[1024];
+	u8 byte_flags[512];
+	u32 gap6[1024];
+	i16 half_flags[512];
+	u32 gap7[1024];
+	u32 flags[512];
+	u32 gap8[1024];
+	f64 float_flags[512];
+	u32 gap9[1024];
+	u32 lane_flags[128];
+	u32 gap10[1024];
+	Shelf shelves[128];
+	u32 gap11[1024];
+	Pair singles[2];
+	u32 gap12[1024];
+	u32 ready: 0;
+	u32 late[8];
+
+	bln started: true;
+	while int r: 1; r <= ROUNDS; r++;
+		ready is 0;
+		int w: (Threads.Start: addr Writer r);
+		int d: (Threads.Start: addr Reader r);
+		if w < 0 or d < 0
+			started is false;
+			break;
+		;;
+		call Threads.Wait: w;
+		call Threads.Wait: d;
+	;;
+	log 'threads started: ' started '\n';
+	str kinds: 'bytes' '16-bit numbers' 'fields' 'floats' '64-bit numbers' 'vectors' 'fields inside fields' 'one struct';
+	while int k: 0; k < KINDS; k++;
+		log kinds:k ': ' late:k ' seen before what was written first\n';
+	;;
+
+	[Writer: int r: 0;]
+		atomic ready++;
+		while ready < 2
+		;;
+		while int i: 0; i < N; i++;
+			bytes:i is r as u8;
+			half_flags:i is r as i16;
+		;;
+		while int i: 0; i < N; i++;
+			halves:i is r as i16;
+			byte_flags:i is r as u8;
+		;;
+		while int i: 0; i < N; i++;
+			pairs:i.first is r;
+			pairs:i.second is r;
+		;;
+		while int i: 0; i < N; i++;
+			floats:i is r as f64;
+			flags:i is r as u32;
+		;;
+		while int i: 0; i < N; i++;
+			wides:i is r as u64 << 33;
+			float_flags:i is r as f64;
+		;;
+		while int i: 0; i < 128; i++;
+			lanes:i is r as u32;
+			lane_flags:i is r as u32;
+		;;
+		while int i: 0; i < 128; i++;
+			shelves:i.count is r;
+			while int k: 0; k < 4; k++;
+				shelves:i.pairs:k.first is r;
+				shelves:i.pairs:k.second is r;
+			;;
+		;;
+		singles:1.first is r;
+		singles:1.second is r;
+	[end]
+
+	[Reader: int r: 0;]
+		atomic ready++;
+		while ready < 2
+		;;
+		u32 seen[8];
+		while int i: 0; i < N; i++;
+			while half_flags:i is not r
+			;;
+			if bytes:i is not r
+				seen:0++;
+			;;
+		;;
+		while int i: 0; i < N; i++;
+			while byte_flags:i is not r
+			;;
+			if halves:i is not r
+				seen:1++;
+			;;
+		;;
+		while int i: 0; i < N; i++;
+			while pairs:i.second is not r
+			;;
+			if pairs:i.first is not r
+				seen:2++;
+			;;
+		;;
+		while int i: 0; i < N; i++;
+			while flags:i is not r as u32
+			;;
+			if floats:i is not r as f64
+				seen:3++;
+			;;
+		;;
+		while int i: 0; i < N; i++;
+			while float_flags:i is not r as f64
+			;;
+			if wides:i is not r as u64 << 33
+				seen:4++;
+			;;
+		;;
+		while int i: 0; i < 128; i++;
+			while lane_flags:i is not r as u32
+			;;
+			vec<u32> got: lanes:i;
+			if got:0 is not r as u32 or got:3 is not r as u32
+				seen:5++;
+			;;
+		;;
+		while int i: 0; i < 128; i++;
+			while int k: 3; k >= 0; k--;
+				while shelves:i.pairs:k.second is not r
+				;;
+				if shelves:i.pairs:k.first is not r or shelves:i.count is not r
+					seen:6++;
+				;;
+			;;
+		;;
+		while singles:1.second is not r
+		;;
+		if singles:1.first is not r
+			seen:7++;
+		;;
+		while int k: 0; k < KINDS; k++;
+			atomic late:k++ seen:k;
+		;;
+	[end]
+}
