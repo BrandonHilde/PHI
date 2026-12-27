@@ -45,6 +45,21 @@ phi.LibraryElements:Program
 	call Leaves.MarkTwice: any mine:1 20;
 	log 'called back: ' mine:1.x '\n';
 
+	# a text of an array, given to a method that throws
+	str texts[];
+	texts++ 'first' 'second';
+	if call Leaves.Longer: texts:1 throws err
+		log err.text ': ' texts:1 '\n';
+	;;
+	texts:1++ ', and more after it';
+	log texts:1 '\n';
+	log 'caught in it: ' (Leaves.Caught) '\n';
+	if call Leaves.LongerOwn: 0 throws err
+		log err.text ': ' Leaves.words:0 ', ' Leaves.words:1 '\n';
+	;;
+	Leaves.words:0++ '!';
+	log Leaves.words:0 '\n';
+
 	[More]
 		int n: mine.max + 1 - mine.len;
 		while n > 0

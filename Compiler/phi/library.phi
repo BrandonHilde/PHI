@@ -201,7 +201,7 @@ phi.Libraries:Library
 {
 	const int LISTS: 8;
 	str MAGIC: 'PHILIB\n';
-	str VERSION: '1.7';             # what its machine code takes for granted of the code around it
+	str VERSION: '1.8';             # what its machine code takes for granted of the code around it
 	str BUILD_AGAIN: 'build it again from its source (phi build NAME.phi --library)';
 
 	# A library's labels start with its name, which may be any file's.

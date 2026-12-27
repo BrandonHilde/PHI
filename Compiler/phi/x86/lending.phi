@@ -8,7 +8,8 @@
 #
 # The slot: the text, its room, then where the element's slot is (0 for one given again), the text it was lent with, its
 # array's view (0 for an array with a size), its index (or, for one with a size, where its room is), the room it was lent
-# with, and the slot lent before it.
+# with, and the slot lent before it. In a program that catches errors, its record comes after: while it's lent it's on the list
+# a throw looks at (EmitIfThrows), so an error on its way out of the call takes it back too.
 use words;
 use ir.arrays;
 use semantics.binder;
@@ -43,8 +44,11 @@ phi.X86Lending:Library
 	[end: X86.text_slot + 4 * X86.word]
 	[Before: : int]
 	[end: X86.text_slot + 5 * X86.word]
-	[Size: : int]
+	[Record: : int]
 	[end: X86.text_slot + 6 * X86.word]
+	[Size: : int]
+		if X86.catches return (Record) + 3 * X86.slot;
+	[end: (Record)]
 
 	# an element of a str array that grows, or of one without a size
 	[Lends: IndexExpr e; : bln]
@@ -146,17 +150,34 @@ phi.X86Lending:Library
 		call X86.E: ('or edx, ' X86Texts.IN_DATA '          ; nobody\'s to free while it\'s lent');
 		call X86.E: 'mov [ecx], edx';
 		call X86.E: ('mov [esi + ' X86.room_at '], edx');
+		if X86.catches
+			call X86.Block: ('mov ' edx ', ' q ' [') 'UNWIND' ']';
+			call X86.E: ('mov ' q ' [esi + ' (Record) '], ' edx '    ; the record before');
+			call X86.Address: 'edx' (Words.Of: 'phi_take_text_back_thrown');
+			call X86.E: ('mov ' q ' [esi + ' ((Record) + X86.slot) '], ' edx);
+			call X86.E: ('mov ' q ' [esi + ' ((Record) + 2 * X86.slot) '], ' esi '    ; (in ebp when a throw calls that)');
+			call X86.E: ('lea ' edx ', [esi + ' (Record) ']');
+			call X86.Block: ('mov ' q ' [') 'UNWIND' ('], ' edx);
+		;;
 		call X86.E: ('mov ' eax ', ' esi);
 		call X86.E: 'ret';
 
 		call X86.Line: '';
 		call X86.Comment: 'and taken back after the call: esi = its slot (eax and edx, the call\'s result, are kept)';
+		if X86.catches
+			call X86.Label: 'phi_take_text_back_thrown';
+			call X86.E: ('mov ' esi ', ' (X86.R: 'ebp'));
+		;;
 		call X86.Label: 'phi_take_text_back';
 		call X86.E: 'push eax';
 		call X86.E: 'push edx';
 		call X86.E: ('mov ' eax ', ' q ' [esi + ' (Slot) ']');
 		call X86.E: ('test ' eax ', ' eax);
 		call X86.E: 'jz .done';
+		if X86.catches
+			call X86.E: ('mov ' ecx ', ' q ' [esi + ' (Record) ']');
+			call X86.Block: ('mov ' q ' [') 'UNWIND' ('], ' ecx '     ; off the list a throw looks at');
+		;;
 		call X86.E: ('mov ' ecx ', ' q ' [esi + ' (Place) ']');
 		call X86.E: ('mov ' edx ', ' q ' [esi + ' (View) ']');
 		call X86.E: ('test ' edx ', ' edx);

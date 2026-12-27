@@ -4755,7 +4755,9 @@ namespace Phi.Compiler.CodeGen
         ///
         /// The slot: the text, its room, then where the element's slot is (0 for one given again), the text it
         /// was lent with, its array's view (0 for an array with a size), its index (or, for one with a size,
-        /// where its room is), the room it was lent with, and the slot lent before it.
+        /// where its room is), the room it was lent with, and the slot lent before it. In a program that
+        /// catches errors, its record comes after: while it's lent it's on the list a throw looks at (see
+        /// EmitIfThrows), so an error on its way out of the call takes it back too.
         /// </summary>
         readonly List<string> lent = new();
         bool usesLending;
@@ -4766,7 +4768,8 @@ namespace Phi.Compiler.CodeGen
         int LentPlace => TextSlot + 3 * Word;
         int LentRoom => TextSlot + 4 * Word;
         int LentBefore => TextSlot + 5 * Word;
-        int LentSize => TextSlot + 6 * Word;
+        int LentRecord => TextSlot + 6 * Word;
+        int LentSize => LentRecord + (Catches ? 3 * Slot : 0);
 
         /// <summary>An element of a str array that grows, or of one without a size.</summary>
         static bool LendsElement(IndexExpr e) => e.Target.Type is { Open: true, TextTable: true } && Binder.IsFieldView(e.Target)
@@ -4824,17 +4827,37 @@ namespace Phi.Compiler.CodeGen
             Emit($"or edx, {InData}          ; nobody's to free while it's lent");
             Emit("mov [ecx], edx");
             Emit($"mov [esi + {RoomAt}], edx");
+            if (Catches)
+            {
+                EmitBlockField($"mov {edx}, {Q} [{{0}}]", "UNWIND");
+                Emit($"mov {Q} [esi + {LentRecord}], {edx}    ; the record before");
+                LoadAddress("edx", "phi_take_text_back_thrown");
+                Emit($"mov {Q} [esi + {LentRecord + Slot}], {edx}");
+                Emit($"mov {Q} [esi + {LentRecord + 2 * Slot}], {esi}    ; (in ebp when a throw calls that)");
+                Emit($"lea {edx}, [esi + {LentRecord}]");
+                EmitBlockField($"mov {Q} [{{0}}], {edx}", "UNWIND");
+            }
             Emit($"mov {eax}, {esi}");
             Emit("ret");
 
             Line("");
             Comment("and taken back after the call: esi = its slot (eax and edx, the call's result, are kept)");
+            if (Catches)
+            {
+                Label("phi_take_text_back_thrown");
+                Emit($"mov {esi}, {R("ebp")}");
+            }
             Label("phi_take_text_back");
             Emit("push eax");
             Emit("push edx");
             Emit($"mov {eax}, {Q} [esi + {LentSlot}]");
             Emit($"test {eax}, {eax}");
             Emit("jz .done");
+            if (Catches)
+            {
+                Emit($"mov {ecx}, {Q} [esi + {LentRecord}]");
+                EmitBlockField($"mov {Q} [{{0}}], {ecx}     ; off the list a throw looks at", "UNWIND");
+            }
             Emit($"mov {ecx}, {Q} [esi + {LentPlace}]");
             Emit($"mov {edx}, {Q} [esi + {LentView}]");
             Emit($"test {edx}, {edx}");

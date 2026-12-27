@@ -772,14 +772,14 @@ phi.FormText:Library
 			if Form.on_arm and (IsTableSlot: value)
 				# (for ARM, as the generator's PushTextRef: lent through a slot of this call's, and taken back after
 				# it: TakeBack. How the slot is laid out: X86Lending, and after it the slot to give, which
-				# phi_lend_text puts there)
+				# phi_lend_text puts there, then its record)
 				bln view: (Binder.TypeOf: element.target).open;
 				VReg array;
 				if view
 					array is (FormArrays.ViewOf: element.target);
 				;;
 				VReg its_slot: (ElementSlot: element);
-				Word temp: (Form.Homes: 9);
+				Word temp: (Form.Homes: 12);
 				call Put.Store: (Form.Within: temp 16) (Ir.Of: its_slot) Form.ptr_kind;
 				if view
 					call Put.Store: (Form.Within: temp 32) (Ir.Of: array) Form.ptr_kind;

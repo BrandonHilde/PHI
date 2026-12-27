@@ -1,0 +1,152 @@
+# A text of an array given to a method that throws: it goes back in the array with what the method wrote, as a str of its
+# own keeps it, wherever the error is caught, and the array can go on using it.
+# runs only in 32 and 64 bits: 16-bit code catches no errors
+
+phi.TextsLentThrown:Library
+{
+	str names[];
+	str sized[3];
+	str one: '';
+	int tried: 0;
+	int wrong: 0;
+	call Part1;
+	call Part2;
+	call Part3;
+	call Part4;
+	log tried ' tried, ' wrong ' wrong\n';
+	[Is: str what: ''; bln right: false;]
+		tried++;
+		if right return;
+		wrong++;
+		log 'wrong: ' what '\n';
+	[end]
+	[Fill]
+		names.len is 0;
+		while int i: 0; i < 3; i++;
+			names++ ('name number ' i);
+			sized:i is ('sized number ' i);
+		;;
+		one is ('name number ' 0);
+	[end]
+	[Longer: str p;]
+		p is ('' p ' and more, so that it has to move somewhere else');
+		throw 'stop';
+	[end]
+	[Same: str p;]
+		p:0 is 'N';
+		throw 'stop';
+	[end]
+	[Between: str p;]
+		str own: ('own ' p);
+		call Longer: p;
+		log own;
+	[end]
+	[Lends: int k; : int]
+		call Longer: names:k;
+	[end: 5]
+	[Both: str p; str q;]
+		q is ('' q ' longer than what it had');
+		p is ('' p ' longer than what it had');
+		throw 'stop';
+	[end]
+	[Grow: str p;]
+		while int i: 0; i < 50; i++;
+			names++ ('more ' i);
+		;;
+		p is ('' p ' longer than what it had');
+		throw 'stop';
+	[end]
+	[Fewer: str p;]
+		names.len is 0;
+		p is ('' p ' longer than what it had');
+		throw 'stop';
+	[end]
+	[Fails: : int]
+		throw 'an argument';
+	[end: 1]
+	[Two: str p; int k;]
+		p is ('' p k);
+	[end]
+	[Inside: str p;]
+		if call Longer: p throws err
+			p++ '!';
+		;;
+	[end]
+	[Fault: str p; int by;]
+		p is ('' p ' longer than what it had');
+		int x: 5 / by;
+		log x;
+	[end]
+	[Part1]
+		call Fill;
+		if call Longer: names:0 throws err
+			call Is: 'caught where it was given' (names:0 is 'name number 0 and more, so that it has to move somewhere else');
+			call Is: 'the error' (err.text is 'stop');
+		;;
+		names:0 is 'short';
+		names:0++ ' and longer again, so that it has to move once more, whatever it had';
+		call Is: 'written after' (names:0 is 'short and longer again, so that it has to move once more, whatever it had');
+		if call Same: names:1 throws err
+			call Is: 'in place' (names:1 is 'Name number 1');
+		;;
+		names:1++ ' more and more and more and more and more';
+		call Is: 'in place, after' (names:1 is 'Name number 1 more and more and more and more and more');
+		if call Between: names:2 throws err
+			call Is: 'a method between' (names:2 is 'name number 2 and more, so that it has to move somewhere else');
+		;;
+		call Fill;
+		int got: 0;
+		if call got is Lends: 1 throws err
+			call Is: 'caught further up' (names:1 is 'name number 1 and more, so that it has to move somewhere else' and got is 0);
+		;;
+		if call Longer: sized:1 throws err
+			call Is: 'an array with a size' (sized:1 is 'sized number 1 and more, so that it has to move somewhere else');
+		;;
+	[end]
+	[Part2]
+		call Fill;
+		if call Both: names:0 names:2 throws err
+			call Is: 'two' (names:0 is 'name number 0 longer than what it had' and names:2 is 'name number 2 longer than what it had');
+		;;
+		call Fill;
+		if call Both: names:0 names:0 throws err
+			call Is: 'the same twice' (names:0 is 'name number 0 longer than what it had longer than what it had');
+		;;
+		call Fill;
+		if call Grow: names:1 throws err
+			call Is: 'the array grew' (names:1 is 'name number 1 longer than what it had' and names.len is 53);
+		;;
+	[end]
+	[Part3]
+		call Fill;
+		if call Fewer: names:1 throws err
+			call Is: 'gone from the array' (names.len is 0);
+		;;
+		call Fill;
+		if call Two: names:1 (Fails) throws err
+			call Is: 'a later argument' (names:1 is 'name number 1' and err.text is 'an argument');
+		;;
+		names:1++ ' and more and more and more and more';
+		call Is: 'a later argument, after' (names:1 is 'name number 1 and more and more and more and more');
+		call Fill;
+		call Inside: names:1;
+		call Is: 'caught in the method given it' (names:1 is 'name number 1 and more, so that it has to move somewhere else!');
+		if call Fault: names:1 0 throws err
+			call Is: 'the CPU\'s error' (names:1 is 'name number 1 and more, so that it has to move somewhere else! longer than what it had');
+		;;
+	[end]
+	[Part4]
+		call Fill;
+		int bad: 0;
+		while int i: 0; i < 2000; i++;
+			if call Longer: names:(i % 3) throws err
+				if names:(i % 3).len < 30
+					bad++;
+				;;
+			;;
+			names:(i % 3) is ('name number ' i);
+		;;
+		call Is: 'again and again' (bad is 0);
+		call Is: 'the others' (names:0 is 'name number 1998' and names:1 is 'name number 1999' and names:2 is 'name number 1997');
+	[end]
+}

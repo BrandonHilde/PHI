@@ -91,4 +91,25 @@ phi.Leaves:Library
 		method<Leaf int> way: addr Bump;
 		call way: leaves:at_ 1000;
 	[end]
+
+	# texts of an array of its own, or of the program's, given to a method that throws
+	str words[];
+
+	[Longer: str p;]
+		p is ('' p ' and longer than what it had');
+		throw 'too long';
+	[end]
+	[Words]
+		words.len is 0;
+		words++ 'one' 'two' 'three';
+	[end]
+	[LongerOwn: int k;]
+		call Longer: words:k;
+	[end]
+	[Caught: : int]
+		call Words;
+		if call LongerOwn: 1 throws err
+			return words:1.len;
+		;;
+	[end: 0]
 }

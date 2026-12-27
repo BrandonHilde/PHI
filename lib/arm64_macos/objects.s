@@ -366,7 +366,8 @@ phi_ask_grows:
 ; says why and how): x0 = the call's slot for it: the text, its room (+8), where the element's slot is (+16: 0 for one
 ; given again), the text it was lent with (+24), its array's view (+32: 0 for an array with a size), its index (+40: or
 ; where its room is, for one with a size), the room it was lent with (+48), the slot lent before it (+56), and the slot
-; to give (+64).
+; to give (+64). Then its record (+72) on the list a throw looks at (throw.s), while it's lent: an error on its way out of
+; the call takes it back too.
 phi_lend_text:
 	ldr x9, [x0, #16]
 	ldr x10, [x0, #56]
@@ -401,8 +402,18 @@ Lobj_lend_room:
 	str w13, [x12]
 	str w13, [x0, #8]
 	str x0, [x0, #64]
+	ldr x9, [x28, #16]
+	str x9, [x0, #72]           ; the record before
+	adrp x9, phi_take_text_back_thrown@PAGE
+	add x9, x9, phi_take_text_back_thrown@PAGEOFF
+	str x9, [x0, #80]
+	str x0, [x0, #88]           ; (in x29 when a throw calls that)
+	add x9, x0, #72
+	str x9, [x28, #16]
 	ret
 
+phi_take_text_back_thrown:
+	mov x0, x29
 phi_take_text_back:
 	stp x29, x30, [sp, #-32]!
 	mov x29, sp
@@ -410,6 +421,8 @@ phi_take_text_back:
 	mov x19, x0
 	ldr x9, [x19, #16]
 	cbz x9, Lobj_back_done
+	ldr x10, [x19, #72]
+	str x10, [x28, #16]         ; off the list a throw looks at
 	ldr x10, [x19, #24]
 	ldr x11, [x19]
 	ldr x12, [x19, #40]

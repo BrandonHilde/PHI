@@ -459,10 +459,10 @@ namespace Phi.Compiler.CodeGen.Ir
             {
                 // (for ARM, as the generator's PushTextRef: lent through a slot of this call's, and
                 // taken back after it: TakeBackTexts. How the slot is laid out: X86Generator's lent,
-                // and after it the slot to give, which phi_lend_text puts there)
+                // and after it the slot to give, which phi_lend_text puts there, then its record)
                 VReg? array = element.Target.Type.Open ? ViewOf(element.Target) : null;
                 VReg elementSlot = TextSlotOf(element);
-                for (int k = 0; k < 9; k++) fn.NewHome();
+                for (int k = 0; k < 12; k++) fn.NewHome();
                 string temp = $"rbp - {8 * fn.Homes}";
                 Emit(new StoreI { Place = $"{temp} + 16", Src = elementSlot, Kind = Ptr });
                 Emit(new StoreI { Place = $"{temp} + 32", Src = array is VReg itsArray ? itsArray : Opnd.Const(0), Kind = Ptr });
