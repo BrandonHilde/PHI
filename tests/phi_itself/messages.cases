@@ -124,7 +124,7 @@ if n is empty
 }
 
 ---- says
-test.phi:15:4: error: only an object can be empty, and this is a int
+test.phi:15:4: error: only an object can be empty, and this is an int
 ==== IsBetweenObjectsCopies (phios test.phi)
 struct.Point
 {
@@ -1058,7 +1058,7 @@ phi.Win:Windows
 C.half: f16 x;
 
 ---- says
-win.phi:5:9: error: C.half's 'x' is a f16, and an outside function's floats are f64 and f32
+win.phi:5:9: error: C.half's 'x' is an f16, and an outside function's floats are f64 and f32
 ==== AnOutsideFunctionGoesWhereItsLibraryIs (windows main.phi)
 use win;
 phi.Test:Program
@@ -1600,7 +1600,7 @@ phi.Win:Windows
 User32.EnumWindows: ptr<u8> callback  ptr<u8> value;
 
 ---- says
-win.phi:7:29: error: On's 'x' is a f16, and an outside function's floats are f64 and f32
+win.phi:7:29: error: On's 'x' is an f16, and an outside function's floats are f64 and f32
 ==== AForeignEntryIsForAMethodThatTakesWhatARegisterHolds (linux main.phi)
 use win;
 phi.Test:Program
@@ -3616,7 +3616,7 @@ phi.T:Program
 ---- says
 test.phi:25:7: error: this call returns a new Spot; store it first, like call x is ...; or new Spot x: (...);
 test.phi:25:7: error: can't print a Spot; print one element or field at a time
-test.phi:15:13: error: 'top' is a Spot, so it can only be given another Spot, not a int (in Pile<Spot>, which line 24 of test.phi uses)
+test.phi:15:13: error: 'top' is a Spot, so it can only be given another Spot, not an int (in Pile<Spot>, which line 24 of test.phi uses)
 ==== OneThatIsUsedSaysWhatsWrong (linux64 test.phi)
 struct.Spot
 {
@@ -3648,7 +3648,7 @@ phi.T:Program
 ---- says
 test.phi:25:7: error: this call returns a new Spot; store it first, like call x is ...; or new Spot x: (...);
 test.phi:25:7: error: can't print a Spot; print one element or field at a time
-test.phi:15:13: error: 'top' is a Spot, so it can only be given another Spot, not a int (in Pile<Spot>, which line 24 of test.phi uses)
+test.phi:15:13: error: 'top' is a Spot, so it can only be given another Spot, not an int (in Pile<Spot>, which line 24 of test.phi uses)
 ==== HashOfIsTheHashForTheValuesType (linux64 test.phi)
 use data.hash;
 
@@ -5560,7 +5560,7 @@ call n: 1;
 }
 
 ---- says
-test.phi:4:6: error: 'n' is a int, not a method
+test.phi:4:6: error: 'n' is an int, not a method
 ==== MethodPointerErrors (phios test.phi)
 phi.Test:Bootloader
 {
@@ -6719,7 +6719,7 @@ int n: s as int;
 }
 
 ---- says
-test.phi:4:8: error: a str can't be used as a int; only numbers, pointers and methods can
+test.phi:4:8: error: a str can't be used as an int; only numbers, pointers and methods can
 ==== CastErrors (phios test.phi)
 phi.Test:Bootloader
 {
