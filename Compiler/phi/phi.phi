@@ -60,7 +60,7 @@ phi.Phi:Program
 			if not (Strings.IsEmpty: (Inside.Commit))
 				log ' (' (Inside.Commit) ')';
 			;;
-			log '\ncompiled libraries (.philib): version ' LIBRARY_VERSION '\n';
+			log '\ncompiled libraries (.philib): version ' Libraries.VERSION '\n';
 			return;
 		;;
 		call options.Read;
@@ -139,8 +139,6 @@ phi.Phi:Program
 		;;
 		call Usage.Refuse: ('unknown command \'' command '\'');
 	[end]
-
-	str LIBRARY_VERSION: '1.5';     # of the compiled libraries it reads
 
 	# --stack: the main stack's size, by one of lang.stack's StackSize names or in bytes. It's a Windows program's: the
 	# others say so.
