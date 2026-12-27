@@ -17,7 +17,7 @@
 # in a save log, so accounts last across restarts. ROUNDS is low (100) for now: in
 # PHI's code today a thousand rounds are about 39 million instructions, which adds up
 # when hundreds of players log in at once (and a TLS handshake is about 115 million on
-# the lobby's side, tests/bench_tls.bench). `phi load samples/mmo/server.phi` logs in
+# the lobby's side, tests/stdlib/bench_tls.bench). `phi load samples/mmo/server.phi` logs in
 # hundreds of connections and keeps them talking.
 
 use net.sockets;

@@ -843,10 +843,10 @@ namespace Phi.Compiler.Tests
         [InlineData("tests/foreign_program.phi")]       // a program for one system
         [InlineData("tests/sys_calls_program.phi")]
         [InlineData("tests/block_scope.phi")]           // a test of :Library classes
-        [InlineData("tests/net_http.phi")]              // phi test gives it class TestWeb
+        [InlineData("tests/stdlib/net_http.phi")]       // phi test gives it class TestWeb
         [InlineData("samples/mmo/load_players.phi")]    // phi load gives it its network, Machine and LoadSettings
         [InlineData("lib/phi/test/load.phi")]
-        [InlineData("tests/support/web_test_server.phi")] // a :Program class that's a module of a test
+        [InlineData("tests/stdlib/support/web_test_server.phi")] // a :Program class that's a module of a test
         public void AFileThatsRightHasNoErrors(string file)
         {
             string path = Path.Combine(RepoRoot(), file);

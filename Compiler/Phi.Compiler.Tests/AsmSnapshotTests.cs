@@ -41,6 +41,7 @@ namespace Phi.Compiler.Tests
             // runs: an absolute path would be in the code, and differ from one checkout to another)
             Directory.SetCurrentDirectory(root);
             var sources = Directory.GetFiles(Path.Combine(root, "tests"), "*.phi")
+                .Concat(Directory.GetFiles(Path.Combine(root, "tests", "stdlib"), "*.phi"))
                 .Concat(Directory.GetFiles(Path.Combine(root, "samples"), "*.phi", SearchOption.AllDirectories))
                 .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}build{Path.DirectorySeparatorChar}"))
                 .OrderBy(f => f, StringComparer.Ordinal).ToList();

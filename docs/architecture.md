@@ -444,6 +444,7 @@ class variables.
 |---|---|---|
 | compiler unit tests | `Compiler/Phi.Compiler.Tests/` | `dotnet test PHI.sln` |
 | programs in QEMU, and as Linux, Windows and macOS programs | `tests/*.phi` | `phi test` (`--target linux`, `windows` or `macos` for those alone) |
+| the standard library's network, cryptography, sound, windows and drawing | `tests/stdlib/*.phi` | `phi test tests/stdlib` |
 | the tutorial's examples | `docs/examples/*.phi` | `phi test docs/examples` |
 | random programs with known output | written as it runs; wrong ones kept in `fuzz-failures/` | `phi fuzz code`, `numbers`, `objects` |
 | speed against C and C# | `bench/` (results in `bench/RESULTS.md`, from x86 Linux) | `phi compare` |

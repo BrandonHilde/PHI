@@ -15,6 +15,9 @@ phi test
 phi test docs/examples
 ```
 
+`phi test` checks the language and the compiler. After a change to the standard library's network,
+cryptography, sound, windows or drawing, run `phi test tests/stdlib` too.
+
 The QEMU tests take a few minutes; `phi test -f NAME` runs only the tests whose name
 contains `NAME`, and `phi test --target linux` (or `windows`, or `macos` on a Mac) only the
 tests that run as that system's programs, without QEMU. On a Mac, Linux programs are x86 and

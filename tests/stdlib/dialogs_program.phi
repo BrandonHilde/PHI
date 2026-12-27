@@ -3,9 +3,6 @@
 # order, going into folders and up, picking, typing a name, and what can't be chosen.
 # (dialogs_window_program runs them as dialogs, in a window; kernel32_editor on PHI OS.)
 use gui.dialogs;
-use support.big_file_linux32;
-use support.big_file_linux64;
-use support.big_file_windows; use support.big_file_macos;
 
 phi.DialogsProgram:Program
 {
@@ -13,7 +10,7 @@ phi.DialogsProgram:Program
 	GuiEvent event;
 	MessageBox box;
 	FilePicker picker;
-	str folder: ('phi_pick_' (BigFile.Pid));
+	str folder: ('phi_pick_' (OS.CurrentTask));
 
 	call Draw.Target: pixels 400 300;
 

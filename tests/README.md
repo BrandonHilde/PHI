@@ -8,13 +8,21 @@ program, boots it headless in QEMU and compares the output (line endings and tra
 whitespace are ignored). `log` and `debug` both write to the COM1 serial port, which is
 what the tests read.
 
+What's here tests PHI itself: that a program is turned into the right assembly and machine code
+and then does what it says, and that a wrong one gets the right error. The parts of the standard
+library that aren't the language's have their tests in **`tests/stdlib/`**: the network, the web
+and TLS, cryptography, sound, windows and drawing. `phi test` leaves those out; run them after a
+change to that part of `lib/`. A test in either needs nothing from outside this computer: no web
+site, no other project, and no program whose answers differ from one computer to another.
+
 ```
-phi test                 # everything in tests/
+phi test                 # everything in tests/: the language and the compiler
+phi test tests/stdlib    # the standard library's network, cryptography, sound and windows
 phi test -f loop         # only tests whose name contains "loop"
 phi test samples/x.phi   # a single file
-phi test -f menu --input scenarios/open-files.input   # a different input script
+phi test tests/stdlib -f menu --input scenarios/open-files.input   # a different input script
 phi test os.phi --input a.input --contains a.contains  # ... and what its output must contain
-phi test -f menu --keep-output                         # save NAME.actual even when it passes
+phi test tests/stdlib -f menu --keep-output            # save NAME.actual even when it passes
 ```
 
 On a mismatch (or always, with `--keep-output`) the real output is saved as `NAME.actual`. To add a test, write
@@ -207,7 +215,8 @@ goes nowhere), and once the output matches, the recording is checked line by lin
 
 The program should end with `exit`, so QEMU finishes the recording; see `sound_tones.phi`.
 
-`tests/support/` holds files that tests load with `use`; they aren't tests themselves.
+`tests/support/` (and `tests/stdlib/support/`) holds files that tests load with `use`; they aren't
+tests themselves.
 
 ## Tests run together
 
@@ -282,7 +291,7 @@ every computer. Each count is compared with the one saved in `NAME.bench`:
 
 ```
 phi test --bench                      # every benchmark, against its saved counts
-phi test --bench -f crypto            # only bench_crypto
+phi test tests/stdlib --bench         # the standard library's: cryptography, messages, sound, drawing
 phi test --bench --save-bench         # keep the latest counts as the new baseline
 phi test --bench --tolerance 5        # allow 5% (the default is 2%)
 ```
@@ -310,7 +319,7 @@ the PHI lines, methods and library routines where the samples landed:
 ```
 phi profile samples/web.phi                         # with a window, until you close it
 phi profile samples/web.phi --input fetch.input     # headless, until the script ends
-phi profile tests/bench_crypto.phi --seconds 20     # headless, for 20 s (or until it exits)
+phi profile tests/stdlib/bench_crypto.phi --seconds 20     # headless, for 20 s (or until it exits)
 ```
 
 The report is also saved as `build/NAME/profile.txt`. Samples taken while the CPU waited

@@ -1,4 +1,4 @@
-// Made once from a real handshake (tests/tls_memory.phi's identity and chain, with each handshake
+// Made once from a real handshake (tests/stdlib/tls_memory.phi's identity and chain, with each handshake
 // message logged as it was sent): the inputs phi fuzz parsers changes. Hex, as PHI's Bytes.FromHex takes.
 namespace Phi.Cli
 {

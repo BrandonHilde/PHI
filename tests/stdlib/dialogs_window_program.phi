@@ -4,14 +4,11 @@
 use gui.dialogs;
 use support.win_window;
 use support.x11_window; use support.mac_window;
-use support.big_file_linux32;
-use support.big_file_linux64;
-use support.big_file_windows; use support.big_file_macos;
 
 phi.DialogsWindowProgram:Program
 {
 	HostWindow.visible is false;
-	str folder: ('phi_dialog_' (BigFile.Pid));
+	str folder: ('phi_dialog_' (OS.CurrentTask));
 	str there: (folder '/there.txt');
 
 	log 'open: ' (App.Open: 400 300) '\n';
