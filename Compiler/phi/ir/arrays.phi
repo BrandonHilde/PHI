@@ -533,9 +533,10 @@ phi.FormArrays:Library
 	[end: (NamesView: e) and not (of.IsTextTable)]
 
 	# b is a; when one may be inside the other (tree.kids:0.kids is tree.kids), as the generator: both arrays that
-	# grow, the whole copy made first (phi_array_clone into a view of its own), the target's let go, and the copy's
-	# its view; a target of objects of a size or atmost, a copy of each of the source's objects made first, the last
-	# first, then each slot given its copy and what it had freed.
+	# grow, the whole copy made first (phi_array_clone into a view of its own), then the target's elements let go and
+	# the copy's its view, or with objects each one set from its copy (one that's there stays the object it was: refs
+	# to it refer to it still) and the copy let go; a target of objects of a size or atmost, a copy of each of the
+	# source's objects made first, the last first, then each one set from its copy, which is freed.
 	[CopyOverlapping: ArrayAssignStmt copy;]
 		ref Expr target: copy.target;
 		ref Expr source: copy.source;
@@ -550,6 +551,17 @@ phi.FormArrays:Library
 			Word made_: (Form.Homes: 2);
 			VReg made_at: (Put.AddressOf: made_);
 			call Put.ArrayRoutine: 'clone' element (ViewOf: source) made_at;
+			if (element.IsObject)
+				VReg many: (Put.Number);
+				call Put.Load: many (Form.Within: made_ Form.view_count) MemKind.D32;
+				VReg all: (Wide: many);
+				call MakeRoom: t (ViewOf: target) many;
+				call FreeFrom: target many;
+				call StoreCount: (ViewOf: target) Form.view_count many;
+				call SetFromCopies: target element made_ all true;
+				call Put.ArrayRoutine: 'free' element (Put.AddressOf: made_) VReg.NONE;
+				return;
+			;;
 			call Put.ArrayRoutine: 'free' element (ViewOf: target) VReg.NONE;
 			# (the copy's view is the target's now: where its elements are, how many, its room)
 			if word is 8
@@ -628,7 +640,13 @@ phi.FormArrays:Library
 			call FreeFrom: target count;
 			call StoreCount: (FormPlaces.AddressOf: target) (t.CountOffset) count;
 		;;
-		# each slot given its copy, and what it had freed
+		call SetFromCopies: target element copies wide false;
+	[end]
+
+	# each of the target's objects set from its copy (or emptied when that's empty): copies in a view, which frees them
+	# after, or one after another in homes, each freed here
+	[SetFromCopies: ref Expr target; ptr<PhiType> element: 0; Word copies; VReg wide; bln in_view;]
+		int word: Form.word;
 		VReg j: (Put.Address);
 		call Put.Const: j 0;
 		ref Block put_;
@@ -640,14 +658,18 @@ phi.FormArrays:Library
 		call Form.StartBlock: put_;
 		call Put.Branch: Cond.LT_U j (Ir.Of: wide) put_body done;
 		call Form.Enter: put_body;
-		VReg slot: (SlotAt: (ElementsOf: target) j word);
-		VReg had: (Put.LoadAt: slot 0 element);
-		VReg buffer2: (Put.Address);
+		VReg its: (Put.Address);
 		VReg mine: (Put.Address);
-		call Put.Addr: buffer2 copies;
-		call Put.LoadIdx: mine buffer2 (Ir.Of: j) word Form.ptr_kind;
-		call Put.StoreOffset: slot 0 (Ir.Of: mine) Form.ptr_kind;
-		call Put.Free: element.struct_ had;
+		if in_view
+			call Put.Load: its copies Form.ptr_kind;
+		;;
+		else
+			call Put.Addr: its copies;
+		;;
+		call Put.LoadIdx: mine its (Ir.Of: j) word Form.ptr_kind;
+		VReg slot: (SlotAt: (ElementsOf: target) j word);
+		call Put.Object: 'set' element.struct_ slot mine VReg.NONE;
+		if not in_view call Put.Free: element.struct_ mine;
 		call Next: j put_;
 		call Form.Enter: done;
 	[end]

@@ -9498,12 +9498,30 @@ namespace Phi.Compiler.CodeGen
             {
                 // one may be inside the other (tree.kids:0.kids is tree.kids, or the other way
                 // round): the whole copy is made first, then the target lets go of what it has
-                // and the copy's elements and room are its own
+                // and the copy's elements and room are its own. Objects that are there stay the ones
+                // they were (refs to them refer to them still), each set from its copy
                 ObjectLine(copy);
                 string made = AllocTemp(ViewMax + 4);
                 EmitViewAddress(copy.Source);
                 Emit($"lea {R("edx")}, [{made}]");
                 Emit($"call {ArrayRoutine("clone", element)}");
+                if (element.IsObject)
+                {
+                    Emit($"mov eax, [{made} + {ViewCount}]");
+                    EmitCopyFits(copy);
+                    EmitEachElement(() =>
+                    {
+                        EmitPlaceAddress(copy.Target);
+                        Emit("mov ecx, [esp]");
+                        Emit($"lea eax, [eax + ecx * {Word}]");
+                        Emit($"mov {R("edx")}, {Q} [{made}]");
+                        Emit($"mov {R("edx")}, {Q} [edx + ecx * {Word}]");
+                        Emit($"call {ObjectRoutine("set", element.Struct!)}");
+                    });
+                    Emit($"lea {R("eax")}, [{made}]");
+                    Emit($"call {ArrayRoutine("free", element)}");
+                    return;
+                }
                 EmitViewAddress(copy.Target);
                 Emit("push eax");
                 Emit($"call {ArrayRoutine("free", element)}");
@@ -9640,8 +9658,8 @@ namespace Phi.Compiler.CodeGen
         /// <summary>
         /// b is a; for arrays of objects where one may be inside the other, and they aren't both
         /// arrays without a size (t.pair:1.pair is t.pair): a copy of each of the source's objects
-        /// is made first, the last one first, onto the stack; then the target takes them in order
-        /// and lets go of what it had.
+        /// is made first, the last one first, onto the stack; then each of the target's is set from
+        /// its copy (it stays the object it was: refs to it refer to it still), and the copy is freed.
         /// </summary>
         void EmitOverlappingObjects(ArrayAssignStmt copy)
         {
@@ -9686,9 +9704,9 @@ namespace Phi.Compiler.CodeGen
             EmitPlaceAddress(copy.Target);
             Emit($"mov ecx, [{which}]");
             Emit($"lea eax, [eax + ecx * {Word}]");
-            Emit("pop edx");
-            Emit($"xchg {R("edx")}, {Q} [eax]         ; what it had, freed");
-            Emit($"mov {R("eax")}, {R("edx")}");
+            Emit($"mov {R("edx")}, {Q} [esp]");
+            Emit($"call {ObjectRoutine("set", of)}");
+            Emit("pop eax                 ; the copy, freed");
             Emit($"call {ObjectRoutine("free", of)}");
             Emit($"inc dword [{which}]");
             Emit($"jmp {put}");

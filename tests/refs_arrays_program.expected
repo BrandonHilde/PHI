@@ -4,3 +4,16 @@ what an element owns: 0 1
 one element copied: 0 1
 a struct with arrays copied: 0 0
 its array copied: 1
+a pair, itself: 1 4
+kids, themselves: 10 3 3
+kids from their neighbour: 110 3 3
+a pair from its neighbour: 110 3 3
+an atmost from its neighbour: 110 3 3
+kids of a kid from all: 11 3 3
+all from the kids of a kid: 11 3 3
+the pair of one from the pair: 11 3 3
+the pair from the pair of one: 11 3 3
+an atmost from a shorter one inside: 111 3 3
+past its end: gone
+kids from none: gone
+0 111 111

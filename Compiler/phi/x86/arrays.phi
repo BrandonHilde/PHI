@@ -821,13 +821,31 @@ phi.X86Arrays:Library
 	[end]
 
 	# One may be inside the other (tree.kids:0.kids is tree.kids, or the other way round): the whole copy is made first, then
-	# the target lets go of what it has and the copy's elements and room are its own.
+	# the target lets go of what it has and the copy's elements and room are its own. Objects that are there stay the ones they
+	# were (refs to them refer to them still), each set from its copy.
 	[AssignInside: ArrayAssignStmt a; ptr<PhiType> element: 0;]
 		call X86Objects.Line: a.head.start;
 		str made_: (X86.T: (X86.Temp: X86.view_max + 4));
 		call X86Values.ViewAddress: a.source;
 		call X86.E: ('lea ' X86.dx ', [' made_ ']');
 		call Call: 'clone' element;
+		if (element.IsObject)
+			call X86.E: ('mov eax, [' made_ ' + ' X86.view_count ']');
+			call Fits: a;
+			call Each;
+			Word next: each_next;
+			Word done: each_done;
+			call X86Values.Address: a.target;
+			call X86.E: 'mov ecx, [esp]';
+			call X86.E: ('lea eax, [eax + ecx * ' X86.word ']');
+			call X86.E: ('mov ' X86.dx ', ' X86.q ' [' made_ ']');
+			call X86.E: ('mov ' X86.dx ', ' X86.q ' [edx + ecx * ' X86.word ']');
+			call X86Objects.Call: 'set' element.struct_;
+			call EachEnd: next done;
+			call X86.E: ('lea ' X86.ax ', [' made_ ']');
+			call Call: 'free' element;
+			return;
+		;;
 		call X86Values.ViewAddress: a.target;
 		call X86.E: 'push eax';
 		call Call: 'free' element;
@@ -839,8 +857,8 @@ phi.X86Arrays:Library
 	[end]
 
 	# b is a; for arrays of objects where one may be inside the other, and they aren't both arrays without a size (t.pair:1.pair
-	# is t.pair): a copy of each of the source's objects is made first, the last one first, onto the stack; then the target
-	# takes them in order and lets go of what it had.
+	# is t.pair): a copy of each of the source's objects is made first, the last one first, onto the stack; then each of the
+	# target's is set from its copy (it stays the object it was: refs to it refer to it still), and the copy is freed.
 	[AssignOverlapping: ArrayAssignStmt a; ptr<PhiType> t: 0;]
 		ref StructSymbol of: t.struct_;
 		ref VariableSymbol v;
@@ -887,9 +905,9 @@ phi.X86Arrays:Library
 		call X86Values.Address: a.target;
 		call X86.E: ('mov ecx, [' which ']');
 		call X86.E: ('lea eax, [eax + ecx * ' X86.word ']');
-		call X86.E: 'pop edx';
-		call X86.E: ('xchg ' X86.dx ', ' X86.q ' [eax]         ; what it had, freed');
-		call X86.E: ('mov ' X86.ax ', ' X86.dx);
+		call X86.E: ('mov ' X86.dx ', ' X86.q ' [esp]');
+		call X86Objects.Call: 'set' of;
+		call X86.E: 'pop eax                 ; the copy, freed';
 		call X86Objects.Call: 'free' of;
 		call X86.E: ('inc dword [' which ']');
 		call X86.To: 'jmp' put_;

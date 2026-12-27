@@ -259,9 +259,10 @@ namespace Phi.Compiler.CodeGen.Ir
         /// <summary>
         /// b is a; when one may be inside the other (tree.kids:0.kids is tree.kids), as the
         /// generator: both arrays that grow, the whole copy made first (phi_array_clone into a view
-        /// of its own), the target's let go, and the copy's its view; a target of objects of a
-        /// size or atmost, a copy of each of the source's objects made first, the last first, then
-        /// each slot given its copy and what it had freed.
+        /// of its own), then the target's elements let go and the copy's its view, or with objects each
+        /// one set from its copy (one that's there stays the object it was: refs to it refer to it
+        /// still) and the copy let go; a target of objects of a size or atmost, a copy of each of the
+        /// source's objects made first, the last first, then each one set from its copy, which is freed.
         /// </summary>
         void CopyOverlapping(ArrayAssignStmt copy)
         {
@@ -279,6 +280,26 @@ namespace Phi.Compiler.CodeGen.Ir
                 VReg madeAt = fn.NewAddress();
                 Emit(new AddrI { Dst = madeAt, Label = made });
                 Emit(new ArrayRoutineI { Kind = "clone", Element = element, View = ViewOf(source), Made = madeAt });
+                if (element.IsObject)
+                {
+                    VReg many = fn.NewValue(false), all = fn.NewAddress();
+                    Emit(new LoadI { Dst = many, Place = $"{made} + {ViewCount}", Kind = MemKind.D32 });
+                    Emit(new ExtendI { Dst = all, Src = many, Signed = false });
+                    MakeRoom(t, ViewOf(target), many);
+                    FreeFrom(target, many);
+                    Emit(new StoreIdxI { Base = ViewOf(target), Index = Opnd.Const(ViewCount), Scale = 1, Src = many, Kind = MemKind.D32 });
+                    SetEach(i =>
+                    {
+                        VReg its = fn.NewAddress(), one = fn.NewAddress();
+                        Emit(new LoadI { Dst = its, Place = made, Kind = Ptr });
+                        Emit(new LoadIdxI { Dst = one, Base = its, Index = i, Scale = PhiType.AddressSize, Kind = Ptr });
+                        return one;
+                    }, all, free: false);
+                    VReg over = fn.NewAddress();
+                    Emit(new AddrI { Dst = over, Label = made });
+                    Emit(new ArrayRoutineI { Kind = "free", Element = element, View = over });
+                    return;
+                }
                 VReg into = ViewOf(target);
                 Emit(new ArrayRoutineI { Kind = "free", Element = element, View = into });
                 // (the copy's view is the target's now: where its elements are, how many, its room)
@@ -351,23 +372,31 @@ namespace Phi.Compiler.CodeGen.Ir
                 FreeFrom(target, count);
                 Emit(new StoreIdxI { Base = AddressOf(target), Index = Opnd.Const(t.CountOffset), Scale = 1, Src = count, Kind = MemKind.D32 });
             }
-            // each slot given its copy, and what it had freed
-            VReg j = fn.NewAddress();
-            Emit(new ConstI { Dst = j, Value = 0 });
-            Block put = fn.NewBlock(), putBody = fn.NewBlock(), done = fn.NewBlock();
-            StartBlock(put);
-            current.End = new BranchT { Cond = Cond.LtU, A = j, B = wide, Then = putBody, Else = done };
-            Enter(putBody);
-            VReg slot = Offset(ElementsOf(target), j, PhiType.AddressSize, fn.NewAddress());
-            VReg had = LoadAt(slot, 0, element);
-            VReg buffer2 = fn.NewAddress(), mine = fn.NewAddress();
-            Emit(new AddrI { Dst = buffer2, Label = copies });
-            Emit(new LoadIdxI { Dst = mine, Base = buffer2, Index = j, Scale = PhiType.AddressSize, Kind = Ptr });
-            Emit(new StoreIdxI { Base = slot, Index = Opnd.Const(0), Scale = 1, Src = mine, Kind = Ptr });
-            Emit(new ObjCallI { Kind = "free", Struct = element.Struct!, Arg = had });
-            Emit(new BinI { Op = BinOp.Add, Dst = j, A = j, B = Opnd.Const(1) });
-            current.End = new JumpT { Target = put };
-            Enter(done);
+            SetEach(i =>
+            {
+                VReg buffer2 = fn.NewAddress(), mine = fn.NewAddress();
+                Emit(new AddrI { Dst = buffer2, Label = copies });
+                Emit(new LoadIdxI { Dst = mine, Base = buffer2, Index = i, Scale = PhiType.AddressSize, Kind = Ptr });
+                return mine;
+            }, wide, free: true);
+
+            // each of the target's objects set from its copy (or emptied when that's empty), and the copy freed
+            void SetEach(Func<VReg, VReg> copyOf, VReg howMany, bool free)
+            {
+                VReg j = fn.NewAddress();
+                Emit(new ConstI { Dst = j, Value = 0 });
+                Block put = fn.NewBlock(), putBody = fn.NewBlock(), done = fn.NewBlock();
+                StartBlock(put);
+                current.End = new BranchT { Cond = Cond.LtU, A = j, B = howMany, Then = putBody, Else = done };
+                Enter(putBody);
+                VReg mine = copyOf(j);
+                VReg slot = Offset(ElementsOf(target), j, PhiType.AddressSize, fn.NewAddress());
+                Emit(new ObjCallI { Kind = "set", Struct = element.Struct!, Arg = slot, Second = mine });
+                if (free) Emit(new ObjCallI { Kind = "free", Struct = element.Struct!, Arg = mine });
+                Emit(new BinI { Op = BinOp.Add, Dst = j, A = j, B = Opnd.Const(1) });
+                current.End = new JumpT { Target = put };
+                Enter(done);
+            }
         }
 
         /// <summary>
