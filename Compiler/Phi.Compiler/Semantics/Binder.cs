@@ -1051,7 +1051,10 @@ namespace Phi.Compiler.Semantics
         /// the methods it calls) shares the class variables with everything else: a write to one
         /// outside a locked block (or an atomic step) is warned about, since another thread may
         /// read or write it at the same moment. An element of an array isn't: that's how each
-        /// thread keeps a result of its own (sums:part is sum;).
+        /// thread keeps a result of its own (sums:part is sum;). A call counts wherever it is: in
+        /// the method's [end: value] as well, and by nothing but its name in parentheses, (Next)
+        /// and (list.Count) (since 1.5: before, what those reached wasn't looked at, as the
+        /// assessment of PHI Media found).
         /// </summary>
         void CheckThreadWrites()
         {
@@ -1059,11 +1062,6 @@ namespace Phi.Compiler.Semantics
             var runs = new Dictionary<MethodSymbol, string>();      // a method, and what runs it
             var queue = new Queue<MethodSymbol>();
 
-            static bool Runner(object? callee, out string name)
-            {
-                name = callee is MethodSymbol m ? m.Name : "";          // (a method's name is in full: Class.Name)
-                return name is "Threads.Start" or "Cores.Run";
-            }
             void Entries(IEnumerable<Node> nodes)
             {
                 foreach (Node n in nodes)
@@ -1081,18 +1079,15 @@ namespace Phi.Compiler.Semantics
                 }
             }
             foreach (var cls in classScopes.Keys) Entries(cls.Body.SelectMany(SyntaxWalker.Nodes));
-            foreach (MethodSymbol m in methods) Entries(m.Decl.Body.SelectMany(SyntaxWalker.Nodes));
+            foreach (MethodSymbol m in methods) Entries(CodeOf(m));
 
             // and every method that code calls
             while (queue.Count > 0)
             {
                 MethodSymbol m = queue.Dequeue();
-                foreach (Node n in m.Decl.Body.SelectMany(SyntaxWalker.Nodes))
-                {
-                    object? callee = n switch { CallStmt c => c.Resolved, CallExpr c => c.Resolved, _ => null };
-                    if (callee is MethodSymbol called && !Runner(called, out _) && runs.TryAdd(called, runs[m]))
+                foreach (Node n in CodeOf(m))
+                    if (Moves.CalledBy(n) is MethodSymbol called && !Runner(called, out _) && runs.TryAdd(called, runs[m]))
                         queue.Enqueue(called);
-                }
             }
 
             HashSet<MethodSymbol> held = CalledHoldingALock(methods);
@@ -1100,7 +1095,7 @@ namespace Phi.Compiler.Semantics
             {
                 if (held.Contains(m)) continue;
                 List<Node> nodes = m.Decl.Body.SelectMany(SyntaxWalker.Nodes).ToList();
-                var guarded = new HashSet<Node>(nodes.OfType<LockedStmt>().SelectMany(l => l.Body.SelectMany(SyntaxWalker.Nodes)));
+                HashSet<Node> guarded = WithALock(nodes);
                 foreach (Node n in nodes)
                 {
                     if (guarded.Contains(n)) continue;
@@ -1123,40 +1118,82 @@ namespace Phi.Compiler.Semantics
             }
         }
 
+        /// <summary>Whether a call's of what starts a thread, and which.</summary>
+        static bool Runner(object? callee, out string name)
+        {
+            name = callee is MethodSymbol m ? m.Name : "";              // (a method's name is in full: Class.Name)
+            return name is "Threads.Start" or "Cores.Run";
+        }
+
+        /// <summary>
+        /// What in some code runs with a lock held: what's in a locked block, and what's between a
+        /// CoreLock's Take and its Give (proc.corelock, which the kernel's file system has), from the
+        /// first to the last, as a way out in between gives it back too.
+        /// </summary>
+        static HashSet<Node> WithALock(List<Node> nodes)
+        {
+            static bool Calls(Node n, string name) => n is CallStmt { Resolved: MethodSymbol m } && m.Name == name;
+            var held = new HashSet<Node>(nodes.OfType<LockedStmt>().SelectMany(l => l.Body.SelectMany(SyntaxWalker.Nodes)));
+            int take = nodes.FindIndex(n => Calls(n, "CoreLock.Take")), give = nodes.FindLastIndex(n => Calls(n, "CoreLock.Give"));
+            if (take >= 0 && give > take) held.UnionWith(nodes.GetRange(take + 1, give - take - 1));
+            return held;
+        }
+
+        /// <summary>Everything in a method's code, its [end: value] too.</summary>
+        static IEnumerable<Node> CodeOf(MethodSymbol m) =>
+            m.Decl.Body.SelectMany(SyntaxWalker.Nodes).Concat(m.Decl.Result != null ? SyntaxWalker.Nodes(m.Decl.Result) : Enumerable.Empty<Node>());
+
         /// <summary>
         /// The methods that only ever run with a lock held: every call of one is inside a locked
         /// block, or in a method that's one of these itself (since 1.2.1: before, a method that
         /// wrote shared variables was warned about whatever its callers held, as the assessment of
         /// PHI Media found). One whose address is taken may be called from anywhere, so it isn't;
         /// nor is one nothing calls. Worked out from all of them held, taking away each with a
-        /// call that isn't, until none goes.
+        /// call that isn't, until none goes. A call as the program starts, before anything has
+        /// started a thread, has nothing to be locked against, and doesn't take one away: the
+        /// classes' own code runs in their order, a used file's first, so that's each class's up to
+        /// the first with a call that leads to Threads.Start or Cores.Run (since 1.5: the kernel's
+        /// disk and file system are set up like that).
         /// </summary>
         HashSet<MethodSymbol> CalledHoldingALock(List<MethodSymbol> methods)
         {
-            var sites = new Dictionary<MethodSymbol, List<(MethodSymbol? Caller, bool Locked)>>();
+            var sites = new Dictionary<MethodSymbol, List<(MethodSymbol? Caller, int Class, bool Locked)>>();
             var anywhere = new HashSet<MethodSymbol>();
-            void Look(IEnumerable<Stmt> body, MethodSymbol? caller)
+            void Look(IEnumerable<Node> code, MethodSymbol? caller, int cls)
             {
-                var nodes = body.SelectMany(SyntaxWalker.Nodes).ToList();
-                var locked = new HashSet<Node>(nodes.OfType<LockedStmt>().SelectMany(l => l.Body.SelectMany(SyntaxWalker.Nodes)));
+                var nodes = code.ToList();
+                HashSet<Node> locked = WithALock(nodes);
                 foreach (Node n in nodes)
                 {
                     if (n is AddrExpr { Method: MethodSymbol taken }) anywhere.Add(taken);
-                    object? callee = n switch { CallStmt c => c.Resolved, CallExpr c => c.Resolved, _ => null };
-                    if (callee is not MethodSymbol called) continue;
+                    if (Moves.CalledBy(n) is not MethodSymbol called) continue;
                     if (!sites.TryGetValue(called, out var list)) sites[called] = list = new();
-                    list.Add((caller, locked.Contains(n)));
+                    list.Add((caller, cls, locked.Contains(n)));
                 }
             }
-            foreach (var cls in classScopes.Keys) Look(cls.Body, null);
-            foreach (MethodSymbol m in methods) Look(m.Decl.Body, m);
+            int classes = 0;
+            foreach (var cls in classScopes.Keys) Look(cls.Body.SelectMany(SyntaxWalker.Nodes), null, classes++);
+            foreach (MethodSymbol m in methods) Look(CodeOf(m), m, -1);
+
+            // the first class whose own code may start a thread (if none's seen to, any of them might)
+            var starts = new HashSet<MethodSymbol>(sites.Keys.Where(m => Runner(m, out _)));
+            var queue = new Queue<MethodSymbol>(starts);
+            int first = classes;
+            while (queue.Count > 0)
+                if (sites.TryGetValue(queue.Dequeue(), out var from))
+                    foreach (var (caller, cls, _) in from)
+                    {
+                        if (caller == null) first = Math.Min(first, cls);
+                        else if (starts.Add(caller)) queue.Enqueue(caller);
+                    }
+            if (first == classes) first = 0;
 
             var held = new HashSet<MethodSymbol>(methods.Where(m => sites.ContainsKey(m) && !anywhere.Contains(m)));
             for (bool changed = true; changed;)
             {
                 changed = false;
                 foreach (MethodSymbol m in held.ToList())
-                    if (sites[m].Any(s => !s.Locked && (s.Caller == null || !held.Contains(s.Caller))))
+                    if (sites[m].Any(s => !s.Locked && (s.Caller == null ? s.Class >= first : !held.Contains(s.Caller))))
                     {
                         held.Remove(m);
                         changed = true;

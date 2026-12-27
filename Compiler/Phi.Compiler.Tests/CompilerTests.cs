@@ -558,11 +558,39 @@ namespace Phi.Compiler.Tests
         // as is one whose address is taken (it may be called from anywhere)
         [InlineData("call Threads.Start: addr Work 0;\n[Work: int n: 0;]\n locked guard\n  call Add: n;\n ;;\n call Add: 1;\n[end]\n[Add: int n: 0;]\n total is total + n;\n[end]", "Threads.Start runs Add on another thread, which shares 'total'")]
         [InlineData("call Threads.Start: addr Work 0;\nmethod<int> f: addr Add;\n[Work: int n: 0;]\n locked guard\n  call Add: n;\n ;;\n[end]\n[Add: int n: 0;]\n total is total + n;\n[end]", "Threads.Start runs Add on another thread, which shares 'total'")]
+        // (since 1.5) a call counts wherever it is: in an [end: value], or by nothing but a name in parentheses
+        [InlineData("int t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n call Give: n;\n[end]\n[Give: int n: 0;]\n[end: (Add: n)]\n[Add: int n: 0;]\n total is total + n;\n[end: total]", "Threads.Start runs Add on another thread, which shares 'total'")]
+        [InlineData("int t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n int got: (Next);\n[end]\n[Next]\n total++;\n[end: total]", "Threads.Start runs Next on another thread, which shares 'total'")]
+        [InlineData("int t: (Begin);\n[Begin]\n[end: (Threads.Start: addr Work 0)]\n[Work: int n: 0;]\n total++;\n[end]", "Threads.Start runs Work on another thread, which shares 'total'")]
+        [InlineData("int t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n locked guard\n  int a: (Add: n);\n ;;\n call Give: n;\n[end]\n[Give: int n: 0;]\n[end: (Add: n)]\n[Add: int n: 0;]\n total is total + n;\n[end: total]", "Threads.Start runs Add on another thread, which shares 'total'")]
+        [InlineData("int t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n locked guard\n  int a: (Next);\n ;;\n int b: (Next);\n[end]\n[Next]\n total++;\n[end: total]", "Threads.Start runs Next on another thread, which shares 'total'")]
+        // nor has a call beside the one that starts the thread a lock held
+        [InlineData("call Add: 1;\nint t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n locked guard\n  call Add: n;\n ;;\n[end]\n[Add: int n: 0;]\n total is total + n;\n[end]", "Threads.Start runs Add on another thread, which shares 'total'")]
         public void AThreadWritingASharedVariableWarns(string body, string message)
         {
             CompileResult result = Compile("struct.Point\n{\n int x;\n}\n" + ThreadKernel + body + "\n}\n");
             Assert.True(result.Success, string.Join("\n", result.Diagnostics));
             Assert.Contains(result.Diagnostics, d => d.Severity == Severity.Warning && d.Message.Contains(message));
+        }
+
+        [Theory]
+        // what a class's own code calls before anything has started a thread has nothing to be locked against ...
+        [InlineData("phi.First:Kernel\n{\n int total: 0;\n lock guard;\n call Add: 1;\n[Add: int n: 0;]\n total is total + n;\n[end]\n}\n" +
+                    "phi.Test:Kernel\n{\nint t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n locked First.guard\n  call First.Add: n;\n ;;\n[end]\n}\n", false)]
+        // ... and what one calls after that has
+        [InlineData("phi.Test:Kernel\n{\nint t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n locked Last.guard\n  call Last.Add: n;\n ;;\n[end]\n}\n" +
+                    "phi.Last:Kernel\n{\n int total: 0;\n lock guard;\n call Add: 1;\n[Add: int n: 0;]\n total is total + n;\n[end]\n}\n", true)]
+        // a struct's method called by nothing but its name
+        [InlineData("struct.Tally\n{\n int x;\n[Use]\n Test.total++;\n[end: x]\n}\n" +
+                    "phi.Test:Kernel\n{\nint total: 0;\nint t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n Tally one;\n int got: (one.Use);\n[end]\n}\n", true)]
+        // what's between a CoreLock's Take and its Give runs with a lock held, and what's after it doesn't
+        [InlineData("phi.Test:Kernel\n{\nint total: 0;\nCoreLock core;\nint t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n call core.Take;\n if n > 9\n  call core.Give;\n  return;\n ;;\n call Add: n;\n total++;\n call core.Give;\n[end]\n[Add: int n: 0;]\n total is total + n;\n[end]\n}\n", false)]
+        [InlineData("phi.Test:Kernel\n{\nint total: 0;\nCoreLock core;\nint t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n call core.Take;\n call Add: n;\n call core.Give;\n call Add: n;\n[end]\n[Add: int n: 0;]\n total is total + n;\n[end]\n}\n", true)]
+        public void WhatAThreadSharesIsKnownAcrossClasses(string classes, bool warns)
+        {
+            CompileResult result = Compile("use proc.threads;\nuse proc.corelock;\n" + classes);
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+            Assert.Equal(warns, result.Diagnostics.Any(d => d.Severity == Severity.Warning && d.Message.Contains("which shares 'total'")));
         }
 
         [Fact]
@@ -581,6 +609,8 @@ namespace Phi.Compiler.Tests
         [InlineData("total++;\ncall Work: 1;\n[Work: int n: 0;]\n total++;\n[end]")]      // no thread runs it
         // (since 1.2.1) a method only ever called with a lock held, or from one that is: as PHI Media's assessment asked
         [InlineData("int t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n locked guard\n  call Add: n;\n ;;\n[end]\n[Add: int n: 0;]\n total is total + n;\n call More;\n[end]\n[More]\n total++;\n[end]")]
+        // (since 1.5) the same for one called by nothing but its name
+        [InlineData("int t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n locked guard\n  int a: (Next);\n ;;\n[end]\n[Next]\n total++;\n[end: total]")]
         public void AThreadsGuardedOrOwnWritesDontWarn(string body)
         {
             CompileResult result = Compile("struct.Point\n{\n int x;\n}\n" + ThreadKernel + body + "\n}\n");

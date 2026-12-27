@@ -5905,6 +5905,162 @@ call Threads.Start: addr Work 0;
 ---- says
 test.phi:13:6: warning: Threads.Start can fail (an answer below 0 says it did), and its answer is dropped here; guard it (if call Threads.Start ... throws err), or keep its answer and test it
 test.phi:15:2: warning: Threads.Start runs Work on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== AThreadWritingASharedVariableWarns (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ call Give: n;
+[end]
+[Give: int n: 0;]
+[end: (Add: n)]
+[Add: int n: 0;]
+ total is total + n;
+[end: total]
+}
+
+---- says
+test.phi:20:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== AThreadWritingASharedVariableWarns (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ int got: (Next);
+[end]
+[Next]
+ total++;
+[end: total]
+}
+
+---- says
+test.phi:18:2: warning: Threads.Start runs Next on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== AThreadWritingASharedVariableWarns (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+int t: (Begin);
+[Begin]
+[end: (Threads.Start: addr Work 0)]
+[Work: int n: 0;]
+ total++;
+[end]
+}
+
+---- says
+test.phi:17:2: warning: Threads.Start runs Work on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== AThreadWritingASharedVariableWarns (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ locked guard
+  int a: (Add: n);
+ ;;
+ call Give: n;
+[end]
+[Give: int n: 0;]
+[end: (Add: n)]
+[Add: int n: 0;]
+ total is total + n;
+[end: total]
+}
+
+---- says
+test.phi:23:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== AThreadWritingASharedVariableWarns (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ locked guard
+  int a: (Next);
+ ;;
+ int b: (Next);
+[end]
+[Next]
+ total++;
+[end: total]
+}
+
+---- says
+test.phi:21:2: warning: Threads.Start runs Next on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== AThreadWritingASharedVariableWarns (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+call Add: 1;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ locked guard
+  call Add: n;
+ ;;
+[end]
+[Add: int n: 0;]
+ total is total + n;
+[end]
+}
+
+---- says
+test.phi:21:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
 ==== AThreadsGuardedOrOwnWritesDontWarn (phios test.phi)
 struct.Point
 {
@@ -5981,6 +6137,145 @@ call Work: 1;
 }
 
 ---- says
+==== AThreadsGuardedOrOwnWritesDontWarn (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ locked guard
+  int a: (Next);
+ ;;
+[end]
+[Next]
+ total++;
+[end: total]
+}
+
+---- says
+==== WhatAThreadSharesIsKnownAcrossClasses (phios test.phi)
+use proc.threads;
+use proc.corelock;
+phi.First:Kernel
+{
+ int total: 0;
+ lock guard;
+ call Add: 1;
+[Add: int n: 0;]
+ total is total + n;
+[end]
+}
+phi.Test:Kernel
+{
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ locked First.guard
+  call First.Add: n;
+ ;;
+[end]
+}
+
+---- says
+==== WhatAThreadSharesIsKnownAcrossClasses (phios test.phi)
+use proc.threads;
+use proc.corelock;
+phi.Test:Kernel
+{
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ locked Last.guard
+  call Last.Add: n;
+ ;;
+[end]
+}
+phi.Last:Kernel
+{
+ int total: 0;
+ lock guard;
+ call Add: 1;
+[Add: int n: 0;]
+ total is total + n;
+[end]
+}
+
+---- says
+test.phi:18:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== WhatAThreadSharesIsKnownAcrossClasses (phios test.phi)
+use proc.threads;
+use proc.corelock;
+struct.Tally
+{
+ int x;
+[Use]
+ Test.total++;
+[end: x]
+}
+phi.Test:Kernel
+{
+int total: 0;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ Tally one;
+ int got: (one.Use);
+[end]
+}
+
+---- says
+test.phi:7:2: warning: Threads.Start runs Use on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+==== WhatAThreadSharesIsKnownAcrossClasses (phios test.phi)
+use proc.threads;
+use proc.corelock;
+phi.Test:Kernel
+{
+int total: 0;
+CoreLock core;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ call core.Take;
+ if n > 9
+  call core.Give;
+  return;
+ ;;
+ call Add: n;
+ total++;
+ call core.Give;
+[end]
+[Add: int n: 0;]
+ total is total + n;
+[end]
+}
+
+---- says
+==== WhatAThreadSharesIsKnownAcrossClasses (phios test.phi)
+use proc.threads;
+use proc.corelock;
+phi.Test:Kernel
+{
+int total: 0;
+CoreLock core;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ call core.Take;
+ call Add: n;
+ call core.Give;
+ call Add: n;
+[end]
+[Add: int n: 0;]
+ total is total + n;
+[end]
+}
+
+---- says
+test.phi:15:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
 ==== PointersIntoAMethodsOwnMemoryCantOutliveIt (phios test.phi)
 phi.Test:Kernel
 {

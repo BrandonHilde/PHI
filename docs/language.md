@@ -2695,13 +2695,17 @@ log (Threads.Done: t);                     # whether it has finished, without wa
 - In a thread, the heap, `log`, `atomic` and `locked` work; files, the network and the
   `OS.` calls don't yet (they're the kernel lock's).
 - A thread shares the class variables with everything else. Code a thread runs (the
-  method given to `Threads.Start` or `Cores.Run`, and every method it calls) that writes
-  a class variable, or a field of one, outside a `locked` block or an `atomic` step gets a
-  warning: another thread may be reading or writing it at the same moment. An element of
-  an array isn't warned about, since that's how each thread keeps a result of its own
-  (`sums:part is sum;`), nor is a method whose every call is inside a `locked` block (or in
-  a method that's such a one itself): it always runs with a lock held. One that's also
-  called without the lock, or whose address is taken, is.
+  method given to `Threads.Start` or `Cores.Run`, and every method it calls, wherever the
+  call is) that writes a class variable, or a field of one, outside a `locked` block or an
+  `atomic` step gets a warning: another thread may be reading or writing it at the same
+  moment. An element of an array isn't warned about, since that's how each thread keeps a
+  result of its own (`sums:part is sum;`), nor is a method whose every call is inside a
+  `locked` block (or in a method that's such a one itself): it always runs with a lock held.
+  One that's also called without the lock, or whose address is taken, is. In a kernel, what's
+  between a `CoreLock`'s `Take` and its `Give` counts as a `locked` block does. A call that a
+  class's own code makes as the program starts, before anything has started a thread, needs no
+  lock. A method called through an interface or a method value isn't followed, so what it
+  writes gets no warning unless the thread reaches it by its name too.
 
 **Threads in programs** (in progress, H5 in [Plan.md](../Plan.md)). A program has the
 same calls, from `user.threads`, on PHI OS, Linux, Windows and macOS:

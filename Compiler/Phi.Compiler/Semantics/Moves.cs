@@ -69,7 +69,7 @@ namespace Phi.Compiler.Semantics
             In(arguments.Skip(argument + 1).SelectMany(SyntaxWalker.Nodes)) | (target != null ? In(SyntaxWalker.Nodes(target)) : 0);
 
         /// <summary>What a node calls: a call by its name, or by nothing but it in parentheses, (Next) and (list.Count).</summary>
-        static object? CalledBy(Node n) => n switch
+        public static object? CalledBy(Node n) => n switch
         {
             CallExpr c => c.Resolved,
             CallStmt c => c.Resolved,

@@ -28,6 +28,9 @@ struct.CheckedBody
 	ref MethodSymbol method_;
 	int sites;                  # where its calls start in Checks.sites, and the next one's do
 	int sites_end;
+	int calls;                  # and in Checks.calls, which a program with threads has
+	int calls_end;
+	bln starts;                 # and whether one of them leads to what starts a thread
 	ref LentTake lent_takes[];       # what its parameters take from each other
 	ref Stmt movers[];               # the statements that may move an array (Moves.By),
 	ref WhileEachStmt loops[];       # the while eachs that go through one,
@@ -47,6 +50,7 @@ struct.CallSite
 	ref MethodSymbol callee;
 	ref CallStmt statement;
 	ref CallExpr value;
+	bln under_lock;             # with a lock held (of those in Checks.calls)
 
 	[Count: : int]
 		if statement exists return statement.arguments.list.len;
@@ -59,10 +63,6 @@ struct.CallSite
 		;;
 		found is value.arguments.list:i;
 	[end]
-
-	[Locked: : bln]
-		if statement exists return statement.head.guarded;
-	[end: value.head.guarded]
 }
 
 # One of a method's parameters taking from another: [Hang: Node under; Node from;] with under.left takes
@@ -104,6 +104,10 @@ phi.Checks:Library
 	bln any_takes;                          # a method takes from one of its parameters into another
 	PointsInto points[];                    # of the method being looked at
 	ThreadRun runs[];
+	new CallSite calls[];                   # every call there is, for ThreadWrites
+	ref MethodSymbol taken[];               # and the methods whose address is taken
+	ref MethodSymbol core_take;             # CoreLock.Take and CoreLock.Give (proc.corelock), in a kernel with them
+	ref MethodSymbol core_give;
 
 	[Start]
 		bodies.len is 0;
@@ -111,6 +115,11 @@ phi.Checks:Library
 		any_takes is false;
 		points.len is 0;
 		runs.len is 0;
+		calls.len is 0;
+		taken.len is 0;
+		ref MethodSymbol none;
+		core_take is none;
+		core_give is none;
 	[end]
 
 	# ---------------------------------------------------------------- methods left out
@@ -885,16 +894,146 @@ phi.Checks:Library
 		runs++ one;
 	[end]
 
+	# whether the program has what starts a thread (and its CoreLock's methods, found on the way)
+	[HasRunner: : bln]
+		bln has_one: false;
+		while int u: 0; u < 4; u++;
+			if not Binder.has_units:u continue;
+			while each m in Binder.units:u.methods
+				if (Runner: m)
+					has_one is true;
+				;;
+				ptr<u8> name: (Words.Text: m.name);
+				if (Strings.Same: name 'CoreLock.Take')
+					core_take is m;
+				;;
+				if (Strings.Same: name 'CoreLock.Give')
+					core_give is m;
+				;;
+			;;
+		;;
+	[end: has_one]
+
+	[Code: ref CheckedBody b; Nodes all;]
+		if b.method_ is empty
+			call all.Body: b.class_.body;
+			return;
+		;;
+		# (what's added last comes out first)
+		call all.Expression: b.method_.decl.result;
+		call all.Body: b.method_.decl.body;
+	[end]
+
+	# What's between a CoreLock's Take and its Give runs with a lock held, as what's in a locked block does (the
+	# kernel's file system has one): from the first to the last, as a way out in between gives it back too.
+	[UnderCoreLock: ref CheckedBody b;]
+		bln takes_it: false;
+		while int k: b.sites; k < b.sites_end; k++;
+			if sites:k.callee is core_take
+				takes_it is true;
+			;;
+		;;
+		if not takes_it return;
+		int take: -1;
+		int give: -1;
+		int n: 0;
+		new Nodes all;
+		call Code: b all;
+		while (all.Next)
+			n++;
+			if all.statement is empty continue;
+			if all.statement is CallStmt c
+				if c.resolved is empty continue;
+				if c.resolved is MethodSymbol m
+					ref MethodSymbol its: m as ref;
+					if its is core_take and take < 0
+						take is n;
+					;;
+					if its is core_give
+						give is n;
+					;;
+				;;
+			;;
+		;;
+		if take < 0 return;
+		n is 0;
+		new Nodes again;
+		call Code: b again;
+		while (again.Next)
+			n++;
+			if n <= take or n >= give continue;
+			if again.expression exists
+				ptr<ExprHead> head: (again.expression.Head);
+				head.guarded is true;
+			;;
+			else
+				ptr<StmtHead> head: (again.statement.Head);
+				head.guarded is true;
+			;;
+		;;
+	[end]
+
+	# Every call in a body, wherever it is: sites hasn't those by nothing but a name in parentheses, (Next) and
+	# (list.Count), nor those in a method's [end: value].
+	[CallsOf: ref CheckedBody b;]
+		b.calls is calls.len;
+		if core_take exists
+			call UnderCoreLock: b;
+		;;
+		new Nodes all;
+		call Code: b all;
+		while (all.Next)
+			new CallSite one;
+			if all.statement exists
+				if all.statement is CallStmt c
+					one.statement is c as ref;
+				;;
+				ptr<StmtHead> head: (all.statement.Head);
+				one.under_lock is head.guarded;
+			;;
+			else
+				when all.expression
+					is CallExpr c
+						one.value is c as ref;
+					;;
+					is NameExpr n
+						one.value is n.call_;
+					;;
+					is MemberExpr m
+						one.value is m.call_;
+					;;
+					is AddrExpr a
+						if a.of_method exists
+							taken++ a.of_method;
+						;;
+					;;
+					else
+					;;
+				;;
+				ptr<ExprHead> head: (all.expression.Head);
+				one.under_lock is head.guarded;
+			;;
+			ref Callee callee;
+			call Moves.CalledBy: all callee;
+			if callee is empty continue;
+			if callee is MethodSymbol m
+				one.callee is m as ref;
+				calls++ one;
+			;;
+		;;
+		b.calls_end is calls.len;
+	[end]
+
 	# the methods a body gives to another thread
 	[Entries: ref CheckedBody b;]
-		while int k: b.sites; k < b.sites_end; k++;
-			if not (Runner: sites:k.callee) continue;
-			while int i: 0; i < (sites:k.Count); i++;
+		while int k: b.calls; k < b.calls_end; k++;
+			if not (Runner: calls:k.callee) continue;
+			while int i: 0; i < (calls:k.Count); i++;
 				ref Expr given;
-				call sites:k.Argument: i given;
+				call calls:k.Argument: i given;
 				if given is AddrExpr a
 					if a.of_method exists
-						call Runs: a.of_method (Words.Text: sites:k.callee.name);
+						call Runs: a.of_method (Words.Text: calls:k.callee.name);
 					;;
 				;;
 			;;
@@ -906,6 +1045,10 @@ phi.Checks:Library
 	# atomic step) is warned about, since another thread may read or write it at the same moment. An element
 	# of an array isn't: that's how each thread keeps a result of its own (sums:part is sum;).
 	[ThreadWrites]
+		if not (HasRunner) return;
+		while each b in bodies
+			call CallsOf: b;
+		;;
 		while each b in bodies
 			if b.method_ is empty
 				call Entries: b;
@@ -925,9 +1068,9 @@ phi.Checks:Library
 			ref MethodSymbol m: runs:i.method_;
 			if m.body_place is 0 continue;
 			ref CheckedBody b: bodies:(m.body_place - 1);
-			while int k: b.sites; k < b.sites_end; k++;
-				if not (Runner: sites:k.callee)
-					call Runs: sites:k.callee runs:i.runner;
+			while int k: b.calls; k < b.calls_end; k++;
+				if not (Runner: calls:k.callee)
+					call Runs: calls:k.callee runs:i.runner;
 				;;
 			;;
 		;;
@@ -1009,47 +1152,62 @@ phi.Checks:Library
 	# The methods that only ever run with a lock held: every call of one is inside a locked block, or in a method
 	# that's one of these itself. One whose address is taken may be called from anywhere, so it isn't; nor is
 	# one nothing calls. Worked out from all of them held, taking away each with a call that isn't, until none
-	# goes.
+	# goes. A call as the program starts, before anything has started a thread, has nothing to be locked against,
+	# and doesn't take one away: the classes' own code runs in their order, a used file's first, so that's each
+	# class's up to the first with a call that leads to Threads.Start or Cores.Run (the kernel's disk and file
+	# system are set up like that).
 	[HoldingALock]
-		while each b in bodies
-			while int k: b.sites; k < b.sites_end; k++;
-				sites:k.callee.is_held is true;
-			;;
+		int first: (FirstToStart);
+		while each c in calls
+			c.callee.is_held is true;
 		;;
-		while each b in bodies
-			new Nodes all;
-			if b.method_ exists
-				call all.Body: b.method_.decl.body;
-			;;
-			else
-				call all.Body: b.class_.body;
-			;;
-			while (all.Next)
-				if all.expression is empty continue;
-				if all.expression is AddrExpr a
-					if a.of_method exists
-						a.of_method.is_held is false;
-					;;
-				;;
-			;;
+		while each m in taken
+			m.is_held is false;
 		;;
 		bln changed: true;
 		while changed
 			changed is false;
-			while each b in bodies
-				bln held: false;
+			while int i: 0; i < bodies.len; i++;
+				ref CheckedBody b: bodies:i;
+				bln held: i < first;
 				if b.method_ exists
 					held is b.method_.is_held;
 				;;
 				if held continue;
-				while int k: b.sites; k < b.sites_end; k++;
-					if not sites:k.callee.is_held or (sites:k.Locked) continue;
-					sites:k.callee.is_held is false;
+				while int k: b.calls; k < b.calls_end; k++;
+					if not calls:k.callee.is_held or calls:k.under_lock continue;
+					calls:k.callee.is_held is false;
 					changed is true;
 				;;
 			;;
 		;;
 	[end]
+
+	# where in bodies the first class is whose own code may start a thread (0 if none's seen to: any might)
+	[FirstToStart: : int]
+		bln changed: true;
+		while changed
+			changed is false;
+			while each b in bodies
+				if b.starts continue;
+				while int k: b.calls; k < b.calls_end; k++;
+					ref MethodSymbol callee: calls:k.callee;
+					bln leads: (Runner: callee);
+					if not leads and callee.body_place > 0
+						leads is bodies:(callee.body_place - 1).starts;
+					;;
+					if leads
+						b.starts is true;
+						changed is true;
+						break;
+					;;
+				;;
+			;;
+		;;
+		while int i: 0; i < bodies.len; i++;
+			if bodies:i.method_ is empty and bodies:i.starts return i;
+		;;
+	[end: 0]
 
 	# ---------------------------------------------------------------- a method's own memory
 
