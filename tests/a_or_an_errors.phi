@@ -1,0 +1,40 @@
+# A type or a struct is named with the a or an that's said before it: an int, an f64, a u8, an Apple.
+struct.Apple
+{
+	int size;
+}
+
+struct.Pear
+{
+	int size;
+}
+
+phi.Main:Kernel
+{
+	int number;
+	u8 small;
+	f64 real;
+	i64 wide;
+	new Apple apple;
+	new Pear pear;
+	ptr<u8> text;
+
+	[Start]
+		apple is number;
+		pear is small;
+		number is apple;
+		number is pear;
+		call number: 1;
+		call wide: 1;
+		text is real;
+		log apple;
+		log pear;
+		real is apple;
+		apple is pear;
+		pear is apple;
+		number is apple as int;
+		if apple
+			number is 1;
+		;;
+	[end]
+}

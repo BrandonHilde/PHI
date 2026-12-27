@@ -828,7 +828,7 @@ phi.Checks:Library
 			return 'a string literal';
 		;;
 		ptr<PhiType> type: (Binder.TypeOf: e);
-		if (type.IsPointer) return ('\'' (Wording.Describe: e) '\', a ' (Types.Show: type));
+		if (type.IsPointer) return ('\'' (Wording.Describe: e) '\', ' (Binder.An: type));
 		if not (type.IsString) return 'a number';
 	[end: ('\'' (Wording.Describe: e) '\'')]
 

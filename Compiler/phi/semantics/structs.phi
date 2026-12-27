@@ -637,7 +637,7 @@ phi.Structs:Library
 			# a separate object: the field holds its address
 			if (type.IsError) return 0;
 			if not (type.IsStruct)
-				call Binder.Wrong: f.type.start f.type.stop ('new is for structs; a ' (Types.Show: type) ' field is stored in the struct itself, so leave out new');
+				call Binder.Wrong: f.type.start f.type.stop ('new is for structs; ' (Binder.An: type) ' field is stored in the struct itself, so leave out new');
 				return 0;
 			;;
 			ptr<PhiType> object: (Types.ObjectOf: type.struct_);
@@ -651,7 +651,7 @@ phi.Structs:Library
 			ref StructSymbol inner: type.struct_;
 			if inner.is_interface
 				ptr<u8> shown: (Types.Show: type);
-				call Binder.Wrong: f.type.start f.type.stop ('a ' shown ' holds an object of whichever struct it is, so the field is new: new ' shown ' ' name ';');
+				call Binder.Wrong: f.type.start f.type.stop ((Types.An: shown) ' holds an object of whichever struct it is, so the field is new: new ' shown ' ' name ';');
 				return 0;
 			;;
 			call Layout: inner;
@@ -735,7 +735,7 @@ phi.Structs:Library
 				# (and the field is there as that, so this is the only error for it)
 				str why: (shown ' owns objects (new fields, or arrays without a size)');
 				if type.struct_.is_interface
-					why is 'a ' shown ' holds an object';
+					why is (Types.An: shown) ' holds an object';
 				;;
 				call Binder.Wrong: f.type.start f.type.stop (why ', so the elements are new: new ' shown ' ' name '[];');
 			;;

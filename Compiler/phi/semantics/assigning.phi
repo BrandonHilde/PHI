@@ -214,7 +214,7 @@ phi.Assigning:Library
 	[end]
 
 	[OnlyNumbers: ref AssignStmt a; ptr<PhiType> type: 0;]
-		call Binder.Wrong: a.head.start a.head.stop ((OpText: a.op) ' only works on numbers, and \'' (Wording.Describe: a.target) '\' is a ' (Types.Show: type));
+		call Binder.Wrong: a.head.start a.head.stop ((OpText: a.op) ' only works on numbers, and \'' (Wording.Describe: a.target) '\' is ' (Binder.An: type));
 	[end]
 
 	# ---------------------------------------------------------------- x++ 2 and its like
@@ -502,7 +502,7 @@ phi.Assigning:Library
 		;;
 
 		if kind is ObjectAssignKind.COPY and not (Converting.IsPlace: value)
-			call WrongIn: value ('can\'t copy a ' its ' from this; use a variable, field or element');
+			call WrongIn: value ('can\'t copy ' (Types.An: its) ' from this; use a variable, field or element');
 			return false;
 		;;
 		if (Binder.Is16: scope)
@@ -515,7 +515,7 @@ phi.Assigning:Library
 			heap is (of.OwnsObjects);
 		;;
 		if heap
-			if not (Members.NeedsHeap: start stop scope ('copying a ' its)) return false;
+			if not (Members.NeedsHeap: start stop scope ('copying ' (Types.An: its))) return false;
 		;;
 		made_ is new ObjectAssignStmt;
 		made_.target is target;
@@ -544,12 +544,12 @@ phi.Assigning:Library
 				if in_parens
 					written is '(' (Wording.SourceText: value) ')';
 				;;
-				call WrongIn: value ('\'' name '\' is a ' its ', which refers to a ' made_ ' something else owns, and this call gives a new one that nothing would: store it first (new ' made_ ' kept: '
+				call WrongIn: value ('\'' name '\' is ' (Types.An: its) ', which refers to ' (Types.An: made_) ' something else owns, and this call gives a new one that nothing would: store it first (new ' made_ ' kept: '
 					written ';) and refer to that (' name ' is kept as ref;)');
 				return;
 			;;
 		;;
-		call WrongIn: value ('\'' name '\' is a ' its ', so it can only be given another ' its ', not a ' (Types.Show: given));
+		call WrongIn: value ('\'' name '\' is ' (Types.An: its) ', so it can only be given another ' its ', not ' (Binder.An: given));
 	[end]
 
 	# dest takes source;  both must be places that own their object
@@ -567,7 +567,7 @@ phi.Assigning:Library
 				has_ is (Structs.HasInterface: from.struct_ to.struct_);
 			;;
 			if not has_
-				call WrongIn: t.source ('\'' (Wording.Describe: t.target) '\' holds a ' (Types.Show: to) ', but \'' (Wording.Describe: t.source) '\' is a ' (Types.Show: from));
+				call WrongIn: t.source ('\'' (Wording.Describe: t.target) '\' holds ' (Binder.An: to) ', but \'' (Wording.Describe: t.source) '\' is ' (Binder.An: from));
 				return;
 			;;
 		;;
@@ -622,9 +622,9 @@ phi.Assigning:Library
 		if (Converting.IsOwnedPlace: side) return true;
 		ptr<PhiType> type: (Binder.TypeOf: side);
 		ptr<u8> its: (Types.Show: type);
-		str why: ('a ' its ', not an object');
+		str why: ((Types.An: its) ', not an object');
 		if (type.IsStruct)
-			why is 'a ' its ' stored in place, not a new object';
+			why is (Types.An: its) ' stored in place, not a new object';
 		;;
 		elif (type.IsObject)
 			why is 'not a variable or field that owns its object';
@@ -872,7 +872,7 @@ phi.Assigning:Library
 			return;
 		;;
 		if not (element.IsNumeric) and not (element.IsMethod) and not (element.IsWide) and not (element.IsFloat)
-			call WrongIn: a.value ('a ' (Types.Show: element) ' is added with ' name '++; on its own (an element of zeros), then set its fields through ' name ':(' name '.len - 1)');
+			call WrongIn: a.value ((Binder.An: element) ' is added with ' name '++; on its own (an element of zeros), then set its fields through ' name ':(' name '.len - 1)');
 			now is a;
 			return;
 		;;
@@ -909,7 +909,7 @@ phi.Assigning:Library
 			return;
 		;;
 		if not (Converting.IsPlace: value) and not (Converting.IsObjectCall: value)
-			call WrongIn: value ('\'' name '\' takes a copy of a ' its ' from a variable, field or element, or a call\'s new one');
+			call WrongIn: value ('\'' name '\' takes a copy of ' (Types.An: its) ' from a variable, field or element, or a call\'s new one');
 			return;
 		;;
 		added.values.list++ value;
@@ -1147,7 +1147,7 @@ phi.Assigning:Library
 			return;
 		;;
 		if (given.IsNumeric) or (given.IsWide) or (given.IsFloat) or (given.IsString) return;
-		call WrongIn: part ('can\'t write a ' (Types.Show: given) ' into a str; write one element or field at a time');
+		call WrongIn: part ('can\'t write ' (Binder.An: given) ' into a str; write one element or field at a time');
 	[end]
 
 	# A str's values are read as they were before the statement: s++ s; doubles s, and s is 'x' s; puts an x in

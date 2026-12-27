@@ -179,7 +179,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     }
                     return $"it has {b.Op} on {v.Lane}s, which lanes don't do the same";
             }
-            return $"it has a {e.GetType().Name.Replace("Expr", "").ToLowerInvariant()} in what it works out";
+            return $"it has {A(e.GetType().Name.Replace("Expr", "").ToLowerInvariant())} in what it works out";
         }
 
         void EmitOuterLoop(OuterLoop v, WhileStmt loop)
@@ -283,7 +283,7 @@ namespace Phi.Compiler.CodeGen.Ir
                         return One(op, left, right);
                     }
                 }
-                throw new NotYet($"a {e.GetType().Name} in a loop made vector code");
+                throw new NotYet($"{A(e.GetType().Name)} in a loop made vector code");
             }
 
             VReg One(VOp op, VReg a, VReg? b)

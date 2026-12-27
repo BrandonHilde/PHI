@@ -188,7 +188,7 @@ phi.Converting:Library
 			right is not type.struct_.is_interface and (Structs.HasInterface: type.struct_ iface);
 		;;
 		if not right
-			str why: ('a ' its ' holds an object of a struct that has ' its ', and this is ' (Binder.An: type));
+			str why: ((Types.An: its) ' holds an object of a struct that has ' its ', and this is ' (Binder.An: type));
 			if (type.HasFields)
 				if not type.struct_.is_interface and iface.members.len > 0
 					why++ ' (struct.' (Words.Text: type.struct_.name) ' has ' its ' { ... } would give it one)';
@@ -202,7 +202,7 @@ phi.Converting:Library
 		if (type.IsStruct)
 			how is 'stored in place';
 		;;
-	[end: ('a ' its ' takes a ' name ' that\'s an object: this one is ' how ', so declare it with new (new ' name ' ' (Wording.Describe: value) ';)')]
+	[end: ((Types.An: its) ' takes ' (Types.An: name) ' that\'s an object: this one is ' how ', so declare it with new (new ' name ' ' (Wording.Describe: value) ';)')]
 
 	# ---------------------------------------------------------------- pointers
 
@@ -266,7 +266,7 @@ phi.Converting:Library
 		;;
 		i64 value: 0;
 		if (Folding.Evaluate: e addr value) return;
-		call Warn: e (what ' is a ' its ', 64 bits in 64-bit code, and this is ' (Binder.An: from) ', so its top half is lost; write `as ' its '` if that\'s meant');
+		call Warn: e (what ' is ' (Types.An: its) ', 64 bits in 64-bit code, and this is ' (Binder.An: from) ', so its top half is lost; write `as ' its '` if that\'s meant');
 	[end]
 
 	# ---------------------------------------------------------------- rows
@@ -381,7 +381,7 @@ phi.Converting:Library
 		ref StructSymbol refers;
 		if (target.IsPointer) and (RefersTo: type refers)
 			ptr<u8> of: (Words.Text: refers.name);
-			call WrongIn: e (what ' is a ' wanted ', and a ref ' of ' isn\'t one: a pointer can\'t tell when its object has gone. Keep it as a ref ' of ', or give it to a method that takes a ptr<' of '>');
+			call WrongIn: e (what ' is ' (Types.An: wanted) ', and a ref ' of ' isn\'t one: a pointer can\'t tell when its object has gone. Keep it as a ref ' of ', or give it to a method that takes a ptr<' of '>');
 			return;
 		;;
 
@@ -393,11 +393,11 @@ phi.Converting:Library
 					same is same or target.pointee.struct_ is type.struct_;
 				;;
 				if not same
-					call Warn: e (what ' is a ' wanted ', but this is a ' its '; write `addr ... as ' wanted '` if that\'s meant');
+					call Warn: e (what ' is ' (Types.An: wanted) ', but this is ' (Types.An: its) '; write `addr ... as ' wanted '` if that\'s meant');
 				;;
 				return;
 			;;
-			call WrongIn: e (what ' needs a ' wanted ', but this is a ' its '; for its address, write addr ' (Wording.Describe: e));
+			call WrongIn: e (what ' needs ' (Types.An: wanted) ', but this is ' (Types.An: its) '; for its address, write addr ' (Wording.Describe: e));
 			return;
 		;;
 
@@ -405,12 +405,12 @@ phi.Converting:Library
 			if (type.IsMethod)
 				# (one signature is one type)
 				if type is not target
-					call WrongIn: e (what ' needs a ' wanted ', but this is a ' its);
+					call WrongIn: e (what ' needs ' (Types.An: wanted) ', but this is ' (Types.An: its));
 				;;
 				return;
 			;;
 			if (IsZero: e) return;                      # no method yet
-			call WrongIn: e (what ' needs a ' wanted ', like addr Name');
+			call WrongIn: e (what ' needs ' (Types.An: wanted) ', like addr Name');
 			return;
 		;;
 
@@ -421,7 +421,7 @@ phi.Converting:Library
 		# way, and `as` says it's meant
 		if (target.IsPointer) and (type.IsPointer)
 			if target.pointee is not type.pointee and target.pointee is not Types.u8_ and type.pointee is not Types.u8_
-				call Warn: e (what ' is a ' wanted ', but this is a ' its '; write `as ' wanted '` if that\'s meant');
+				call Warn: e (what ' is ' (Types.An: wanted) ', but this is ' (Types.An: its) '; write `as ' wanted '` if that\'s meant');
 			;;
 		;;
 
@@ -483,10 +483,10 @@ phi.Converting:Library
 			call KeepTextPointer: e;                    # text + n is the rest of the text, as it is in s++ text + n
 			type is (Binder.TypeOf: e);
 			if (type.IsString) or (type.IsNumeric) return;      # numbers are written out as text
-			call WrongIn: e (what ' needs a str, but this is a ' its);
+			call WrongIn: e (what ' needs a str, but this is ' (Types.An: its));
 			return;
 		;;
-		call WrongIn: e (what ' can\'t hold a ' its);
+		call WrongIn: e (what ' can\'t hold ' (Types.An: its));
 	[end]
 
 	[ToObject: ref Expr e; ptr<PhiType> type: 0; ptr<PhiType> target: 0; ptr<u8> what: 0;]
@@ -515,7 +515,7 @@ phi.Converting:Library
 			;;
 		;;
 		if (IsEmpty: e) or (IsZero: e) return;          # no object
-		call WrongIn: e (what ' needs a ' (Types.Show: target) ', but this is a ' (Types.Show: type));
+		call WrongIn: e (what ' needs ' (Binder.An: target) ', but this is ' (Binder.An: type));
 	[end]
 
 	# an array parameter: any array holding the same kind of element
@@ -563,11 +563,11 @@ phi.Converting:Library
 					ptr<u8> wanted: (Types.Show: target);
 					# where text goes, the table's bytes would be taken for text
 					if (target.IsTextPointer)
-						call WrongIn: e (what ' is text (a ' wanted '), but \'' name '\' is a str array (several values make an array); pass one element (' name ':0), or to join values into one str, build it: s is a b;');
+						call WrongIn: e (what ' is text (' (Types.An: wanted) '), but \'' name '\' is a str array (several values make an array); pass one element (' name ':0), or to join values into one str, build it: s is a b;');
 						return;
 					;;
 					if target is not table
-						call Warn: e (what ' is a ' wanted ', but a str array is a ' (Types.Show: table) '; write `addr ' name ' as ' wanted '` if that\'s meant');
+						call Warn: e (what ' is ' (Types.An: wanted) ', but a str array is ' (Binder.An: table) '; write `addr ' name ' as ' wanted '` if that\'s meant');
 					;;
 					call Address: e table false;
 					return;

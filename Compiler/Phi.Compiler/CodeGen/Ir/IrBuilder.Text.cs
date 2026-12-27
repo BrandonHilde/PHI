@@ -559,7 +559,7 @@ namespace Phi.Compiler.CodeGen.Ir
         VReg TextSlotOf(IndexExpr e)
         {
             PhiType it = Real(e.Index);
-            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
+            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's {A(it)}");
             Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             VReg elements;
             if (e.Target.Type.Open)
@@ -765,7 +765,7 @@ namespace Phi.Compiler.CodeGen.Ir
         /// <summary>A text's value, for where text goes: its address (a number written out as text is the generator's).</summary>
         Opnd TextValue(Expr e)
         {
-            Need(e.Type.IsString, $"a {e.Type} written out as text");
+            Need(e.Type.IsString, $"{A(e.Type)} written out as text");
             Need(CanText(e), $"text that's {Unknown(e)}");
             return TextAddress(e);
         }

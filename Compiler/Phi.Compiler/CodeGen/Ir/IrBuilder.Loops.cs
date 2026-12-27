@@ -98,7 +98,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     continue;
                 }
                 if (s is not AssignStmt { Op: AssignOp.Set, Values: null, Target: IndexExpr target } set)
-                    return $"its body does more than set elements at {i.Name} and add up whole numbers (a {StatementKind(s)})";
+                    return $"its body does more than set elements at {i.Name} and add up whole numbers ({A(StatementKind(s))})";
                 if (Element(target, loop, i, v, written: true) is string notElement) return notElement;
                 PhiType t = target.Type;
                 if (v.Lane.IsError) v.Lane = t;
@@ -229,7 +229,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     return Lanes(b.Left, loop, v) ?? Lanes(b.Right, loop, v);
                 }
             }
-            return $"it has {(e is NameExpr { Symbol: VariableSymbol n } && n == v.Counter ? $"{n.Name} as a number" : $"a {e.GetType().Name.Replace("Expr", "").ToLowerInvariant()}")} in what it works out";
+            return $"it has {(e is NameExpr { Symbol: VariableSymbol n } && n == v.Counter ? $"{n.Name} as a number" : $"{A(e.GetType().Name.Replace("Expr", "").ToLowerInvariant())}")} in what it works out";
         }
 
         /// <summary>
@@ -495,7 +495,7 @@ namespace Phi.Compiler.CodeGen.Ir
                         return One(op, left, right, default);
                     }
                 }
-                throw new NotYet($"a {e.GetType().Name} in a loop made vector code");
+                throw new NotYet($"{A(e.GetType().Name)} in a loop made vector code");
             }
 
             VReg One(VOp op, VReg a, VReg? b, Opnd count)

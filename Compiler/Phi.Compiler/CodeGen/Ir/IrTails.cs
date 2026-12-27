@@ -140,7 +140,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     return copy;
                 }
                 default:
-                    throw new InvalidOperationException($"IrTails: a {t.GetType().Name} isn't copied");
+                    throw new InvalidOperationException($"IrTails: {Semantics.PhiType.An(t.GetType().Name)} isn't copied");
             }
         }
 

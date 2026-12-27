@@ -167,7 +167,7 @@ phi.Calls:Library
 		when callee
 			is PointerCall p
 				if (p.signature.result.IsVoid)
-					call Binder.Wrong: c.callee_start c.callee_stop (name ' is a ' (Types.Show: (Binder.TypeOf: p.target)) ', which doesn\'t return a value, so it can\'t be used as one');
+					call Binder.Wrong: c.callee_start c.callee_stop (name ' is ' (Binder.An: (Binder.TypeOf: p.target)) ', which doesn\'t return a value, so it can\'t be used as one');
 					return;
 				;;
 				c.head.type is p.signature.result;
@@ -199,7 +199,7 @@ phi.Calls:Library
 			is OutsideFunctionDecl f
 				c.head.type is f.result_type;
 				if f.struct_result is not 0
-					call Binder.Wrong: c.callee_start c.callee_stop (name ' gives a ' (Types.Show: f.struct_result) ' by value, which goes into a variable first: call place is ' name ': ...;');
+					call Binder.Wrong: c.callee_start c.callee_stop (name ' gives ' (Binder.An: f.struct_result) ' by value, which goes into a variable first: call place is ' name ': ...;');
 				;;
 			;;
 			else
@@ -252,7 +252,7 @@ phi.Calls:Library
 		;;
 		if not fits
 			ptr<u8> name: (Words.Text: c.callee);
-			str message: (name ' gives a ' gives ' by value, which goes into a ' gives ' variable, parameter, field or element: call place is ' name ': ...;');
+			str message: (name ' gives ' (Types.An: gives) ' by value, which goes into ' (Types.An: gives) ' variable, parameter, field or element: call place is ' name ': ...;');
 			if c.result_target is empty
 				call Binder.Wrong: c.callee_start c.callee_stop message;
 			;;
@@ -283,7 +283,7 @@ phi.Calls:Library
 			is PointerCall p
 				result is p.signature.result;
 				if (result.IsVoid)
-					why is ((Words.Text: c.callee) ' is a ' (Types.Show: (Binder.TypeOf: p.target)) ', which doesn\'t return a value');
+					why is ((Words.Text: c.callee) ' is ' (Binder.An: (Binder.TypeOf: p.target)) ', which doesn\'t return a value');
 				;;
 			;;
 			is MethodSymbol method_
@@ -338,7 +338,7 @@ phi.Calls:Library
 						call WrongIn: target ('\'' name '\' borrows its ' its ', which can\'t be replaced; only a new variable, field or element gets another');
 					;;
 					elif not (Structs.HasInterface: result.struct_ type.struct_)
-						call WrongIn: target (callee ' returns a ' gives ', which doesn\'t have ' its ', so it can\'t be stored in \'' name '\'');
+						call WrongIn: target (callee ' returns ' (Types.An: gives) ', which doesn\'t have ' its ', so it can\'t be stored in \'' name '\'');
 					;;
 					return;
 				;;
@@ -346,7 +346,7 @@ phi.Calls:Library
 			if (Members.IsAssignable: target) and (type.HasFields)
 				if type.struct_ is result.struct_ return;
 			;;
-			call WrongIn: target (callee ' returns a ' gives ', which can\'t be stored in ' (Types.Show: type) ' \'' name '\'');
+			call WrongIn: target (callee ' returns ' (Types.An: gives) ', which can\'t be stored in ' (Types.Show: type) ' \'' name '\'');
 			return;
 		;;
 		if not (Members.IsAssignable: target) or (type.IsArray) or (type.IsStruct)
@@ -602,17 +602,17 @@ phi.Calls:Library
 		ptr<u8> name: (Words.Text: c.callee);
 		ptr<u8> shown: (Types.Show: type);
 		if not (type.IsMethod)
-			call Binder.Wrong: c.callee_start c.callee_stop ('\'' name '\' is a ' shown ', not a method');
+			call Binder.Wrong: c.callee_start c.callee_stop ('\'' name '\' is ' (Types.An: shown) ', not a method');
 			return false;
 		;;
 		ref MethodSignature signature: type.signature;
 		if (signature.result.IsString) or (signature.result.IsObject)
-			bln there: (Members.NeedsHeap: c.start c.stop scope ('a ' (Types.Show: signature.result) ' from ' name));
+			bln there: (Members.NeedsHeap: c.start c.stop scope ((Binder.An: signature.result) ' from ' name));
 		;;
 		int wanted: signature.parameters.len;
 		int given: arguments.list.len;
 		if given is not wanted
-			call Binder.Wrong: c.start c.stop (name ' is a ' shown ', which takes ' (Wording.Plural: wanted 'argument') ', but was given ' given);
+			call Binder.Wrong: c.start c.stop (name ' is ' (Types.An: shown) ', which takes ' (Wording.Plural: wanted 'argument') ', but was given ' given);
 		;;
 		while int k: 0; k < given and k < wanted; k++;
 			str what: ('argument ' (k + 1) ' of ' name);
@@ -652,7 +652,7 @@ phi.Calls:Library
 		;;
 		ptr<PhiType> type: (Binder.TypeOf: receiver);
 		if not (type.IsObject) and not (type.IsPointer)
-			call WrongIn: receiver ('call ' name ' on one ' its ', not on a ' (Types.Show: type));
+			call WrongIn: receiver ('call ' name ' on one ' its ', not on ' (Binder.An: type));
 			return false;
 		;;
 		if not (Converting.IsPlace: receiver)
@@ -699,7 +699,7 @@ phi.Calls:Library
 			call Binder.Wrong: c.callee_start c.callee_stop 'interfaces need 32-bit code (a Kernel or a Program)';
 		;;
 		elif (signature.result.IsString) or (signature.result.IsObject)
-			bln there: (Members.NeedsHeap: c.start c.stop scope ('a ' (Types.Show: signature.result) ' from ' its '.' name));
+			bln there: (Members.NeedsHeap: c.start c.stop scope ((Binder.An: signature.result) ' from ' its '.' name));
 		;;
 		ref PointerCall made_: new PointerCall;
 		made_.target is target;
@@ -1071,7 +1071,7 @@ phi.Calls:Library
 			if one
 				why is ', not a value worked out here: put it in a variable first';
 			;;
-			call WrongIn: given (what ' is a ' (Types.Show: wanted) ' by value, so it\'s given one that\'s a variable, a parameter, a field or an element' why);
+			call WrongIn: given (what ' is ' (Binder.An: wanted) ' by value, so it\'s given one that\'s a variable, a parameter, a field or an element' why);
 			return;
 		;;
 		bln in_pieces: false;

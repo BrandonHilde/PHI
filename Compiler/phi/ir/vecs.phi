@@ -173,7 +173,7 @@ phi.FormVecs:Library
 	# a vec's value, in a value of its own
 	[Of: ref Expr e; : VReg]
 		ptr<PhiType> t: (Binder.TypeOf: e);
-		if not (t.IsVec) call Form.Refuse: ('a ' (Types.Show: t) ' where a vec goes');
+		if not (t.IsVec) call Form.Refuse: ((Form.A: t) ' where a vec goes');
 	[end: (Ir.Reg: (FormValues.Value: e))]
 
 	# a vec of zeros

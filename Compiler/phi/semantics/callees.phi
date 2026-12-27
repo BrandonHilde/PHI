@@ -648,15 +648,15 @@ phi.Callees:Library
 					ptr<u8> after: whole + dot + 1;
 					ptr<u8> its: (Types.Show: v.type);
 					if (v.type.IsVec)
-						return ('\'' first '\' is a ' its ', which has no method ' after '; it has .len (its lanes) and ' (VecNames));
+						return ('\'' first '\' is ' (Types.An: its) ', which has no method ' after '; it has .len (its lanes) and ' (VecNames));
 					;;
 					# (a ref the name goes through, which wasn't seen before the binder: see RefPaths)
 					if (Converting.IsRefCell: v.type)
-						return ('\'' first '\' is a ' its ', and what\'s after it is in the object it refers to: write (' first ').' after);
+						return ('\'' first '\' is ' (Types.An: its) ', and what\'s after it is in the object it refers to: write (' first ').' after);
 					;;
 					ref StructSymbol fields;
 					if (Lookup.FieldsOf: v.type fields) return ((Words.Text: fields.name) ' has no field \'' after '\'');
-					return ('\'' first '\' is a ' its ', which has no \'' after '\'');
+					return ('\'' first '\' is ' (Types.An: its) ', which has no \'' after '\'');
 				;;
 			;;
 		;;

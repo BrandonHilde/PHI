@@ -61,7 +61,7 @@ phi.FormObjects:Library
 		if taken
 			taken is (field.type.IsObject);
 		;;
-		if not taken call Form.Refuse: ('an object kept in a ' (FormValues.NodeKind: e) ' it doesn\'t take');
+		if not taken call Form.Refuse: ('an object kept in ' (Types.An: (FormValues.NodeKind: e)) ' it doesn\'t take');
 		there.base is field.base;
 		there.offset is field.offset;
 	[end]

@@ -240,6 +240,14 @@ namespace Phi.Compiler.Semantics
         /// <summary>An array of strs that each keep their text elsewhere: a table of their addresses.</summary>
         public bool TextTable => IsArray && Kind == TypeKind.Str && Room == 0;
 
+        /// <summary>A type, or a struct's name, with the a or an that goes before it: a u8, an int, an f64 ("eff"), an Enemy.</summary>
+        public static string An(object of)
+        {
+            string name = of.ToString()!;
+            bool vowel = name.Length > 0 && "aeioAEIO".Contains(name[0]) || name.Length > 1 && name[0] == 'f' && char.IsAsciiDigit(name[1]);
+            return (vowel ? "an " : "a ") + name;
+        }
+
         public override string ToString()
         {
             string name = Kind switch

@@ -38,10 +38,10 @@ phi.Expressions:Library
 		ptr<u8> its: (Types.Show: head.type);
 		if head.type.struct_.decl.is_foreign
 			# (a struct of C's, made by a method of the program's own: a plain variable is where it goes)
-			call WrongIn: e ('this call gives a ' its ', which goes in a variable before it\'s used: ' its ' made: (...); and then made where this is');
+			call WrongIn: e ('this call gives ' (Types.An: its) ', which goes in a variable before it\'s used: ' its ' made: (...); and then made where this is');
 		;;
 		elif (Converting.IsRefCell: head.type)
-			call WrongIn: e ('this call gives a ' its ', which goes in a ref before it\'s used: ' its ' found: (...); and then found where this is');
+			call WrongIn: e ('this call gives ' (Types.An: its) ', which goes in a ref before it\'s used: ' its ' found: (...); and then found where this is');
 		;;
 		else
 			call WrongIn: e ('this call returns a new ' its '; store it first, like call x is ...; or new ' its ' x: (...);');

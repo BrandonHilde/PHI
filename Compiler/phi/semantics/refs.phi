@@ -193,7 +193,7 @@ phi.Refs:Library
 			ptr<PhiType> given: (Binder.TypeOf: value);
 			if (given.IsError) return true;
 			if array
-				call WrongIn: value ('\'' name '\' is a ' its ', which refers to one ' to ', and this makes an array of them: a ptr<' to '> holds an array from new');
+				call WrongIn: value ('\'' name '\' is ' (Types.An: its) ', which refers to one ' to ', and this makes an array of them: a ptr<' to '> holds an array from new');
 				return true;
 			;;
 			bln fits: false;
@@ -205,7 +205,7 @@ phi.Refs:Library
 				;;
 			;;
 			if not fits
-				call WrongIn: value ('\'' name '\' is a ' its ', and this makes ' (Binder.An: one) ': new ' to ' makes what it refers to');
+				call WrongIn: value ('\'' name '\' is ' (Types.An: its) ', and this makes ' (Binder.An: one) ': new ' to ' makes what it refers to');
 				return true;
 			;;
 			if one.struct_ is not wanted
@@ -229,7 +229,7 @@ phi.Refs:Library
 			ptr<PhiType> given: (Binder.TypeOf: value);
 			if (given.IsError) or (Converting.IsRefCell: given) or not (given.HasFields) return false;
 			if not (Structs.IsOrHas: given.struct_ wanted) return false;
-			call WrongIn: value ('\'' name '\' is a ' its ': write \'' (Wording.SourceText: value) ' as ref\' for it to refer to that ' (Words.Text: given.struct_.name)
+			call WrongIn: value ('\'' name '\' is ' (Types.An: its) ': write \'' (Wording.SourceText: value) ' as ref\' for it to refer to that ' (Words.Text: given.struct_.name)
 				' (is alone copies an object, and a ref holds none)');
 			return true;
 		;;
@@ -256,7 +256,7 @@ phi.Refs:Library
 			;;
 		;;
 		if (given.IsArray) or not (Structs.IsOrHas: fields wanted)
-			call WrongIn: of ('\'' name '\' is a ' its ', which refers to a ' to ', and this is ' (Binder.An: given));
+			call WrongIn: of ('\'' name '\' is ' (Types.An: its) ', which refers to ' (Types.An: to) ', and this is ' (Binder.An: given));
 			return true;
 		;;
 		if (given.IsPointer)
@@ -274,7 +274,7 @@ phi.Refs:Library
 			return true;
 		;;
 		if how is RefSource.FIXED and wanted.is_interface
-			call WrongIn: of ('\'' name '\' is a ' its ', which refers to an object that says which struct it is, and \'' what '\' is kept in place: make it an object (new '
+			call WrongIn: of ('\'' name '\' is ' (Types.An: its) ', which refers to an object that says which struct it is, and \'' what '\' is kept in place: make it an object (new '
 				(Types.Show: given) ' ' (LastPart: what) ';)');
 			return true;
 		;;
@@ -661,8 +661,8 @@ phi.Refs:Library
 				sets is 'may set';
 			;;
 			str given: (Wording.Describe: w.given);
-			call WrongIn: w.given ('\'' given '\' is a ' (Types.Show: w.type) ', and ' (Words.Text: w.method_.name) ' ' sets ' its \'' (Words.Text: its.name) '\', a ' wanted
-				', which could be another struct\'s: give it a ' wanted ' (' wanted ' any: ' given ';)');
+			call WrongIn: w.given ('\'' given '\' is ' (Binder.An: w.type) ', and ' (Words.Text: w.method_.name) ' ' sets ' its \'' (Words.Text: its.name) '\', ' (Types.An: wanted)
+				', which could be another struct\'s: give it ' (Types.An: wanted) ' (' wanted ' any: ' given ';)');
 		;;
 	[end]
 }

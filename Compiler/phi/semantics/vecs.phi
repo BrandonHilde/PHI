@@ -301,8 +301,8 @@ phi.Vecs:Library
 	# number's bits); floats to whole numbers and back keep each lane's value (toward zero), so the number of
 	# lanes stays. '' when it can be.
 	[CastError: ptr<PhiType> from: 0; ptr<PhiType> to: 0; : str]
-		if not (from.IsVec) return ((Binder.An: from) ' goes into a ' (Types.Show: to) ' as it is (in every lane); as makes one vec another');
-		if not (to.IsVec) return ('as makes a ' (Types.Show: from) ' another kind of vec, not ' (Binder.An: to) '; for one lane, write v:0, or a method that gives one number, like (v.Sum)');
+		if not (from.IsVec) return ((Binder.An: from) ' goes into ' (Binder.An: to) ' as it is (in every lane); as makes one vec another');
+		if not (to.IsVec) return ('as makes ' (Binder.An: from) ' another kind of vec, not ' (Binder.An: to) '; for one lane, write v:0, or a method that gives one number, like (v.Sum)');
 		bln from_float: (from.lane.IsFloat);
 		bln to_float: (to.lane.IsFloat);
 		if not from_float and not to_float return '';

@@ -441,18 +441,5 @@ phi.Binder:Library
 
 	# a type's name with an a or an an before it
 	[An: ptr<PhiType> t: 0; : ptr<u8>]
-		ptr<u8> name: (Types.Show: t);
-		str text: 'a ';
-		when name:0
-			is 'a' 'e' 'i' 'o' 'A' 'E' 'I' 'O'
-				text is 'an ';
-			;;
-			else
-				if (t.IsFloat)              # an f64 ("eff")
-					text is 'an ';
-				;;
-			;;
-		;;
-		text++ name;
-	[end: (Words.Text: (Words.Of: text))]
+	[end: (Types.An: (Types.Show: t))]
 }

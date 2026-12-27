@@ -96,14 +96,8 @@ phi.Check64:Library
 	[end]
 
 	# a u8, an int
-	[A: ptr<PhiType> t: 0; : str]
-		ptr<u8> name: (Types.Show: t);
-		str article: 'a ';
-		if name:0 is 'a' or name:0 is 'e' or name:0 is 'i' or name:0 is 'o'
-			article is 'an ';
-		;;
-		article++ name;
-	[end: article]
+	[A: ptr<PhiType> t: 0; : ptr<u8>]
+	[end: (Types.An: (Types.Show: t))]
 
 	# an expression that isn't taken: by what it is when it's a number, else by its type
 	[Refuse: ref Expr e;]

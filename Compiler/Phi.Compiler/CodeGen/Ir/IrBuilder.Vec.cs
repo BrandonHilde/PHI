@@ -84,7 +84,7 @@ namespace Phi.Compiler.CodeGen.Ir
         /// <summary>A vec's value, in a value of its own.</summary>
         VReg Vec(Expr e)
         {
-            Need(e.Type.IsVec, $"a {e.Type} where a vec goes");
+            Need(e.Type.IsVec, $"{A(e.Type)} where a vec goes");
             return Value(e).Reg!;
         }
 
@@ -152,7 +152,7 @@ namespace Phi.Compiler.CodeGen.Ir
         {
             fn.NeedScratch();
             PhiType it = Real(e.Index);
-            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
+            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's {A(it)}");
             Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             if (e.CheckLimit is int limit && !e.Proved && !(index.IsImm && index.Imm >= 0 && index.Imm < limit) && !MaskedBelow(e.Index, limit))
             {
@@ -314,10 +314,6 @@ namespace Phi.Compiler.CodeGen.Ir
             Emit(new PrintI { Kind = kind, Value = v, Serial = serial });
         }
 
-        static string A(PhiType t)
-        {
-            string name = t.ToString();
-            return ("aeio".Contains(name[0]) ? "an " : "a ") + name;
-        }
+        static string A(object of) => PhiType.An(of);
     }
 }

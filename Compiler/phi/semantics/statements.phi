@@ -228,7 +228,7 @@ phi.Statements:Library
 				call Expressions.Bind: e.code scope;
 				ptr<PhiType> type: (Binder.TypeOf: e.code);
 				if not (type.IsError) and not (type.IsNumeric)
-					call WrongIn: e.code ('exit code must be a number, not a ' (Types.Show: type));
+					call WrongIn: e.code ('exit code must be a number, not ' (Binder.An: type));
 				;;
 			;;
 			is OutStmt o
@@ -294,7 +294,7 @@ phi.Statements:Library
 		;;
 		ptr<PhiType> type: (Binder.TypeOf: value);
 		if (type.IsError) or (type.IsNumeric) or (type.IsWide) or (type.IsFloat) or (type.IsString) or (type.IsVec) return;
-		call WrongIn: value ('can\'t print a ' (Types.Show: type) '; print one element or field at a time');
+		call WrongIn: value ('can\'t print ' (Binder.An: type) '; print one element or field at a time');
 	[end]
 
 	[Ask: AskStmt a; ref Scope scope;]
@@ -351,7 +351,7 @@ phi.Statements:Library
 			call WrongIn: f.pointer ('PHI frees ' name ' itself when it goes away; to empty a new field now, write ' name ' is empty;');
 		;;
 		elif not (type.IsError) and not (type.IsNumeric)
-			call WrongIn: f.pointer ('free needs a pointer from new, not a ' (Types.Show: type));
+			call WrongIn: f.pointer ('free needs a pointer from new, not ' (Binder.An: type));
 		;;
 		elif (type.IsPointer)
 			if (type.pointee.IsStruct)
@@ -375,7 +375,7 @@ phi.Statements:Library
 				call Binder.Wrong: l.head.start l.head.stop 'locked needs 32-bit code (a Kernel or a Program): 16-bit code has one core';
 			;;
 			elif not (type.IsLock) or not (Members.IsAssignable: l.guard)
-				call WrongIn: l.guard ('locked needs a lock, and \'' (Wording.Describe: l.guard) '\' is a ' (Types.Show: type) '; declare one like lock guard;');
+				call WrongIn: l.guard ('locked needs a lock, and \'' (Wording.Describe: l.guard) '\' is ' (Binder.An: type) '; declare one like lock guard;');
 			;;
 		;;
 		call Body: l.body scope false;
@@ -1148,7 +1148,7 @@ phi.Statements:Library
 
 	[WhenText: ref Expr value; ptr<PhiType> given: 0; WhenValues seen;]
 		if not (given.IsString) and not (given.IsTextPointer)
-			call WrongIn: value ('this when is on text, so each value is text too, and this is a ' (Types.Show: given));
+			call WrongIn: value ('this when is on text, so each value is text too, and this is ' (Binder.An: given));
 			return;
 		;;
 		if value is StringExpr s
@@ -1503,7 +1503,7 @@ phi.Statements:Library
 			ptr<PhiType> given: (Binder.TypeOf: decl.at_address);
 			if (given.IsError) return;
 			if not (given.IsNumeric)
-				call WrongIn: decl.at_address ('at needs an address (a number or a pointer), not a ' (Types.Show: given));
+				call WrongIn: decl.at_address ('at needs an address (a number or a pointer), not ' (Binder.An: given));
 				return;
 			;;
 			call Converting.Convert: decl.at_address Types.u32_ 'the address';
@@ -1551,7 +1551,7 @@ phi.Statements:Library
 			if (given.IsError) continue;
 			str what: (its '.' (Words.Text: field.name));
 			if not (field.type.IsNumeric) and not (field.type.IsMethod)
-				call WrongIn: value (what ' is a ' (Types.Show: field.type) ', which can\'t be given in a list of values; set it after, like ' name '.' (Words.Text: field.name) ' is ...;');
+				call WrongIn: value (what ' is ' (Binder.An: field.type) ', which can\'t be given in a list of values; set it after, like ' name '.' (Words.Text: field.name) ' is ...;');
 				continue;
 			;;
 			ptr<ExprHead> at_: (value.Head);

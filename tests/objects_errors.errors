@@ -6,4 +6,4 @@
 23:10: error: takes works between new variables and new fields; 'raw' is a ptr<Point>
 24:7: error: this is a pointer; to copy what it points at, write raw:0
 25:13: error: this call returns a new Point; store it first
-26:9: error: 'n' needs a int, but this is a Point; for its address, write addr p
+26:9: error: 'n' needs an int, but this is a Point; for its address, write addr p

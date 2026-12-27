@@ -366,7 +366,7 @@ phi.Members:Library
 			call Count: m t.length;
 			return;
 		;;
-		str message: ('a ' (Types.Show: t) ' has no fields');
+		str message: ((Binder.An: t) ' has no fields');
 		if has_fields
 			message is ((Words.Text: fields.name) ' has no field \'' (Words.Text: m.member) '\'');
 		;;

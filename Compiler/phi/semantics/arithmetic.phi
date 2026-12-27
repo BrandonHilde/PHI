@@ -120,7 +120,7 @@ phi.Arithmetic:Library
 		# numbers, pointers and method addresses become each other; nothing else does (an i64 or u64 to 32
 		# bits keeps the low half)
 		if not (CanCast: from) or not (CanCast: to) or (to.IsMethod) and (from.IsFloat)
-			call Binder.Wrong: c.head.start c.head.stop ('a ' (Types.Show: from) ' can\'t be used as a ' (Types.Show: to) '; only numbers, pointers and methods can');
+			call Binder.Wrong: c.head.start c.head.stop ((Binder.An: from) ' can\'t be used as ' (Binder.An: to) '; only numbers, pointers and methods can');
 			return;
 		;;
 		c.head.type is to;
@@ -491,7 +491,7 @@ phi.Arithmetic:Library
 			fits is (Converting.RefFits: left.struct_ right.struct_) or (Converting.RefFits: right.struct_ left.struct_);
 		;;
 		if not fits
-			call Binder.Wrong: b.head.start b.head.stop ('a ' (Types.Show: left) ' can\'t be compared with a ' (Types.Show: right));
+			call Binder.Wrong: b.head.start b.head.stop ((Binder.An: left) ' can\'t be compared with ' (Binder.An: right));
 			return;
 		;;
 		if (Binder.Is16: scope)
@@ -504,7 +504,7 @@ phi.Arithmetic:Library
 	[EmptyCompare: BinaryExpr b; ref Expr other;]
 		ptr<PhiType> type: (Binder.TypeOf: other);
 		if (Converting.IsEmpty: other) or not (type.IsObject)
-			call WrongIn: other ('only an object can be empty, and this is a ' (Types.Show: type));
+			call WrongIn: other ('only an object can be empty, and this is ' (Binder.An: type));
 			return;
 		;;
 		b.object_compare is type.struct_;

@@ -1013,7 +1013,7 @@ phi.FormText:Library
 	# a text's value, for where text goes: its address
 	[Value: ref Expr e; : VReg]
 		ptr<PhiType> type: (Binder.TypeOf: e);
-		if not (type.IsString) call Form.Refuse: ('a ' (Types.Show: type) ' written out as text');
+		if not (type.IsString) call Form.Refuse: ((Form.A: type) ' written out as text');
 		if not (CanText: e) call Form.Refuse: ('text that\'s ' (FormValues.Unknown: e));
 	[end: (Address: e)]
 

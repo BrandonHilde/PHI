@@ -565,11 +565,7 @@ namespace Phi.Compiler.CodeGen
             file = program.File;
         }
 
-        static string A(PhiType t)
-        {
-            string name = t.ToString();
-            return ("aeio".Contains(name[0]) ? "an " : "a ") + name;    // a u8, an int
-        }
+        static string A(object of) => PhiType.An(of);    // a u8, an int
 
         /// <summary>What a statement or expression is, in words: for saying it isn't in 64-bit code yet.</summary>
         static string Kind(Node n) => n switch
@@ -3909,7 +3905,6 @@ namespace Phi.Compiler.CodeGen
         /// <summary>What a checked conversion says when it stops: what it was, and where it was going.</summary>
         internal static string CheckedNumberText(CheckedNumberExpr check)
         {
-            static string A(PhiType t) => (t.ToString().StartsWith('i') ? "an " : "a ") + t;
             PhiType from = check.Operand.Type, to = check.Type;
             int bits = to.IsWide ? 64 : to.ElementSize * 8;
             string text = !to.IsSigned ? $"a negative number can't be {A(to)}"

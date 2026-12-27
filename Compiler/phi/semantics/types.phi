@@ -440,6 +440,24 @@ phi.Types:Library
 		;;
 	[end: (Words.Text: t.shown)]
 
+	# a type, or a struct's name, with the a or an that goes before it: a u8, an int, an f64 ("eff"), an Enemy
+	[An: ptr<u8> name: ''; : ptr<u8>]
+		str text: 'a ';
+		when name:0
+			is 'a' 'e' 'i' 'o' 'A' 'E' 'I' 'O'
+				text is 'an ';
+			;;
+			is 'f'
+				if name:1 >= '0' and name:1 <= '9'
+					text is 'an ';
+				;;
+			;;
+			else
+			;;
+		;;
+		text++ name;
+	[end: (Words.Text: (Words.Of: text))]
+
 	[Write: ptr<PhiType> t: 0; Buffer text;]
 		when t.kind
 			is TypeKind.I8

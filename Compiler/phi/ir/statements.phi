@@ -365,9 +365,9 @@ phi.FormStatements:Library
 		if d.text_size exists return 'a str\'s size';
 		if d.each_of exists return 'each of';
 		if d.narrows exists return 'a narrowing';
-		if d.values.list.len > 1 return ((d.values.list.len) ' values for a ' type);
-		if v.is_local return ('a ' type ', the method\'s');
-	[end: ('a ' type ', a class\'s')]
+		if d.values.list.len > 1 return ((d.values.list.len) ' values for ' (Types.An: type));
+		if v.is_local return ((Types.An: type) ', the method\'s');
+	[end: ((Types.An: type) ', a class\'s')]
 
 	# what a variable with no value is given
 	[Nothing: ptr<PhiType> t: 0; : Opnd]

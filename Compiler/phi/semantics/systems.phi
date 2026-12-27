@@ -504,10 +504,10 @@ phi.Systems:Library
 	# goes in one register, as the system's functions take them.
 	[TypeProblem: ptr<PhiType> t: 0; : str]
 		if (t.IsFloat) and t.kind is not TypeKind.F64 and t.kind is not TypeKind.F32
-			return ('a ' (Types.Show: t) ', and an outside function\'s floats are f64 and f32');
+			return ((Binder.An: t) ', and an outside function\'s floats are f64 and f32');
 		;;
 		if (not (t.IsNumeric) and not (t.IsWide) and not (t.IsFloat)) or (t.IsArray)
-			return ('a ' (Types.Show: t) ', but an outside function takes and gives only numbers, bln, chr, enums and pointers');
+			return ((Binder.An: t) ', but an outside function takes and gives only numbers, bln, chr, enums and pointers');
 		;;
 	[end: '']
 
@@ -623,7 +623,7 @@ phi.Systems:Library
 		int size: t.struct_.size;
 		ptr<u8> name: (Types.Show: t);
 		if not t.struct_.decl.is_foreign
-			return ('a ' name ', and a struct C takes by value is one laid out as C\'s (struct.' (Words.Text: t.struct_.name) ' foreign)');
+			return ((Types.An: name) ', and a struct C takes by value is one laid out as C\'s (struct.' (Words.Text: t.struct_.name) ' foreign)');
 		;;
 		new LeafList leaves;
 		bln plain: (Leaves: t 0 leaves);
@@ -639,7 +639,7 @@ phi.Systems:Library
 				while int at_: 0; at_ < size; at_++ 8;
 					one.offset is at_;
 					one.type is (WholeOf: (Least: 8 (size - at_)));
-					if one.type is 0 return ('a ' name ' of ' size ' bytes, which can\'t go by value yet (a multiple of 4 can)');
+					if one.type is 0 return ((Types.An: name) ' of ' size ' bytes, which can\'t go by value yet (a multiple of 4 can)');
 					pieces.list++ one;
 					pieces.where++ 2;
 				;;
@@ -669,7 +669,7 @@ phi.Systems:Library
 					continue;
 				;;
 				one.type is (WholeOf: part.size);
-				if one.type is 0 return ('a ' name ' of ' size ' bytes, which can\'t go by value yet');
+				if one.type is 0 return ((Types.An: name) ' of ' size ' bytes, which can\'t go by value yet');
 				pieces.list++ one;
 				pieces.where++ 0;
 			;;
@@ -688,7 +688,7 @@ phi.Systems:Library
 			while int at_: 0; at_ < size; at_++ 8;
 				one.offset is at_;
 				one.type is (WholeOf: (Least: 8 (size - at_)));
-				if one.type is 0 return ('a ' name ' of ' size ' bytes, which can\'t go by value yet (8, 12 and 16 can, and 1, 2 and 4)');
+				if one.type is 0 return ((Types.An: name) ' of ' size ' bytes, which can\'t go by value yet (8, 12 and 16 can, and 1, 2 and 4)');
 				pieces.list++ one;
 			;;
 			return '';
@@ -709,7 +709,7 @@ phi.Systems:Library
 			;;
 			return '';
 		;;
-		if one.type is 0 return ('a ' name ' of ' size ' bytes, which can\'t go by value yet (1, 2 or a multiple of 4 can)');
+		if one.type is 0 return ((Types.An: name) ' of ' size ' bytes, which can\'t go by value yet (1, 2 or a multiple of 4 can)');
 		pieces.list++ one;
 	[end: '']
 
@@ -787,7 +787,7 @@ phi.Systems:Library
 		f.struct_result is result;
 		f.result_type is Types.int_;
 		if not result.struct_.decl.is_foreign
-			call Binder.Wrong: f.result.start f.result.stop ('what ' full ' gives is a ' name ', and a struct C gives by value is one laid out as C\'s (struct.' (Words.Text: result.struct_.name) ' foreign)');
+			call Binder.Wrong: f.result.start f.result.stop ('what ' full ' gives is ' (Types.An: name) ', and a struct C gives by value is one laid out as C\'s (struct.' (Words.Text: result.struct_.name) ' foreign)');
 			return;
 		;;
 		new LeafList leaves;
@@ -817,7 +817,7 @@ phi.Systems:Library
 				f.arm_struct_size is size;
 				return;
 			;;
-			call Binder.Wrong: f.result.start f.result.stop ('what ' full ' gives is a ' name ' of ' size ' bytes, which can\'t come back by value yet');
+			call Binder.Wrong: f.result.start f.result.stop ('what ' full ' gives is ' (Types.An: name) ' of ' size ' bytes, which can\'t come back by value yet');
 			return;
 		;;
 		if Binder.host is Host.LINUX64

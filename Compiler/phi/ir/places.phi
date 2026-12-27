@@ -180,7 +180,7 @@ phi.FormPlaces:Library
 	# an index's value, made as wide as an address with its own sign
 	[IndexValue: IndexExpr e; : Opnd]
 		ptr<PhiType> it: (Form.Real: e.index);
-		if not (Form.Supported: it) or (it.IsPointer) or (Form.IsF: it) call Form.Refuse: ('an index that\'s a ' (Types.Show: it));
+		if not (Form.Supported: it) or (it.IsPointer) or (Form.IsF: it) call Form.Refuse: ('an index that\'s ' (Form.A: it));
 	[end: (FormValues.Convert: (IndexOf: e) it (Form.IndexType: (it.IsSigned)))]
 
 	# indexes worked out already, for the element they're on the way to (see Order.KeptBefore): whose, and what they are
@@ -365,7 +365,7 @@ phi.FormPlaces:Library
 	# p:i on a pointer: its address, the index made 64 bits with its own sign, and the element's size
 	[Element: IndexExpr e; ElementAt there;]
 		ptr<PhiType> element: e.head.type;
-		if not (Form.Reachable: element) call Form.Refuse: ('a pointer to a ' (Types.Show: element));
+		if not (Form.Reachable: element) call Form.Refuse: ('a pointer to ' (Form.A: element));
 		there.scale is (element.ElementSize);
 		there.base is (FormValues.InReg: (FormValues.Value: e.target) (Form.Addr));
 		there.index is (IndexValue: e);

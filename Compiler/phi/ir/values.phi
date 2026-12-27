@@ -58,7 +58,7 @@ phi.FormValues:Library
 			;;
 			return (Ir.Of: (FormText.Value: e));
 		;;
-		if not (Form.Supported: wanted) call Form.Refuse: ('a value going into a ' (Types.Show: wanted));
+		if not (Form.Supported: wanted) call Form.Refuse: ('a value going into ' (Form.A: wanted));
 	[end: (Convert: (Value: e) (Form.Real: e) wanted)]
 
 	# e's value as its own type has it
@@ -102,7 +102,7 @@ phi.FormValues:Library
 		# a call that gives text: the address of what it gave
 		if text return (Ir.Of: (CallIn: e));
 		ptr<PhiType> real: (Form.Real: e);
-		if not (Form.Supported: real) call Form.Refuse: ('a value that\'s a ' (Types.Show: real));
+		if not (Form.Supported: real) call Form.Refuse: ('a value that\'s ' (Form.A: real));
 		if e is BinaryExpr moved
 			if (Form.PointerMath: e) return (Ir.Of: (MovePointer: moved));
 		;;
@@ -527,7 +527,7 @@ phi.FormValues:Library
 		ptr<PhiType> to: check.head.type;
 		str text: '';
 		if not (to.IsSigned)
-			text is 'a negative number can\'t be ' (An: to);
+			text is 'a negative number can\'t be ' (Form.A: to);
 		;;
 		elif from.kind is TypeKind.U32 and to.kind is TypeKind.I32 and not (from.IsArray) and not (to.IsArray)
 			text is 'a u32 of 2 billion or more can\'t be an int';
@@ -547,17 +547,12 @@ phi.FormValues:Library
 					;;
 				;;
 			;;
-			text is (An: from) ' of ' most ' or more can\'t be ' (An: to);
+			text is (Form.A: from) ' of ' most ' or more can\'t be ' (Form.A: to);
 		;;
 		if check.what is not Word.NONE
 			text++ ' (' (Words.Text: check.what) ')';
 		;;
 	[end: (Words.Of: text)]
-
-	[An: ptr<PhiType> t: 0; : str]
-		ptr<u8> name: (Types.Show: t);
-		if name:0 is 'i' return ('an ' name);
-	[end: ('a ' name)]
 
 	[Unary: UnaryExpr u; : Opnd]
 		ptr<PhiType> type: u.head.type;
@@ -700,7 +695,7 @@ phi.FormValues:Library
 			;;
 		;;
 		ptr<PhiType> t: (Form.Real: e);
-		if not (Form.Supported: t) call Form.Refuse: ('a condition that\'s a ' (Types.Show: t));
+		if not (Form.Supported: t) call Form.Refuse: ('a condition that\'s ' (Form.A: t));
 		if (Form.IsF: t)
 			VReg fv: (Ir.Reg: (Into: e t));
 			VReg zero: (Float: 0.0);
@@ -1207,7 +1202,7 @@ phi.FormValues:Library
 
 	[Moves: ref Expr number;]
 		ptr<PhiType> t: (Form.Real: number);
-		if not (Form.Supported: t) call Form.Refuse: ('a pointer moved by a ' (Types.Show: t));
+		if not (Form.Supported: t) call Form.Refuse: ('a pointer moved by ' (Form.A: t));
 	[end]
 
 	[Moved: ref Expr number; : Opnd]
@@ -1222,7 +1217,7 @@ phi.FormValues:Library
 		if (Form.IsF: to) return (Convert: v from to);
 		if (Form.IsF: from)
 			# toward zero, all 64 bits (as the generator's fistp qword), then what fits
-			if (to.IsPointer) or (to.IsObject) or to.kind is TypeKind.BOOL call Form.Refuse: ('a float made a ' (Types.Show: to));
+			if (to.IsPointer) or (to.IsObject) or to.kind is TypeKind.BOOL call Form.Refuse: ('a float made ' (Form.A: to));
 			VReg whole: (Put.Number: true);
 			call Put.ToWhole: whole (Ir.Reg: v);
 			if (to.IsWide) return (Ir.Of: whole);
@@ -1245,7 +1240,7 @@ phi.FormValues:Library
 		ptr<PhiType> from: given_type;
 		if (Form.IsF: to)
 			if (Form.IsF: from) return v;
-			if (from.IsPointer) or (from.IsObject) or not (Form.Supported: from) call Form.Refuse: ('a ' (Types.Show: from) ' made a float');
+			if (from.IsPointer) or (from.IsObject) or not (Form.Supported: from) call Form.Refuse: ((Form.A: from) ' made a float');
 			bln big: from.kind is TypeKind.U64;
 			if (Ir.IsImm: v)
 				i64 known: (Ir.Imm: v);
@@ -1263,7 +1258,7 @@ phi.FormValues:Library
 			call Put.ToFloat: fd src not big;
 			return (Ir.Of: fd);
 		;;
-		if (Form.IsF: from) call Form.Refuse: ('an f64 made a ' (Types.Show: to) ' without `as`');
+		if (Form.IsF: from) call Form.Refuse: ('an f64 made ' (Form.A: to) ' without `as`');
 		bln from64: (Form.Is64: from);
 		if (Form.Is64: to)
 			if from64 or (Ir.IsImm: v) return v;
@@ -1385,12 +1380,12 @@ phi.FormValues:Library
 				return ('a MemberExpr (.' (Words.Text: m.member) ' of ' (Types.Show: (Binder.TypeOf: m.target)) what ')');
 			;;
 			is IndexExpr ix
-				return ('an IndexExpr (' (Types.Show: (Binder.TypeOf: ix.target)) ':' (Types.Show: (Binder.TypeOf: ix.index)) ', of a ' (NodeKind: ix.target) ')');
+				return ('an IndexExpr (' (Types.Show: (Binder.TypeOf: ix.target)) ':' (Types.Show: (Binder.TypeOf: ix.index)) ', of ' (Types.An: (NodeKind: ix.target)) ')');
 			;;
 			else
 			;;
 		;;
-	[end: ('a ' (NodeKind: e))]
+	[end: ('' (Types.An: (NodeKind: e)))]
 
 	[SymbolKind: ref Symbol s; : str]
 		when s

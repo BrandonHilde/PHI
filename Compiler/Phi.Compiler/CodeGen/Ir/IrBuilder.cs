@@ -499,7 +499,7 @@ namespace Phi.Compiler.CodeGen.Ir
             }
             if (e is IndexExpr { Type.IsObject: true } element && CanAddress(element)) return (null, AddressOf(element), 0);
             var (b, offset, t) = Field(e);
-            Need(b != null && t.IsObject, $"an object kept in a {e.GetType().Name} it doesn't take");
+            Need(b != null && t.IsObject, $"an object kept in {A(e.GetType().Name)} it doesn't take");
             return (null, b, offset);
         }
 
@@ -1721,7 +1721,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     return;
                 }
             }
-            throw new NotYet($"a {s.GetType().Name}");
+            throw new NotYet($"{A(s.GetType().Name)}");
         }
 
         void Assign(VariableSymbol v, Expr? value)
@@ -1795,7 +1795,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     // p:i.field: the struct at p + i * its size, and the field in it (the index first, as an element's)
                     long size = element.Type.Struct!.Size;
                     PhiType it = Real(element.Index);
-                    Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
+                    Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's {A(it)}");
                     Opnd index = Convert(IndexValue(element), it, IndexType(it.IsSigned));
                     VReg p = InReg(Value(element.Target), Addr);
                     if (index.IsImm)
@@ -1880,7 +1880,7 @@ namespace Phi.Compiler.CodeGen.Ir
             Need(Reachable(element), $"an array of {element}");
             int scale = element.ElementSize;
             PhiType it = Real(e.Index);
-            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
+            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's {A(it)}");
             Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             VReg bas = fn.NewAddress();
             if (e.Target.Type.Filled && unsafeDepth == 0)
@@ -1931,8 +1931,8 @@ namespace Phi.Compiler.CodeGen.Ir
             : d.TextSize != null ? "a str's size"
             : d.EachOf != null ? "each of"
             : d.Narrows != null ? "a narrowing"
-            : d.Values.Count > 1 ? $"{d.Values.Count} values for a {v.Type}"
-            : $"a {v.Type}, {(v.IsLocal ? "the method's" : "a class's")}";
+            : d.Values.Count > 1 ? $"{d.Values.Count} values for {A(v.Type)}"
+            : $"{A(v.Type)}, {(v.IsLocal ? "the method's" : "a class's")}";
 
         /// <summary>x &amp; mask, with mask a number less than limit: never out of an array of limit.</summary>
         static bool MaskedBelow(Expr index, int limit) =>
@@ -2060,7 +2060,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 }
             }
             PhiType et = Real(e);
-            Need(Supported(et), $"a condition that's a {et}");
+            Need(Supported(et), $"a condition that's {A(et)}");
             if (IsF(et))
             {
                 VReg fv = (VReg)Value(e, et).Reg!;
@@ -2176,7 +2176,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 }
                 return TextValue(e);
             }
-            Need(Supported(into), $"a value going into a {into}");
+            Need(Supported(into), $"a value going into {A(into)}");
             return Convert(Value(e), Real(e), into);
         }
 
@@ -2234,7 +2234,7 @@ namespace Phi.Compiler.CodeGen.Ir
                     case NameExpr { Call: CallExpr nc }: return CallValue(nc);
                     case MemberExpr { Call: CallExpr mc }: return CallValue(mc);
                 }
-            Need(Supported(Real(e)), $"a value that's a {Real(e)}");
+            Need(Supported(Real(e)), $"a value that's {A(Real(e))}");
             if (PointerMath(e)) return MovePointer((BinaryExpr)e);
             if (VecValue(e) is Opnd vector) return vector;
             if (e is AtomicExpr swap)
@@ -2695,7 +2695,7 @@ namespace Phi.Compiler.CodeGen.Ir
         {
             int scale = e.Type.ElementSize;
             PhiType it = Real(e.Index);
-            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
+            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's {A(it)}");
             Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             VReg view = ViewOf(e.Target);
             if (unsafeDepth == 0)
@@ -2719,7 +2719,7 @@ namespace Phi.Compiler.CodeGen.Ir
         {
             int scale = e.Type.ElementSize;
             PhiType it = Real(e.Index);
-            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
+            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's {A(it)}");
             Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             if (e.Target.Type.Filled && unsafeDepth == 0)
             {
@@ -2801,7 +2801,7 @@ namespace Phi.Compiler.CodeGen.Ir
         {
             First(c);
             PhiType it = Real(c.Index);
-            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's a {it}");
+            Need(Supported(it) && !it.IsPointer && !IsF(it), $"an index that's {A(it)}");
             if (TableCharacter(c) && ((IndexExpr)c.Target).Target.Type.Open)
             {
                 // (the index first: what it calls could add to the array, which moves its elements)
@@ -2878,8 +2878,8 @@ namespace Phi.Compiler.CodeGen.Ir
             AddrExpr a => $"addr of {Unknown(a.Operand)}",
             NameExpr { Symbol: Symbol s } n => $"a NameExpr ({s.GetType().Name.Replace("Symbol", "")}{(s is VariableSymbol v ? $", {(v.IsLocal || v.IsParameter ? "the method's" : "a class's")} {v.Type}" : s is LengthSymbol l ? (l.Filled != null ? ", an atmost array's count" : l.Text != null ? ", text's length" : l.Str != null ? ", a str's length" : l.Open != null ? ", an array parameter's" : "") : "")} '{n.Name}')",
             MemberExpr m => $"a MemberExpr (.{m.Member} of {m.Target.Type}{(m.FilledLength ? ", an atmost array's count" : m.TextLength ? ", text's length" : "")})",
-            IndexExpr i => $"an IndexExpr ({i.Target.Type}:{i.Index.Type}, of a {i.Target.GetType().Name})",
-            _ => $"a {e.GetType().Name}",
+            IndexExpr i => $"an IndexExpr ({i.Target.Type}:{i.Index.Type}, of {A(i.Target.GetType().Name)})",
+            _ => $"{A(e.GetType().Name)}",
         };
 
         /// <summary>The type arithmetic on t is done in: 32 bits (an int) for what's smaller.</summary>
@@ -3052,7 +3052,7 @@ namespace Phi.Compiler.CodeGen.Ir
         {
             bool leftIsPointer = Real(b.Left).IsPointer;
             Expr pointer = leftIsPointer ? b.Left : b.Right, number = leftIsPointer ? b.Right : b.Left;
-            Need(Supported(Real(number)), $"a pointer moved by a {Real(number)}");
+            Need(Supported(Real(number)), $"a pointer moved by {A(Real(number))}");
             Need(leftIsPointer || b.Op == BinaryOp.Add, "a number minus a pointer");
             // (the left side first, as everywhere)
             Opnd n = default;
@@ -3076,11 +3076,11 @@ namespace Phi.Compiler.CodeGen.Ir
         (VReg Base, Opnd Index, int Scale) Element(IndexExpr e)
         {
             PhiType element = e.Type;
-            Need(Reachable(element), $"a pointer to a {element}");
+            Need(Reachable(element), $"a pointer to {A(element)}");
             int scale = element.ElementSize;
             VReg bas = InReg(Value(e.Target), Addr);
             PhiType it = Real(e.Index);
-            Need(Supported(it) && !it.IsPointer, $"an index that's a {it}");
+            Need(Supported(it) && !it.IsPointer, $"an index that's {A(it)}");
             Opnd index = Convert(IndexValue(e), it, IndexType(it.IsSigned));
             // (a number goes in the address itself: it must fit 32 bits there, times the size)
             if (index.IsImm && (index.Imm * scale < int.MinValue || index.Imm * scale > int.MaxValue)) index = InReg(index, Addr);
@@ -3094,7 +3094,7 @@ namespace Phi.Compiler.CodeGen.Ir
             if (IsF(from) && !IsF(to))
             {
                 // toward zero, all 64 bits (as the generator's fistp qword), then what fits
-                Need(!to.IsPointer && !to.IsObject && to.Kind != TypeKind.Bool, $"a float made a {to}");
+                Need(!to.IsPointer && !to.IsObject && to.Kind != TypeKind.Bool, $"a float made {A(to)}");
                 VReg whole = fn.NewValue(true);     // (all 64 bits, as fistp qword gives them)
                 Emit(new ToWholeI { Dst = whole, Src = v.Reg! });
                 return to.IsWide ? whole : Convert(Cast(whole, PhiType.I64, PhiType.I32), PhiType.I32, to);
@@ -3121,7 +3121,7 @@ namespace Phi.Compiler.CodeGen.Ir
             if (IsF(to))
             {
                 if (IsF(from)) return v;
-                Need(!from.IsPointer && !from.IsObject && Supported(from), $"a {from} made a float");
+                Need(!from.IsPointer && !from.IsObject && Supported(from), $"{A(from)} made a float");
                 if (v.IsImm) return FloatConst(from.Kind == TypeKind.U64 ? (double)unchecked((ulong)v.Imm) : (double)v.Imm);
                 // (a small number is an int already; a u32 is made 64 bits with zeros first)
                 VReg src = v.Reg!;
@@ -3136,7 +3136,7 @@ namespace Phi.Compiler.CodeGen.Ir
                 Emit(new ToFloatI { Dst = fd, Src = src, Signed = signed });
                 return fd;
             }
-            Need(!IsF(from), $"an f64 made a {to} without `as`");
+            Need(!IsF(from), $"an f64 made {A(to)} without `as`");
             if (Is64(to))
             {
                 if (Is64(from) || v.IsImm) return v;
@@ -3410,7 +3410,7 @@ namespace Phi.Compiler.CodeGen.Ir
             Need(callee.Parameters.All(p => p.Type.IsString && !p.Type.IsArray || ArrayParameter(p)
                                            || Supported(p.Type) && !p.Grows && !p.TextRef && !(p.Type.IsObject && p.Ownership == Ownership.Owned)),
                  $"a call of {callee.Name}, which takes what this form doesn't");
-            Need(callee.ReturnType.Kind == TypeKind.Void || Supported(callee.ReturnType) || GivesText(callee), $"a call of {callee.Name}, which gives a {callee.ReturnType}");
+            Need(callee.ReturnType.Kind == TypeKind.Void || Supported(callee.ReturnType) || GivesText(callee), $"a call of {callee.Name}, which gives {A(callee.ReturnType)}");
             Need(arguments.Count <= callee.Parameters.Count, $"a call of {callee.Name} with more arguments than it takes");
             var call = new CallI
             {

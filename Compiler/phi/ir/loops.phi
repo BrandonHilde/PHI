@@ -275,7 +275,7 @@ phi.FormLoops:Library
 					;;
 				;;
 			;;
-			if not sets return (Why: ('its body does more than set elements at ' name ' and add up whole numbers (a ' (KindOf: s) ')'));
+			if not sets return (Why: ('its body does more than set elements at ' name ' and add up whole numbers (' (Types.An: (KindOf: s)) ')'));
 			ptr<PhiType> t: (Binder.TypeOf: store.target);
 			if (v.lane.IsError)
 				v.lane is t;
@@ -626,7 +626,7 @@ phi.FormLoops:Library
 		if (Form.IsVariable: e named)
 			if named is v.counter return (Why: ('it has ' (Named: named) ' as a number in what it works out'));
 		;;
-	[end: (Why: ('it has a ' (Called: e) ' in what it works out'))]
+	[end: (Why: ('it has ' (Types.An: (Called: e)) ' in what it works out'))]
 
 	# + - * / and the bits' that give the same in lanes
 	[LanesDo: BinaryOp op; bln is_float: false; int bits: 0; : bln]
@@ -1041,7 +1041,7 @@ phi.FormLoops:Library
 			else
 			;;
 		;;
-		call Form.Refuse: ('a ' (FormValues.NodeKind: e) ' in a loop made vector code');
+		call Form.Refuse: ((Types.An: (FormValues.NodeKind: e)) ' in a loop made vector code');
 	[end: VReg.NONE]
 
 	[UnaryOf: UnaryOp op; : VOp]
@@ -1390,7 +1390,7 @@ phi.FormLoops:Library
 			else
 			;;
 		;;
-	[end: (Why: ('it has a ' (Called: e) ' in what it works out'))]
+	[end: (Why: ('it has ' (Types.An: (Called: e)) ' in what it works out'))]
 
 	[EmitOuter: OuterLoop v; ref Stmt loop;]
 		call Form.fn.NeedScratch;
@@ -1499,6 +1499,6 @@ phi.FormLoops:Library
 			else
 			;;
 		;;
-		call Form.Refuse: ('a ' (FormValues.NodeKind: e) ' in a loop made vector code');
+		call Form.Refuse: ((Types.An: (FormValues.NodeKind: e)) ' in a loop made vector code');
 	[end: VReg.NONE]
 }

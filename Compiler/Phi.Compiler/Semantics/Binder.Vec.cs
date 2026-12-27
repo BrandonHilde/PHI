@@ -291,8 +291,8 @@ namespace Phi.Compiler.Semantics
         {
             if (!from.IsVec || !to.IsVec)
                 return from.IsVec
-                    ? $"as makes a {from} another kind of vec, not {A(to)}; for one lane, write v:0, or a method that gives one number, like (v.Sum)"
-                    : $"{A(from)} goes into a {to} as it is (in every lane); as makes one vec another";
+                    ? $"as makes {A(from)} another kind of vec, not {A(to)}; for one lane, write v:0, or a method that gives one number, like (v.Sum)"
+                    : $"{A(from)} goes into {A(to)} as it is (in every lane); as makes one vec another";
             bool fromWhole = !from.Lane!.IsFloat, toWhole = !to.Lane!.IsFloat;
             if (fromWhole && toWhole) return null;
             if (!fromWhole && !toWhole)

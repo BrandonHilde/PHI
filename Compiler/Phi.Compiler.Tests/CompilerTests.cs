@@ -195,7 +195,7 @@ namespace Phi.Compiler.Tests
         [InlineData("method<int> f: 5;", "'f' needs a method<int>, like addr Name")]
         [InlineData("method<int: int> f;\nint x: (f: 1 2);", "f is a method<int: int>, which takes 1 argument, but was given 2")]
         [InlineData("method<int> f;\nint x: (f: 1);", "f is a method<int>, which doesn't return a value, so it can't be used as one")]
-        [InlineData("int n: 3;\ncall n: 1;", "'n' is a int, not a method")]
+        [InlineData("int n: 3;\ncall n: 1;", "'n' is an int, not a method")]
         [InlineData("method<: str> f;", "a method called through a variable returns a str only in 32-bit code")]
         [InlineData("call Show:x;\nint x: 1;\n[Show: int v: 0;]\n[end]", "put a space after the ':' that starts the arguments: Show: ...")]
         public void MethodPointerErrors(string body, string message) => AssertError(Boot(body), message);
@@ -214,7 +214,7 @@ namespace Phi.Compiler.Tests
         }
 
         [Theory]
-        [InlineData("str s: 'x';\nint n: s as int;", "a str can't be used as a int; only numbers, pointers and methods can")]
+        [InlineData("str s: 'x';\nint n: s as int;", "a str can't be used as an int; only numbers, pointers and methods can")]
         [InlineData("int n: 5 as str;", "str can't be used here")]
         public void CastErrors(string body, string message) => AssertError(Boot(body), message);
 

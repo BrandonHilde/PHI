@@ -1,0 +1,14 @@
+23:12: error: 'apple' is an Apple, so it can only be given another Apple, not an int
+24:11: error: 'pear' is a Pear, so it can only be given another Pear, not a u8
+25:13: error: 'number' needs an int, but this is an Apple; for its address, write addr apple
+26:13: error: 'number' needs an int, but this is a Pear; for its address, write addr pear
+27:8: error: 'number' is an int, not a method
+28:8: error: 'wide' is an i64, not a method
+29:11: error: 'text' is a ptr<u8>, and this is an f64; write `as ptr<u8>` to keep its whole part
+30:7: error: can't print an Apple; print one element or field at a time
+31:7: error: can't print a Pear; print one element or field at a time
+32:11: error: 'real' needs an f64, but this is an Apple; for its address, write addr apple
+33:12: error: 'apple' is an Apple, so it can only be given another Apple, not a Pear
+34:11: error: 'pear' is a Pear, so it can only be given another Pear, not an Apple
+35:13: error: an Apple can't be used as an int; only numbers, pointers and methods can
+36:6: error: a condition must be a number or a comparison, not an Apple

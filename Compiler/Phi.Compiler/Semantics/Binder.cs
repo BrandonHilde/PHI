@@ -652,7 +652,7 @@ namespace Phi.Compiler.Semantics
             BindExpr(result, methodScopes[m.Decl]);
             if (m.Decl.DeclaredResult != null)
             {
-                if (m.ReturnType.IsObject) HeapMethod("Heap.Alloc", result.Span, methodScopes[m.Decl], $"returning a {m.ReturnType}");
+                if (m.ReturnType.IsObject) HeapMethod("Heap.Alloc", result.Span, methodScopes[m.Decl], $"returning {A(m.ReturnType)}");
                 if (!result.Type.IsError && !m.ReturnType.IsError) m.Decl.Result = FitResult(m, result);
             }
             // [end: 'none'] in a method whose returns hand back text pointers is a ptr<u8> method too
@@ -681,13 +681,13 @@ namespace Phi.Compiler.Semantics
             {
                 // the caller gets an object of its own: a new local is handed over, anything else copied
                 m.ReturnType = PhiType.ObjectOf(result.Type.Struct!);
-                HeapMethod("Heap.Alloc", result.Span, methodScopes[m.Decl], $"returning a {result.Type}");
+                HeapMethod("Heap.Alloc", result.Span, methodScopes[m.Decl], $"returning {A(result.Type)}");
             }
             else if (!result.Type.IsError)
-                Error(result.Span, $"a method can return a number, a str or an object, not a {result.Type}");
+                Error(result.Span, $"a method can return a number, a str or an object, not {A(result.Type)}");
 
             if (m.ReturnTypeAssumed && (m.ReturnType.IsString || m.ReturnType.IsObject))
-                Error(result.Span, $"{m.Decl.Name} returns a {m.ReturnType} and uses its own result in [end: ...]; store that result in a variable first");
+                Error(result.Span, $"{m.Decl.Name} returns {A(m.ReturnType)} and uses its own result in [end: ...]; store that result in a variable first");
             // (taken for an int where it called itself: an f64's value would be left in the FPU and
             // an i64's top half or a pointer's dropped, with nothing to say so)
             else if (m.ReturnTypeAssumed && (m.ReturnType.IsWide || m.ReturnType.IsFloat || m.ReturnType.IsPointer))
@@ -1248,7 +1248,7 @@ namespace Phi.Compiler.Semantics
         {
             StringExpr => "a string literal",
             CallExpr or NameExpr { Call: not null } or MemberExpr { Call: not null } => "a method's result",
-            _ when e.Type.IsPointer => $"'{Describe(e)}', a {e.Type}",
+            _ when e.Type.IsPointer => $"'{Describe(e)}', {A(e.Type)}",
             _ when !e.Type.IsString => "a number",
             _ => $"'{Describe(e)}'",
         };
@@ -1627,7 +1627,7 @@ namespace Phi.Compiler.Semantics
                 if (!(v.IsObject || v.IsStruct) || v.Struct != s)
                     Error(has.Value.Span, $"'{name}' holds {s.Name}s, so has looks for another {s.Name}, not {A(v)}");
                 else if (has.Value is not (NameExpr or IndexExpr or MemberExpr) || IsObjectCall(has.Value))
-                    Error(has.Value.Span, $"has compares with a {s.Name} in a variable, field or element");
+                    Error(has.Value.Span, $"has compares with {A(s.Name)} in a variable, field or element");
                 has.Kind = element.IsObject ? HasKind.Objects : HasKind.Structs;
                 return;
             }
@@ -2034,9 +2034,9 @@ namespace Phi.Compiler.Semantics
                 BindExpr(fresh, scope);
                 if (fresh.Type.IsError) return assign;
                 if (fresh.Count != null)
-                    Error(fresh.Span, $"'{Describe(cell)}' is a {cell.Type}, which refers to one {wanted.Name}, and this makes an array of them: a ptr<{wanted.Name}> holds an array from new");
+                    Error(fresh.Span, $"'{Describe(cell)}' is {A(cell.Type)}, which refers to one {wanted.Name}, and this makes an array of them: a ptr<{wanted.Name}> holds an array from new");
                 else if (fresh.Type is not { IsPointer: true, Pointee: { IsStruct: true } made1 } || !Has(made1.Struct, wanted))
-                    Error(fresh.Span, $"'{Describe(cell)}' is a {cell.Type}, and this makes {A(fresh.Type.Pointee ?? fresh.Type)}: new {wanted.Name} makes what it refers to");
+                    Error(fresh.Span, $"'{Describe(cell)}' is {A(cell.Type)}, and this makes {A(fresh.Type.Pointee ?? fresh.Type)}: new {wanted.Name} makes what it refers to");
                 else
                     return RefCall(cell, "Made", made1.Struct == wanted ? fresh : new CastExpr
                     {
@@ -2060,7 +2060,7 @@ namespace Phi.Compiler.Semantics
                 if (!assign.Value.Type.IsError && !IsRefCell(assign.Value.Type) && !assign.Value.Type.IsArray
                     && (assign.Value.Type.IsObject || assign.Value.Type.IsStruct) && Has(assign.Value.Type.Struct, wanted))
                 {
-                    Error(assign.Value.Span, $"'{Describe(cell)}' is a {cell.Type}: write '{SourceText(assign.Value)} as ref' for it to refer to that {assign.Value.Type.Struct!.Name} (is alone copies an object, and a ref holds none)");
+                    Error(assign.Value.Span, $"'{Describe(cell)}' is {A(cell.Type)}: write '{SourceText(assign.Value)} as ref' for it to refer to that {assign.Value.Type.Struct!.Name} (is alone copies an object, and a ref holds none)");
                     return assign;
                 }
                 return null;
@@ -2076,7 +2076,7 @@ namespace Phi.Compiler.Semantics
             }
             if (!Has(FieldsOf(of.Type), wanted) || of.Type.IsArray)
             {
-                Error(of.Span, $"'{Describe(cell)}' is a {cell.Type}, which refers to a {wanted.Name}, and this is {A(of.Type)}");
+                Error(of.Span, $"'{Describe(cell)}' is {A(cell.Type)}, which refers to {A(wanted.Name)}, and this is {A(of.Type)}");
                 return assign;
             }
             if (of.Type.IsPointer)
@@ -2096,7 +2096,7 @@ namespace Phi.Compiler.Semantics
             }
             if (how == "ToFixed" && wanted.IsInterface)
             {
-                Error(of.Span, $"'{Describe(cell)}' is a {cell.Type}, which refers to an object that says which struct it is, and '{Describe(of)}' is kept in place: make it an object (new {of.Type} {Describe(of).Split('.')[^1]};)");
+                Error(of.Span, $"'{Describe(cell)}' is {A(cell.Type)}, which refers to an object that says which struct it is, and '{Describe(of)}' is kept in place: make it an object (new {of.Type} {Describe(of).Split('.')[^1]};)");
                 return assign;
             }
             Expr address = new AddrExpr { Operand = of, Span = of.Span };
@@ -2269,8 +2269,8 @@ namespace Phi.Compiler.Semantics
                 if (!method.IsOutside && !refsSet.Contains(method.Parameters[k])) continue;
                 file = at;
                 string wanted = Parser.RefWritten(method.Parameters[k].Type.Struct!.Name);
-                Error(given.Span, $"'{Describe(given)}' is a {Parser.RefWritten(type.Struct!.Name)}, and {method.Name} {(method.IsOutside ? "may set" : "sets")} its '{method.Parameters[k].Name}', a {wanted}, "
-                    + $"which could be another struct's: give it a {wanted} ({wanted} any: {Describe(given)};)");
+                Error(given.Span, $"'{Describe(given)}' is {A(Parser.RefWritten(type.Struct!.Name))}, and {method.Name} {(method.IsOutside ? "may set" : "sets")} its '{method.Parameters[k].Name}', {A(wanted)}, "
+                    + $"which could be another struct's: give it {A(wanted)} ({wanted} any: {Describe(given)};)");
             }
         }
 
@@ -2475,7 +2475,7 @@ namespace Phi.Compiler.Semantics
                         if (!f.Type.FromParameter)
                         {
                             // (and the field is there as that, so this is the only error for it)
-                            Error(f.Type.Span, $"{(type.Struct!.IsInterface ? $"a {type} holds an object" : $"{type} owns objects (new fields, or arrays without a size)")}, so the elements are new: new {type} {f.Name}[];");
+                            Error(f.Type.Span, $"{(type.Struct!.IsInterface ? $"{A(type)} holds an object" : $"{type} owns objects (new fields, or arrays without a size)")}, so the elements are new: new {type} {f.Name}[];");
                         }
                         element = PhiType.ObjectOf(type.Struct!);
                     }
@@ -2507,7 +2507,7 @@ namespace Phi.Compiler.Semantics
                     if (type.IsError) continue;
                     if (!type.IsStruct)
                     {
-                        Error(f.Type.Span, $"new is for structs; a {type} field is stored in the struct itself, so leave out new");
+                        Error(f.Type.Span, $"new is for structs; {A(type)} field is stored in the struct itself, so leave out new");
                         continue;
                     }
                     PhiType objects = PhiType.ObjectOf(type.Struct!);
@@ -2523,7 +2523,7 @@ namespace Phi.Compiler.Semantics
                 }
                 if (type.IsStruct && type.Struct!.IsInterface)
                 {
-                    Error(f.Type.Span, $"a {type} holds an object of whichever struct it is, so the field is new: new {type} {f.Name};");
+                    Error(f.Type.Span, $"{A(type)} holds an object of whichever struct it is, so the field is new: new {type} {f.Name};");
                     continue;
                 }
                 if (type.IsStruct) Layout(type.Struct!);
@@ -3365,7 +3365,7 @@ namespace Phi.Compiler.Semantics
             if (type.IsStruct && v.IsParameter && !d.Unsized)
             {
                 // a struct parameter borrows the caller's struct for the call: no copy
-                if (d.Values.Count > 0) Error(d.Values[0].Span, $"a {type} parameter can't have a default; leave out the ':' and value");
+                if (d.Values.Count > 0) Error(d.Values[0].Span, $"{A(type)} parameter can't have a default; leave out the ':' and value");
                 v.Type = PhiType.ObjectOf(type.Struct!);
                 v.Ownership = Ownership.Borrowed;
                 return;
@@ -3373,7 +3373,7 @@ namespace Phi.Compiler.Semantics
 
             if (type.IsStruct && type.Struct!.IsInterface)
             {
-                Error(d.Type.Span, $"a {type} holds an object of whichever struct it is, so declare it with new, like new {type} {d.Name}{(d.Unsized ? "[]" : d.BufferSize != null ? "[...]" : "")};");
+                Error(d.Type.Span, $"{A(type)} holds an object of whichever struct it is, so declare it with new, like new {type} {d.Name}{(d.Unsized ? "[]" : d.BufferSize != null ? "[...]" : "")};");
                 v.Type = PhiType.Error;
                 return;
             }
@@ -3489,7 +3489,7 @@ namespace Phi.Compiler.Semantics
             // Sound own: other;  is the struct zeroed and then given the other's values (see BindVarDecl)
             if (type.IsStruct && d.Values.Count > 1)
             {
-                Error(d.Values[0].Span, $"a {type} starts as all zeros, or as another {type}'s values ({type} {d.Name}: other;); set its fields one at a time, like {d.Name}.field is 5;");
+                Error(d.Values[0].Span, $"{A(type)} starts as all zeros, or as another {type}'s values ({type} {d.Name}: other;); set its fields one at a time, like {d.Name}.field is 5;");
                 v.Type = PhiType.Error;
                 return;
             }
@@ -3731,7 +3731,7 @@ namespace Phi.Compiler.Semantics
 
             if (!type.IsStruct)
             {
-                Error(d.Type.Span, $"new is for structs; a {type} is stored where it's declared, so leave out new: {type} {d.Name};");
+                Error(d.Type.Span, $"new is for structs; {A(type)} is stored where it's declared, so leave out new: {type} {d.Name};");
                 return;
             }
             if (d.Unsized)
@@ -3774,7 +3774,7 @@ namespace Phi.Compiler.Semantics
                 }
                 if (type.Struct!.OwnsObjects || type.Struct.IsInterface)
                 {
-                    Error(d.AtAddress.Span, type.Struct.IsInterface ? $"a {type} holds an object PHI allocated, not memory at an address"
+                    Error(d.AtAddress.Span, type.Struct.IsInterface ? $"{A(type)} holds an object PHI allocated, not memory at an address"
                                                                     : $"{type} owns objects (new fields, or arrays without a size), which PHI can't manage in memory it didn't allocate");
                     return;
                 }
@@ -4093,12 +4093,12 @@ namespace Phi.Compiler.Semantics
             if (name.Contains('.') && LookupSimple(head, scope) is VariableSymbol v)
             {
                 if (v.Type.IsVec)
-                    return $"'{head}' is a {v.Type}, which has no method {name[(head.Length + 1)..]}; it has .len (its lanes) and " +
+                    return $"'{head}' is {A(v.Type)}, which has no method {name[(head.Length + 1)..]}; it has .len (its lanes) and " +
                            $"{string.Join(", ", VecMethodNames.Order(StringComparer.Ordinal))}";
                 // (a ref the name goes through, which wasn't seen before the binder: see RefPaths)
                 if (IsRefCell(v.Type))
-                    return $"'{head}' is a {v.Type}, and what's after it is in the object it refers to: write ({head}).{name[(head.Length + 1)..]}";
-                return FieldsOf(v.Type) is StructSymbol fields ? $"{fields.Name} has no field '{name[(head.Length + 1)..]}'" : $"'{head}' is a {v.Type}, which has no '{name[(head.Length + 1)..]}'";
+                    return $"'{head}' is {A(v.Type)}, and what's after it is in the object it refers to: write ({head}).{name[(head.Length + 1)..]}";
+                return FieldsOf(v.Type) is StructSymbol fields ? $"{fields.Name} has no field '{name[(head.Length + 1)..]}'" : $"'{head}' is {A(v.Type)}, which has no '{name[(head.Length + 1)..]}'";
             }
 
             if (OnlyElsewhere(name) is string elsewhere) return elsewhere;
@@ -4419,7 +4419,7 @@ namespace Phi.Compiler.Semantics
                         if (value.Type.IsArray && value.Type.Element == PhiType.U8 && value is NameExpr or MemberExpr)
                             Error(value.Span, $"can't print a u8 array; to print the text in it (up to a zero byte), write addr {Describe(value)}");
                         else if (!value.Type.IsError && !value.Type.IsNumeric && !value.Type.IsWide && !value.Type.IsFloat && !value.Type.IsString && !value.Type.IsVec)
-                            Error(value.Span, $"can't print a {value.Type}; print one element or field at a time");
+                            Error(value.Span, $"can't print {A(value.Type)}; print one element or field at a time");
                     }
                     return log;
 
@@ -4460,7 +4460,7 @@ namespace Phi.Compiler.Semantics
                     else if (f.Pointer.Type.IsObject)
                         Error(f.Pointer.Span, $"PHI frees {Describe(f.Pointer)} itself when it goes away; to empty a new field now, write {Describe(f.Pointer)} is empty;");
                     else if (!f.Pointer.Type.IsError && !f.Pointer.Type.IsNumeric)
-                        Error(f.Pointer.Span, $"free needs a pointer from new, not a {f.Pointer.Type}");
+                        Error(f.Pointer.Span, $"free needs a pointer from new, not {A(f.Pointer.Type)}");
                     else if (f.Pointer.Type is { IsPointer: true, Pointee: { IsStruct: true } pointee }
                              && (pointee.Struct!.IsInterface || pointee.Struct.Typed || pointee.Struct.OwnsObjects))
                         f.Owner = pointee.Struct; // its objects go with it
@@ -4484,7 +4484,7 @@ namespace Phi.Compiler.Semantics
                         if (scope.Unit is UnitKind.Boot or UnitKind.Os)
                             Error(locked.Span, "locked needs 32-bit code (a Kernel or a Program): 16-bit code has one core");
                         else if (locked.Lock.Type.Kind != TypeKind.Lock || locked.Lock.Type.IsArray || !IsAssignable(locked.Lock))
-                            Error(locked.Lock.Span, $"locked needs a lock, and '{Describe(locked.Lock)}' is a {locked.Lock.Type}; declare one like lock guard;");
+                            Error(locked.Lock.Span, $"locked needs a lock, and '{Describe(locked.Lock)}' is {A(locked.Lock.Type)}; declare one like lock guard;");
                     }
                     BindStatements(locked.Body, scope, classLevel: false);
                     return locked;
@@ -4649,7 +4649,7 @@ namespace Phi.Compiler.Semantics
             bool pointer = target.Type.IsPointer && !target.Type.IsArray;
             if (!target.Type.IsNumeric || !pointer && target.Type.ElementSize is not (1 or 2 or 4))
             {
-                Error(target.Span, $"atomic works on a pointer, or a number or bln of up to 32 bits, and '{Describe(target)}' is a {target.Type}");
+                Error(target.Span, $"atomic works on a pointer, or a number or bln of up to 32 bits, and '{Describe(target)}' is {A(target.Type)}");
                 return;
             }
             value = Convert(value, amount ? PhiType.Int : target.Type, "the value");
@@ -4781,7 +4781,7 @@ namespace Phi.Compiler.Semantics
                 BindExpr(decl.AtAddress, scope);
                 if (decl.AtAddress.Type.IsError) return;
                 if (!decl.AtAddress.Type.IsNumeric)
-                    Error(decl.AtAddress.Span, $"at needs an address (a number or a pointer), not a {decl.AtAddress.Type}");
+                    Error(decl.AtAddress.Span, $"at needs an address (a number or a pointer), not {A(decl.AtAddress.Type)}");
                 else
                     decl.AtAddress = Convert(decl.AtAddress, PhiType.U32, "the address");
                 return;
@@ -4820,7 +4820,7 @@ namespace Phi.Compiler.Semantics
                 if (value.Type.IsError) continue;
                 if (!field.Type.IsNumeric && !field.Type.IsMethod)
                 {
-                    Error(value.Span, $"{type.Name}.{field.Name} is a {field.Type}, which can't be given in a list of values; set it after, like {decl.Name}.{field.Name} is ...;");
+                    Error(value.Span, $"{type.Name}.{field.Name} is {A(field.Type)}, which can't be given in a list of values; set it after, like {decl.Name}.{field.Name} is ...;");
                     continue;
                 }
                 var fieldTarget = new NameExpr
@@ -4879,17 +4879,17 @@ namespace Phi.Compiler.Semantics
             {
                 // (a ref given what a call made: a new object that nothing would own)
                 if (Parser.IsRefName(type.Name) && value.Type.IsObject && RefersTo(target.Type) == value.Type.Struct && HasCall(value))
-                    Error(value.Span, $"'{Describe(target)}' is a {Parser.RefWritten(type.Name)}, which refers to a {value.Type.Struct!.Name} something else owns, and this call gives a new one that nothing would: "
+                    Error(value.Span, $"'{Describe(target)}' is {A(Parser.RefWritten(type.Name))}, which refers to {A(value.Type.Struct!.Name)} something else owns, and this call gives a new one that nothing would: "
                         + $"store it first (new {value.Type.Struct.Name} kept: {(value is NameExpr { InParens: true } ? $"({SourceText(value)})" : SourceText(value))};) and refer to that ({Describe(target)} is kept as ref;)");
                 else
-                    Error(value.Span, $"'{Describe(target)}' is a {Parser.RefWritten(type.Name)}, so it can only be given another {Parser.RefWritten(type.Name)}, not a {value.Type}");
+                    Error(value.Span, $"'{Describe(target)}' is {A(Parser.RefWritten(type.Name))}, so it can only be given another {Parser.RefWritten(type.Name)}, not {A(value.Type)}");
                 return null;
             }
             else kind = IsObjectCall(value) ? ObjectAssignKind.Move : ObjectAssignKind.Copy;
 
             if (kind == ObjectAssignKind.Copy && !(value is NameExpr or IndexExpr or MemberExpr))
             {
-                Error(value.Span, $"can't copy a {type.Name} from this; use a variable, field or element");
+                Error(value.Span, $"can't copy {A(type.Name)} from this; use a variable, field or element");
                 return null;
             }
             if (scope.Unit is UnitKind.Boot or UnitKind.Os)
@@ -4901,7 +4901,7 @@ namespace Phi.Compiler.Semantics
             // whatever may allocate or free needs the heap
             if (owned || kind != ObjectAssignKind.Copy || type.OwnsObjects)
             {
-                if (HeapMethod("Heap.Alloc", span, scope, $"copying a {type.Name}") == null) return null;
+                if (HeapMethod("Heap.Alloc", span, scope, $"copying {A(type.Name)}") == null) return null;
             }
 
             return new ObjectAssignStmt { Target = target, Value = value, Kind = kind, Struct = type, TargetOwned = owned, Span = span };
@@ -4918,10 +4918,10 @@ namespace Phi.Compiler.Semantics
             StructSymbol? s = value.Type.IsObject || value.Type.IsStruct ? value.Type.Struct : null;
             if (s == iface && value.Type.IsObject) return null;
             if (s == null || s.IsInterface || !s.Interfaces.Contains(iface))
-                return $"a {iface.Name} holds an object of a struct that has {iface.Name}, and this is {A(value.Type)}" +
+                return $"{A(iface.Name)} holds an object of a struct that has {iface.Name}, and this is {A(value.Type)}" +
                        (s is { IsInterface: false } && iface.Members.Count > 0 ? $" (struct.{s.Name} has {iface.Name} {{ ... }} would give it one)" : "");
             if (value.Type.IsObject && (IsObjectCall(value) || IsOwnedPlace(value))) return null;
-            return $"a {iface.Name} takes a {s.Name} that's an object: this one is {(value.Type.IsStruct ? "stored in place" : "borrowed")}, so declare it with new (new {s.Name} {Describe(value)};)";
+            return $"{A(iface.Name)} takes {A(s.Name)} that's an object: this one is {(value.Type.IsStruct ? "stored in place" : "borrowed")}, so declare it with new (new {s.Name} {Describe(value)};)";
         }
 
         /// <summary>A call whose result is a new object, which the caller takes over.</summary>
@@ -4992,7 +4992,7 @@ namespace Phi.Compiler.Semantics
             {
                 if (assign.Op != AssignOp.Set)
                 {
-                    Error(assign.Span, $"{OpText(assign.Op)} only works on numbers, and '{Describe(target)}' is a {target.Type}");
+                    Error(assign.Span, $"{OpText(assign.Op)} only works on numbers, and '{Describe(target)}' is {A(target.Type)}");
                     return assign;
                 }
                 return BindObjectAssign(target, assign.Value, assign.Span, scope) ?? (Stmt)assign;
@@ -5056,7 +5056,7 @@ namespace Phi.Compiler.Semantics
             {
                 if (!target.Type.IsNumeric && !target.Type.IsWide && !target.Type.IsFloat)
                 {
-                    Error(assign.Span, $"{OpText(assign.Op)} only works on numbers, and '{Describe(target)}' is a {target.Type}");
+                    Error(assign.Span, $"{OpText(assign.Op)} only works on numbers, and '{Describe(target)}' is {A(target.Type)}");
                     return assign;
                 }
 
@@ -5165,7 +5165,7 @@ namespace Phi.Compiler.Semantics
                     if (text)
                     {
                         if (!value.Type.IsString && !value.Type.IsTextPointer)
-                            Error(value.Span, $"this when is on text, so each value is text too, and this is a {value.Type}");
+                            Error(value.Span, $"this when is on text, so each value is text too, and this is {A(value.Type)}");
                         else if (value is StringExpr s && !seenText.TryAdd(s.Value, value))
                             Error(value.Span, $"'{s.Value}' is already a value of this when (line {LineOf(seenText[s.Value])})");
                         continue;
@@ -5341,7 +5341,7 @@ namespace Phi.Compiler.Semantics
                     else if (!element.Struct.IsInterface && (!(value.Type.IsObject || value.Type.IsStruct) || value.Type.Struct != element.Struct))
                         Error(value.Span, $"'{name}' holds {element.Struct!.Name} objects, so it takes another {element.Struct.Name} (a copy of a variable, field or element, or a call's new one), not {A(value.Type)}");
                     else if (!place && !IsObjectCall(value))
-                        Error(value.Span, $"'{name}' takes a copy of a {element.Struct.Name} from a variable, field or element, or a call's new one");
+                        Error(value.Span, $"'{name}' takes a copy of {A(element.Struct.Name)} from a variable, field or element, or a call's new one");
                     else append.Values.Add(value);
                 }
                 return append;
@@ -5375,7 +5375,7 @@ namespace Phi.Compiler.Semantics
             }
             if (!element.IsNumeric && !element.IsMethod && !element.IsWide && !element.IsFloat)
             {
-                Error(assign.Value.Span, $"a {element} is added with {name}++; on its own (an element of zeros), then set its fields through {name}:({name}.len - 1)");
+                Error(assign.Value.Span, $"{A(element)} is added with {name}++; on its own (an element of zeros), then set its fields through {name}:({name}.len - 1)");
                 return assign;
             }
 
@@ -5561,7 +5561,7 @@ namespace Phi.Compiler.Semantics
                 if (part.Type.IsArray && part.Type.Element == PhiType.U8 && part is NameExpr or MemberExpr)
                     Error(part.Span, $"can't write a u8 array into a str; for the text in it (up to a zero byte), write addr {Describe(part)}");
                 else if (!part.Type.IsNumeric && !part.Type.IsWide && !part.Type.IsFloat && !part.Type.IsString)
-                    Error(part.Span, $"can't write a {part.Type} into a str; write one element or field at a time");
+                    Error(part.Span, $"can't write {A(part.Type)} into a str; write one element or field at a time");
 
                 build.Parts.Add(part);
             }
@@ -5855,9 +5855,9 @@ namespace Phi.Compiler.Semantics
                 {
                     NameExpr { Symbol: VariableSymbol { Ownership: Ownership.Borrowed } } => "a parameter, which borrows its object",
                     NameExpr { Symbol: VariableSymbol { Ownership: Ownership.At } } => "a view of memory at an address",
-                    _ when side.Type.IsStruct => $"a {side.Type} stored in place, not a new object",
+                    _ when side.Type.IsStruct => $"{A(side.Type)} stored in place, not a new object",
                     _ when side.Type.IsObject => $"not a variable or field that owns its object",
-                    _ => $"a {side.Type}, not an object",
+                    _ => $"{A(side.Type)}, not an object",
                 };
                 Error(side.Span, $"takes works between new variables and new fields; '{Describe(side)}' is {why}");
                 return;
@@ -5866,7 +5866,7 @@ namespace Phi.Compiler.Semantics
             if (takes.Target.Type.Struct != takes.Source.Type.Struct
                 && !(takes.Target.Type.Struct!.IsInterface && takes.Source.Type.Struct!.Interfaces.Contains(takes.Target.Type.Struct)))
             {
-                Error(takes.Source.Span, $"'{Describe(takes.Target)}' holds a {takes.Target.Type}, but '{Describe(takes.Source)}' is a {takes.Source.Type}");
+                Error(takes.Source.Span, $"'{Describe(takes.Target)}' holds {A(takes.Target.Type)}, but '{Describe(takes.Source)}' is {A(takes.Source.Type)}");
                 return;
             }
 
@@ -5904,12 +5904,7 @@ namespace Phi.Compiler.Semantics
         };
 
         /// <summary>"an int", "a u8", "an Account": a type with the article that reads right before it.</summary>
-        static string A(PhiType t)
-        {
-            string name = t.ToString();
-            bool vowelSound = "aeioAEIO".Contains(name[0]) || t.IsFloat;   // an f64 ("eff")
-            return (vowelSound ? "an " : "a ") + name;
-        }
+        static string A(object of) => PhiType.An(of);
 
         /// <summary>Whether two places are one: no, yes, or only known when it runs (their indexes aren't numbers).</summary>
         internal enum Same { No, Maybe, Yes }
@@ -6125,7 +6120,7 @@ namespace Phi.Compiler.Semantics
                 if (target == null || target.Type.IsError || !(target.Type.IsStruct || target.Type.IsObject) || target.Type.Struct != gives.Struct || !IsAssignable(target))
                 {
                     if (target?.Type.IsError != true)
-                        Error(target?.Span ?? call.CalleeSpan, $"{call.Callee} gives a {gives} by value, which goes into a {gives} variable, parameter, field or element: call place is {call.Callee}: ...;" +
+                        Error(target?.Span ?? call.CalleeSpan, $"{call.Callee} gives {A(gives)} by value, which goes into {A(gives)} variable, parameter, field or element: call place is {call.Callee}: ...;" +
                                                                (target != null && !target.Type.IsError ? $" (this is {A(target.Type)})" : ""));
                     call.ResultTarget = null;
                     return;
@@ -6197,7 +6192,7 @@ namespace Phi.Compiler.Semantics
             {
                 case PointerCall pc:
                     if (pc.Signature.Result.Kind == TypeKind.Void)
-                        Error(call.CalleeSpan, $"{call.Callee} is a {pc.Target.Type}, which doesn't return a value");
+                        Error(call.CalleeSpan, $"{call.Callee} is {A(pc.Target.Type)}, which doesn't return a value");
                     else
                         CheckResultTarget(call, pc.Signature.Result);
                     break;
@@ -6247,7 +6242,7 @@ namespace Phi.Compiler.Semantics
             {
                 case PointerCall pc:
                     if (pc.Signature.Result.Kind == TypeKind.Void)
-                        Error(call.CalleeSpan, $"{call.Callee} is a {pc.Target.Type}, which doesn't return a value, so it can't be used as one");
+                        Error(call.CalleeSpan, $"{call.Callee} is {A(pc.Target.Type)}, which doesn't return a value, so it can't be used as one");
                     else
                         call.Type = pc.Signature.Result;
                     break;
@@ -6279,7 +6274,7 @@ namespace Phi.Compiler.Semantics
                 case OutsideFunctionDecl f:
                     call.Type = f.ResultType ?? PhiType.Int;
                     if (f.StructResult is PhiType whole)
-                        Error(call.CalleeSpan, $"{call.Callee} gives a {whole} by value, which goes into a variable first: call place is {call.Callee}: ...;");
+                        Error(call.CalleeSpan, $"{call.Callee} gives {A(whole)} by value, which goes into a variable first: call place is {call.Callee}: ...;");
                     break;
             }
         }
@@ -6299,7 +6294,7 @@ namespace Phi.Compiler.Semantics
             }
             if (receiver.Type.IsArray || !(receiver.Type.IsObject || receiver.Type.IsPointer))
             {
-                Error(receiver.Span, $"call {method} on one {iface.Name}, not on a {receiver.Type}");
+                Error(receiver.Span, $"call {method} on one {iface.Name}, not on {A(receiver.Type)}");
                 return null;
             }
             if (receiver is not (NameExpr or IndexExpr or MemberExpr))
@@ -6336,7 +6331,7 @@ namespace Phi.Compiler.Semantics
             if (scope.Unit is UnitKind.Boot or UnitKind.Os)
                 Error(calleeSpan, "interfaces need 32-bit code (a Kernel or a Program)");
             else if (signature.Result.IsString || signature.Result.IsObject)
-                HeapMethod("Heap.Alloc", span, scope, $"a {signature.Result} from {iface.Name}.{method}");
+                HeapMethod("Heap.Alloc", span, scope, $"{A(signature.Result)} from {iface.Name}.{method}");
             return new PointerCall { Target = target, Signature = signature };
         }
 
@@ -6406,15 +6401,15 @@ namespace Phi.Compiler.Semantics
                 if (pointer.Type.IsError) return null;
                 if (!pointer.Type.IsMethod)
                 {
-                    Error(calleeSpan, $"'{calleeName}' is a {pointer.Type}, not a method");
+                    Error(calleeSpan, $"'{calleeName}' is {A(pointer.Type)}, not a method");
                     return null;
                 }
 
                 MethodSignature signature = pointer.Type.Signature!;
                 if (signature.Result.IsString || signature.Result.IsObject)
-                    HeapMethod("Heap.Alloc", span, scope, $"a {signature.Result} from {calleeName}");
+                    HeapMethod("Heap.Alloc", span, scope, $"{A(signature.Result)} from {calleeName}");
                 if (arguments.Count != signature.Parameters.Count)
-                    Error(span, $"{calleeName} is a {pointer.Type}, which takes {Plural(signature.Parameters.Count, "argument")}, but was given {arguments.Count}");
+                    Error(span, $"{calleeName} is {A(pointer.Type)}, which takes {Plural(signature.Parameters.Count, "argument")}, but was given {arguments.Count}");
                 for (int i = 0; i < Math.Min(arguments.Count, signature.Parameters.Count); i++)
                 {
                     // str into: the caller's own text, which whatever method it is may write
@@ -6664,7 +6659,7 @@ namespace Phi.Compiler.Semantics
                         if (saidStoreFirst.Contains(given)) continue;      // (said already: it goes in a variable first)
                         if (!one || !IsAssignable(given))
                         {
-                            Error(given.Span, $"'{f.Parameters[i].Name}' of {full} is a {types[i]} by value, so it's given one that's a variable, a parameter, a field or an element" +
+                            Error(given.Span, $"'{f.Parameters[i].Name}' of {full} is {A(types[i])} by value, so it's given one that's a variable, a parameter, a field or an element" +
                                               (one ? ", not a value worked out here: put it in a variable first" : $", and this is {A(given.Type)}"));
                             continue;
                         }
@@ -6878,7 +6873,7 @@ namespace Phi.Compiler.Semantics
             problem = null;
             int size = t.Struct!.Size;
             var pieces = new List<(int, PhiType)>();
-            if (!t.Struct.Decl.IsForeign) problem = $"a {t}, and a struct C takes by value is one laid out as C's (struct.{t.Struct.Name} foreign)";
+            if (!t.Struct.Decl.IsForeign) problem = $"{A(t)}, and a struct C takes by value is one laid out as C's (struct.{t.Struct.Name} foreign)";
             else if (host == Host.Linux64)
             {
                 // System V: 16 bytes or fewer go 8 at a time, in a float register when those 8
@@ -6887,7 +6882,7 @@ namespace Phi.Compiler.Semantics
                 {
                     for (int at = 0; at < size; at += 8)
                     {
-                        if (WholeOf(Math.Min(8, size - at)) is not PhiType part) { problem = $"a {t} of {size} bytes, which can't go by value yet (a multiple of 4 can)"; break; }
+                        if (WholeOf(Math.Min(8, size - at)) is not PhiType part) { problem = $"{A(t)} of {size} bytes, which can't go by value yet (a multiple of 4 can)"; break; }
                         pieces.Add((at, part));
                         where.Add(2);
                     }
@@ -6899,7 +6894,7 @@ namespace Phi.Compiler.Semantics
                     if (sse && inside!.Count == 1) { pieces.Add((at, inside[0].Type)); where.Add(0); }
                     else if (sse) { pieces.Add((at, PhiType.U64)); where.Add(1); }
                     else if (WholeOf(bytes) is PhiType part) { pieces.Add((at, part)); where.Add(0); }
-                    else { problem = $"a {t} of {size} bytes, which can't go by value yet"; break; }
+                    else { problem = $"{A(t)} of {size} bytes, which can't go by value yet"; break; }
                 }
             }
             else if (host.IsArm())
@@ -6909,7 +6904,7 @@ namespace Phi.Compiler.Semantics
                 if (size > 16) return pieces;
                 for (int at = 0; at < size; at += 8)
                 {
-                    if (WholeOf(Math.Min(8, size - at)) is not PhiType whole) { problem = $"a {t} of {size} bytes, which can't go by value yet (8, 12 and 16 can, and 1, 2 and 4)"; break; }
+                    if (WholeOf(Math.Min(8, size - at)) is not PhiType whole) { problem = $"{A(t)} of {size} bytes, which can't go by value yet (8, 12 and 16 can, and 1, 2 and 4)"; break; }
                     pieces.Add((at, whole));
                 }
             }
@@ -6920,7 +6915,7 @@ namespace Phi.Compiler.Semantics
             else if (size % 4 == 0)
                 for (int at = 0; at < size; at += 4) pieces.Add((at, PhiType.U32));
             else if (WholeOf(size) is PhiType small) pieces.Add((0, small));
-            else problem = $"a {t} of {size} bytes, which can't go by value yet (1, 2 or a multiple of 4 can)";
+            else problem = $"{A(t)} of {size} bytes, which can't go by value yet (1, 2 or a multiple of 4 can)";
             return pieces;
         }
 
@@ -6943,7 +6938,7 @@ namespace Phi.Compiler.Semantics
                 int size = result.Struct!.Size;
                 f.ResultType = PhiType.Int;
                 if (!result.Struct.Decl.IsForeign)
-                    Error(f.Result!.Span, $"what {full} gives is a {result}, and a struct C gives by value is one laid out as C's (struct.{result.Struct.Name} foreign)");
+                    Error(f.Result!.Span, $"what {full} gives is {A(result)}, and a struct C gives by value is one laid out as C's (struct.{result.Struct.Name} foreign)");
                 else if (host.IsArm())
                 {
                     f.ResultAddressFirst = true;
@@ -6951,7 +6946,7 @@ namespace Phi.Compiler.Semantics
                         (f.ArmStructKind, f.ArmStructSize) = (leaves[0].Type.Kind == TypeKind.F32 ? 2 : 3, leaves.Count);
                     else if (size > 16) f.ArmStructKind = 4;
                     else if (WholeOf(size > 8 ? size - 8 : size) != null) (f.ArmStructKind, f.ArmStructSize) = (1, size);
-                    else Error(f.Result!.Span, $"what {full} gives is a {result} of {size} bytes, which can't come back by value yet");
+                    else Error(f.Result!.Span, $"what {full} gives is {A(result)} of {size} bytes, which can't come back by value yet");
                 }
                 else if (host == Host.Linux64)
                 {
@@ -7022,8 +7017,8 @@ namespace Phi.Compiler.Semantics
         /// </summary>
         string? OutsideTypeProblem(PhiType t)
         {
-            if (t.IsFloat && t.Kind is not (TypeKind.F64 or TypeKind.F32)) return $"a {t}, and an outside function's floats are f64 and f32";
-            if (!(t.IsNumeric || t.IsWide || t.IsFloat) || t.IsArray) return $"a {t}, but an outside function takes and gives only numbers, bln, chr, enums and pointers";
+            if (t.IsFloat && t.Kind is not (TypeKind.F64 or TypeKind.F32)) return $"{A(t)}, and an outside function's floats are f64 and f32";
+            if (!(t.IsNumeric || t.IsWide || t.IsFloat) || t.IsArray) return $"{A(t)}, but an outside function takes and gives only numbers, bln, chr, enums and pointers";
             return null;
         }
 
@@ -7236,11 +7231,11 @@ namespace Phi.Compiler.Semantics
                     if (!IsOwnedPlace(target))
                         Error(target.Span, $"'{Describe(target)}' borrows its {iface.Name}, which can't be replaced; only a new variable, field or element gets another");
                     else if (!result.Struct!.Interfaces.Contains(iface))
-                        Error(target.Span, $"{call.Callee} returns a {result}, which doesn't have {iface.Name}, so it can't be stored in '{Describe(target)}'");
+                        Error(target.Span, $"{call.Callee} returns {A(result)}, which doesn't have {iface.Name}, so it can't be stored in '{Describe(target)}'");
                     return;
                 }
                 if (!IsAssignable(target) || !(target.Type.IsObject || target.Type.IsStruct) || target.Type.Struct != result.Struct)
-                    Error(target.Span, $"{call.Callee} returns a {result}, which can't be stored in {target.Type} '{Describe(target)}'");
+                    Error(target.Span, $"{call.Callee} returns {A(result)}, which can't be stored in {target.Type} '{Describe(target)}'");
                 return;
             }
 
@@ -7283,13 +7278,13 @@ namespace Phi.Compiler.Semantics
         {
             BindExpr(condition, scope);
             if (!condition.Type.IsError && !condition.Type.IsNumeric && !condition.Type.IsWide && !condition.Type.IsFloat)
-                Error(condition.Span, $"a condition must be a number or a comparison, not a {condition.Type}");
+                Error(condition.Span, $"a condition must be a number or a comparison, not {A(condition.Type)}");
         }
 
         void RequireNumeric(Expr e, string what)
         {
             if (!e.Type.IsError && !e.Type.IsNumeric)
-                Error(e.Span, $"{what} must be a number, not a {e.Type}");
+                Error(e.Span, $"{what} must be a number, not {A(e.Type)}");
         }
 
         /// <summary>Math on two values happens in 32 bits, unsigned if either side is u32 or a pointer.</summary>
@@ -7392,9 +7387,9 @@ namespace Phi.Compiler.Semantics
             if (!allowObject && IsObjectCall(expr) && saidStoreFirst.Add(expr))
                 Error(expr.Span, expr.Type.Struct?.Decl.IsForeign == true
                     // (a struct of C's, made by a method of the program's own: a plain variable is where it goes)
-                    ? $"this call gives a {expr.Type}, which goes in a variable before it's used: {expr.Type} made: (...); and then made where this is"
+                    ? $"this call gives {A(expr.Type)}, which goes in a variable before it's used: {expr.Type} made: (...); and then made where this is"
                     : IsRefCell(expr.Type)
-                    ? $"this call gives a {expr.Type}, which goes in a ref before it's used: {expr.Type} found: (...); and then found where this is"
+                    ? $"this call gives {A(expr.Type)}, which goes in a ref before it's used: {expr.Type} found: (...); and then found where this is"
                     : $"this call returns a new {expr.Type}; store it first, like call x is ...; or new {expr.Type} x: (...);");
         }
 
@@ -7582,7 +7577,7 @@ namespace Phi.Compiler.Semantics
 
                     if (field == null)
                     {
-                        Error(member.MemberSpan, fields != null ? $"{fields.Name} has no field '{member.Member}'" : $"a {t} has no fields");
+                        Error(member.MemberSpan, fields != null ? $"{fields.Name} has no field '{member.Member}'" : $"{A(t)} has no fields");
                         member.Type = PhiType.Error;
                         break;
                     }
@@ -7744,7 +7739,7 @@ namespace Phi.Compiler.Semantics
                     bool from = cast.Operand.Type.IsNumeric || cast.Operand.Type.IsMethod || cast.Operand.Type.IsWide || cast.Operand.Type.IsFloat;
                     if (!from || !(to.IsNumeric || to.IsMethod || to.IsWide || to.IsFloat) || (to.IsMethod && cast.Operand.Type.IsFloat))
                     {
-                        Error(cast.Span, $"a {cast.Operand.Type} can't be used as a {to}; only numbers, pointers and methods can");
+                        Error(cast.Span, $"{A(cast.Operand.Type)} can't be used as {A(to)}; only numbers, pointers and methods can");
                         break;
                     }
                     cast.Type = to;
@@ -8382,7 +8377,7 @@ namespace Phi.Compiler.Semantics
             {
                 Expr other = empty == b.Left ? b.Right : b.Left;
                 if (other is EmptyExpr || !other.Type.IsObject)
-                    Error(other.Span, $"only an object can be empty, and this is a {other.Type}");
+                    Error(other.Span, $"only an object can be empty, and this is {A(other.Type)}");
                 else
                     b.ObjectCompare = other.Type.Struct;
                 return;
@@ -8391,7 +8386,7 @@ namespace Phi.Compiler.Semantics
             static bool IsObjectValue(Expr e) => (e.Type.IsObject || e.Type.IsStruct) && e is NameExpr or IndexExpr or MemberExpr;
             if (!IsObjectValue(b.Left) || !IsObjectValue(b.Right) || !RefFits(b.Left.Type.Struct, b.Right.Type.Struct) && !RefFits(b.Right.Type.Struct, b.Left.Type.Struct))
             {
-                Error(b.Span, $"a {b.Left.Type} can't be compared with a {b.Right.Type}");
+                Error(b.Span, $"{A(b.Left.Type)} can't be compared with {A(b.Right.Type)}");
                 return;
             }
             if (scope.Unit is UnitKind.Boot or UnitKind.Os)
@@ -8422,7 +8417,7 @@ namespace Phi.Compiler.Semantics
                 Error(e.Span, to == PhiType.Bool ? $"{what} is {A(to)}, and this is a pointer; write `as bln` for whether it isn't 0"
                     : $"{what} is {A(to)}, which keeps only 32 bits of this pointer in 64-bit code; write `as {to}` if that's meant");
             else if (ConstantFolder.Evaluate(e) == null)
-                diagnostics.Warning(file, e.Span, $"{what} is a {to}, 64 bits in 64-bit code, and this is {A(from)}, so its top half is lost; write `as {to}` if that's meant");
+                diagnostics.Warning(file, e.Span, $"{what} is {A(to)}, 64 bits in 64-bit code, and this is {A(from)}, so its top half is lost; write `as {to}` if that's meant");
         }
 
         /// <summary>p + n or p - n: a pointer moved, which keeps all of it. (p - q is how far apart they are: a number.)</summary>
@@ -8837,7 +8832,7 @@ namespace Phi.Compiler.Semantics
                     return new AddrExpr { Operand = e, Span = e.Span, Borrows = true, Type = PhiType.PointerTo(e.Type) };
                 if (e.Type.IsPointer && (e.Type.Pointee!.Struct == target.Struct || e.Type.Pointee == PhiType.U8)) return e;
                 if (e is EmptyExpr || ConstantFolder.Evaluate(e) == 0) return e; // no object
-                Error(e.Span, $"{what} needs a {target}, but this is a {e.Type}");
+                Error(e.Span, $"{what} needs {A(target)}, but this is {A(e.Type)}");
                 return e;
             }
 
@@ -8846,7 +8841,7 @@ namespace Phi.Compiler.Semantics
             if (target.IsPointer && IsRefCell(e.Type))
             {
                 string of = RefersTo(e.Type)!.Name;
-                Error(e.Span, $"{what} is a {target}, and a ref {of} isn't one: a pointer can't tell when its object has gone. Keep it as a ref {of}, or give it to a method that takes a ptr<{of}>");
+                Error(e.Span, $"{what} is {A(target)}, and a ref {of} isn't one: a pointer can't tell when its object has gone. Keep it as a ref {of}, or give it to a method that takes a ptr<{of}>");
                 return e;
             }
 
@@ -8854,12 +8849,12 @@ namespace Phi.Compiler.Semantics
             if (target.IsPointer && e.Type.IsObject)
             {
                 if (target.Pointee!.Struct != e.Type.Struct && target.Pointee != PhiType.U8)
-                    diagnostics.Warning(file, e.Span, $"{what} is a {target}, but this is a {e.Type}; write `addr ... as {target}` if that's meant");
+                    diagnostics.Warning(file, e.Span, $"{what} is {A(target)}, but this is {A(e.Type)}; write `addr ... as {target}` if that's meant");
                 return e;
             }
             if (e.Type.IsObject)
             {
-                Error(e.Span, $"{what} needs a {target}, but this is a {e.Type}; for its address, write addr {Describe(e)}");
+                Error(e.Span, $"{what} needs {A(target)}, but this is {A(e.Type)}; for its address, write addr {Describe(e)}");
                 return e;
             }
 
@@ -8868,11 +8863,11 @@ namespace Phi.Compiler.Semantics
                 if (e.Type.IsMethod)
                 {
                     if (!e.Type.Signature!.Equals(target.Signature))
-                        Error(e.Span, $"{what} needs a {target}, but this is a {e.Type}");
+                        Error(e.Span, $"{what} needs {A(target)}, but this is {A(e.Type)}");
                     return e;
                 }
                 if (ConstantFolder.Evaluate(e) == 0) return e; // no method yet
-                Error(e.Span, $"{what} needs a {target}, like addr Name");
+                Error(e.Span, $"{what} needs {A(target)}, like addr Name");
                 return e;
             }
 
@@ -8883,7 +8878,7 @@ namespace Phi.Compiler.Semantics
             // goes either way, and `as` says it's meant
             if (target.IsPointer && e.Type.IsPointer && target.Pointee != e.Type.Pointee
                 && target.Pointee != PhiType.U8 && e.Type.Pointee != PhiType.U8)
-                diagnostics.Warning(file, e.Span, $"{what} is a {target}, but this is a {e.Type}; write `as {target}` if that's meant");
+                diagnostics.Warning(file, e.Span, $"{what} is {A(target)}, but this is {A(e.Type)}; write `as {target}` if that's meant");
 
             // an array parameter: any array holding the same kind of element
             if (target.Open)
@@ -8956,12 +8951,12 @@ namespace Phi.Compiler.Semantics
                     // where text goes, the table's bytes would be taken for text
                     if (target.IsTextPointer)
                     {
-                        Error(e.Span, $"{what} is text (a {target}), but '{Describe(e)}' is a str array (several values make an array); " +
+                        Error(e.Span, $"{what} is text ({A(target)}), but '{Describe(e)}' is a str array (several values make an array); " +
                                       $"pass one element ({Describe(e)}:0), or to join values into one str, build it: s is a b;");
                         return e;
                     }
                     if (target != table)
-                        diagnostics.Warning(file, e.Span, $"{what} is a {target}, but a str array is a {table}; write `addr {Describe(e)} as {target}` if that's meant");
+                        diagnostics.Warning(file, e.Span, $"{what} is {A(target)}, but a str array is {A(table)}; write `addr {Describe(e)} as {target}` if that's meant");
                     return new AddrExpr { Operand = e, Span = e.Span, Type = table };
                 }
 
@@ -8984,11 +8979,11 @@ namespace Phi.Compiler.Semantics
             {
                 KeepTextPointer(e); // text + n is the rest of the text, as it is in s++ text + n
                 if (e.Type.IsString || e.Type.IsNumeric) return e; // numbers are written out as text
-                Error(e.Span, $"{what} needs a str, but this is a {e.Type}");
+                Error(e.Span, $"{what} needs a str, but this is {A(e.Type)}");
                 return e;
             }
 
-            Error(e.Span, $"{what} can't hold a {e.Type}");
+            Error(e.Span, $"{what} can't hold {A(e.Type)}");
             return e;
         }
     }

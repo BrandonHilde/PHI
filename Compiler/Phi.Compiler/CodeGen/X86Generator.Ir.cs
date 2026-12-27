@@ -203,12 +203,12 @@ namespace Phi.Compiler.CodeGen
                         ToWholeI => true,
                         _ => false,
                     };
-                    if (!fits) return $"a {i.GetType().Name}";
+                    if (!fits) return $"{A(i.GetType().Name)}";
                     // (an i64 is two halves there: only what Wide32 and the calls work on with them)
                     bool wide = RegisterAllocator.Uses(i).Any(v => v.Int64) || RegisterAllocator.Def(i) is { Int64: true };
                     if (wide && i is not (ConstI or CopyI or LoadI or StoreI or LoadIdxI or StoreIdxI or BinI or UnI or ExtendI or NarrowI
                                           or SetCcI or ToFloatI { Signed: true } or ToWholeI or PrintI or NumberTextI or CallI or SysCallI or LineMark))
-                        return $"an i64 in a {i.GetType().Name}";
+                        return $"an i64 in {A(i.GetType().Name)}";
                 }
                 if (b.End is SwitchT { Value.Int64: true }) return "an i64 in a SwitchT";
                 bool ends = b.End switch
@@ -219,7 +219,7 @@ namespace Phi.Compiler.CodeGen
                     RetT r => !r.Vec,
                     _ => false,
                 };
-                if (!ends) return $"a {b.End?.GetType().Name}";
+                if (!ends) return $"{A((b.End?.GetType().Name))}";
             }
             return null;
         }

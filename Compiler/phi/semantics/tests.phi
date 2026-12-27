@@ -39,7 +39,7 @@ phi.Tests:Library
 		call Expressions.Bind: e scope;
 		ptr<PhiType> type: (Binder.TypeOf: e);
 		if (type.IsError) or (type.IsNumeric) or (type.IsWide) or (type.IsFloat) return;
-		call WrongIn: e ('a condition must be a number or a comparison, not a ' (Types.Show: type));
+		call WrongIn: e ('a condition must be a number or a comparison, not ' (Binder.An: type));
 	[end]
 
 	# An Error (what if call ... throws err makes err) where text goes, in a log or built text, is its
@@ -153,7 +153,7 @@ phi.Tests:Library
 		# (a pointer is as wide as an address: 8 bytes in 64-bit code)
 		int size: (type.ElementSize);
 		if not (type.IsNumeric) or not (type.IsPointer) and size is not 1 and size is not 2 and size is not 4
-			call WrongIn: target ('atomic works on a pointer, or a number or bln of up to 32 bits, and \'' (Wording.Describe: target) '\' is a ' (Types.Show: type));
+			call WrongIn: target ('atomic works on a pointer, or a number or bln of up to 32 bits, and \'' (Wording.Describe: target) '\' is ' (Binder.An: type));
 			return;
 		;;
 		if amount
@@ -224,7 +224,7 @@ phi.Tests:Library
 				call WrongIn: h.value ('\'' name '\' holds ' held 's, so has looks for another ' held ', not ' its);
 			;;
 			elif not (Converting.IsPlace: h.value) or (Converting.IsObjectCall: h.value)
-				call WrongIn: h.value ('has compares with a ' held ' in a variable, field or element');
+				call WrongIn: h.value ('has compares with ' (Types.An: held) ' in a variable, field or element');
 			;;
 			h.kind is HasKind.STRUCTS;
 			if (element.IsObject)

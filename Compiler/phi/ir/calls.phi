@@ -318,7 +318,7 @@ phi.FormCalls:Library
 		ptr<PhiType> gives: callee.return_type;
 		bln nothing: (gives.IsVoid);
 		bln gives_text: (Form.GivesText: callee);
-		if not nothing and not gives_text and not (Form.Supported: gives) call Form.Refuse: ('a call of ' name ', which gives a ' (Types.Show: gives));
+		if not nothing and not gives_text and not (Form.Supported: gives) call Form.Refuse: ('a call of ' name ', which gives ' (Form.A: gives));
 		int given_count: arguments.list.len;
 		if given_count > callee.parameters.len call Form.Refuse: ('a call of ' name ' with more arguments than it takes');
 		ref CallI one: new CallI;

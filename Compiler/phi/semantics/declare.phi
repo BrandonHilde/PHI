@@ -1126,7 +1126,7 @@ phi.Declaring:Library
 		if (type.IsStruct) and v.is_parameter and not d.unsized
 			# a struct parameter borrows the caller's struct for the call: no copy
 			if d.values.list.len > 0
-				call WrongIn: d.values.list:0 ('a ' its ' parameter can\'t have a default; leave out the \':\' and value');
+				call WrongIn: d.values.list:0 ((Types.An: its) ' parameter can\'t have a default; leave out the \':\' and value');
 			;;
 			v.type is (Types.ObjectOf: type.struct_);
 			v.ownership is Ownership.BORROWED;
@@ -1135,7 +1135,7 @@ phi.Declaring:Library
 
 		if (type.IsStruct)
 			if type.struct_.is_interface
-				call Binder.Wrong: d.type.start d.type.stop ('a ' its ' holds an object of whichever struct it is, so declare it with new, like new ' its ' ' name (Brackets: d) ';');
+				call Binder.Wrong: d.type.start d.type.stop ((Types.An: its) ' holds an object of whichever struct it is, so declare it with new, like new ' its ' ' name (Brackets: d) ';');
 				return;
 			;;
 			if (type.struct_.OwnsObjects)
@@ -1186,7 +1186,7 @@ phi.Declaring:Library
 
 		# Sound own: other;  is the struct zeroed and then given the other's values (see BindVarDecl)
 		if (type.IsStruct) and d.values.list.len > 1
-			call WrongIn: d.values.list:0 ('a ' its ' starts as all zeros, or as another ' its '\'s values (' its ' ' name ': other;); set its fields one at a time, like ' name '.field is 5;');
+			call WrongIn: d.values.list:0 ((Types.An: its) ' starts as all zeros, or as another ' its '\'s values (' its ' ' name ': other;); set its fields one at a time, like ' name '.field is 5;');
 			return;
 		;;
 
@@ -1451,7 +1451,7 @@ phi.Declaring:Library
 			return;
 		;;
 		if not (type.IsStruct)
-			call Binder.Wrong: d.type.start d.type.stop ('new is for structs; a ' its ' is stored where it\'s declared, so leave out new: ' its ' ' name ';');
+			call Binder.Wrong: d.type.start d.type.stop ('new is for structs; ' (Types.An: its) ' is stored where it\'s declared, so leave out new: ' its ' ' name ';');
 			return;
 		;;
 		ptr<PhiType> object: (Types.ObjectOf: type.struct_);
@@ -1488,7 +1488,7 @@ phi.Declaring:Library
 				return;
 			;;
 			if type.struct_.is_interface
-				call WrongIn: d.at_address ('a ' its ' holds an object PHI allocated, not memory at an address');
+				call WrongIn: d.at_address ((Types.An: its) ' holds an object PHI allocated, not memory at an address');
 				return;
 			;;
 			if (type.struct_.OwnsObjects)

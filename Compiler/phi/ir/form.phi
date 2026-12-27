@@ -247,10 +247,8 @@ phi.Form:Library
 	[end: false]
 
 	# a type with a or an before it, for saying what isn't taken
-	[A: ptr<PhiType> t: 0; : str]
-		ptr<u8> name: (Types.Show: t);
-		if name:0 is 'a' or name:0 is 'e' or name:0 is 'i' or name:0 is 'o' return ('an ' name);
-	[end: ('a ' name)]
+	[A: ptr<PhiType> t: 0; : ptr<u8>]
+	[end: (Types.An: (Types.Show: t))]
 
 	# a method that gives str (a text, not an array of them): its caller says where it goes
 	[GivesText: ref MethodSymbol m; : bln]
@@ -623,7 +621,7 @@ phi.Form:Library
 		if v.grows return 'a str that grows';
 		if v.growing_array return 'an array that grows';
 		if (v.type.IsArray) return ('an array of ' (Types.Show: (Types.Element: v.type)));
-	[end: (A: v.type)]
+	[end: ('' (A: v.type))]
 
 	# The method's own variables whose address it takes, or that an atomic step is on (which is on memory).
 	[FindAddressed]

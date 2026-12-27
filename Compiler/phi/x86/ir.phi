@@ -268,10 +268,10 @@ phi.X86Ir:Library
 		while each one in fn.blocks
 			while each i in one.instrs
 				ref Instr its: i;
-				not32 is ('a ' (its.Name));
+				not32 is (Types.An: (its.Name));
 				if not (Fits: its) return false;
 				# (an i64 is two halves there: only what X86Halves and the calls work on with them)
-				not32 is ('an i64 in a ' (its.Name));
+				not32 is ('an i64 in ' (Types.An: (its.Name)));
 				if (HasWide: fn its) and not (TakesWide: its) return false;
 			;;
 			ref Terminator last: one.finish;
