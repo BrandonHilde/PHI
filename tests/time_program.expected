@@ -4,3 +4,4 @@ slept 50 ms: 1
 no sleep for 0 or less: 1
 yielding goes on: 1
 four threads slept at once: 1
+a stopwatch agrees while threads count: 1, and none went back: 1

@@ -2,8 +2,10 @@
 # time_*.phi, H6 step 3) rather than the runtime's assembly: the date (OS.Now), the
 # milliseconds since the program started (OS.GetTicks, which start near 0 and only go
 # forward), sleeping (OS.Sleep, nothing for 0 or less) and yielding (OS.Yield). Threads
-# sleep at once: four sleeping 200 ms take about 200 ms, not 800.
+# sleep at once: four sleeping 200 ms take about 200 ms, not 800. And a stopwatch keeps the
+# time however many threads read the counter it goes by (a Mac's ran ahead until 1.5).
 use user.threads;
+use user.stopwatch;
 
 phi.TimeProgram:Program
 {
@@ -40,7 +42,39 @@ phi.TimeProgram:Program
 	int took: (OS.GetTicks) - start;
 	log 'four threads slept at once: ' (took >= 200 and took < 700) '\n';
 
+	call Clock.Measure;
+	Stopwatch watch;
+	start is (OS.GetTicks);
+	call watch.Start;
+	while int t: 0; t < 4; t++;
+		threads:t is (Threads.Start: addr Count t);
+	;;
+	while int t: 0; t < 4; t++;
+		call Threads.Wait: threads:t;
+	;;
+	call watch.Stop;
+	took is (OS.GetTicks) - start;
+	int said: (watch.Milliseconds);
+	log 'a stopwatch agrees while threads count: ' (said * 3 >= took * 2 and said * 2 <= took * 3) ', and none went back: ' (went_back is 0) '\n';
+
 	[Nap: int which: 0;]
 		call OS.Sleep: 200;
+	[end]
+
+	int went_back: 0;
+
+	# the counter read as fast as it goes, for about 100 ms
+	[Count: int which: 0;]
+		int from: (OS.GetTicks);
+		u64 last: (Clock.Count);
+		while (OS.GetTicks) - from < 100
+			while int i: 0; i < 1000; i++;
+				u64 next: (Clock.Count);
+				if next < last
+					atomic went_back++;
+				;;
+				last is next;
+			;;
+		;;
 	[end]
 }

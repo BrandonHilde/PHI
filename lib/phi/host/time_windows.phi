@@ -25,11 +25,12 @@ phi.HostTime:Windows
 
 	# OS.GetTicks: milliseconds since the program started
 	[GetTicks]
-		if per_second is 0
-			per_second is (Frequency);    # (asked before this class's variables were set: as timeGetTime was, it counts from the machine's start until they are)
+		u64 rate: per_second;
+		if rate is 0
+			rate is (Frequency);          # (asked before this class's variables were set: as timeGetTime was, it counts from the machine's start until they are)
 		;;
 		u64 since: (Counter) - started;
-	[end: (since * 1000 / per_second) as int]
+	[end: (since * 1000 / rate) as int]
 
 	# the performance counter now
 	[Counter: : u64]

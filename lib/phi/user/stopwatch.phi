@@ -82,9 +82,7 @@ phi.Clock:Library
 	const int MEASURED_OVER: 10;          # milliseconds
 
 	u64 per_millisecond: 0;               # the counter's ticks in a millisecond; 0 until measured
-	u64 edge_at: 0;                       # Edge's answers: the counter at the moment,
-	u64 edge_gap: 0;                      # how far apart the reads either side of it were,
-	int edge_tick: 0;                     # and the millisecond it turned into
+	lock measured;                        # (threads may measure at the same moment)
 
 	# The timestamp counter now. Its halves come back one at a time, in the caller's own
 	# variables, so threads reading at the same moment don't get in each other's way; the
@@ -116,38 +114,48 @@ phi.Clock:Library
 	# then the measuring is done again, up to 10 times, and the closest kept. (Until
 	# 2026-11-30 it took the first moment it saw and always divided by 10, so a program held
 	# up for a millisecond at either end, as Windows programs often were, was 10% out.)
+	# All of it's in the caller's own variables, and only the answer is shared: threads that
+	# read their first watch at the same moment each measure, and don't get in each other's way.
 	[Measure]
+		u64 rate: 0;
 		u64 kept_gap: 0;
 		int tries: 0;
 		while tries < 10
 			tries++;
-			call Edge;
-			u64 from: edge_at;
-			u64 from_gap: edge_gap;
-			int first: edge_tick;
+			u64 from: 0;
+			u64 from_gap: 0;
+			int first: 0;
+			call Edge: addr from addr from_gap addr first;
 			while (OS.GetTicks) - first < MEASURED_OVER - 1
 			;;
-			call Edge;
-			int ms: edge_tick - first;
-			u64 ticks: edge_at - from;
-			u64 gap: from_gap + edge_gap;
-			if ms > 0 and (per_millisecond is 0 or gap < kept_gap)
-				per_millisecond is ticks / (ms as u64);
+			u64 to: 0;
+			u64 to_gap: 0;
+			int last: 0;
+			call Edge: addr to addr to_gap addr last;
+			int ms: last - first;
+			u64 ticks: to - from;
+			u64 gap: from_gap + to_gap;
+			if ms > 0 and (rate is 0 or gap < kept_gap)
+				rate is ticks / (ms as u64);
 				kept_gap is gap;
 			;;
 			if gap * 100 < ticks
 				tries is 10;              # (both moments known to within a hundredth of it: done)
 			;;
 		;;
-		if per_millisecond is 0
-			per_millisecond is 1;         # (a counter that hardly moves: never divide by nothing)
+		if rate is 0
+			rate is 1;                    # (a counter that hardly moves: never divide by nothing)
+		;;
+		locked measured
+			per_millisecond is rate;
 		;;
 	[end]
 
 	# Waits for OS.GetTicks to turn to its next millisecond. It turned after the read of the
 	# counter before the last OS.GetTicks that gave the old one, and before the read after the
-	# one that gave the new: the moment is taken as halfway between those two reads.
-	[Edge]
+	# one that gave the new: the moment is taken as halfway between those two reads. Its answers:
+	# the counter at the moment, how far apart those reads were, and the millisecond it turned into.
+	[Edge: ptr<u64> moment: 0; ptr<u64> gap: 0; ptr<int> tick: 0;]
 		u64 before: 0;
 		u64 read: (Count);
 		int now: (OS.GetTicks);
@@ -158,9 +166,9 @@ phi.Clock:Library
 			now is (OS.GetTicks);
 		;;
 		u64 after: (Count);
-		edge_gap is after - before;
-		edge_at is before + edge_gap / 2;
-		edge_tick is now;
+		gap:0 is after - before;
+		moment:0 is before + (after - before) / 2;
+		tick:0 is now;
 	[end]
 }
 
@@ -192,19 +200,29 @@ x64.ClockHighHalf
 }
 
 # ARM (a macOS program): the CPU's virtual counter, 24 MHz on Apple's, which two reads one
-# after the other can find the same; so each read gives at least one more than the last (kept
-# here), as a counter of the CPU's cycles would. The low half's read is the new count; the high
-# half is the last count's, so Count's high, low, high reads one count.
+# after the other can find the same. A counter of the CPU's cycles goes up between them, so this
+# one counts in 64ths of a tick: a read in the same tick as the last (kept here) gives one more
+# than it did, up to that tick's end, and so is never ahead of the time. (Until 1.5 it counted in
+# ticks, and one more than the last could be any number of them ahead: threads that read it
+# together, as they do to measure it, ran it on by a tenth.) The last read only ever goes up,
+# whichever thread's it is. The low half's read is the new count; the high half is the last
+# count's, so Count's high, low, high reads one count.
 arm.ClockLowHalf
 {
-	mrs x0, cntvct_el0
 	adrp x9, Lphi_clock_last@PAGE
 	add x9, x9, Lphi_clock_last@PAGEOFF
-	ldr x10, [x9]
-	add x10, x10, #1
-	cmp x0, x10
-	csel x0, x10, x0, lo
-	str x0, [x9]
+	mrs x10, cntvct_el0
+	lsl x10, x10, #6
+	orr x13, x10, #63
+Lphi_clock_again:
+	ldaxr x11, [x9]
+	add x12, x11, #1
+	cmp x12, x13
+	csel x12, x12, x11, ls
+	cmp x12, x10
+	csel x0, x12, x10, hi
+	stlxr w14, x0, [x9]
+	cbnz w14, Lphi_clock_again
 	ret
 	.section __DATA,__data
 	.p2align 3

@@ -8,16 +8,29 @@ phi.LinuxEnvironment:Linux
 
 	ptr<u8> all: 0;
 	int length: 0;
+	lock reading;                         # (threads may look at the same moment)
 
 	# what name is set to, or 0 if it isn't
 	[Find: ptr<u8> name: 0;]
 		if all is 0
-			all is new u8[ROOM];
-			call length is OS.ReadFile: '/proc/self/environ' all ROOM - 1;
-			if length < 0
-				length is 0;
+			ptr<u8> read: new u8[ROOM];
+			int got: (OS.ReadFile: '/proc/self/environ' read ROOM - 1);
+			if got < 0
+				got is 0;
 			;;
-			all:length is 0;
+			read:got is 0;
+			# (all is set last, and once: whoever finds it set finds all of it)
+			bln first: false;
+			locked reading
+				if all is 0
+					length is got;
+					all is read;
+					first is true;
+				;;
+			;;
+			if not first
+				free read;
+			;;
 		;;
 		ptr<u8> value: 0;
 		int i: 0;
