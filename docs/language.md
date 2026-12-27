@@ -2698,7 +2698,11 @@ log (Threads.Done: t);                     # whether it has finished, without wa
   method given to `Threads.Start` or `Cores.Run`, and every method it calls, wherever the
   call is) that writes a class variable, or a field of one, outside a `locked` block or an
   `atomic` step gets a warning: another thread may be reading or writing it at the same
-  moment. An element of an array isn't warned about, since that's how each thread keeps a
+  moment. It's one warning for each method, with all the variables it writes, at the first
+  of them. **The code may be fine**: PHI can't see everything that keeps two threads apart
+  (one that has always ended before the other starts, say). If two can get there at once,
+  write the variables in a `locked` block or with `atomic`, or use variables of the method's
+  own, and the warning goes. An element of an array isn't warned about, since that's how each thread keeps a
   result of its own (`sums:part is sum;`), nor is a method whose every call is inside a
   `locked` block (or in a method that's such a one itself): it always runs with a lock held.
   One that's also called without the lock, or whose address is taken, is. In a kernel, what's

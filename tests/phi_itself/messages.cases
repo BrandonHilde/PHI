@@ -5801,7 +5801,7 @@ call Cores.Run: addr Work;
 }
 
 ---- says
-test.phi:15:2: warning: Cores.Run runs Work on another thread, which shares 'where' with the rest of the program: write it in a locked block, or with atomic
+test.phi:15:2: warning: Cores.Run runs Work on another thread, which shares 'where' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== AThreadWritingASharedVariableWarns (phios test.phi)
 struct.Point
 {
@@ -5829,7 +5829,7 @@ call Threads.Start: addr Work 0;
 
 ---- says
 test.phi:13:6: warning: Threads.Start can fail (an answer below 0 says it did), and its answer is dropped here; guard it (if call Threads.Start ... throws err), or keep its answer and test it
-test.phi:21:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:21:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== AThreadWritingASharedVariableWarns (phios test.phi)
 struct.Point
 {
@@ -5857,7 +5857,7 @@ method<int> f: addr Add;
 
 ---- says
 test.phi:13:6: warning: Threads.Start can fail (an answer below 0 says it did), and its answer is dropped here; guard it (if call Threads.Start ... throws err), or keep its answer and test it
-test.phi:21:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:21:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== AThreadWritingASharedVariableWarns (phios test.phi)
 struct.Point
 {
@@ -5882,7 +5882,7 @@ call Threads.Start: addr Work 0;
 
 ---- says
 test.phi:13:6: warning: Threads.Start can fail (an answer below 0 says it did), and its answer is dropped here; guard it (if call Threads.Start ... throws err), or keep its answer and test it
-test.phi:18:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:18:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== AThreadWritingASharedVariableWarns (phios test.phi)
 struct.Point
 {
@@ -5904,7 +5904,7 @@ call Threads.Start: addr Work 0;
 
 ---- says
 test.phi:13:6: warning: Threads.Start can fail (an answer below 0 says it did), and its answer is dropped here; guard it (if call Threads.Start ... throws err), or keep its answer and test it
-test.phi:15:2: warning: Threads.Start runs Work on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:15:2: warning: Threads.Start runs Work on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== AThreadWritingASharedVariableWarns (phios test.phi)
 struct.Point
 {
@@ -5930,7 +5930,7 @@ int t: (Threads.Start: addr Work 0);
 }
 
 ---- says
-test.phi:20:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:20:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== AThreadWritingASharedVariableWarns (phios test.phi)
 struct.Point
 {
@@ -5954,7 +5954,7 @@ int t: (Threads.Start: addr Work 0);
 }
 
 ---- says
-test.phi:18:2: warning: Threads.Start runs Next on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:18:2: warning: Threads.Start runs Next on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== AThreadWritingASharedVariableWarns (phios test.phi)
 struct.Point
 {
@@ -5977,7 +5977,7 @@ int t: (Begin);
 }
 
 ---- says
-test.phi:17:2: warning: Threads.Start runs Work on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:17:2: warning: Threads.Start runs Work on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== AThreadWritingASharedVariableWarns (phios test.phi)
 struct.Point
 {
@@ -6006,7 +6006,7 @@ int t: (Threads.Start: addr Work 0);
 }
 
 ---- says
-test.phi:23:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:23:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== AThreadWritingASharedVariableWarns (phios test.phi)
 struct.Point
 {
@@ -6033,7 +6033,7 @@ int t: (Threads.Start: addr Work 0);
 }
 
 ---- says
-test.phi:21:2: warning: Threads.Start runs Next on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:21:2: warning: Threads.Start runs Next on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== AThreadWritingASharedVariableWarns (phios test.phi)
 struct.Point
 {
@@ -6060,7 +6060,7 @@ int t: (Threads.Start: addr Work 0);
 }
 
 ---- says
-test.phi:21:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:21:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== AThreadsGuardedOrOwnWritesDontWarn (phios test.phi)
 struct.Point
 {
@@ -6208,7 +6208,7 @@ phi.Last:Kernel
 }
 
 ---- says
-test.phi:18:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:18:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== WhatAThreadSharesIsKnownAcrossClasses (phios test.phi)
 use proc.threads;
 use proc.corelock;
@@ -6230,7 +6230,7 @@ int t: (Threads.Start: addr Work 0);
 }
 
 ---- says
-test.phi:7:2: warning: Threads.Start runs Use on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:7:2: warning: Threads.Start runs Use on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== WhatAThreadSharesIsKnownAcrossClasses (phios test.phi)
 use proc.threads;
 use proc.corelock;
@@ -6275,7 +6275,7 @@ int t: (Threads.Start: addr Work 0);
 }
 
 ---- says
-test.phi:15:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:15:2: warning: Threads.Start runs Add on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== PointersIntoAMethodsOwnMemoryCantOutliveIt (phios test.phi)
 phi.Test:Kernel
 {
@@ -7172,6 +7172,33 @@ int n: (c.Add: 2);
 }
 
 ---- says
+==== AMethodAThreadRunsGetsOneWarningWithAllItWrites (phios test.phi)
+struct.Point
+{
+ int x;
+}
+use proc.threads;
+use proc.cores;
+phi.Test:Kernel
+{
+ int total: 0;
+ int sums[4];
+ lock guard;
+ Point where;
+int most: 0;
+int t: (Threads.Start: addr Work 0);
+[Work: int n: 0;]
+ total++ n;
+ if n > most
+  most is n;
+ ;;
+ total++;
+ where.x is n;
+[end]
+}
+
+---- says
+test.phi:16:2: warning: Threads.Start runs Work on another thread, which shares 'total', 'most' and 'where' with the rest of the program. This may be fine: PHI can't see whether two threads ever use them at the same moment. If that can happen, write them in a locked block or with atomic, or use variables of the method's own instead
 ==== AProgramsThreadWritingASharedVariableWarns (phios test.phi)
 use user.threads;
 phi.Test:Program
@@ -7184,7 +7211,7 @@ phi.Test:Program
 }
 
 ---- says
-test.phi:7:2: warning: Threads.Start runs Work on another thread, which shares 'total' with the rest of the program: write it in a locked block, or with atomic
+test.phi:7:2: warning: Threads.Start runs Work on another thread, which shares 'total' with the rest of the program. This may be fine: PHI can't see whether two threads ever use it at the same moment. If that can happen, write it in a locked block or with atomic, or use a variable of the method's own instead
 ==== StructMethodErrors (phios test.phi)
 struct.Counter
 {

@@ -594,6 +594,19 @@ namespace Phi.Compiler.Tests
         }
 
         [Fact]
+        public void AMethodAThreadRunsGetsOneWarningWithAllItWrites()
+        {
+            // one for the method, however many writes there are, which says that it may be fine and what to do if it isn't
+            CompileResult result = Compile("struct.Point\n{\n int x;\n}\n" + ThreadKernel +
+                "int most: 0;\nint t: (Threads.Start: addr Work 0);\n[Work: int n: 0;]\n total++ n;\n if n > most\n  most is n;\n ;;\n total++;\n where.x is n;\n[end]" + "\n}\n");
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+            Diagnostic said = Assert.Single(result.Diagnostics, d => d.Severity == Severity.Warning);
+            Assert.Equal("Threads.Start runs Work on another thread, which shares 'total', 'most' and 'where' with the rest of the program. " +
+                         "This may be fine: PHI can't see whether two threads ever use them at the same moment. If that can happen, write them " +
+                         "in a locked block or with atomic, or use variables of the method's own instead", said.Message);
+        }
+
+        [Fact]
         public void AProgramsThreadWritingASharedVariableWarns()
         {
             // a program's threads (user.threads) are told apart from the rest of it the same way

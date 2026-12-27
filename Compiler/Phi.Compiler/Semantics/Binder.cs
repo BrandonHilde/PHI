@@ -1054,7 +1054,9 @@ namespace Phi.Compiler.Semantics
         /// thread keeps a result of its own (sums:part is sum;). A call counts wherever it is: in
         /// the method's [end: value] as well, and by nothing but its name in parentheses, (Next)
         /// and (list.Count) (since 1.5: before, what those reached wasn't looked at, as the
-        /// assessment of PHI Media found).
+        /// assessment of PHI Media found). A method gets one warning, with all it writes, and that
+        /// says it may be fine: what keeps two threads apart needn't be a lock (one that has ended,
+        /// say), and that can't be seen here.
         /// </summary>
         void CheckThreadWrites()
         {
@@ -1096,6 +1098,8 @@ namespace Phi.Compiler.Semantics
                 if (held.Contains(m)) continue;
                 List<Node> nodes = m.Decl.Body.SelectMany(SyntaxWalker.Nodes).ToList();
                 HashSet<Node> guarded = WithALock(nodes);
+                var written = new List<string>();                   // each once, in the order they're written
+                Expr? first = null;
                 foreach (Node n in nodes)
                 {
                     if (guarded.Contains(n)) continue;
@@ -1110,11 +1114,19 @@ namespace Phi.Compiler.Semantics
                         _ => null,
                     };
                     if (target == null || ClassVariableWritten(target) is not string name) continue;
-                    file = m.Decl.File;
-                    diagnostics.Warning(file, target.Span,
-                        $"{runner} runs {m.Decl.Name} on another thread, which shares '{name}' with the rest of the program: " +
-                        "write it in a locked block, or with atomic");
+                    first ??= target;
+                    if (!written.Contains(name)) written.Add(name);
                 }
+                if (first == null) continue;
+                string names = string.Join(", ", written.Take(written.Count - 1).Select(w => $"'{w}'"));
+                names += (names != "" ? " and " : "") + $"'{written[^1]}'";
+                bool one = written.Count == 1;
+                string them = one ? "it" : "them";
+                file = m.Decl.File;
+                diagnostics.Warning(file, first.Span,
+                    $"{runner} runs {m.Decl.Name} on another thread, which shares {names} with the rest of the program. This may be fine: " +
+                    $"PHI can't see whether two threads ever use {them} at the same moment. If that can happen, write {them} in a locked block " +
+                    $"or with atomic, or use {(one ? "a variable" : "variables")} of the method's own instead");
             }
         }
 
