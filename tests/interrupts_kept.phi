@@ -1,0 +1,114 @@
+# An interrupt can come between any two instructions, so an [isr] method leaves every register as it found it, and the
+# flags: a block of assembly fills them, raises the interrupt, whose method uses them all, and counts the ones that changed.
+# (Runs as 16-bit and 32-bit.)
+phi.InterruptsKept:Library
+{
+	int calls: 0;
+	int work: 0;
+	u8 bytes[8];
+
+	call OS.SetInterruptHandler: 0x80 addr Busy;
+	int changed: 0;
+	int times: 0;
+	while times < 50
+		int now: 0;
+		call now is asm.Interrupted;
+		changed++ now;
+		times++;
+	;;
+	debug 'interrupts: ' calls ', work: ' work '\n';
+	debug 'registers changed: ' changed '\n';
+
+	[isr Busy]
+		calls++;
+		int a: calls * 7;
+		int b: a % 5 + 3;
+		int c: a / b;
+		while int i: 0; i < 8; i++;
+			bytes:i is ((a + i * c) & 127) as u8;
+		;;
+		# (a pointer: a 16-bit program reaches what it's at by a segment register)
+		ptr<u16> screen: 0xB8000;
+		u16 was: screen:5;
+		screen:5 is 0x0741;
+		int sum: b;
+		while each one in bytes
+			sum++ one * b - c;
+		;;
+		if screen:5 is 0x0741
+			sum++;
+		;;
+		screen:5 is was;
+		work is (work + sum) % 10007;
+	[end]
+}
+
+# eax = how many of the registers (and the carry flag) weren't what they were
+asm.Interrupted
+{
+	push ebp
+	push ebx
+	push esi
+	push edi
+	xor ecx, ecx
+	mov cx, fs
+	push ecx
+	mov eax, 0x11111111
+	mov ebx, 0x22222222
+	mov ecx, 0x33333333
+	mov edx, 0x44444444
+	mov esi, 0x55555555
+	mov edi, 0x66666666
+	mov ebp, 0x77777777
+	stc
+	int 0x80
+	pushfd
+	cmp eax, 0x11111111
+	mov eax, 0
+	je .a
+	inc eax
+.a:
+	cmp ebx, 0x22222222
+	je .b
+	inc eax
+.b:
+	cmp ecx, 0x33333333
+	je .c
+	inc eax
+.c:
+	cmp edx, 0x44444444
+	je .d
+	inc eax
+.d:
+	cmp esi, 0x55555555
+	je .si
+	inc eax
+.si:
+	cmp edi, 0x66666666
+	je .di
+	inc eax
+.di:
+	cmp ebp, 0x77777777
+	je .bp
+	inc eax
+.bp:
+	pop ebx
+	test ebx, 1
+	jnz .flags
+	inc eax
+.flags:
+	mov ebx, eax
+	xor eax, eax
+	mov ax, fs
+	pop ecx
+	cmp ax, cx
+	je .fs
+	inc ebx
+.fs:
+	mov eax, ebx
+	pop edi
+	pop esi
+	pop ebx
+	pop ebp
+	ret
+}

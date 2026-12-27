@@ -406,8 +406,8 @@ const NODES = [
 
   { id: "unittests", g: "tools", x: 30, y: 1025, t: "Unit tests", s: "Phi.Compiler.Tests · 5.9k",
     files: [["Compiler/Phi.Compiler.Tests/", "32 files"]],
-    what: "756 xUnit tests of the compiler itself: the lexer, templates, layout, division, the fuzzers, the language server, formatting and more. They call the compiler directly and need no QEMU. Run them with `dotnet test`. One of them, asked for with `PHI_ASM_SNAPSHOT`, hashes the x86 code of every test and sample on every system: a change meant for another back end shows there as no difference at all.",
-    when: ["Any compiler change. Run these first: they take under a minute.", "A change that shouldn't touch x86's code: record the snapshot before it and check it after (AsmSnapshotTests.cs)."] },
+    what: "756 xUnit tests of the compiler itself: the lexer, templates, layout, division, the fuzzers, the language server, formatting and more. They call the compiler directly and need no QEMU. Run them with `dotnet test`.",
+    when: ["Any compiler change. Run these first: they take under a minute."] },
   { id: "editor", g: "tools", x: 250, y: 1025, t: "Editor support", s: "LanguageServer.cs · 535.7k",
     files: [["Phi.Cli/LanguageServer.cs", "535"], ["Language/ProgramIndex.cs", "482"], ["Phi.Cli/SourceCheck.cs", "422"], ["Language/Formatter.cs", "239"], ["Phi.Cli/Formatting.cs", "59"]],
     what: "`phi lsp` (the Language Server Protocol for editors), `phi check` and `phi fmt`. SourceCheck checks one file as what it is, without building it. ProgramIndex finds definitions and completions. Formatter lays out a file without changing its meaning.",

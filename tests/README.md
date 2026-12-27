@@ -8,8 +8,12 @@ program, boots it headless in QEMU and compares the output (line endings and tra
 whitespace are ignored). `log` and `debug` both write to the COM1 serial port, which is
 what the tests read.
 
-What's here tests PHI itself: that a program is turned into the right assembly and machine code
-and then does what it says, and that a wrong one gets the right error. The parts of the standard
+What's here tests PHI itself: that a program does what it says once it's compiled and assembled,
+and that a wrong one gets the right error. **A test checks what comes out of the program, never the
+code the compiler wrote for it**: the code changes whenever the optimiser gets better, and the
+program's answers don't. So a test of an optimisation is a program whose answers would be wrong if
+the optimisation were (`opt_ranges_program`: every index that's out of range still stops on its
+line). The parts of the standard
 library that aren't the language's have their tests in **`tests/stdlib/`**: the network, the web
 and TLS, cryptography, sound, windows and drawing. `phi test` leaves those out; run them after a
 change to that part of `lib/`. A test in either needs nothing from outside this computer: no web
@@ -136,8 +140,8 @@ library isn't on the computer is set aside and named (`SKIP`), not failed.
 A test of `phi` itself says so with a comment line, `# runs phi: why`. It's given the `phi` whose tests these are, as
 the setting `PHI_TESTED`, and the folder it's in, as `PHI_TESTS`, and it runs only as a program of the computer's own.
 `phi_itself_program.phi` is the one there is: it puts every case in `phi_itself/` to it. `messages.cases` has programs with
-the messages `phi check` must have for each, `builds.cases` programs with what the assembly `phi build` writes for
-each must have in it, or what it must say, `layout.cases` files with how `phi fmt` lays them out, and `server.cases`
+the messages `phi check` must have for each, `builds.cases` programs with what `phi build`
+must say of each, `layout.cases` files with how `phi fmt` lays them out, and `server.cases`
 conversations with `phi lsp`; it also checks that `phi fuzz` makes the same programs from a seed on every system. A new
 message, or a mistake fixed in one, is a case there: each file says at its top how one is written.
 
@@ -439,21 +443,6 @@ PHI_IR_VERIFY=1 phi build x.phi --target macos    # says if two live values were
 PHI_OPT_OFF=same,hoist phi run x.phi --target linux64     # the optimiser's steps left out (docs/architecture.md lists them)
 PHI_INLINE_TRACE=1 phi build x.phi --target macos # each method put in where it's called
 ```
-
-## x86's code kept still: `PHI_ASM_SNAPSHOT`
-
-A change meant for one back end shouldn't move the other. `AsmSnapshotTests` (in the
-compiler's unit tests, only when asked for) builds every test and sample for every x86 system
-and hashes the assembly, so a difference of one instruction anywhere shows:
-
-```
-PHI_ASM_SNAPSHOT=snap.txt PHI_ASM_SNAPSHOT_MODE=record dotnet test --filter AsmSnapshot   # before the change
-PHI_ASM_SNAPSHOT=snap.txt dotnet test --filter AsmSnapshot                               # after: fails on any build that differs
-```
-
-`PHI_IR=0` and `PHI_IR32=0` are read once, so each needs a run and a file of its own. A
-change that's meant to move x86's code is recorded again after it, with what changed
-(which builds, and why) said in the commit.
 
 ## Every width of number: `number_widths`, `float_widths`
 

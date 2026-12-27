@@ -26,9 +26,6 @@ namespace Phi.Compiler.Tests
                 return;
             }
             Assert.True(result.Success, string.Join("\n", result.Diagnostics));
-            string text = result.Units.Single().Text;
-            Assert.Contains("sub " + (host.Is64() ? "rsp" : "esp") + ", 4096", text);
-            Assert.DoesNotContain($"sub esp, {bytes}", text);
         }
 
         [Fact]
@@ -39,19 +36,6 @@ namespace Phi.Compiler.Tests
         }
 
         static string Errors(CompileResult result) => string.Join("\n", result.Diagnostics.Select(d => d.Message));
-
-        [Theory]
-        [InlineData(Host.Linux, "org 0x8048000", "db 0x7F, 'ELF'")]
-        [InlineData(Host.Windows, "org 0x400000", "db 'PE', 0, 0")]
-        public void AProgramGetsTheSystemsHeaders(Host host, string org, string header)
-        {
-            CompileResult result = Compile(Program("log 'hi';"), host);
-            Assert.True(result.Success, Errors(result));
-            string text = result.Units.Single().Text;
-            Assert.Contains(org, text);
-            Assert.Contains(header, text);
-            Assert.Contains("phi_image_end:", text);
-        }
 
         [Theory]
         [InlineData("ptr<u8> p: new u8[8];\n int n: p;", Severity.Error, "'n' is an int, which keeps only 32 bits of this pointer")]
@@ -75,21 +59,6 @@ namespace Phi.Compiler.Tests
             CompileResult result = Compile(Program(body), Host.Linux64);
             Assert.True(result.Success, Errors(result));
             Assert.DoesNotContain(result.Diagnostics, d => d.Message.Contains("32 bits of this") || d.Message.Contains("top half"));
-        }
-
-        [Fact]
-        public void EachSystemHasItsOwnRuntime()
-        {
-            string linux = Compile(Program("call OS.Sleep: 1;"), Host.Linux).Units.Single().Text;
-            string windows = Compile(Program("call OS.Sleep: 1;"), Host.Windows).Units.Single().Text;
-            // OS.Sleep is the system's PHI module's (lib/phi/host/time_*.phi), by its own calls
-            Assert.Contains("call M_HostTime_Sleep", linux);
-            Assert.Contains("; sys.NanoSleep, system call 162", linux);
-            Assert.Contains("call M_HostTime_Sleep", windows);
-            Assert.Contains("; Kernel32.Sleep, from kernel32.dll", windows);
-            Assert.DoesNotContain("OS_Sleep:", linux + windows);
-            Assert.Contains("phi_imports:", windows);
-            Assert.DoesNotContain("int 0x80", windows);
         }
 
         [Theory]
@@ -135,17 +104,6 @@ namespace Phi.Compiler.Tests
             Diagnostic error = Assert.Single(result.Diagnostics, d => d.Severity == Severity.Error);
             Assert.Contains("in a PHI OS program", error.Message);
             Assert.StartsWith("net.tcp", error.Message);
-        }
-
-        [Fact]
-        public void TextHasWorksInEveryProgram()
-        {
-            foreach (Host host in new[] { Host.PhiOS, Host.Linux, Host.Windows })
-            {
-                CompileResult result = Compile(Program("str t: 'abc';\n\tlog (t has 'b');"), host);
-                Assert.True(result.Success, Errors(result));
-                Assert.Contains("phi_str_has:", result.Units.Single().Text);
-            }
         }
 
         // one mistake, one error: a call's new object used before it's stored was said up to

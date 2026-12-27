@@ -1,10 +1,16 @@
 counted: 1292621952
 masked: 30000 226 245
 str: 1769157558 tick_12345:_one_more_line_of_text
-caught: index out of range on line 111 in opt_proved_program.phi
-caught: index out of range on line 83 in opt_proved_program.phi
-caught: index out of range on line 92 in opt_proved_program.phi
-caught: index out of range on line 98 in opt_proved_program.phi
-caught: index out of range on line 104 in opt_proved_program.phi
+caught: index out of range on line 134 in opt_proved_program.phi
+caught: index out of range on line 106 in opt_proved_program.phi
+caught: index out of range on line 115 in opt_proved_program.phi
 caught: index out of range on line 121 in opt_proved_program.phi
+caught: index out of range on line 127 in opt_proved_program.phi
+caught: index out of range on line 144 in opt_proved_program.phi
+caught: index out of range on line 149 in opt_proved_program.phi
+caught: index out of range on line 156 in opt_proved_program.phi
+caught: index out of range on line 166 in opt_proved_program.phi
+caught: index out of range on line 171 in opt_proved_program.phi
+caught: index out of range on line 176 in opt_proved_program.phi
+caught: index out of range on line 181 in opt_proved_program.phi
 done

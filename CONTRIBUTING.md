@@ -55,9 +55,9 @@ click a box for its files, or pick a symptom to see where to look first. Some co
   few hundred: each run writes new programs, and they find what the fixed tests don't. After
   a change to code that reads what others send (DNS, certificates, TLS, HTTP), run `phi fuzz
   parsers`.
-- **A change meant for one back end shouldn't move the other.** Record x86's code before it
-  and check it after: `PHI_ASM_SNAPSHOT=FILE PHI_ASM_SNAPSHOT_MODE=record dotnet test --filter
-  AsmSnapshot`, then the same without the mode.
+- **Test what the program does, not the code it's made of.** A test runs a program and reads
+  what it prints, or reads the error it gets. None looks for instructions in the generated
+  code, which changes whenever the optimiser gets better.
 - **Update the docs** if you changed what PHI accepts or does: [docs/language.md](docs/language.md)
   for the language, the tutorial if an example changes, and [Plan.md](Plan.md) if you finished
   part of the roadmap.

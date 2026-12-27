@@ -61,14 +61,6 @@ namespace Phi.Compiler.Tests
         }
 
         [Fact]
-        public void AtWorksIn16BitCode()
-        {
-            CompileResult result = Compile(Structs + "phi.B:Bootloader\n{\n new Point p at 0xB8000;\n p.x is 1;\n}\n");
-            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
-            Assert.Contains("[fs:ebx]", result.Units[0].Text);
-        }
-
-        [Fact]
         public void A16BitProgramCantAllocate() =>
             AssertError(Structs + "phi.B:Bootloader\n{\n new Point p;\n}\n", "new needs a heap");
 
@@ -83,22 +75,6 @@ namespace Phi.Compiler.Tests
             Assert.True(ok.Success, string.Join("\n", ok.Diagnostics));
 
             AssertError("struct.Point\n{\n i16 x;\n}\nphi.P:Program\n{\n new Point a at 0x1000;\n}\n", "can't place an object at an address");
-        }
-
-        [Fact]
-        public void OwnedLocalsAreFreedWhenTheMethodEnds()
-        {
-            string asm = Compile(Kernel("call M;\n[M]\n new Node n;\n[end]")).Units[0].Text;
-            Assert.Contains("call phi_free_Node", asm);
-            Assert.Contains("phi_free_Node:", asm);
-        }
-
-        [Fact]
-        public void AReturnedObjectIsHandedOverNotFreed()
-        {
-            string asm = Compile(Kernel("new Point p: (Make);\n[Make]\n new Point made: 1 2;\n[end: made]")).Units[0].Text;
-            Assert.Contains("handed to the caller", asm);
-            Assert.DoesNotContain("phi_clone_Point:", asm);
         }
 
         [Fact]

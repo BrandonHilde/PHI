@@ -21,24 +21,7 @@ namespace Phi.Compiler.Tests
 
         static string Errors(CompileResult result) => string.Join("\n", result.Diagnostics.Select(d => d.Message));
 
-        const string Main = "use raw_linux;\nuse raw_windows;\nphi.Test:Program\n{\n log (Raw.Which) '\\n';\n}\n";
         const string LinuxRaw = "phi.Raw:Linux\n{\n [Which]\n [end: 1]\n}\n";
-        const string WindowsRaw = "phi.Raw:Windows\n{\n [Which]\n [end: 2]\n}\n";
-
-        [Theory]
-        [InlineData(Host.Linux, "raw_linux.phi")]
-        [InlineData(Host.Linux64, "raw_linux.phi")]
-        [InlineData(Host.Windows, "raw_windows.phi")]
-        [InlineData(Host.Windows64, "raw_windows.phi")]
-        public void EachSystemBuildsItsOwnVersionOfAModule(Host host, string built)
-        {
-            CompileResult result = Build(host, ("main.phi", Main), ("raw_linux.phi", LinuxRaw), ("raw_windows.phi", WindowsRaw));
-            Assert.True(result.Success, Errors(result));
-            string text = result.Units.Single().Text;
-            Assert.Contains($"; method Raw.Which", text);
-            Assert.Contains(built, text);
-            Assert.DoesNotContain(built == "raw_linux.phi" ? "raw_windows.phi" : "raw_linux.phi", text.Replace("use raw_", ""));
-        }
 
         [Fact]
         public void ANameWithNoVersionForTheSystemSaysWhichItHas()
@@ -66,40 +49,6 @@ namespace Phi.Compiler.Tests
             CompileResult result = Build(Host.Linux, ("main.phi", "use raw_linux;\nphi.Test:Program\n{\n log (Raw.Which) '\\n';\n}\n"),
                                          ("raw_linux.phi", LinuxRaw + "phi.Shared:Library\n{\n}\n"));
             Assert.Contains("this file is for :Linux (Raw), so each of its classes is too; Shared (:Library) goes in a file of its own", Errors(result));
-        }
-
-        const string Calls32 = "phi.Raw:Linux32\n{\n [Say]\n  int n: (sys.Write: 1 'hi' 2);\n [end]\n [Pid]\n [end: (sys.GetPid)]\n}\n" +
-                               "sys.Write: 4  int fd  ptr<u8> data  u32 length;\nsys.GetPid: 20;\n";
-
-        [Fact]
-        public void ASystemCallsValuesGoInTheRegistersOfInt0x80()
-        {
-            CompileResult result = Build(Host.Linux, ("main.phi", "use raw;\nphi.Test:Program\n{\n call Raw.Say;\n log (Raw.Pid);\n}\n"), ("raw.phi", Calls32));
-            Assert.True(result.Success, Errors(result));
-            string text = result.Units.Single().Text;
-            Assert.Contains("; sys.Write, system call 4", text);
-            int at = text.IndexOf("; sys.Write, system call 4");
-            string call = text[at..text.IndexOf("int 0x80", at)];
-            // the values pushed in order, then taken off the last first: length, data, fd
-            Assert.True(call.IndexOf("pop edx") < call.IndexOf("pop ecx") && call.IndexOf("pop ecx") < call.IndexOf("pop ebx"), call);
-            Assert.Contains("mov eax, 4", call);
-            Assert.Contains("mov eax, 20", text);
-        }
-
-        [Fact]
-        public void A64BitSystemCallUsesSyscallAndItsRegisters()
-        {
-            string module = "phi.Raw:Linux64\n{\n [Open]\n [end: (sys.OpenAt: -100 'x' 0 0)]\n}\nsys.OpenAt: 257  int dir  ptr<u8> path  int flags  int mode;\n";
-            CompileResult result = Build(Host.Linux64, ("main.phi", "use raw;\nphi.Test:Program\n{\n log (Raw.Open);\n}\n"), ("raw.phi", module));
-            Assert.True(result.Success, Errors(result));
-            string text = result.Units.Single().Text;
-            int at = text.IndexOf("; sys.OpenAt, system call 257");
-            Assert.True(at >= 0, text);
-            string call = text[at..(text.IndexOf("syscall", at) + 7)];
-            Assert.Contains("pop r10", call);   // the fourth value: r10, not rcx (syscall changes rcx)
-            Assert.Contains("pop rdi", call);
-            Assert.Contains("mov eax, 257", call);
-            Assert.DoesNotContain("int 0x80", call);
         }
 
         [Fact]
@@ -137,39 +86,6 @@ namespace Phi.Compiler.Tests
                               " [Upper: ptr<u8> text: 0;]\n [end: (User32.CharUpperA: text)]\n}\n" +
                               "User32.MessageBeep: u32 kind;\nUser32.CharUpperA: ptr<u8> text: ptr<u8>;\n" +
                               "User32.MessageBoxA: ptr<u8> window  ptr<u8> text  ptr<u8> title  u32 kind;\n";
-
-        [Theory]
-        [InlineData(Host.Windows, "call [phi_outside_user32_dll_MessageBeep]")]
-        [InlineData(Host.Windows64, "call [rel phi_outside_user32_dll_MessageBeep]")]
-        public void AnOutsideFunctionIsInTheImportTableAndCalledThroughIt(Host host, string call)
-        {
-            CompileResult result = Build(host, ("main.phi", "use win;\nphi.Test:Program\n{\n log (Win.Beep);\n}\n"), ("win.phi", User32));
-            Assert.True(result.Success, Errors(result));
-            string text = result.Units.Single().Text;
-            // (the runtime's own modules call kernel32.dll and winmm.dll too, so user32.dll's place in the list varies)
-            Assert.Matches(@"phi_outside_\d+_name: db 'user32.dll', 0", text);
-            Assert.Contains(call, text);
-            Assert.Contains("PHI_OUTSIDE_DESCRIPTORS", text);
-            Assert.Contains("db 'MessageBeep', 0", text);
-            Assert.Contains("db 'CharUpperA', 0", text);
-            Assert.DoesNotContain("'MessageBoxA'", text);  // declared but never called: not in the table
-        }
-
-        [Fact]
-        public void A64BitOutsideCallKeepsTheStackAlignedWithRoomForTheFunction()
-        {
-            string module = "use 'kernel32.dll' as Kernel32;\nphi.Win:Windows\n{\n [Wide]\n [end: (Kernel32.MultiByteToWideChar: 65001 0 'hi' -1 0 0)]\n}\n" +
-                            "Kernel32.MultiByteToWideChar: u32 page  u32 flags  ptr<u8> text  int length  ptr<u16> wide  int room;\n";
-            CompileResult result = Build(Host.Windows64, ("main.phi", "use win;\nphi.Test:Program\n{\n log (Win.Wide);\n}\n"), ("win.phi", module));
-            Assert.True(result.Success, Errors(result));
-            string text = result.Units.Single().Text;
-            int at = text.IndexOf("; Kernel32.MultiByteToWideChar, from kernel32.dll");
-            string call = text[at..text.IndexOf("pop r12", at)];
-            Assert.Contains("sub rsp, 48", call);          // 32 bytes of shadow space and two values on the stack
-            Assert.Contains("and rsp, -16", call);
-            Assert.Contains("mov [rsp + 40], rax", call);  // the sixth value
-            Assert.Contains("mov r9, [r12 + 16]", call);   // the fourth
-        }
 
         [Theory]
         // in a module for another system, or none
@@ -225,56 +141,6 @@ namespace Phi.Compiler.Tests
         }
 
         [Theory]
-        [InlineData("log 'hi';", new string[0], new[] { "M_HostTime", "M_HostFiles", "M_HostNet" })]
-        [InlineData("call OS.Sleep: 1;", new[] { "M_HostTime_Sleep" }, new[] { "M_HostFiles", "M_HostNet" })]
-        [InlineData("log (OS.FileSize: 'x');", new[] { "M_HostFiles_FileSize" }, new[] { "M_HostTime", "M_HostNet" })]
-        [InlineData("log (OS.NetAddress);", new[] { "M_HostNet_NetAddress" }, new[] { "M_HostTime", "M_HostFiles" })]
-        public void AProgramGetsOnlyThePartsOfItsSystemItUses(string body, string[] has, string[] hasNot)
-        {
-            foreach (Host host in new[] { Host.Linux, Host.Linux64, Host.Windows, Host.Windows64 })
-            {
-                CompileResult result = Build(host, ("main.phi", "phi.Test:Program\n{\n " + body + "\n}\n"));
-                Assert.True(result.Success, Errors(result));
-                string text = result.Units.Single().Text;
-                foreach (string s in has) Assert.Contains(s, text);
-                foreach (string s in hasNot) Assert.DoesNotContain(s, text);
-                if (body.Contains("Net") == false) Assert.DoesNotContain("ws2_32", text);
-            }
-        }
-
-        const string Callback = "use 'user32.dll' as User32;\nphi.Win:Windows\n{\n [On: ptr<u8> window: 0; ptr<u8> value: 0;]\n [end: 1]\n" +
-                                " [Go]\n [end: (User32.EnumWindows: addr foreign On 0)]\n}\nUser32.EnumWindows: ptr<u8> callback  ptr<u8> value;\n";
-
-        [Fact]
-        public void A32BitForeignEntryPutsTheValuesInPhisOrderAndTakesThemOff()
-        {
-            CompileResult result = Build(Host.Windows, ("main.phi", "use win;\nphi.Test:Program\n{\n log (Win.Go);\n}\n"), ("win.phi", Callback));
-            Assert.True(result.Success, Errors(result));
-            string text = result.Units.Single().Text;
-            int at = text.IndexOf("phi_foreign_M_Win_On:");
-            Assert.True(at >= 0, text);
-            string entry = text[at..text.IndexOf("ret 8", at)];
-            Assert.True(entry.IndexOf("push dword [ebp + 8]") < entry.IndexOf("push dword [ebp + 12]"), entry);   // the first first
-            Assert.Contains("call M_Win_On", entry);
-            Assert.Contains("add esp, 8", entry);
-        }
-
-        [Fact]
-        public void A64BitForeignEntryTakesTheFirstFourFromRegistersAndKeepsWhatWindowsKeeps()
-        {
-            string module = "use 'user32.dll' as User32;\nphi.Win:Windows\n{\n [On: int a: 0; int b: 0; int c: 0; int d: 0; int e: 0;]\n [end: a]\n" +
-                            " [Go]\n [end: (User32.EnumWindows: addr foreign On 0)]\n}\nUser32.EnumWindows: ptr<u8> callback  ptr<u8> value;\n";
-            CompileResult result = Build(Host.Windows64, ("main.phi", "use win;\nphi.Test:Program\n{\n log (Win.Go);\n}\n"), ("win.phi", module));
-            Assert.True(result.Success, Errors(result));
-            string text = result.Units.Single().Text;
-            int at = text.IndexOf("phi_foreign_M_Win_On:");
-            string entry = text[at..text.IndexOf("call M_Win_On", at)];
-            foreach (string kept in new[] { "push rbx", "push rsi", "push rdi", "push r12", "push r15" }) Assert.Contains(kept, entry);
-            Assert.True(entry.IndexOf("push rcx") < entry.IndexOf("push rdx") && entry.IndexOf("push r8") < entry.IndexOf("push r9"), entry);
-            Assert.Contains("push qword [rbp + 48]", entry);     // the fifth: past the return address, rbp and 32 bytes of room
-        }
-
-        [Theory]
         [InlineData("use 'user32.dll' as User32;\nphi.Win:Windows\n{\n [Go]\n  int n: 1;\n [end: (User32.EnumWindows: addr foreign n 0)]\n}\nUser32.EnumWindows: ptr<u8> callback  ptr<u8> value;\n",
                     Host.Windows, "addr foreign takes a method")]
         [InlineData("use 'user32.dll' as User32;\nphi.Win:Windows\n{\n [On: f16 x: 0;]\n [end: 1]\n [Go]\n [end: (User32.EnumWindows: addr foreign On 0)]\n}\nUser32.EnumWindows: ptr<u8> callback  ptr<u8> value;\n",
@@ -315,15 +181,6 @@ namespace Phi.Compiler.Tests
             CompileResult result = Build(Host.Linux, ("main.phi", structs + "phi.Test:Program\n{\n}\n"));
             Assert.False(result.Success);
             Assert.Contains("a foreign struct holds what C does", Errors(result));
-        }
-
-        [Fact]
-        public void APhiOsProgramHasSystemCallsToo()
-        {
-            string module = "phi.Raw:PhiOS\n{\n [Ticks]\n [end: (sys.Ticks)]\n}\nsys.Ticks: 3;\n";
-            CompileResult result = Build(Host.PhiOS, ("main.phi", "use raw;\nphi.Test:Program\n{\n log (Raw.Ticks);\n}\n"), ("raw.phi", module));
-            Assert.True(result.Success, Errors(result));
-            Assert.Contains("int 0x80", result.Units.Single().Text);
         }
     }
 }

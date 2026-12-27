@@ -1,0 +1,10 @@
+# A PHI OS program that makes its own system calls (kernel32_program_calls.rootfs): the same calls as sys_calls_program
+# makes of Linux, from a :PhiOS module, with none, two, three and four values, and its command line as text.
+use proc.process;
+
+phi.Test:Kernel
+{
+	int code: (Process.Wait: (Process.Spawn: 'CALLS.BIN' 'one two'));
+	log 'exit code: ' code '\n';
+	exit 0;
+}

@@ -1,0 +1,95 @@
+# What a method leaves its caller's variables as: they're kept in registers, and a method that uses the same ones gives
+# them back. Smooth's object is only used by calls of Clip, small enough to be written out in place, so nothing past
+# Smooth's start names the register the object came in: until 2026-11-30 it wasn't given back, and a variable of the
+# caller's was Smooth's object after the call (imagelib's VP8 filters are this shape). Each loop here has more variables
+# alive over its calls than there are registers for them.
+# runs only in 32 and 64 bits: a 16-bit program's methods keep nothing in registers
+use user.math;
+
+struct.Filter
+{
+	int strength;
+
+	[Clip: int v: 0;]
+	[end: (Math.Clamp: v (-128) 127)]
+
+	[Smooth: ptr<u8> q: 0; int step: 0;]
+		int p1: q:(-2 * step);
+		int p0: q:(0 - step);
+		int q0: q:0;
+		int q1: q:step;
+		int a: 3 * (q0 - p0) + (Clip: p1 - q1);
+		int a1: (Clip: (a + 4) >> 3);
+		q:(0 - step) is ((Clip: p0 + a1) & 255) as u8;
+		q:0 is ((Clip: q0 - a1) & 255) as u8;
+	[end]
+
+	[Stronger: int by: 0;]
+		strength++ by;
+	[end: strength]
+}
+
+phi.RegistersKept:Library
+{
+	Filter filter;
+	u8 pixels[64];
+
+	call Fill;
+	debug (Run: 5 7 11) '\n';
+	call Shown;
+	call Fill;
+	debug (Pointers: (addr pixels:16) (addr pixels:40)) '\n';
+	call Shown;
+	debug (Down: 6 100) '\n';
+
+	[Fill]
+		while int i: 0; i < 64; i++;
+			pixels:i is ((i * 37) % 120) as u8;
+		;;
+	[end]
+
+	[Shown]
+		while int i: 0; i < 64; i++;
+			debug pixels:i ' ';
+		;;
+		debug '\n';
+	[end]
+
+	# six variables, each used before the call and after it
+	[Run: int a: 0; int b: 0; int c: 0;]
+		int total: 0;
+		int last: 1;
+		while int i: 4; i < 60; i++;
+			call filter.Smooth: (addr pixels:i) 2;
+			total++ a * i + b;
+			last is last * 3 % 1009 + c;
+			a++;
+			b-- i;
+			c is (c + total) % 97;
+		;;
+		debug a ' ' b ' ' c ' ' last ' ';
+	[end: total]
+
+	# pointers of the caller's, moved along between the calls
+	[Pointers: ptr<u8> from: 0; ptr<u8> to: 0;]
+		int sum: 0;
+		int turns: 0;
+		while turns < 12
+			call filter.Smooth: from 1;
+			call filter.Smooth: to 2;
+			sum++ from:0 * 3 + to:0;
+			from is from + 1;
+			to is to + 1;
+			turns++;
+		;;
+		debug turns ' ' (from - addr pixels) ' ' (to - addr pixels) ' ' (filter.Stronger: turns) ' ';
+	[end: sum]
+
+	# and over calls of itself
+	[Down: int n: 0; int from: 0; : int]
+		if n is 0 return from;
+		int before: from * n;
+		int left: (Down: n - 1 from + 1);
+		int right: (Down: n - 1 from - 2);
+	[end: before + left - right + n]
+}

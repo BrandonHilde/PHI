@@ -269,9 +269,8 @@ built ("… which macOS programs can't do yet"), so `phi test --target macos` ru
 tests that build.
 
 - **One form, two back ends.** The IR builder is shared. What only ARM's builds do is behind
-  its `arm` switch, so x86's code stays as it was: a test, `AsmSnapshotTests`, hashes the
-  x86 code of every test and sample on every system (asked for with `PHI_ASM_SNAPSHOT`), and
-  a change meant for ARM shows there as no difference at all.
+  its `arm` switch, so x86's code stays as it was, and the
+  tests' programs run on both: the same source has to print the same.
 - **The same answers.** What x86's instructions do and ARM's don't is made the same, so the
   tests' expected output is shared: dividing by zero (and the smallest number by -1) is the
   same error with its line, a float turned into a whole number out of range gives x86's
@@ -448,7 +447,6 @@ class variables.
 | the tutorial's examples | `docs/examples/*.phi` | `phi test docs/examples` |
 | random programs with known output | written as it runs; wrong ones kept in `fuzz-failures/` | `phi fuzz code`, `numbers`, `objects` |
 | speed against C and C# | `bench/` (results in `bench/RESULTS.md`, from x86 Linux) | `phi compare` |
-| x86's code, unchanged by a change meant for something else | every test and sample, hashed | `PHI_ASM_SNAPSHOT=FILE dotnet test --filter AsmSnapshot` |
 | the code libraries, PHI OS | `../PHI-Code-Library`, `../PHI-OS` | `pwsh ./build.ps1 -Test`, `./test.sh` |
 
 A QEMU test is `NAME.phi` plus one of:

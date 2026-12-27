@@ -1,0 +1,16 @@
+use support.raw_phios;
+
+phi.Calls:Program
+{
+	str line: [40];
+	line is (OS.Arguments);
+	log 'given: ' line '\n';
+	log 'has two: ' (line has 'two') ', has three: ' (line has 'three') '\n';
+	log 'its number: ' ((Raw.Pid) is (OS.CurrentTask)) '\n';
+	log 'time goes on: ' ((Raw.Ticks) <= (OS.GetTicks)) '\n';
+	log 'its name: ' (Raw.Name) '\n';
+	log 'written: ' (Raw.Write: 'RAW.TXT' 'written by a system call' 24) '\n';
+	log 'read from 11: ' (Raw.Read: 'RAW.TXT' 11) '\n';
+	log 'a file that isn\'t there: ' (Raw.Size: 'NOT.TXT') '\n';
+	exit 7;
+}

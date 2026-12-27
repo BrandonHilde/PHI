@@ -17,15 +17,13 @@ namespace Phi.Compiler.Tests
         static string Program(string body) => "phi.P:Program\n{\n" + body + "\n}\n";
 
         [Fact]
-        public void ProgramsAreFlat32BitBinariesAtTheUserAddress()
+        public void AProgramIsOneFileThatDoesntBootOnItsOwn()
         {
             CompileResult result = Compile(Program("log 'hi';"));
             Assert.True(result.Success, string.Join("\n", result.Diagnostics));
             var unit = Assert.Single(result.Units);
             Assert.Equal(UnitKind.Program, unit.Kind);
-            Assert.Contains("org 0x40000000", unit.Text);
             Assert.Empty(result.BootStages);           // not bootable on its own
-            Assert.DoesNotContain("phi_interrupts_init", unit.Text);
         }
 
         // OS.ThreadStart gives its method the value, so the method may take it: one number or pointer
@@ -60,37 +58,10 @@ namespace Phi.Compiler.Tests
         }
 
         [Fact]
-        public void OutputIsASystemCallAndWholeLinesAreFlushed()
-        {
-            string asm = Compile(Program("log 'a' 1;")).Units[0].Text;
-            Assert.Contains("int 0x80", asm);
-            Assert.Contains("call phi_flush", asm);
-            Assert.DoesNotContain("0xB8000", asm);     // never the screen directly
-        }
-
-        [Fact]
-        public void ExitAndTheEndOfTheProgramAreSystemCalls()
-        {
-            string asm = Compile(Program("exit 3;")).Units[0].Text;
-            Assert.Contains("jmp phi_exit", asm);
-            Assert.DoesNotContain("out dx, al", asm);  // not QEMU's debug exit port
-        }
-
-        [Fact]
         public void SpawnTakesText()
         {
             CompileResult result = Compile(Program("int pid: 0;\ncall pid is OS.Spawn: 'X.BIN';\ncall pid is OS.Wait: pid;"));
             Assert.True(result.Success, string.Join("\n", result.Diagnostics));
-        }
-
-        [Fact]
-        public void TheCommandLineIsText()
-        {
-            CompileResult result = Compile(Program("log (OS.Arguments);"));
-            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
-            string asm = result.Units[0].Text;
-            Assert.Contains("call phi_print\n", asm.Replace("\r", ""));    // printed as text,
-            Assert.DoesNotContain("phi_print_uint", asm);                  // not as a number
         }
 
         [Theory]
@@ -118,18 +89,6 @@ namespace Phi.Compiler.Tests
         [InlineData("call OS.SetupKeyboardInterupt;", "only through the kernel's system calls")]
         [InlineData("call OS.StartMultitasking;", "only through the kernel's system calls")]
         public void ProgramsCantTouchHardware(string body, string message) => AssertError(Program(body), message);
-
-        [Theory]
-        [InlineData("ptr<u8> p: new u8[4];\nfree p;")]
-        [InlineData("str name: 'grows';\nname++ ' longer';\nlog name;")]
-        public void ProgramsGetTheirOwnHeap(string body)
-        {
-            CompileResult result = Compile(Program(body));
-            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
-            var unit = Assert.Single(result.Units);
-            Assert.Contains("OS_Grow", unit.Text);          // memory.program_heap, not the kernel's
-            Assert.DoesNotContain("Frames", unit.Text);
-        }
 
         [Fact]
         public void ProgramsCantMixWithKernelClasses() =>

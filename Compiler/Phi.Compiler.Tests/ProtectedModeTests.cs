@@ -23,9 +23,6 @@ namespace Phi.Compiler.Tests
 
             AsmUnit kernel = Assert.Single(result.Units);
             Assert.Equal(UnitKind.Kernel, kernel.Kind);
-            Assert.Contains("bits 32", kernel.Text);
-            Assert.Contains("org 0x100000", kernel.Text);
-            Assert.Contains("call phi_console_init", kernel.Text); // the console continues below the BIOS text
 
             Assert.Equal(new[] { "stage1", "stage2" }, result.BootStages.Select(s => s.Name));
         }
@@ -35,15 +32,7 @@ namespace Phi.Compiler.Tests
         {
             CompileResult result = Compile("phi.B:Bootloader\n{\n log 'hi';\n}\n");
             Assert.Empty(result.BootStages);
-            Assert.Contains("bits 16", Assert.Single(result.Units).Text);
-        }
-
-        [Fact]
-        public void PointersAreFlatIn32BitCode()
-        {
-            string asm = Compile("phi.K:Kernel\n{\n ptr<u16> vga: 0xB8000;\n int i: 3;\n vga:i is 1;\n}\n").Units[0].Text;
-            Assert.DoesNotContain("mov fs, cx", asm);   // the 16-bit way of reaching far memory
-            Assert.Contains("[ebx]", asm);
+            Assert.Single(result.Units);
         }
 
         [Fact]
@@ -62,22 +51,6 @@ namespace Phi.Compiler.Tests
         public void KernelsCantMixIn16BitClasses() =>
             AssertError("phi.K:Kernel\n{\n}\nphi.B:Bootloader\n{\n}\n", "is 16-bit code");
 
-        [Fact]
-        public void AskUsesTheKeyboardDriver()
-        {
-            string asm = Compile("phi.K:Kernel\n{\n str s: [5];\n ask s;\n}\n").Units[0].Text;
-            Assert.Contains("phi_keyboard_irq:", asm);
-        }
-
-        [Fact]
-        public void EveryKernelHasAnInterruptTableAndPanicScreen()
-        {
-            string asm = Compile("phi.K:Kernel\n{\n}\n").Units[0].Text;
-            Assert.Contains("call phi_interrupts_init", asm);
-            Assert.Contains("lidt", asm);
-            Assert.Contains("phi_panic:", asm);
-        }
-
         [Theory]
         [InlineData("OS.DrawPixel: 1 2 3")]
         [InlineData("Bootloader.EnableVideoMode")]
@@ -90,18 +63,6 @@ namespace Phi.Compiler.Tests
         [InlineData("OS.SoundQueued", "in a kernel it's Ac97.Left, which needs use drivers.ac97;")]
         public void AProgramsCallInAKernelSaysWhatTheKernelUses(string call, string message) =>
             AssertError($"phi.K:Kernel\n{{\n call {call};\n}}\n", message);
-
-        [Fact]
-        public void AProgramsCallInAKernelGoesToTheKernelsVersion()
-        {
-            CompileResult result = Compile("use proc.process;\nphi.K:Kernel\n{\n u8 name[16];\n" +
-                                           "int size: (OS.ReadFile: 'A.TXT' name 16);\ncall OS.TaskName: 1 name;\ncall OS.Kill: 1;\n}\n");
-            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
-            string asm = result.Units[0].Text;
-            Assert.Contains("Fat_ReadFile", asm);
-            Assert.Contains("Process_TaskName", asm);
-            Assert.DoesNotContain("call OS_ReadFile", asm);
-        }
 
         [Theory]
         [InlineData("OS.GetTicks")]

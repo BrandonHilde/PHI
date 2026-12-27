@@ -185,9 +185,6 @@ namespace Phi.Compiler.Tests
             Assert.Contains("items++ item;", text);
             // and what the library's own code calls, which a program must make too
             Assert.Contains("ptr<Stack<int>> made0;", text);
-            // the library holds none of a made struct's code: it's the program's
-            Assert.DoesNotContain("M_016Stack_of_int_end_Push:", result.Units.Single().Text);
-            Assert.Contains("M_016Stack_of_int_end_Push", result.Units.Single().Text);
         }
 
         [Theory]

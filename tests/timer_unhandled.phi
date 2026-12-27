@@ -1,0 +1,19 @@
+# The timer turned on in a program with no [OS.TimerEvent]: its interrupts come, nothing's called, and the program goes on.
+# (Runs as 16-bit and 32-bit.)
+phi.TimerUnhandled:Library
+{
+	call OS.SetupInteruptTimer;
+	int waits: 0;
+	while waits < 40
+		call asm.NextInterrupt;
+		waits++;
+	;;
+	log 'still going';
+	exit 0;
+}
+
+asm.NextInterrupt
+{
+	hlt
+	ret
+}

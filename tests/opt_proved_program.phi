@@ -5,7 +5,9 @@
 # the body only reads and writes characters of).
 # Still checked, each stopping at its own line: a counter that reaches the length (<=), one the
 # loop's body changes, a sum that wraps past an int to below 0, a product that wraps, and a
-# counter read after its loop. (A program: Linux, Windows and macOS give one answer.)
+# counter read after its loop, one that starts below 0 or that's changed through its address, a mask, a shift and a
+# remainder that don't fit, and the caller's str. (A program: Linux, Windows and macOS give
+# one answer.)
 
 phi.OptProvedProgram:Program
 {
@@ -75,6 +77,27 @@ phi.OptProvedProgram:Program
 	if call After throws err
 		log 'caught: ' err '\n';
 	;;
+	# checked: a counter from below 0, one that something else changes, and values that don't fit
+	if call Below throws err
+		log 'caught: ' err '\n';
+	;;
+	if call Reached throws err
+		log 'caught: ' err '\n';
+	;;
+	if call Mask: 4096 throws err
+		log 'caught: ' err '\n';
+	;;
+	if call Shift: 0xFFFFFFFF throws err
+		log 'caught: ' err '\n';
+	;;
+	if call Remainder: -3 throws err
+		log 'caught: ' err '\n';
+	;;
+	# checked: the caller's str
+	str callers: 'some text';
+	if call Past: callers 5000 throws err
+		log 'caught: ' err '\n';
+	;;
 	log 'done\n';
 	exit 0;
 
@@ -119,5 +142,43 @@ phi.OptProvedProgram:Program
 			i++;
 		;;
 		small:i is 6;
+	[end]
+
+	[Below]
+		while int i: -1; i < 8; i++;
+			small:i is 7;
+		;;
+	[end]
+
+	[Reached]
+		while int i: 0; i < 8; i++;
+			call Set: (addr i) 9;
+			small:i is 8;
+		;;
+	[end]
+
+	[Set: ptr<int> at_: 0; int to_: 0;]
+		at_:0 is to_;
+	[end]
+
+	[Mask: u32 v: 0;]
+		counts:(v & 4095) is 1;
+		counts:(v & 4096) is 2;
+	[end]
+
+	[Shift: u32 v: 0;]
+		counts:(v >> 20) is 3;
+		counts:(v >> 19) is 4;
+	[end]
+
+	# (an int's remainder is below 0 when the int is)
+	[Remainder: int v: 0;]
+		small:(v % 8) is 9;
+	[end]
+
+	[Past: str text; int from: 0;]
+		while int k: 0; k < text.len; k++;
+			text:(from + k) is 'w';
+		;;
 	[end]
 }

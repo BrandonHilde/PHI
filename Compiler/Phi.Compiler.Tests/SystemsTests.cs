@@ -114,25 +114,6 @@ namespace Phi.Compiler.Tests
         }
 
         [Fact]
-        public void InterruptHandlersSaveEverythingAndReturnWithIret()
-        {
-            string asm = CompileOk(Boot("call OS.SetInterruptHandler: 9 addr H;\n[isr H]\n debug 'x';\n[end]")).Units[0].Text;
-            int start = asm.IndexOf("M_Test_H:");
-            string handler = asm[start..asm.IndexOf("iret", start)];
-            Assert.Contains("pushad", handler);
-            Assert.Contains("popad", handler);
-        }
-
-        [Fact]
-        public void PortsUseDx()
-        {
-            string asm = CompileOk(Boot("out 0x3F8 65;\nu8 s: in 0x3FD;")).Units[0].Text;
-            Assert.Contains("mov dx, 0x3F8", asm);
-            Assert.Contains("out dx, al", asm);
-            Assert.Contains("in al, dx", asm);
-        }
-
-        [Fact]
         public void StandardLibraryFilesCanBeUsed()
         {
             CompileOk("use drivers.vga_text;\nphi.B:Bootloader\n{\n call Bootloader.JumpToSectorTwo;\n}\nphi.K:OS\n{\n call Vga.Print: 'hi';\n}\n");

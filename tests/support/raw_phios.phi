@@ -1,0 +1,34 @@
+# PHI OS's system calls as kernel32_program_calls makes them: by their numbers (lib/x86_32_user/system.asm).
+phi.Raw:PhiOS
+{
+	u8 text[40];
+
+	[Pid: : int]
+	[end: (sys.GetPid)]
+
+	[Ticks: : int]
+	[end: (sys.Ticks)]
+
+	[Name: : ptr<u8>]
+		call sys.TaskName: (sys.GetPid) text;
+	[end: addr text]
+
+	[Size: str path; : int]
+	[end: (sys.FileSize: path)]
+
+	[Write: str path; ptr<u8> data: ''; int length: 0; : int]
+	[end: (sys.WriteFile: path data length)]
+
+	[Read: str path; int from: 0; : ptr<u8>]
+		int got: (sys.ReadFileAt: path from text 39);
+		if got < 0 return 'nothing';
+		text:got is 0;
+	[end: addr text]
+}
+
+sys.GetPid: 6;
+sys.Ticks: 5;
+sys.WriteFile: 18  ptr<u8> path  ptr<u8> data  int length;
+sys.FileSize: 21  ptr<u8> path;
+sys.TaskName: 23  int task  ptr<u8> to_;
+sys.ReadFileAt: 31  ptr<u8> path  int from  ptr<u8> to_  int most;

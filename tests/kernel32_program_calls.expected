@@ -1,0 +1,9 @@
+given: one two
+has two: 1, has three: 0
+its number: 1
+time goes on: 1
+its name: CALLS.BIN
+written: 1
+read from 11: a system call
+a file that isn't there: -1
+exit code: 7
