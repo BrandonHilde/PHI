@@ -153,7 +153,7 @@ static class FormDump
         foreach (string t in fn.OwnedTexts) o.Append($" text {t}\\n");
         foreach (var (home, objects) in fn.OwnedViews) o.Append($" view {home} {objects?.Name ?? "-"}\\n");
         foreach (var (slot, room) in fn.OwnedTableTexts) o.Append($" slot {slot} {room}\\n");
-        foreach (var (home, its) in fn.Owned) o.Append($" owns {home} {its.Name}\\n");
+        foreach (var (home, its, _) in fn.Owned) o.Append($" owns {home} {its.Name}\\n");
         foreach (StructSymbol s in fn.TypeTables) o.Append($" type {s.Name}\\n");
         foreach (var (at, note) in fn.Notes) { o.Append(" note"); AT(at); o.Append($" {note}\\n"); }
         values.Clear();
