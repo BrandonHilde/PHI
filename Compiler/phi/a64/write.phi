@@ -538,12 +538,7 @@ phi.A64:Library
 	# a file's name without its folder, as text written in the program: a byte a character, and ? for one that has none
 	[FileName: Word path: Word.NONE; : Word]
 		ptr<u8> text: (Words.Text: path);
-		int from: 0;
-		while int k: 0; text:k is not 0; k++;
-			if text:k is '/'
-				from is k + 1;
-			;;
-		;;
+		int from: (Paths.NameAt: text);
 		str name: '';
 		while int k: from; text:k is not 0; k++;
 			u8 c: text:k;
