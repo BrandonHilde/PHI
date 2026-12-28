@@ -25,14 +25,18 @@ phi.Opened:Library
 	[KeyOf: ptr<u8> path: ''; : Word]
 		if (Strings.Starts: path 'lib/phi/') return (Small: path);
 		str full: (Paths.Full: path);
+		str parts: full;                  # with a / between its parts on Windows too, as the library's names have
+		if (Paths.IsBetween: '\\')
+			parts is (Strings.Replace: full '\\' '/');
+		;;
 		int at_: -1;
-		while int i: 0; full:i is not 0; i++;
-			if (Strings.Starts: (addr full:i) '/lib/phi/')
+		while int i: 0; parts:i is not 0; i++;
+			if (Strings.Starts: (addr parts:i) '/lib/phi/')
 				at_ is i + 1;
 			;;
 		;;
 		if at_ > 0
-			if (Standard.Has: (addr full:(at_ + 4))) return (Small: (addr full:at_));
+			if (Standard.Has: (addr parts:(at_ + 4))) return (Small: (addr parts:at_));
 		;;
 	[end: (Small: full)]
 

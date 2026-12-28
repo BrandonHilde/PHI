@@ -563,7 +563,20 @@ phi.PhiItself:Program
 		written is (Files.Write: path library);
 		said is (Asked: where 'check user.phi --target linux' addr code);
 		if code is not 1 or not (Strings.Contains: said 'shelf.philib is damaged') call Wrong: 'ALibraryCutShort' 'shelf.philib is damaged' said;
-		call Told: 'edges' 5;
+
+		# one of the standard library's own files, by its place on the disk: it's known as that in the project's program,
+		# which has what it needs of others in it (a Windows path has \ between its parts, and the library's names /)
+		str own_: (Paths.Join: where 'own');
+		new Buffer ahead;
+		if not (Files.Read: (Paths.Join: PhiItself.cases '../../lib/phi/fs/readahead.phi') ahead)
+			call Wrong: 'ALibraryFileByItsPath' 'lib/phi/fs/readahead.phi' 'can\'t read it';
+		;;
+		call Write: (Paths.Join: own_ '.git/HEAD') 'ref: refs/heads/main\n';
+		call Write: (Paths.Join: own_ 'main.phi') 'use user.stream;\nuse user.threads;\nuse fs.readahead;\nphi.Test:Program\n{\n\texit 0;\n}\n';
+		call Write: (Paths.Join: own_ 'lib/phi/fs/readahead.phi') (ahead.Text);
+		said is (Asked: where 'check own/lib/phi/fs/readahead.phi --target windows64' addr code);
+		if code is not 0 call Wrong: 'ALibraryFileByItsPath' 'no errors' said;
+		call Told: 'edges' 6;
 	[end]
 
 	# ---------------------------------------------------------------- what it answers an editor
