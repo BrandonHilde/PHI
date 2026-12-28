@@ -365,7 +365,7 @@ struct.Checker
 	# this file's use from a folder above it
 	[UseFrom: ptr<u8> folder: ''; : str]
 		str relative: (Paths.Relative: folder (Paths.WithExtension: full ''));
-	[end: ('use ' (Strings.Replace: relative '/' '.') ';\n')]
+	[end: ('use ' (Checking.Dotted: relative) ';\n')]
 
 	# ---------------------------------------------------------------- the programs that use it
 
@@ -698,6 +698,20 @@ phi.Checking:Library
 		;;
 	[end]
 
+	# a way to a file as a use names it: net.tls of net/tls, and of net\tls on Windows
+	[Dotted: ptr<u8> way: ''; : str]
+		new Buffer name;
+		while int i: 0; way:i is not 0; i++;
+			if (Paths.IsBetween: way:i)
+				call name.AddByte: '.';
+			;;
+			else
+				call name.AddByte: way:i;
+			;;
+		;;
+		str text: (name.Text);
+	[end: text]
+
 	# Whether a folder above a module's is its project, and not only somewhere it happens to be (a .phi file left in the
 	# temporary folder says nothing): it has a kernel's rootfs, or a file right there uses something in the module's folder.
 	[IsProjectOf: ptr<u8> folder: ''; ptr<u8> module: ''; : bln]
@@ -707,7 +721,7 @@ phi.Checking:Library
 			if not (here.IsFolder: i) continue;
 			if (Strings.Same: here.names:i 'rootfs') or (Strings.Ends: here.names:i '.rootfs') return true;
 		;;
-		str from: (Strings.Replace: (Paths.Relative: folder module) '/' '.');
+		str from: (Checking.Dotted: (Paths.Relative: folder module));
 		while int i: 0; i < here.names.len; i++;
 			if (here.IsFolder: i) or not (Strings.Ends: (Strings.Lower: here.names:i) '.phi') continue;
 			new Buffer text;

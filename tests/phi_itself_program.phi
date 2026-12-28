@@ -576,7 +576,13 @@ phi.PhiItself:Program
 		call Write: (Paths.Join: own_ 'lib/phi/fs/readahead.phi') (ahead.Text);
 		said is (Asked: where 'check own/lib/phi/fs/readahead.phi --target windows64' addr code);
 		if code is not 0 call Wrong: 'ALibraryFileByItsPath' 'no errors' said;
-		call Told: 'edges' 6;
+
+		# a module that finds what it uses from the folder above its own: it's checked as that folder's program names it
+		call Write: (Paths.Join: where 'above/parts/one.phi') 'use parts.two;\nphi.One:Library\n{\n\t[Twice: int k; : int]\n\t[end: (Two.Add: k k)]\n}\n';
+		call Write: (Paths.Join: where 'above/parts/two.phi') 'phi.Two:Library\n{\n\t[Add: int a; int b; : int]\n\t[end: a + b]\n}\n';
+		said is (Asked: where 'check above/parts/one.phi --target linux' addr code);
+		if code is not 0 call Wrong: 'AModuleOfAFolderAbove' 'no errors' said;
+		call Told: 'edges' 7;
 	[end]
 
 	# ---------------------------------------------------------------- what it answers an editor

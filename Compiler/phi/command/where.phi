@@ -203,7 +203,7 @@ phi.Where:Library
 		str routine: (Words.Text: p.routine);
 		str file: (Words.Text: p.file);
 		# (a file as the compiler was given it, or just its name when that was a long way round)
-		if (Strings.Starts: file '../') or (Paths.Root: file) > 0
+		if ((Strings.Starts: file '..') and (Paths.IsBetween: file:2)) or (Paths.Root: file) > 0
 			file is (Paths.Name: file);
 		;;
 		if p.line > 0 return (routine ', ' file ':' p.line ': ' (Words.Text: p.text));

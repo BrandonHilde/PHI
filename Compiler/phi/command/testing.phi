@@ -454,7 +454,7 @@ struct.Tests
 	[end: ((Paths.Name: (Paths.Folder: file)) '/' name)]
 
 	[IsSample: ptr<u8> file: ''; : bln]
-	[end: samples_folder.len > 0 and (Strings.Starts: file (samples_folder '/'))]
+	[end: samples_folder.len > 0 and (Strings.Starts: file samples_folder) and (Paths.IsBetween: file:(samples_folder.len))]
 
 	[LeaveOut: FileNames all; FileNames those;]
 		if those.list.len is 0 return;
