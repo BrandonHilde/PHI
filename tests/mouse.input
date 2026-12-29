@@ -1,4 +1,5 @@
-expect ready
+# its first line, not only ready: a move between its first two reads would give x from before it and y from after
+expect x 0
 mouse_move 40 30
 expect x 40
 mouse_move 500 0
