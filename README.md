@@ -144,7 +144,8 @@ PHI OS's browser is built from them. They aren't in the zip: you build them with
    A downloaded program is one macOS hasn't seen: without that it isn't run, a "phi" Not Opened
    box comes up (answer Done, not Move to Trash) and the terminal waits until it's answered.
 3. **Install QEMU** if you want to boot kernels and PHI OS. Building programs, and running
-   your own system's, needs nothing else installed.
+   your own system's, needs nothing else installed. (On Linux, a
+   program that uses SDL3 needs your distribution's package of it too.)
 
 Then, from the unzipped folder:
 
@@ -154,8 +155,10 @@ phi run samples/raylib/ball.phi --target windows64      a window (or macos, linu
 phi vendor                                              the libraries that come with PHI
 ```
 
-In PowerShell, type `.\phi` for a program in the current folder, or add the folder to your
-`PATH`. [Getting started](docs/getting-started.md) walks through all of it in ten minutes.
+If the folder isn't on your `PATH`, a program in the current folder is `./phi` on Linux and macOS
+and `.\phi` in PowerShell: `./phi run samples/os.phi`. Plain `phi` isn't found there, or is another
+one that you installed before. [Getting started](docs/getting-started.md) walks through all of it
+in ten minutes.
 
 ## Learn PHI
 

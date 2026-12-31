@@ -30,7 +30,7 @@ else (without `obj`, where the build keeps its own working files). Nothing is in
 | Library | Version | `use` | Called as | Licence | What it's for |
 |---|---|---|---|---|---|
 | [raylib](raylib) | 6.2 | `vendor.raylib` | `Ray.` | zlib | games: a window, 2D and 3D drawing, input, sound, with its maths (`raymath`) |
-| [SDL3](sdl3) | 3.4.20 | `vendor.sdl3` | `SDL.` | zlib | windows, input (keyboard, mouse, gamepads, touch), sound, 2D drawing, the GPU |
+| [SDL3](sdl3) | 3.4.20 | `vendor.sdl3` | `SDL.` | zlib | windows, input (keyboard, mouse, gamepads, touch), sound, 2D drawing, the GPU. On Linux it's the system's own (`libSDL3.so.0`), to be installed |
 | [SQLite](sqlite) | 3.54.1 | `vendor.sqlite` | `Sql.` | public domain | a database in one file or in memory, asked in SQL |
 | [Lua](lua) | 5.5.1 | `vendor.lua` | `Lua.` | MIT | the Lua language, to script a program with |
 | [zlib](zlib) | 1.4 | `vendor.zlib` | `Z.` | zlib | compression: deflate, zlib and gzip streams, checksums |

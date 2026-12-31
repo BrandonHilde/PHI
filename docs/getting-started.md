@@ -7,9 +7,11 @@ There are two ways to get `phi`. **A release** is a zip for Windows, Linux or ma
 it anywhere and `phi` is in it, as one file with everything it needs, with the vendor folder of C
 libraries beside it. It builds programs, and runs your own system's, with nothing else installed.
 To boot kernels and PHI OS, install QEMU (below), and then [Boot PHI OS](#boot-phi-os) is the next
-step. Run `phi` from that folder, or add the folder to your `PATH` to run it from anywhere; in
-PowerShell a program in the current folder is run as `.\phi`. **From the source**, PHI builds
-itself, as [Build PHI](#build-phi) describes.
+step. **From the source**, PHI builds itself, as [Build PHI](#build-phi) describes.
+
+In the unzipped folder, `phi` is run as `./phi` on Linux and macOS, and as `.\phi` in PowerShell.
+Add the folder to your `PATH` to run it from anywhere as `phi`, which is how this documentation
+writes it. (`phi --version` says which one you have, if there was another before.)
 
 On a Mac, a downloaded `phi` is a program macOS hasn't seen, and it won't run it until it's
 told to: in the unzipped folder, before the first run,
@@ -18,7 +20,7 @@ told to: in the unzipped folder, before the first run,
 xattr -d com.apple.quarantine phi
 ```
 
-Without that, the first `phi` doesn't start: macOS puts up a box, *"phi" Not Opened* ("Apple
+Without that, the first `./phi` doesn't start: macOS puts up a box, *"phi" Not Opened* ("Apple
 could not verify..."), and the terminal waits, as does every later run, until the box is
 answered. Answer **Done** (the other button, Move to Trash, is the one it offers first), then
 run the line above.
@@ -45,7 +47,8 @@ PHI needs `qemu-system-i386` on your `PATH`. Check with:
 qemu-system-i386 --version
 ```
 
-If it's installed somewhere else, set `PHI_QEMU` to its full path instead.
+On Windows, `phi` also looks where its installer puts it (`C:\Program Files\qemu`). If it's installed
+somewhere else, set `PHI_QEMU` to its full path instead.
 
 ### Other assemblers
 
@@ -166,7 +169,6 @@ through QEMU's emulated AC'97 card; `phi run` picks QEMU's sound output for your
 | `phi build file.phi --keep-disk` | the same disk made or brought up to date without booting it, for a script that starts QEMU itself (with its own display or devices) |
 | `phi run file.phi --disk-mb 64` | a kernel's disk bigger than the 16 MB it has otherwise: FAT16 up to 2047, FAT32 past it, up to 131071 (on `phi build` too). A kept disk keeps the size it has, whatever size the new one is: its programs are brought up to date in it, as with any other kept disk |
 | `phi run file.phi --memory 512` | give the machine more memory than QEMU's 128 MB (up to 1024); the kernel's heap is about a quarter of it. `phi test` takes it too |
-| `phi check file.phi` | report errors without building |
 | `phi build file.phi --target linux` | build a program (`phi.Name:Program`) as an ordinary Linux executable instead (`--target windows`: a `.exe`); see [Programs on Linux and Windows](language.md#programs-on-linux-and-windows) |
 | `phi build file.phi --target linux64 --x86-64-v2` | a 64-bit program for x86-64-v2 CPUs (since about 2009 to 2011), whose `vec` code is shorter; an older CPU says so and stops |
 | `phi build file.phi --target windows --stack large` | a Windows program reserving 1 MB for its main stack (`normal`, `large`, `huge`, or bytes; 1 MB unless it says); Linux uses the system's |
@@ -175,6 +177,9 @@ through QEMU's emulated AC'97 card; `phi run` picks QEMU's sound output for your
 | `phi test` | boot every test in `tests/` without a window and check what each one prints; the tests that can also run as Linux and Windows programs do |
 | `phi test --target linux` | run only the tests that can, as Linux programs, without QEMU (much faster); `--target windows` and `--target macos` likewise |
 | `phi serve folder` | serve a folder over HTTP (`--https` for HTTPS) on your computer; a kernel in QEMU reaches it at `10.0.2.2` |
+
+A program for Linux and one for macOS have the same name in the build folder, so the last one built
+takes the other's place: `-o FOLDER` puts one somewhere else.
 
 The build folder keeps the generated assembly (`boot.asm`, `os.asm` or `kernel.asm`), with
 each line of your PHI program shown above the instructions it became. Reading it is a good

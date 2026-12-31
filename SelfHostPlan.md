@@ -138,8 +138,11 @@ later", "Just focus on macos first"):
 - [x] real Linux again, after the review's fixes: 2026-12-29 at e3c26ee: 287 of 287 for 64 bits, 281 of 281 for 32, and 422 of
       423 on PHI OS. The one was the test `mouse`, whose script could move the mouse too early (fixed). Every `phi` built there is
       the Mac's
-- [ ] **Windows Defender takes `tests/web_program` (32 bits) for malware** and won't start it: a guess by machine learning
-      (`Trojan:Win32/Wacatac`, `Program:Win32/Cayunamer`, each `!ml`). It flags 1.2.1's build of it too
+- [x] **Windows Defender took `web_program` (32 bits) for malware** and wouldn't start it: a guess by machine learning
+      (`Trojan:Win32/Wacatac`, `Program:Win32/Cayunamer`, each `!ml`), of 1.2.1's build of it too. With 1.5.0 on the real
+      Windows PC it doesn't (2026-12-31, its signatures of that day), and names nothing else of PHI's
+- [x] the release's zips, each on its own computer: 2026-12-31, packed at e6bafe2. Everything passes, and each builds all
+      three `phi`s, the same files ([the notes](docs/releases/1.5.0.md#how-it-was-checked))
 
 ## 2. The freeze
 
