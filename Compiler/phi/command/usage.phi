@@ -142,10 +142,11 @@ phi.Usage:Library
 		text++ '                                       output (PHI-VSCODE is the extension for VS Code)\n';
 		text++ '  phi vendor                           the C libraries that come with PHI (the vendor folder), each\n';
 		text++ '                                       used whole from one line: use vendor.raylib;\n';
-		text++ '  --assembler nasm|clang|phi|both      with any command that builds: what makes its machine code. nasm\n';
-		text++ '                                       is for x86 and clang for ARM; phi is PHI\'s own (phiasm, beside phi\n';
-		text++ '                                       or on the PATH), which makes the same bytes; both runs the two and\n';
-		text++ '                                       fails if they differ. PHI_ASSEMBLER sets it without typing it\n';
+		text++ '  --assembler phi|nasm|clang|both      with any command that builds: what makes its machine code. phi\n';
+		text++ '                                       is PHI\'s own, which is in phi and used unless you say; nasm (for\n';
+		text++ '                                       x86) and clang (for ARM) are programs to install, and make the\n';
+		text++ '                                       same bytes; both runs PHI\'s and the other, and fails if they\n';
+		text++ '                                       differ. PHI_ASSEMBLER sets it without typing it\n';
 		text++ '  phi --version                        which PHI this is, and which compiled libraries it loads\n';
 	[end: text]
 

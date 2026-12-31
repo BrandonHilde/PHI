@@ -10,7 +10,7 @@ use user.strings;
 # what turns assembly into a program
 enum.Assembler
 {
-	USUAL                           # NASM for x86; for ARM phi's own, or Apple's clang for what that can't do
+	USUAL                           # phi's own; for ARM, Apple's clang for what that can't do
 	NASM
 	CLANG
 	PHI

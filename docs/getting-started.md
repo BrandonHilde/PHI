@@ -1,15 +1,15 @@
 # Getting started
 
-This guide installs the tools, gets the PHI compiler, and boots a PHI operating system
-in an emulator. It takes about ten minutes.
+This guide gets the PHI compiler and an emulator, and boots a PHI operating system in it.
+It takes about ten minutes.
 
 There are two ways to get `phi`. **A release** is a zip for Windows, Linux or macOS: unzip
-it anywhere and `phi` is in it, as one file that needs no .NET, with the vendor folder of C
-libraries beside it. NASM and QEMU are still to be installed (below), and then
-[Boot PHI OS](#boot-phi-os) is the next step. Run `phi` from that folder, or add the folder to
-your `PATH` to run it from anywhere; in PowerShell a program in the current folder is run as
-`.\phi`. **From the source**, it's built with the .NET
-SDK, as [Build PHI](#build-phi) describes.
+it anywhere and `phi` is in it, as one file with everything it needs, with the vendor folder of C
+libraries beside it. It builds programs, and runs your own system's, with nothing else installed.
+To boot kernels and PHI OS, install QEMU (below), and then [Boot PHI OS](#boot-phi-os) is the next
+step. Run `phi` from that folder, or add the folder to your `PATH` to run it from anywhere; in
+PowerShell a program in the current folder is run as `.\phi`. **From the source**, PHI builds
+itself, as [Build PHI](#build-phi) describes.
 
 On a Mac, a downloaded `phi` is a program macOS hasn't seen, and it won't run it until it's
 told to: in the unzipped folder, before the first run,
@@ -27,54 +27,49 @@ run the line above.
 
 | Tool | What it's for | Get it |
 |---|---|---|
-| .NET 10 SDK | builds the PHI compiler from its source (a release doesn't need it) | [dotnet.microsoft.com/download](https://dotnet.microsoft.com/download/dotnet/10.0) |
-| NASM | turns the assembly PHI generates into machine code | [nasm.us](https://www.nasm.us/) |
-| QEMU | an emulated PC to boot PHI programs on | [qemu.org/download](https://www.qemu.org/download/) |
-| git | to get the code | [git-scm.com](https://git-scm.com/) |
-| Xcode's Command Line Tools | only on a Mac, and only for native macOS programs (`--target macos`): Apple's clang assembles and links them | `xcode-select --install` |
+| QEMU | an emulated PC, to boot kernels, 16-bit programs and PHI OS on. A program for Windows, Linux or macOS doesn't need it | [qemu.org/download](https://www.qemu.org/download/) |
+| git | only to get PHI's source | [git-scm.com](https://git-scm.com/) |
+| Xcode's Command Line Tools | only on a Mac, and only for what's under [Other assemblers](#other-assemblers) | `xcode-select --install` |
 
-On Linux, your package manager has all of them, for example on Ubuntu:
+On Linux, your package manager has QEMU, for example on Ubuntu:
 
 ```
-sudo apt install dotnet-sdk-10.0 nasm qemu-system-x86 git
+sudo apt install qemu-system-x86
 ```
 
-On macOS with Homebrew: `brew install --cask dotnet-sdk` and `brew install nasm qemu git`.
+On macOS with Homebrew: `brew install qemu`.
 
-PHI needs `nasm` and `qemu-system-i386` on your `PATH`. Check with:
+PHI needs `qemu-system-i386` on your `PATH`. Check with:
 
 ```
-nasm -v
 qemu-system-i386 --version
 ```
 
-If they're installed somewhere else, set `PHI_NASM` and `PHI_QEMU` to their full paths
-instead.
+If it's installed somewhere else, set `PHI_QEMU` to its full path instead.
 
-A big program spends most of its build in NASM, making each jump as short as it can. While
-developing one, set the environment variable `NASMENV=-O1`: NASM reads it itself, and builds
-many times faster for a program a few percent larger. (`phi build` suggests it when NASM takes
-more than 30 seconds.) Leave it off for a kernel's boot code, which has to fit its sector.
+### Other assemblers
 
-**An assembler written in PHI.** [PHI Assembler](https://github.com/BrandonHilde/PHI-Assembler)
-(`phiasm`) can take NASM's place, and makes the same bytes. Build it from its repository, put
-`phiasm` beside `phi` or on your `PATH` (or set `PHI_PHIASM` to its full path), and say so:
+PHI turns the assembly it writes into the finished program itself: its x86 assembler is
+[PHI Assembler](https://github.com/BrandonHilde/PHI-Assembler), and a Mac program it assembles,
+links and signs. To use another, or to check PHI's against it:
 
 ```
-phi build hello.phi --assembler phi
+phi build hello.phi --assembler nasm      x86 code by NASM
+phi build hello.phi --assembler clang     a macOS program by Apple's clang
+phi build hello.phi --assembler both      by PHI's and the other: it fails if a byte differs
 ```
 
 `--assembler` goes with any command that builds (`run`, `test`, `fuzz` and so on), and setting
-the environment variable `PHI_ASSEMBLER=phi` does it without typing it each time.
-`--assembler both` runs the two and fails if a byte differs, which is a way to check
-`phiasm`. NASM is used unless you say.
+the environment variable `PHI_ASSEMBLER` does it without typing it each time. NASM is from
+[nasm.us](https://www.nasm.us/) (3.02 for `both`: before 3 it wrote a few instructions another
+way), and clang is in Xcode's Command Line Tools. If they aren't on your `PATH`, `PHI_NASM` and
+`PHI_CLANG` are their full paths.
 
-A Mac program for Apple Silicon has its own: PHI assembles, links and signs it itself, and
-needs none of Apple's tools. `--assembler clang` uses Apple's (its Command Line Tools), which
-make the same program, and `both` compares them.
+On a Mac, PHI goes to clang by itself for three things its own can't do: `--debug`, which is for
+Apple's lldb, an instruction it doesn't know in an `arm.` block, and a C library that isn't a
+`.dylib`.
 
-> PHI is developed and tested on Linux and on a Mac with Apple Silicon; on Windows it's
-> checked by hand, less often. The compiler is plain .NET and runs on all three; if
+> PHI is developed on a Mac with Apple Silicon, and tested there, on Linux and on Windows. If
 > something doesn't work, please open an issue.
 
 On a Mac, everything for PHI OS runs as it does elsewhere (QEMU emulates the PC), and a
@@ -84,25 +79,28 @@ command that runs one there (`lima`, say, with [Lima](https://lima-vm.io/) insta
 `phi run` and `phi test` use it. Without it those runs are set aside and named. A Windows
 program runs in a Windows machine the same way, by `PHI_WINDOWS_RUN`: a command given the
 program's path and then its arguments, which takes it to the machine and runs it there (a
-script that copies it over ssh, say; `HostRunner.cs` says what it's asked).
+script that copies it over ssh, say; `Compiler/phi/command/runner.phi` says what it's asked).
 
 ## Build PHI
+
+(With a release, there's nothing to build: go on to [Boot PHI OS](#boot-phi-os).)
+
+PHI's compiler is written in PHI, so the `phi` of a release, 1.5 or later, builds the one in the
+repository. On Linux (`--target windows64` on Windows, `macos` on a Mac):
 
 ```
 git clone <this repository>
 cd PHI
-dotnet build PHI.sln
+phi run Compiler/phi/embed.phi --target linux64
+phi build Compiler/phi/phi.phi --target linux64 -o build/self
 ```
 
-This builds the `phi` command into `Compiler/Phi.Cli/bin/Debug/net10.0/` (`phi.exe` on
-Windows). You can run it from there, add that folder to your `PATH`, or run it through
-dotnet from anywhere in the repository:
+The first `phi` writes the standard library into `Compiler/phi/inside.phi`, as it's inside the
+compiler, and the second makes `build/self/phi` (`phi.exe` on Windows). You can run it from there,
+or add that folder to your `PATH`. The rest of the documentation writes it simply as `phi`.
 
-```
-dotnet run --project Compiler/Phi.Cli -- run samples/os.phi
-```
-
-The rest of the documentation writes it simply as `phi`.
+[Build PHI from source](../ADVANCED.md#build-phi-from-source) says how to start with no `phi` at
+all, from the compiler in C# that PHI had before.
 
 ## Boot PHI OS
 
@@ -173,7 +171,7 @@ through QEMU's emulated AC'97 card; `phi run` picks QEMU's sound output for your
 | `phi build file.phi --target linux64 --x86-64-v2` | a 64-bit program for x86-64-v2 CPUs (since about 2009 to 2011), whose `vec` code is shorter; an older CPU says so and stops |
 | `phi build file.phi --target windows --stack large` | a Windows program reserving 1 MB for its main stack (`normal`, `large`, `huge`, or bytes; 1 MB unless it says); Linux uses the system's |
 | `phi run file.phi --target linux -- args` | build it and run it here, with `args` as its command line (a Linux program runs under WSL on Windows) |
-| `phi build file.phi --target macos` | on a Mac with Apple Silicon and Xcode's Command Line Tools: a native macOS program; with `--app`, `NAME.app` for the Finder; with `--debug`, a `NAME.dSYM` for lldb; see [Programs on macOS](language.md#programs-on-macos) |
+| `phi build file.phi --target macos` | a native macOS program, for a Mac with Apple Silicon; with `--app`, `NAME.app` for the Finder; with `--debug`, a `NAME.dSYM` for lldb; see [Programs on macOS](language.md#programs-on-macos) |
 | `phi test` | boot every test in `tests/` without a window and check what each one prints; the tests that can also run as Linux and Windows programs do |
 | `phi test --target linux` | run only the tests that can, as Linux programs, without QEMU (much faster); `--target windows` and `--target macos` likewise |
 | `phi serve folder` | serve a folder over HTTP (`--https` for HTTPS) on your computer; a kernel in QEMU reaches it at `10.0.2.2` |
@@ -316,8 +314,8 @@ phi.Size:Program
 hello.phi:3:6: error: unknown name 'nmae'
 ```
 
-**`Could not find 'nasm'`** (or QEMU, or `phiasm`): the tool isn't on your `PATH`. Install it,
-or set `PHI_NASM` / `PHI_QEMU` / `PHI_PHIASM`.
+**`Could not find 'qemu-system-i386'`**: QEMU isn't on your `PATH`. Install it, or set `PHI_QEMU` to
+its full path.
 
 **The boot sector is too big**: a `Bootloader` class must fit in 512 bytes. Move code into
 an `OS` class, or write a 32-bit kernel (`phi.Name:Kernel`), which can be almost 1 MB.

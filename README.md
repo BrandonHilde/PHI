@@ -143,8 +143,8 @@ PHI OS's browser is built from them. They aren't in the zip: you build them with
    On a Mac, before the first run, in the unzipped folder: `xattr -d com.apple.quarantine phi`.
    A downloaded program is one macOS hasn't seen: without that it isn't run, a "phi" Not Opened
    box comes up (answer Done, not Move to Trash) and the terminal waits until it's answered.
-3. **Install NASM** (the assembler PHI drives), and **QEMU** if you want to boot kernels and
-   PHI OS. On a Mac, also Apple's Command Line Tools (`xcode-select --install`).
+3. **Install QEMU** if you want to boot kernels and PHI OS. Building programs, and running
+   your own system's, needs nothing else installed.
 
 Then, from the unzipped folder:
 
@@ -170,7 +170,7 @@ In PowerShell, type `.\phi` for a program in the current folder, or add the fold
 
 ## Where PHI is
 
-PHI is at version 1.2. It builds:
+PHI is at version 1.5, whose compiler is written in PHI and builds itself. It builds:
 
 | What | Where it runs |
 |---|---|
@@ -181,9 +181,9 @@ PHI is at version 1.2. It builds:
 
 It has been tested on a Windows 11 PC, a Linux PC and a Mac. Kernels and PHI OS run in the
 QEMU emulator; they haven't been run on real PC hardware yet. The
-[release notes](docs/releases/1.2.0.md) say what's new since
-[1.1](docs/releases/1.1.0.md) (and [1.0](docs/releases/1.0.0.md)), how it was checked and what
-it doesn't do yet; [1.2.1's](docs/releases/1.2.1.md) say what it fixes.
+[release notes](docs/releases/1.5.0.md) say what's new since [1.2.1](docs/releases/1.2.1.md)
+and how it was checked. The ones before are [1.2](docs/releases/1.2.0.md),
+[1.1](docs/releases/1.1.0.md) and [1.0](docs/releases/1.0.0.md).
 
 ## Going further
 

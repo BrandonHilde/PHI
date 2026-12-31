@@ -61,7 +61,7 @@ FAIL hang_threads (linux)
 A call is a value on the stack that is where one of the program's calls returns to, so
 once in a while one a finished call left behind shows up too. On PHI OS only what is on a
 CPU at that moment is seen (a program's thread that is waiting isn't), and `(in NAME)`
-says which program's code it is. Each build keeps NASM's listings (`build/NAME/*.lst`),
+says which program's code it is. Each build keeps the assembler's listings (`build/NAME/*.lst`),
 which the addresses are looked up in.
 
 A test that fails runs once more. One that passes then is shown in yellow and listed at the

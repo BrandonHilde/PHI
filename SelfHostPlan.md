@@ -12,7 +12,7 @@ both compilers as checks.
 |---|---|
 | [1. The capabilities](#1-the-capabilities) | done, 2026-12-22 |
 | [2. The freeze](#2-the-freeze) | since 2026-12-22 |
-| [3. The port](#3-the-port) | begun, on macOS first |
+| [3. The port](#3-the-port) | done, 2026-12-23: it builds itself on macOS and Linux, and on a real Windows computer since 2026-12-27 |
 
 ## What 1.5 promises
 
@@ -131,7 +131,13 @@ later", "Just focus on macos first"):
       windows shown, a song, PHI Media with an MP4 and a WebM at 1080p30 (no picture skipped, 29 ms behind the sound at most),
       and PHI-IDE's four examples in QEMU. It found that a window was never told to draw itself again (fixed: a mistake
       from 1.0). Not tried: a scaled screen, and a long video
-- [ ] the whole suite on a real Windows computer
+- [x] the whole suite on a real Windows computer: 2026-12-27 at e3c26ee, by the PHI `phi`: 289 of 289 for 64 bits, 286 of 286
+      for 32. The compiler it builds there for Windows (both widths) and macOS is the Mac's byte for byte. It showed
+      two places that knew only `/` between folders, where Windows has `\`, and reading on from them found three more: a program's
+      errors named their file with its folder, and `phi check` and the editor gave false errors. All fixed
+- [x] real Linux again, after the review's fixes: 2026-12-29 at e3c26ee: 287 of 287 for 64 bits, 281 of 281 for 32, and 422 of
+      423 on PHI OS. The one was the test `mouse`, whose script could move the mouse too early (fixed). Every `phi` built there is
+      the Mac's
 - [ ] **Windows Defender takes `tests/web_program` (32 bits) for malware** and won't start it: a guess by machine learning
       (`Trojan:Win32/Wacatac`, `Program:Win32/Cayunamer`, each `!ml`). It flags 1.2.1's build of it too
 

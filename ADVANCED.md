@@ -18,21 +18,34 @@ measuring, how it works inside, and where it's going.
 
 ## Build PHI from source
 
-A release needs none of this: its `phi` is one file with everything inside. To build the
-compiler yourself:
+PHI's compiler is a PHI program, so a `phi` builds it, one of 1.5 or later, with nothing else
+installed. In the repository's folder on Linux (`--target windows64` on Windows, `macos` on a Mac):
 
-1. Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), NASM and
-   QEMU, and put `nasm` and `qemu-system-i386` on `PATH` (or set `PHI_NASM` and `PHI_QEMU`
-   to their full paths). On a Mac, Apple's Command Line Tools as well, for native macOS
-   programs.
-2. `dotnet build PHI.sln`
-3. The command is `Compiler/Phi.Cli/bin/Debug/net10.0/phi` (`phi.exe` on Windows).
-4. For the vendor folder's C libraries, which aren't in the repository:
-   `python3 vendor/fetch.py` once. It downloads each library's own builds, and compiles the
-   others where there's a compiler for that system (clang on a Mac, MinGW for Windows, gcc
-   on Linux). [vendor/MAINTAINING.md](vendor/MAINTAINING.md) has the details.
+```
+phi run Compiler/phi/embed.phi --target linux64                    the library, written into inside.phi
+phi build Compiler/phi/phi.phi --target linux64 -o build/self      the new phi: build/self/phi
+```
 
-`python3 release/pack.py 1.2.1` packs a release: one zip for each system.
+`phi` has the standard library inside it, which is what the first line is for: run it again after
+changing anything in `lib/`. A release has the compiler's source too, with its `inside.phi` made,
+so there the second line is enough, and makes the same `phi` as the one that ran it, byte for byte.
+
+**With no `phi` to start from**, the compiler in C# that PHI had before 1.5 builds it. It's kept in
+the repository, and needs the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and
+NASM, and on a Mac Apple's Command Line Tools:
+
+1. `dotnet build PHI.sln`
+2. Its command is `Compiler/Phi.Cli/bin/Debug/net10.0/phi` (`phi.exe` on Windows). Give it the two
+   lines above, with the environment variable `NASMENV=-O1` set: NASM takes over ten minutes
+   without it.
+3. Build `phi` once more, with the `phi` that made. From there on each makes the same file.
+
+**The vendor folder's C libraries** aren't in the repository: `python3 vendor/fetch.py` once
+downloads each library's own builds, and compiles the others where there's a compiler for that
+system (clang on a Mac, MinGW for Windows, gcc on Linux).
+[vendor/MAINTAINING.md](vendor/MAINTAINING.md) has the details.
+
+`python3 release/pack.py 1.5.0` packs a release: one zip for each system.
 
 ## The phi command
 
@@ -171,9 +184,10 @@ for. [Compiled libraries](docs/language.md#compiled-libraries) has the details.
 
 ## How it works inside
 
-PHI's compiler is a .NET program that writes assembly, which NASM turns into the finished
-file: a boot image, a `.exe`, a Linux program. There is no linker. For macOS it writes ARM
-assembly, which Apple's clang assembles and links.
+PHI's compiler is a PHI program. It writes assembly, which its own assembler turns into the
+finished file: a boot image, a `.exe`, a Linux program. There is no linker. For macOS it writes
+ARM assembly, and assembles, links and signs the program itself. The assembly is kept in the
+build folder, to read.
 
 - **[Architecture](docs/architecture.md):** the compiler, the standard library and the build,
   step by step
@@ -181,13 +195,13 @@ assembly, which Apple's clang assembles and links.
   look first for each kind of error
 - **[Memory map](docs/memory-map.md):** where everything lives in a kernel's memory, and what
   happens between power-on and your code
-- **[The standard library](lib/phi):** 135 modules written in PHI: drivers, memory, a file
+- **[The standard library](lib/phi):** 176 modules written in PHI: drivers, memory, a file
   system, processes, the network up to TLS 1.3, graphics, windows, sound and cryptography
 
 ## Tests
 
 ```
-dotnet test PHI.sln               the compiler's own tests
+dotnet test PHI.sln               the C# compiler's own tests
 phi test                          every program in tests/, on each system this computer runs
 phi test docs/examples            the tutorial's examples
 phi test tests/vendor --target macos      each vendor library (or linux64, windows64, windows)
@@ -202,9 +216,10 @@ Environment variables `phi` reads:
 
 | Variable | What it does |
 |---|---|
-| `PHI_NASM`, `PHI_QEMU`, `PHI_CLANG` | the full path of a tool that isn't on `PATH` |
+| `PHI_QEMU` | the full path of `qemu-system-i386`, when it isn't on `PATH` |
+| `PHI_ASSEMBLER` | `nasm`, `clang` or `both` in place of PHI's own assembler, as `--assembler` says it |
+| `PHI_NASM`, `PHI_CLANG` | the full paths of those, when they aren't on `PATH` |
 | `PHI_VENDOR` | another folder to use as the vendor folder |
-| `NASMENV=-O1` | much faster builds of big programs while developing, a few percent larger |
 | `PHI_IR=0`, `PHI_IR32=0` | build without the optimiser (every program, or 32-bit ones) |
 | `PHI_OPT_OFF` | leave out steps of the optimiser, to find one a wrong result comes from |
 | `PHI_LINUX_RUN`, `PHI_WINDOWS_RUN` | how to run another system's programs for `phi test` (a virtual machine, say) |
@@ -226,6 +241,6 @@ What comes next, roughly in order:
 1. More tools: hover, finding uses and renaming in the language server, debug information
    on Linux, and packages
 2. More places to run: C libraries from 32-bit Linux, 64-bit kernels, ARM beyond macOS
-3. Later: PHI's own assembler, and the compiler rewritten in PHI
+3. Later: PHI built on PHI OS, by itself
 
 [Plan.md](Plan.md) is the full roadmap, with what each phase added and why.

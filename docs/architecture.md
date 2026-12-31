@@ -8,13 +8,19 @@ part as a box, with arrows for what passes between them. Click a box for its fil
 suspect it, or pick a symptom ("nasm failed", "wrong output only with the new path", "stopped
 by exception 6") to see where to look first, in order.
 
+**There are two compilers.** Since 1.5, `phi` is written in PHI ([below](#the-compiler-in-phi)). The
+one in C# that it was made from, part by part, is kept: it builds the first `phi` where there is
+none, and the two are compared, as they make the same assembly. This page follows the C#, whose
+files it names; the design is the same in both, and so are nearly all the names.
+
 ## The repository
 
 | Folder | What's in it |
 |---|---|
-| `Compiler/Phi.Compiler/` | the compiler, a .NET library: PHI source in, NASM assembly out (ARM assembly for clang, for a macOS program: `CodeGen/A64/`) |
-| `Compiler/Phi.Cli/` | the `phi` command: runs the compiler and NASM, builds disk images, runs QEMU and the tests |
-| `Compiler/Phi.Compiler.Tests/` | xUnit tests for the compiler and the image builder (no QEMU needed) |
+| `Compiler/phi/` | the compiler and the `phi` command in PHI, with their own assemblers: what a release's `phi` is |
+| `Compiler/Phi.Compiler/` | the compiler in C#, a .NET library: PHI source in, NASM assembly out (ARM assembly for clang, for a macOS program: `CodeGen/A64/`) |
+| `Compiler/Phi.Cli/` | the `phi` command in C#: runs the compiler and NASM, builds disk images, runs QEMU and the tests |
+| `Compiler/Phi.Compiler.Tests/` | xUnit tests for the C# compiler and the image builder (no QEMU needed) |
 | `lib/boot/` | the boot sector and loader PHI adds to 32-bit kernels |
 | `lib/x86_16/` | assembly library for 16-bit programs (uses the BIOS) |
 | `lib/x86_32/` | assembly library for 32-bit kernels: console, interrupts, panic screen, timer, keyboard, mouse, tasks |
@@ -34,6 +40,26 @@ Everything in `lib/` is embedded in the compiler when it's built, so `phi` needs
 next to it at run time, but for the vendor folder: its libraries are files (a `.dll`, a
 `.dylib`, a `.so`), so it's a folder beside `phi` (`PhiCompiler.VendorFolder`: the one
 `PHI_VENDOR` names, or the first named `vendor` beside the compiler or above it).
+
+## The compiler in PHI
+
+`Compiler/phi/phi.phi` is the command. Each file's first lines name the C# file it's the same as.
+
+| In `Compiler/phi/` | What's there | In C# |
+|---|---|---|
+| `compiler.phi`, `program.phi` | the stages in order, and the files a program uses | `PhiCompiler.cs` |
+| `syntax/` | lexer, parser, tree, templates | `Phi.Compiler/Syntax/` |
+| `semantics/` | the binder, types, built-ins | `Phi.Compiler/Semantics/` |
+| `ir/` | the intermediate form, its optimiser and the register allocator | `Phi.Compiler/CodeGen/Ir/` |
+| `x86/`, `a64/` | the x86 and ARM code generators | `Phi.Compiler/CodeGen/`, `CodeGen/A64/` |
+| `library.phi`, `interface.phi` | compiled libraries | `Phi.Compiler/Libraries/` |
+| `asm/` | the x86 assembler, which is [PHI Assembler](https://github.com/BrandonHilde/PHI-Assembler)'s | NASM does this |
+| `assemble/`, `mac/` | the ARM assembler; a Mac program's linker and its signature | Apple's clang does this |
+| `command/`, `disk/`, `web/`, `fuzz/` | building, testing, QEMU, the editor's server and the other commands; disk images; `phi serve`; the fuzzers | `Phi.Cli/` |
+| `embed.phi` | a program that writes `inside.phi`: everything in `lib/` as text in a module, with the version and commit | the build embeds `lib/` |
+
+[Build PHI from source](../ADVANCED.md#build-phi-from-source) has the two commands that build it.
+After a change in `lib/`, run `embed.phi` again before building.
 
 ## From source to disk image
 

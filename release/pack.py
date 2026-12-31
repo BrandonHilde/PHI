@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
-"""Packs PHI for a release: one .zip for each system, with nothing else to install but the
-assembler and emulator PHI drives (NASM, QEMU; on a Mac, Apple's Command Line Tools).
+"""Packs PHI for a release: one .zip for each system, with nothing else to install but QEMU,
+and that only to boot kernels.
 
-    python3 release/pack.py 1.0.0                 # dist/phi-1.0.0-windows-x64.zip, -linux-x64, -macos-arm64
-    python3 release/pack.py 1.0.0 macos-arm64     # one of them
+    python3 release/pack.py 1.5.0                 # dist/phi-1.5.0-windows-x64.zip, -linux-x64, -macos-arm64
+    python3 release/pack.py 1.5.0 macos-arm64     # one of them
 
-Each has: phi, as one file that needs no .NET; the vendor folder with its libraries for
-every system PHI builds for (run vendor/fetch.py first); the documentation as HTML;
-no scripts (nothing in a release needs Python); the
-standard library's source to read (it's inside phi already); the samples; the licences,
-the .NET runtime's among them, since phi has it inside.
-It needs the .NET SDK. Nothing here uploads anything.
+Each has: phi, the compiler written in PHI, as one file; its source, which it builds itself
+from; the vendor folder with its libraries for every system PHI builds for (run
+vendor/fetch.py first); the documentation as HTML; no scripts (nothing in a release needs
+Python); the standard library's source to read (it's inside phi already); the samples; the
+licences.
+
+phi is built by itself, on any of the three systems for all of them, and has to come out the
+same when what it made builds it again. What starts that is the phi that PHI_SELF names (one of
+1.5 or later), or without it the C# phi, which needs the .NET SDK and NASM (and on a Mac Apple's
+clang). Which one it was makes no difference to the files. Nothing here uploads anything.
 """
+import filecmp
 import html
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -23,8 +29,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
-SYSTEMS = {"windows-x64": "win-x64", "linux-x64": "linux-x64", "macos-arm64": "osx-arm64"}
-LIBRARY_FOLDERS = ("windows64", "windows", "macos", "linux64")
+SYSTEMS = {"windows-x64": "windows64", "linux-x64": "linux64", "macos-arm64": "macos"}      # and phi's --target for it
 
 STYLE = """
 body { font: 16px/1.55 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #1c1e21; background: #fff;
@@ -69,7 +74,7 @@ def inline(text):
 
 
 # what a release has: a link to anything else of the repository's goes to GitHub, at the release's tag
-SHIPPED = ("docs/", "samples/", "lib/phi/", "vendor/", "resources/", "licenses/")
+SHIPPED = ("docs/", "samples/", "lib/phi/", "Compiler/phi/", "vendor/", "resources/")
 SHIPPED_FILES = ("README.md", "ADVANCED.md", "CONTRIBUTING.md", "LICENSE", "NOTICE")
 NOT_SHIPPED = re.compile(r"(^|/)(MAINTAINING\.md|[^/]+\.py)$|^vendor/[^/]+/(include|src)/")
 REPOSITORY = "https://github.com/BrandonHilde/PHI"
@@ -217,24 +222,57 @@ def copy_documents(source, target, skip=()):
                 shutil.copy2(path, to)
 
 
-def publish(rid):
-    out = os.path.join(DIST, "build", rid)
-    done = subprocess.run(["dotnet", "publish", os.path.join(ROOT, "Compiler", "Phi.Cli"), "-c", "Release", "-r", rid, "--self-contained", "true",
-                           "-p:PublishSingleFile=true", "-p:DebugType=none", "-p:IncludeNativeLibrariesForSelfExtract=true", "-o", out],
-                          capture_output=True, text=True)
+# ---- phi itself ----
+
+def run(command, what):
+    # (NASMENV: only the C# phi uses NASM, which takes over ten minutes for phi without it)
+    done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, env={**os.environ, "NASMENV": "-O1"})
     if done.returncode != 0:
-        sys.exit(f"dotnet publish failed for {rid}:\n{done.stdout[-3000:]}{done.stderr[-2000:]}")
-    return os.path.join(out, "phi.exe" if rid.startswith("win") else "phi")
+        sys.exit(f"{what} failed:\n{done.stdout[-3000:]}{done.stderr[-2000:]}")
+    return done.stdout
 
 
-def pack(version, system):
-    rid = SYSTEMS[system]
+def build(by, target, name):
+    """phi for a system, built by another: the command by, into dist/build/NAME."""
+    out = os.path.join(DIST, "build", name)
+    shutil.rmtree(out, ignore_errors=True)
+    run(by + ["build", "Compiler/phi/phi.phi", "--target", target, "-o", out], f"building phi for {target}")
+    shutil.rmtree(os.path.join(out, "obj"), ignore_errors=True)      # (its assembly: 100 MB)
+    return os.path.join(out, "phi.exe" if target.startswith("windows") else "phi")
+
+
+def build_itself(version):
+    """The phi of this computer that builds the release's: it's what it makes of its own source."""
+    with open(os.path.join(ROOT, "Compiler", "Directory.Build.props"), encoding="utf-8") as f:
+        said = re.search(r"<Version>([^<]*)</Version>", f.read()).group(1)
+    if said != version:
+        sys.exit(f"Compiler/Directory.Build.props says this is {said}, not {version}")
+    if run(["git", "status", "--porcelain", "--untracked-files=no"], "git status").strip():
+        print("not for a release: the repository has changes that aren't committed, and phi --version names the commit")
+    here = {"Windows": "windows64", "Linux": "linux64", "Darwin": "macos"}[platform.system()]
+    first = os.environ.get("PHI_SELF")
+    if first:
+        start = [os.path.abspath(first)]
+    else:
+        run(["dotnet", "build", os.path.join(ROOT, "Compiler", "Phi.Cli"), "-c", "Release"], "building the C# phi")
+        start = ["dotnet", os.path.join(ROOT, "Compiler", "Phi.Cli", "bin", "Release", "net10.0", "phi.dll")]
+    run(start + ["run", "Compiler/phi/embed.phi", "--target", here], "writing Compiler/phi/inside.phi")
+    one = build(start, here, "first")
+    two = build([one], here, "second")
+    three = build([two], here, "third")
+    if not filecmp.cmp(two, three, shallow=False):
+        sys.exit(f"phi doesn't build itself: {two} made another file than itself ({three})")
+    print(run([two, "--version"], "phi --version").splitlines()[0] + ": builds itself, the same file")
+    return two
+
+
+def pack(version, system, phi):
     context["version"] = version
     name = f"phi-{version}-{system}"
     folder = os.path.join(DIST, name)
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder)
-    program = publish(rid)
+    program = build([phi], SYSTEMS[system], system)
     shutil.copy2(program, os.path.join(folder, os.path.basename(program)))
 
     # the vendor folder: each library whole, for every system a program is built for
@@ -261,7 +299,9 @@ def pack(version, system):
     copy_documents(os.path.join(ROOT, "docs"), os.path.join(folder, "docs"))
     copy_documents(os.path.join(ROOT, "samples"), os.path.join(folder, "samples"))
     copy_documents(os.path.join(ROOT, "lib", "phi"), os.path.join(folder, "lib", "phi"))
-    shutil.copytree(os.path.join(ROOT, "resources"), os.path.join(folder, "resources"), ignore=shutil.ignore_patterns(".*"))
+    # (with inside.phi, so the zip's phi can build phi from it: phi build Compiler/phi/phi.phi)
+    copy_documents(os.path.join(ROOT, "Compiler", "phi"), os.path.join(folder, "Compiler", "phi"))
+    shutil.copytree(os.path.join(ROOT, "resources"), os.path.join(folder, "resources"), ignore=shutil.ignore_patterns(".*", "*~"))
     for document in ("README.md", "ADVANCED.md", "CONTRIBUTING.md"):
         with open(os.path.join(ROOT, document), encoding="utf-8") as f:
             text = f.read()
@@ -273,13 +313,6 @@ def pack(version, system):
             f.write(to_html(text, title_of(text, "PHI")))
     for plain in ("LICENSE", "NOTICE"):
         shutil.copy2(os.path.join(ROOT, plain), os.path.join(folder, plain))
-    # phi has the .NET runtime in it, which is passed on with its licence and notices
-    dotnet = os.path.dirname(os.path.realpath(shutil.which("dotnet") or ""))
-    os.makedirs(os.path.join(folder, "licenses"))
-    for theirs in ("LICENSE.txt", "ThirdPartyNotices.txt"):
-        if not os.path.isfile(os.path.join(dotnet, theirs)):
-            sys.exit(f"{theirs} isn't beside dotnet ({dotnet}): a release needs the .NET runtime's licence and notices")
-        shutil.copy2(os.path.join(dotnet, theirs), os.path.join(folder, "licenses", "dotnet-" + theirs))
 
     archive = os.path.join(DIST, name + ".zip")
     if os.path.exists(archive):
@@ -322,11 +355,14 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     version = sys.argv[1]
-    check_map()
-    for system in sys.argv[2:] or SYSTEMS:
+    systems = sys.argv[2:] or list(SYSTEMS)
+    for system in systems:
         if system not in SYSTEMS:
             sys.exit(f"{system} isn't one of {', '.join(SYSTEMS)}")
-        pack(version, system)
+    check_map()
+    phi = build_itself(version)
+    for system in systems:
+        pack(version, system, phi)
 
 
 if __name__ == "__main__":

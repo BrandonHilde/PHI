@@ -3659,7 +3659,7 @@ blocks that have no `x64.Name { }` version) is an error saying it isn't in 64-bi
 programs yet. An address kept as a number is a `ptr<u8>` (the heap's `Heap.Alloc` gives
 one), so it's whole on every system.
 
-On Windows, `phi run --target linux` runs it under WSL. NASM writes the whole executable,
+On Windows, `phi run --target linux` runs it under WSL. PHI writes the whole executable,
 so no linker or C library is involved: what a program asks PHI OS for, the program's
 library for that system asks Linux (its system calls) or Windows (`kernel32.dll`)
 instead. Only `Program` and `Library` classes build for another system; kernels and
@@ -3736,9 +3736,12 @@ phi build hello.phi --target macos --debug # with hello.dSYM: lldb stops on PHI'
 phi test --target macos                   # the tests that are programs, run here
 ```
 
-It needs Xcode's Command Line Tools (`xcode-select --install`): PHI writes ARM assembly, and
-Apple's clang assembles it and links it with the system's libraries, signing it for this
-Mac as it does (an arm64 program must be signed to run). `PHI_CLANG` names another clang.
+PHI writes ARM assembly, then assembles it, links it with the system's libraries and signs it (an
+arm64 program must be signed to run), so it needs none of Apple's tools, and Linux and Windows build
+a Mac program too. Apple's clang is used for `--debug`, for an instruction in an `arm.` block that
+PHI's assembler doesn't know, for a C library that isn't a `.dylib`, and when `--assembler clang`
+asks for it: that needs Xcode's Command Line Tools (`xcode-select --install`), or another clang that
+`PHI_CLANG` names.
 A macOS program is always 64-bit, for macOS 11 or later, and what it does is what the same
 program does on Linux and Windows: the table above holds for it, with the system's own
 calls behind each row (`libSystem`'s files, time, memory, sockets and threads).
@@ -3753,7 +3756,7 @@ What else a macOS program has:
 | `vec<T>` | NEON, 16 bytes at once, with the same answers lane for lane as SSE2 gives |
 | an assembly block | its `arm.Name { }` version, written beside `asm.Name` and `x64.Name` (a block with no ARM version is an error naming it) |
 | `use 'libSystem.B.dylib' as LibC;` and outside declarations | any of the system's libraries and frameworks, called as C calls them: `...` for a function that takes any number of arguments, and `Name = 'symbol':` to give one C function several PHI names |
-| a compiled library (`--library`) | built on a Mac, a `.philib` holds macOS code beside the other systems' |
+| a compiled library (`--library`) | a `.philib` holds macOS code beside the other systems', wherever it was built |
 
 `--app` makes `NAME.app` (its `Info.plist`, the program in `Contents/MacOS`, an id
 `org.phi.NAME`, and in `Contents/Frameworks` the ARM part of each library that's put beside the
@@ -4467,7 +4470,7 @@ x64.Zero                   # 64-bit code: the same, with the address in all of r
 ```
 
 **ARM code** (a macOS program) takes a block's `arm.Name` version, written beside the others
-the same way, in the assembly Apple's clang reads. `{name}` is a class variable's label,
+the same way, in ARM assembly as Apple's clang reads it. `{name}` is a class variable's label,
 whose address takes two instructions (its page, then where in it), or a constant's value;
 what the block leaves in `w0` is its result. It may change any register but `x28`, `x29`,
 `x30` (where it returns to) and `sp`. In a method's block the method's arguments are at
@@ -4531,8 +4534,8 @@ when it runs. PHI OS needs no library system for this: a program is still one `N
 `.philib` in a rootfs folder isn't put on the disk.
 
 **One file for every system.** It has a version for each one the library builds for: PHI OS
-programs, PHI OS kernels, 32 and 64-bit Linux and Windows, and macOS when it's built on a Mac
-(`--target` builds only that one).
+programs, PHI OS kernels, 32 and 64-bit Linux and Windows, and macOS (`--target` builds only that
+one).
 One that doesn't build, like a driver on Linux, is left out and the build says why; using the library there is
 an error that says which systems it has. If none builds, those are the build's errors. 16-bit
 programs can't use one.
@@ -4694,16 +4697,16 @@ controllers are remapped so **IRQ n is vector 32 + n** (the timer is 32, the key
 
 ## How it is built
 
-`phi build` runs the compiler and then NASM:
+`phi build` runs the compiler, whose parts are in `Compiler/phi`, and then its assembler:
 
-1. **Lexer** (`Syntax/Lexer.cs`): text to tokens
-2. **Parser** (`Syntax/Parser.cs`): tokens to a syntax tree, for the program and every file it uses
-3. **Binder** (`Semantics/Binder.cs`): resolves names, works out types, storage and struct
+1. **Lexer** (`syntax/lexer.phi`): text to tokens
+2. **Parser** (`syntax/parser.phi`): tokens to a syntax tree, for the program and every file it uses
+3. **Binder** (`semantics/binder.phi`): resolves names, works out types, storage and struct
    layouts, and reports errors
-4. **Code generator** (`CodeGen/X86Generator.cs`): one NASM file per unit (`boot.asm` and
+4. **Code generator** (`x86/`): one assembly file per unit (`boot.asm` and
    `os.asm` for a 16-bit program, `kernel.asm` for a 32-bit one), plus only the library
    routines the program uses, from [lib/x86_16](../lib/x86_16) or [lib/x86_32](../lib/x86_32)
-5. **NASM** assembles them into a 1.44 MB disk image; a 32-bit kernel also gets the boot
+5. **Assembler** (`asm/`) makes them into a 1.44 MB disk image; a 32-bit kernel also gets the boot
    stages from [lib/boot](../lib/boot). The layouts are in [memory-map.md](memory-map.md).
 
 The `.asm` files are kept in the build folder, with each source line shown above the code

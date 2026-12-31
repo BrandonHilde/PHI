@@ -15,8 +15,8 @@ phi compare --check RESULTS.md  fail any benchmark more than 10% slower beside g
 
 It builds each as a program for this computer: PHI in 64 and 32 bits, C with `-O2` and with `-O0`
 (`gcc`, or `clang` or `cc` if that's what's there; `PHI_CC` names another), and C# as a Release
-build with `dotnet`. A language whose compiler isn't installed is left out. It needs what
-`phi build --target linux` needs (NASM), and nothing else.
+build with `dotnet`. A language whose compiler isn't installed is left out, and it needs nothing
+else.
 
 On a Mac with Apple Silicon it times PHI as a native macOS program (`--target macos`) beside
 Apple's clang, with no 32-bit column, and builds the C with `-ffp-contract=off`: clang on ARM

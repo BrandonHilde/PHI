@@ -23,10 +23,6 @@ corrections from FreeBSD's msun: Copyright (C) 1993 by Sun Microsystems, Inc. "P
 use, copy, modify, and distribute this software is freely granted, provided that this notice
 is preserved." (The notice is in the file.)
 
-A release's phi is one file with the .NET runtime inside it: Copyright (c) .NET Foundation
-and Contributors, under the MIT licence, with the notices of what it's built from
-(licenses/dotnet-LICENSE.txt and licenses/dotnet-ThirdPartyNotices.txt in a release).
-
 PHI's repository has what PHI needs to call each (written from its headers) and its
 licence; the libraries themselves are fetched from their makers by vendor/fetch.py, and a
 release has them in place.

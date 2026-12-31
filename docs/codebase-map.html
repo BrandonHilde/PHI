@@ -183,15 +183,15 @@ footer { color: var(--muted); font-size: 0.82rem; }
 <div class="page">
 
 <header>
-  <span class="eyebrow">PHI · repository map · version 1.2.1</span>
+  <span class="eyebrow">PHI · repository map · version 1.5</span>
   <h1>PHI Codebase Map</h1>
-  <p class="lede">How a <code>.phi</code> file becomes a program, which code does each step, and where to look when something goes wrong. Click a box for what it does and when to suspect it, or pick a symptom below the map to see where to look first.</p>
+  <p class="lede">How a <code>.phi</code> file becomes a program, which code does each step, and where to look when something goes wrong. Click a box for what it does and when to suspect it, or pick a symptom below the map to see where to look first. Since 1.5, <code>phi</code> is written in PHI (<code>Compiler/phi/</code>). The map names the files of the C# compiler it was made from, which is kept: the parts and their names are the same in both, and the PHI one has its own assemblers where the C# one runs NASM and clang.</p>
   <div class="stats">
-    <span><b>48k</b> lines of C# in the compiler</span>
-    <span><b>14k</b> in the <code>phi</code> command</span>
-    <span><b>10.4k</b> lines of assembly runtime</span>
-    <span><b>35k</b> lines of PHI standard library</span>
-    <span><b>484</b> test programs · <b>756</b> unit tests</span>
+    <span><b>129k</b> lines of PHI in the compiler and the <code>phi</code> command</span>
+    <span><b>68k</b> lines of C# in the ones before</span>
+    <span><b>13k</b> lines of assembly runtime</span>
+    <span><b>42k</b> lines of PHI standard library</span>
+    <span><b>599</b> test programs · <b>700</b> unit tests</span>
   </div>
 </header>
 
@@ -262,13 +262,13 @@ footer { color: var(--muted); font-size: 0.82rem; }
         <tr><td><code>phi fuzz code|numbers|objects</code></td><td>Random programs with known output (the three *Fuzzer.cs files)</td></tr>
         <tr><td><code>phi compare</code></td><td>bench/ against C (gcc, or clang on a Mac) and C# (Compare.cs)</td></tr>
         <tr><td><code>phi profile</code>, <code>load</code>, <code>serve</code></td><td>Where time goes; many networked machines; a test web server</td></tr>
-        <tr><td><code>dotnet test</code></td><td>The compiler's 756 unit tests, under a minute</td></tr>
+        <tr><td><code>dotnet test</code></td><td>The C# compiler's 700 unit tests</td></tr>
       </tbody>
     </table></div>
   </div>
 </section>
 
-<footer>A snapshot of the PHI repository at version 1.2.1 (December 2026), with its neighbours PHI-Code-Library, PHI-OS and test-projects. Line counts are rounded and change as the code does. For more depth, read docs/architecture.md and tests/README.md.</footer>
+<footer>A snapshot of the PHI repository at version 1.5 (December 2026), with its neighbours PHI-Code-Library, PHI-OS and test-projects. Line counts are rounded and change as the code does. For more depth, read docs/architecture.md and tests/README.md.</footer>
 </div>
 
 <script>
@@ -299,9 +299,9 @@ const NODES = [
     files: [["NAME.phi", ""], ["NAME.rootfs/ (a kernel's disk)", ""]],
     what: "Where a build starts. A class's base decides what the build makes: `Program` an executable (for Linux, Windows or macOS, by `--target`) or a PHI OS program, `Kernel` a 32-bit kernel, `Bootloader` with `OS` a 16-bit program.",
     when: ["A compile error names a line here. Read the message before suspecting the compiler.", "An `asm.` block is copied into the output as written (`x64.` in 64-bit code, `arm.` in a macOS program), so an assembler's error inside one is the program's."] },
-  { id: "stdlib", g: "source", x: 30, y: 190, t: "Standard library", s: "lib/phi · 35k lines",
-    files: [["lib/phi/", "141 files"], ["data, net, crypto, drivers, fs, gui, memory, proc, host, …", ""], ["vendor/ (C libraries: raylib, sdl3, vulkan, sqlite, lua, zlib, stb, miniaudio, libc)", "9 libraries"], ["vendor/bindgen.py (writes each module from the library's headers)", "886"], ["vendor/fetch.py (fetches or builds the libraries themselves)", "198"]],
-    what: "PHI code a program brings in with `use` (`use data.map;`). It is embedded in the compiler when the compiler is built, so an edit here only takes effect after `dotnet build`. `use vendor.raylib;` is a C library of the vendor folder, which is files beside the compiler: a module that declares the whole library (written from its headers, never by hand) and the library itself for each system, which a build puts beside the program.",
+  { id: "stdlib", g: "source", x: 30, y: 190, t: "Standard library", s: "lib/phi · 42k lines",
+    files: [["lib/phi/", "176 files"], ["data, net, crypto, drivers, fs, gui, memory, proc, host, …", ""], ["vendor/ (C libraries: raylib, sdl3, vulkan, sqlite, lua, zlib, stb, miniaudio, libc)", "9 libraries"], ["vendor/bindgen.py (writes each module from the library's headers)", "886"], ["vendor/fetch.py (fetches or builds the libraries themselves)", "198"]],
+    what: "PHI code a program brings in with `use` (`use data.map;`). It is embedded in the compiler when the compiler is built, so an edit here only takes effect after the compiler is built again (`embed.phi` first, for the one in PHI; `dotnet build` for the C#). `use vendor.raylib;` is a C library of the vendor folder, which is files beside the compiler: a module that declares the whole library (written from its headers, never by hand) and the library itself for each system, which a build puts beside the program.",
     when: ["Wrong results from Map, List, text helpers, the network or cryptography. The bug may be in the library, not the program.", "An edit to lib/ seems to change nothing: rebuild the compiler.", "can't find NAME in the vendor folder, or a program stops for want of a .dll or .so: python3 vendor/fetch.py hasn't been run (the libraries aren't in the repository).", "A vendor function declared wrongly: change vendor/NAME/package.json and run vendor/bindgen.py; tests/vendor/NAME_layout_program compares every struct's size with C's."] },
   { id: "philib", g: "source", x: 30, y: 320, t: "Compiled libraries", s: "NAME.philib",
     files: [["Libraries/CompiledLibrary.cs", "395"], ["Libraries/InterfaceWriter.cs", "224"]],
@@ -383,13 +383,13 @@ const NODES = [
     files: [["program.asm and one file per unit, in the build folder (x86, for NASM)", ""], ["program.s (a macOS program, for clang)", ""]],
     what: "One assembly file per unit, written into the build folder. Each PHI line is a comment above its instructions, and each method starts at a label like `M_Class_Method`.",
     when: ["Any question about generated code: read the .asm (or program.s) first. Search for the PHI line's comment or the method's label.", "Before and after a compiler change: diff it."] },
-  { id: "nasm", g: "build", x: 1350, y: 650, t: "NASM", s: "Toolchain.cs · external",
-    files: [["Phi.Cli/Toolchain.cs", "85"]],
-    what: "The external assembler for x86 (set `PHI_NASM` to use another). It turns the .asm into machine code: a flat binary for programs and images, an ELF object for a library.",
+  { id: "nasm", g: "build", x: 1350, y: 650, t: "x86 assembler", s: "Compiler/phi/asm · or NASM",
+    files: [["Compiler/phi/asm/ (PHI's own, inside phi)", "8.1k"], ["Phi.Cli/Toolchain.cs (runs NASM)", ""]],
+    what: "`phi` has its own x86 assembler, and uses NASM with `--assembler nasm`; the C# compiler always runs NASM unless told otherwise (set `PHI_NASM` for one that isn't on the `PATH`). It turns the .asm into machine code: a flat binary for programs and images, an ELF object for a library.",
     when: ["\"nasm failed on …\": the compiler, or an `asm.` block, wrote something NASM refuses. The message gives the .asm line."] },
-  { id: "clang", g: "build", x: 1100, y: 850, t: "clang", s: "Toolchain.cs · external",
-    files: [["Phi.Cli/Toolchain.cs", "85"], ["Phi.Cli/Builder.cs (AssembleMacOS)", ""]],
-    what: "Apple's clang, from Xcode's Command Line Tools (set `PHI_CLANG` to use another), for a macOS program: it assembles program.s and links it with the system's libraries (and frameworks, for a window or sound), and the linker signs the result for this Mac. A library's code is assembled the same way and its object file kept whole in the .philib.",
+  { id: "clang", g: "build", x: 1100, y: 850, t: "Mac assembler, linker", s: "Compiler/phi · or clang",
+    files: [["Compiler/phi/assemble/ (PHI's own ARM assembler)", "5.7k"], ["Compiler/phi/mac/ (its linker and signature)", "2.7k"], ["Phi.Cli/Builder.cs (AssembleMacOS: runs clang)", ""]],
+    what: "`phi` assembles, links and signs a macOS program itself, and uses clang for `--debug` or when `--assembler clang` asks. The C# compiler always uses it: Apple's clang, from Xcode's Command Line Tools (set `PHI_CLANG` to use another), for a macOS program: it assembles program.s and links it with the system's libraries (and frameworks, for a window or sound), and the linker signs the result for this Mac. A library's code is assembled the same way and its object file kept whole in the .philib.",
     when: ["\"clang failed to assemble …\": the ARM back end, or an `arm.` block, wrote something it refuses. The message gives program.s's line.", "\"Undefined symbols\" when linking: a runtime file's `provides:` header, or an outside library the program didn't name with `use '…'`."] },
   { id: "libbuild", g: "build", x: 1100, y: 710, t: "Library writer", s: "Libraries/ · 619",
     files: [["Libraries/CompiledLibrary.cs (ElfObject)", "395"], ["Libraries/InterfaceWriter.cs", "224"]],
@@ -406,7 +406,7 @@ const NODES = [
 
   { id: "unittests", g: "tools", x: 30, y: 1025, t: "Unit tests", s: "Phi.Compiler.Tests · 5.9k",
     files: [["Compiler/Phi.Compiler.Tests/", "32 files"]],
-    what: "756 xUnit tests of the compiler itself: the lexer, templates, layout, division, the fuzzers, the language server, formatting and more. They call the compiler directly and need no QEMU. Run them with `dotnet test`.",
+    what: "700 xUnit tests of the C# compiler: the lexer, templates, layout, division, the fuzzers, the language server, formatting and more. They call the compiler directly and need no QEMU. Run them with `dotnet test`.",
     when: ["Any compiler change. Run these first: they take under a minute."] },
   { id: "editor", g: "tools", x: 250, y: 1025, t: "Editor support", s: "LanguageServer.cs · 535.7k",
     files: [["Phi.Cli/LanguageServer.cs", "535"], ["Language/ProgramIndex.cs", "482"], ["Phi.Cli/SourceCheck.cs", "422"], ["Language/Formatter.cs", "239"], ["Phi.Cli/Formatting.cs", "59"]],

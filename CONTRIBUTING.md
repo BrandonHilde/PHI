@@ -5,14 +5,17 @@ do at every level: the compiler, the standard library, drivers, the userland, an
 
 ## Set up
 
-Follow [docs/getting-started.md](docs/getting-started.md) to install the .NET 10 SDK, NASM and
-QEMU and build the compiler. Then check everything passes before you change anything:
+Follow [docs/getting-started.md](docs/getting-started.md) to install QEMU and build the compiler,
+which is written in PHI (`Compiler/phi/`). The one in C# that it was made from is still in the
+repository, and a change to the compiler goes in both, so that each is a check on the other: for
+that, install the .NET 10 SDK and NASM as well. Then check everything passes before you change
+anything:
 
 ```
-dotnet build PHI.sln
-dotnet test PHI.sln
 phi test
 phi test docs/examples
+dotnet build PHI.sln
+dotnet test PHI.sln
 ```
 
 `phi test` checks the language and the compiler. After a change to the standard library's network,
@@ -29,6 +32,10 @@ the repository: `python3 vendor/fetch.py` once, then `phi test tests/vendor --ta
 a library is added or moved to a new version.
 
 ## Find your way around
+
+The table names the C# compiler's files. The PHI compiler has the same parts under the same names
+(`Compiler/phi/syntax/parser.phi` for `Syntax/Parser.cs`), and
+[the architecture](docs/architecture.md#the-compiler-in-phi) says where each is.
 
 [docs/architecture.md](docs/architecture.md) explains how the compiler, library and build fit
 together, and [docs/codebase-map.html](docs/codebase-map.html) draws it: open it in a browser,
@@ -76,9 +83,9 @@ click a box for its files, or pick a symptom to see where to look first. Some co
 
 ## What to work on
 
-[Plan.md](Plan.md) lists what's next, and [SelfHostPlan.md](SelfHostPlan.md) is the big one: PHI 1.5,
-whose compiler is written in PHI. Until 1.5 is out, the language's syntax doesn't change, and once
-the plan says it's frozen, nothing is added to it or its library: only fixes.
+[Plan.md](Plan.md) lists what's next. [SelfHostPlan.md](SelfHostPlan.md) is how PHI 1.5's compiler
+came to be written in PHI, with what comes after it. Until 1.5 is out, nothing is added to the
+language or its library: only fixes.
 
 One goal is still **on hold**: C compatibility (linking C object files, and calling C functions
 everywhere; a Windows program calls a DLL's functions and a macOS program any library's today).
